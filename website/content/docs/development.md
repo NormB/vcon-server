@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 63
+weight = 64
 
 [extra]
 group = "project"
@@ -44,6 +44,7 @@ crates/
         ├── formats.rs     every on-disk format and its version
         ├── audit.rs       the audit log
         ├── retention.rs   calendar retention periods
+        ├── search.rs      what a text search matches, its bounds and its gate
         ├── config.rs      the configuration file
         ├── secret_file.rs  the one rule for every secret file the configuration names
         ├── datadir.rs     who may use the data directory at once

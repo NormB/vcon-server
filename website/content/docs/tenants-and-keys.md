@@ -1,7 +1,7 @@
 +++
 title = "Tenants and keys"
 description = "How tenants keep their data apart, what each key scope allows, and how keys are made and revoked."
-weight = 42
+weight = 43
 
 [extra]
 group = "concepts"

@@ -38,6 +38,7 @@ use vcon::read::{Inspection, Rejection};
 mod csp_report;
 mod listen;
 mod report_gate;
+pub(crate) mod search_route;
 mod session_routes;
 mod tenant_plane;
 pub use listen::{
@@ -79,12 +80,16 @@ pub struct App {
     /// `operator.public_origin`), which a request by session must come
     /// from. With None the listener serves no session.
     pub origin: Option<crate::session::Origin>,
+    /// Whether search is on, its bounds, and the rate and running searches
+    /// the route and the MCP tool share.
+    pub search: crate::search::Search,
 }
 
 /// The routes, served from `app`.
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/vcons", post(create).get(list))
+        .route("/vcons/search", post(search_route::search))
         .route("/vcons/{uuid}", get(read).put(replace).delete(delete))
         .route("/health", get(health))
         .route("/key", get(key_info))
@@ -1813,6 +1818,10 @@ pub(crate) enum Problem {
     UnknownTool,
     /// An MCP tool call's arguments do not fit the tool.
     InvalidArguments,
+    /// The key or its tenant made its searches for this minute.
+    SearchLimited,
+    /// The server's searches, or the tenant's one, are running.
+    SearchBusy,
 }
 
 /// Why Format refused a body, one problem type each.
@@ -1889,6 +1898,8 @@ impl Problem {
             Problem::RateLimited | Problem::Rated(_) => StatusCode::TOO_MANY_REQUESTS,
             Problem::UnknownTool => StatusCode::NOT_FOUND,
             Problem::InvalidArguments => StatusCode::UNPROCESSABLE_ENTITY,
+            Problem::SearchLimited => StatusCode::TOO_MANY_REQUESTS,
+            Problem::SearchBusy => StatusCode::SERVICE_UNAVAILABLE,
             Problem::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Problem::Invalid(_) | Problem::InvalidBody => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::Store(error) => match error {
@@ -2023,6 +2034,11 @@ impl Problem {
             Problem::AtCapacity => ("at-capacity", "Too many tool calls are running"),
             Problem::UnknownTool => ("unknown-tool", "No tool has the name"),
             Problem::InvalidArguments => ("invalid-arguments", "The arguments do not fit the tool"),
+            Problem::SearchLimited => (
+                "search-limited",
+                "Too many searches from this key or tenant",
+            ),
+            Problem::SearchBusy => ("search-busy", "Too many searches are running"),
             Problem::UnknownKey => ("unknown-key", "No key has the id"),
             Problem::InvalidBody | Problem::Tenant(TenantError::BadName) => {
                 ("invalid-body", "The body is not one this route takes")
@@ -2410,6 +2426,23 @@ mod tests {
             server_made(supported, retention_default, plane, reports, true).await
         }
 
+        /// A server whose search `search` sets; every other maker here
+        /// turns search on with its default bounds.
+        pub(crate) async fn server_searching(search: crate::search::Settings) -> Server {
+            let reports = ReportLimits::DEFAULT;
+            let rates = crate::config::RateLimits::default();
+            server_rated_searching(
+                &[],
+                Retention::Years(7),
+                Plane::Both,
+                reports,
+                true,
+                rates,
+                search,
+            )
+            .await
+        }
+
         /// The server every other maker here makes. With `origin`, its
         /// public origin is the address its clients reach it at.
         async fn server_made(
@@ -2423,7 +2456,17 @@ mod tests {
             server_rated(supported, retention_default, plane, reports, origin, rates).await
         }
 
-        /// The server every maker here makes, under `rates`.
+        /// Search on, with its default bounds: what every maker here but
+        /// `server_searching` serves.
+        fn searching() -> crate::search::Settings {
+            crate::search::Settings {
+                enabled: true,
+                ..crate::search::Settings::DEFAULT
+            }
+        }
+
+        /// The server every maker here but `server_searching` makes, under
+        /// `rates`.
         async fn server_rated(
             supported: &[&str],
             retention_default: Retention,
@@ -2431,6 +2474,29 @@ mod tests {
             reports: ReportLimits,
             origin: bool,
             rates: crate::config::RateLimits,
+        ) -> Server {
+            let search = searching();
+            server_rated_searching(
+                supported,
+                retention_default,
+                plane,
+                reports,
+                origin,
+                rates,
+                search,
+            )
+            .await
+        }
+
+        /// The server every maker here makes, under `rates` and `search`.
+        async fn server_rated_searching(
+            supported: &[&str],
+            retention_default: Retention,
+            plane: Plane,
+            reports: ReportLimits,
+            origin: bool,
+            rates: crate::config::RateLimits,
+            search: crate::search::Settings,
         ) -> Server {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let addr = listener.local_addr().expect("addr");
@@ -2465,6 +2531,10 @@ mod tests {
                 rates: crate::limits::Gate::still(rates),
                 quotas: crate::limits::Quotas::default(),
                 origin,
+                search: crate::search::Search {
+                    settings: search,
+                    gate: crate::search::Gate::default(),
+                },
             });
             let certificate = certificate();
             let tls = tls_config(&certificate.cert, &certificate.key).expect("tls");
@@ -5738,6 +5808,9 @@ mod tests {
 mod reveal_routes;
 
 #[cfg(test)]
+mod search_tests;
+
+#[cfg(test)]
 mod masked_routes;
 
 #[cfg(test)]
@@ -5816,6 +5889,8 @@ mod site_pages {
             Problem::AtCapacity,
             Problem::UnknownTool,
             Problem::InvalidArguments,
+            Problem::SearchLimited,
+            Problem::SearchBusy,
         ];
         for problem in &all {
             match problem {
@@ -5845,6 +5920,8 @@ mod site_pages {
                 | Problem::AtCapacity
                 | Problem::UnknownTool
                 | Problem::InvalidArguments
+                | Problem::SearchLimited
+                | Problem::SearchBusy
                 | Problem::Invalid(_)
                 | Problem::Store(_)
                 | Problem::Tenant(_) => {}

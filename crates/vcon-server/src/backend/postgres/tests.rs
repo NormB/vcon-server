@@ -23,6 +23,7 @@ mod rekey_tests;
 mod removal_tests;
 mod reseal_tests;
 mod schema_tests;
+mod search_tests;
 mod space_tests;
 mod success;
 mod tenants_tests;

@@ -35,6 +35,7 @@ enum Needs {
 const POLICY: &[(&str, &str, Needs)] = &[
     ("POST", "/vcons", Needs::Scope(Scope::Write)),
     ("GET", "/vcons", Needs::Scope(Scope::Read)),
+    ("POST", "/vcons/search", Needs::Scope(Scope::Read)),
     ("GET", "/vcons/{uuid}", Needs::Scope(Scope::Read)),
     ("PUT", "/vcons/{uuid}", Needs::Scope(Scope::Write)),
     ("DELETE", "/vcons/{uuid}", Needs::Scope(Scope::Delete)),
@@ -315,7 +316,7 @@ fn the_roles_reach_the_routes_the_plan_gives_them() {
     };
     assert_eq!(
         Role::ALL.map(opened),
-        [2, 2, 1, 6, 1, 7, 11],
+        [3, 2, 1, 6, 1, 7, 11],
         "reader, producer, records, legal, auditor, tenant-admin, operator"
     );
 }

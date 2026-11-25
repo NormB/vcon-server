@@ -54,6 +54,8 @@ pub struct Config {
     pub supported_critical: BTreeSet<String>,
     /// The MCP server's limits.
     pub mcp: crate::mcp::Limits,
+    /// Whether search is on, and its bounds: the `[search]` table.
+    pub search: crate::search::Settings,
     /// How many reports of a content-security-policy violation a listener
     /// takes in a minute, from every address and from one
     /// (`limits.csp_reports` and `limits.csp_reports_per_address`).
@@ -435,6 +437,14 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         Some(body) => usize::try_from(positive("limits.body", body)?)
             .map_err(|_| ConfigError("limits.body is too large".to_owned()))?,
     };
+    let inflated_limit = match raw.limits.inflated {
+        None => INFLATED_LIMIT,
+        Some(inflated) => positive("limits.inflated", inflated)?,
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let search = search_settings(&raw.search, inflated_limit, cores)?;
+    let mcp = mcp_limits(&raw.mcp)?;
+    answers_fit(&search, &mcp)?;
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -445,10 +455,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         purge_interval: seconds("purge_interval", raw.purge_interval, PURGE_INTERVAL)?,
         rotation_warn: seconds("rotation_warn", raw.rotation_warn, ROTATION_WARN)?,
         body_limit,
-        inflated_limit: match raw.limits.inflated {
-            None => INFLATED_LIMIT,
-            Some(inflated) => positive("limits.inflated", inflated)?,
-        },
+        inflated_limit,
         read_timeout: seconds(
             "limits.timeouts.read",
             raw.limits.timeouts.read,
@@ -464,7 +471,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         rates: rate_limits(&raw.limits.rate)?,
         quota: quota(&raw.limits.quota)?,
         supported_critical: raw.supported_critical.into_iter().collect(),
-        mcp: mcp_limits(&raw.mcp)?,
+        mcp,
+        search,
         reports: report_limits(&raw.limits)?,
         storage,
         export: Export {
@@ -605,6 +613,103 @@ fn mcp_limits(raw: &RawMcp) -> Result<crate::mcp::Limits, ConfigError> {
             Some(value) => usize::try_from(positive("mcp.response_bytes", value)?)
                 .map_err(|_| ConfigError("mcp.response_bytes is too large".to_owned()))?,
         },
+    })
+}
+
+/// With search on, `mcp.response_bytes` holds a `vcon_search` answer with
+/// one hit at its longest, so every call's cursor moves.
+fn answers_fit(
+    search: &crate::search::Settings,
+    mcp: &crate::mcp::Limits,
+) -> Result<(), ConfigError> {
+    if !search.enabled || crate::store::hits_within(mcp.response_bytes).is_some() {
+        return Ok(());
+    }
+    let least = crate::store::frame_most() + crate::store::hit_most();
+    Err(ConfigError(format!(
+        "mcp.response_bytes is {}: with search on it must be at least {least}, a search answer with one hit",
+        mcp.response_bytes
+    )))
+}
+
+/// The `[search]` table: each key that is not written at its default, each
+/// from 1 to its ceiling (`Settings::CEILING`); `max_vcon_bytes` also to
+/// `inflated` (`limits.inflated`) and `concurrent` to `cores`, the host's.
+fn search_settings(
+    raw: &RawSearch,
+    inflated: u64,
+    cores: u64,
+) -> Result<crate::search::Settings, ConfigError> {
+    use crate::search::Settings;
+    let (default, ceiling) = (Settings::DEFAULT, Settings::CEILING);
+    let within = |key: &str, value: Option<u64>, unset: u64, most: u64| match value {
+        None => Ok(unset),
+        Some(n) if (1..=most).contains(&n) => Ok(n),
+        Some(n) => Err(ConfigError(format!(
+            "search.{key} is {n}: it must be from 1 to {most}"
+        ))),
+    };
+    let narrow = |n: u64| u32::try_from(n).expect("every search ceiling fits 32 bits");
+    let day = 86_400;
+    let max_window = within(
+        "max_window_days",
+        raw.max_window_days,
+        default.max_window.as_secs() / day,
+        ceiling.max_window.as_secs() / day,
+    )?;
+    let max_time = within(
+        "max_seconds",
+        raw.max_seconds,
+        default.max_time.as_secs(),
+        ceiling.max_time.as_secs(),
+    )?;
+    let vcon_most = ceiling.max_vcon_bytes.min(inflated);
+    Ok(Settings {
+        enabled: raw.enabled.unwrap_or(default.enabled),
+        max_window: Duration::from_secs(max_window * day),
+        max_scan: narrow(within(
+            "max_scan",
+            raw.max_scan,
+            default.max_scan.into(),
+            ceiling.max_scan.into(),
+        )?),
+        max_hits: narrow(within(
+            "max_hits",
+            raw.max_hits,
+            default.max_hits.into(),
+            ceiling.max_hits.into(),
+        )?),
+        max_bytes: within(
+            "max_bytes",
+            raw.max_bytes,
+            default.max_bytes,
+            ceiling.max_bytes,
+        )?,
+        max_vcon_bytes: within(
+            "max_vcon_bytes",
+            raw.max_vcon_bytes,
+            default.max_vcon_bytes.min(vcon_most),
+            vcon_most,
+        )?,
+        max_time: Duration::from_secs(max_time),
+        per_key: narrow(within(
+            "per_key_per_minute",
+            raw.per_key_per_minute,
+            default.per_key.into(),
+            ceiling.per_key.into(),
+        )?),
+        per_tenant: narrow(within(
+            "per_tenant_per_minute",
+            raw.per_tenant_per_minute,
+            default.per_tenant.into(),
+            ceiling.per_tenant.into(),
+        )?),
+        concurrent: narrow(within(
+            "concurrent",
+            raw.concurrent,
+            u64::from(default.concurrent).min(cores),
+            u64::from(ceiling.concurrent).min(cores),
+        )?),
     })
 }
 
@@ -1146,6 +1251,8 @@ struct Raw {
     #[serde(default)]
     mcp: RawMcp,
     #[serde(default)]
+    search: RawSearch,
+    #[serde(default)]
     storage: RawStorage,
     #[serde(default)]
     export: RawExport,
@@ -1270,6 +1377,21 @@ struct RawMcp {
     calls_per_second: Option<u64>,
     concurrent: Option<u64>,
     response_bytes: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSearch {
+    enabled: Option<bool>,
+    max_window_days: Option<u64>,
+    max_scan: Option<u64>,
+    max_hits: Option<u64>,
+    max_bytes: Option<u64>,
+    max_vcon_bytes: Option<u64>,
+    max_seconds: Option<u64>,
+    per_key_per_minute: Option<u64>,
+    per_tenant_per_minute: Option<u64>,
+    concurrent: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1457,6 +1579,18 @@ calls_per_second = 20
 concurrent = 8
 response_bytes = 262144
 
+[search]
+enabled = true
+max_window_days = 7
+max_scan = 500
+max_hits = 50
+max_bytes = 67108864
+max_vcon_bytes = 8388608
+max_seconds = 10
+per_key_per_minute = 12
+per_tenant_per_minute = 60
+concurrent = 1
+
 [storage]
 objects = "s3"
 
@@ -1543,6 +1677,18 @@ lock_timeout = 20
                     calls_per_second: 20,
                     concurrent: 8,
                     response_bytes: 262_144,
+                },
+                search: crate::search::Settings {
+                    enabled: true,
+                    max_window: Duration::from_secs(7 * 86_400),
+                    max_scan: 500,
+                    max_hits: 50,
+                    max_bytes: 64 << 20,
+                    max_vcon_bytes: 8 << 20,
+                    max_time: Duration::from_secs(10),
+                    per_key: 12,
+                    per_tenant: 60,
+                    concurrent: 1,
                 },
                 reports: crate::api::ReportLimits {
                     per_minute: 300,
@@ -3626,6 +3772,316 @@ key = "/etc/vcon-server/key.pem"
         }
     }
 
+    /// The `[search]` keys, each with FULL's line for it.
+    const SEARCH_LINES: [&str; 10] = [
+        "enabled = true\n",
+        "max_window_days = 7\n",
+        "max_scan = 500\n",
+        "max_hits = 50\n",
+        "max_bytes = 67108864\n",
+        "max_vcon_bytes = 8388608\n",
+        "max_seconds = 10\n",
+        "per_key_per_minute = 12\n",
+        "per_tenant_per_minute = 60\n",
+        "concurrent = 1\n",
+    ];
+
+    #[test]
+    fn search_is_off_with_its_defaults_unless_configured() {
+        assert_eq!(
+            parse(LEAST).expect("least").search,
+            crate::search::Settings::DEFAULT,
+            "no [search] table leaves search off with its defaults"
+        );
+        let only_on = FULL.replace("[search]\n", "[unused]\n");
+        assert!(
+            parse(&only_on).is_err(),
+            "FULL's search keys are refused outside [search]"
+        );
+    }
+
+    #[test]
+    fn each_search_key_left_out_takes_its_default() {
+        let full = parse(FULL).expect("full").search;
+        let default = crate::search::Settings::DEFAULT;
+        for (line, wanted) in SEARCH_LINES.iter().zip([
+            crate::search::Settings {
+                enabled: false,
+                ..full
+            },
+            crate::search::Settings {
+                max_window: default.max_window,
+                ..full
+            },
+            crate::search::Settings {
+                max_scan: default.max_scan,
+                ..full
+            },
+            crate::search::Settings {
+                max_hits: default.max_hits,
+                ..full
+            },
+            crate::search::Settings {
+                max_bytes: default.max_bytes,
+                ..full
+            },
+            crate::search::Settings {
+                max_vcon_bytes: default.max_vcon_bytes,
+                ..full
+            },
+            crate::search::Settings {
+                max_time: default.max_time,
+                ..full
+            },
+            crate::search::Settings {
+                per_key: default.per_key,
+                ..full
+            },
+            crate::search::Settings {
+                per_tenant: default.per_tenant,
+                ..full
+            },
+            crate::search::Settings {
+                concurrent: default.concurrent,
+                ..full
+            },
+        ]) {
+            assert_eq!(FULL.matches(line).count(), 1, "{line} once in FULL");
+            let got = parse(&FULL.replace(line, "")).expect(line).search;
+            assert_eq!(got, wanted, "{line}");
+        }
+    }
+
+    #[test]
+    fn each_search_value_full_sets_differs_from_its_default() {
+        let full = parse(FULL).expect("full").search;
+        let default = crate::search::Settings::DEFAULT;
+        assert_ne!(full.enabled, default.enabled, "search.enabled");
+        assert_ne!(
+            full.max_window, default.max_window,
+            "search.max_window_days"
+        );
+        assert_ne!(full.max_scan, default.max_scan, "search.max_scan");
+        assert_ne!(full.max_hits, default.max_hits, "search.max_hits");
+        assert_ne!(full.max_bytes, default.max_bytes, "search.max_bytes");
+        assert_ne!(
+            full.max_vcon_bytes, default.max_vcon_bytes,
+            "search.max_vcon_bytes"
+        );
+        assert_ne!(full.max_time, default.max_time, "search.max_seconds");
+        assert_ne!(full.per_key, default.per_key, "search.per_key_per_minute");
+        assert_ne!(
+            full.per_tenant, default.per_tenant,
+            "search.per_tenant_per_minute"
+        );
+        assert_ne!(full.concurrent, default.concurrent, "search.concurrent");
+    }
+
+    #[test]
+    fn a_search_value_past_its_ceiling_or_zero_is_named() {
+        for (from, to, key) in [
+            (
+                "max_window_days = 7",
+                "max_window_days = 0",
+                "search.max_window_days",
+            ),
+            (
+                "max_window_days = 7",
+                "max_window_days = 367",
+                "search.max_window_days",
+            ),
+            ("max_scan = 500", "max_scan = 0", "search.max_scan"),
+            ("max_scan = 500", "max_scan = 10001", "search.max_scan"),
+            ("max_hits = 50", "max_hits = 0", "search.max_hits"),
+            ("max_hits = 50", "max_hits = 1001", "search.max_hits"),
+            ("max_bytes = 67108864", "max_bytes = 0", "search.max_bytes"),
+            (
+                "max_bytes = 67108864",
+                "max_bytes = 1073741825",
+                "search.max_bytes",
+            ),
+            (
+                "max_vcon_bytes = 8388608",
+                "max_vcon_bytes = 0",
+                "search.max_vcon_bytes",
+            ),
+            (
+                "max_vcon_bytes = 8388608",
+                "max_vcon_bytes = 104857601",
+                "search.max_vcon_bytes",
+            ),
+            ("max_seconds = 10", "max_seconds = 0", "search.max_seconds"),
+            ("max_seconds = 10", "max_seconds = 31", "search.max_seconds"),
+            (
+                "per_key_per_minute = 12",
+                "per_key_per_minute = 0",
+                "search.per_key_per_minute",
+            ),
+            (
+                "per_key_per_minute = 12",
+                "per_key_per_minute = 601",
+                "search.per_key_per_minute",
+            ),
+            (
+                "per_tenant_per_minute = 60",
+                "per_tenant_per_minute = 0",
+                "search.per_tenant_per_minute",
+            ),
+            (
+                "per_tenant_per_minute = 60",
+                "per_tenant_per_minute = 6001",
+                "search.per_tenant_per_minute",
+            ),
+            ("concurrent = 1\n", "concurrent = 0\n", "search.concurrent"),
+            ("enabled = true", "enabled = 1", "enabled"),
+        ] {
+            assert_eq!(FULL.matches(from).count(), 1, "{from} once in FULL");
+            let error = parse(&FULL.replace(from, to)).expect_err(to);
+            assert!(error.0.contains(key), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_search_value_at_its_ceiling_is_read() {
+        let text = FULL
+            .replace("max_window_days = 7", "max_window_days = 366")
+            .replace("max_scan = 500", "max_scan = 10000")
+            .replace("max_hits = 50", "max_hits = 1000")
+            .replace("max_bytes = 67108864", "max_bytes = 1073741824")
+            .replace("max_vcon_bytes = 8388608", "max_vcon_bytes = 104857600")
+            .replace("max_seconds = 10", "max_seconds = 30")
+            .replace("per_key_per_minute = 12", "per_key_per_minute = 600")
+            .replace("per_tenant_per_minute = 60", "per_tenant_per_minute = 6000");
+        let got = parse(&text).expect("every ceiling is allowed").search;
+        assert_eq!(
+            (
+                got.max_scan,
+                got.max_hits,
+                got.max_bytes,
+                got.max_vcon_bytes
+            ),
+            (10_000, 1000, 1 << 30, 104_857_600),
+            "at the ceilings"
+        );
+        assert_eq!(
+            got.max_window,
+            Duration::from_secs(366 * 86_400),
+            "366 days"
+        );
+    }
+
+    #[test]
+    fn search_concurrent_is_held_to_the_hosts_cores() {
+        let raw: Raw = toml::from_str(FULL).expect("raw");
+        let mut search = raw.search;
+        search.concurrent = Some(4);
+        assert_eq!(
+            search_settings(&search, 1 << 26, 4).map(|s| s.concurrent),
+            Ok(4),
+            "all cores"
+        );
+        let error = search_settings(&search, 1 << 26, 3).expect_err("past the cores");
+        assert!(
+            error.0.contains("search.concurrent") && error.0.contains('3'),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_unset_search_concurrent_is_held_to_the_hosts_cores() {
+        let raw: Raw = toml::from_str(FULL).expect("raw");
+        let mut search = raw.search;
+        search.concurrent = None;
+        let default = crate::search::Settings::DEFAULT.concurrent;
+        assert_eq!(default, 2, "the default this test lowers");
+        let one = search_settings(&search, 1 << 26, 1).map(|s| s.concurrent);
+        assert_eq!(one, Ok(1), "one core runs one search");
+        let many = search_settings(&search, 1 << 26, 8).map(|s| s.concurrent);
+        assert_eq!(many, Ok(default), "the default under the cores");
+    }
+
+    #[test]
+    fn an_unset_max_vcon_bytes_is_held_to_limits_inflated() {
+        let text = FULL
+            .replace("max_vcon_bytes = 8388608\n", "")
+            .replace("inflated = 104857600", "inflated = 1048576");
+        assert_eq!(
+            parse(&text).expect("read").search.max_vcon_bytes,
+            1 << 20,
+            "limits.inflated"
+        );
+        assert_eq!(
+            parse(&FULL.replace("max_vcon_bytes = 8388608\n", ""))
+                .expect("read")
+                .search
+                .max_vcon_bytes,
+            16 << 20,
+            "16 MiB below limits.inflated"
+        );
+    }
+
+    /// The smallest mcp.response_bytes that holds a search answer with one hit.
+    fn one_search_answer() -> usize {
+        crate::store::frame_most() + crate::store::hit_most()
+    }
+
+    #[test]
+    fn with_search_on_a_response_budget_under_one_search_answer_is_named() {
+        let under = one_search_answer() - 1;
+        assert_eq!(
+            FULL.matches("response_bytes = 262144").count(),
+            1,
+            "once in FULL"
+        );
+        let text = FULL.replace(
+            "response_bytes = 262144",
+            &format!("response_bytes = {under}"),
+        );
+        let error = parse(&text).expect_err("one byte under one answer");
+        assert!(
+            error.0.contains("mcp.response_bytes") && error.0.contains(&under.to_string()),
+            "{error}"
+        );
+        assert!(
+            error.0.contains(&one_search_answer().to_string()),
+            "names the least: {error}"
+        );
+    }
+
+    #[test]
+    fn with_search_on_a_response_budget_of_exactly_one_search_answer_is_read() {
+        let least = one_search_answer();
+        let text = FULL.replace(
+            "response_bytes = 262144",
+            &format!("response_bytes = {least}"),
+        );
+        assert_eq!(
+            parse(&text).expect("exactly one answer").mcp.response_bytes,
+            least,
+            "read"
+        );
+    }
+
+    #[test]
+    fn with_search_off_a_small_response_budget_is_read() {
+        assert_eq!(FULL.matches("enabled = true").count(), 1, "once in FULL");
+        let text = FULL
+            .replace("enabled = true", "enabled = false")
+            .replace("response_bytes = 262144", "response_bytes = 10");
+        assert_eq!(
+            parse(&text).expect("search off").mcp.response_bytes,
+            10,
+            "read"
+        );
+    }
+
+    #[test]
+    fn an_unknown_search_key_is_named() {
+        let error =
+            parse(&FULL.replace("[search]", "[search]\nindex = true")).expect_err("refused");
+        assert!(error.0.contains("`index`"), "{error}");
+    }
+
     #[test]
     fn a_bad_value_is_named() {
         for (from, to, key) in [
@@ -3936,7 +4392,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 76, "{all:?}");
+            assert_eq!(all.len(), 86, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4011,6 +4467,18 @@ key = "/etc/vcon-server/key.pem"
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
+                "search.enabled" => format!("`{}`", defaults.search.enabled),
+                "search.max_window_days" => {
+                    format!("`{}`", defaults.search.max_window.as_secs() / 86_400)
+                }
+                "search.max_scan" => format!("`{}`", defaults.search.max_scan),
+                "search.max_hits" => format!("`{}`", defaults.search.max_hits),
+                "search.max_bytes" => format!("`{}`", defaults.search.max_bytes),
+                "search.max_vcon_bytes" => format!("`{}`", defaults.search.max_vcon_bytes),
+                "search.max_seconds" => format!("`{}`", defaults.search.max_time.as_secs()),
+                "search.per_key_per_minute" => format!("`{}`", defaults.search.per_key),
+                "search.per_tenant_per_minute" => format!("`{}`", defaults.search.per_tenant),
+                "search.concurrent" => format!("`{}`", defaults.search.concurrent),
                 "storage.objects" => "`local`".to_owned(),
                 "storage.s3.region" | "storage.s3.bucket" => "required with `s3`".to_owned(),
                 "storage.s3.endpoint"
@@ -4919,7 +5387,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 76, "FULL sets 76 keys: {keys:?}");
+            assert_eq!(keys.len(), 86, "FULL sets 86 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

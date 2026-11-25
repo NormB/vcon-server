@@ -408,6 +408,7 @@ HOWTO = (
     "rotate-keys.md",
     "connect-mcp.md",
     "read-audit-logs.md",
+    "search-text.md",
     "tui.md",
     "operator-listener.md",
     "users-and-memberships.md",

@@ -1,7 +1,7 @@
 +++
 title = "Audit log records"
 description = "The members of an audit record, and every action a record can name, with what it records and which log holds it."
-weight = 58
+weight = 59
 
 [extra]
 group = "reference"
@@ -49,6 +49,8 @@ action through MCP is recorded as its HTTP route records it.
 | `reveal_audio` | a vCon read as a [reveal](@/docs/audit-logs.md#reveals) of one dialog's recording, to play it (`GET /vcons/{uuid}?reveal=audio`) | the tenant's |
 | `delete` | a vCon deleted (`DELETE /vcons/{uuid}`) | the tenant's |
 | `list` | a page of the vCon list (`GET /vcons`) | the tenant's |
+| `search` | a [search of vCon text](@/docs/search-text.md) (`POST /vcons/search`); its target is the window searched as `<since>/<until>`, never the text | the tenant's |
+| `search_hit` | a vCon a search answered as a hit, under its version; one record each, before the answer is sent | the tenant's |
 | `purge` | a version erased, by the purge sweep (actor `sweep`), or at once by a delete when the period is `0d` | the tenant's |
 | `legal_read` | a read through the legal routes of the latest kept version or of one version (`GET /legal/vcons/{uuid}`, `GET /legal/vcons/{uuid}/versions/{version}`) | the tenant's |
 | `legal_read_masked` | the [masked view](@/docs/http-api.md#masked-view) of that version read through a legal route, which holds no content (`?view=masked` on either legal read route); new in 0.4.8 | the tenant's |

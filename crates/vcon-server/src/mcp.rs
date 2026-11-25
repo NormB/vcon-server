@@ -153,7 +153,12 @@ pub(crate) fn arguments<A: DeserializeOwned>(arguments: JsonObject) -> Result<A,
 /// The MCP server's routes: `/mcp`, behind authentication and counting,
 /// with every tool.
 pub fn router(app: Arc<App>) -> Router {
-    router_with(app, tools())
+    let on = app.search.settings.enabled;
+    let specs = tools()
+        .into_iter()
+        .filter(|spec| on || spec.tool.name != "vcon_search")
+        .collect();
+    router_with(app, specs)
 }
 
 /// Every tool, by area.
@@ -516,5 +521,7 @@ fn as_documented(answer: Response, json: bool) -> Response {
     Response::from_parts(parts, body)
 }
 
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;

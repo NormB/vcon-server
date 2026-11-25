@@ -3996,6 +3996,7 @@ dependencies = [
  "parquet",
  "ratatui",
  "rcgen",
+ "regex-lite",
  "reqwest",
  "rmcp",
  "rusqlite",

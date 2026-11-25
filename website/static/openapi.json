@@ -352,6 +352,142 @@
         ]
       }
     },
+    "/vcons/search": {
+      "post": {
+        "operationId": "searchVcons",
+        "summary": "Search the text of the tenant's live vCons first stored in a time window",
+        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The search, at most 4096 bytes",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The hits of the part of the window scanned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad request: bad-query, bad-body or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Search is turned off; no body"
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than limits.body: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not sent as application/json: unsupported-media-type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key or its tenant made its searches for this minute: search-limited, with Retry-After",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the minute ends",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed: internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: search-busy, unavailable or audit-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/vcons/{uuid}": {
       "parameters": [
         {
@@ -5465,6 +5601,8 @@
               "https://vcon-server.com/problems/precondition-required",
               "https://vcon-server.com/problems/quota-exceeded",
               "https://vcon-server.com/problems/rate-limited",
+              "https://vcon-server.com/problems/search-busy",
+              "https://vcon-server.com/problems/search-limited",
               "https://vcon-server.com/problems/timeout",
               "https://vcon-server.com/problems/too-deep",
               "https://vcon-server.com/problems/too-large",
@@ -5535,6 +5673,181 @@
             "type": "string",
             "format": "date-time",
             "description": "When its current version was stored"
+          }
+        }
+      },
+      "SearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "since"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What to find, 1 to 256 characters after trimming"
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "substring",
+              "regex"
+            ],
+            "description": "substring (the default) or regex, a regular expression matched in linear time"
+          },
+          "case": {
+            "type": "string",
+            "enum": [
+              "insensitive",
+              "sensitive"
+            ],
+            "description": "insensitive (the default) or sensitive"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "parties",
+                "subject",
+                "dialog",
+                "analysis"
+              ]
+            },
+            "description": "The parts to match in; all four when left out"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The window's start by first stored time, included"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The window's end, not included; now when left out"
+          },
+          "scan": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "vCons to scan in this call, at most search.max_scan (the default)"
+          },
+          "hits": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Hits to answer in this call, at most search.max_hits (the default)"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of an earlier answer, to go on in the same window"
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "hits",
+          "scanned",
+          "skipped",
+          "unreadable",
+          "changed",
+          "stopped",
+          "next",
+          "window"
+        ],
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "uuid",
+                "version",
+                "stored_at",
+                "updated_at",
+                "parts"
+              ],
+              "properties": {
+                "uuid": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "stored_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "parts": {
+                  "type": "object",
+                  "description": "How many text fields matched, by part; a part with none is left out",
+                  "additionalProperties": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "scanned": {
+            "type": "integer",
+            "description": "vCons looked at"
+          },
+          "skipped": {
+            "type": "object",
+            "description": "vCons not read: encrypted (JWE), too_large (past search.max_vcon_bytes), not_json",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Live vCons whose object did not open"
+          },
+          "changed": {
+            "type": "integer",
+            "description": "Hits dropped because the vCon was replaced or deleted during the search"
+          },
+          "stopped": {
+            "type": "string",
+            "enum": [
+              "end",
+              "scan",
+              "hits",
+              "bytes",
+              "time"
+            ]
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor to go on with; null when the window ended"
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "since": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "until": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
           }
         }
       },

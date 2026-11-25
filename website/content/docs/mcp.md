@@ -1,7 +1,7 @@
 +++
 title = "MCP"
 description = "Connecting an AI agent to vcon-server over MCP, and every tool with its parameters and an example."
-weight = 53
+weight = 54
 
 [extra]
 group = "reference"
@@ -114,6 +114,7 @@ The limits are set in the [configuration](@/docs/configuration.md).
 | [`vcon_store`](#vcon-store) | write | idempotent |
 | [`vcon_get`](#vcon-get) | read | read-only, idempotent |
 | [`vcon_list`](#vcon-list) | read | read-only, idempotent |
+| [`vcon_search`](#vcon-search) | read | read-only, idempotent |
 | [`vcon_replace`](#vcon-replace) | write | none |
 | [`vcon_delete`](#vcon-delete) | delete | destructive, idempotent |
 | [`legal_versions`](#legal-versions) | legal | read-only, idempotent |
@@ -234,6 +235,71 @@ A call and its result, from a test server:
       "version": "f7625482d407046907e3dd0a87a642de"
     }
   ]
+}
+```
+
+### `vcon_search`
+
+Searches the key's tenant's live vCons first stored between since (included) and until (not included, now when left out, RFC 3339) for text in their parties, subject, dialog and analysis, and returns each hit's uuid, version, times and the count of fields matched by part, never the text, with next when the scan stopped before the window's end. Each search and each hit is recorded.
+
+Scope: read. Hints: read-only, idempotent.
+
+Listed only while search is on (`search.enabled`); see [search vCon text](@/docs/search-text.md) for the bounds and what is matched. The tool and `POST /vcons/search` share one rate and one count of running searches.
+
+The result is held to `mcp.response_bytes`, not cut into pages: `hits` is lowered to the hits that fit at their longest (278 bytes each, after 302 bytes for the rest of the answer), and a scan whose `unreadable` uuids would pass the budget stops with `stopped: "bytes"` and `next`. With search on, the server refuses to start with `mcp.response_bytes` under 580 bytes, one answer with one hit. `POST /vcons/search` is held by the `[search]` bounds only.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `case` | string | no | insensitive (the default) or sensitive. |
+| `cursor` | string | no | The next an earlier answer gave, to go on in the same window. |
+| `hits` | integer | no | Hits to answer in this call, at most the server's search.max_hits. |
+| `match` | string | no | substring (the default) or regex, matched in linear time. |
+| `parts` | array | no | Any of parties, subject, dialog, analysis; all four when left out. |
+| `scan` | integer | no | vCons to scan in this call, at most the server's search.max_scan. |
+| `since` | string | yes | The window's start by first stored time, included (RFC 3339). |
+| `text` | string | yes | What to find: 1 to 256 characters after trimming. |
+| `until` | string | no | The window's end, not included (RFC 3339); now when left out. |
+
+A call and its result, from a test server:
+
+```json
+{
+  "arguments": {
+    "since": "2026-10-25T00:00:00Z",
+    "text": "order 4417",
+    "until": "2026-10-26T00:00:00Z"
+  },
+  "name": "vcon_search"
+}
+```
+
+```json
+{
+  "changed": 0,
+  "hits": [
+    {
+      "parts": {
+        "subject": 1
+      },
+      "stored_at": "2026-10-25T12:00:00Z",
+      "updated_at": "2026-10-25T12:00:00Z",
+      "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+      "version": "f7625482d407046907e3dd0a87a642de"
+    }
+  ],
+  "next": null,
+  "scanned": 1,
+  "skipped": {
+    "encrypted": 0,
+    "not_json": 0,
+    "too_large": 0
+  },
+  "stopped": "end",
+  "unreadable": [],
+  "window": {
+    "since": "2026-10-25T00:00:00Z",
+    "until": "2026-10-26T00:00:00Z"
+  }
 }
 ```
 

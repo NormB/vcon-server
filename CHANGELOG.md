@@ -45,6 +45,14 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Release 0.4.19 and earlier refuse a catalog this build opened; a
     PostgreSQL database needs `vcon-server migrate` first.
   - Docs: [On-disk format](https://vcon-server.com/docs/on-disk-format/)
+- **Search a tenant's vCon text in a time window, with nothing indexed.**
+  - Effect: `POST /vcons/search` and the MCP tool `vcon_search` name the
+    vCons whose parties, subject, dialog or analysis hold a text.
+  - Do: Add `[search]` with `enabled = true` to the configuration and
+    restart; a key needs the `read` scope.
+  - Limit: Each call scans at most 1,000 vCons of a 31-day window by
+    default, and a key makes 6 searches a minute.
+  - Docs: [Search vCon text](https://vcon-server.com/docs/search-text/)
 
 ### Changed
 

@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 61
+weight = 62
 
 [extra]
 group = "project"
@@ -364,6 +364,10 @@ release holds yet. Release 0.4.19 does not have these:
   A release up to 0.4.19 refuses a data directory this build has opened,
   and a PostgreSQL database at schema version 16 needs
   `vcon-server migrate` before this build serves it.
+- **Text search.** `POST /vcons/search` and the MCP tool `vcon_search` find
+  the vCons of a tenant's time window whose parties, subject, dialog or
+  analysis hold a text, with nothing indexed; it is off until `[search]`
+  turns it on. See [search vCon text](@/docs/search-text.md).
 
 ## Being built
 

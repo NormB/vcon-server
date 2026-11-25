@@ -171,6 +171,11 @@ pub enum Action {
     SessionRead,
     /// A session ended by its user.
     SessionEnd,
+    /// A search of the tenant's vCon text (`POST /vcons/search`); its
+    /// target is the window searched, never the text.
+    Search,
+    /// A vCon a search answered as a hit, under its version.
+    SearchHit,
 }
 
 impl Action {
@@ -245,6 +250,8 @@ impl Action {
             Action::SessionStart => "session_start",
             Action::SessionRead => "session_read",
             Action::SessionEnd => "session_end",
+            Action::Search => "search",
+            Action::SearchHit => "search_hit",
         }
     }
 }
@@ -872,6 +879,8 @@ mod tests {
             Action::SessionStart => "session_start",
             Action::SessionRead => "session_read",
             Action::SessionEnd => "session_end",
+            Action::Search => "search",
+            Action::SearchHit => "search_hit",
         };
         let every = [
             Action::Create,
@@ -942,6 +951,8 @@ mod tests {
             Action::SessionStart,
             Action::SessionRead,
             Action::SessionEnd,
+            Action::Search,
+            Action::SearchHit,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for action in every {

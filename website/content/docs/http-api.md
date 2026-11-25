@@ -1,7 +1,7 @@
 +++
 title = "HTTP API"
 description = "Every route: the scope it needs, what it takes, and what it answers."
-weight = 51
+weight = 52
 
 [extra]
 group = "reference"
@@ -63,6 +63,7 @@ group = "reference"
 |---|---|---|---|
 | `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
+| `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` while search is off |
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
 | `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` |
 | `DELETE /vcons/{uuid}` | `delete` | | `204`, also when already deleted or purged |
@@ -134,6 +135,51 @@ while :; do
   page=$(curl -s "https://vcon.example.com/vcons?$query&cursor=$next" -H "Authorization: Bearer $KEY")
 done
 ```
+
+### Searching
+
+`POST /vcons/search` finds the key's tenant's live vCons, first stored in a
+time window, whose parties, subject, dialog or analysis hold a text. It is
+off until `search.enabled` turns it on (see
+[configuration](@/docs/configuration.md)). The server decrypts each vCon of
+the window in memory and keeps no index. The answer names each hit and how
+many text fields of each part matched, never the text:
+
+```json
+{
+  "hits": [
+    {
+      "parts": {"dialog": 1},
+      "stored_at": "2026-11-24T12:00:00Z",
+      "updated_at": "2026-11-24T12:00:00Z",
+      "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc90",
+      "version": "4f0c4b0a1d2e3f405162738495a6b7c8"
+    }
+  ],
+  "scanned": 1,
+  "skipped": {"encrypted": 0, "too_large": 0, "not_json": 0},
+  "unreadable": [],
+  "changed": 0,
+  "stopped": "end",
+  "next": null,
+  "window": {"since": "2026-11-24T00:00:00Z", "until": "2026-11-25T00:00:00Z"}
+}
+```
+
+- The body is JSON of at most 4096 bytes, so the text is in no URL or access
+  log. Its fields, the bounds and what is matched are on
+  [search vCon text](@/docs/search-text.md).
+- `stopped` is `end` when the window holds no more vCons, else `scan`,
+  `hits`, `bytes` or `time`, with `next`: send the same body again with
+  `cursor` set to it.
+- `unreadable` names a live vCon whose object did not open; `changed` counts
+  hits dropped because the vCon was replaced or deleted during the search.
+- Each search is recorded as `search`, and each hit as `search_hit`, before
+  the answer is sent.
+- Refusals: [`bad-query`](@/problems/bad-query.md) (400),
+  [`forbidden`](@/problems/forbidden.md) (403, also for an operator key),
+  [`search-limited`](@/problems/search-limited.md) (429, with
+  `Retry-After`), [`search-busy`](@/problems/search-busy.md) (503).
 
 ## Reveals
 

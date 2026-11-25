@@ -149,6 +149,14 @@ impl World {
             // request with a session cookie is refused before the registry
             // is read.
             origin: None,
+            // Search on, so POST /vcons/search's body is fuzzed too.
+            search: vcon_server::search::Search {
+                settings: vcon_server::search::Settings {
+                    enabled: true,
+                    ..vcon_server::search::Settings::DEFAULT
+                },
+                gate: vcon_server::search::Gate::default(),
+            },
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()

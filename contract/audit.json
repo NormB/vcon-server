@@ -51,6 +51,8 @@
     "reveal_subject",
     "role_cap_read",
     "role_cap_set",
+    "search",
+    "search_hit",
     "session_end",
     "session_read",
     "session_start",

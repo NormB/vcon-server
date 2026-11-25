@@ -52,6 +52,9 @@ mod purge;
 mod read_race_tests;
 mod rekey;
 mod rewrite;
+mod search;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod statement_tests;
 #[cfg(test)]
@@ -69,8 +72,11 @@ pub use backup::{BackupError, Copied, TRIES};
 pub use examine::{Examination, ExamineError};
 pub use export::KeptVersion;
 pub use legal::{Legal, VersionInfo};
+pub(crate) use list::time_bound;
 pub use list::{Cursor, ListQuery, Listed, Listing};
 pub use purge::{Kept, PurgeReport, due};
+pub use search::{Found, Hit, Stopped};
+pub(crate) use search::{frame_most, hit_most, hits_within};
 
 /// Who is calling, for the audit record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1140,6 +1146,12 @@ impl Store {
         read.map(|()| out).map_err(io)
     }
 
+    /// The time by the Store's clock, the one its records are written at:
+    /// where a search that names no end ends.
+    pub(crate) fn now(&self) -> time::OffsetDateTime {
+        self.clock.now()
+    }
+
     /// Records, in a transaction of its own, an action on the tenant taken
     /// elsewhere, such as a change to its retention period.
     pub fn log(&self, entry: &Entry) -> Result<(), StoreError> {
@@ -1261,6 +1273,12 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn records(&self) -> Vec<serde_json::Value> {
         crate::audit::testing::exported(&self.conn(), None)
+    }
+
+    /// Runs `hook` in every search after each vCon it scans.
+    #[cfg(test)]
+    pub(crate) fn on_scanned(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.hooks.scanned.lock().expect("hook") = Some(hook);
     }
 
     /// Counts, in a transaction of its own, an event the tenant's log
@@ -1634,6 +1652,9 @@ pub(crate) mod tests {
     /// What a hook that runs once inside the Store is given: the Store.
     pub(crate) type StoreHook = Box<dyn FnOnce(&Store) + Send>;
 
+    /// What a search runs after each snapshot, with the rows it read.
+    pub(crate) type ChunkHook = Arc<dyn Fn(usize) + Send + Sync>;
+
     /// Test-only points where a test can step in.
     #[derive(Default)]
     pub(super) struct Hooks {
@@ -1669,6 +1690,11 @@ pub(crate) mod tests {
         /// time passing on the clock, which no test can make a database's
         /// clock do.
         pub(super) clock_steps: Mutex<Vec<i64>>,
+        /// Runs in a search after each vCon it scans, outside any
+        /// transaction.
+        pub(super) scanned: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        /// Runs in a search after each snapshot, with the rows it read.
+        pub(super) chunk: Mutex<Option<ChunkHook>>,
     }
 
     impl Store {

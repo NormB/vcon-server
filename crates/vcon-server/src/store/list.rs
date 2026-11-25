@@ -24,6 +24,13 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    /// A cursor to size an answer by: every cursor's text has the same
+    /// length, 24 bytes in unpadded base64url.
+    pub(crate) const ANY: Cursor = Cursor {
+        stored_at: i64::MAX,
+        uuid: Uuid::max(),
+    };
+
     /// The cursor of a page that ends at `last`.
     pub fn after(last: &Listed) -> Cursor {
         Cursor {
@@ -178,7 +185,7 @@ impl Store {
 
 /// A time a query bounds the list by: RFC 3339, within what the catalog's
 /// nanoseconds hold.
-fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
+pub(crate) fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
     let at = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| BadQuery)?;
     // The catalog holds a store time as i64 nanoseconds, about 1677 to
     // 2262. A bound past either end says the same of every time it holds
@@ -191,7 +198,7 @@ fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
     OffsetDateTime::from_unix_timestamp_nanos(held).map_err(|_| BadQuery)
 }
 
-fn rfc3339(at: OffsetDateTime) -> String {
+pub(super) fn rfc3339(at: OffsetDateTime) -> String {
     at.to_offset(time::UtcOffset::UTC)
         .format(&Rfc3339)
         .expect("every time a catalog holds formats")
@@ -200,7 +207,7 @@ fn rfc3339(at: OffsetDateTime) -> String {
 /// The page itself, read in `tx`. One row past the limit says whether a
 /// next page exists. A live uuid whose current version has no row is
 /// damage, never left out quietly.
-fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
+pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
     let found = tx.page(&PageQuery {
         before: query.cursor.map(|c| (c.stored_at, c.uuid)),
         since: query.since.map(nanos),

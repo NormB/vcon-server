@@ -18,6 +18,10 @@ use vcon_server::retention::Retention;
 use vcon_server::tenants::Tenants;
 
 const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+/// A party's name in A.4, so its search hits.
+const HIT_TERM: &str = "Alice";
+const MISS_TERM: &str = "zebra-term-7c1d";
+const REFUSED_TERM: &str = "quokka-term-91e4";
 
 /// Collects what the log writes.
 #[derive(Clone, Default)]
@@ -86,6 +90,13 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         rates: vcon_server::limits::Gate::new(vcon_server::config::RateLimits::default()),
         quotas: vcon_server::limits::Quotas::default(),
         origin: None,
+        search: vcon_server::search::Search {
+            settings: vcon_server::search::Settings {
+                enabled: true,
+                ..vcon_server::search::Settings::DEFAULT
+            },
+            gate: vcon_server::search::Gate::default(),
+        },
     });
 
     let made =
@@ -122,6 +133,18 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("A.4");
+    // A search's text is in its body only: a hit, a miss and a refused
+    // request each carry a term the log must not hold.
+    let since = (time::OffsetDateTime::now_utc() - time::Duration::days(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("RFC 3339");
+    let search = |asked: serde_json::Value| {
+        client
+            .post(url("/vcons/search"))
+            .bearer_auth(&token)
+            .header("content-type", "application/json")
+            .body(asked.to_string())
+    };
     let requests = [
         client
             .post(url("/vcons"))
@@ -130,6 +153,9 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         client
             .get(url(&format!("/vcons/{UUID}")))
             .bearer_auth(&token),
+        search(serde_json::json!({"text": HIT_TERM, "since": since})),
+        search(serde_json::json!({"text": MISS_TERM, "since": since})),
+        search(serde_json::json!({"text": REFUSED_TERM, "since": since, "limit": 1})),
         client
             .put(url(&format!("/vcons/{UUID}")))
             .bearer_auth(&token)
@@ -144,13 +170,27 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             .bearer_auth(&token),
     ];
     let mut statuses = Vec::new();
+    let mut answers = Vec::new();
     for request in requests {
-        statuses.push(request.send().await.expect("an answer").status().as_u16());
+        let answer = request.send().await.expect("an answer");
+        statuses.push(answer.status().as_u16());
+        answers.push(answer.text().await.expect("a body"));
     }
     assert_eq!(
         statuses,
-        [201, 200, 412, 204, 200, 404],
-        "store, read, a put whose if-match is not the version, delete, health, an unknown path"
+        [201, 200, 200, 200, 400, 412, 204, 200, 404],
+        "store, read, a search that hits, one that misses, a refused search, a put whose \
+         if-match is not the version, delete, health, an unknown path"
+    );
+    assert!(
+        answers[2].contains(UUID),
+        "the search hit the stored vCon: {}",
+        answers[2]
+    );
+    assert!(
+        !answers[3].contains(UUID),
+        "the other search missed: {}",
+        answers[3]
     );
     stop.send(()).expect("stop");
     server.await.expect("joins").expect("serves");
@@ -163,6 +203,9 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
     let expected = [
         ("POST", "/vcons", 201),
         ("GET", "/vcons/{uuid}", 200),
+        ("POST", "/vcons/search", 200),
+        ("POST", "/vcons/search", 200),
+        ("POST", "/vcons/search", 400),
         ("PUT", "/vcons/{uuid}", 412),
         ("DELETE", "/vcons/{uuid}", 204),
         ("GET", "/health", 200),
@@ -181,6 +224,9 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         ("the vCon's uuid", UUID),
         ("the tenant's id", &tenant.to_string()),
         ("the key's id", &key.id.to_string()),
+        ("the text of a search that hit", HIT_TERM),
+        ("the text of a search that missed", MISS_TERM),
+        ("the text of a refused search", REFUSED_TERM),
     ] {
         assert!(!logged.contains(secret), "{what} is in the log");
     }

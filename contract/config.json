@@ -290,6 +290,56 @@
       "required": "no",
       "type": "integer"
     },
+    "search.concurrent": {
+      "default": "`2`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.enabled": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "search.max_bytes": {
+      "default": "`268435456`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.max_hits": {
+      "default": "`100`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.max_scan": {
+      "default": "`1000`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.max_seconds": {
+      "default": "`5`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.max_vcon_bytes": {
+      "default": "`16777216`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.max_window_days": {
+      "default": "`31`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.per_key_per_minute": {
+      "default": "`6`",
+      "required": "no",
+      "type": "integer"
+    },
+    "search.per_tenant_per_minute": {
+      "default": "`30`",
+      "required": "no",
+      "type": "integer"
+    },
     "storage.objects": {
       "default": "`local`",
       "required": "no",

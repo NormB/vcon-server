@@ -77,6 +77,7 @@ pub mod retention;
 pub mod reveal;
 pub mod roles;
 pub mod runtime;
+pub mod search;
 pub(crate) mod secret_file;
 #[expect(
     clippy::missing_errors_doc,

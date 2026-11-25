@@ -652,6 +652,92 @@
       },
       "scope": "write"
     },
+    "vcon_search": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The arguments of `vcon_search`: the body of `POST /vcons/search`. The\ntool reads them by that route's one rule (`search::Query::from_json`);\nthis type gives the schema `tools/list` shows.",
+        "properties": {
+          "case": {
+            "description": "insensitive (the default) or sensitive.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "description": "The next an earlier answer gave, to go on in the same window.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hits": {
+            "description": "Hits to answer in this call, at most the server's search.max_hits.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "match": {
+            "description": "substring (the default) or regex, matched in linear time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parts": {
+            "description": "Any of parties, subject, dialog, analysis; all four when left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scan": {
+            "description": "vCons to scan in this call, at most the server's search.max_scan.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "since": {
+            "description": "The window's start by first stored time, included (RFC 3339).",
+            "type": "string"
+          },
+          "text": {
+            "description": "What to find: 1 to 256 characters after trimming.",
+            "type": "string"
+          },
+          "until": {
+            "description": "The window's end, not included (RFC 3339); now when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "since"
+        ],
+        "title": "SearchArgs",
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      },
+      "scope": "read"
+    },
     "vcon_store": {
       "arguments": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

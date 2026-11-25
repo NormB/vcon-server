@@ -1232,14 +1232,14 @@ class ConfigPasses(unittest.TestCase):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(cd.config_changes(d, copy.deepcopy(d)), [], "contract/config.json compared with itself")
 
-    def test_the_snapshot_in_the_tree_holds_the_76_keys_of_the_full_file(self):
+    def test_the_snapshot_in_the_tree_holds_the_86_keys_of_the_full_file(self):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
-        self.assertEqual(len(d["keys"]), 76, "config.rs FULL sets 76 keys")
+        self.assertEqual(len(d["keys"]), 86, "config.rs FULL sets 86 keys")
 
     def test_the_snapshot_in_the_tree_reads_every_key(self):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
         found = cd.config_changes(d, {"keys": {}})
-        self.assertEqual(len(found), 76, "each key's removal is one change")
+        self.assertEqual(len(found), 86, "each key's removal is one change")
         self.assertTrue(all(c.kind == "breaking" for c in found), found)
 
     def test_an_optional_key_added_is_additive(self):
@@ -1508,14 +1508,14 @@ class McpPasses(unittest.TestCase):
         d = json.loads(MCP_SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(cd.mcp_changes(d, copy.deepcopy(d)), [], "contract/mcp.json compared with itself")
 
-    def test_the_snapshot_in_the_tree_holds_the_19_tools(self):
+    def test_the_snapshot_in_the_tree_holds_the_20_tools(self):
         d = json.loads(MCP_SNAPSHOT.read_text(encoding="utf-8"))
-        self.assertEqual(len(d["tools"]), 19, "mcp.md lists 19 tools")
+        self.assertEqual(len(d["tools"]), 20, "mcp.md lists 20 tools")
 
     def test_the_snapshot_in_the_tree_reads_every_tool(self):
         d = json.loads(MCP_SNAPSHOT.read_text(encoding="utf-8"))
         found = cd.mcp_changes(d, {"tools": {}})
-        self.assertEqual([c.message for c in found], ["tool removed"] * 19, found)
+        self.assertEqual([c.message for c in found], ["tool removed"] * 20, found)
 
     def test_a_tool_added_is_additive(self):
         d = mcp_changed(lambda d: d["tools"].update({"vcon_count": {"arguments": args({}), "hints": hints(),

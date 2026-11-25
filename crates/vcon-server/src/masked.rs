@@ -79,7 +79,7 @@ const LINKED: [(&str, &str); 3] = [
 
 /// Base64url as a browser's `atob` reads it: no padding needed, and bits
 /// after the last whole byte ignored.
-const FORGIVING: GeneralPurpose = GeneralPurpose::new(
+pub(crate) const FORGIVING: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
     GeneralPurposeConfig::new()
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
@@ -117,8 +117,9 @@ fn decoded(value: Option<&Value>) -> Option<Map<String, Value>> {
 
 /// The vCon object a body holds, for reading its parts: the body itself,
 /// or a signed vCon's payload. None for an encrypted vCon and for anything
-/// that is not a JSON object.
-fn readable(text: &str) -> Option<Map<String, Value>> {
+/// that is not a JSON object. Search (search.rs) reads vCons by this rule
+/// too.
+pub(crate) fn readable(text: &str) -> Option<Map<String, Value>> {
     let Ok(Value::Object(vcon)) = serde_json::from_str::<Value>(text) else {
         return None;
     };

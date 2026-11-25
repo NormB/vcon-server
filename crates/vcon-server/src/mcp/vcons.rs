@@ -45,6 +45,20 @@ pub(super) fn specs() -> Vec<Spec> {
             run: list,
         },
         Spec {
+            tool: tool::<SearchArgs>(
+                "vcon_search",
+                "Searches the key's tenant's live vCons first stored between since \
+                 (included) and until (not included, now when left out, RFC 3339) for text \
+                 in their parties, subject, dialog and analysis, and returns each hit's \
+                 uuid, version, times and the count of fields matched by part, never the \
+                 text, with next when the scan stopped before the window's end. Each \
+                 search and each hit is recorded.",
+                read,
+            ),
+            action: Action::Search,
+            run: search,
+        },
+        Spec {
             tool: tool::<StoreArgs>(
                 "vcon_store",
                 "Stores a new vCon, given as its JSON text, in the key's tenant, and returns \
@@ -86,6 +100,56 @@ pub(super) fn specs() -> Vec<Spec> {
             run: delete,
         },
     ]
+}
+
+/// The arguments of `vcon_search`: the body of `POST /vcons/search`. The
+/// tool reads them by that route's one rule (`search::Query::from_json`);
+/// this type gives the schema `tools/list` shows.
+#[derive(Debug, Clone, Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "the schema only: search::Query::from_json reads the arguments"
+)]
+pub(super) struct SearchArgs {
+    /// What to find: 1 to 256 characters after trimming.
+    text: String,
+    /// substring (the default) or regex, matched in linear time.
+    #[serde(rename = "match")]
+    mode: Option<String>,
+    /// insensitive (the default) or sensitive.
+    case: Option<String>,
+    /// Any of parties, subject, dialog, analysis; all four when left out.
+    parts: Option<Vec<String>>,
+    /// The window's start by first stored time, included (RFC 3339).
+    since: String,
+    /// The window's end, not included (RFC 3339); now when left out.
+    until: Option<String>,
+    /// vCons to scan in this call, at most the server's search.max_scan.
+    scan: Option<u64>,
+    /// Hits to answer in this call, at most the server's search.max_hits.
+    hits: Option<u64>,
+    /// The next an earlier answer gave, to go on in the same window.
+    cursor: Option<String>,
+}
+
+fn search<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
+    Box::pin(async move {
+        let at = opened(server, caller, Scope::Read).await?;
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let body = Value::Object(args);
+        let budget = Some(server.app.mcp.response_bytes);
+        api::search_route::searched(&server.app, caller.key, tenant, at.store, &body, budget)
+            .await
+            .map_err(|unanswered| {
+                if unanswered.kept {
+                    Outcome::Answered(unanswered.problem)
+                } else {
+                    Outcome::Refused(unanswered.problem)
+                }
+            })
+    })
 }
 
 /// The arguments of `vcon_store`.

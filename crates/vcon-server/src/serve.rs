@@ -820,6 +820,10 @@ fn app_from(config: &Config, tenants: Arc<Tenants>, plane: Plane) -> App {
         rates: crate::limits::Gate::new(config.rates),
         quotas: crate::limits::Quotas::new(config.quota),
         origin: origin_for(config, plane),
+        search: crate::search::Search {
+            settings: config.search,
+            gate: crate::search::Gate::default(),
+        },
     }
 }
 
@@ -1031,6 +1035,11 @@ mod tests {
                 calls_per_second: 3,
                 concurrent: 4,
                 response_bytes: 5,
+            },
+            search: crate::search::Settings {
+                enabled: true,
+                max_scan: 6,
+                ..crate::search::Settings::DEFAULT
             },
             reports: crate::api::ReportLimits::DEFAULT,
             rates: crate::config::RateLimits::default(),

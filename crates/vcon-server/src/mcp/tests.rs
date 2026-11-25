@@ -53,11 +53,25 @@ pub(super) async fn serving(
     serving_on(routes, limits, crate::access::Plane::Both).await
 }
 
-/// [`serving`], on a listener of `plane`.
+/// [`serving`], on a listener of `plane`, with search on.
 pub(super) async fn serving_on(
     routes: fn(Arc<App>) -> axum::Router,
     limits: crate::mcp::Limits,
     plane: crate::access::Plane,
+) -> Server {
+    let search = crate::search::Settings {
+        enabled: true,
+        ..crate::search::Settings::DEFAULT
+    };
+    serving_searching(routes, limits, plane, search).await
+}
+
+/// [`serving_on`], with search set by `search`.
+pub(super) async fn serving_searching(
+    routes: fn(Arc<App>) -> axum::Router,
+    limits: crate::mcp::Limits,
+    plane: crate::access::Plane,
+    search: crate::search::Settings,
 ) -> Server {
     let dir = tempfile::tempdir().expect("temp dir");
     let tenants = Arc::new(
@@ -87,6 +101,10 @@ pub(super) async fn serving_on(
         rates: crate::limits::Gate::new(crate::config::RateLimits::default()),
         quotas: crate::limits::Quotas::default(),
         origin: None,
+        search: crate::search::Search {
+            settings: search,
+            gate: crate::search::Gate::default(),
+        },
     });
     let made =
         rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("a certificate");
@@ -1561,7 +1579,10 @@ mod read {
                 .collect()
         };
         for (scopes, want) in [
-            (vec![Scope::Read], vec!["vcon_get", "vcon_list"]),
+            (
+                vec![Scope::Read],
+                vec!["vcon_get", "vcon_list", "vcon_search"],
+            ),
             (
                 vec![Scope::Legal],
                 vec![
@@ -2395,7 +2416,7 @@ mod tool_pages {
     use super::*;
 
     /// The fewest tool sections the page may hold.
-    const FLOOR: usize = 19;
+    const FLOOR: usize = 20;
 
     /// Result members whose values differ on every run; only their type is
     /// compared.
@@ -3167,7 +3188,7 @@ mod contract {
             registered.iter().collect::<Vec<_>>(),
             "each tool once, in name order"
         );
-        assert_eq!(held.len(), 19, "mcp.md lists 19 tools");
+        assert_eq!(held.len(), 20, "mcp.md lists 20 tools");
     }
 
     #[test]

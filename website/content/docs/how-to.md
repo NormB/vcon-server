@@ -68,6 +68,9 @@ shows. `scripts/docs_test.py` runs them. See
 - [Read the audit logs](@/docs/read-audit-logs.md): a tenant's log and the
   admin log, with a command on the host and over HTTPS a page at a time,
   and who revealed which part of a vCon.
+- [Search vCon text](@/docs/search-text.md): turn search on, find the
+  vCons of a time window whose parties, subject, dialog or analysis hold a
+  text, over HTTPS and MCP, follow the cursor, and read the audit records.
 - [Export to Parquet](@/docs/export-parquet.md): a tenant's vCons as
   Parquet files in a directory or a bucket, beside a running server, the
   clear columns each metadata level adds, a read with DuckDB, and what each

@@ -1,7 +1,7 @@
 +++
 title = "Durability"
 description = "When an answered request is on disk: how the SQLite catalog syncs its commits, what a killed process and a power cut keep, what happens when a sync fails, and how to run the crash test."
-weight = 50
+weight = 51
 
 [extra]
 group = "concepts"

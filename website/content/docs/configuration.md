@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every key of the configuration file, its default, and why the default is what it is."
-weight = 56
+weight = 57
 
 [extra]
 group = "reference"
@@ -86,7 +86,17 @@ allowed a group to write them. To check a host before an upgrade, see
 | `supported_critical` | Extension names accepted in a vCon's `critical` list, for all tenants | none |
 | `mcp.calls_per_second` | MCP tool calls one key may make in each one-second window | `100` |
 | `mcp.concurrent` | MCP tool calls running at once on the server | `100` |
-| `mcp.response_bytes` | Largest MCP tool result, in bytes; a longer list or vCon comes in pages | `1048576` (1 MiB) |
+| `mcp.response_bytes` | Largest MCP tool result, in bytes; a longer list or vCon comes in pages; with search on, at least `580`, one `vcon_search` answer with one hit | `1048576` (1 MiB) |
+| `search.enabled` | Whether `POST /vcons/search` is served and the MCP tool `vcon_search` listed (see [search vCon text](@/docs/search-text.md)). Off, the route answers 404 | `false` |
+| `search.max_window_days` | Longest window one search may name, in days, from 1 to 366 | `31` |
+| `search.max_scan` | Most vCons one search call scans, from 1 to 10000 | `1000` |
+| `search.max_hits` | Most hits one search call answers, from 1 to 1000 | `100` |
+| `search.max_bytes` | Most decrypted bytes one search call reads, from 1 to 1073741824 (1 GiB) | `268435456` (256 MiB) |
+| `search.max_vcon_bytes` | Largest vCon, inflated, that a search reads, from 1 to `limits.inflated`; a larger one is counted in `skipped.too_large`. Unset, it is 16 MiB, or `limits.inflated` when that is less | `16777216` (16 MiB) |
+| `search.max_seconds` | Longest one search call runs, in seconds, from 1 to 30 | `5` |
+| `search.per_key_per_minute` | Searches one key may make in a minute, from 1 to 600; one past it is refused with [`search-limited`](@/problems/search-limited.md) | `6` |
+| `search.per_tenant_per_minute` | Searches one tenant's keys may make in a minute, from 1 to 6000 | `30` |
+| `search.concurrent` | Searches running at once on the server, from 1 to the host's cores; one tenant runs one at a time. One past it is refused with [`search-busy`](@/problems/search-busy.md) | `2` |
 | `storage.objects` | Where the sealed vCon objects are kept: `local`, beside each tenant's catalog in `data_dir`, or `s3`, in an S3-compatible bucket (see [Storage](#storage)) | `local` |
 | `storage.s3.endpoint` | URL of the S3-compatible service, `https://`; absent means AWS S3 for the region | none |
 | `storage.s3.region` | Region name, used in request signing | required with `s3` |
@@ -252,6 +262,18 @@ idle = 120
 calls_per_second = 100
 concurrent = 100
 response_bytes = 1048576
+
+[search]
+enabled = false
+max_window_days = 31
+max_scan = 1000
+max_hits = 100
+max_bytes = 268435456
+max_vcon_bytes = 16777216
+max_seconds = 5
+per_key_per_minute = 6
+per_tenant_per_minute = 30
+concurrent = 2
 ```
 
 A key left out of a table that is present takes its default; the others keep
