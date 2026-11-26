@@ -30,6 +30,9 @@ use crate::store::{OpenError, Store};
 #[cfg(test)]
 mod backend_wrap_tests;
 mod backup;
+mod cache;
+#[cfg(test)]
+mod cache_tests;
 mod examine;
 pub(crate) mod key_life;
 #[cfg(test)]
@@ -50,6 +53,7 @@ mod tenant_admin;
 mod users;
 
 pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
+pub use cache::CacheBounds;
 pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExamination, Unexamined};
 pub use key_life::KeyLife;
 pub use keys::{KeyInfo, NewKey};
@@ -451,7 +455,13 @@ pub enum Removal {
 
 /// A tenant's Store as the registry holds it.
 enum Slot {
-    Open(Arc<Store>),
+    Open {
+        store: Arc<Store>,
+        /// When the Store was opened, so its tenant key unwrapped.
+        unwrapped_at: OffsetDateTime,
+        /// When a request last took the Store.
+        last_used: OffsetDateTime,
+    },
     /// Being removed: no new handle is handed out.
     Closing,
 }
@@ -502,6 +512,16 @@ fn removal_entry(who: Actor, id: TenantId) -> impl Fn(u16) -> Entry {
     }
 }
 
+/// What a pass of [`Tenants::close_idle`] closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Closed {
+    /// Stores closed, their keys dropped.
+    pub closed: usize,
+    /// Of those, the ones whose last commits did not all become durable
+    /// (a sync failed); each is logged as a catalog error.
+    pub failed: usize,
+}
+
 /// The registry of tenants.
 pub struct Tenants {
     /// Where each tenant's catalog and objects are kept.
@@ -524,6 +544,9 @@ pub struct Tenants {
     /// How many tenant keys `key_order` unwraps at once
     /// (`key_wrap.start_parallel`).
     start_parallel: std::sync::atomic::AtomicUsize,
+    /// How long a Store may stay open unused and how many may be open
+    /// (`key_wrap.idle_close_after`, `key_wrap.max_open_tenants`).
+    bounds: Mutex<CacheBounds>,
     #[cfg(test)]
     hooks: tests::Hooks,
 }
@@ -667,6 +690,7 @@ impl Tenants {
             clock,
             no_expiry: std::sync::atomic::AtomicBool::new(true),
             start_parallel: std::sync::atomic::AtomicUsize::new(8),
+            bounds: Mutex::new(CacheBounds::default()),
             #[cfg(test)]
             hooks: tests::Hooks::default(),
         }
@@ -1130,14 +1154,121 @@ impl Tenants {
         // The Store is opened under this lock, so it is opened once: a
         // second open's recovery could remove a write's temporary file.
         let mut stores = self.stores();
-        match stores.get(&id) {
-            Some(Slot::Open(store)) => return Ok(store.clone()),
+        match stores.get_mut(&id) {
+            Some(Slot::Open {
+                store, last_used, ..
+            }) => {
+                *last_used = self.clock.now();
+                return Ok(store.clone());
+            }
             Some(Slot::Closing) => return Err(TenantError::Closing.into()),
             None => {}
         }
         let store = Arc::new(self.open_store(id)?);
-        stores.insert(id, Slot::Open(store.clone()));
+        let now = self.clock.now();
+        stores.insert(
+            id,
+            Slot::Open {
+                store: store.clone(),
+                unwrapped_at: now,
+                last_used: now,
+            },
+        );
+        // `store` is held here, so the trim never closes the Store it opened.
+        if self.cache_bounds().max_open_tenants.is_some() {
+            self.close_in(&mut stores);
+        }
         Ok(store)
+    }
+
+    /// Closes the Stores [`cache::to_close`] names, under the stores lock:
+    /// no handle can be taken from a Store whose only holder is the map
+    /// while the lock is held, and a request for a tenant being closed
+    /// waits for the lock and then opens its Store afresh, so two Stores
+    /// of one tenant are never open at once. Each close waits for the
+    /// Store's commits to become durable (`Store::close`); a failure is
+    /// logged as a catalog error and the Store is dropped all the same,
+    /// its keys zeroed.
+    fn close_in(&self, stores: &mut HashMap<TenantId, Slot>) -> Closed {
+        let open: Vec<cache::Open> = stores
+            .iter()
+            .filter_map(|(id, slot)| match slot {
+                Slot::Open {
+                    store, last_used, ..
+                } => Some(cache::Open {
+                    id: *id,
+                    last_used: *last_used,
+                    in_use: Arc::strong_count(store) > 1,
+                }),
+                Slot::Closing => None,
+            })
+            .collect();
+        let now = self.clock.now();
+        let mut done = Closed::default();
+        for id in cache::to_close(&open, now, self.cache_bounds()) {
+            let Some(Slot::Open {
+                store,
+                unwrapped_at,
+                ..
+            }) = stores.remove(&id)
+            else {
+                continue;
+            };
+            done.closed += 1;
+            let closed = store.close();
+            #[cfg(test)]
+            let closed = {
+                let mut results = self.hooks.close_results.lock().expect("hook");
+                if results.is_empty() {
+                    closed
+                } else {
+                    results.remove(0)
+                }
+            };
+            if let Err(error) = closed {
+                done.failed += 1;
+                tracing::error!(
+                    tenant = %id,
+                    error = ?error,
+                    "a tenant's catalog did not sync all its commits as its Store closed"
+                );
+            }
+            drop(store);
+            tracing::debug!(
+                tenant = %id,
+                open_for_s = (now - unwrapped_at).whole_seconds(),
+                "a tenant's Store closed, its keys dropped"
+            );
+        }
+        done
+    }
+
+    /// Bounds how long a Store may stay open unused and how many may be
+    /// open at once; the next open, and each [`Tenants::close_idle`],
+    /// keeps to them.
+    pub fn set_cache_bounds(&self, bounds: CacheBounds) {
+        // A plain value, whole after any panic: a poisoned lock is used.
+        *self
+            .bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = bounds;
+    }
+
+    /// The bounds [`Tenants::set_cache_bounds`] set: none unless set.
+    #[must_use]
+    pub fn cache_bounds(&self) -> CacheBounds {
+        *self
+            .bounds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Closes each Store idle past the bounds, and the least recently used
+    /// past `max_open_tenants`. A Store some handle still holds is left
+    /// open, for a later pass.
+    pub fn close_idle(&self) -> Closed {
+        let mut stores = self.stores();
+        self.close_in(&mut stores)
     }
 
     /// Opens the tenant's Store under the key its row holds. Its callers
@@ -1184,7 +1315,7 @@ impl Tenants {
             return Err(TenantError::Closing);
         }
         let store = match stores.insert(id, Slot::Closing) {
-            Some(Slot::Open(store)) => Some(store),
+            Some(Slot::Open { store, .. }) => Some(store),
             _ => None,
         };
         Ok(Draining { id, store })
@@ -1441,6 +1572,11 @@ mod tests {
         /// ([`Tenants::now_in`], recovery's too), one per reading, in
         /// order, as for a Store.
         pub(super) clock_steps: Mutex<Vec<i64>>,
+        /// The answer the next closes of an idle Store get in place of
+        /// `Store::close`'s own, one per close: a local Store's catalog
+        /// syncs inside SQLite's COMMIT, which CrashFs cannot fail, and
+        /// the catalog's own failed close is tested in backend/local.rs.
+        pub(super) close_results: Mutex<Vec<Result<(), crate::store::StoreError>>>,
     }
 
     /// What a background job runs as it begins its step for a tenant, with
