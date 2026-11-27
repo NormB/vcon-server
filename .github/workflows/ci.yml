@@ -59,6 +59,9 @@ jobs:
       - name: Tests
         # Every command locks all of its memory before it reads a key, and the
         # tests run the binary; the runner's default lock limit is too small.
+        # Ended before the job (scripts/test_ci_step_bounds.py): the longest
+        # of 30 green runs took 338 s (2026-11-26).
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
@@ -159,6 +162,9 @@ jobs:
         run: python3 -I scripts/clippy_features.py run backend
       - name: Backend tests
         # The serve test runs the binary, which locks all of its memory.
+        # Ended before the job (scripts/test_ci_step_bounds.py): the longest
+        # of 30 green runs took 80 s (2026-11-26).
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
@@ -255,6 +261,9 @@ jobs:
           done
       - name: Backend tests
         # The serve test runs the binary, which locks all of its memory.
+        # Ended before the job (scripts/test_ci_step_bounds.py): the longest
+        # of 30 green runs took 78 s (2026-11-26).
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
@@ -336,11 +345,30 @@ jobs:
         # tests load what each release wrote in PostgreSQL and RustFS into
         # a database and a bucket of their own and serve it with this build
         # (tests/formats.rs holds this line).
+        # On 2026-11-20 this step stopped reporting and ran out the job's 45
+        # minutes, and its log was lost (backlog CI-PG16-JOB-LOST). So it is
+        # ended before the job (the longest of 30 green runs took 1088 s,
+        # 2026-11-26), and scripts/ci_sampler.py logs the host's memory and
+        # the servers' resident and locked memory every 30 s, into the job
+        # log and into a file the next step uploads
+        # (scripts/test_ci_step_bounds.py holds both).
+        timeout-minutes: 30
         run: |
           set -euo pipefail
+          python3 -I scripts/ci_sampler.py "$RUNNER_TEMP/memory-samples.log" &
+          sampler=$!
+          trap 'kill -TERM "$sampler" 2>/dev/null || true; wait "$sampler" || true' EXIT
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
           scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --lib "backend::postgres::" "backend::catalog_tests::" "config::"
           scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --test serve --test rotation --test formats "postgres::"
+      - name: Keep the memory samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-samples-postgres-${{ matrix.postgres.major }}
+          path: ${{ runner.temp }}/memory-samples.log
+          if-no-files-found: warn
+          retention-days: 14
       # Every live test drops the database it made: a server that kept
       # them filled its shared memory after some thousands (2026-11-12).
       - name: No test left a database on the server
@@ -388,7 +416,10 @@ jobs:
         # the action fetches it through the one pinned-download rule.
         uses: ./.github/actions/nextest
       - name: Measure
-        # The same tests as above, so the same memory-lock limit.
+        # The same tests as above, so the same memory-lock limit. Ended
+        # before the job (scripts/test_ci_step_bounds.py): the longest of
+        # 20 green runs took 217 s (2026-11-26).
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
@@ -760,6 +791,13 @@ jobs:
       # them by one rule, and its test holds the rule to a second census.
       - name: The pre-commit test list finds every whole-tree gate
         run: python3 -I scripts/test_tests_for_paths.py
+      # A test step that hangs is ended before its job, and the PostgreSQL
+      # tests keep their memory samples (backlog CI-PG16-JOB-LOST).
+      - name: Every test step ends before its job
+        run: |
+          set -euo pipefail
+          python3 -I scripts/test_ci_step_bounds.py
+          python3 -I scripts/test_ci_sampler.py
       # A label that ends in -latest moves to a new operating system
       # release on a day GitHub chooses: every job names a fixed image
       # (scripts/check_runner_images.py).

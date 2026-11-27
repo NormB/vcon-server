@@ -79,6 +79,8 @@ python3 -I scripts/test_hook_fixture.py
 python3 -I scripts/test_clippy_features.py
 python3 -I scripts/test_check_hook_steps.py
 python3 -I scripts/test_check_release_build.py
+python3 -I scripts/test_ci_step_bounds.py
+python3 -I scripts/test_ci_sampler.py
 python3 -I scripts/test_tree_files.py
 python3 -I scripts/test_tests_for_paths.py
 python3 -I scripts/test_check_runner_images.py
