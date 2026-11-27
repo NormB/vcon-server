@@ -578,6 +578,52 @@ could run took about 25 minutes: `foreground` 62 s, `foreground-fedora`
 `container` 91 s, after the builds. A change to the server's source needs
 all of those but `container`, and `upgrade` when `GH_TOKEN` is set.
 
+**pre-push** also refuses a push whose live PostgreSQL tests have not
+passed on its tip. The commit hook skips those tests, since they need the
+servers that the pg-test-server.sh script starts and an S3 store, so only CI's
+"catalog backends (PostgreSQL 16/18)" jobs ran them. `scripts/live_pg.py`
+holds the rule for which pushes need them. A push needs them when its
+commits change any of these:
+
+- the PostgreSQL backend (`src/backend/postgres.rs` and
+  `src/backend/postgres/`, with its migrations and tests);
+- the files that define the traits it implements, or the conformance
+  suites;
+- `tests/pg/mod.rs`, `tests/support/live_deadline.rs`, the PostgreSQL
+  format fixtures, the pg-test-server.sh script or `scripts/live_pg.py`;
+- CI's `backends-postgres` job;
+- in `Cargo.lock`, a crate only the PostgreSQL backend links.
+
+Before such a push, run the suites on the commit, from a checkout of it,
+as a main-slot job; the command refuses heavy-run's quick slot:
+
+```sh
+heavy-run -- python3 -I scripts/live_pg.py push "$(git rev-parse HEAD)" --since origin/main
+```
+
+For each PostgreSQL version of the CI job's matrix, it does the
+following:
+
+1. Starts the servers and a RustFS container from the job's pinned images.
+2. Runs the job's `Catalog backend tests` commands, read from `ci.yml`,
+   at 4 test threads.
+3. Checks that no test left a database.
+4. Removes the servers and the container, after a failure too.
+
+When every version passes, it writes `<git dir>/live-pg-<sha>.pass`.
+`python3 -I scripts/live_pg.py check`, which pre-push runs, accepts any
+of these:
+
+- a stamp of the tip;
+- a stamp of any commit in the same git dir whose difference to the tip
+  needs no live run, so a rebase onto unrelated changes needs no new run;
+- CI's job green on the tip itself for every version.
+
+Otherwise it refuses with `pre-push: refused: the live PostgreSQL suites
+this push needs have not passed on its commit`, naming why no stamp holds
+and the command above. `python3 -I scripts/live_pg.py needed <base>
+<sha>` prints why a change needs the suites, or `not needed`.
+
 ### Feature sets clippy lints
 
 `cargo clippy --workspace` compiles the default features only. Code under

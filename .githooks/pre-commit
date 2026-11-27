@@ -100,6 +100,9 @@ python3 -I scripts/test_gh_rate_limit.py
 # lost a line of a step's expected output, and CI's how-to job, the first to
 # run these tests, refused a commit this hook had accepted.
 python3 -I scripts/test_docs_test.py
+# The rule for which pushes need the live PostgreSQL suites, its stamps,
+# and pre-push's check of them (scripts/live_pg.py).
+python3 -I scripts/test_live_pg.py
 # The checks of the tree that CI's scan job runs. The first holds the rule
 # for the rest: a script a workflow runs is run here too, or is listed in
 # scripts/check_hook_steps.py with the reason it runs only in CI.

@@ -46,6 +46,13 @@ done
 # DOCS_SCENARIOS_FAIL is set.
 printf 'import os, sys\nwith open(%s, "a") as f:\n    f.write("docs-test\\n")\nwith open(%s, "a") as f:\n    f.write(" ".join(sys.argv[1:]) + "|" + ",".join(sys.stdin.read().split()) + "\\n")\nsys.exit(1 if os.environ.get("DOCS_SCENARIOS_FAIL") else 0)\n' \
   "'$work/calls'" "'$work/docs-args'" > "$repo/scripts/docs_test.py"
+# A stand-in for the live PostgreSQL suites' check (scripts/live_pg.py):
+# it records its arguments and the refs it was given in $work/live-args,
+# and fails when LIVE_PG_FAIL is set. It writes no line to $work/calls, so
+# the hook-test and scenario expectations above stay as they were.
+printf 'import os, sys\nwith open(%s, "a") as f:\n    f.write(" ".join(sys.argv[1:]) + "|" + ",".join(sys.stdin.read().split()) + "\\n")\nsys.exit(1 if os.environ.get("LIVE_PG_FAIL") else 0)\n' \
+  "'$work/live-args'" > "$repo/scripts/live_pg.py"
+: > "$work/live-args"
 : > "$work/calls"
 cd "$repo"
 git init -q -b main
@@ -228,6 +235,28 @@ git branch -q -D other-topic
 echo 2 > page.md; git add page.md; git commit -q -S -m "A page again"
 DOCS_SCENARIOS_FAIL=1 why='the how-to scenarios this push needs have not passed on its commit' expect refuse "push whose scenarios have not passed" origin main
 what_called="failing scenarios" called docs-test
+git reset -q --hard origin/main
+
+# The live PostgreSQL suites: their check gets the remote and each pushed
+# ref as git gave it to the hook, as the scenarios' runner does, and a
+# check that fails refuses the push.
+# live_args_are <description> <expected>: what the check got since the last call.
+live_args_are() {
+  n=$((n + 1))
+  if [ "$(cat "$work/live-args")" = "$2" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); echo "FAIL (the live check got '$(cat "$work/live-args")', expected '$2'): $1"; fi
+  : > "$work/live-args"
+}
+: > "$work/live-args"
+before="$(git rev-parse origin/main)"
+echo 7 > page.md; git add page.md; git commit -q -S -m "A page for the live check"
+expect accept "push the live check accepts" origin main
+: > "$work/calls"
+live_args_are "the live check gets the pushed ref" "check --remote origin|refs/heads/main,$(git rev-parse HEAD),refs/heads/main,$before"
+echo 8 > page.md; git add page.md; git commit -q -S -m "A page the live check refuses"
+LIVE_PG_FAIL=1 why='the live PostgreSQL suites this push needs have not passed on its commit' expect refuse "push whose live suites have not passed" origin main
+: > "$work/calls"
+: > "$work/live-args"
 git reset -q --hard origin/main
 
 echo 3 > page.md; git add page.md; git commit -q --no-gpg-sign -m "A page, unsigned"

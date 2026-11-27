@@ -235,7 +235,9 @@ that has no good signature from an allowed signer, whose author or committer
 is not the pusher's configured name and email, or whose message
 `scripts/scan-commit-messages.sh` refuses, and any that changes the released
 sections of CHANGELOG.md against its parents
-(`scripts/check_changelog_released.py`). The
+(`scripts/check_changelog_released.py`). It also refuses a push that changes
+what the live PostgreSQL tests read, unless those tests have passed on its tip
+(`scripts/live_pg.py`). The
 [development page](https://vcon-server.com/docs/development/#gates) describes
 each gate.
 

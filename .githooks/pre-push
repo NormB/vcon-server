@@ -106,4 +106,19 @@ if [ "$bad" -eq 0 ] && [ -n "$refs" ]; then
   fi
 fi
 
+# The live PostgreSQL tests are skipped by the commit hook (they need
+# pg-test-server.sh's servers and an S3 store) and ran only in CI's
+# backends-postgres jobs, which twice on 2026-11-24 found a defect every
+# local gate had passed. A push that changes what they read (scripts/
+# live_pg.py holds the rule) needs them to have passed on its tip: on a
+# stamp `live_pg.py push <sha> --since origin/main` writes, run before the
+# push in the main slot, or on CI's job on the tip itself. Here only the
+# stamps and CI are read. Skipped when a commit is already refused.
+if [ "$bad" -eq 0 ] && [ -n "$refs" ]; then
+  if ! printf '%s' "$refs" | python3 -I "$root/scripts/live_pg.py" check --remote "$remote"; then
+    echo "pre-push: refused: the live PostgreSQL suites this push needs have not passed on its commit (scripts/live_pg.py check)" >&2
+    bad=1
+  fi
+fi
+
 exit "$bad"
