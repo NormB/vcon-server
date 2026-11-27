@@ -93,8 +93,8 @@ fi
 # (scripts/check_test_runner.py reads the package from
 # crates/vcon-server/Cargo.toml, where the fixture keeps its crate). The
 # fixture's hook runs them for the fixture's package.
-sed 's/^scripts\/nextest\.sh run -p vcon-server /scripts\/nextest.sh run -p hook-fixture /' "$src/.githooks/pre-commit" > .githooks/pre-commit
-if grep -q -- '-p vcon-server' .githooks/pre-commit || ! grep -q -- '^scripts/nextest.sh run -p hook-fixture --locked --features postgres ' .githooks/pre-commit; then
+sed 's/^isolated scripts\/nextest\.sh run -p vcon-server /isolated scripts\/nextest.sh run -p hook-fixture /' "$src/.githooks/pre-commit" > .githooks/pre-commit
+if grep -q -- '-p vcon-server' .githooks/pre-commit || ! grep -q -- '^isolated scripts/nextest.sh run -p hook-fixture --locked --features postgres ' .githooks/pre-commit; then
   echo "FAIL: the fixture's hook does not run the fixture's package with the postgres feature"; exit 1
 fi
 printf '# hook-fixture\n\nSee [the site](https://vcon-server.com/).\n' > crates/vcon-server/README.md

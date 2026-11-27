@@ -41,10 +41,12 @@ USAGE = (
     " | only <fixture repository> <script test> <test name>"
 )
 
-# The two ways the hook runs a script's own test, each a whole line.
+# The two ways the hook runs a script's own test, each a whole line, with
+# `isolated ` in front once the hook has started its decoy repository
+# (scripts/hook-decoy.sh).
 RUNS = (
-    re.compile(r"python3 -I (scripts/test_[A-Za-z0-9_]+\.py)"),
-    re.compile(r"(scripts/test-[A-Za-z0-9-]+\.sh)"),
+    re.compile(r"(?:isolated )?python3 -I (scripts/test_[A-Za-z0-9_]+\.py)"),
+    re.compile(r"(?:isolated )?(scripts/test-[A-Za-z0-9-]+\.sh)"),
 )
 MENTION = re.compile(r"scripts/test[_-]")
 

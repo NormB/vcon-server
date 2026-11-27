@@ -535,6 +535,23 @@ class Whole(unittest.TestCase):
             now = subprocess.run(["git", "-C", decoy, "rev-parse", "HEAD"], env=clean, capture_output=True, text=True).stdout
             self.assertEqual(now, head, "no commit was made on the decoy's branch")
 
+    def test_a_short_sha_is_resolved_to_the_commit(self):
+        env = isolated(os.environ)
+        with tempfile.TemporaryDirectory() as repo:
+            self.git(repo, env, "init", "-q")
+            self.git(repo, env, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                     "commit", "-q", "--allow-empty", "-m", "one")
+            full = self.git(repo, env, "rev-parse", "HEAD")
+            old = os.environ.copy()
+            try:
+                os.environ.clear()
+                os.environ.update(env)
+                self.assertEqual(live_pg.resolve(repo, full[:12]), full, "a short sha names the commit")
+                self.assertIsNone(live_pg.resolve(repo, "0" * 12), "an unknown sha names nothing")
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+
     def test_the_pre_push_hook_calls_check(self):
         hook = (ROOT / ".githooks/pre-push").read_text()
         self.assertIn("scripts/live_pg.py\" check", hook, "pre-push runs the check")

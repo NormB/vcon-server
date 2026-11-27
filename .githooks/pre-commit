@@ -45,64 +45,77 @@ staged="$(mktemp -d)"
 trap 'rm -rf "$staged"' EXIT
 git checkout-index -a -f --prefix="$staged/"
 cd "$staged"
+# From here on the tests run with git's GIT_* variables pointed at a decoy
+# repository, and each runs through `isolated`, which refuses by name a test
+# that changed it (scripts/hook-decoy.sh, TEST-GIT-ENV-LEAK-NOT-GATED): a
+# test that left the hook's GIT_DIR in place set core.bare = true in this
+# repository's config and committed onto the branch on 2026-11-27.
+# scripts/check_hook_steps.py holds every test line below to `isolated`.
+. scripts/hook-decoy.sh
+decoy="$(mktemp -d)"
+trap 'rm -rf "$staged" "$decoy"' EXIT
+decoy_start "$decoy/repo"
 # Every path .bestpractices.json links to on main still exists.
-python3 -I scripts/test_scan_forbidden.py
-python3 -I scripts/test_check_dco.py
-python3 -I scripts/test_contract_diff.py
-python3 -I scripts/test_workflow_downloads.py
-python3 -I scripts/test_dnf_install.py
-python3 -I scripts/test_apt_mirror_setup.py
-python3 -I scripts/test_apt_get_retry.py
-python3 -I scripts/test_wait_for_s3.py
-python3 -I scripts/test_fetch_pinned.py
-python3 -I scripts/test_make_format_fixtures.py
-python3 -I scripts/test_check_action_pins.py
+isolated python3 -I scripts/test_scan_forbidden.py
+isolated python3 -I scripts/test_check_dco.py
+isolated python3 -I scripts/test_contract_diff.py
+isolated python3 -I scripts/test_workflow_downloads.py
+isolated python3 -I scripts/test_dnf_install.py
+isolated python3 -I scripts/test_apt_mirror_setup.py
+isolated python3 -I scripts/test_apt_get_retry.py
+isolated python3 -I scripts/test_wait_for_s3.py
+isolated python3 -I scripts/test_fetch_pinned.py
+isolated python3 -I scripts/test_make_format_fixtures.py
+isolated python3 -I scripts/test_check_action_pins.py
 python3 -I scripts/check_action_pins.py
-scripts/test-retry.sh
-python3 -I scripts/test_check_repo_links.py
-python3 -I scripts/test_published_metrics.py
-python3 -I scripts/test_release_notes.py
-python3 -I scripts/test_contend_writes.py
-python3 -I scripts/test_perf_gate.py
-python3 -I scripts/test_crash_run.py
-scripts/test-scan-commit-messages.sh
-python3 -I scripts/test_check_site_links.py
-python3 -I scripts/test_check_dependabot.py
-python3 -I scripts/test_deny_config.py
-python3 -I scripts/test_ci_success.py
-scripts/test-nextest.sh
-scripts/test-cc-lld.sh
-python3 -I scripts/test_check_test_runner.py
-python3 -I scripts/test_check_required_checks.py
-python3 -I scripts/test_contract_job.py
-python3 -I scripts/test_hook_fixture.py
-python3 -I scripts/test_clippy_features.py
-python3 -I scripts/test_check_hook_steps.py
-python3 -I scripts/test_check_release_build.py
-python3 -I scripts/test_ci_step_bounds.py
-python3 -I scripts/test_ci_sampler.py
-python3 -I scripts/test_tree_files.py
-python3 -I scripts/test_tests_for_paths.py
-python3 -I scripts/test_pg_test_server.py
-python3 -I scripts/test_check_runner_images.py
-python3 -I scripts/test_check_changelog.py
-python3 -I scripts/test_check_changelog_released.py
-python3 -I scripts/test_advertised_release.py
-python3 -I scripts/test_hook_tests.py
-python3 -I scripts/test_codeql_pr_gate.py
-python3 -I scripts/test_codeql_pin.py
-python3 -I scripts/test_codeql_extraction.py
+isolated scripts/test-retry.sh
+isolated python3 -I scripts/test_check_repo_links.py
+isolated python3 -I scripts/test_published_metrics.py
+isolated python3 -I scripts/test_release_notes.py
+isolated python3 -I scripts/test_contend_writes.py
+isolated python3 -I scripts/test_perf_gate.py
+isolated python3 -I scripts/test_crash_run.py
+isolated scripts/test-scan-commit-messages.sh
+isolated python3 -I scripts/test_check_site_links.py
+isolated python3 -I scripts/test_check_dependabot.py
+isolated python3 -I scripts/test_deny_config.py
+isolated python3 -I scripts/test_ci_success.py
+isolated scripts/test-nextest.sh
+isolated scripts/test-cc-lld.sh
+isolated python3 -I scripts/test_check_test_runner.py
+isolated python3 -I scripts/test_check_required_checks.py
+isolated python3 -I scripts/test_contract_job.py
+isolated python3 -I scripts/test_hook_fixture.py
+isolated python3 -I scripts/test_clippy_features.py
+isolated python3 -I scripts/test_check_hook_steps.py
+isolated python3 -I scripts/test_check_release_build.py
+isolated python3 -I scripts/test_ci_step_bounds.py
+isolated python3 -I scripts/test_ci_sampler.py
+isolated python3 -I scripts/test_tree_files.py
+isolated python3 -I scripts/test_tests_for_paths.py
+isolated python3 -I scripts/test_pg_test_server.py
+isolated python3 -I scripts/test_check_runner_images.py
+isolated python3 -I scripts/test_check_changelog.py
+isolated python3 -I scripts/test_check_changelog_released.py
+isolated python3 -I scripts/test_advertised_release.py
+isolated python3 -I scripts/test_hook_tests.py
+isolated python3 -I scripts/test_codeql_pr_gate.py
+isolated python3 -I scripts/test_codeql_pin.py
+isolated python3 -I scripts/test_codeql_extraction.py
 # No script writes scripts/__pycache__ (a stale .pyc can run in place of a
 # mutated script).
-python3 -I scripts/test_no_bytecode.py
-python3 -I scripts/test_gh_rate_limit.py
+isolated python3 -I scripts/test_no_bytecode.py
+isolated python3 -I scripts/test_gh_rate_limit.py
 # The how-to runner's own tests read the how-to pages: on 2026-11-13 a page
 # lost a line of a step's expected output, and CI's how-to job, the first to
 # run these tests, refused a commit this hook had accepted.
-python3 -I scripts/test_docs_test.py
+isolated python3 -I scripts/test_docs_test.py
 # The rule for which pushes need the live PostgreSQL suites, its stamps,
 # and pre-push's check of them (scripts/live_pg.py).
-python3 -I scripts/test_live_pg.py
+isolated python3 -I scripts/test_live_pg.py
+# The decoy itself: a test that leaves git's GIT_* variables in place is
+# refused by name, and the repository a hook belongs to stays as it was.
+isolated scripts/test-hook-decoy.sh
 # The checks of the tree that CI's scan job runs. The first holds the rule
 # for the rest: a script a workflow runs is run here too, or is listed in
 # scripts/check_hook_steps.py with the reason it runs only in CI.
@@ -136,7 +149,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$CARGO_TARGET_DIR/cc-lld.s
 # Formatting with rustfmt.toml on the pinned nightly rustfmt, the fuzz
 # package included, then the style rules rustfmt and clippy do not check.
 scripts/rustfmt.sh --check
-python3 -I scripts/test_check_style.py
+isolated python3 -I scripts/test_check_style.py
 python3 -I scripts/check_style.py --walk
 # The rules every tested how-to page keeps (its docs-test markers among
 # them), which CI's how-to job checks first: a marker written wrong was
@@ -162,26 +175,26 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --quiet
 # name; cargo test has no deadline, so one hung test hung this hook. nextest
 # does not run doc tests, so cargo test runs those.
 nextest_quiet=(--cargo-quiet --status-level slow --final-status-level slow)
-scripts/nextest.sh run --workspace --locked "${nextest_quiet[@]}"
+isolated scripts/nextest.sh run --workspace --locked "${nextest_quiet[@]}"
 # The tests the postgres feature (off by default) compiles, every target:
 # without backend-tests none of them needs a database. On 2026-11-16 one
 # that reads a how-to page failed only in CI, after this hook had passed
 # the commit (scripts/check_test_runner.py holds this run to each feature
 # of crates/vcon-server/Cargo.toml that is off by default). Measured on
 # thor-02 2026-11-16: 3022 tests, 49 s, 91 s with the build.
-scripts/nextest.sh run -p vcon-server --locked --features postgres "${nextest_quiet[@]}"
-cargo test --workspace --locked --quiet --doc
+isolated scripts/nextest.sh run -p vcon-server --locked --features postgres "${nextest_quiet[@]}"
+isolated cargo test --workspace --locked --quiet --doc
 # The fuzz package is a workspace of its own, which --workspace does not
 # reach; it is checked with the same toolchain.
 if [ -f fuzz/Cargo.toml ]; then
   cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked --quiet -- -D warnings
-  scripts/nextest.sh run --manifest-path fuzz/Cargo.toml --lib --locked "${nextest_quiet[@]}"
+  isolated scripts/nextest.sh run --manifest-path fuzz/Cargo.toml --lib --locked "${nextest_quiet[@]}"
 fi
 
 # What each crate would publish: its files, manifest, README links, and the
 # same scan as above over every packaged file.
-python3 -I scripts/test_check_test_names.py
-python3 -I scripts/test_check_package.py
+isolated python3 -I scripts/test_check_test_names.py
+isolated python3 -I scripts/test_check_package.py
 # The rule that holds release binaries to the glibc floor.
-python3 -I scripts/test_check_glibc.py
+isolated python3 -I scripts/test_check_glibc.py
 python3 -I scripts/check_package.py

@@ -246,7 +246,11 @@ numbers, and RFC 5737 and RFC 3849 IP addresses. The one exception is the IETF
 draft's own examples in `crates/vcon/tests/fixtures/ietf/`, kept unchanged.
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
 themselves; `.githooks/pre-push` runs them when `scripts/hook_tests.py`
-finds that a push changes a file they read.
+finds that a push changes a file they read. The commit hook runs its tests
+with git's `GIT_*` variables pointed at a decoy repository
+(`scripts/hook-decoy.sh`), and refuses a test that changes it, so no test
+can act on this repository through them; `scripts/test-hook-decoy.sh` tests
+that.
 
 ## Support the project
 

@@ -227,6 +227,31 @@ def repository_problems(root, ci_only):
     return problems(read_workflows(root), read_hooks(root), ci_only)
 
 
+# A line that runs a test: a script test (scripts/test_*.py,
+# scripts/test-*.sh) or a test suite (nextest run, cargo test).
+TEST_LINE = re.compile(r"scripts/test[_-][A-Za-z0-9_-]+\.(?:py|sh)\b|nextest\.sh run\b|\bcargo test\b")
+
+
+def unisolated(text):
+    """What the commit hook's text gets wrong about the decoy
+    (scripts/hook-decoy.sh, TEST-GIT-ENV-LEAK-NOT-GATED): a hook with
+    tests and no `decoy_start`, and each line after it that runs a test
+    without `isolated` in front. A test run before the decoy is not held:
+    the hook runs none there on purpose."""
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip().startswith("decoy_start ")), None)
+    if start is None:
+        if any(TEST_LINE.search(COMMENT.sub("", l)) for l in lines):
+            return [f"{HOOK} runs tests but never calls decoy_start (scripts/hook-decoy.sh)"]
+        return []
+    found = []
+    for number, line in enumerate(lines[start + 1 :], start + 2):
+        code = COMMENT.sub("", line).strip()
+        if TEST_LINE.search(code) and not code.startswith("isolated "):
+            found.append(f"{HOOK}:{number} runs a test without isolated in front: {code}")
+    return found
+
+
 def main(root, ci_only):
     try:
         workflows = read_workflows(root)
@@ -243,5 +268,16 @@ def main(root, ci_only):
     return 0
 
 
+def isolation_main(root):
+    """0 when the commit hook runs every test through `isolated` after
+    `decoy_start` (unisolated); 1, naming each line, otherwise."""
+    hook = pathlib.Path(root) / HOOK
+    found = unisolated(hook.read_text(encoding="utf-8")) if hook.exists() else [f"{HOOK} is not there"]
+    for problem in found:
+        print(f"check_hook_steps: {problem}", file=sys.stderr)
+    return 1 if found else 0
+
+
 if __name__ == "__main__":
-    sys.exit(main(pathlib.Path(__file__).resolve().parent.parent, CI_ONLY))
+    here = pathlib.Path(__file__).resolve().parent.parent
+    sys.exit(main(here, CI_ONLY) or isolation_main(here))

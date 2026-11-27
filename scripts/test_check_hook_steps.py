@@ -400,5 +400,91 @@ class Repository(unittest.TestCase):
         self.assertEqual(self.run_main(root, {})[0], 1)
 
 
+HOOK_HEAD = 'cd "$staged"\n. scripts/hook-decoy.sh\ndecoy_start "$decoy"\n'
+
+
+class Isolated(unittest.TestCase):
+    """Every test the commit hook runs after `decoy_start` runs through
+    `isolated` (scripts/hook-decoy.sh, TEST-GIT-ENV-LEAK-NOT-GATED)."""
+
+    def test_an_isolated_python_test_passes(self):
+        self.assertEqual(chs.unisolated(HOOK_HEAD + "isolated python3 -I scripts/test_x.py\n"), [], "isolated")
+
+    def test_an_isolated_shell_test_passes(self):
+        self.assertEqual(chs.unisolated(HOOK_HEAD + "isolated scripts/test-x.sh\n"), [], "isolated")
+
+    def test_an_isolated_nextest_run_passes(self):
+        self.assertEqual(chs.unisolated(HOOK_HEAD + 'isolated scripts/nextest.sh run --workspace "${q[@]}"\n'), [], "isolated")
+
+    def test_a_check_that_is_no_test_needs_no_wrapper(self):
+        self.assertEqual(chs.unisolated(HOOK_HEAD + "python3 -I scripts/check_style.py --walk\n"), [], "a check, not a test")
+
+    def test_a_test_before_the_decoy_is_not_held(self):
+        text = "python3 -I scripts/test_x.py\n" + HOOK_HEAD
+        self.assertEqual(chs.unisolated(text), [], "before decoy_start the hook still holds the real repository")
+
+    def test_a_comment_naming_a_test_needs_no_wrapper(self):
+        self.assertEqual(chs.unisolated(HOOK_HEAD + "# python3 -I scripts/test_x.py\n"), [], "a comment")
+
+    def test_the_real_hook_runs_every_test_isolated(self):
+        text = (HERE.parent / ".githooks/pre-commit").read_text()
+        self.assertEqual(chs.unisolated(text), [], "the commit hook as it is")
+
+    def test_the_real_hook_starts_the_decoy_in_its_copy(self):
+        text = (HERE.parent / ".githooks/pre-commit").read_text()
+        copy = text.index('cd "$staged"')
+        start = text.index("decoy_start ")
+        self.assertLess(copy, start, "the decoy starts once the hook is in its copy of the staged files")
+
+    def test_the_real_hook_runs_the_decoy_test(self):
+        text = (HERE.parent / ".githooks/pre-commit").read_text()
+        self.assertIn("isolated scripts/test-hook-decoy.sh\n", text, "the hook runs the decoy's tests")
+
+    def test_an_unwrapped_python_test_is_refused(self):
+        found = chs.unisolated(HOOK_HEAD + "python3 -I scripts/test_x.py\n")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("scripts/test_x.py", found[0], "names the line")
+
+    def test_an_unwrapped_shell_test_is_refused(self):
+        self.assertEqual(len(chs.unisolated(HOOK_HEAD + "scripts/test-x.sh\n")), 1, "a shell test")
+
+    def test_an_unwrapped_nextest_run_is_refused(self):
+        found = chs.unisolated(HOOK_HEAD + "scripts/nextest.sh run -p vcon-server --locked\n")
+        self.assertEqual(len(found), 1, found)
+
+    def test_an_unwrapped_cargo_test_is_refused(self):
+        self.assertEqual(len(chs.unisolated(HOOK_HEAD + "cargo test --workspace --locked --quiet --doc\n")), 1, "cargo test")
+
+    def test_a_hook_without_decoy_start_is_refused(self):
+        found = chs.unisolated('cd "$staged"\npython3 -I scripts/test_x.py\n')
+        self.assertTrue(any("decoy_start" in p for p in found), found)
+
+    def test_a_test_in_an_indented_block_is_refused_unwrapped(self):
+        text = HOOK_HEAD + "if [ -f fuzz/Cargo.toml ]; then\n  scripts/nextest.sh run --manifest-path fuzz/Cargo.toml --lib\nfi\n"
+        self.assertEqual(len(chs.unisolated(text)), 1, "inside an if block too")
+
+    def test_an_indented_isolated_test_passes(self):
+        text = HOOK_HEAD + "if [ -f x ]; then\n  isolated scripts/nextest.sh run --lib\nfi\n"
+        self.assertEqual(chs.unisolated(text), [], "isolated inside a block")
+
+    def test_two_unwrapped_tests_are_both_named(self):
+        found = chs.unisolated(HOOK_HEAD + "python3 -I scripts/test_a.py\npython3 -I scripts/test_b.py\n")
+        self.assertEqual(len(found), 2, found)
+
+    def test_isolated_as_a_word_inside_another_word_does_not_count(self):
+        self.assertEqual(len(chs.unisolated(HOOK_HEAD + "notisolated python3 -I scripts/test_x.py\n")), 1, "a prefix")
+
+    def test_the_main_check_refuses_an_unwrapped_hook_test(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / ".githooks").mkdir()
+            (root / ".githooks/pre-commit").write_text(HOOK_HEAD + "python3 -I scripts/test_x.py\n")
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out):
+                rc = chs.isolation_main(root)
+        self.assertEqual(rc, 1, out.getvalue())
+        self.assertIn("isolated", out.getvalue(), "names the rule")
+
+
 if __name__ == "__main__":
     unittest.main()

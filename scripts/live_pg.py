@@ -528,6 +528,12 @@ def _git(repo: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
 
 
+def resolve(repo: str, sha: str) -> str | None:
+    """The full sha of the commit `sha` names (a short sha too), or None."""
+    done = _git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def _show(repo: str, sha: str, path: str) -> str | None:
     done = _git(repo, "show", f"{sha}:{path}")
     return done.stdout if done.returncode == 0 else None
@@ -567,6 +573,11 @@ def main(argv=None) -> int:
                 stamped=lambda: stamp_shas(git_dir), ci=offline if args.offline else ci_results,
                 out=sys.stdout, pg_crates=pg_crates, remote=args.remote,
             )
+        full = resolve(repo, args.sha)
+        if full is None:
+            print(f"live_pg: {args.sha} names no commit", file=sys.stderr)
+            return 2
+        args.sha = full
         base = _git(repo, "merge-base", args.since if args.cmd == "push" else args.base, args.sha).stdout.strip()
         changed = lambda: _git(repo, "diff", "--name-only", base, args.sha).stdout.splitlines()
         before = lambda path: _show(repo, base, path)

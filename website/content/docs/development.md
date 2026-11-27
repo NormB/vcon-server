@@ -460,6 +460,25 @@ git config core.hooksPath .githooks
   commit hook. CI checks every commit of a push or pull request the same
   way.
 
+Inside a hook git exports `GIT_DIR` and `GIT_INDEX_FILE`. A test that runs
+git in a temporary repository without removing them acts on the repository
+the hook belongs to: on 2026-11-27 a new test set `core.bare = true` in its
+config and committed onto the branch being committed. So **pre-commit**,
+once it is in its copy of the staged files, sources `scripts/hook-decoy.sh`
+and does three things:
+
+- it points those variables at a decoy repository and unsets every other
+  `GIT_*` variable;
+- it runs every test through `isolated`, which refuses the commit with
+  `pre-commit: refused: <test> changed a repository through git's GIT_*
+  variables` when the decoy changed under that test;
+- `scripts/check_hook_steps.py` refuses a test line that does not use
+  `isolated`.
+
+`scripts/test-hook-decoy.sh` tests the decoy. A test that needs the
+repository itself is given its path explicitly. Each check after a test
+takes about 48 ms.
+
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
 themselves, in throwaway repositories made from files of the tree. CI's
 "git hooks" job runs them, and so does **pre-push** when the outgoing
@@ -623,6 +642,11 @@ Otherwise it refuses with `pre-push: refused: the live PostgreSQL suites
 this push needs have not passed on its commit`, naming why no stamp holds
 and the command above. `python3 -I scripts/live_pg.py needed <base>
 <sha>` prints why a change needs the suites, or `not needed`.
+
+On the maintainer's build host on 2026-11-27 the first run took 1409 s.
+PostgreSQL 16 took 723 s: 106 s of builds, the 1573 library tests in
+239 s and the 273 integration tests in 349 s. PostgreSQL 18 took 686 s:
+the same tests in 241 s and 411 s.
 
 ### Feature sets clippy lints
 
