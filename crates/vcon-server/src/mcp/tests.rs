@@ -84,6 +84,8 @@ pub(super) async fn serving_on(
         mcp: limits,
         plane,
         reports: api::ReportGate::new(api::ReportLimits::DEFAULT),
+        rates: crate::limits::Gate::new(crate::config::RateLimits::default()),
+        quotas: crate::limits::Quotas::default(),
         origin: None,
     });
     let made =

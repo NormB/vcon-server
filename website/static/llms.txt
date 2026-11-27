@@ -31,6 +31,7 @@
 - [Administer a tenant with a key](https://vcon-server.com/docs/tenant-administration/): a key with the scope tenant_admin reads and changes its tenant's settings, issues and revokes the tenant's keys within its role cap, and lists its memberships
 - [Set a listener's public origin for sessions](https://vcon-server.com/docs/session-origin/): the configuration keys public_origin and operator.public_origin, what a request by session must carry (cookie, Origin or Sec-Fetch-Site, CSRF token), and each refusal; no sign-in method starts a session yet
 - [Bound the open tenants](https://vcon-server.com/docs/bound-open-tenants/): the configuration keys key_wrap.idle_close_after and key_wrap.max_open_tenants, the memory-lock limit as a base plus a share per open tenant, and what a cap below the active tenants costs
+- [Limit each tenant's requests and storage](https://vcon-server.com/docs/tenant-limits/): a rate for each key and each tenant, a storage quota for each tenant, the refusals a client sees, and each tenant's usage in `check`
 
 ## Concepts
 

@@ -1,0 +1,235 @@
++++
+title = "Tenant limits"
+description = "Limit how many requests a second each key and each tenant may send, and how much storage each tenant may keep: the configuration, the restart, the refusals a client sees, the usage check reports, and how to take the limits away."
+weight = 40
+
+[extra]
+group = "how-to"
++++
+
+On a server shared by several tenants, one tenant can send enough requests,
+or store enough vCons, to slow every other tenant or fill the disk. The
+`[limits.rate]` and `[limits.quota]` tables bound each tenant:
+
+| Limit | Key | A request past it |
+|---|---|---|
+| Requests a second of one key | `limits.rate.key` | 429 [`rate-limited`](@/problems/rate-limited.md), `limit` `"key"` |
+| Requests a second of all the keys of one tenant | `limits.rate.tenant` | 429 [`rate-limited`](@/problems/rate-limited.md), `limit` `"tenant"` |
+| Bytes one tenant keeps | `limits.quota.bytes` | 507 [`quota-exceeded`](@/problems/quota-exceeded.md), `limit` `"bytes"` |
+| vCons one tenant keeps | `limits.quota.vcons` | 507 [`quota-exceeded`](@/problems/quota-exceeded.md), `limit` `"vcons"` |
+
+Every key is off unless set, and each applies to every tenant alike. A
+refused request is answered before its body is read and before its route
+runs. A rate's `_burst` key (`limits.rate.key_burst`,
+`limits.rate.tenant_burst`) sets how many requests may come at once above
+the rate; unset, it is one second of the rate. See
+[configuration](@/docs/configuration.md) for the bounds of each key.
+
+CI runs every command on this page against a live server, after
+[getting started](@/docs/getting-started.md) and
+[the first vCon](@/docs/first-vcon.md), and checks each answer.
+
+## Before you start
+
+- A running server, set up as in [getting started](@/docs/getting-started.md),
+  with the tenant `acme` holding at least one vCon, as
+  [the first vCon](@/docs/first-vcon.md) stores.
+- One shell for every step: later steps use variables that earlier steps set.
+- On other systems: a client that is refused 429 should wait the
+  `Retry-After` seconds before it sends again. A load balancer in front of
+  several servers on one PostgreSQL database spreads a tenant's requests
+  over them, and each server counts the requests it receives: with N
+  servers, a tenant may send up to N times `limits.rate.tenant` in all, so
+  set the rate to the total divided by N. The storage quota is one figure
+  for the whole database, whichever server takes the write.
+
+## Steps
+
+1. Set the variables the steps use, and make a key of `acme` that may read
+   and write. `key create` runs beside the server:
+
+   ```sh
+   CONFIG=/etc/vcon-server/vcon-server.toml
+   CA=/usr/local/share/vcon-server/ca.pem
+   URL=https://vcon.example.com:8443
+   TENANT=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.name == "acme") | .id')
+   KEY=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --scope write --label limits --config $CONFIG | jq -r .token)
+   ```
+
+2. Add the two tables to the end of the configuration: one request a
+   second for each tenant, and one vCon for each tenant. These numbers are
+   small so that the checks below reach them; choose your own from what
+   each tenant needs:
+
+   ```sh
+   printf '\n[limits.rate]\ntenant = 1\n\n[limits.quota]\nvcons = 1\n' | sudo tee -a $CONFIG >/dev/null
+   ```
+
+3. Restart the server. Under systemd:
+
+   <!-- docs-test: only systemd -->
+   ```sh
+   sudo systemctl restart vcon-server
+   timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+   ```
+
+   ```text
+   answering
+   ```
+
+   Or, without systemd, stop it and start it again:
+
+   <!-- docs-test: only no-systemd -->
+   ```sh
+   sudo kill -TERM "$(pidof vcon-server)"
+   while pidof vcon-server >/dev/null; do sleep 0.2; done
+   ```
+
+   <!-- docs-test: only no-systemd; background serving -->
+   ```sh
+   sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
+   ```
+
+   ```text
+   <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
+   …
+   ```
+
+   A value out of bounds stops the start with a line that names the key,
+   such as `limits.rate.tenant must be more than 0: leave it out for no
+   limit`.
+
+## Check it
+
+1. Two requests at once, on one connection: the first is answered, and the
+   second is past the tenant's one request a second:
+
+   ```sh
+   sleep 1
+   curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA -H "Authorization: Bearer $KEY" "$URL/vcons" "$URL/vcons"
+   ```
+
+   ```text
+   200
+   429
+   ```
+
+2. The refusal says which limit refused it and when to come back:
+
+   ```sh
+   sleep 1
+   curl -sS -o /dev/null --cacert $CA -H "Authorization: Bearer $KEY" "$URL/vcons"
+   curl -sS -D - -o /dev/null --cacert $CA -H "Authorization: Bearer $KEY" "$URL/vcons" | grep -i '^retry-after'
+   ```
+
+   ```text
+   retry-after: 1
+   ```
+
+   The problem document carries the same wait in milliseconds,
+   `retry_after_ms`, and `limit`: `"tenant"`. The refusals are counted in
+   the tenant's audit log as `rate_limited`, one record a minute for each
+   key, with the number refused.
+
+3. `acme` already keeps a vCon, so a new one is past its quota of one:
+
+   ```sh
+   sleep 1
+   OVER=$(cat /proc/sys/kernel/random/uuid)
+   curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
+     -H "Content-Type: application/vcon" \
+     -d "{\"uuid\": \"$OVER\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}" | jq -r '.type, .limit, .quota'
+   ```
+
+   ```text
+   https://vcon-server.com/problems/quota-exceeded
+   vcons
+   1
+   ```
+
+   Nothing was kept: reads, lists and deletes still work, and only a new
+   store or a replace is refused.
+
+## See each tenant's usage
+
+`vcon-server check` reports each tenant's storage as `usage`: the bytes of
+every version it keeps, as they were sent, the versions and the vCons. It
+does not run beside the server, so stop the server first. Under systemd:
+
+<!-- docs-test: only systemd -->
+```sh
+sudo systemctl stop vcon-server
+```
+
+Or, without systemd:
+
+<!-- docs-test: only no-systemd -->
+```sh
+sudo kill -TERM "$(pidof vcon-server)"
+while pidof vcon-server >/dev/null; do sleep 0.2; done
+```
+
+Then:
+
+```sh
+sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == "acme") | .usage | keys'
+```
+
+```text
+["bytes","vcons","versions"]
+```
+
+`usage_counter` is the counter the server keeps for the quota, or `null`
+for a tenant it has not counted yet. When the two differ, `check` names it
+as a problem.
+
+## Take the limits away
+
+Take the two tables out, as step 2 wrote them at the end of the file, and
+start the server again:
+
+```sh
+sudo sed -i '/^\[limits\.rate\]$/,$d' $CONFIG
+```
+
+Under systemd:
+
+<!-- docs-test: only systemd -->
+```sh
+sudo systemctl start vcon-server
+timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+```
+
+```text
+answering
+```
+
+Or, without systemd:
+
+<!-- docs-test: only no-systemd; background serving -->
+```sh
+sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+<time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
+…
+```
+
+## When a step fails
+
+- **The server does not start after step 2.** The line it printed names the
+  key: a rate of 0 or over 1000000, a burst without its rate, or a quota of
+  0. Fix the value, or leave the key out for no limit.
+- **Step 1 of the check answers 200 twice.** The two requests were more
+  than a second apart, or the configuration was not read again: check that
+  the server was restarted after step 2, and that `[limits.rate]` is in the
+  file it reads (`--config`).
+- **A client is refused 429 that should not be.** All the keys of a tenant
+  share `limits.rate.tenant`: another key of the same tenant may be sending.
+  The tenant's audit log counts the refusals by key (`rate_limited`).
+- **A store is refused 507 with room left on the disk.** The quota counts
+  the bodies of every version a tenant keeps, deleted ones included until
+  they are purged, and a replace adds its whole body because the old
+  version is kept. Raise `limits.quota.bytes`, or let the retention period
+  purge old versions.

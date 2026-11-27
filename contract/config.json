@@ -165,6 +165,36 @@
       "required": "no",
       "type": "integer"
     },
+    "limits.quota.bytes": {
+      "default": "none: no limit",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.quota.vcons": {
+      "default": "none: no limit",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.rate.key": {
+      "default": "none: no limit",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.rate.key_burst": {
+      "default": "`limits.rate.key`",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.rate.tenant": {
+      "default": "none: no limit",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.rate.tenant_burst": {
+      "default": "`limits.rate.tenant`",
+      "required": "no",
+      "type": "integer"
+    },
     "limits.timeouts.first_head": {
       "default": "`30`",
       "required": "no",

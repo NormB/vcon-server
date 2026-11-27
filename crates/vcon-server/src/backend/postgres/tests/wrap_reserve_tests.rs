@@ -255,7 +255,7 @@ mod on_a_server {
         let next = t.database.round_trips() - start;
         assert_eq!(
             (first, next),
-            (12, 11),
+            (13, 12),
             "a reserving create, then one from the reserve"
         );
     }

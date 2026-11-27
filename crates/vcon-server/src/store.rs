@@ -15,13 +15,14 @@ use vcon::read::Inspection;
 use crate::audit::{self, Action, Actor, Entry};
 use crate::backend::local::{Durability, LocalCatalog, LocalObjects};
 use crate::backend::{
-    Catalog, CatalogTx, CommitError, NewVersion, ObjectError, Objects, Packed, Packs,
+    Catalog, CatalogTx, CommitError, NewVersion, ObjectError, Objects, Packed, Packs, UsageChange,
 };
 use crate::catalog;
 use crate::clock::{Clock, nanos};
 use crate::envelope::{self, Context, Key};
 use crate::fs::Fs;
 use crate::ids::{KeyId, TenantId, VersionId};
+use crate::limits::{Over, OverQuota, Quota, Usage, fits};
 use crate::retention::Retention;
 use crate::reveal::Part;
 use pending::Writers;
@@ -122,6 +123,8 @@ pub enum StoreError {
     /// The audit record could not be written, so nothing was done.
     AuditFailed,
     Io,
+    /// The write would pass the tenant's storage quota; nothing was kept.
+    OverQuota(crate::limits::OverQuota),
 }
 
 /// Why a tenant's Store did not open: kept apart so a key that does not
@@ -488,6 +491,24 @@ impl Store {
         found: &Inspection,
         body: &[u8],
     ) -> Result<Created, StoreError> {
+        self.create_within(who, found, body, Quota::default())
+    }
+
+    /// Stores a new vCon as [`Store::create`] does, within `quota`. The
+    /// quota is checked before the object is written, which refuses most
+    /// writes past it at no cost, and again in the transaction that adds
+    /// the row, under the tenant's write lock: that second check is the
+    /// one that holds when writes race, and a write it refuses has its
+    /// object removed. The bytes already current answer Same before
+    /// either check, since they write nothing.
+    pub fn create_within(
+        &self,
+        who: &Caller,
+        found: &Inspection,
+        body: &[u8],
+        quota: Quota,
+    ) -> Result<Created, StoreError> {
+        let size = u64::try_from(body.len()).map_err(io)?;
         let uuid = found.uuid;
         let entry = |status, version| Entry {
             actor: Actor::Key(who.key),
@@ -516,12 +537,17 @@ impl Store {
                 // counted once whether this write wins or loses. The
                 // pending row marks the object as a write under way until
                 // its row is added (store/pending.rs).
-                State::Absent => match self.wrap(&mut tx, key_id)? {
-                    None => Err((503, None, StoreError::LimitReached)),
-                    Some(taken) => {
-                        tx.add_pending(version, nanos(self.clock.now()))?;
-                        Ok(taken)
-                    }
+                // The quota is checked first, so a write it refuses takes
+                // no wrap.
+                State::Absent => match over_quota(&mut tx, quota, size, 1)? {
+                    Some(over) => Err((507, None, StoreError::OverQuota(over))),
+                    None => match self.wrap(&mut tx, key_id)? {
+                        None => Err((503, None, StoreError::LimitReached)),
+                        Some(taken) => {
+                            tx.add_pending(version, nanos(self.clock.now()))?;
+                            Ok(taken)
+                        }
+                    },
                 },
             };
             let wrap = match next {
@@ -562,6 +588,11 @@ impl Store {
                 commit(tx)?;
                 return Err(StoreError::Io);
             }
+            if let Some(over) = over_quota(&mut tx, quota, size, 1)? {
+                self.record(&mut tx, &entry(507, None))?;
+                commit(tx)?;
+                return Err(StoreError::OverQuota(over));
+            }
             // The version's time, and the uuid's first: the list keeps
             // its place by it through replace, delete and restore.
             let stored_at = self.now_in(tx.as_mut())?;
@@ -576,6 +607,7 @@ impl Store {
                 wrapped: &wrapped,
             })?;
             tx.insert_vcon(uuid, version, stored_at)?;
+            tx.add_usage(added(size, 1)?)?;
             self.record(&mut tx, &entry(201, Some(version)))?;
             kept(tx.commit(), &unknown)?;
             Ok(Created::New(version))
@@ -698,6 +730,21 @@ impl Store {
         found: &Inspection,
         body: &[u8],
     ) -> Result<VersionId, StoreError> {
+        self.replace_within(who, if_match, found, body, Quota::default())
+    }
+
+    /// Replaces as [`Store::replace`] does, within `quota`, checked as
+    /// [`Store::create_within`] checks it. The old version is kept, so a
+    /// replace adds its whole body, however small.
+    pub fn replace_within(
+        &self,
+        who: &Caller,
+        if_match: VersionId,
+        found: &Inspection,
+        body: &[u8],
+        quota: Quota,
+    ) -> Result<VersionId, StoreError> {
+        let size = u64::try_from(body.len()).map_err(io)?;
         let uuid = found.uuid;
         let entry = |status, version| Entry {
             actor: Actor::Key(who.key),
@@ -724,10 +771,15 @@ impl Store {
         };
         {
             let mut tx = self.catalog.immediate()?;
+            // The quota is checked before the wrap, so a replace it refuses
+            // takes no wrap.
             let next = match refusal(&mut tx)? {
-                None => self
-                    .wrap(&mut tx, key_id)?
-                    .ok_or((503, StoreError::LimitReached)),
+                None => match over_quota(&mut tx, quota, size, 0)? {
+                    Some(over) => Err((507, StoreError::OverQuota(over))),
+                    None => self
+                        .wrap(&mut tx, key_id)?
+                        .ok_or((503, StoreError::LimitReached)),
+                },
                 Some(refused) => Err(refused),
             };
             let wrap = match next {
@@ -761,6 +813,11 @@ impl Store {
                 commit(tx)?;
                 return Err(StoreError::Io);
             }
+            if let Some(over) = over_quota(&mut tx, quota, size, 0)? {
+                self.record(&mut tx, &entry(507, None))?;
+                commit(tx)?;
+                return Err(StoreError::OverQuota(over));
+            }
             let now = self.now_in(tx.as_mut())?;
             tx.insert_version(&NewVersion {
                 version,
@@ -774,6 +831,7 @@ impl Store {
             })?;
             tx.hide_version(if_match, now)?;
             tx.set_current(uuid, version)?;
+            tx.add_usage(added(size, 0)?)?;
             self.record(&mut tx, &entry(200, Some(version)))?;
             kept(tx.commit(), &unknown)?;
             Ok(version)
@@ -989,6 +1047,34 @@ impl Store {
     }
 
     /// How many versions the Store keeps and how many uuids are held.
+    /// The tenant's storage as its counter holds it. A tenant not counted
+    /// yet is counted first, under the write lock, and the count kept.
+    pub fn usage(&self) -> Result<Usage, StoreError> {
+        let mut tx = self.catalog.immediate()?;
+        let usage = known_usage(&mut tx)?;
+        commit(tx)?;
+        Ok(usage)
+    }
+
+    /// Counts the tenant's storage again from its rows, under the write
+    /// lock, and keeps that count: what repairs a counter `check` found
+    /// to differ from the rows.
+    pub fn recount(&self) -> Result<Usage, StoreError> {
+        let mut tx = self.catalog.immediate()?;
+        let usage = tx.counted_usage()?;
+        tx.set_usage(Some(usage))?;
+        commit(tx)?;
+        Ok(usage)
+    }
+
+    /// Makes the counter unknown, as an upgraded catalog's is.
+    #[cfg(test)]
+    pub(crate) fn forget_usage(&self) {
+        let mut tx = self.catalog.immediate().expect("begins");
+        tx.set_usage(None).expect("forgets");
+        commit(tx).expect("commits");
+    }
+
     pub fn counts(&self) -> Result<Counts, StoreError> {
         self.read(|tx| {
             Ok(Counts {
@@ -1181,6 +1267,20 @@ impl Store {
         commit(tx)
     }
 
+    /// Counts `times` events of the minute of `at` in one transaction: what
+    /// was added up in memory, written once.
+    pub(crate) fn count_many(
+        &self,
+        entry: &Entry,
+        at: time::OffsetDateTime,
+        times: u64,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.catalog.immediate()?;
+        tx.count_many(entry, at, times)
+            .map_err(|_| StoreError::AuditFailed)?;
+        commit(tx)
+    }
+
     /// Writes an audit record in `tx`; if it cannot, nothing is done.
     /// The time given is this process's clock, which a data directory's
     /// log keeps; a database's log writes the transaction's reading of
@@ -1204,6 +1304,52 @@ enum State {
     Absent,
     Live(VersionId),
     Gone,
+}
+
+/// The tenant's usage from its counter, counting the rows first, and
+/// keeping the count, when it is not counted yet.
+fn known_usage(tx: &mut Tx) -> Result<Usage, StoreError> {
+    if let Some(usage) = tx.usage()? {
+        return Ok(usage);
+    }
+    let usage = tx.counted_usage()?;
+    tx.set_usage(Some(usage))?;
+    Ok(usage)
+}
+
+/// Why a write adding `bytes` and `vcons` would pass `quota`, or None when
+/// it fits. With no quota the counter is not read.
+fn over_quota(
+    tx: &mut Tx,
+    quota: Quota,
+    bytes: u64,
+    vcons: u64,
+) -> Result<Option<OverQuota>, StoreError> {
+    if quota == Quota::default() {
+        return Ok(None);
+    }
+    let usage = known_usage(tx)?;
+    Ok(fits(usage, quota, bytes, vcons).err().map(|over| {
+        let (used, most) = match over {
+            Over::Bytes => (usage.bytes, quota.bytes),
+            Over::Vcons => (usage.vcons, quota.vcons),
+        };
+        OverQuota {
+            over,
+            used,
+            // `fits` refuses only under a quota it was given.
+            quota: most.unwrap_or(u64::MAX),
+        }
+    }))
+}
+
+/// The counter's change for one version of `bytes` that adds `vcons`.
+fn added(bytes: u64, vcons: i64) -> Result<UsageChange, StoreError> {
+    Ok(UsageChange {
+        bytes: i64::try_from(bytes).map_err(io)?,
+        versions: 1,
+        vcons,
+    })
 }
 
 /// A uuid's state: purged or deleted is Gone. A row that is neither

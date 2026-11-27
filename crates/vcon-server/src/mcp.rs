@@ -170,6 +170,8 @@ pub(crate) fn tools() -> Vec<Spec> {
 pub(crate) struct Opened {
     pub(crate) store: Arc<crate::store::Store>,
     pub(crate) who: crate::store::Caller,
+    /// The storage quota the tenant's writes are held to.
+    pub(crate) quota: crate::limits::Quota,
 }
 
 impl std::fmt::Debug for Opened {
@@ -195,6 +197,7 @@ pub(crate) async fn opened(
     Ok(Opened {
         store,
         who: crate::store::Caller { key: caller.key },
+        quota: server.app.quotas.of(tenant),
     })
 }
 

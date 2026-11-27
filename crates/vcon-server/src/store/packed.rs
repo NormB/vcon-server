@@ -724,9 +724,11 @@ pub(crate) mod tests {
     }
 
     /// Takes a tenant catalog back to before version 4: no places and no
-    /// pack tables. AUTOINCREMENT's own table goes too, since only
+    /// pack tables, and none of what later versions added (the storage
+    /// counter). AUTOINCREMENT's own table goes too, since only
     /// `manifest` uses it.
     pub(crate) const BEFORE_PACKS: &str = "
+        DROP TABLE tenant_usage;
         DROP INDEX version_place;
         ALTER TABLE version DROP COLUMN place_file;
         ALTER TABLE version DROP COLUMN place_group;

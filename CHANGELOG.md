@@ -18,6 +18,24 @@ All notable changes to this project are recorded here. The format follows
 - **Library: `Tenants::close_idle` closes the Stores past `CacheBounds`.**
   - Effect: `Tenants::set_cache_bounds` sets the bounds; `close_idle`
     answers `Closed`, which counts the closes whose sync failed.
+- **Request rates for each key and each tenant, `[limits.rate]`.**
+  - Effect: A key or tenant past its rate is refused 429 `rate-limited`,
+    with `Retry-After`, before the request's body is read.
+  - Limit: Off unless configured; each server of a database counts its own
+    requests.
+  - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
+- **A storage quota for each tenant, `[limits.quota]`.**
+  - Effect: A store or replace past a tenant's bytes or vCons is refused 507
+    `quota-exceeded`, keeps nothing, and `check` reports each tenant's usage.
+  - Limit: Off unless configured; deleted vCons count until they are purged.
+  - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
+- **Catalog schema version 12 and PostgreSQL schema version 17 hold a
+  storage counter.**
+  - Effect: A tenant is counted from its rows when a quota first needs it,
+    and the registry gains an empty table of tenant limits.
+  - Limit: Release 0.4.19 and earlier refuse a catalog this build opened; a
+    PostgreSQL database needs `vcon-server migrate` first.
+  - Docs: [On-disk format](https://vcon-server.com/docs/on-disk-format/)
 
 ### Changed
 

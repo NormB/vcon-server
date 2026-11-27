@@ -817,6 +817,8 @@ fn app_from(config: &Config, tenants: Arc<Tenants>, plane: Plane) -> App {
         mcp: config.mcp,
         plane,
         reports: crate::api::ReportGate::new(config.reports),
+        rates: crate::limits::Gate::new(config.rates),
+        quotas: crate::limits::Quotas::new(config.quota),
         origin: origin_for(config, plane),
     }
 }
@@ -1031,6 +1033,8 @@ mod tests {
                 response_bytes: 5,
             },
             reports: crate::api::ReportLimits::DEFAULT,
+            rates: crate::config::RateLimits::default(),
+            quota: crate::limits::Quota::default(),
             storage: crate::config::Storage::default(),
             export: crate::config::Export::default(),
             catalog: crate::config::CatalogStore::Local,

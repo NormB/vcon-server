@@ -270,11 +270,11 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 16 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 16; release 0.4.18
-  leaves it at 15, releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to
-  0.4.14 at 13 and release 0.4.5 at 6, and their servers refuse a database
-  at 16. Version 7 adds the
+- **Schema version 17 of the PostgreSQL preview.** `vcon-server migrate`
+  of this release leaves the database at version 17; release 0.4.19
+  leaves it at 16, release 0.4.18 at 15, releases 0.4.15 to 0.4.17 at 14,
+  releases 0.4.6 to 0.4.14 at 13 and release 0.4.5 at 6, and their servers
+  refuse a database at 17. Version 7 adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
   the tables `audit` and `admin_audit` take new records and a larger
@@ -299,7 +299,9 @@ once, for every entry here:
   table `lease`, which names the server that holds the purge sweep or
   the pack run, until a time by the database's clock. Version 16 adds the
   columns of a key backend to `tenant` and `registry_key`, NULL in every
-  row there is. See
+  row there is. Version 17 adds the table `tenant_usage`, each tenant's
+  storage counter, with no row until a server first counts the tenant, and
+  the registry's table `tenant_limit`, with no row. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the
@@ -342,6 +344,20 @@ release holds yet. Release 0.4.19 does not have these:
   `key_wrap.max_open_tenants` caps how many are open; a closed Store's
   keys are dropped. In the library, `Tenants::set_cache_bounds` and
   `Tenants::close_idle`.
+- **Request rates for each key and each tenant, `[limits.rate]`.** A key
+  or a tenant past its rate is refused 429 `rate-limited`, with
+  `Retry-After`, before the request's body is read. Off unless
+  configured; each server of a database counts its own requests. See
+  [tenant limits](@/docs/tenant-limits.md).
+- **A storage quota for each tenant, `[limits.quota]`.** A store or
+  replace past a tenant's bytes or vCons is refused 507 `quota-exceeded`
+  and keeps nothing, and `check` reports each tenant's usage. Off unless
+  configured; deleted vCons count until they are purged.
+- **Catalog schema version 12.** Each tenant's `catalog.sqlite` gains its
+  storage counter, with no row until the server first counts the tenant.
+  A release up to 0.4.19 refuses a data directory this build has opened,
+  and a PostgreSQL database at schema version 16 needs
+  `vcon-server migrate` before this build serves it.
 
 ## Being built
 

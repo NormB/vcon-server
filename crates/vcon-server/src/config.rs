@@ -58,6 +58,12 @@ pub struct Config {
     /// takes in a minute, from every address and from one
     /// (`limits.csp_reports` and `limits.csp_reports_per_address`).
     pub reports: crate::api::ReportLimits,
+    /// The request rates of one key and of one tenant (`[limits.rate]`),
+    /// none unless configured.
+    pub rates: RateLimits,
+    /// The storage every tenant may keep unless its own quota says
+    /// otherwise (`[limits.quota]`), none unless configured.
+    pub quota: crate::limits::Quota,
     /// Where the data is kept.
     pub storage: Storage,
     /// How `export parquet` reaches a bucket: the `[export]` table.
@@ -76,6 +82,17 @@ pub struct Config {
     pub keys_no_expiry: bool,
     /// The `[key_wrap]` table: the backend that holds the root key.
     pub key_wrap: KeyWrapSettings,
+}
+
+/// The `[limits.rate]` table: the rate of one key (`key`, `key_burst`)
+/// and of every key and session of one tenant (`tenant`,
+/// `tenant_burst`); None does not limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RateLimits {
+    /// Each key's rate.
+    pub key: Option<crate::limits::Rate>,
+    /// Each tenant's rate.
+    pub tenant: Option<crate::limits::Rate>,
 }
 
 /// The `[key_wrap]` table. This release has one key-wrapping backend, the
@@ -438,6 +455,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         )?,
         connection: connection_limits(&raw.limits)?,
         threads: threads(&raw.limits)?,
+        rates: rate_limits(&raw.limits.rate)?,
+        quota: quota(&raw.limits.quota)?,
         supported_critical: raw.supported_critical.into_iter().collect(),
         mcp: mcp_limits(&raw.mcp)?,
         reports: report_limits(&raw.limits)?,
@@ -1263,6 +1282,94 @@ struct RawLimits {
     csp_reports_per_address: Option<u64>,
     #[serde(default)]
     timeouts: RawTimeouts,
+    #[serde(default)]
+    rate: RawRate,
+    #[serde(default)]
+    quota: RawQuota,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRate {
+    key: Option<u64>,
+    key_burst: Option<u64>,
+    tenant: Option<u64>,
+    tenant_burst: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawQuota {
+    bytes: Option<u64>,
+    vcons: Option<u64>,
+}
+
+/// A value of `[limits.rate]` or `[limits.quota]` from 1 to `most`; 0 is
+/// refused, since leaving the key out is how a limit is turned off.
+fn limit_value(key: &str, value: u64, most: u64) -> Result<u64, ConfigError> {
+    if value == 0 {
+        return Err(ConfigError(format!(
+            "{key} must be more than 0: leave it out for no limit"
+        )));
+    }
+    if value > most {
+        return Err(ConfigError(format!(
+            "{key} must be at most {most}, and is {value}"
+        )));
+    }
+    Ok(value)
+}
+
+/// The `[limits.rate]` table: each rate with its burst, which is one
+/// second of the rate unless written. A burst is refused without its rate.
+fn rate_limits(raw: &RawRate) -> Result<RateLimits, ConfigError> {
+    let most = u64::from(crate::limits::MOST);
+    let rate = |name: &str, rate: Option<u64>, burst: Option<u64>| {
+        let (key, burst_key) = (
+            format!("limits.rate.{name}"),
+            format!("limits.rate.{name}_burst"),
+        );
+        let Some(rate) = rate else {
+            return match burst {
+                None => Ok(None),
+                Some(_) => Err(ConfigError(format!(
+                    "{burst_key} is set without {key}: set {key} too, or leave both out"
+                ))),
+            };
+        };
+        let per_second = limit_value(&key, rate, most)?;
+        let burst = match burst {
+            None => per_second,
+            Some(burst) => limit_value(&burst_key, burst, most)?,
+        };
+        // Both are at most MOST, which is a u32.
+        let narrow = |n: u64| u32::try_from(n).unwrap_or(crate::limits::MOST);
+        Ok(Some(crate::limits::Rate {
+            per_second: narrow(per_second),
+            burst: narrow(burst),
+        }))
+    };
+    Ok(RateLimits {
+        key: rate("key", raw.key, raw.key_burst)?,
+        tenant: rate("tenant", raw.tenant, raw.tenant_burst)?,
+    })
+}
+
+/// The most a quota may be: the largest count both catalogs keep
+/// (SQLite's INTEGER and PostgreSQL's bigint).
+pub const QUOTA_MAX: u64 = i64::MAX as u64;
+
+/// The `[limits.quota]` table.
+fn quota(raw: &RawQuota) -> Result<crate::limits::Quota, ConfigError> {
+    let read = |key: &str, value: Option<u64>| {
+        value
+            .map(|value| limit_value(key, value, QUOTA_MAX))
+            .transpose()
+    };
+    Ok(crate::limits::Quota {
+        bytes: read("limits.quota.bytes", raw.bytes)?,
+        vcons: read("limits.quota.vcons", raw.vcons)?,
+    })
 }
 
 #[derive(Default, Deserialize)]
@@ -1325,6 +1432,16 @@ handshake = 5
 first_head = 15
 head = 20
 idle = 90
+
+[limits.rate]
+key = 50
+key_burst = 100
+tenant = 200
+tenant_burst = 400
+
+[limits.quota]
+bytes = 1099511627776
+vcons = 10000000
 
 [mcp]
 calls_per_second = 20
@@ -1418,6 +1535,20 @@ lock_timeout = 20
                 reports: crate::api::ReportLimits {
                     per_minute: 300,
                     per_address: 30,
+                },
+                rates: RateLimits {
+                    key: Some(crate::limits::Rate {
+                        per_second: 50,
+                        burst: 100,
+                    }),
+                    tenant: Some(crate::limits::Rate {
+                        per_second: 200,
+                        burst: 400,
+                    }),
+                },
+                quota: crate::limits::Quota {
+                    bytes: Some(1_099_511_627_776),
+                    vcons: Some(10_000_000),
                 },
                 storage: Storage {
                     objects: ObjectStore::S3(S3Settings {
@@ -3016,6 +3147,14 @@ key = "/etc/vcon-server/key.pem"
             "FULL writes mcp.response_bytes as a value other than its default"
         );
         assert_ne!(
+            full.rates, least.rates,
+            "FULL writes limits.rate as values other than their defaults"
+        );
+        assert_ne!(
+            full.quota, least.quota,
+            "FULL writes limits.quota as values other than their defaults"
+        );
+        assert_ne!(
             full.storage, least.storage,
             "FULL writes storage.objects as a value other than its default"
         );
@@ -3556,6 +3695,191 @@ key = "/etc/vcon-server/key.pem"
     /// The website's configuration page lists every key the full file
     /// sets, each with the default the code gives it, and every example
     /// file on the site reads.
+    /// `[limits.rate]` and `[limits.quota]`: every key off unless written,
+    /// and each refused by name outside its bounds.
+    mod rate_and_quota {
+        use super::*;
+        use crate::limits::{Quota, Rate};
+
+        fn with(table: &str, lines: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n[limits.{table}]\n{lines}\n"))
+        }
+
+        #[test]
+        fn every_rate_and_quota_is_off_unless_written() {
+            let config = parse(LEAST).expect("parses");
+            assert_eq!(
+                config.rates,
+                RateLimits::default(),
+                "no rate limits by default"
+            );
+            assert_eq!(config.rates.key, None, "no key rate by default");
+            assert_eq!(config.rates.tenant, None, "no tenant rate by default");
+            assert_eq!(config.quota, Quota::default(), "no quota by default");
+        }
+
+        #[test]
+        fn a_rate_alone_has_a_burst_of_one_second() {
+            let rates = with("rate", "key = 50\ntenant = 400")
+                .expect("parses")
+                .rates;
+            assert_eq!(
+                rates.key,
+                Some(Rate {
+                    per_second: 50,
+                    burst: 50
+                }),
+                "key 50 a second, burst 50"
+            );
+            assert_eq!(
+                rates.tenant,
+                Some(Rate {
+                    per_second: 400,
+                    burst: 400
+                }),
+                "tenant 400 a second, burst 400"
+            );
+        }
+
+        #[test]
+        fn a_burst_is_taken_as_written() {
+            let rates = with(
+                "rate",
+                "key = 50\nkey_burst = 5\ntenant = 400\ntenant_burst = 1000",
+            )
+            .expect("parses")
+            .rates;
+            assert_eq!(rates.key.map(|r| r.burst), Some(5), "the key's burst");
+            assert_eq!(
+                rates.tenant.map(|r| r.burst),
+                Some(1000),
+                "the tenant's burst"
+            );
+        }
+
+        #[test]
+        fn a_quota_is_taken_as_written() {
+            let quota = with("quota", "bytes = 1073741824\nvcons = 100000")
+                .expect("parses")
+                .quota;
+            assert_eq!(
+                quota,
+                Quota {
+                    bytes: Some(1_073_741_824),
+                    vcons: Some(100_000)
+                },
+                "1 GiB and 100,000 vCons"
+            );
+        }
+
+        #[test]
+        fn the_bounds_are_taken() {
+            for (table, lines) in [
+                (
+                    "rate",
+                    "key = 1\nkey_burst = 1\ntenant = 1\ntenant_burst = 1",
+                ),
+                (
+                    "rate",
+                    "key = 1000000\nkey_burst = 1000000\ntenant = 1000000\ntenant_burst = 1000000",
+                ),
+                ("quota", "bytes = 1\nvcons = 1"),
+                (
+                    "quota",
+                    "bytes = 9223372036854775807\nvcons = 9223372036854775807",
+                ),
+            ] {
+                assert!(
+                    with(table, lines).is_ok(),
+                    "[limits.{table}] {lines} is taken"
+                );
+            }
+        }
+
+        #[test]
+        fn zero_is_refused_by_name() {
+            for (table, key, lines) in [
+                ("rate", "limits.rate.key", "key = 0"),
+                ("rate", "limits.rate.key_burst", "key = 1\nkey_burst = 0"),
+                ("rate", "limits.rate.tenant", "tenant = 0"),
+                (
+                    "rate",
+                    "limits.rate.tenant_burst",
+                    "tenant = 1\ntenant_burst = 0",
+                ),
+                ("quota", "limits.quota.bytes", "bytes = 0"),
+                ("quota", "limits.quota.vcons", "vcons = 0"),
+            ] {
+                let error = with(table, lines).expect_err("0 is refused");
+                assert!(
+                    error.0.contains(key) && error.0.contains("leave it out for no limit"),
+                    "{key}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_rate_over_the_most_is_refused_by_name() {
+            for (key, lines) in [
+                ("limits.rate.key", "key = 1000001"),
+                ("limits.rate.key_burst", "key = 1\nkey_burst = 1000001"),
+                ("limits.rate.tenant", "tenant = 1000001"),
+                (
+                    "limits.rate.tenant_burst",
+                    "tenant = 1\ntenant_burst = 1000001",
+                ),
+            ] {
+                let error = with("rate", lines).expect_err("over the most");
+                assert!(
+                    error.0.contains(key) && error.0.contains("at most 1000000"),
+                    "{key}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_quota_over_the_largest_count_is_refused_by_name() {
+            for key in ["bytes", "vcons"] {
+                let error = with("quota", &format!("{key} = 9223372036854775808"))
+                    .expect_err("past i64::MAX");
+                assert!(
+                    error.0.contains(&format!("limits.quota.{key}")),
+                    "{key}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_burst_without_its_rate_is_refused() {
+            for (key, rate, lines) in [
+                ("limits.rate.key_burst", "limits.rate.key", "key_burst = 10"),
+                (
+                    "limits.rate.tenant_burst",
+                    "limits.rate.tenant",
+                    "tenant_burst = 10",
+                ),
+            ] {
+                let error = with("rate", lines).expect_err("a burst alone");
+                assert!(
+                    error.0.contains(key) && error.0.contains(rate),
+                    "{key}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn an_unknown_key_in_either_table_is_refused() {
+            assert!(
+                with("rate", "address = 5").is_err(),
+                "no limits.rate.address"
+            );
+            assert!(
+                with("quota", "versions = 5").is_err(),
+                "no limits.quota.versions"
+            );
+        }
+    }
+
     mod site_page {
         use super::*;
 
@@ -3591,7 +3915,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 70, "{all:?}");
+            assert_eq!(all.len(), 76, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -3651,6 +3975,14 @@ key = "/etc/vcon-server/key.pem"
                 }
                 "limits.timeouts.head" => format!("`{}`", defaults.connection.head.as_secs()),
                 "limits.timeouts.idle" => format!("`{}`", defaults.connection.idle.as_secs()),
+                "limits.rate.key" | "limits.rate.tenant" | "limits.quota.bytes"
+                | "limits.quota.vcons" => {
+                    assert_eq!(defaults.rates, RateLimits::default(), "the page says none");
+                    assert_eq!(defaults.quota, crate::limits::Quota::default(), "none");
+                    "none: no limit".to_owned()
+                }
+                "limits.rate.key_burst" => "`limits.rate.key`".to_owned(),
+                "limits.rate.tenant_burst" => "`limits.rate.tenant`".to_owned(),
                 "keys.no_expiry" => format!("`{}`", defaults.keys_no_expiry),
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
@@ -4566,7 +4898,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 70, "FULL sets 70 keys: {keys:?}");
+            assert_eq!(keys.len(), 76, "FULL sets 76 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

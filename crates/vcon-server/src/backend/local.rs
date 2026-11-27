@@ -15,7 +15,7 @@ use super::{
     Catalog, CatalogTx, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job, KeptRow, KeyRow,
     ListedRow, MembershipRow, NewPackFile, NewVersion, ObjectError, ObjectPlace, Objects,
     PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow, TenantRow, TenantSpace,
-    Under, UnpackedRow, UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
+    Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
 };
 use crate::audit::{self, Action, Actor, AuditError, Entry};
 use crate::catalog::{self, Cached};
@@ -23,6 +23,7 @@ use crate::clock::{Clock, nanos};
 use crate::envelope::{self, Key};
 use crate::fs::Fs;
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
+use crate::limits::Usage;
 use crate::store::{OpenError, Store, StoreError};
 use crate::tenants::{OpenStep, RegistryError, TenantError};
 
@@ -153,7 +154,12 @@ impl LocalCatalog {
         fs: &dyn Fs,
         durability: Durability,
     ) -> Result<LocalCatalog, catalog::CatalogError> {
-        let schema = format!("{TABLES}{}{}", catalog::PACK_TABLES, audit::SCHEMA);
+        let schema = format!(
+            "{TABLES}{}{}{}",
+            catalog::PACK_TABLES,
+            catalog::TENANT_USAGE,
+            audit::SCHEMA
+        );
         let conn = catalog::open(path, &catalog_key, &schema)?;
         conn.execute_batch(PENDING_WRITES)?;
         if durability == Durability::Group {
@@ -982,6 +988,80 @@ impl CatalogTx for LocalTx<'_> {
         self.count_of("SELECT count(*) FROM version", [])
     }
 
+    fn usage(&mut self) -> Result<Option<Usage>, StoreError> {
+        let row = self
+            .conn
+            .cached_row("SELECT bytes, versions, vcons FROM tenant_usage", [], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .optional()
+            .map_err(io)?;
+        row.map(|(bytes, versions, vcons)| {
+            let count = |n: i64| u64::try_from(n).map_err(|_| StoreError::Damaged);
+            Ok(Usage {
+                bytes: count(bytes)?,
+                versions: count(versions)?,
+                vcons: count(vcons)?,
+            })
+        })
+        .transpose()
+    }
+
+    fn add_usage(&mut self, change: UsageChange) -> Result<(), StoreError> {
+        // No row is a tenant not counted yet: nothing to change.
+        self.conn
+            .cached_run(
+                "UPDATE tenant_usage SET bytes = bytes + ?1, versions = versions + ?2, \
+                 vcons = vcons + ?3",
+                params![change.bytes, change.versions, change.vcons],
+            )
+            .map_err(io)?;
+        Ok(())
+    }
+
+    fn set_usage(&mut self, usage: Option<Usage>) -> Result<(), StoreError> {
+        self.conn
+            .cached_run("DELETE FROM tenant_usage", [])
+            .map_err(io)?;
+        if let Some(usage) = usage {
+            let count = |n: u64| i64::try_from(n).map_err(|_| StoreError::Io);
+            self.conn
+                .cached_run(
+                    "INSERT INTO tenant_usage (only, bytes, versions, vcons) VALUES (1, ?1, ?2, ?3)",
+                    params![count(usage.bytes)?, count(usage.versions)?, count(usage.vcons)?],
+                )
+                .map_err(io)?;
+        }
+        Ok(())
+    }
+
+    fn counted_usage(&mut self) -> Result<Usage, StoreError> {
+        let bytes = self.count_of("SELECT coalesce(sum(size), 0) FROM version", [])?;
+        Ok(Usage {
+            bytes,
+            versions: self.count_versions()?,
+            vcons: self.count_of("SELECT count(*) FROM vcon", [])?,
+        })
+    }
+
+    fn version_size(&mut self, version: VersionId) -> Result<Option<u64>, StoreError> {
+        let size: Option<i64> = self
+            .conn
+            .cached_row(
+                "SELECT size FROM version WHERE version = ?1",
+                [version.0],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(io)?;
+        size.map(|n| u64::try_from(n).map_err(|_| StoreError::Damaged))
+            .transpose()
+    }
+
     fn count_packed(&mut self) -> Result<u64, StoreError> {
         self.count_of(
             "SELECT count(*) FROM version WHERE place_file IS NOT NULL",
@@ -1296,6 +1376,15 @@ impl CatalogTx for LocalTx<'_> {
         audit::count(&self.conn, entry, now)
     }
 
+    fn count_many(
+        &mut self,
+        entry: &Entry,
+        now: OffsetDateTime,
+        times: u64,
+    ) -> Result<(), AuditError> {
+        audit::count_many(&self.conn, entry, now, times)
+    }
+
     fn audit_lines(
         &mut self,
         after: i64,
@@ -1542,9 +1631,10 @@ impl LocalRegistry {
     /// Opens `<dir>/server.sqlite` under `catalog_key`, making it if new.
     pub fn open(dir: &Path, catalog_key: Key) -> Result<LocalRegistry, RegistryError> {
         let schema = format!(
-            "{REGISTRY_TABLES}{}{}{}{}",
+            "{REGISTRY_TABLES}{}{}{}{}{}",
             catalog::USER_TABLES,
             catalog::TENANT_SETTINGS,
+            catalog::TENANT_LIMITS,
             catalog::SESSIONS,
             audit::SCHEMA
         );
@@ -2317,6 +2407,60 @@ impl RegistryTx for LocalRegistryTx<'_> {
         Ok(())
     }
 
+    fn limits(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError> {
+        let mut rows = self
+            .conn
+            .prepare_cached("SELECT name, value FROM tenant_limit WHERE tenant = ?1 ORDER BY name")
+            .map_err(tenant_io)?;
+        rows.query_map([tenant.0], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(tenant_io)?
+            .map(|row| row.map_err(tenant_io))
+            .collect()
+    }
+
+    fn all_limits(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        let mut rows = self
+            .conn
+            .prepare_cached("SELECT tenant, name, value FROM tenant_limit ORDER BY tenant, name")
+            .map_err(tenant_io)?;
+        rows.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(tenant_io)?
+            .map(|row| {
+                let (tenant, name, value) = row.map_err(tenant_io)?;
+                let tenant = <[u8; 16]>::try_from(tenant).map_err(|_| TenantError::Io)?;
+                Ok((TenantId(tenant), name, value))
+            })
+            .collect()
+    }
+
+    fn put_limit(&mut self, tenant: TenantId, name: &str, value: &str) -> Result<(), TenantError> {
+        self.conn
+            .cached_run(
+                "INSERT INTO tenant_limit (tenant, name, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (tenant, name) DO UPDATE SET value = excluded.value",
+                params![tenant.0, name, value],
+            )
+            .map_err(tenant_io)?;
+        Ok(())
+    }
+
+    fn delete_limit(&mut self, tenant: TenantId, name: &str) -> Result<(), TenantError> {
+        self.conn
+            .cached_run(
+                "DELETE FROM tenant_limit WHERE tenant = ?1 AND name = ?2",
+                params![tenant.0, name],
+            )
+            .map_err(tenant_io)?;
+        Ok(())
+    }
+
+    fn delete_limits_in(&mut self, tenant: TenantId) -> Result<(), TenantError> {
+        self.conn
+            .cached_run("DELETE FROM tenant_limit WHERE tenant = ?1", [tenant.0])
+            .map_err(tenant_io)?;
+        Ok(())
+    }
+
     fn record_times(&mut self, action: Action, status: u16) -> Result<Vec<String>, TenantError> {
         let mut rows = self
             .conn
@@ -2873,8 +3017,11 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .expect("the version");
-        assert_eq!(version, 11, "the catalog's schema version is unchanged");
-        assert_eq!(catalog::SCHEMA_VERSION, 11, "and this build's");
+        assert_eq!(
+            version,
+            catalog::SCHEMA_VERSION,
+            "the catalog's schema version is this build's: the pending table changes none"
+        );
     }
 
     #[test]

@@ -503,12 +503,16 @@ fn an_empty_log_upgrades_with_nothing_marked() {
 }
 
 #[test]
-fn a_catalog_with_no_audit_log_changes_only_its_number() {
+fn a_catalog_with_no_audit_log_gains_only_the_counter() {
     let old = Old::at(BEFORE, &[TENANT_V4]);
     let before = declared(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
-    assert_eq!(declared(&conn), before, "no table made or changed");
+    assert_eq!(
+        declared(&conn),
+        super::v12_tests::with_usage(before),
+        "no table made or changed but version 12's storage counter"
+    );
 }
 
 #[test]

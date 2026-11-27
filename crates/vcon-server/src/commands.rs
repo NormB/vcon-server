@@ -1010,6 +1010,8 @@ pub(crate) fn check(
                 "name": tenant.name,
                 "versions": store.map(|s| s.versions),
                 "packed": store.map(|s| s.packed),
+                "usage": store.map(|s| s.counted.to_json()),
+                "usage_counter": store.and_then(|s| s.usage).map(crate::limits::Usage::to_json),
                 "damaged": store.map(|s| s.damaged.iter().map(ToString::to_string).collect::<Vec<_>>()),
                 "leftovers": store.map(|s| &s.leftovers),
                 "past_due": store.map(|s| s.due),
@@ -1085,6 +1087,20 @@ pub fn problems(
             found.push(format!("it could not be examined: {e:?}"));
         }
         Ok(store) => {
+            if let Some(usage) = store.usage
+                && usage != store.counted
+            {
+                found.push(format!(
+                    "its storage counter ({} bytes, {} versions, {} vCons) differs from its rows \
+                     ({} bytes, {} versions, {} vCons)",
+                    usage.bytes,
+                    usage.versions,
+                    usage.vcons,
+                    store.counted.bytes,
+                    store.counted.versions,
+                    store.counted.vcons
+                ));
+            }
             if store.packed > 0 && !parquet {
                 found.push(format!(
                     "{} version(s) are packed into Parquet files, and the configuration has no \
@@ -1842,7 +1858,47 @@ mod tests {
                 oldest_due_since: None,
                 purges_since_key: 4,
                 oldest_purge_since_key: Some(datetime!(2026-10-01 00:00 UTC)),
+                usage: Some(crate::limits::Usage {
+                    bytes: 300,
+                    versions: 3,
+                    vcons: 2,
+                }),
+                counted: crate::limits::Usage {
+                    bytes: 300,
+                    versions: 3,
+                    vcons: 2,
+                },
             }
+        }
+
+        #[test]
+        fn a_counter_that_differs_from_the_rows_is_a_problem() {
+            let drifted = Examination {
+                usage: Some(crate::limits::Usage {
+                    bytes: 299,
+                    versions: 3,
+                    vcons: 2,
+                }),
+                ..sound()
+            };
+            let named = problems(&tenant(Ok(drifted), false), HOUR, NOW, true);
+            assert_eq!(named.len(), 1, "one problem: {named:?}");
+            assert!(
+                named[0].contains("storage counter"),
+                "it names the storage counter: {named:?}"
+            );
+            let uncounted = Examination {
+                usage: None,
+                ..sound()
+            };
+            assert!(
+                problems(&tenant(Ok(uncounted), false), HOUR, NOW, true).is_empty(),
+                "a tenant not counted yet is no problem"
+            );
+            assert!(
+                problems(&tenant(Ok(sound()), false), HOUR, NOW, true).is_empty(),
+                "a counter equal to the rows is no problem"
+            );
         }
 
         fn tenant(store: Result<Examination, Unexamined>, stopped: bool) -> TenantExamination {

@@ -153,6 +153,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -165,6 +183,16 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -261,6 +289,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -422,6 +468,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -593,6 +657,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -605,6 +687,16 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -717,6 +809,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -791,6 +901,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
             "content": {
@@ -847,6 +975,24 @@
           },
           "403": {
             "description": "This listener does not serve this kind of key: wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -946,6 +1092,24 @@
           "415": {
             "description": "The body is not application/json"
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The MCP server failed"
           },
@@ -1013,6 +1177,24 @@
           },
           "403": {
             "description": "This listener does not serve this kind of key: wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1383,6 +1565,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -1477,6 +1677,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1650,6 +1868,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -1764,6 +2000,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1922,6 +2176,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -2052,6 +2324,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -2164,6 +2454,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -2261,6 +2569,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2383,6 +2709,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -2480,6 +2824,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2607,6 +2969,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -2714,6 +3094,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2838,6 +3236,24 @@
           },
           "422": {
             "description": "The body is refused: invalid-body, bad-scopes, bad-expiry, bad-setting, path-uuid-mismatch or a format refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2983,6 +3399,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -3098,6 +3532,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -3192,6 +3644,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3304,6 +3774,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -3408,6 +3896,24 @@
           },
           "422": {
             "description": "The body is refused: invalid-body, bad-scopes, bad-expiry, bad-setting, path-uuid-mismatch or a format refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3548,6 +4054,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -3663,6 +4187,24 @@
               }
             }
           },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed or a version is damaged: damaged or internal",
             "content": {
@@ -3757,6 +4299,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3864,6 +4424,24 @@
           },
           "413": {
             "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4460,6 +5038,7 @@
               "https://vcon-server.com/problems/path-uuid-mismatch",
               "https://vcon-server.com/problems/precondition-failed",
               "https://vcon-server.com/problems/precondition-required",
+              "https://vcon-server.com/problems/quota-exceeded",
               "https://vcon-server.com/problems/rate-limited",
               "https://vcon-server.com/problems/timeout",
               "https://vcon-server.com/problems/too-deep",
@@ -4480,6 +5059,28 @@
           },
           "status": {
             "type": "integer"
+          },
+          "limit": {
+            "type": "string",
+            "enum": [
+              "key",
+              "tenant",
+              "bytes",
+              "vcons"
+            ],
+            "description": "rate-limited: the rate that refused the request; quota-exceeded: the quota the write would pass"
+          },
+          "retry_after_ms": {
+            "type": "integer",
+            "description": "rate-limited only: milliseconds until a request would be taken, at least 1"
+          },
+          "used": {
+            "type": "integer",
+            "description": "quota-exceeded only: the tenant's usage of the quota before the write"
+          },
+          "quota": {
+            "type": "integer",
+            "description": "quota-exceeded only: the quota"
           }
         }
       },

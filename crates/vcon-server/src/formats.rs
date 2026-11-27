@@ -19,7 +19,7 @@ pub struct Format {
 
 /// The version of the PostgreSQL catalog's schema this build makes and
 /// reads; the migrations' count, which a test of that module holds equal.
-pub const POSTGRES_SCHEMA: i32 = 16;
+pub const POSTGRES_SCHEMA: i32 = 17;
 
 /// The digits of a small number, at compile time, for [`FORMATS`].
 const fn digits(n: i64) -> &'static str {
@@ -40,6 +40,8 @@ const fn digits(n: i64) -> &'static str {
         14 => "14",
         15 => "15",
         16 => "16",
+        17 => "17",
+        18 => "18",
         _ => panic!("add the number to formats::digits"),
     }
 }
@@ -151,6 +153,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "add the number")]
     fn digits_refuses_a_number_it_does_not_know() {
-        let _ = digits(17);
+        let _ = digits(19);
     }
 }

@@ -76,6 +76,9 @@ shows. `scripts/docs_test.py` runs them. See
   release, volumes, the memory-lock limit, Docker and Docker Compose.
 - [Upgrade](@/docs/upgrading.md): a new binary over a running server, the
   data checked with it, and the way back.
+- [Limit each tenant's requests and storage](@/docs/tenant-limits.md): a
+  rate for each key and each tenant, a storage quota for each tenant, the
+  refusals a client sees, and each tenant's usage in `check`.
 - [Give operator keys their own listener](@/docs/operator-listener.md): a
   second address that serves operator keys only, so the address tenants
   use refuses them, with what to change in proxies and clients.

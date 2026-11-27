@@ -141,6 +141,10 @@ impl World {
             mcp: vcon_server::mcp::Limits::DEFAULT,
             plane: vcon_server::access::Plane::Both,
             reports: vcon_server::api::ReportGate::new(vcon_server::api::ReportLimits::DEFAULT),
+            // No rate and no quota, as a server without `[limits.rate]`
+            // and `[limits.quota]`.
+            rates: vcon_server::limits::Gate::new(vcon_server::config::RateLimits::default()),
+            quotas: vcon_server::limits::Quotas::default(),
             // No public origin: the listener serves no session, so a
             // request with a session cookie is refused before the registry
             // is read.

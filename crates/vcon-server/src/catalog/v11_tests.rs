@@ -166,11 +166,11 @@ fn a_tenant_of_a_version_10_registry_reads_back_under_the_file_key() {
 }
 
 #[test]
-fn a_new_registry_is_made_at_version_11_with_the_columns() {
+fn a_new_registry_is_made_at_this_builds_version_with_the_columns() {
     let dir = tempfile::tempdir().expect("temp dir");
     let new = LocalRegistry::open(dir.path(), Key::generate().expect("key")).expect("a new one");
     let conn = new.local_conn();
-    assert_eq!(version(&conn), 11, "this build's version");
+    assert_eq!(version(&conn), SCHEMA_VERSION, "this build's version");
     let found = columns(&conn, "tenant");
     assert_eq!(
         found[found.len() - 4..],
@@ -271,12 +271,16 @@ fn a_wrong_key_upgrades_no_version_10_registry() {
 // Limits and odd inputs.
 
 #[test]
-fn a_version_10_tenant_catalog_changes_only_its_number() {
+fn a_version_10_tenant_catalog_gains_only_the_counter() {
     let old = Old::at(BEFORE, &[TENANT_V4, AUDIT_V5, COUNTED_COLUMN]);
     let before = declared(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
-    assert_eq!(declared(&conn), before, "no table made or changed");
+    assert_eq!(
+        declared(&conn),
+        super::v12_tests::with_usage(before),
+        "version 11 changes no tenant catalog; version 12 adds its storage counter"
+    );
 }
 
 #[test]

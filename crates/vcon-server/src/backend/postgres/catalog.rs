@@ -49,12 +49,13 @@ use crate::audit::{self, Action, AuditError, Entry};
 use crate::backend::pack::Place;
 use crate::backend::{
     Catalog, CatalogTx, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow, ListedRow,
-    NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow, VconRow, VersionRow,
-    WrappedRow,
+    NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow, UsageChange, VconRow,
+    VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
 use crate::envelope::{self as column, ColumnContext, ColumnKeys, Key, REGISTRY};
 use crate::ids::{FileId, KeyId, TenantId, VersionId};
+use crate::limits::Usage;
 use crate::store::StoreError;
 
 /// An audit record's target as its two columns hold it, the HMAC and the
@@ -801,6 +802,7 @@ impl PgCatalog {
         let tx = PgCatalog::begin_removal(database, tenant)?;
         for table in [
             "key_use",
+            "tenant_usage",
             "parquet_file",
             "pending_file",
             "pending_write",
@@ -2449,6 +2451,114 @@ impl CatalogTx for PgTx<'_> {
         )
     }
 
+    fn usage(&mut self) -> Result<Option<Usage>, StoreError> {
+        let rows = self.query(
+            "SELECT bytes, versions, vcons FROM vcon.tenant_usage WHERE tenant = $1",
+            &[(&self.tenant.0.as_slice(), Type::BYTEA)],
+        )?;
+        rows.first()
+            .map(|row| {
+                let count = |at: usize| -> Result<u64, StoreError> {
+                    let n: i64 = row.try_get(at).map_err(io)?;
+                    u64::try_from(n).map_err(|_| StoreError::Damaged)
+                };
+                Ok(Usage {
+                    bytes: count(0)?,
+                    versions: count(1)?,
+                    vcons: count(2)?,
+                })
+            })
+            .transpose()
+    }
+
+    fn add_usage(&mut self, change: UsageChange) -> Result<(), StoreError> {
+        // No row is a tenant not counted yet: nothing to change.
+        self.execute(
+            "UPDATE vcon.tenant_usage SET bytes = bytes + $2, versions = versions + $3, \
+             vcons = vcons + $4 WHERE tenant = $1",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&change.bytes, Type::INT8),
+                (&change.versions, Type::INT8),
+                (&change.vcons, Type::INT8),
+            ],
+        )
+        .map(drop)
+    }
+
+    fn set_usage(&mut self, usage: Option<Usage>) -> Result<(), StoreError> {
+        let tenant = self.tenant.0;
+        let Some(usage) = usage else {
+            return self
+                .execute(
+                    "DELETE FROM vcon.tenant_usage WHERE tenant = $1",
+                    &[(&tenant.as_slice(), Type::BYTEA)],
+                )
+                .map(drop);
+        };
+        let count = |n: u64| i64::try_from(n).map_err(io);
+        let (bytes, versions, vcons) = (
+            count(usage.bytes)?,
+            count(usage.versions)?,
+            count(usage.vcons)?,
+        );
+        self.execute(
+            "INSERT INTO vcon.tenant_usage (tenant, bytes, versions, vcons) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (tenant) DO UPDATE SET bytes = EXCLUDED.bytes, \
+             versions = EXCLUDED.versions, vcons = EXCLUDED.vcons",
+            &[
+                (&tenant.as_slice(), Type::BYTEA),
+                (&bytes, Type::INT8),
+                (&versions, Type::INT8),
+                (&vcons, Type::INT8),
+            ],
+        )
+        .map(drop)
+    }
+
+    /// Each version's size is sealed, so the count reads and opens every
+    /// one: one pass over the tenant's versions, made only when the
+    /// counter is not there.
+    fn counted_usage(&mut self) -> Result<Usage, StoreError> {
+        let rows = self.query(
+            "SELECT version, size_sealed FROM vcon.version WHERE tenant = $1",
+            &[(&self.tenant.0.as_slice(), Type::BYTEA)],
+        )?;
+        let mut bytes: u64 = 0;
+        for row in &rows {
+            let version = id_of(&row.try_get::<_, Vec<u8>>(0).map_err(io)?)?;
+            let sealed: Vec<u8> = row.try_get(1).map_err(io)?;
+            let size = size_of(&self.unseal("version", "size_sealed", &version, &sealed)?)?;
+            let size = u64::try_from(size).map_err(|_| StoreError::Damaged)?;
+            bytes = bytes.checked_add(size).ok_or(StoreError::Damaged)?;
+        }
+        Ok(Usage {
+            bytes,
+            versions: u64::try_from(rows.len()).map_err(io)?,
+            vcons: self.count_of(
+                "SELECT count(*) FROM vcon.vcon WHERE tenant = $1",
+                &[(&self.tenant.0.as_slice(), Type::BYTEA)],
+            )?,
+        })
+    }
+
+    fn version_size(&mut self, version: VersionId) -> Result<Option<u64>, StoreError> {
+        let rows = self.query(
+            "SELECT size_sealed FROM vcon.version WHERE tenant = $1 AND version = $2",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&version.0.as_slice(), Type::BYTEA),
+            ],
+        )?;
+        rows.first()
+            .map(|row| {
+                let sealed: Vec<u8> = row.try_get(0).map_err(io)?;
+                let size = size_of(&self.unseal("version", "size_sealed", &version.0, &sealed)?)?;
+                u64::try_from(size).map_err(|_| StoreError::Damaged)
+            })
+            .transpose()
+    }
+
     fn count_packed(&mut self) -> Result<u64, StoreError> {
         self.count_of(
             "SELECT count(*) FROM vcon.version WHERE tenant = $1 AND place_file IS NOT NULL",
@@ -2822,6 +2932,15 @@ impl CatalogTx for PgTx<'_> {
 
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
         self.count_record(entry, now, 1)
+    }
+
+    fn count_many(
+        &mut self,
+        entry: &Entry,
+        now: OffsetDateTime,
+        times: u64,
+    ) -> Result<(), AuditError> {
+        self.count_record(entry, now, times)
     }
 
     fn audit_lines(

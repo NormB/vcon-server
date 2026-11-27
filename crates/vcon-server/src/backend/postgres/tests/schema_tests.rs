@@ -19,6 +19,7 @@ mod v13;
 mod v14;
 mod v15;
 mod v16;
+mod v17;
 mod v2;
 mod v3;
 mod v4;
@@ -86,6 +87,7 @@ pub(super) mod live {
         "purge_pending",
         "tenant_catalog",
         "tenant_lock",
+        "tenant_usage",
         "tombstone",
         "vcon",
         "version",
@@ -104,6 +106,7 @@ pub(super) mod live {
         "session",
         "storage_claim",
         "tenant",
+        "tenant_limit",
         "tenant_setting",
         "user_account",
     ];
@@ -375,6 +378,9 @@ pub(super) mod live {
                 "INSERT INTO vcon.audit_key (tenant, key_id, ordinal, wrapped) VALUES ({t}, '\\x01', 1, '\\x02')"
             ),
             "tenant_lock" => format!("INSERT INTO vcon.tenant_lock (tenant) VALUES ({t})"),
+            "tenant_usage" => format!(
+                "INSERT INTO vcon.tenant_usage (tenant, bytes, versions, vcons) VALUES ({t}, 1, 1, 1)"
+            ),
             "tenant_catalog" => format!(
                 "INSERT INTO vcon.tenant_catalog (tenant, catalog_key_id) VALUES ({t}, '\\x01')"
             ),
@@ -394,6 +400,7 @@ pub(super) mod live {
             "user_account" => "INSERT INTO vcon.user_account (id, label_sealed, created_at) VALUES ('\\x01', '\\x02', 1)".to_owned(),
             "membership" => "INSERT INTO vcon.membership (user_id, roles_sealed, granted_at) VALUES ('\\x01', '\\x02', 1)".to_owned(),
             "tenant_setting" => "INSERT INTO vcon.tenant_setting (tenant, name, value_sealed) VALUES ('\\x01', 'n', '\\x02')".to_owned(),
+            "tenant_limit" => "INSERT INTO vcon.tenant_limit (tenant, name, value_sealed) VALUES ('\\x01', 'n', '\\x02')".to_owned(),
             "session" => "INSERT INTO vcon.session (id_hash, user_id, scopes_sealed, created_at, last_seen_at, idle_expires_at, expires_at, idle_seconds, amr_sealed, csrf_hash) VALUES (decode(repeat('01', 32), 'hex'), '\\x01', '\\x02', 1, 1, 2, 3, 1, '\\x03', decode(repeat('04', 32), 'hex'))".to_owned(),
             "registry_key" => "INSERT INTO vcon.registry_key (catalog_key_id) VALUES ('\\x01')".to_owned(),
             "admin_audit_key" => "INSERT INTO vcon.admin_audit_key (key_id, ordinal, wrapped) VALUES ('\\x01', 1, '\\x02')".to_owned(),

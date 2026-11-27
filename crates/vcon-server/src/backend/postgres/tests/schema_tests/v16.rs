@@ -124,16 +124,14 @@ fn the_migration_says_every_row_stays_under_the_master_key() {
 #[test]
 fn the_how_to_says_what_version_16_changes_under_schema_versions() {
     let page = flat("../../website/content/docs/postgres-catalog.md");
-    let (before, versions) = page
+    let (_, versions) = page
         .split_once(" ### Schema versions ")
         .expect("the how-to has the section Schema versions");
+    // The upgrade step names the binary's version, 17 from schema version
+    // 17 on (schema_tests::v17).
     assert!(
         versions.contains("Version 16 adds the columns of a key backend"),
         "version 16, in the section of the schema's versions"
-    );
-    assert!(
-        before.contains("schema version 6 to schema version 16"),
-        "the upgrade step names this version"
     );
 }
 

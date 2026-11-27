@@ -77,6 +77,12 @@ allowed a group to write them. To check a host before an upgrade, see
 | `limits.timeouts.first_head` | Seconds from the end of the handshake to the whole head of the connection's first request, on HTTP/1.1 and HTTP/2, from 1 to 3600; a connection that has sent no request by then is closed | `30` |
 | `limits.timeouts.head` | Seconds an HTTP/1.1 request head may take to arrive, counted from its first bytes, from 1 to 3600; a connection whose head takes longer is closed. The wait for a request is not counted here: it is under `limits.timeouts.idle` | `30` |
 | `limits.timeouts.idle` | Seconds a connection that has had a request may wait for the next, from 1 to 3600: an HTTP/1.1 connection between requests, an HTTP/2 connection with no stream open. The connection is then closed, an HTTP/2 connection after a GOAWAY frame | `120` |
+| `limits.rate.key` | Requests a second one key may make, from 1 to 1000000. A request past it is refused with [`rate-limited`](@/problems/rate-limited.md) before its body is read (see [tenant limits](@/docs/tenant-limits.md)) | none: no limit |
+| `limits.rate.key_burst` | Requests one key may make at once above `limits.rate.key`, from 1 to 1000000; set only with `limits.rate.key` | `limits.rate.key` |
+| `limits.rate.tenant` | Requests a second all the keys of one tenant may make together, from 1 to 1000000. An operator key has no tenant, so only `limits.rate.key` limits it | none: no limit |
+| `limits.rate.tenant_burst` | Requests one tenant may make at once above `limits.rate.tenant`, from 1 to 1000000; set only with `limits.rate.tenant` | `limits.rate.tenant` |
+| `limits.quota.bytes` | Most bytes of vCons one tenant may keep: every kept version's body as it was sent, from 1 to 9223372036854775807. A store or replace past it is refused with [`quota-exceeded`](@/problems/quota-exceeded.md), and `vcon-server check` reports each tenant's usage | none: no limit |
+| `limits.quota.vcons` | Most vCons one tenant may keep, deleted ones included until they are purged, from 1 to 9223372036854775807 | none: no limit |
 | `supported_critical` | Extension names accepted in a vCon's `critical` list, for all tenants | none |
 | `mcp.calls_per_second` | MCP tool calls one key may make in each one-second window | `100` |
 | `mcp.concurrent` | MCP tool calls running at once on the server | `100` |

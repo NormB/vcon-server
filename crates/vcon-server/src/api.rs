@@ -10,7 +10,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{MatchedPath, Path as UriPath, Request, State};
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MATCH, LOCATION,
-    WWW_AUTHENTICATE,
+    RETRY_AFTER, WWW_AUTHENTICATE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
@@ -71,6 +71,10 @@ pub struct App {
     /// How many reports of a content-security-policy violation the
     /// listener takes in a minute (`limits.csp_reports`).
     pub reports: ReportGate,
+    /// The request rates of each key and each tenant (`[limits.rate]`).
+    pub rates: crate::limits::Gate,
+    /// The storage quota of each tenant (`[limits.quota]`).
+    pub quotas: crate::limits::Quotas,
     /// The listener's public origin (`public_origin` or
     /// `operator.public_origin`), which a request by session must come
     /// from. With None the listener serves no session.
@@ -226,8 +230,9 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
         admitted.body.clone(),
         admitted.caller.key,
     );
+    let quota = app.quotas.of(admitted.tenant);
     // Store records its own outcomes.
-    match blocking(move || store.create(&StoreCaller { key }, &found, &body)).await {
+    match blocking(move || store.create_within(&StoreCaller { key }, &found, &body, quota)).await {
         Ok(Created::New(version)) => (
             StatusCode::CREATED,
             [
@@ -574,8 +579,11 @@ async fn replace(
         admitted.body.clone(),
         admitted.caller.key,
     );
+    let quota = app.quotas.of(admitted.tenant);
     // Store records its own outcomes.
-    match blocking(move || store.replace(&StoreCaller { key }, current, &found, &body)).await {
+    let replaced =
+        blocking(move || store.replace_within(&StoreCaller { key }, current, &found, &body, quota));
+    match replaced.await {
         Ok(version) => (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response(),
         Err(error) => failed(error).into_response(),
     }
@@ -1432,7 +1440,7 @@ pub(crate) async fn authenticated(app: &Arc<App>, headers: &HeaderMap) -> Result
         blocking(move || tenants.count_session(Action::AuthFailed, 400, None)).await;
         return Err(Problem::KeyAndSession);
     }
-    blocking(move || {
+    let caller = blocking(move || {
         let caller =
             access::authenticate(&tenants, authorization.as_deref()).map_err(|e| match e {
                 AuthError::Io => Problem::Unavailable,
@@ -1446,7 +1454,68 @@ pub(crate) async fn authenticated(app: &Arc<App>, headers: &HeaderMap) -> Result
             Err(Problem::WrongListener)
         }
     })
-    .await
+    .await?;
+    rated(app, caller).await
+}
+
+/// Takes `caller`'s request under the rates of `[limits.rate]`, or refuses
+/// it 429 `rate-limited`. A refusal is not written on its own: the
+/// minute's refusals are counted as one record a key when the minute ends,
+/// or by the first refusal of a later minute, so a flood of them costs no
+/// write each. The first refusal of a minute is also logged, without the
+/// key or tenant, which only the audit names.
+async fn rated(app: &Arc<App>, caller: Caller) -> Result<Caller, Problem> {
+    let Err(refused) = app.rates.admit(&caller) else {
+        return Ok(caller);
+    };
+    let now = app.tenants.now();
+    let minute = report_gate::minute_of(now);
+    let counted = app.rates.count_refusal(caller.key, caller.tenant, minute);
+    write_refusals(app, counted.earlier).await;
+    if counted.first {
+        tracing::warn!(
+            "requests were refused by limits.rate this minute; the audit log counts them by key"
+        );
+        let left = minute + time::Duration::MINUTE - now;
+        let wait = Duration::try_from(left).unwrap_or(Duration::ZERO);
+        let flushing = Arc::clone(app);
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let refusals = flushing.rates.take_refusals(minute);
+            write_refusals(&flushing, refusals).await;
+        });
+    }
+    Err(Problem::Rated(refused))
+}
+
+/// Writes each key's refusals of a minute as one counted record: in its
+/// tenant's log, or the admin log for an operator key or a tenant whose
+/// log cannot be opened. A failure to write changes no answer.
+async fn write_refusals(app: &Arc<App>, refusals: Vec<crate::limits::Refusals>) {
+    if refusals.is_empty() {
+        return;
+    }
+    let tenants = Arc::clone(&app.tenants);
+    blocking(move || {
+        for refusal in refusals {
+            let entry = Entry {
+                actor: Actor::Key(refusal.key),
+                action: Action::RateLimited,
+                target: None,
+                version: None,
+                status: StatusCode::TOO_MANY_REQUESTS.as_u16(),
+            };
+            let (minute, count) = (refusal.minute, refusal.count);
+            let in_tenant = refusal
+                .tenant
+                .and_then(|t| tenants.store(t).ok())
+                .map(|store| store.count_many(&entry, minute, count).is_ok());
+            if in_tenant != Some(true) {
+                let _ = tenants.count_admin_many(&entry, minute, count);
+            }
+        }
+    })
+    .await;
 }
 
 impl App {
@@ -1589,6 +1658,9 @@ pub(crate) enum Problem {
     Tenant(TenantError),
     /// An MCP key made more tool calls than its allowance for this second.
     RateLimited,
+    /// A key, or its tenant, past its rate of `[limits.rate]`: which, and
+    /// the wait until a request would be taken.
+    Rated(crate::limits::Refused),
     /// As many MCP tool calls are running as the server allows.
     AtCapacity,
     /// No MCP tool has the name called.
@@ -1668,7 +1740,7 @@ impl Problem {
             Problem::Unavailable | Problem::AuditFailed | Problem::AtCapacity => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
-            Problem::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Problem::RateLimited | Problem::Rated(_) => StatusCode::TOO_MANY_REQUESTS,
             Problem::UnknownTool => StatusCode::NOT_FOUND,
             Problem::InvalidArguments => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -1684,6 +1756,7 @@ impl Problem {
                     StatusCode::SERVICE_UNAVAILABLE
                 }
                 StoreError::Damaged | StoreError::Io => StatusCode::INTERNAL_SERVER_ERROR,
+                StoreError::OverQuota(_) => StatusCode::INSUFFICIENT_STORAGE,
             },
             Problem::Tenant(error) => match error {
                 TenantError::NotFound => StatusCode::NOT_FOUND,
@@ -1791,9 +1864,15 @@ impl Problem {
                     ("audit-failed", "The audit record could not be written")
                 }
                 StoreError::Io => ("internal", "The server failed"),
+                StoreError::OverQuota(_) => (
+                    "quota-exceeded",
+                    "The write would pass the tenant's storage quota",
+                ),
             },
             Problem::BadQuery => ("bad-query", "The query is not one this route takes"),
-            Problem::RateLimited => ("rate-limited", "Too many tool calls from this key"),
+            Problem::RateLimited | Problem::Rated(_) => {
+                ("rate-limited", "Too many requests from this key or tenant")
+            }
             Problem::AtCapacity => ("at-capacity", "Too many tool calls are running"),
             Problem::UnknownTool => ("unknown-tool", "No tool has the name"),
             Problem::InvalidArguments => ("invalid-arguments", "The arguments do not fit the tool"),
@@ -1838,11 +1917,21 @@ impl Problem {
     /// HTTP API answers it, and an MCP refusal carries it as its data.
     pub(crate) fn document(self) -> serde_json::Value {
         let (name, title) = self.name();
-        serde_json::json!({
+        let mut document = serde_json::json!({
             "type": format!("https://vcon-server.com/problems/{name}"),
             "title": title,
             "status": self.status().as_u16(),
-        })
+        });
+        if let Problem::Rated(refused) = self {
+            document["limit"] = refused.limit.as_str().into();
+            document["retry_after_ms"] = crate::limits::retry_after_ms(refused.wait).into();
+        }
+        if let Problem::Store(StoreError::OverQuota(over)) = self {
+            document["limit"] = over.over.as_str().into();
+            document["used"] = over.used.into();
+            document["quota"] = over.quota.into();
+        }
+        document
     }
 }
 
@@ -1865,6 +1954,12 @@ impl IntoResponse for Problem {
             answer
                 .headers_mut()
                 .insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+        }
+        if let Problem::Rated(refused) = self {
+            let seconds = crate::limits::retry_after_seconds(refused.wait);
+            answer
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
         }
         answer
     }
@@ -2135,6 +2230,27 @@ mod tests {
             server_made(&[], Retention::Years(7), Plane::Both, reports, false).await
         }
 
+        /// A server under the request rates `rates`, on a gate whose clock
+        /// stands still until a test moves it (`app.rates.advance`).
+        pub(crate) async fn server_rating(rates: crate::config::RateLimits) -> Server {
+            let reports = ReportLimits::DEFAULT;
+            server_rated(&[], Retention::Years(7), Plane::Both, reports, true, rates).await
+        }
+
+        /// A server under the storage quota `quota`.
+        pub(crate) async fn server_quota(quota: crate::limits::Quota) -> Server {
+            let s = server_made(
+                &[],
+                Retention::Years(7),
+                Plane::Both,
+                ReportLimits::DEFAULT,
+                true,
+            )
+            .await;
+            s.app.quotas.set_default(quota);
+            s
+        }
+
         async fn server_built(
             supported: &[&str],
             retention_default: Retention,
@@ -2152,6 +2268,19 @@ mod tests {
             plane: Plane,
             reports: ReportLimits,
             origin: bool,
+        ) -> Server {
+            let rates = crate::config::RateLimits::default();
+            server_rated(supported, retention_default, plane, reports, origin, rates).await
+        }
+
+        /// The server every maker here makes, under `rates`.
+        async fn server_rated(
+            supported: &[&str],
+            retention_default: Retention,
+            plane: Plane,
+            reports: ReportLimits,
+            origin: bool,
+            rates: crate::config::RateLimits,
         ) -> Server {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let addr = listener.local_addr().expect("addr");
@@ -2183,6 +2312,8 @@ mod tests {
                 mcp: crate::mcp::Limits::DEFAULT,
                 plane,
                 reports: ReportGate::new(reports),
+                rates: crate::limits::Gate::still(rates),
+                quotas: crate::limits::Quotas::default(),
                 origin,
             });
             let certificate = certificate();
@@ -5430,6 +5561,12 @@ mod removal_tests;
 mod tenant_routes;
 
 #[cfg(test)]
+mod rate_routes;
+
+#[cfg(test)]
+mod quota_routes;
+
+#[cfg(test)]
 mod session_tests;
 
 #[cfg(test)]
@@ -5472,6 +5609,10 @@ mod site_pages {
             Problem::BadQuery,
             Problem::UnknownKey,
             Problem::RateLimited,
+            Problem::Rated(crate::limits::Refused {
+                limit: crate::limits::Limit::Key,
+                wait: Duration::from_secs(1),
+            }),
             Problem::AtCapacity,
             Problem::UnknownTool,
             Problem::InvalidArguments,
@@ -5500,6 +5641,7 @@ mod site_pages {
                 | Problem::BadQuery
                 | Problem::UnknownKey
                 | Problem::RateLimited
+                | Problem::Rated(_)
                 | Problem::AtCapacity
                 | Problem::UnknownTool
                 | Problem::InvalidArguments
@@ -5553,6 +5695,11 @@ mod site_pages {
             StoreError::Damaged,
             StoreError::AuditFailed,
             StoreError::Io,
+            StoreError::OverQuota(crate::limits::OverQuota {
+                over: crate::limits::Over::Bytes,
+                used: 1,
+                quota: 1,
+            }),
         ];
         for error in store {
             match error {
@@ -5565,7 +5712,8 @@ mod site_pages {
                 | StoreError::LimitReached
                 | StoreError::Damaged
                 | StoreError::AuditFailed
-                | StoreError::Io => all.push(Problem::Store(error)),
+                | StoreError::Io
+                | StoreError::OverQuota(_) => all.push(Problem::Store(error)),
             }
         }
         let tenant = [

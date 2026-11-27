@@ -106,7 +106,7 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
         // Store records its own outcome.
-        let made = api::blocking(move || at.store.create(&at.who, &found, &body))
+        let made = api::blocking(move || at.store.create_within(&at.who, &found, &body, at.quota))
             .await
             .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         let (version, created) = match made {
@@ -147,9 +147,12 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             return Err(Outcome::Refused(Problem::PathUuidMismatch));
         }
         let at = opened(server, caller, Scope::Write).await?;
-        let version = api::blocking(move || at.store.replace(&at.who, current, &found, &body))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+        let version = api::blocking(move || {
+            at.store
+                .replace_within(&at.who, current, &found, &body, at.quota)
+        })
+        .await
+        .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         Ok(json!({"uuid": uuid.to_string(), "version": version.to_string()}))
     })
 }

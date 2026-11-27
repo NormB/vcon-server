@@ -34,6 +34,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("schema_v14.sql"),
     include_str!("schema_v15.sql"),
     include_str!("schema_v16.sql"),
+    // The tenant storage counter, version formats::POSTGRES_SCHEMA: when
+    // another change takes this number first, this file is renamed and
+    // moved last, and that constant follows.
+    include_str!("schema_v17.sql"),
 ];
 
 /// The schema version this binary makes and reads:

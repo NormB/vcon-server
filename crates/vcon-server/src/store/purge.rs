@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::between::{self, Between};
 use super::{Store, StoreError, commit, io};
 use crate::audit::{Action, Actor, Entry};
-use crate::backend::ObjectError;
+use crate::backend::{ObjectError, UsageChange};
 use crate::clock::{from_nanos, nanos};
 use crate::ids::VersionId;
 use crate::retention::Retention;
@@ -147,10 +147,19 @@ impl Store {
         if let Some(file) = file {
             tx.add_purge_pending(file)?;
         }
+        // The counter loses the version's body, the version and, with the
+        // uuid's last version, the vCon, in the purge's own transaction.
+        let size = tx.version_size(version)?.ok_or(StoreError::Damaged)?;
         tx.delete_version(version)?;
-        if row.deleted && tx.versions_of(row.uuid)? == 0 {
+        let gone = row.deleted && tx.versions_of(row.uuid)? == 0;
+        if gone {
             tx.tombstone(row.uuid, nanos(now))?;
         }
+        tx.add_usage(UsageChange {
+            bytes: -i64::try_from(size).map_err(|_| StoreError::Damaged)?,
+            versions: -1,
+            vcons: -i64::from(gone),
+        })?;
         let entry = Entry {
             actor: who,
             action: Action::Purge,

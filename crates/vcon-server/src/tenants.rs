@@ -1769,6 +1769,7 @@ mod tests {
                 "session",
                 "sqlite_sequence",
                 "tenant",
+                "tenant_limit",
                 "tenant_setting",
                 "user_account"
             ]
@@ -3749,7 +3750,7 @@ mod tests {
                      ALTER TABLE tenant DROP COLUMN role_cap;
                      ALTER TABLE tenant DROP COLUMN metadata; DROP TABLE membership;
                      DROP TABLE user_account; DROP TABLE tenant_setting;
-                     DROP TABLE session;
+                     DROP TABLE session; DROP TABLE tenant_limit;
                      ALTER TABLE api_key DROP COLUMN last_used_at;
                      ALTER TABLE api_key DROP COLUMN expires_at;
                      PRAGMA user_version = {from};"

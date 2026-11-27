@@ -63,6 +63,9 @@ macro_rules! registry_conformance {
             ok_ended_sessions_are_deleted,
             ok_settings_are_listed_by_name_and_replaced,
             ok_settings_are_deleted_one_and_by_tenant,
+            ok_limits_are_listed_by_tenant_then_name_and_replaced,
+            ok_limits_are_deleted_one_and_by_tenant,
+            ok_limits_and_settings_are_kept_apart,
             ok_a_record_is_exported,
             ok_counts_in_one_minute_are_one_record,
             ok_count_many_adds_its_times,
@@ -879,6 +882,84 @@ pub(crate) fn ok_settings_are_listed_by_name_and_replaced(r: &dyn Registry) {
             ("purge.grace".to_owned(), "P9D".to_owned()),
         ],
         "by name in byte order, each with its last value"
+    );
+}
+
+pub(crate) fn ok_limits_are_listed_by_tenant_then_name_and_replaced(r: &dyn Registry) {
+    let (one, two) = (tenant_id(1), tenant_id(2));
+    write(r, |tx| {
+        tx.put_limit(two, "vcons", "5").expect("puts");
+        tx.put_limit(one, "rate", "10").expect("puts");
+        tx.put_limit(one, "bytes", "none").expect("puts");
+    });
+    write(r, |tx| tx.put_limit(one, "rate", "20").expect("replaces"));
+    let own = read(r, |tx| tx.limits(one).expect("lists"));
+    assert_eq!(
+        own,
+        [
+            ("bytes".to_owned(), "none".to_owned()),
+            ("rate".to_owned(), "20".to_owned()),
+        ],
+        "one tenant's, by name, each with its last value"
+    );
+    let all = read(r, |tx| tx.all_limits().expect("lists"));
+    assert_eq!(
+        all,
+        [
+            (one, "bytes".to_owned(), "none".to_owned()),
+            (one, "rate".to_owned(), "20".to_owned()),
+            (two, "vcons".to_owned(), "5".to_owned()),
+        ],
+        "every tenant's, by tenant then name"
+    );
+}
+
+pub(crate) fn ok_limits_are_deleted_one_and_by_tenant(r: &dyn Registry) {
+    let (one, two) = (tenant_id(1), tenant_id(2));
+    write(r, |tx| {
+        for name in ["rate", "bytes", "vcons"] {
+            tx.put_limit(one, name, "1").expect("puts");
+        }
+        tx.put_limit(two, "rate", "1").expect("puts");
+    });
+    write(r, |tx| tx.delete_limit(one, "bytes").expect("deletes"));
+    write(r, |tx| {
+        tx.delete_limit(one, "key_rate")
+            .expect("no row is no error")
+    });
+    let names: Vec<String> = read(r, |tx| tx.limits(one).expect("lists"))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["rate", "vcons"], "one value went");
+    write(r, |tx| tx.delete_limits_in(one).expect("deletes"));
+    assert!(
+        read(r, |tx| tx.limits(one).expect("lists")).is_empty(),
+        "every value of the tenant went"
+    );
+    assert_eq!(
+        read(r, |tx| tx.limits(two).expect("lists")).len(),
+        1,
+        "the other tenant's stay"
+    );
+}
+
+pub(crate) fn ok_limits_and_settings_are_kept_apart(r: &dyn Registry) {
+    let id = tenant_id(1);
+    write(r, |tx| {
+        tx.put_setting(id, "rate", "setting").expect("puts");
+        tx.put_limit(id, "rate", "7").expect("puts");
+    });
+    assert_eq!(
+        read(r, |tx| tx.settings(id).expect("lists")),
+        [("rate".to_owned(), "setting".to_owned())],
+        "a limit is no setting a tenant administrator reads"
+    );
+    write(r, |tx| tx.delete_settings_in(id).expect("deletes"));
+    assert_eq!(
+        read(r, |tx| tx.limits(id).expect("lists")),
+        [("rate".to_owned(), "7".to_owned())],
+        "deleting the settings leaves the limits"
     );
 }
 

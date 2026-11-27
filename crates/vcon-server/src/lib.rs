@@ -61,6 +61,7 @@ pub mod formats;
 pub mod fs;
 pub mod ids;
 pub mod key_wrap;
+pub mod limits;
 #[allow(
     dead_code,
     reason = "the library's live helpers read the deadline, and the configuration tables are \

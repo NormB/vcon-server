@@ -187,6 +187,10 @@ prints one JSON line per tenant and a summary line. A tenant's line gives:
 - `purges_awaiting_rotation` and `oldest_purge_awaiting_rotation`: purges
   since the tenant's key was last rotated;
 - `rotation_stopped`: a `rekey tenant` that stopped part way;
+- `usage`: the `bytes`, `versions` and `vcons` the tenant keeps, counted
+  from its rows (see [Tenant limits](@/docs/tenant-limits.md));
+- `usage_counter`: the same three as the counter the server keeps for the
+  storage quota, or `null` for a tenant it has not counted yet;
 - `problems`: what needs the operator.
 
 The summary gives `tenants`, the number of tenants;
@@ -196,7 +200,8 @@ master key was last rotated, and since when; and the total `problems`. A problem
 tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,
 packed versions with no `[storage.parquet]` in the configuration (`serve`
-refuses to start then), a stopped rotation, or a version that has waited
+refuses to start then), a stopped rotation, a storage counter that differs
+from the rows, or a version that has waited
 longer than `purge_interval` (a sweep that is not keeping up). Leftovers and work waiting for rotation are
 reported but are not problems.
 

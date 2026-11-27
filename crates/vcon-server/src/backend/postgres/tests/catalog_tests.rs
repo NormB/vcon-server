@@ -387,9 +387,11 @@ pub(super) mod on_a_server {
     /// the pending row of its write and its last deletes it. It is 12 with
     /// the wrap reserve (store.rs WRAP_RESERVE): this first create of a
     /// Store reserves its wraps in one statement where the wrap was read
-    /// and added in two; a create whose wrap comes from the reserve is 11
-    /// (wrap_reserve_tests.rs).
-    const CREATE_TRIPS: usize = 12;
+    /// and added in two; a create whose wrap comes from the reserve is one
+    /// fewer (wrap_reserve_tests.rs). It is 13 from schema version 17: the
+    /// transaction that adds the version's row also adds its size to the
+    /// tenant's storage counter.
+    const CREATE_TRIPS: usize = 13;
     const GET_TRIPS: usize = 8;
     const LIST_TRIPS: usize = 3;
 
@@ -469,6 +471,145 @@ pub(super) mod on_a_server {
             packed: false,
             age: aging(Arc::new(db)),
         });
+    }
+
+    /// One tenant's Store on each of two servers of one database: each
+    /// server its own connection pool and lease holder, the objects in one
+    /// directory, as two servers behind a load balancer share a bucket.
+    fn two_servers_of_one_tenant() -> (
+        Db,
+        tempfile::TempDir,
+        crate::store::Store,
+        crate::store::Store,
+    ) {
+        let (db, first) = database();
+        let (_settings_dir, settings) = db.settings("vcon_app");
+        let second = Database::connect(&settings).expect("the second server connects");
+        assert_ne!(first.holder(), second.holder(), "two servers");
+        let objects = tempfile::tempdir().expect("an objects directory");
+        let tenant = TenantId::generate();
+        let master = Key::generate().expect("master");
+        let ctx = crate::envelope::Context::Tenant { tenant };
+        let wrapped = crate::envelope::wrap(&master, &ctx, &Key::generate().expect("key"));
+        let clock = TestClock::at(conformance::START);
+        let open = |database: &Arc<Database>| {
+            let key = crate::envelope::unwrap(&master, &ctx, &wrapped).expect("unwraps");
+            let catalog_key = crate::envelope::catalog_key(&key).expect("catalog key");
+            crate::store::Store::open_on(
+                tenant,
+                key,
+                postgres_catalogs(database)(tenant, catalog_key),
+                Arc::new(crate::backend::local::LocalObjects::new(
+                    objects.path().to_path_buf(),
+                    Arc::new(crate::fs::OsFs),
+                )),
+                None,
+                Arc::new(crate::fs::OsFs),
+                clock.clone(),
+                Some(crate::store::pending::Writers::Maybe),
+            )
+            .expect("opens")
+        };
+        let a = open(&first);
+        let b = open(&second);
+        (db, objects, a, b)
+    }
+
+    #[test]
+    fn two_servers_racing_for_a_tenant_s_last_room_never_pass_its_quota() {
+        let (_db, _objects, a, b) = two_servers_of_one_tenant();
+        let who = conformance::caller();
+        let one = conformance::vcon(&conformance::uuid(0), "s").1.len() as u64;
+        let quota = crate::limits::Quota {
+            bytes: Some(one * 10),
+            vcons: None,
+        };
+        let taken = std::thread::scope(|scope| {
+            let racers: Vec<_> = (1..=24u8)
+                .map(|n| {
+                    let store = if n % 2 == 0 { &a } else { &b };
+                    let who = &who;
+                    scope.spawn(move || {
+                        let (found, body) = conformance::vcon(&conformance::uuid(n), "s");
+                        match store.create_within(who, &found, &body, quota) {
+                            Ok(_) => true,
+                            Err(StoreError::OverQuota(_)) => false,
+                            Err(other) => panic!("racer {n}: {other:?}"),
+                        }
+                    })
+                })
+                .collect();
+            racers
+                .into_iter()
+                .map(|r| r.join().expect("a racer"))
+                .filter(|stored| *stored)
+                .count()
+        });
+        assert_eq!(
+            taken, 10,
+            "of 24 racers on two servers for 10 bodies of room, exactly 10 are stored"
+        );
+        let usage = a.usage().expect("server a reads the counter");
+        assert_eq!(usage.bytes, one * 10, "the counter is exactly the quota");
+        assert_eq!(usage.vcons, 10, "and counts each stored vCon once");
+        assert_eq!(
+            b.usage().expect("server b reads the counter"),
+            usage,
+            "both servers read the one counter"
+        );
+        assert_eq!(
+            b.recount(),
+            Ok(usage),
+            "and it equals a recount of the rows"
+        );
+    }
+
+    #[test]
+    fn two_servers_creating_and_replacing_at_once_keep_the_counter_exact() {
+        let (_db, _objects, a, b) = two_servers_of_one_tenant();
+        let who = conformance::caller();
+        let none = crate::limits::Quota::default();
+        let first: Vec<VersionId> = (1..=6u8)
+            .map(|n| {
+                let (found, body) = conformance::vcon(&conformance::uuid(n), "first");
+                match a.create_within(&who, &found, &body, none).expect("stores") {
+                    crate::store::Created::New(version) | crate::store::Created::Same(version) => {
+                        version
+                    }
+                }
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            let who = &who;
+            let replacing = scope.spawn(|| {
+                for (n, version) in (1..=6u8).zip(&first) {
+                    let (found, body) =
+                        conformance::vcon(&conformance::uuid(n), "a longer second subject");
+                    a.replace_within(who, *version, &found, &body, none)
+                        .unwrap_or_else(|e| panic!("server a replaces {n}: {e:?}"));
+                }
+            });
+            let creating = scope.spawn(|| {
+                for n in 40..=45u8 {
+                    let (found, body) = conformance::vcon(&conformance::uuid(n), "new");
+                    b.create_within(who, &found, &body, none)
+                        .unwrap_or_else(|e| panic!("server b stores {n}: {e:?}"));
+                }
+            });
+            replacing.join().expect("the replacing server");
+            creating.join().expect("the creating server");
+        });
+        let usage = b.usage().expect("reads the counter");
+        assert_eq!(
+            (usage.versions, usage.vcons),
+            (18, 12),
+            "six replaced vCons of two versions each and six new ones"
+        );
+        assert_eq!(
+            a.recount(),
+            Ok(usage),
+            "the counter equals a recount of the rows"
+        );
     }
 
     #[test]

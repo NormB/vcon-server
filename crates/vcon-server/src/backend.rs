@@ -70,6 +70,17 @@ pub struct Packed {
     pub place: pack::Place,
 }
 
+/// What one write or purge changes in a tenant's storage counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageChange {
+    /// Body bytes added, or taken away when negative.
+    pub bytes: i64,
+    /// Versions added or taken away.
+    pub versions: i64,
+    /// vCons added or taken away.
+    pub vcons: i64,
+}
+
 /// A version row to add.
 #[derive(Debug, Clone, Copy)]
 pub struct NewVersion<'a> {
@@ -427,8 +438,26 @@ pub trait CatalogTx {
     fn rollback_part(&mut self) -> Result<(), StoreError>;
     /// Appends an audit record.
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError>;
+    /// The tenant's storage counter, or None when it is not counted yet.
+    fn usage(&mut self) -> Result<Option<crate::limits::Usage>, StoreError>;
+    /// Changes the counter by `change`; a tenant not counted yet stays so.
+    fn add_usage(&mut self, change: UsageChange) -> Result<(), StoreError>;
+    /// Sets the counter to `usage`, or with None makes it not counted.
+    fn set_usage(&mut self, usage: Option<crate::limits::Usage>) -> Result<(), StoreError>;
+    /// The tenant's storage counted from its rows.
+    fn counted_usage(&mut self) -> Result<crate::limits::Usage, StoreError>;
+    /// The body size of `version` as stored, or None when no row has it.
+    fn version_size(&mut self, version: VersionId) -> Result<Option<u64>, StoreError>;
     /// Adds one to a counted audit record.
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError>;
+    /// Adds `times` to the counted audit record of the minute of `now`: what
+    /// was added up in memory, written once.
+    fn count_many(
+        &mut self,
+        entry: &Entry,
+        now: OffsetDateTime,
+        times: u64,
+    ) -> Result<(), AuditError>;
     /// Writes at most `limit` audit records after the seq `after` as JSON
     /// lines, oldest first; None is no limit.
     fn audit_lines(
@@ -796,6 +825,54 @@ pub trait RegistryTx {
     fn delete_setting(&mut self, tenant: TenantId, name: &str) -> Result<(), TenantError>;
     /// Removes every setting of a tenant.
     fn delete_settings_in(&mut self, tenant: TenantId) -> Result<(), TenantError>;
+    /// The limits an operator has set for a tenant (`tenant_limit`), as
+    /// (name, value) by name. The table does not know the names: the
+    /// caller reads them.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the per-tenant limits call it from the next change; the tests do now"
+        )
+    )]
+    fn limits(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError>;
+    /// Every tenant's limits, as (tenant, name, value), by the tenant's
+    /// bytes then the name's.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the per-tenant limits call it from the next change; the tests do now"
+        )
+    )]
+    fn all_limits(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError>;
+    /// Sets one of a tenant's limits, over the value it had.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the per-tenant limits call it from the next change; the tests do now"
+        )
+    )]
+    fn put_limit(&mut self, tenant: TenantId, name: &str, value: &str) -> Result<(), TenantError>;
+    /// Removes one of a tenant's limits, if it was set.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the per-tenant limits call it from the next change; the tests do now"
+        )
+    )]
+    fn delete_limit(&mut self, tenant: TenantId, name: &str) -> Result<(), TenantError>;
+    /// Removes every limit of a tenant.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the per-tenant limits call it from the next change; the tests do now"
+        )
+    )]
+    fn delete_limits_in(&mut self, tenant: TenantId) -> Result<(), TenantError>;
     /// The times of the admin records of `action` with `status`, as
     /// stored.
     fn record_times(&mut self, action: Action, status: u16) -> Result<Vec<String>, TenantError>;

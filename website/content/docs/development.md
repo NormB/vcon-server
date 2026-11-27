@@ -31,6 +31,7 @@ crates/
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
         ├── access.rs      tokens, scopes, authentication
+        ├── limits.rs      the request rate of each key and tenant, and each tenant's storage quota
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread
         ├── runtime.rs     the async runtimes of the long-lived commands, with bounded threads
         ├── store.rs       one tenant's vCons: versions, deletes, purges, legal reads

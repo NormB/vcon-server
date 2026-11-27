@@ -287,6 +287,7 @@ fn a_0_4_2_registry_gains_the_user_and_membership_tables_empty() {
             "membership",
             "session",
             "tenant",
+            "tenant_limit",
             "tenant_setting",
             "user_account"
         ],
@@ -381,7 +382,11 @@ fn a_tenant_catalog_gains_no_user_tables_and_its_log_changes_the_same_way() {
         SCHEMA_VERSION,
         "the tenant catalog's version"
     );
-    assert_eq!(tables(&conn), before, "the same tables");
+    assert_eq!(
+        tables(&conn),
+        super::v12_tests::with_usage_table(before),
+        "the same tables, and version 12's storage counter"
+    );
     assert_eq!(
         rows(&conn, "SELECT seq, status FROM audit ORDER BY seq"),
         ["1|201", "2|200", "3|NULL", "4|401", "5|NULL"],

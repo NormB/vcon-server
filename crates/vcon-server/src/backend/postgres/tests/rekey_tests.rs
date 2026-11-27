@@ -79,7 +79,7 @@ fn a_setting_s_row_key_is_the_one_the_registry_seals_it_with() {
 }
 
 #[test]
-fn the_rotation_makes_six_tables_again_each_once() {
+fn the_rotation_makes_seven_tables_again_each_once() {
     let tables: Vec<&str> = REMADE.iter().map(|t| t.table).collect();
     assert_eq!(
         tables,
@@ -89,6 +89,7 @@ fn the_rotation_makes_six_tables_again_each_once() {
             "user_account",
             "membership",
             "tenant_setting",
+            "tenant_limit",
             "session"
         ],
         "the registry's tables with a sealed column"
@@ -210,6 +211,21 @@ fn a_key_column_of_text_goes_as_an_array_of_text() {
 }
 
 #[test]
+fn a_tenant_limit_is_made_again_by_its_tenant_and_name() {
+    let limit = REMADE
+        .iter()
+        .find(|t| t.table == "tenant_limit")
+        .expect("the limits");
+    assert_eq!(
+        limit.update_text(),
+        "UPDATE vcon.tenant_limit t SET value_sealed = n.value_sealed \
+         FROM unnest($1::bytea[], $2::text[], $3::bytea[]) AS n(tenant, name, value_sealed) \
+         WHERE t.tenant = n.tenant AND t.name = n.name",
+        "a limit's row is a setting's shape"
+    );
+}
+
+#[test]
 fn only_the_tenants_hold_keys_wrapped_under_the_master_key() {
     for table in &REMADE {
         assert!(!table.key.is_empty(), "{}: a row has a key", table.table);
@@ -278,12 +294,13 @@ mod on_a_server {
     const BATCH: i64 = 1_000;
 
     /// Every table that holds a row of the registry.
-    const TABLES: [&str; 10] = [
+    const TABLES: [&str; 11] = [
         "tenant",
         "api_key",
         "user_account",
         "membership",
         "tenant_setting",
+        "tenant_limit",
         "session",
         "master_key_use",
         "registry_key",
@@ -502,6 +519,10 @@ mod on_a_server {
                 .expect("a setting");
             tx.put_setting(tenant_id(2), "retention.days", "other-value")
                 .expect("a setting");
+            tx.put_limit(tenant_id(1), "rate", "limit-value")
+                .expect("a limit");
+            tx.put_limit(tenant_id(2), "vcons", "other-limit")
+                .expect("a limit");
             tx.insert_session(&session(0xa1, 1, Some(1)))
                 .expect("a session");
             tx.insert_session(&session(0xa2, 1, None))
@@ -526,6 +547,7 @@ mod on_a_server {
         users: Vec<UserRow>,
         memberships: Vec<MembershipRow>,
         settings: Vec<Vec<(String, String)>>,
+        limits: Vec<(TenantId, String, String)>,
         sessions: Vec<Option<SessionRow>>,
     }
 
@@ -553,6 +575,7 @@ mod on_a_server {
                 settings
             })
             .collect();
+        let limits = tx.all_limits().expect("the limits");
         let sessions = [0xa1_u8, 0xa2]
             .iter()
             .map(|n| tx.session(&[*n; 32]).expect("a session"))
@@ -564,6 +587,7 @@ mod on_a_server {
             users,
             memberships,
             settings,
+            limits,
             sessions,
         }
     }
@@ -956,7 +980,7 @@ mod on_a_server {
         let before = read_all(&w.db);
         assert_eq!(rotate(&w), Ok(()), "the rotation is made");
         let after = read_all(&w.db);
-        assert_eq!(before.len(), 16, "sixteen columns in six tables");
+        assert_eq!(before.len(), 17, "seventeen columns in seven tables");
         for ((name, was), (_, is)) in before.iter().zip(&after) {
             assert_eq!(was.len(), is.len(), "{name}: the same rows");
             assert!(!was.is_empty(), "{name}: the table has rows");
@@ -1316,6 +1340,12 @@ mod on_a_server {
     fn a_setting_that_does_not_open_stops_the_rotation() {
         let row = format!("tenant = {} AND name = 'retention.days'", lit(&[2; 16]));
         a_value_that_does_not_open_stops_the_rotation("tenant_setting", "value_sealed", &row);
+    }
+
+    #[test]
+    fn a_limit_that_does_not_open_stops_the_rotation() {
+        let row = format!("tenant = {} AND name = 'vcons'", lit(&[2; 16]));
+        a_value_that_does_not_open_stops_the_rotation("tenant_limit", "value_sealed", &row);
     }
 
     #[test]

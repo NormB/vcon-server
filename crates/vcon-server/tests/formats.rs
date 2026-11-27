@@ -1549,23 +1549,37 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
     // there makes it fail, and with it the whole transaction. A registry
     // before version 9 gains the access keys' expiry; one at 9 gains the
     // audit log's mark (a log before version 5 is made again, so a column
-    // put in it would not be in the way); one at 10 gains only the tenants'
-    // key-encryption keys.
-    let (table, column) = if old < 9 {
-        ("api_key", "expires_at")
+    // put in it would not be in the way); one at 10 gains the tenants'
+    // key-encryption keys; one at 11 gains only the table of the tenants'
+    // own limits, so a table of that name already there is in its way.
+    let column = |table: &str, column: &str| {
+        (
+            format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"),
+            format!("ALTER TABLE {table} DROP COLUMN {column};"),
+            table.to_owned(),
+        )
+    };
+    let (plant, unplant, step) = if old < 9 {
+        column("api_key", "expires_at")
     } else if old < 10 {
-        ("audit", "counted")
+        column("audit", "counted")
+    } else if old < 11 {
+        column("tenant", "wrap_ref")
     } else {
-        ("tenant", "wrap_ref")
+        (
+            "CREATE TABLE tenant_limit (x INTEGER);".to_owned(),
+            "DROP TABLE tenant_limit;".to_owned(),
+            "tenant_limit".to_owned(),
+        )
     };
     case.raw_registry()
-        .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"))
-        .expect("the column in the way");
+        .execute_batch(&plant)
+        .expect("the column or table in the way");
     let before = case.schema();
     let out = case.check();
     assert!(
         !out.status.success(),
-        "{release}: the migration fails at the {table} step"
+        "{release}: the migration fails at the {step} step"
     );
     assert_eq!(
         case.registry_version(),
@@ -1578,8 +1592,8 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
         "{release}: no earlier step of the migration is kept"
     );
     case.raw_registry()
-        .execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column};"))
-        .expect("the column taken away");
+        .execute_batch(&unplant)
+        .expect("the column or table taken away");
     case.checked();
     assert_eq!(
         case.registry_version(),
@@ -1778,7 +1792,7 @@ release!(release_0_4_15, "0.4.15", older);
 release!(release_0_4_16, "0.4.16", older);
 release!(release_0_4_17, "0.4.17", older);
 release!(release_0_4_18, "0.4.18", older);
-release!(release_0_4_19, "0.4.19");
+release!(release_0_4_19, "0.4.19", older);
 
 #[test]
 fn the_older_tests_cover_exactly_the_releases_that_wrote_an_older_version() {
@@ -1988,6 +2002,8 @@ const LATER_TABLES: &[(i64, &str)] = &[
     (15, "pending_tenant"),
     (15, "pending_file"),
     (15, "lease"),
+    (17, "tenant_usage"),
+    (17, "tenant_limit"),
 ];
 
 /// The tables of [`LATER_TABLES`] a migration past `release_schema` makes.
@@ -2036,13 +2052,31 @@ fn last_migration_plant(build_schema: i64) -> Option<(String, String)> {
 fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
     assert_eq!(
         tables_made_after(13),
-        ["pending_write", "pending_tenant", "pending_file", "lease"],
+        [
+            "pending_write",
+            "pending_tenant",
+            "pending_file",
+            "lease",
+            "tenant_usage",
+            "tenant_limit"
+        ],
         "a release at 13 lacks both"
     );
     assert_eq!(
         tables_made_after(14),
-        ["pending_tenant", "pending_file", "lease"],
+        [
+            "pending_tenant",
+            "pending_file",
+            "lease",
+            "tenant_usage",
+            "tenant_limit"
+        ],
         "one at 14 lacks the newer"
+    );
+    assert_eq!(
+        tables_made_after(16),
+        ["tenant_usage", "tenant_limit"],
+        "and one at 16 the counter's and the limits'"
     );
 }
 
@@ -2071,11 +2105,20 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 }
 
 #[test]
-fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
+fn the_build_s_last_migration_makes_a_table_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        table_plant("tenant_usage"),
+        "the table of the build's last migration"
+    );
+}
+
+#[test]
+fn a_migration_that_adds_only_columns_is_broken_by_a_planted_column() {
+    assert_eq!(
+        last_migration_plant(16),
         column_plant("tenant", "wrap_ref"),
-        "the first column of the build's last migration"
+        "version 16's first column"
     );
 }
 

@@ -342,15 +342,16 @@ fn a_second_key_with_one_id_is_refused_as_before() {
 // The edges.
 
 #[test]
-fn a_version_8_tenant_catalog_gains_only_the_audit_logs_mark() {
+fn a_version_8_tenant_catalog_gains_only_the_audit_logs_mark_and_the_counter() {
     let old = Old::at(BEFORE, &[TENANT_V4, AUDIT_V5]);
     let before = declared(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
     assert_eq!(
         declared(&conn),
-        with_mark(before),
-        "a tenant catalog has no key table, so no new key column; version 10 marks its log"
+        super::v12_tests::with_usage(with_mark(before)),
+        "a tenant catalog has no key table, so no new key column; version 10 marks its log; \
+         version 12 adds its storage counter"
     );
 }
 

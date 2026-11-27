@@ -176,7 +176,7 @@ pub(super) enum KeyValue {
 /// column of it that is sealed, is an HMAC or holds a wrapped key. The
 /// registry's log is not here: no record of it is written again, and its
 /// keys are sealed again by the function a tenant's log has.
-pub(super) const REMADE: [Remade; 6] = [
+pub(super) const REMADE: [Remade; 7] = [
     Remade {
         table: "tenant",
         key: &[KeyColumn::Bytes("id")],
@@ -221,6 +221,11 @@ pub(super) const REMADE: [Remade; 6] = [
     },
     Remade {
         table: "tenant_setting",
+        key: &[KeyColumn::Bytes("tenant"), KeyColumn::Text("name")],
+        columns: &[Column::Sealed("value_sealed")],
+    },
+    Remade {
+        table: "tenant_limit",
         key: &[KeyColumn::Bytes("tenant"), KeyColumn::Text("name")],
         columns: &[Column::Sealed("value_sealed")],
     },
@@ -736,6 +741,37 @@ impl PgRegistryTx<'_> {
     ) -> Result<String, TenantError> {
         let bytes = self.0.unseal(table, column, row, sealed).map_err(io)?;
         String::from_utf8(bytes).map_err(io)
+    }
+
+    /// The limits of `tenant`, or of every tenant with None, unsealed, by
+    /// the tenant's bytes then the name's.
+    fn limit_rows(
+        &mut self,
+        tenant: Option<TenantId>,
+    ) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        let id = tenant.map(|tenant| tenant.0.to_vec());
+        let rows = self
+            .0
+            .query(
+                "SELECT tenant, name, value_sealed FROM vcon.tenant_limit
+                 WHERE $1::bytea IS NULL OR tenant = $1
+                 ORDER BY tenant, name COLLATE \"C\"",
+                &[(&id, Type::BYTEA)],
+            )
+            .map_err(io)?;
+        rows.iter()
+            .map(|row| {
+                let tenant = TenantId(fixed(&col::<Vec<u8>>(row, 0)?)?);
+                let name: String = col(row, 1)?;
+                let value = self.text(
+                    "tenant_limit",
+                    "value_sealed",
+                    &setting_key(tenant, &name),
+                    &col::<Vec<u8>>(row, 2)?,
+                )?;
+                Ok((tenant, name, value))
+            })
+            .collect()
     }
 
     fn text_some(
@@ -1586,6 +1622,52 @@ impl RegistryTx for PgRegistryTx<'_> {
     fn delete_settings_in(&mut self, tenant: TenantId) -> Result<(), TenantError> {
         self.run(
             "DELETE FROM vcon.tenant_setting WHERE tenant = $1",
+            &[(&tenant.0.as_slice(), Type::BYTEA)],
+        )
+    }
+
+    /// A tenant's limits by name, in the order of the names' bytes, as
+    /// the local registry lists them.
+    fn limits(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError> {
+        Ok(self
+            .limit_rows(Some(tenant))?
+            .into_iter()
+            .map(|(_, name, value)| (name, value))
+            .collect())
+    }
+
+    fn all_limits(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        self.limit_rows(None)
+    }
+
+    fn put_limit(&mut self, tenant: TenantId, name: &str, value: &str) -> Result<(), TenantError> {
+        let sealed = self.seal(
+            "tenant_limit",
+            "value_sealed",
+            &setting_key(tenant, name),
+            value.as_bytes(),
+        )?;
+        self.run(
+            "INSERT INTO vcon.tenant_limit (tenant, name, value_sealed) VALUES ($1, $2, $3)
+             ON CONFLICT (tenant, name) DO UPDATE SET value_sealed = EXCLUDED.value_sealed",
+            &[
+                (&tenant.0.as_slice(), Type::BYTEA),
+                (&name, Type::TEXT),
+                (&sealed, Type::BYTEA),
+            ],
+        )
+    }
+
+    fn delete_limit(&mut self, tenant: TenantId, name: &str) -> Result<(), TenantError> {
+        self.run(
+            "DELETE FROM vcon.tenant_limit WHERE tenant = $1 AND name = $2",
+            &[(&tenant.0.as_slice(), Type::BYTEA), (&name, Type::TEXT)],
+        )
+    }
+
+    fn delete_limits_in(&mut self, tenant: TenantId) -> Result<(), TenantError> {
+        self.run(
+            "DELETE FROM vcon.tenant_limit WHERE tenant = $1",
             &[(&tenant.0.as_slice(), Type::BYTEA)],
         )
     }

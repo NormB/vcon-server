@@ -147,13 +147,13 @@ mod on_a_server {
         for table in &writable {
             let column = match *table {
                 "vcon" | "version" | "tombstone" | "key_use" | "parquet_file" | "purge_pending"
-                | "manifest" | "tenant_lock" | "tenant_catalog" => "tenant",
+                | "manifest" | "tenant_lock" | "tenant_catalog" | "tenant_usage" => "tenant",
                 "tenant" => "name_mac",
                 "master_key_use" => "master_key_id",
                 "api_key" => "token_hash",
                 "user_account" => "label_sealed",
                 "membership" => "roles_sealed",
-                "tenant_setting" => "value_sealed",
+                "tenant_setting" | "tenant_limit" => "value_sealed",
                 "session" => "scopes_sealed",
                 "lease" => "holder",
                 other => panic!("{other}"),

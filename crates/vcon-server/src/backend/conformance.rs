@@ -16,6 +16,7 @@ use crate::backend::Objects;
 use crate::clock::Clock;
 use crate::envelope::Key;
 use crate::ids::VersionId;
+use crate::limits::{Over, OverQuota, Quota, Usage};
 use crate::retention::Retention;
 use crate::store::pending::{WRITE_LEASE, Writers};
 use crate::store::{Caller, Created, Cursor, ExamineError, ListQuery, Store, StoreError};
@@ -100,7 +101,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 29] = [
+    let checks: [Check; 35] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -178,6 +179,27 @@ pub(crate) fn run(harness: &dyn Harness) {
             "a_replace_cut_off_before_its_object_keeps_the_old_version",
             a_replace_cut_off_before_its_object_keeps_the_old_version,
         ),
+        ("usage_follows_every_write", usage_follows_every_write),
+        (
+            "a_create_past_the_quota_is_refused_and_leaves_nothing",
+            a_create_past_the_quota_is_refused_and_leaves_nothing,
+        ),
+        (
+            "a_replace_past_the_quota_keeps_the_current_version",
+            a_replace_past_the_quota_keeps_the_current_version,
+        ),
+        (
+            "at_the_quota_everything_but_a_new_write_works",
+            at_the_quota_everything_but_a_new_write_works,
+        ),
+        (
+            "an_uncounted_tenant_is_counted_on_first_need",
+            an_uncounted_tenant_is_counted_on_first_need,
+        ),
+        (
+            "racing_creates_stop_exactly_at_the_quota",
+            racing_creates_stop_exactly_at_the_quota,
+        ),
     ];
     for (name, check) in checks {
         crate::stderr::line(&format!("conformance: {name}"));
@@ -185,7 +207,7 @@ pub(crate) fn run(harness: &dyn Harness) {
     }
 }
 
-fn caller() -> Caller {
+pub(crate) fn caller() -> Caller {
     Caller {
         key: Key::generate().expect("key").id(),
     }
@@ -204,7 +226,7 @@ fn found(body: &[u8]) -> Inspection {
     inspect(body, None, &Limits::new(1 << 20), &BTreeSet::new()).expect("a valid vCon")
 }
 
-fn uuid(n: u8) -> String {
+pub(crate) fn uuid(n: u8) -> String {
     format!("01a07da8-c2bb-83e5-b9a2-279e0d16bc{n:02x}")
 }
 
@@ -748,6 +770,389 @@ fn a_write_that_ended_leaves_no_pending_row(h: &dyn Harness) {
         others(&f.held, &[first]).len(),
         1,
         "a_write_that_ended_leaves_no_pending_row: the winner's object is kept"
+    );
+}
+
+/// The quota of `bytes` alone.
+fn bytes_quota(bytes: u64) -> Quota {
+    Quota {
+        bytes: Some(bytes),
+        vcons: None,
+    }
+}
+
+/// The body length of `vcon(uuid(n), subject)`, the same for every `n`.
+fn length(subject: &str) -> u64 {
+    vcon(&uuid(0), subject).1.len() as u64
+}
+
+fn usage_follows_every_write(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let name = "usage_follows_every_write";
+    assert_eq!(
+        f.store.usage(),
+        Ok(Usage::default()),
+        "{name}: a new tenant keeps nothing"
+    );
+    let (first, _) = new_version(&f.store, &who, &uuid(1), "first");
+    let one = length("first");
+    assert_eq!(
+        f.store.usage(),
+        Ok(Usage {
+            bytes: one,
+            versions: 1,
+            vcons: 1
+        }),
+        "{name}: a create adds its body, a version and a vCon"
+    );
+    let (found, body) = vcon(&uuid(1), "replaced");
+    f.store
+        .replace(&who, first, &found, &body)
+        .expect("replaces");
+    let two = one + body.len() as u64;
+    assert_eq!(
+        f.store.usage(),
+        Ok(Usage {
+            bytes: two,
+            versions: 2,
+            vcons: 1
+        }),
+        "{name}: a replace adds its body and a version, and no vCon"
+    );
+    let (found, same) = vcon(&uuid(1), "replaced");
+    assert!(
+        matches!(f.store.create(&who, &found, &same), Ok(Created::Same(_))),
+        "{name}: the same bytes again"
+    );
+    assert_eq!(
+        f.store.usage().map(|u| u.bytes),
+        Ok(two),
+        "{name}: the same bytes add nothing"
+    );
+    let id = Uuid::parse_str(&uuid(1)).expect("uuid");
+    f.store
+        .delete(&who, id, Retention::Years(7))
+        .expect("deletes");
+    assert_eq!(
+        f.store.usage().map(|u| u.bytes),
+        Ok(two),
+        "{name}: a delete frees nothing until the purge"
+    );
+    to(&f, &clock, START + time::Duration::days(2));
+    assert_eq!(
+        f.store
+            .purge_due(Retention::Days(1))
+            .expect("sweeps")
+            .purged,
+        2,
+        "{name}"
+    );
+    assert_eq!(
+        f.store.usage(),
+        Ok(Usage::default()),
+        "{name}: the purge frees both versions and the vCon"
+    );
+    new_version(&f.store, &who, &uuid(2), "second");
+    let counted = f.store.usage().expect("usage");
+    assert_eq!(
+        f.store.recount(),
+        Ok(counted),
+        "{name}: the counter equals a recount"
+    );
+    let now = START + time::Duration::days(2);
+    let examined = f
+        .store
+        .examine(Retention::Years(7), START, now)
+        .expect("examines");
+    assert_eq!(
+        examined.usage,
+        Some(counted),
+        "{name}: check reads the counter"
+    );
+    assert_eq!(
+        examined.counted, counted,
+        "{name}: and counts the rows beside it"
+    );
+    f.store.forget_usage();
+    let examined = f
+        .store
+        .examine(Retention::Years(7), START, now)
+        .expect("examines");
+    assert_eq!(
+        examined.usage, None,
+        "{name}: a tenant not counted shows no counter"
+    );
+    assert_eq!(
+        examined.counted, counted,
+        "{name}: its rows are still counted"
+    );
+}
+
+fn a_create_past_the_quota_is_refused_and_leaves_nothing(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let name = "a_create_past_the_quota_is_refused_and_leaves_nothing";
+    let one = length("s");
+    let quota = bytes_quota(one);
+    let (found, body) = vcon(&uuid(1), "s");
+    assert!(
+        matches!(
+            f.store.create_within(&who, &found, &body, quota),
+            Ok(Created::New(_))
+        ),
+        "{name}: a body that exactly fills the quota is stored"
+    );
+    let held = (f.held)();
+    let (found, body) = vcon(&uuid(2), "s");
+    assert_eq!(
+        f.store.create_within(&who, &found, &body, quota),
+        Err(StoreError::OverQuota(OverQuota {
+            over: Over::Bytes,
+            used: one,
+            quota: one
+        })),
+        "{name}: one more body passes the quota"
+    );
+    assert_eq!((f.held)(), held, "{name}: the refused write left no object");
+    assert_eq!(
+        f.store.usage().map(|u| u.vcons),
+        Ok(1),
+        "{name}: usage is unchanged"
+    );
+    let vcons = Quota {
+        bytes: None,
+        vcons: Some(1),
+    };
+    assert!(
+        matches!(
+            f.store.create_within(&who, &found, &body, vcons),
+            Err(StoreError::OverQuota(OverQuota {
+                over: Over::Vcons,
+                used: 1,
+                quota: 1
+            }))
+        ),
+        "{name}: a second vCon passes a quota of one"
+    );
+    let mut out = Vec::new();
+    f.store.export(None, &mut out).expect("exports");
+    let refused: Vec<serde_json::Value> = String::from_utf8(out)
+        .expect("UTF-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .filter(|r: &serde_json::Value| r["action"] == "create" && r["status"] == 507)
+        .collect();
+    assert_eq!(
+        refused.len(),
+        2,
+        "{name}: each refusal is recorded: {refused:?}"
+    );
+}
+
+fn a_replace_past_the_quota_keeps_the_current_version(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let name = "a_replace_past_the_quota_keeps_the_current_version";
+    let (first, body) = new_version(&f.store, &who, &uuid(1), "a longer first subject");
+    let quota = bytes_quota(body.len() as u64);
+    let (found, smaller) = vcon(&uuid(1), "short");
+    assert!(
+        matches!(
+            f.store.replace_within(&who, first, &found, &smaller, quota),
+            Err(StoreError::OverQuota(OverQuota {
+                over: Over::Bytes,
+                ..
+            }))
+        ),
+        "{name}: a smaller body is refused too, since the old version is kept"
+    );
+    let id = Uuid::parse_str(&uuid(1)).expect("uuid");
+    let current = f.store.get(&who, id).expect("reads");
+    assert_eq!(
+        (current.version, current.body.clone()),
+        (first, body.clone()),
+        "{name}: the current version is the first"
+    );
+    // A replace that fits at its first check, stopped before its last
+    // while another write takes the room: the last check refuses it.
+    let room = bytes_quota(body.len() as u64 + smaller.len() as u64);
+    let racing = stopped(
+        &f.store,
+        |store| store.replace_within(&who, first, &found, &smaller, room),
+        || {
+            let (other, other_body) = vcon(&uuid(2), "s");
+            f.store
+                .create(&who, &other, &other_body)
+                .expect("another write takes the room");
+        },
+    );
+    assert!(
+        matches!(racing, Err(StoreError::OverQuota(_))),
+        "{name}: the stopped replace is refused at its commit, got {racing:?}"
+    );
+    assert_eq!(
+        f.store.get(&who, id).map(|s| s.version),
+        Ok(first),
+        "{name}: the current version is still the first"
+    );
+}
+
+fn at_the_quota_everything_but_a_new_write_works(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let name = "at_the_quota_everything_but_a_new_write_works";
+    let (_, body) = new_version(&f.store, &who, &uuid(1), "first");
+    let full = bytes_quota(body.len() as u64);
+    let lowered = bytes_quota(1);
+    let id = Uuid::parse_str(&uuid(1)).expect("uuid");
+    let (found, same) = vcon(&uuid(1), "first");
+    for quota in [full, lowered] {
+        assert!(
+            matches!(
+                f.store.create_within(&who, &found, &same, quota),
+                Ok(Created::Same(_))
+            ),
+            "{name}: the bytes already current answer Same at the quota"
+        );
+    }
+    assert!(f.store.get(&who, id).is_ok(), "{name}: a read works");
+    f.store.set_hold(&who, id, true).expect("a hold works");
+    f.store.set_hold(&who, id, false).expect("a release works");
+    f.store
+        .delete(&who, id, Retention::Years(7))
+        .expect("a delete works");
+    f.store.restore(&who, id).expect("a restore works");
+    assert_eq!(
+        f.store.usage().map(|u| (u.bytes, u.vcons)),
+        Ok((body.len() as u64, 1)),
+        "{name}: a quota lowered below usage deletes nothing, and a restore adds nothing"
+    );
+}
+
+fn an_uncounted_tenant_is_counted_on_first_need(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let name = "an_uncounted_tenant_is_counted_on_first_need";
+    new_version(&f.store, &who, &uuid(1), "first");
+    new_version(&f.store, &who, &uuid(2), "second");
+    let counted = f.store.usage().expect("usage");
+    f.store.forget_usage();
+    let (found, body) = vcon(&uuid(3), "third");
+    f.store
+        .create(&who, &found, &body)
+        .expect("a write with no quota");
+    f.store.forget_usage();
+    assert_eq!(
+        f.store
+            .create_within(&who, &found, &body, bytes_quota(1))
+            .map(|_| ()),
+        Ok(()),
+        "{name}: the bytes already current are Same even uncounted"
+    );
+    let (found, body) = vcon(&uuid(4), "fourth");
+    assert!(
+        matches!(
+            f.store
+                .create_within(&who, &found, &body, bytes_quota(counted.bytes)),
+            Err(StoreError::OverQuota(_))
+        ),
+        "{name}: a write under a quota counts the tenant first, and is refused"
+    );
+    let third = length("third");
+    assert_eq!(
+        f.store.usage(),
+        Ok(Usage {
+            bytes: counted.bytes + third,
+            versions: 3,
+            vcons: 3
+        }),
+        "{name}: the count found every version"
+    );
+}
+
+fn racing_creates_stop_exactly_at_the_quota(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let name = "racing_creates_stop_exactly_at_the_quota";
+    let one = length("s");
+    let quota = bytes_quota(one * 5);
+    // A write stopped between its object and its last transaction while
+    // the quota fills: the last transaction's check is the one that holds.
+    let (found, body) = vcon(&uuid(99), "s");
+    let stopped_write = stopped(
+        &f.store,
+        |store| store.create_within(&who, &found, &body, quota),
+        || {
+            for n in 1..=5 {
+                let (found, body) = vcon(&uuid(n), "s");
+                f.store
+                    .create_within(&who, &found, &body, quota)
+                    .expect("fills the quota");
+            }
+        },
+    );
+    assert!(
+        matches!(stopped_write, Err(StoreError::OverQuota(_))),
+        "{name}: the write that passed the first check is refused at its commit, got \
+         {stopped_write:?}"
+    );
+    let store = &f.store;
+    let outcomes: Vec<bool> = std::thread::scope(|scope| {
+        let racers: Vec<_> = (10..26)
+            .map(|n| {
+                let who = &who;
+                scope.spawn(move || {
+                    let (found, body) = vcon(&uuid(n), "s");
+                    store.create_within(who, &found, &body, quota).is_ok()
+                })
+            })
+            .collect();
+        racers
+            .into_iter()
+            .map(|r| r.join().expect("a racer"))
+            .collect()
+    });
+    assert!(
+        outcomes.iter().all(|ok| !ok),
+        "{name}: a full tenant takes none of 16 racers"
+    );
+    let usage = f.store.usage().expect("usage");
+    assert_eq!(usage.bytes, one * 5, "{name}: usage is exactly the quota");
+    assert_eq!(f.store.recount(), Ok(usage), "{name}: and equals a recount");
+    assert_eq!(
+        f.store.pending_writes().expect("reads"),
+        vec![],
+        "{name}: no refused write leaves a pending row"
+    );
+    let racing_quota = bytes_quota(one * 10);
+    let taken = std::thread::scope(|scope| {
+        let racers: Vec<_> = (30..46)
+            .map(|n| {
+                let who = &who;
+                scope.spawn(move || {
+                    let (found, body) = vcon(&uuid(n), "s");
+                    store
+                        .create_within(who, &found, &body, racing_quota)
+                        .is_ok()
+                })
+            })
+            .collect();
+        racers
+            .into_iter()
+            .filter_map(|r| r.join().expect("a racer").then_some(()))
+            .count()
+    });
+    assert_eq!(
+        taken, 5,
+        "{name}: of 16 racers for 5 bodies of room, exactly 5 are stored"
+    );
+    assert_eq!(
+        f.store.recount().map(|u| u.bytes),
+        Ok(one * 10),
+        "{name}: the tenant holds exactly its quota"
     );
 }
 

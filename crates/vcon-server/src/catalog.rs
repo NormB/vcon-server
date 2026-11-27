@@ -20,10 +20,11 @@ use crate::envelope::Key;
 /// each access key's expiry and last-used time to server.sqlite; version
 /// 10 added to every audit log the mark of the records a count made, the
 /// only ones a count adds to; version 11 added to server.sqlite the
-/// key-encryption key a key backend wrapped each tenant key under.
+/// key-encryption key a key backend wrapped each tenant key under; version
+/// 12 ([`TENANT_USAGE_VERSION`]) added a tenant catalog's storage counter.
 /// A build refuses every version it does not know, so a catalog this
-/// build has opened is refused by release 0.4.18 and earlier.
-pub const SCHEMA_VERSION: i64 = 11;
+/// build has opened is refused by release 0.4.19 and earlier.
+pub const SCHEMA_VERSION: i64 = TENANT_USAGE_VERSION;
 
 /// Brings server.sqlite from version 10 to 11: for each tenant, the
 /// key-encryption key its tenant key is wrapped under, as a key backend
@@ -188,6 +189,44 @@ CREATE TABLE purge_pending (
 CREATE TABLE manifest (
     seq INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     published_at INTEGER
+);
+";
+
+/// The schema version that added a tenant catalog's storage counter (the
+/// table `tenant_usage`). One constant, so the version can be renumbered in
+/// one place when another change takes this number first.
+pub const TENANT_USAGE_VERSION: i64 = 12;
+
+/// A tenant catalog's storage counter (version [`TENANT_USAGE_VERSION`]):
+/// at most one row, the bytes of every kept version as received, the kept
+/// versions and the uuids that hold one. No row means not counted yet: a
+/// new catalog and an upgraded one both start so, and the Store counts
+/// the rows under the write lock when it first needs the figure. Each
+/// write that adds or purges a version changes the row in its own
+/// transaction, so the row is exact while it is there.
+pub(crate) const TENANT_USAGE: &str = "
+CREATE TABLE tenant_usage (
+    only INTEGER PRIMARY KEY NOT NULL CHECK (only = 1),
+    bytes INTEGER NOT NULL CHECK (bytes >= 0),
+    versions INTEGER NOT NULL CHECK (versions >= 0),
+    vcons INTEGER NOT NULL CHECK (vcons >= 0)
+);
+";
+
+/// The limits an operator has set for each tenant, in server.sqlite (also
+/// version [`TENANT_USAGE_VERSION`], so a new registry and an upgraded one
+/// both make it): one row for each value set, a name and its value. A name
+/// with no row has the server's value. It is not `tenant_setting`, which a
+/// tenant's administrator reads and writes: a tenant does not set its own
+/// limits. The registry reads and writes it (`RegistryTx::limits`,
+/// `put_limit`), but no part of the server calls those yet: the per-tenant
+/// limits, which come in the change after this table's, do.
+pub(crate) const TENANT_LIMITS: &str = "
+CREATE TABLE tenant_limit (
+    tenant BLOB NOT NULL,
+    name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (tenant, name)
 );
 ";
 
@@ -367,7 +406,7 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
-        from @ 1..=10 => {
+        from @ 1..SCHEMA_VERSION => {
             // One transaction, so a failed upgrade leaves the old version
             // whole. A tenant catalog has a vcon table, server.sqlite a
             // tenant table, and both an audit log.
@@ -417,6 +456,12 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             }
             if from < 11 && has("tenant")? {
                 tx.execute_batch(TENANT_KEY_WRAP)?;
+            }
+            if from < TENANT_USAGE_VERSION && has("version")? {
+                tx.execute_batch(TENANT_USAGE)?;
+            }
+            if from < TENANT_USAGE_VERSION && has("tenant")? {
+                tx.execute_batch(TENANT_LIMITS)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -642,6 +687,9 @@ mod v10_tests;
 
 #[cfg(test)]
 mod v11_tests;
+
+#[cfg(test)]
+mod v12_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

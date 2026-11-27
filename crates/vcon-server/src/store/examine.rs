@@ -34,6 +34,11 @@ pub struct Examination {
     pub purges_since_key: u64,
     /// When the oldest of those purges was made.
     pub oldest_purge_since_key: Option<OffsetDateTime>,
+    /// The storage counter as the catalog holds it; None for a tenant not
+    /// counted yet.
+    pub usage: Option<crate::limits::Usage>,
+    /// The storage counted from the rows, which the counter must equal.
+    pub counted: crate::limits::Usage,
 }
 
 /// Why a Store could not be examined.
@@ -98,6 +103,8 @@ impl Store {
             oldest_due_since: None,
             purges_since_key: 0,
             oldest_purge_since_key: None,
+            usage: tx.usage()?,
+            counted: tx.counted_usage()?,
         };
         for row in &rows {
             let (version, stored_at, held) = (row.version, row.stored_at, row.held);
@@ -235,6 +242,12 @@ mod examine_tests {
                 oldest_due_since: None,
                 purges_since_key: 0,
                 oldest_purge_since_key: None,
+                usage: None,
+                counted: crate::limits::Usage {
+                    bytes: 2 * vcon("01a07da8-c2bb-83e5-b9a2-279e0d16bc40", "kept").1.len() as u64,
+                    versions: 2,
+                    vcons: 2,
+                },
             }
         );
     }
