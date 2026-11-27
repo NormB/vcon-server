@@ -13,7 +13,7 @@ use reqwest::blocking::Client;
 use vcon_scale::args::{self, Options};
 use vcon_scale::mix::SizeMix;
 use vcon_scale::report::{self, Hardware, Phase, Run};
-use vcon_scale::{guard, host, stats, synth};
+use vcon_scale::{guard, host, keys, stats, synth};
 use vcon_server::stderr;
 
 type Failure = Box<dyn std::error::Error>;
@@ -22,7 +22,7 @@ type Failure = Box<dyn std::error::Error>;
 /// mix may pass it.
 const BODY_LIMIT: usize = 16 << 20;
 
-const USAGE: &str = "usage: vcon-scale run --url https://HOST:PORT --key-file FILE --count N \
+const USAGE: &str = "usage: vcon-scale run --url https://HOST:PORT (--key-file FILE | --key-dir DIR) --count N \
 --out FILE [--ca PEM] [--concurrency C] [--reads R] [--list-pages P] [--seed S] [--mix SPEC] \
 [--max-load L] [--data-dir DIR] [--server-pid PID] [--commit SHA] [--disk TEXT] [--label NAME]";
 
@@ -172,7 +172,8 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         .into());
     }
     let mix = SizeMix::parse(&o.mix, BODY_LIMIT)?;
-    let bearer = std::fs::read_to_string(&o.key_file)?.trim().to_owned();
+    let bearers = keys::read_keys(&o.keys)?;
+    let bearer = |index: u64| bearers[keys::tenant_of(index, bearers.len())].as_str();
     let mut builder = Client::builder().timeout(Duration::from_secs(120));
     if let Some(ca) = &o.ca {
         builder =
@@ -185,7 +186,7 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         let made = synth::vcon(o.seed, i, &mix);
         let sent = http
             .post(&stores)
-            .bearer_auth(&bearer)
+            .bearer_auth(bearer(i))
             .header("Content-Type", "application/vcon")
             .body(made.body)
             .send();
@@ -197,7 +198,7 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         let path = format!("{stores}/{}", synth::id(o.seed, index));
         let answer = expect_status(
             "GET /vcons/{uuid}",
-            http.get(path).bearer_auth(&bearer).send(),
+            http.get(path).bearer_auth(bearer(index)).send(),
             StatusCode::OK,
         )?;
         answer
@@ -205,7 +206,8 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
             .map(|_| ())
             .map_err(|e| format!("GET /vcons/{{uuid}}: {e}"))
     });
-    let lists = lists(&http, &o, &bearer, o.list_pages);
+    // The list pages are the first tenant's.
+    let lists = lists(&http, &o, bearer(0), o.list_pages);
 
     let proc_of = |file: &str| {
         o.server_pid
@@ -224,6 +226,8 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         lists,
         data_bytes,
         peak_rss_kib: proc_of("status").and_then(|s| host::kib_field(&s, "VmHWM")),
+        locked_kib: proc_of("status").and_then(|s| host::kib_field(&s, "VmLck")),
+        tenants: bearers.len() as u64,
         cpu_ns: proc_of("stat").and_then(|s| host::stat_cpu_ns(&s, ticks_per_second()?)),
         hardware: hardware(&o.disk),
     };

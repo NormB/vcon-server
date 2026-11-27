@@ -72,6 +72,11 @@ pub struct Run {
     pub data_bytes: Option<u64>,
     /// The server's peak resident memory, in KiB.
     pub peak_rss_kib: Option<u64>,
+    /// The server's locked memory (VmLck) at the end, in KiB: with every
+    /// page locked, what the open Stores' keys and catalogs cost.
+    pub locked_kib: Option<u64>,
+    /// How many tenants the vCons were spread over.
+    pub tenants: u64,
     /// The server's CPU time, in nanoseconds.
     pub cpu_ns: Option<u64>,
     /// The machine.
@@ -115,6 +120,7 @@ pub fn to_json(run: &Run) -> Value {
         "seed": run.seed,
         "mix": run.mix,
         "start_load": run.start_load,
+        "tenants": run.tenants,
         "phases": {
             "ingest": phase_json(&run.ingest),
             "reads": phase_json(&run.reads),
@@ -126,6 +132,7 @@ pub fn to_json(run: &Run) -> Value {
         },
         "server": {
             "peak_rss_kib": run.peak_rss_kib,
+            "locked_kib": run.locked_kib,
             "cpu_ns": run.cpu_ns,
         },
         "hardware": {

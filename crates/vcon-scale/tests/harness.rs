@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use vcon_scale::args::{self, ArgError, Options};
 use vcon_scale::guard::{self, PlanError, Projection};
+use vcon_scale::keys::{self, Keys};
 use vcon_scale::mix::{DEFAULT_MIX, MixError, SizeMix};
 use vcon_scale::report::{self, Hardware, Phase, Run, TABLE_HEADER};
 use vcon_scale::rng::{self, SplitMix64};
@@ -93,6 +94,8 @@ fn run() -> Run {
         },
         data_bytes: Some(204_800_000),
         peak_rss_kib: Some(524_288),
+        locked_kib: Some(524_288),
+        tenants: 1,
         cpu_ns: Some(30_000_000_000),
         hardware: Hardware {
             machine: "Example board".to_owned(),
@@ -1360,4 +1363,167 @@ fn edge_the_result_file_round_trips_through_text() {
         report::table_row(&j),
         "the same row"
     );
+}
+
+// Several tenants: a directory of API keys, one tenant each.
+
+fn key_line(flag: &'static str, value: &'static str) -> Vec<String> {
+    strings(&[
+        "--url",
+        "https://h",
+        flag,
+        value,
+        "--count",
+        "1",
+        "--out",
+        "o",
+    ])
+}
+
+fn key_dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).expect("a key file");
+    }
+    dir
+}
+
+#[test]
+fn success_a_key_dir_is_the_key_source() {
+    let o = args::parse(&key_line("--key-dir", "keys")).expect("parses");
+    assert_eq!(
+        o.keys,
+        Keys::Dir(PathBuf::from("keys")),
+        "a directory of keys"
+    );
+}
+
+#[test]
+fn success_a_key_file_is_one_tenant() {
+    let o = args::parse(&key_line("--key-file", "k")).expect("parses");
+    assert_eq!(o.keys, Keys::File(PathBuf::from("k")), "one key");
+}
+
+#[test]
+fn success_every_key_file_of_a_dir_is_read_in_name_order() {
+    let dir = key_dir(&[("b.key", "vcs_b\n"), ("a.key", " vcs_a ")]);
+    assert_eq!(
+        keys::read_keys(&Keys::Dir(dir.path().to_owned())).expect("reads"),
+        vec!["vcs_a".to_owned(), "vcs_b".to_owned()],
+        "trimmed, by file name"
+    );
+}
+
+#[test]
+fn success_a_key_file_is_read_trimmed() {
+    let dir = key_dir(&[("api.key", "vcs_one\n")]);
+    assert_eq!(
+        keys::read_keys(&Keys::File(dir.path().join("api.key"))).expect("reads"),
+        vec!["vcs_one".to_owned()],
+        "one key"
+    );
+}
+
+#[test]
+fn success_vcons_go_to_the_tenants_in_turn() {
+    let got: Vec<usize> = (0..6).map(|i| keys::tenant_of(i, 3)).collect();
+    assert_eq!(got, vec![0, 1, 2, 0, 1, 2], "round robin");
+}
+
+#[test]
+fn success_the_report_states_the_tenants_and_the_locked_memory() {
+    let mut r = run();
+    r.tenants = 1000;
+    r.locked_kib = Some(262_144);
+    let j = report::to_json(&r);
+    assert_eq!(j["tenants"], 1000, "how many tenants were written");
+    assert_eq!(j["server"]["locked_kib"], 262_144, "VmLck of the server");
+}
+
+#[test]
+fn failure_both_key_flags_are_refused() {
+    let line = strings(&[
+        "--url",
+        "https://h",
+        "--key-file",
+        "k",
+        "--key-dir",
+        "d",
+        "--count",
+        "1",
+        "--out",
+        "o",
+    ]);
+    assert_eq!(
+        args::parse(&line),
+        Err(ArgError::KeysTwice),
+        "one key source"
+    );
+}
+
+#[test]
+fn failure_no_key_flag_is_refused() {
+    let line = strings(&["--url", "https://h", "--count", "1", "--out", "o"]);
+    assert_eq!(
+        args::parse(&line),
+        Err(ArgError::Missing("--key-file")),
+        "a key source is required"
+    );
+}
+
+#[test]
+fn failure_an_empty_key_dir_is_refused() {
+    let dir = key_dir(&[]);
+    let error = keys::read_keys(&Keys::Dir(dir.path().to_owned())).expect_err("empty");
+    assert!(
+        matches!(error, keys::KeyError::Empty(_)),
+        "no key file: {error}"
+    );
+}
+
+#[test]
+fn failure_a_key_dir_that_is_not_there_is_refused() {
+    let dir = key_dir(&[]);
+    let error = keys::read_keys(&Keys::Dir(dir.path().join("missing"))).expect_err("not there");
+    assert!(
+        matches!(error, keys::KeyError::Io(..)),
+        "unreadable: {error}"
+    );
+}
+
+#[test]
+fn failure_a_blank_key_file_is_refused_by_name() {
+    let dir = key_dir(&[("a.key", "vcs_a"), ("b.key", " \n")]);
+    let error = keys::read_keys(&Keys::Dir(dir.path().to_owned())).expect_err("blank");
+    assert!(
+        error.to_string().contains("b.key") && matches!(error, keys::KeyError::Blank(_)),
+        "the blank file is named: {error}"
+    );
+}
+
+#[test]
+fn edge_a_key_dir_skips_what_is_not_a_file() {
+    let dir = key_dir(&[("a.key", "vcs_a")]);
+    std::fs::create_dir(dir.path().join("sub")).expect("a subdirectory");
+    assert_eq!(
+        keys::read_keys(&Keys::Dir(dir.path().to_owned())).expect("reads"),
+        vec!["vcs_a".to_owned()],
+        "the subdirectory is not a key"
+    );
+}
+
+#[test]
+fn edge_one_tenant_takes_every_vcon() {
+    assert!(
+        (0..100).all(|i| keys::tenant_of(i, 1) == 0),
+        "with one key every vCon goes to it"
+    );
+}
+
+#[test]
+fn edge_a_report_without_a_server_pid_has_no_locked_memory() {
+    let mut r = run();
+    r.locked_kib = None;
+    let j = report::to_json(&r);
+    assert!(j["server"]["locked_kib"].is_null(), "not measured: {j}");
 }

@@ -279,7 +279,8 @@ FAKE_SERVER = textwrap.dedent(
             f.write("server\\n")
         os._exit(0)
     threading.Thread(target=watch_parent, daemon=True).start()
-    # A server that takes this long to listen, as one under valgrind does.
+    # A server that takes this long to listen, as one under valgrind does,
+    # or a real server that opens every tenant's Store first.
     time.sleep(float(os.environ.get("FAKE_START_DELAY", "0")))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -304,6 +305,14 @@ FAKE_SCALE = textwrap.dedent(
     args = sys.argv[1:]
     out = args[args.index("--out") + 1]
     rec = pathlib.Path(os.environ["FAKE_DIR"])
+    # The flags it was given, and with --key-dir each key file's name and
+    # key, for the tenant tests: the work directory is gone after the run.
+    (rec / "scale.args").write_text("\\n".join(args))
+    if "--key-dir" in args:
+        keys = pathlib.Path(args[args.index("--key-dir") + 1])
+        (rec / "keys").write_text(
+            "\\n".join(sorted(p.name + " " + p.read_text().strip() for p in keys.iterdir()))
+        )
     want = int(os.environ.get("FAKE_PUTS", "3"))
     deadline = time.monotonic() + 60
     parent = os.getppid()
@@ -395,7 +404,7 @@ class ScaleRun(unittest.TestCase):
 
     def start_script(self, **env):
         full = dict(os.environ, FAKE_DIR=str(self.rec), SCALE_DISK="test disk")
-        for name in ("SCALE_WRITERS", "SCALE_CATALOG", "SCALE_SERVE_WRAP", "SCALE_START_SECONDS"):
+        for name in ("SCALE_WRITERS", "SCALE_CATALOG", "SCALE_SERVE_WRAP", "SCALE_TENANTS", "SCALE_START_SECONDS"):
             full.pop(name, None)
         full.update(env)
         # A session of its own, so the deadline ends the script and every
@@ -556,6 +565,50 @@ class ScaleRun(unittest.TestCase):
         self.assertIn("SCALE_WRITERS", done.stderr, f"the message names the variable: {done.stderr}")
         self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
 
+    def test_tenants_spread_the_run_over_a_key_file_each(self):
+        done = self.run_script(SCALE_TENANTS="3", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        args = (self.rec / "scale.args").read_text().split("\n")
+        self.assertIn("--key-dir", args, f"the keys go as a directory: {args}")
+        self.assertNotIn("--key-file", args, f"not as one file: {args}")
+        self.assertEqual(
+            (self.rec / "keys").read_text().split("\n"),
+            ["000001.key fake-token", "000002.key fake-token", "000003.key fake-token"],
+            "one key file a tenant, in name order",
+        )
+
+    def test_one_tenant_is_the_default_and_takes_a_key_file(self):
+        done = self.run_script(FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        args = (self.rec / "scale.args").read_text().split("\n")
+        self.assertIn("--key-file", args, f"one key file: {args}")
+        self.assertFalse((self.rec / "keys").exists(), "no key directory")
+
+    def test_a_tenant_count_that_is_not_a_number_is_refused(self):
+        done = self.run_script(SCALE_TENANTS="three", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_TENANTS", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
+    def test_a_tenant_count_of_zero_is_refused(self):
+        done = self.run_script(SCALE_TENANTS="0", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("above 0", done.stderr, f"the message says why: {done.stderr}")
+
+    def test_a_server_that_takes_more_than_ten_seconds_to_listen_is_waited_for(self):
+        # Found on 2026-11-27: a server with 1,000 tenants opens every
+        # tenant's Store before it listens, and the script gave up after a
+        # fixed 10 s ("the server never said where it listens").
+        done = self.run_script(FAKE_START_DELAY="11", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes once the server listens: {done.stderr}")
+        self.assertTrue((self.rec / "scale.args").exists(), "vcon-scale ran against the server")
+
+    def test_a_start_bound_of_zero_is_refused(self):
+        done = self.run_script(SCALE_START_SECONDS="0", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("above 0", done.stderr, f"the message says why: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
     def test_the_catalog_file_is_added_to_the_servers_configuration(self):
         catalog = self.dir / "catalog.toml"
         catalog.write_text('[catalog]\nbackend = "postgres"\n')
@@ -596,14 +649,19 @@ class ScaleRun(unittest.TestCase):
         self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
 
     def test_a_server_slower_than_the_start_allows_fails_the_run(self):
-        done = self.run_script(SCALE_START_SECONDS="1", FAKE_START_DELAY="4", FAKE_PUTS="0")
+        began = time.monotonic()
+        done = self.run_script(SCALE_START_SECONDS="1", FAKE_START_DELAY="60", FAKE_PUTS="0")
+        took = time.monotonic() - began
         self.assertEqual(done.returncode, 1, f"the run fails: {done.stderr}")
-        self.assertIn("never said where it listens", done.stderr, f"and says why: {done.stderr}")
+        self.assertIn("did not say where it listens within 1 s", done.stderr, f"and says why: {done.stderr}")
+        self.assertLess(took, 10, f"the run ends at its bound, not after the old fixed 10 s: {took:.1f} s")
+        self.assertFalse((self.rec / "scale.args").exists(), "vcon-scale did not run")
 
     def test_a_start_time_that_is_not_a_number_of_seconds_is_refused(self):
         done = self.run_script(SCALE_START_SECONDS="ten", FAKE_PUTS="0")
         self.assertEqual(done.returncode, 2, f"a usage error: {done.stderr}")
         self.assertIn("SCALE_START_SECONDS", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
 
     def test_every_file_the_run_made_is_deleted(self):
         done = self.run_script(SCALE_WRITERS="1", FAKE_PUTS="2")

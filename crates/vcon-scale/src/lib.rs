@@ -11,6 +11,7 @@
 pub mod args;
 pub mod guard;
 pub mod host;
+pub mod keys;
 pub mod mix;
 pub mod pages;
 pub mod report;

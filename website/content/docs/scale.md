@@ -126,7 +126,23 @@ place of `SERVER serve --config ...`. The
 [performance gate](@/docs/development.md#the-performance-gate) sets it to
 `scripts/perf-serve.sh`, which runs the server under valgrind. A server
 run that way takes longer to start: `SCALE_START_SECONDS` is how long the
-script waits for it to say where it listens (default 10).
+script waits for it to say where it listens (600 unless set; see below for
+why).
+
+### Many tenants
+
+To spread the stores over several tenants, set `SCALE_TENANTS` to the
+number of tenants (1 unless set). The script makes that many tenants, one
+API key each, and passes them to `vcon-scale` as `--key-dir`, a directory
+of key files read in file-name order: vCon `i` goes to tenant `i` mod the
+number of tenants, and its read is sent with the same tenant's key. The
+list pages, and the writers, use the first tenant. The result file states
+`tenants`, and `server.locked_kib`, the server's locked memory (`VmLck`)
+at the end of the run. To bound the open tenants, give `SCALE_CATALOG` a
+file with a `[key_wrap]` table, for example `max_open_tenants = 64`.
+The server opens every tenant's Store before it listens, so its start
+takes longer with more tenants; the script waits for it while it runs, up
+to `SCALE_START_SECONDS` (600 unless set).
 
 Measured on 2026-11-24 on the Jetson AGX Thor of the first row, 2,000
 stores then 10,000 reads, 8 clients and 2 writers in one tenant, with

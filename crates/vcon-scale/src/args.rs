@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::keys::Keys;
 use crate::mix::DEFAULT_MIX;
 
 /// The most vCons one run may store.
@@ -14,10 +15,11 @@ pub const MAX_CONCURRENCY: usize = 256;
 pub const DEFAULT_MAX_LOAD: f64 = 28.0;
 
 /// The flags that take a value; every flag does.
-const FLAGS: [&str; 16] = [
+const FLAGS: [&str; 17] = [
     "--url",
     "--ca",
     "--key-file",
+    "--key-dir",
     "--count",
     "--concurrency",
     "--reads",
@@ -40,8 +42,9 @@ pub struct Options {
     pub url: String,
     /// A PEM file of the CA that signed the server's certificate.
     pub ca: Option<PathBuf>,
-    /// A file holding the API key (write and read scopes).
-    pub key_file: PathBuf,
+    /// The API keys (write and read scopes): `--key-file`, one tenant, or
+    /// `--key-dir`, one tenant a key file.
+    pub keys: Keys,
     /// How many vCons to store.
     pub count: u64,
     /// How many clients send at once.
@@ -95,6 +98,8 @@ pub enum ArgError {
     },
     /// A flag given twice.
     Twice(String),
+    /// Both `--key-file` and `--key-dir`.
+    KeysTwice,
 }
 
 impl fmt::Display for ArgError {
@@ -106,6 +111,7 @@ impl fmt::Display for ArgError {
             ArgError::Bad { flag, value } => write!(f, "{flag}: {value:?} is not allowed"),
             ArgError::Range { flag, value } => write!(f, "{flag}: {value:?} is out of range"),
             ArgError::Twice(flag) => write!(f, "{flag}: given twice"),
+            ArgError::KeysTwice => f.write_str("--key-file or --key-dir, not both"),
         }
     }
 }
@@ -187,7 +193,11 @@ pub fn parse(args: &[String]) -> Result<Options, ArgError> {
     Ok(Options {
         url,
         ca: given.text("--ca").map(PathBuf::from),
-        key_file: PathBuf::from(given.required("--key-file")?),
+        keys: match (given.text("--key-file"), given.text("--key-dir")) {
+            (Some(_), Some(_)) => return Err(ArgError::KeysTwice),
+            (None, Some(dir)) => Keys::Dir(PathBuf::from(dir)),
+            (file, None) => Keys::File(PathBuf::from(file.ok_or(ArgError::Missing("--key-file"))?)),
+        },
         count: given.number("--count", None, 1..=MAX_COUNT)?,
         concurrency: given.number("--concurrency", Some(8), 1..=MAX_CONCURRENCY)?,
         reads: given.number("--reads", Some(1000), 0..=MAX_COUNT)?,

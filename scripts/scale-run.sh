@@ -21,12 +21,15 @@
 # `-writes.json`; a writer that failed fails the run. SCALE_CATALOG=FILE
 # adds FILE's text to the end of the server's configuration (for example
 # a `[catalog]` and a `[storage]` section for PostgreSQL and S3, whose
-# database the caller has migrated).
+# database the caller has migrated, or a `[key_wrap]` table with
+# `max_open_tenants`). SCALE_TENANTS=N (default 1) stores into N tenants, one
+# key each, vCon i into tenant i mod N; the writers write the first.
 #
 # SCALE_SERVE_WRAP=FILE starts `serve` as `FILE SERVER serve ...`, for
 # example scripts/perf-serve.sh, which runs it under valgrind for the
-# performance gate (scripts/perf_gate.py). SCALE_START_SECONDS is how long
-# the server may take to say where it listens (default 10).
+# performance gate (scripts/perf_gate.py). SCALE_START_SECONDS (default
+# 600) bounds the wait for the server to say where it listens, which grows
+# with the tenants it opens at start and under a wrapper.
 set -euo pipefail
 
 [ "$#" -ge 4 ] || { echo "usage: $0 SERVER SCALE COUNT OUT [PARENT] [-- flags]" >&2; exit 2; }
@@ -39,7 +42,11 @@ if [ -n "$wrap" ] && [ ! -x "$wrap" ]; then
   echo "scale-run: SCALE_SERVE_WRAP names $wrap, which cannot be run" >&2
   exit 2
 fi
-start_seconds="${SCALE_START_SECONDS:-10}"
+tenants="${SCALE_TENANTS:-1}"
+case "$tenants" in
+  '' | *[!0-9]* | 0) echo "scale-run: SCALE_TENANTS must be a number of tenants above 0, not \"$tenants\"" >&2; exit 2 ;;
+esac
+start_seconds="${SCALE_START_SECONDS:-600}"
 case "$start_seconds" in
   '' | *[!0-9]* | 0) echo "scale-run: SCALE_START_SECONDS must be a number of seconds above 0, not \"$start_seconds\"" >&2; exit 2 ;;
 esac
@@ -100,6 +107,20 @@ config=(--config "$work/vcon-server.toml")
 tenant="$("$server" tenant create scale "${config[@]}" | jq -r .id)"
 ( umask 077; "$server" key create --tenant "$tenant" --scope write --scope read --label scale \
   "${config[@]}" | jq -r .token > "$work/api.key" )
+keys=(--key-file "$work/api.key")
+# SCALE_TENANTS=N spreads the vCons over N tenants: the first one above and
+# N-1 more, each with a key file in keys/, which vcon-scale reads with
+# --key-dir in file-name order.
+if [ "$tenants" -gt 1 ]; then
+  mkdir "$work/keys"
+  cp "$work/api.key" "$work/keys/000001.key"
+  for i in $(seq 2 "$tenants"); do
+    made="$("$server" tenant create "scale-$i" "${config[@]}" | jq -r .id)"
+    ( umask 077; "$server" key create --tenant "$made" --scope write --scope read --label scale \
+      "${config[@]}" | jq -r .token > "$work/keys/$(printf '%06d' "$i").key" )
+  done
+  keys=(--key-dir "$work/keys")
+fi
 
 # The log exists before the server starts: the background child creates
 # its redirection target only when it runs, and a first read of the log
@@ -110,14 +131,19 @@ serve=("$server" serve "${config[@]}")
 if [ -n "$wrap" ]; then serve=("$wrap" "${serve[@]}"); fi
 "${serve[@]}" 2>> "$work/server.log" &
 pid=$!
+# The server opens every tenant's Store before it listens, so its start
+# takes longer the more tenants there are: wait while it runs, up to
+# SCALE_START_SECONDS (default 600).
 port=""
-for _ in $(seq $((start_seconds * 10))); do
+deadline=$((SECONDS + start_seconds))
+while :; do
   port="$(sed -n 's/.* serving listen=127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p' "$work/server.log")"
   [ -n "$port" ] && break
   kill -0 "$pid" 2>/dev/null || { cat "$work/server.log" >&2; fail "the server stopped"; }
+  [ "$SECONDS" -lt "$deadline" ] || fail "the server did not say where it listens within $start_seconds s"
   sleep 0.1
 done
-[ -n "$port" ] || fail "the server never said where it listens"
+echo "scale-run: the server listened after $((SECONDS + start_seconds - deadline)) s" >&2
 
 disk="${SCALE_DISK:-}"
 if [ -z "$disk" ]; then
@@ -139,7 +165,7 @@ status=0
 # In the background, waited for: bash runs a trap only once the foreground
 # command has ended, so a SIGTERM would wait for the whole run, and the
 # cleanup stops vcon-scale too when a signal ends the script.
-"$scale" run --url "https://localhost:$port" --ca "$work/ca.pem" --key-file "$work/api.key" \
+"$scale" run --url "https://localhost:$port" --ca "$work/ca.pem" "${keys[@]}" \
   --count "$count" --out "$out" --data-dir "$work/data" --server-pid "$pid" \
   --commit "$commit" --disk "$disk" --label "${SCALE_LABEL:-run}" "$@" &
 spid=$!
