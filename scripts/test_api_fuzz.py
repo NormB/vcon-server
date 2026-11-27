@@ -257,7 +257,9 @@ class Passes(unittest.TestCase):
         self.assertIn(f"--seed {af.SEED}", joined, "the seed")
         self.assertIn(f"--max-examples {af.MAX_EXAMPLES}", joined, "the bound")
         self.assertIn("--generation-database none", joined, "nothing carried between runs")
-        self.assertIn("--checks all", joined, "every check")
+        # The settings file enables every check: a --checks on the command
+        # line would come first and hide its per-operation statuses.
+        self.assertNotIn("--checks", argv, "no checks on the command line")
         self.assertIn("--tls-verify /w/ca.pem", joined, "the run's CA")
         self.assertEqual(argv[3:5], ["run", "/w/openapi.json"], "the served document")
 
@@ -496,7 +498,12 @@ ADDED = {
     "422": {("POST", "/vcons"), ("PUT", "/vcons/{uuid}"), ("PUT", "/tenant/settings"),
             ("POST", "/admin/tenants/{id}/keys"), ("POST", "/tenant/keys")},
     "406": {("POST", "/mcp")},
+    # The 16 KiB limit of a CSP report body (csp_report.rs BODY_LIMIT).
+    "413": {("POST", "/console/csp-report")},
+    # A JSON-RPC message's own rules, which the MCP tests hold.
+    "400*": {("POST", "/mcp")},
 }
+MISSING_HEADER = ["400", "401", "403", "406", "415", "422"]
 
 
 class Settings(unittest.TestCase):
@@ -520,21 +527,39 @@ class Settings(unittest.TestCase):
         self.assertEqual(sorted(checks["negative_data_rejection"]["expected-statuses"]),
                          sorted(NEGATIVE + ["412"]), "negative")
 
-    def test_every_entry_is_one_operation_of_the_document(self):
-        ops = set(af.operations(DOC))
+    def test_every_entry_names_one_operation_of_the_document(self):
+        # By its label, "METHOD /path": schemathesis 4.34.3 took an entry
+        # with include-path and include-method for every operation of the
+        # path and every operation of the method (fuzz run of 2026-11-27:
+        # PUT /vcons/{uuid} got the GET entry's statuses).
+        ops = {f"{m} {p}" for m, p in af.operations(DOC)}
         for entry in self.config()["operations"]:
-            self.assertIn((entry["include-method"], entry["include-path"]), ops, entry)
-            self.assertEqual(set(entry) - {"include-method", "include-path", "checks"}, set(), entry)
+            self.assertEqual(set(entry), {"include-name", "checks"}, entry)
+            self.assertIn(entry["include-name"], ops, entry)
 
-    def test_each_entry_adds_only_the_status_its_rule_allows(self):
+    def test_each_operation_has_one_entry_at_most(self):
+        names = [e["include-name"] for e in self.config()["operations"]]
+        self.assertEqual(len(names), len(set(names)), "one entry each")
+
+    def test_each_entry_adds_only_the_statuses_its_rules_allow(self):
         for entry in self.config()["operations"]:
-            op = (entry["include-method"], entry["include-path"])
+            op = tuple(entry["include-name"].split(" ", 1))
             got = entry["checks"]["positive_data_acceptance"]["expected-statuses"]
             added = set(got) - set(POSITIVE) - {"412"}
-            self.assertEqual(len(added), 1, f"{op}: one status added, {added}")
+            self.assertTrue(added, f"{op}: an entry adds a status")
             self.assertEqual(set(POSITIVE) - set(got), set(), f"{op}: no default dropped")
-            (status,) = added
-            self.assertIn(op, ADDED[status], f"{op} may not add {status}")
+            for status in added:
+                allowed = ADDED.get(status, set()) | ADDED.get(status + "*", set())
+                self.assertIn(op, allowed, f"{op} may not add {status}")
+
+    def test_every_check_is_enabled_by_the_file(self):
+        self.assertIs(self.config()["checks"]["enabled"], True, "every check, as --checks all did")
+
+    def test_a_missing_if_match_may_be_428(self):
+        # RFC 6585: 428 is the answer to a request that must be
+        # conditional and is not; PUT /vcons/{uuid} without If-Match.
+        got = self.config()["checks"]["missing_required_header"]["expected-statuses"]
+        self.assertEqual(sorted(got), sorted(MISSING_HEADER + ["428"]), "the defaults and 428")
 
 
 

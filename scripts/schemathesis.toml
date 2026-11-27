@@ -2,8 +2,22 @@
 #
 # Each status added below is an answer the server gives by a rule that
 # openapi.json states in prose and OpenAPI cannot state as a schema.
-# scripts/test_api_fuzz.py holds this file: every entry names an operation
-# of the document and a reason, and no other status is added.
+# scripts/test_api_fuzz.py holds this file: every entry names one
+# operation of the document by its label and gives a reason, and no other
+# status is added. An entry names its operation by `include-name`:
+# schemathesis 4.34.3 took an entry with include-path and include-method
+# for every operation of that path and every operation of that method.
+
+# Every check, as `--checks all` would; the file names them, not the
+# command line, because a check named there comes before this file and
+# hides the statuses set for each operation below.
+[checks]
+enabled = true
+
+# 428: a request that must be conditional and is not (RFC 6585): PUT
+# /vcons/{uuid} without If-Match.
+[checks.missing_required_header]
+expected-statuses = ["400", "401", "403", "406", "415", "422", "428"]
 
 # 412: If-Match names no current version. That is the state of the vCon,
 # not the data of the request, and it is answered before the body is read.
@@ -13,54 +27,54 @@ expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "429", "5x
 [checks.negative_data_rejection]
 expected-statuses = ["400", "401", "403", "404", "405", "406", "409", "412", "415", "422", "428", "429", "5xx"]
 
-# view=masked must be the only parameter (http-api.md, "Masked view").
+# 400: view=masked must be the only parameter (http-api.md, "Masked view").
 [[operations]]
-include-path = "/vcons/{uuid}"
-include-method = "GET"
+include-name = "GET /vcons/{uuid}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
 [[operations]]
-include-path = "/legal/vcons/{uuid}"
-include-method = "GET"
+include-name = "GET /legal/vcons/{uuid}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
 [[operations]]
-include-path = "/legal/vcons/{uuid}/versions/{version}"
-include-method = "GET"
+include-name = "GET /legal/vcons/{uuid}/versions/{version}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
-# A vCon body is checked by the vCon's own rules (draft-ietf-vcon-vcon-core),
-# which the vcon crate's tests hold; the schema says only that it is an object.
+# 422: a vCon body is checked by the vCon's own rules
+# (draft-ietf-vcon-vcon-core), which the vcon crate's tests hold; the
+# schema says only that it is an object.
 [[operations]]
-include-path = "/vcons"
-include-method = "POST"
+include-name = "POST /vcons"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
 [[operations]]
-include-path = "/vcons/{uuid}"
-include-method = "PUT"
+include-name = "PUT /vcons/{uuid}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
-# The idle limit is never above the absolute one (settings.rs).
+# 422: the idle limit is never above the absolute one (settings.rs).
 [[operations]]
-include-path = "/tenant/settings"
-include-method = "PUT"
+include-name = "PUT /tenant/settings"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
-# expires_in_days and no_expiry together are bad-expiry (NewKeyRequest).
+# 422: expires_in_days and no_expiry together are bad-expiry
+# (NewKeyRequest).
 [[operations]]
-include-path = "/admin/tenants/{id}/keys"
-include-method = "POST"
+include-name = "POST /admin/tenants/{id}/keys"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
 [[operations]]
-include-path = "/tenant/keys"
-include-method = "POST"
+include-name = "POST /tenant/keys"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
-# The Accept MCP's Streamable HTTP transport needs (the operation's
-# description); 406 without it.
+# 413: a report body is read up to 16 KiB (csp_report.rs BODY_LIMIT); a
+# schema states no size in bytes.
 [[operations]]
-include-path = "/mcp"
-include-method = "POST"
-checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "406", "409", "412", "429", "5xx"]
+include-name = "POST /console/csp-report"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "413", "429", "5xx"]
+
+# 406: the Accept MCP's Streamable HTTP transport needs (the operation's
+# description). 400: JSON that is no JSON-RPC message, whose rules the MCP
+# tests hold; the schema says only JSON.
+[[operations]]
+include-name = "POST /mcp"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "406", "409", "412", "429", "5xx"]

@@ -19,7 +19,8 @@ once per pass:
   none      no key: an operation that needs a key and answers anything
             but 401 fails (auth_violation)
 
-Every pass runs `--checks all` (schemathesis's own: no 5xx, status codes,
+Every pass runs every check scripts/schemathesis.toml enables, all of
+them (schemathesis's own: no 5xx, status codes,
 content types, headers and bodies as the document says, refusal of
 invalid data, auth enforced, and the rest) and the checks of
 scripts/api_fuzz_hooks.py: no answer carries B's marker or uuid, and a
@@ -250,7 +251,7 @@ def st_command(p: dict, url: str, schema: str, ca: str, reports: str, doc: dict 
     sends a key leaves out its session-only paths."""
     if not url.startswith("https://"):
         raise FuzzError(f"{url}: the server listens on TLS only")
-    argv = ["st", "--config-file", str(HERE / "schemathesis.toml"), "run", schema, "--url", url, "--tls-verify", ca, "--checks", "all",
+    argv = ["st", "--config-file", str(HERE / "schemathesis.toml"), "run", schema, "--url", url, "--tls-verify", ca,
             "--seed", str(SEED), "--max-examples", str(MAX_EXAMPLES), "--generation-database", "none",
             "--request-timeout", str(REQUEST_TIMEOUT), "--output-sanitize", "true", "--no-color"]
     if p["key"]:
