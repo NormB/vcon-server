@@ -270,11 +270,11 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 17 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 17; release 0.4.19
+- **Schema version 18 of the PostgreSQL preview.** `vcon-server migrate`
+  of this release leaves the database at version 18; release 0.4.19
   leaves it at 16, release 0.4.18 at 15, releases 0.4.15 to 0.4.17 at 14,
   releases 0.4.6 to 0.4.14 at 13 and release 0.4.5 at 6, and their servers
-  refuse a database at 17. Version 7 adds the
+  refuse a database at 18. Version 7 adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
   the tables `audit` and `admin_audit` take new records and a larger
@@ -301,7 +301,9 @@ once, for every entry here:
   columns of a key backend to `tenant` and `registry_key`, NULL in every
   row there is. Version 17 adds the table `tenant_usage`, each tenant's
   storage counter, with no row until a server first counts the tenant, and
-  the registry's table `tenant_limit`, with no row. See
+  the registry's table `tenant_limit`, with no row. Version 18 makes every
+  audit log a hash tree: each record's place and leaf, the place a record
+  closes, and the tables that name the records written before the tree. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the
@@ -368,6 +370,11 @@ release holds yet. Release 0.4.19 does not have these:
   the vCons of a tenant's time window whose parties, subject, dialog or
   analysis hold a text, with nothing indexed; it is off until `[search]`
   turns it on. See [search vCon text](@/docs/search-text.md).
+- **The hash tree of every audit log.** Each new record has its place `n`
+  and its `leaf`, which `audit export` and `GET /audit` print with
+  `counted` and `closes`; a log's first record after the upgrade,
+  `audit_chain_start`, counts the records written before it. The catalogs
+  move to schema version 13, PostgreSQL to 18.
 
 ## Being built
 

@@ -263,8 +263,13 @@ impl Store {
         durability: Durability,
     ) -> Result<Store, OpenError> {
         let catalog_key = envelope::catalog_key(&tenant_key).map_err(|_| StoreError::Io)?;
-        let catalog =
-            LocalCatalog::open(&dir.join("catalog.sqlite"), catalog_key, &*fs, durability)?;
+        let catalog = LocalCatalog::open(
+            &dir.join("catalog.sqlite"),
+            catalog_key,
+            &*fs,
+            durability,
+            crate::audit::Log::Tenant(tenant),
+        )?;
         let objects = dir.join("objects");
         fs.create_dir_all(&objects).map_err(|_| StoreError::Io)?;
         // Each version is written into objects/, so it must be writable too.
@@ -1914,7 +1919,14 @@ pub(crate) mod tests {
         assert_eq!(audit_page(&f, 0, 10), Err(StoreError::Io));
         let mut recorded = Vec::new();
         f.store.export(Some(1), &mut recorded).expect("export");
-        let recorded: Value = serde_json::from_slice(&recorded).expect("one record");
+        // The damaged record is from before the hash tree, so the read's
+        // record follows the tree's start.
+        let text = String::from_utf8(recorded).expect("UTF-8");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "the tree's start and the read: {text}");
+        let start: Value = serde_json::from_str(lines[0]).expect("a record");
+        assert_eq!(start["action"], "audit_chain_start", "the tree's start");
+        let recorded: Value = serde_json::from_str(lines[1]).expect("a record");
         assert_eq!(recorded["action"], "audit_read");
         assert_eq!(recorded["status"], 500);
     }

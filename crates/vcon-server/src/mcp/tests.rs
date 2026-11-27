@@ -2420,7 +2420,11 @@ mod tool_pages {
 
     /// Result members whose values differ on every run; only their type is
     /// compared.
-    const RUN_SPECIFIC: [&str; 6] = ["id", "tenant", "version", "token", "target", "actor"];
+    // An audit record's leaf hashes its actor and target, which are
+    // run-specific ids.
+    const RUN_SPECIFIC: [&str; 7] = [
+        "id", "tenant", "version", "token", "target", "actor", "leaf",
+    ];
 
     fn page() -> String {
         let path =

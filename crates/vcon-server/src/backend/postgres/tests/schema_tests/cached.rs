@@ -42,15 +42,17 @@ mod on_a_server {
     /// The tables the application role may delete from: every one but the
     /// two audit logs, since schema version 11 the keys of a tenant's
     /// log, since version 12 the id of the registry's key and the keys of
-    /// the registry's log, and since version 13 the claim of the bucket
-    /// prefix.
+    /// the registry's log, since version 13 the claim of the bucket
+    /// prefix, and since version 18 the chain rows of both logs.
     fn deletable() -> impl Iterator<Item = &'static str> {
         all_tables().filter(|t| {
             !matches!(
                 *t,
                 "audit"
+                    | "audit_chain"
                     | "audit_key"
                     | "admin_audit"
+                    | "admin_audit_chain"
                     | "admin_audit_key"
                     | "registry_key"
                     | "storage_claim"
@@ -348,7 +350,7 @@ mod on_a_server {
         let (_db, app) = with_a_row_in_every_table().await;
         for table in TENANT_TABLES
             .iter()
-            .filter(|t| !matches!(**t, "audit" | "audit_key"))
+            .filter(|t| !matches!(**t, "audit" | "audit_chain" | "audit_key"))
         {
             let name = format!("d_{table}");
             cached(&app, &name, &format!("DELETE FROM vcon.{table}"), TENANT_B).await;

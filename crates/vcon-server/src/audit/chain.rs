@@ -108,6 +108,18 @@ pub fn leaf_bytes(log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
     out
 }
 
+/// `bytes` as lowercase hex digits, two to a byte: how an export writes a
+/// leaf.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
 /// The leaf of the record at place `n` of `log`.
 pub fn leaf_hash(log: Log, n: u64, record: &Record<'_>) -> Hash {
     let mut bytes = leaf_bytes(log, n, record);

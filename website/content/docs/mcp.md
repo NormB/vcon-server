@@ -566,21 +566,29 @@ A call and its result, from a test server:
       "action": "key_create",
       "actor": "cli",
       "at": "2026-10-25T12:00:00Z",
+      "closes": null,
       "count": 1,
+      "counted": false,
+      "leaf": "ace99721b76a4f9fd27155fbe037e590cef4685e67dd02c2b4d716202697b016",
+      "n": 0,
       "seq": 1,
       "status": 201,
-      "target": "991f5bc84d5fcfe5",
+      "target": "862ff4a9c64a7378",
       "version": null
     },
     {
       "action": "create",
-      "actor": "991f5bc84d5fcfe5",
+      "actor": "862ff4a9c64a7378",
       "at": "2026-10-25T12:00:00Z",
+      "closes": null,
       "count": 1,
+      "counted": false,
+      "leaf": "b9c8ab34253fe727bdd0ee733e23731cdd3a58afa13db829cd3d7b6a5b9004a1",
+      "n": 1,
       "seq": 2,
       "status": 201,
       "target": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-      "version": "f7625482d407046907e3dd0a87a642de"
+      "version": "d72dd7ab4e585d12120d7af66cc4a687"
     }
   ],
   "truncated": false
@@ -832,20 +840,28 @@ A call and its result, from a test server:
       "action": "tenant_create",
       "actor": "cli",
       "at": "2026-10-25T12:00:00Z",
+      "closes": null,
       "count": 1,
+      "counted": false,
+      "leaf": "ce2965fb483ef0a1cd8f72cdb76a5e9939f6c752e7a5c5cb8dd7e964cb75d7a6",
+      "n": 0,
       "seq": 1,
       "status": 201,
-      "target": "643b6670aea8bd662f1ab8ce2791c5d3",
+      "target": "e7433acd251294efab3abc22a667ba0e",
       "version": null
     },
     {
       "action": "key_create",
       "actor": "cli",
       "at": "2026-10-25T12:00:00Z",
+      "closes": null,
       "count": 1,
+      "counted": false,
+      "leaf": "666bb2359fffc59960ae644cfeeada6d4825e2c4b5818969b66aa6b87bff5354",
+      "n": 1,
       "seq": 2,
       "status": 201,
-      "target": "8dbf7e34c5d7be9c",
+      "target": "30ef4e46b601180a",
       "version": null
     }
   ],

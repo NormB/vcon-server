@@ -535,8 +535,66 @@ pub(crate) struct PgCatalog {
     /// The keys of the tenant's audit log that opened, oldest first: the
     /// last seals the new records.
     audit: Vec<AuditKey>,
+    /// The place the tenant's next audit record takes, as this process
+    /// last appended.
+    next: NextPlace,
     #[cfg(test)]
     fault: Mutex<Option<(usize, CommitError)>>,
+}
+
+/// The place a log's next record takes, as this process's last append to
+/// it left it: a hint, never trusted. The append's INSERT writes only when
+/// the place is one past the log's last, so a hint gone wrong (a rolled
+/// back transaction, a commit whose outcome is not known, another server's
+/// append) costs one read of the log's end and changes no record.
+#[derive(Debug)]
+pub(super) struct NextPlace(std::sync::atomic::AtomicI64);
+
+/// Where an append writes: the place, and for a record that starts the
+/// log's tree, the largest seq and the number of the records before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AuditPlace {
+    n: u64,
+    starts: Option<(i64, i64)>,
+}
+
+/// A place or count of a log that is no place: only a changed row holds
+/// one.
+fn out_of_range() -> AuditError {
+    AuditError::Database("a place in the audit log is out of range".to_owned())
+}
+
+impl NextPlace {
+    /// Not known: the first append reads the log's end.
+    pub(super) fn unknown() -> NextPlace {
+        NextPlace(std::sync::atomic::AtomicI64::new(-1))
+    }
+
+    /// The place after `last`, the log's last place as a read at open
+    /// found it, `any` whether the log held a record then: place 0 for a
+    /// log with no record, whose first record starts the tree; not known
+    /// for a log of records from before the tree only, whose first append
+    /// reads them to start it.
+    pub(super) fn after(last: Option<i64>, any: bool) -> NextPlace {
+        let next = NextPlace::unknown();
+        next.set(match last {
+            Some(last) => u64::try_from(last)
+                .ok()
+                .and_then(|last| last.checked_add(1)),
+            None if !any => Some(0),
+            None => None,
+        });
+        next
+    }
+
+    fn get(&self) -> Option<u64> {
+        u64::try_from(self.0.load(std::sync::atomic::Ordering::Relaxed)).ok()
+    }
+
+    fn set(&self, n: Option<u64>) {
+        let value = n.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1);
+        self.0.store(value, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl PgCatalog {
@@ -555,6 +613,7 @@ impl PgCatalog {
             tenant,
             keys: ColumnKeys::derive(catalog_key).map_err(|_| CatalogError::Io)?,
             audit: Vec::new(),
+            next: NextPlace::unknown(),
             #[cfg(test)]
             fault: Mutex::new(None),
         })
@@ -609,18 +668,27 @@ impl PgCatalog {
         .map_err(|_| CatalogError::Io)?;
         Box::new(tx).commit().map_err(|_| CatalogError::Io)?;
         catalog.audit.push(audit);
+        // A new tenant's log holds no record: its first one takes place 0
+        // and starts the tree, with no read of the log's end. A tenant made
+        // again after its removal keeps its old records; the append's guard
+        // finds them, and the log's end is read then.
+        catalog.next.set(Some(0));
         Ok(catalog)
     }
 
     /// The keys of the tenant's audit log, oldest first, each opened with
     /// the catalog's keys. An older key that does not open is left out,
     /// and the records that name it cannot be read; the newest must open,
-    /// since it seals the new records.
-    fn audit_keys(&self) -> Result<Vec<AuditKey>, CatalogError> {
+    /// since it seals the new records. With them, in the same statement,
+    /// the log's last place, which the first append then needs no read for.
+    fn audit_keys(&self) -> Result<(Vec<AuditKey>, NextPlace), CatalogError> {
         let tx = self.begin(Begin::Read).map_err(|_| CatalogError::Io)?;
         let rows = tx
             .query(
-                "SELECT key_id, wrapped FROM vcon.audit_key WHERE tenant = $1 ORDER BY ordinal",
+                "SELECT key_id, wrapped, (SELECT max(n) FROM vcon.audit \
+                 WHERE tenant = $1 AND n IS NOT NULL), \
+                 EXISTS (SELECT 1 FROM vcon.audit WHERE tenant = $1) \
+                 FROM vcon.audit_key WHERE tenant = $1 ORDER BY ordinal",
                 &[(&self.tenant.0.as_slice(), Type::BYTEA)],
             )
             .map_err(|_| CatalogError::Io)?;
@@ -629,7 +697,9 @@ impl PgCatalog {
             // A log with no key takes no record.
             return Err(CatalogError::Io);
         }
-        Ok(keys)
+        let last: Option<i64> = rows[0].try_get(2).map_err(|_| CatalogError::Io)?;
+        let any: bool = rows[0].try_get(3).map_err(|_| CatalogError::Io)?;
+        Ok((keys, NextPlace::after(last, any)))
     }
 
     /// Whether the database has a catalog for `tenant`.
@@ -681,7 +751,7 @@ impl PgCatalog {
             return Err(CatalogError::WrongKey);
         }
         let mut catalog = PgCatalog::with(database, tenant, catalog_key)?;
-        catalog.audit = catalog.audit_keys()?;
+        (catalog.audit, catalog.next) = catalog.audit_keys()?;
         Ok(catalog)
     }
 
@@ -914,7 +984,7 @@ impl PgCatalog {
     fn begin(&self, how: Begin) -> Result<PgTx<'_>, StoreError> {
         let lease = self.database.lease()?;
         let tx = PgTx::begin(&self.database, lease, self.tenant, Some(&self.keys), how)
-            .with_audit(&self.audit);
+            .with_audit(&self.audit, &self.next);
         #[cfg(test)]
         let tx = tx.with_fault(&self.fault);
         Ok(tx)
@@ -1200,6 +1270,9 @@ pub(super) struct PgTx<'a> {
     /// registry, whose log is sealed with `keys`, and none for a
     /// transaction that writes and reads no audit record.
     audit: &'a [AuditKey],
+    /// The hint of the log's next place, of the catalog or registry the
+    /// transaction is of; none reads the log's end at each append.
+    next: Option<&'a NextPlace>,
     /// The commit fault of the catalog or registry the transaction is of.
     #[cfg(test)]
     fault: Option<&'a Fault>,
@@ -1263,6 +1336,7 @@ impl<'a> PgTx<'a> {
             tenant,
             keys,
             audit: &[],
+            next: None,
             #[cfg(test)]
             fault: None,
             pending: Cell::new(Some(how)),
@@ -1274,11 +1348,21 @@ impl<'a> PgTx<'a> {
         }
     }
 
-    /// The transaction, with the keys of the audit log it writes: a
-    /// tenant's, or the registry's.
-    pub(super) fn with_audit(mut self, audit: &'a [AuditKey]) -> PgTx<'a> {
+    /// The transaction, with the keys of the audit log it writes, a
+    /// tenant's or the registry's, and the hint of the log's next place.
+    pub(super) fn with_audit(mut self, audit: &'a [AuditKey], next: &'a NextPlace) -> PgTx<'a> {
         self.audit = audit;
+        self.next = Some(next);
         self
+    }
+
+    /// The log this transaction appends to, as its leaves name it.
+    fn log(&self) -> audit::Log {
+        if self.tenant == REGISTRY {
+            audit::Log::Admin
+        } else {
+            audit::Log::Tenant(self.tenant)
+        }
     }
 
     fn client(&self) -> &Client {
@@ -1334,15 +1418,24 @@ impl<'a> PgTx<'a> {
     /// the answer is the batch's reading, the one the statements read in
     /// SQL ([`CLOCK_NANOS`]), and each call answers the same time.
     pub(super) fn clock(&self) -> Result<i64, StoreError> {
+        self.clock_checked().map_err(io)?.ok_or(StoreError::Io)
+    }
+
+    /// [`PgTx::clock`], with the database's own error when the round trip
+    /// fails (a begin's refusal among them), and None when its answer
+    /// holds no reading.
+    fn clock_checked(&self) -> Result<Option<i64>, tokio_postgres::Error> {
         if let Some(at) = self.clock.get() {
-            return Ok(at);
+            return Ok(Some(at));
         }
-        let rows = self.query(&format!("SELECT {CLOCK_NANOS}"), &[])?;
+        let rows = self.query_checked(&format!("SELECT {CLOCK_NANOS}"), &[])?;
         let at = match self.clock.get() {
-            Some(at) => at,
-            None => rows.first().ok_or(StoreError::Io)?.try_get(0).map_err(io)?,
+            Some(at) => Some(at),
+            None => rows.first().and_then(|row| row.try_get(0).ok()),
         };
-        self.clock.set(Some(at));
+        if at.is_some() {
+            self.clock.set(at);
+        }
         Ok(at)
     }
 
@@ -1613,7 +1706,8 @@ impl<'a> PgTx<'a> {
                 &format!(
                     // A record names the audit key that sealed its target.
                     "SELECT seq, at, actor, action, target_mac, target_sealed, version, status, \
-                     count, key_id FROM {} WHERE seq > $1 {of_tenant} ORDER BY seq LIMIT $2",
+                     count, key_id, n, leaf, counted, closes FROM {} WHERE seq > $1 {of_tenant} \
+                     ORDER BY seq LIMIT $2",
                     table.sql
                 ),
                 &params,
@@ -1651,71 +1745,264 @@ impl<'a> PgTx<'a> {
                 "version": row.try_get::<_, Option<String>>(6).map_err(get)?,
                 "status": row.try_get::<_, Option<i64>>(7).map_err(get)?,
                 "count": row.try_get::<_, i64>(8).map_err(get)?,
+                "n": row.try_get::<_, Option<i64>>(10).map_err(get)?,
+                "leaf": row
+                    .try_get::<_, Option<Vec<u8>>>(11)
+                    .map_err(get)?
+                    .as_deref()
+                    .map(audit::chain::hex),
+                "counted": row.try_get::<_, bool>(12).map_err(get)?,
+                "closes": row.try_get::<_, Option<i64>>(13).map_err(get)?,
             });
             writeln!(out, "{record}").map_err(AuditError::Write)?;
         }
         Ok(())
     }
 
-    /// Inserts one audit record at `at`, counting `count`; `counted`
-    /// marks a record [`PgTx::count_record`] adds to.
-    /// `at` None is the transaction's reading of the clock, written in
-    /// SQL ([`CLOCK_RFC3339`]).
+    /// Appends one audit record of `entry` at `at`, counting `count`;
+    /// `counted` marks a record [`PgTx::count_record`] adds to.
     fn insert_audit(
         &self,
         entry: &Entry,
-        at: Option<&str>,
+        at: &str,
         count: i64,
         counted: bool,
     ) -> Result<(), AuditError> {
+        let actor = entry.actor.name();
+        let version = entry.version.map(|v| v.to_string());
+        self.append(&audit::chain::Record {
+            at,
+            actor: &actor,
+            action: entry.action.as_str(),
+            target: entry.target.as_deref(),
+            version: version.as_deref(),
+            status: audit::stored(entry.status).map(i64::from),
+            counted,
+            count,
+            closes: None,
+        })
+    }
+
+    /// Appends `record` at the log's next place: the hint's, or the log's
+    /// end when there is none; when the INSERT finds the place taken or
+    /// not yet due, the log's end once more. Two misses in a row mean
+    /// another writer appends between the read and the INSERT, which the
+    /// tenant's lock row rules out; the record is then not written.
+    fn append(&self, record: &audit::chain::Record<'_>) -> Result<(), AuditError> {
+        let mut at = match self.next.and_then(NextPlace::get) {
+            // Only a new log's catalog is told place 0 (`PgCatalog::create`):
+            // its first record also starts the tree, with nothing before it.
+            Some(0) => AuditPlace {
+                n: 0,
+                starts: Some((0, 0)),
+            },
+            Some(n) => AuditPlace { n, starts: None },
+            None => self.next_place(record.at)?,
+        };
+        for _ in 0..2 {
+            if self.insert_at(&at, record)? {
+                if let Some(next) = self.next {
+                    next.set(at.n.checked_add(1));
+                }
+                return Ok(());
+            }
+            at = self.next_place(record.at)?;
+        }
+        if let Some(next) = self.next {
+            next.set(None);
+        }
+        Err(AuditError::Database(
+            "the audit log's next place moved during the append".to_owned(),
+        ))
+    }
+
+    /// The tenant filter of a statement on the log, by its parameter
+    /// number: only a tenant's log has it.
+    fn of_tenant(&self, number: usize, and: bool) -> String {
+        if self.audit_table().by_tenant {
+            format!("{} tenant = ${number}", if and { "AND" } else { "WHERE" })
+        } else {
+            String::new()
+        }
+    }
+
+    /// Where the log's next record goes: one past the last place. A log
+    /// with no record of the tree starts it here: when it holds records
+    /// from before the tree, place 0 is a record that counts them, at
+    /// `at`, answering no request, and the next record takes place 1;
+    /// when it holds none, the next record takes place 0 and starts it.
+    fn next_place(&self, at: &str) -> Result<AuditPlace, AuditError> {
+        let table = self.audit_table();
+        let tenant = self.tenant.0.as_slice();
+        let params: Vec<Param<'_>> = if table.by_tenant {
+            vec![(&tenant, Type::BYTEA)]
+        } else {
+            Vec::new()
+        };
+        let failed = |e: tokio_postgres::Error| audit_failed(&e);
+        let one = |sql: String| -> Result<Row, AuditError> {
+            self.query_checked(&sql, &params)
+                .map_err(failed)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    AuditError::Database("the audit log's end cannot be read".to_owned())
+                })
+        };
+        let last: Option<i64> = one(format!(
+            "SELECT max(n) FROM {} WHERE n IS NOT NULL {}",
+            table.sql,
+            self.of_tenant(1, true)
+        ))?
+        .try_get(0)
+        .map_err(failed)?;
+        if let Some(last) = last {
+            let n = u64::try_from(last)
+                .ok()
+                .and_then(|last| last.checked_add(1))
+                .ok_or_else(out_of_range)?;
+            return Ok(AuditPlace { n, starts: None });
+        }
+        let before = one(format!(
+            "SELECT count(*), coalesce(max(seq), 0) FROM {} {}",
+            table.sql,
+            self.of_tenant(1, false)
+        ))?;
+        let count: i64 = before.try_get(0).map_err(failed)?;
+        let max_seq: i64 = before.try_get(1).map_err(failed)?;
+        if count == 0 {
+            return Ok(AuditPlace {
+                n: 0,
+                starts: Some((max_seq, 0)),
+            });
+        }
+        let start = audit::chain::Record {
+            at,
+            actor: "",
+            action: Action::AuditChainStart.as_str(),
+            target: None,
+            version: None,
+            status: None,
+            counted: false,
+            count,
+            closes: None,
+        };
+        let place = AuditPlace {
+            n: 0,
+            starts: Some((max_seq, count)),
+        };
+        if !self.insert_at(&place, &start)? {
+            return Err(out_of_range());
+        }
+        Ok(AuditPlace { n: 1, starts: None })
+    }
+
+    /// Inserts `record` at place `at.n`, with its leaf, if that place is
+    /// one past the log's last: whether it did. The leaf is of the target
+    /// in the clear; the row holds it sealed. A record that starts the
+    /// tree also writes the log's chain row, in the same statement, and
+    /// is written only while the log's largest seq is the one the start
+    /// names, so no record comes between the count and the start.
+    fn insert_at(
+        &self,
+        at: &AuditPlace,
+        record: &audit::chain::Record<'_>,
+    ) -> Result<bool, AuditError> {
         let unsealed = || AuditError::Database("an audit record cannot be sealed".to_owned());
         let (keys, key_id) = self.audit_writer().map_err(|_| unsealed())?;
         let (mac, sealed) = self
-            .sealed_target(keys, entry.target.as_deref())
+            .sealed_target(keys, record.target)
             .map_err(|_| unsealed())?;
-        let actor = entry.actor.name();
-        let version = entry.version.map(|v| v.to_string());
-        let status = audit::stored(entry.status).map(i64::from);
-        let action = entry.action.as_str();
+        let leaf = audit::chain::leaf_hash(self.log(), at.n, record).to_vec();
+        let place = i64::try_from(at.n).map_err(|_| out_of_range())?;
+        let closes = record.closes.and_then(|c| i64::try_from(c).ok());
+        let (max_seq, count) = at.starts.unwrap_or((0, 0));
         let table = self.audit_table();
         let tenant = self.tenant.0.as_slice();
-        // The tenant is the last parameter, which only a tenant's log has.
         let mut params: Vec<Param<'_>> = vec![
-            (&at, Type::TEXT),
-            (&actor, Type::TEXT),
-            (&action, Type::TEXT),
+            (&record.at, Type::TEXT),
+            (&record.actor, Type::TEXT),
+            (&record.action, Type::TEXT),
             (&mac, Type::BYTEA),
             (&sealed, Type::BYTEA),
-            (&version, Type::TEXT),
-            (&status, Type::INT8),
-            (&count, Type::INT8),
-            (&counted, Type::BOOL),
+            (&record.version, Type::TEXT),
+            (&record.status, Type::INT8),
+            (&record.count, Type::INT8),
+            (&record.counted, Type::BOOL),
+            (&key_id, Type::BYTEA),
+            (&place, Type::INT8),
+            (&leaf, Type::BYTEA),
+            (&closes, Type::INT8),
         ];
-        params.push((&key_id, Type::BYTEA));
+        // The tenant is the parameter after the record's, which only a
+        // tenant's log has; the start's two numbers come last.
         let (column, value) = if table.by_tenant {
             params.push((&tenant, Type::BYTEA));
-            (", key_id, tenant", ", $10, $11")
+            (", tenant", ", $14")
         } else {
-            (", key_id", ", $10")
+            ("", "")
         };
-        self.execute_checked(
-            &format!(
-                "INSERT INTO {} (at, actor, action, target_mac, target_sealed, version, status, \
-                 count, counted{column}) VALUES (COALESCE($1, {CLOCK_RFC3339}), $2, $3, $4, $5, $6, \
-                 $7, $8, $9{value})",
-                table.sql
-            ),
-            &params,
-        )
-        .map(drop)
-        .map_err(|e| audit_failed(&e))
+        // The place is one past the last; for a start, the log's largest seq
+        // is also the one the start names. The chain row is written under
+        // the same condition, read in the same snapshot.
+        let mut due = format!(
+            "(SELECT coalesce(max(n), -1) + 1 FROM {t} WHERE n IS NOT NULL {f}) = $11",
+            t = table.sql,
+            f = self.of_tenant(14, true),
+        );
+        let chain = if at.starts.is_some() {
+            let first = params.len() + 1;
+            params.push((&max_seq, Type::INT8));
+            params.push((&count, Type::INT8));
+            due.push_str(&format!(
+                " AND (SELECT coalesce(max(seq), 0) FROM {} {}) = ${first}",
+                table.sql,
+                self.of_tenant(14, false)
+            ));
+            let (chain_table, of) = if table.by_tenant {
+                (
+                    "vcon.audit_chain (legacy_max_seq, legacy_count, tenant)",
+                    ", $14",
+                )
+            } else {
+                ("vcon.admin_audit_chain (legacy_max_seq, legacy_count)", "")
+            };
+            format!(
+                "WITH chain AS (INSERT INTO {chain_table} SELECT ${first}, ${}{of} WHERE {due} \
+                 ON CONFLICT DO NOTHING) ",
+                first + 1
+            )
+        } else {
+            String::new()
+        };
+        let added = self
+            .execute_checked(
+                &format!(
+                    "{chain}INSERT INTO {t} (at, actor, action, target_mac, target_sealed, \
+                     version, status, count, counted, key_id, n, leaf, closes{column}) \
+                     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13{value} \
+                     WHERE {due}",
+                    t = table.sql,
+                ),
+                &params,
+            )
+            .map_err(|e| audit_failed(&e))?;
+        Ok(added == 1)
     }
 
-    /// Inserts one audit record at the transaction's reading of the
-    /// database's clock: the process's clock, `_now`, is not read, so
-    /// servers whose host clocks differ write their records by one clock.
+    /// Appends one audit record at the transaction's reading of the
+    /// database's clock (`PgTx::clock`), the time its leaf covers: the
+    /// process's clock, `_now`, is not read, so servers whose host clocks
+    /// differ write their records by one clock.
     pub(super) fn record(&self, entry: &Entry, _now: OffsetDateTime) -> Result<(), AuditError> {
-        self.insert_audit(entry, None, 1, false)
+        let clock = || AuditError::Database("the database's clock cannot be read".to_owned());
+        let nanos = self
+            .clock_checked()
+            .map_err(|e| audit_failed(&e))?
+            .ok_or_else(clock)?;
+        let at =
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).map_err(|_| clock())?;
+        self.insert_audit(entry, &audit::rfc3339(at), 1, false)
     }
 
     /// Adds `times` to the record for this actor, action, target, version
@@ -1770,18 +2057,28 @@ impl<'a> PgTx<'a> {
         } else {
             ""
         };
+        // Only an open counted record of the hash tree is added to, which
+        // is also all that version 18's trigger lets through: one from
+        // before the tree keeps the count the tree's start found, and a
+        // closed one the count its close holds.
+        let same_tenant = if table.by_tenant {
+            "AND c.tenant = a.tenant"
+        } else {
+            ""
+        };
         let more = format!(
-            "UPDATE {} SET count = count + $7
-             WHERE counted AND at = $1 AND actor = $2 AND action = $3
+            "UPDATE {t} a SET count = count + $7
+             WHERE counted AND n IS NOT NULL AND at = $1 AND actor = $2 AND action = $3
                AND target_mac IS NOT DISTINCT FROM $4 AND version IS NOT DISTINCT FROM $5
-               AND status IS NOT DISTINCT FROM $6 {of_tenant}",
-            table.sql
+               AND status IS NOT DISTINCT FROM $6 {of_tenant}
+               AND NOT EXISTS (SELECT 1 FROM {t} c WHERE c.closes = a.n {same_tenant})",
+            t = table.sql
         );
         let added = self
             .execute_checked(&more, &params)
             .map_err(|e| audit_failed(&e))?;
         if added == 0 {
-            return self.insert_audit(entry, Some(&at), times, true);
+            return self.insert_audit(entry, &at, times, true);
         }
         Ok(())
     }
@@ -1826,7 +2123,7 @@ impl<'a> PgTx<'a> {
 /// the times it writes, and the times it judges others' rows by, so
 /// servers whose host clocks differ agree on every one. The reading is
 /// also the transaction's setting `vcon.clock`, which a statement reads
-/// in SQL ([`CLOCK_RFC3339`]): a statement that is the transaction's
+/// in SQL ([`CLOCK_NANOS`]): a statement that is the transaction's
 /// first needs no reading of its own before it, which would cost a
 /// round trip.
 pub(super) const TX_CLOCK: &str = "SELECT set_config('vcon.clock', \
@@ -1839,7 +2136,11 @@ pub(super) const CLOCK_NANOS: &str = "current_setting('vcon.clock')::bigint";
 /// The transaction's reading of the clock as the text of an audit
 /// record's time: what `audit::rfc3339` writes for the same instant, in
 /// UTC, whole seconds then the fraction with no trailing zero, and `Z`.
-const CLOCK_RFC3339: &str = "(to_char(to_timestamp(div(current_setting('vcon.clock')::bigint, \
+/// Since schema version 18 a record's time is that text made in Rust, the
+/// text its leaf covers; a test holds the two equal, for a database's log
+/// written before then. Only that live test reads it.
+#[cfg(all(test, feature = "backend-tests"))]
+pub(super) const CLOCK_RFC3339: &str = "(to_char(to_timestamp(div(current_setting('vcon.clock')::bigint, \
      1000000000)) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') || CASE WHEN \
      mod(current_setting('vcon.clock')::bigint, 1000000000) = 0 THEN '' ELSE '.' || \
      rtrim(lpad(mod(current_setting('vcon.clock')::bigint, 1000000000)::text, 9, '0'), '0') \

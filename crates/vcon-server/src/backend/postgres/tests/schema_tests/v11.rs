@@ -417,9 +417,10 @@ mod on_a_server {
         let app = db.app().await;
         let after = one(&app, TENANT_A, RECORDS).await;
         assert_eq!(
-            after.replace(",)", ")"),
+            after.replace(",,,,)", ")"),
             before,
-            "each record is the same, with one empty column more at its end"
+            "each record is the same, with four empty columns more at its end: version 11's \
+             key, then version 18's place, leaf and close"
         );
         assert_eq!(
             one(
@@ -797,14 +798,15 @@ mod on_a_server {
             one(
                 &db.app().await,
                 "registry",
-                "SELECT column_name || ' ' || data_type || ' ' || is_nullable || ' ' || \
-                 coalesce(column_default, 'none') FROM information_schema.columns \
+                "SELECT string_agg(column_name || ' ' || data_type || ' ' || is_nullable || ' ' || \
+                 coalesce(column_default, 'none'), ', ' ORDER BY ordinal_position) \
+                 FROM (SELECT * FROM information_schema.columns \
                  WHERE table_schema = 'vcon' AND table_name = 'audit' \
-                 ORDER BY ordinal_position DESC LIMIT 1"
+                 ORDER BY ordinal_position DESC LIMIT 4) c"
             )
             .await,
-            "key_id bytea YES none",
-            "a column a record of version 10 has no value in"
+            "key_id bytea YES none, n bigint YES none, leaf bytea YES none, closes bigint YES none",
+            "a column a record of version 10 has no value in, last before version 18's three"
         );
     }
 }

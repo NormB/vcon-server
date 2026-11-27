@@ -8,6 +8,7 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 
 use crate::catalog::Cached;
+pub use chain::Log;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -15,12 +16,33 @@ use crate::ids::{KeyId, UserId, VersionId};
 use crate::query::{self, BadQuery};
 use crate::reveal::Part;
 
+/// The indexes and the table of a log's hash tree, which a new log and an
+/// upgraded one both make: one record at each place, records found by the
+/// place they close, and the one row that says where the tree started.
+/// A macro, so that both texts are made from it at compile time.
+macro_rules! tree_text {
+    () => {
+        "CREATE UNIQUE INDEX audit_n ON audit (n) WHERE n IS NOT NULL;
+CREATE INDEX audit_closes ON audit (closes) WHERE closes IS NOT NULL;
+CREATE TABLE audit_chain (
+    one INTEGER PRIMARY KEY NOT NULL CHECK (one = 0),
+    legacy_max_seq INTEGER NOT NULL,
+    legacy_count INTEGER NOT NULL
+);
+"
+    };
+}
+
 /// The audit table, part of every catalog that holds a log. `counted` is 1
 /// for a record [`count_many`] made, the only kind a count adds to, and 0
-/// for a record of one request ([`record`]). It is declared last, as
-/// `COUNTED_COLUMN` adds it to an older log, so a new log and an upgraded
-/// one are declared alike.
-pub const SCHEMA: &str = "
+/// for a record of one request ([`record`]). `n` is the record's place in
+/// the log's hash tree and `leaf` its leaf (`chain::leaf_hash`), both NULL
+/// for a record from before the tree; `closes` is the place of the counted
+/// record a record closes. The columns after `count` are declared as
+/// `COUNTED_COLUMN` and `TREE_COLUMNS` add them to an older log, so a new
+/// log and an upgraded one are declared alike.
+pub const SCHEMA: &str = concat!(
+    "
 CREATE TABLE audit (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
@@ -30,9 +52,24 @@ CREATE TABLE audit (
     version TEXT,
     status INTEGER,
     count INTEGER NOT NULL
-, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)));
+, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER);
 CREATE INDEX audit_counted ON audit (actor, action, status, at);
-";
+",
+    tree_text!()
+);
+
+/// Brings an audit log of catalog schema version 5 to 12 (one older than
+/// 5 is made again from [`SCHEMA`], tree included) to version 13: the
+/// three columns of the hash tree, NULL for every record there is, and the
+/// tree's indexes and table. No record is changed; the tree starts with
+/// the log's next record ([`record`]).
+pub(crate) const TREE_COLUMNS: &str = concat!(
+    "ALTER TABLE audit ADD COLUMN n INTEGER;
+ALTER TABLE audit ADD COLUMN leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32));
+ALTER TABLE audit ADD COLUMN closes INTEGER;
+",
+    tree_text!()
+);
 
 /// Brings an audit log from catalog schema version 9 or earlier (5 to 9:
 /// a log made before 5 is made again from [`SCHEMA`], column included) to
@@ -176,6 +213,10 @@ pub enum Action {
     Search,
     /// A vCon a search answered as a hit, under its version.
     SearchHit,
+    /// The first record of a log's hash tree, written before the first
+    /// record of a log that holds records from before the tree: its count
+    /// is how many those are. It answers no request.
+    AuditChainStart,
 }
 
 impl Action {
@@ -252,6 +293,7 @@ impl Action {
             Action::SessionEnd => "session_end",
             Action::Search => "search",
             Action::SearchHit => "search_hit",
+            Action::AuditChainStart => "audit_chain_start",
         }
     }
 }
@@ -347,28 +389,125 @@ pub(crate) fn minute_of(now: OffsetDateTime) -> OffsetDateTime {
         .expect("0 is a valid second and nanosecond")
 }
 
-/// Appends one record, at `now`, in `tx`.
-pub fn record(tx: &Connection, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
+/// Appends one record of `log`, at `now`, in `tx`.
+pub fn record(
+    tx: &Connection,
+    log: Log,
+    entry: &Entry,
+    now: OffsetDateTime,
+) -> Result<(), AuditError> {
+    let at = rfc3339(now);
+    let actor = entry.actor.name();
+    let version = entry.version.map(|v| v.to_string());
+    append(
+        tx,
+        log,
+        &chain::Record {
+            at: &at,
+            actor: &actor,
+            action: entry.action.as_str(),
+            target: entry.target.as_deref(),
+            version: version.as_deref(),
+            status: stored(entry.status).map(i64::from),
+            counted: false,
+            count: 1,
+            closes: None,
+        },
+    )
+}
+
+/// A log's place or count that is no place: only a changed row holds one.
+fn no_place() -> AuditError {
+    AuditError::Database("a place in the audit log is out of range".to_owned())
+}
+
+/// Appends `record` at the log's next place, with its leaf.
+fn append(tx: &Connection, log: Log, record: &chain::Record<'_>) -> Result<(), AuditError> {
+    let n = next_place(tx, log, record.at)?;
+    insert(tx, log, n, record)
+}
+
+/// Inserts `record` at place `n` of `log`, with its leaf.
+fn insert(tx: &Connection, log: Log, n: u64, record: &chain::Record<'_>) -> Result<(), AuditError> {
+    let place = |n: u64| i64::try_from(n).map_err(|_| no_place());
+    let leaf = chain::leaf_hash(log, n, record);
     tx.cached_run(
-        "INSERT INTO audit (at, actor, action, target, version, status, count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
+        "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,
+                            closes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
-            rfc3339(now),
-            entry.actor.name(),
-            entry.action.as_str(),
-            entry.target,
-            entry.version.map(|v| v.to_string()),
-            stored(entry.status),
+            record.at,
+            record.actor,
+            record.action,
+            record.target,
+            record.version,
+            record.status,
+            record.count,
+            record.counted,
+            place(n)?,
+            leaf.as_slice(),
+            record.closes.map(place).transpose()?,
         ],
     )?;
     Ok(())
 }
 
+/// The place the log's next record takes: one past the last. A log with no
+/// record of the tree starts it here, in the same transaction: the
+/// `audit_chain` row names the records before it, and when there are any,
+/// place 0 is a record that counts them, at `at`, answering no request.
+fn next_place(tx: &Connection, log: Log, at: &str) -> Result<u64, AuditError> {
+    let last: Option<i64> =
+        tx.cached_row("SELECT max(n) FROM audit WHERE n IS NOT NULL", [], |r| {
+            r.get(0)
+        })?;
+    if let Some(last) = last {
+        return u64::try_from(last)
+            .ok()
+            .and_then(|last| last.checked_add(1))
+            .ok_or_else(no_place);
+    }
+    let (count, max_seq): (i64, i64) = tx.cached_row(
+        "SELECT count(*), coalesce(max(seq), 0) FROM audit",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    tx.cached_run(
+        "INSERT INTO audit_chain (one, legacy_max_seq, legacy_count) VALUES (0, ?1, ?2)",
+        params![max_seq, count],
+    )?;
+    if count == 0 {
+        return Ok(0);
+    }
+    insert(
+        tx,
+        log,
+        0,
+        &chain::Record {
+            at,
+            actor: "",
+            action: Action::AuditChainStart.as_str(),
+            target: None,
+            version: None,
+            status: None,
+            counted: false,
+            count,
+            closes: None,
+        },
+    )?;
+    Ok(1)
+}
+
 /// Adds one to the record for this actor, action and status in the minute
 /// of `now`, making it if needed. For requests that could otherwise grow a
 /// log one row each: failed authentications and health checks.
-pub fn count(tx: &Connection, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-    count_many(tx, entry, now, 1)
+pub fn count(
+    tx: &Connection,
+    log: Log,
+    entry: &Entry,
+    now: OffsetDateTime,
+) -> Result<(), AuditError> {
+    count_many(tx, log, entry, now, 1)
 }
 
 /// Adds `times` to the record for this actor, action and status in the
@@ -376,6 +515,7 @@ pub fn count(tx: &Connection, entry: &Entry, now: OffsetDateTime) -> Result<(), 
 /// before it is written, so that many requests cost one write.
 pub fn count_many(
     tx: &Connection,
+    log: Log,
     entry: &Entry,
     now: OffsetDateTime,
     times: u64,
@@ -385,50 +525,67 @@ pub fn count_many(
         return Ok(());
     }
     let times = i64::try_from(times).unwrap_or(i64::MAX);
-    let minute = minute_of(now);
-    let fields = params![
-        rfc3339(minute),
-        entry.actor.name(),
-        entry.action.as_str(),
-        entry.target,
-        entry.version.map(|v| v.to_string()),
-        stored(entry.status),
-        times,
-    ];
-    // Only a record a count made is added to: a record of one request at
-    // the start of a minute has the same time and fields, and keeps its 1.
+    let at = rfc3339(minute_of(now));
+    let actor = entry.actor.name();
+    let version = entry.version.map(|v| v.to_string());
+    let status = stored(entry.status).map(i64::from);
+    // Only an open counted record of the tree is added to: a record of one
+    // request at the start of a minute has the same time and fields, and
+    // keeps its 1; a closed one keeps the count its close holds; and one
+    // from before the tree keeps the count the tree's start found.
     // SQLite's `+` gives a REAL past i64::MAX instead of failing, so the
     // UPDATE adds only to a record with room for the sum (?7 is at least
     // 1, so the bound does not overflow), and a record without room is
     // refused, unchanged, as PostgreSQL refuses the sum.
     let added = tx.cached_run(
         "UPDATE audit SET count = count + ?7
-         WHERE counted = 1 AND at = ?1 AND actor = ?2 AND action = ?3 AND target IS ?4
-           AND version IS ?5 AND status IS ?6 AND count <= 9223372036854775807 - ?7",
-        fields,
+         WHERE counted = 1 AND n IS NOT NULL AND at = ?1 AND actor = ?2 AND action = ?3
+           AND target IS ?4 AND version IS ?5 AND status IS ?6
+           AND NOT EXISTS (SELECT 1 FROM audit c WHERE c.closes = audit.n)
+           AND count <= 9223372036854775807 - ?7",
+        params![
+            at,
+            actor,
+            entry.action.as_str(),
+            entry.target,
+            version,
+            status,
+            times
+        ],
     )?;
     if added == 0 {
         let full = tx.cached_row(
             "SELECT EXISTS (SELECT 1 FROM audit
-             WHERE counted = 1 AND at = ?1 AND actor = ?2 AND action = ?3 AND target IS ?4
-               AND version IS ?5 AND status IS ?6)",
+             WHERE counted = 1 AND n IS NOT NULL AND at = ?1 AND actor = ?2 AND action = ?3
+               AND target IS ?4 AND version IS ?5 AND status IS ?6
+               AND NOT EXISTS (SELECT 1 FROM audit c WHERE c.closes = audit.n))",
             params![
-                rfc3339(minute),
-                entry.actor.name(),
+                at,
+                actor,
                 entry.action.as_str(),
                 entry.target,
-                entry.version.map(|v| v.to_string()),
-                stored(entry.status),
+                version,
+                status
             ],
             |row| row.get::<_, bool>(0),
         )?;
         if full {
             return Err(AuditError::CountTooLarge);
         }
-        tx.cached_run(
-            "INSERT INTO audit (at, actor, action, target, version, status, count, counted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
-            fields,
+        append(
+            tx,
+            log,
+            &chain::Record {
+                at: &at,
+                actor: &actor,
+                action: entry.action.as_str(),
+                target: entry.target.as_deref(),
+                version: version.as_deref(),
+                status,
+                counted: true,
+                count: times,
+                closes: None,
+            },
         )?;
     }
     Ok(())
@@ -444,13 +601,14 @@ pub fn export(log: &Connection, since: Option<i64>, out: &mut dyn Write) -> Resu
 /// first: the one rendering both `export` and `page` write.
 fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Result<(), AuditError> {
     let mut rows = log.prepare_cached(
-        "SELECT seq, at, actor, action, target, version, status, count
+        "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, closes
          FROM audit WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let mut rows = rows.query(params![after, limit])?;
     while let Some(row) = rows.next()? {
         // A record that answers no request has no status to show.
         let status = row.get::<_, Option<u16>>(6)?;
+        let leaf = row.get::<_, Option<Vec<u8>>>(9)?;
         let record = json!({
             "seq": row.get::<_, i64>(0)?,
             "at": row.get::<_, String>(1)?,
@@ -460,6 +618,10 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
             "version": row.get::<_, Option<String>>(5)?,
             "status": status,
             "count": row.get::<_, i64>(7)?,
+            "n": row.get::<_, Option<i64>>(8)?,
+            "leaf": leaf.as_deref().map(chain::hex),
+            "counted": row.get::<_, bool>(10)?,
+            "closes": row.get::<_, Option<i64>>(11)?,
         });
         writeln!(out, "{record}").map_err(AuditError::Write)?;
     }
@@ -521,6 +683,31 @@ pub(crate) mod testing {
     use rusqlite::Connection;
     use serde_json::Value;
 
+    use super::Log;
+    use crate::ids::TenantId;
+
+    /// The log the unit tests write: a tenant's, under a fixed id.
+    pub(crate) const LOG: Log = Log::Tenant(TenantId([0x5a; 16]));
+
+    /// How many of `records`, export lines parsed, are records of the
+    /// hash tree; panics at the first whose leaf is not a leaf of `log`.
+    pub(crate) fn leaves_of(records: &[Value], log: Log) -> usize {
+        let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+        let lines = super::lines::parse(&text).expect("export lines");
+        let mut chained = 0;
+        for line in &lines {
+            if let (Some(n), Some(leaf)) = (line.n, line.leaf) {
+                assert_eq!(
+                    leaf,
+                    super::chain::leaf_hash(log, n, &line.record()),
+                    "the leaf at {n} is one of {log:?}"
+                );
+                chained += 1;
+            }
+        }
+        chained
+    }
+
     /// The records `export` writes after `since`, parsed.
     pub(crate) fn exported(log: &Connection, since: Option<i64>) -> Vec<Value> {
         let mut out = Vec::new();
@@ -535,12 +722,16 @@ pub(crate) mod testing {
 
 pub mod chain;
 pub mod checkpoint;
+pub mod lines;
 pub mod verify;
 
 #[cfg(test)]
 mod counted_tests;
 #[cfg(test)]
 mod overflow_tests;
+
+#[cfg(test)]
+mod stored_tests;
 
 #[cfg(test)]
 mod tests {
@@ -581,6 +772,7 @@ mod tests {
         let tx = log.conn.transaction().expect("tx");
         record(
             &tx,
+            crate::audit::testing::LOG,
             &read_by(key, 200),
             datetime!(2026-10-23 12:34:56.789 UTC),
         )
@@ -592,10 +784,16 @@ mod tests {
             version: None,
             status: 200,
         };
-        record(&tx, &purge, datetime!(2026-10-23 12:35:00 UTC)).expect("record");
+        record(
+            &tx,
+            crate::audit::testing::LOG,
+            &purge,
+            datetime!(2026-10-23 12:35:00 UTC),
+        )
+        .expect("record");
         tx.commit().expect("commit");
         assert_eq!(
-            exported(&log.conn, None),
+            fields(exported(&log.conn, None)),
             [
                 json!({"seq": 1, "at": "2026-10-23T12:34:56.789Z", "actor": key.to_string(),
                        "action": "read", "target": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
@@ -620,6 +818,7 @@ mod tests {
         let tx = log.conn.transaction().expect("tx");
         record(
             &tx,
+            crate::audit::testing::LOG,
             &read_by(key, 200),
             datetime!(2026-10-23 14:34:56 +02:00),
         )
@@ -643,10 +842,16 @@ mod tests {
     fn a_record_that_answers_no_request_is_read_back_with_no_status() {
         let mut log = log();
         let tx = log.conn.transaction().expect("tx");
-        count(&tx, &filled("listen"), datetime!(2026-10-23 12:34:56 UTC)).expect("count");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &filled("listen"),
+            datetime!(2026-10-23 12:34:56 UTC),
+        )
+        .expect("count");
         tx.commit().expect("commit");
         assert_eq!(
-            exported(&log.conn, None),
+            fields(exported(&log.conn, None)),
             [json!({"seq": 1, "at": "2026-10-23T12:34:00Z", "actor": "",
                        "action": "listener_full", "target": "listen",
                        "version": null, "status": null, "count": 1}),],
@@ -658,7 +863,13 @@ mod tests {
     fn a_record_with_no_status_is_written_as_a_json_null_in_export_and_in_a_page() {
         let mut log = log();
         let tx = log.conn.transaction().expect("tx");
-        count(&tx, &filled("listen"), datetime!(2026-10-23 12:34:56 UTC)).expect("count");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &filled("listen"),
+            datetime!(2026-10-23 12:34:56 UTC),
+        )
+        .expect("count");
         tx.commit().expect("commit");
         for text in [exported_text(&log.conn, None), paged(&log.conn, 0, 10)] {
             assert!(
@@ -675,10 +886,11 @@ mod tests {
         let tx = log.conn.transaction().expect("tx");
         for second in [0, 20, 40] {
             let now = datetime!(2026-10-23 12:34:00 UTC) + time::Duration::seconds(second);
-            count(&tx, &filled("listen"), now).expect("count");
+            count(&tx, crate::audit::testing::LOG, &filled("listen"), now).expect("count");
         }
         count(
             &tx,
+            crate::audit::testing::LOG,
             &filled("operator.listen"),
             datetime!(2026-10-23 12:34:30 UTC),
         )
@@ -708,13 +920,31 @@ mod tests {
             status: 200,
             ..filled("listen")
         };
-        count(&tx, &health, datetime!(2026-10-23 12:34:00 UTC)).expect("count");
-        count(&tx, &filled("listen"), datetime!(2026-10-23 12:34:00 UTC)).expect("count");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &health,
+            datetime!(2026-10-23 12:34:00 UTC),
+        )
+        .expect("count");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &filled("listen"),
+            datetime!(2026-10-23 12:34:00 UTC),
+        )
+        .expect("count");
         let failed = Entry {
             status: 503,
             ..health.clone()
         };
-        count(&tx, &failed, datetime!(2026-10-23 12:34:00 UTC)).expect("count");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &failed,
+            datetime!(2026-10-23 12:34:00 UTC),
+        )
+        .expect("count");
         tx.commit().expect("commit");
         let statuses: Vec<_> = exported(&log.conn, None)
             .iter()
@@ -749,22 +979,46 @@ mod tests {
         let tx = log.conn.transaction().expect("tx");
         for second in [0, 30, 59] {
             let now = datetime!(2026-10-23 12:34:00 UTC) + time::Duration::seconds(second);
-            count(&tx, &health(200), now).expect("count");
+            count(&tx, crate::audit::testing::LOG, &health(200), now).expect("count");
         }
-        count(&tx, &health(200), datetime!(2026-10-23 12:35:00 UTC)).expect("next minute");
-        count(&tx, &health(503), datetime!(2026-10-23 12:34:10 UTC)).expect("other status");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &health(200),
+            datetime!(2026-10-23 12:35:00 UTC),
+        )
+        .expect("next minute");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &health(503),
+            datetime!(2026-10-23 12:34:10 UTC),
+        )
+        .expect("other status");
         // Same actor, status and minute as the 503 health record above,
         // so only the action keeps the two apart.
         let failed = Entry {
             action: Action::AuthFailed,
             ..health(503)
         };
-        count(&tx, &failed, datetime!(2026-10-23 12:34:20 UTC)).expect("other action");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &failed,
+            datetime!(2026-10-23 12:34:20 UTC),
+        )
+        .expect("other action");
         let cli = Entry {
             actor: Actor::Cli,
             ..health(200)
         };
-        count(&tx, &cli, datetime!(2026-10-23 12:34:40 UTC)).expect("other actor");
+        count(
+            &tx,
+            crate::audit::testing::LOG,
+            &cli,
+            datetime!(2026-10-23 12:34:40 UTC),
+        )
+        .expect("other actor");
         tx.commit().expect("commit");
         let rows: Vec<(String, String, String, u64, u64)> = exported(&log.conn, None)
             .iter()
@@ -804,7 +1058,13 @@ mod tests {
         let mut log = log();
         let tx = log.conn.transaction().expect("tx");
         let key = Key::generate().expect("key").id();
-        record(&tx, &read_by(key, 200), datetime!(2026-10-23 12:00:00 UTC)).expect("record");
+        record(
+            &tx,
+            crate::audit::testing::LOG,
+            &read_by(key, 200),
+            datetime!(2026-10-23 12:00:00 UTC),
+        )
+        .expect("record");
         drop(tx);
         assert_eq!(exported(&log.conn, None), Vec::<Value>::new());
     }
@@ -885,6 +1145,7 @@ mod tests {
             Action::SessionEnd => "session_end",
             Action::Search => "search",
             Action::SearchHit => "search_hit",
+            Action::AuditChainStart => "audit_chain_start",
         };
         let every = [
             Action::Create,
@@ -957,6 +1218,7 @@ mod tests {
             Action::SessionEnd,
             Action::Search,
             Action::SearchHit,
+            Action::AuditChainStart,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for action in every {
@@ -974,9 +1236,24 @@ mod tests {
         let tx = log.conn.transaction().expect("tx");
         for second in 0..5 {
             let now = datetime!(2026-10-23 12:00:00 UTC) + time::Duration::seconds(second);
-            record(&tx, &read_by(key, 200), now).expect("record");
+            record(&tx, crate::audit::testing::LOG, &read_by(key, 200), now).expect("record");
         }
         tx.commit().expect("commit");
+    }
+
+    /// Each record with the hash tree's members taken out (stored_tests
+    /// checks those): the eight members every release wrote.
+    fn fields(records: Vec<Value>) -> Vec<Value> {
+        records
+            .into_iter()
+            .map(|mut record| {
+                let object = record.as_object_mut().expect("an object");
+                for member in ["n", "leaf", "counted", "closes"] {
+                    assert!(object.remove(member).is_some(), "{member} is written");
+                }
+                record
+            })
+            .collect()
     }
 
     fn exported_text(log: &Connection, since: Option<i64>) -> String {

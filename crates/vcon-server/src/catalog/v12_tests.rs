@@ -164,20 +164,29 @@ fn usage_rows(conn: &Connection) -> Vec<String> {
 // What must work.
 
 #[test]
-fn the_counter_is_this_builds_last_version() {
+fn the_counter_is_version_12_before_this_builds_last() {
     assert_eq!(
-        SCHEMA_VERSION, TENANT_USAGE_VERSION,
-        "the counter is the newest change, so its number is this build's"
+        TENANT_USAGE_VERSION, 12,
+        "a catalog at version 12 has the counter, so its number does not move"
+    );
+    assert_eq!(
+        super::AUDIT_TREE_VERSION,
+        TENANT_USAGE_VERSION + 1,
+        "the hash tree is the version after it"
     );
 }
 
 #[test]
-fn a_version_11_tenant_catalog_gains_the_counter_and_nothing_else() {
+fn a_version_11_tenant_catalog_gains_the_counter_and_then_the_tree() {
     let old = tenant();
     let before = declared(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
-    assert_eq!(declared(&conn), with_usage(before), "one table added");
+    assert_eq!(
+        declared(&conn),
+        super::v13_tests::with_tree(with_usage(before)),
+        "the counter's table, then version 13's hash tree"
+    );
 }
 
 #[test]
@@ -252,12 +261,14 @@ fn opening_an_upgraded_tenant_catalog_again_changes_nothing() {
 #[test]
 fn a_catalog_with_no_version_table_gains_no_counter() {
     let old = Old::at(BEFORE, &[AUDIT_V5, COUNTED_COLUMN]);
-    let before = tables(&old.raw());
+    let mut before = tables(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
+    before.push("audit_chain".to_owned());
+    before.sort();
     assert_eq!(
         tables(&conn),
         before,
-        "no counter where no versions are kept"
+        "no counter where no versions are kept; version 13's tree table only"
     );
 }

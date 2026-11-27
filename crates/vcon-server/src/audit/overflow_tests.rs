@@ -45,7 +45,7 @@ fn refused() -> Entry {
 /// answers Ok and dropped when it does not.
 fn add(log: &mut Log, entry: &Entry, at: OffsetDateTime, times: u64) -> Result<(), AuditError> {
     let tx = log.conn.transaction().expect("tx");
-    let answer = count_many(&tx, entry, at, times);
+    let answer = count_many(&tx, crate::audit::testing::LOG, entry, at, times);
     if answer.is_ok() {
         tx.commit().expect("commit");
     }
@@ -148,7 +148,7 @@ fn a_single_count_onto_the_largest_count_is_refused() {
     let mut log = log();
     at_most(&mut log);
     let tx = log.conn.transaction().expect("tx");
-    let answer = count(&tx, &refused(), MINUTE);
+    let answer = count(&tx, crate::audit::testing::LOG, &refused(), MINUTE);
     drop(tx);
     assert!(
         matches!(answer, Err(AuditError::CountTooLarge)),
@@ -189,9 +189,9 @@ fn a_refused_count_in_a_transaction_keeps_the_writes_before_it() {
         ..refused()
     };
     let tx = log.conn.transaction().expect("tx");
-    count_many(&tx, &other, MINUTE, 3).expect("another record");
+    count_many(&tx, crate::audit::testing::LOG, &other, MINUTE, 3).expect("another record");
     assert!(
-        count_many(&tx, &refused(), MINUTE, 1).is_err(),
+        count_many(&tx, crate::audit::testing::LOG, &refused(), MINUTE, 1).is_err(),
         "the full record refuses"
     );
     tx.commit()
@@ -294,7 +294,8 @@ fn a_plain_record_beside_a_full_count_is_written() {
     let mut log = log();
     at_most(&mut log);
     let tx = log.conn.transaction().expect("tx");
-    record(&tx, &refused(), MINUTE).expect("a plain record is no count");
+    record(&tx, crate::audit::testing::LOG, &refused(), MINUTE)
+        .expect("a plain record is no count");
     tx.commit().expect("commit");
     assert_eq!(counts(&log), [MOST, 1], "the plain record keeps 1");
 }
@@ -319,7 +320,7 @@ fn a_count_below_the_limit_adds_as_before() {
 fn a_plain_record_at_the_largest_is_not_a_count_target() {
     let mut log = log();
     let tx = log.conn.transaction().expect("tx");
-    record(&tx, &refused(), MINUTE).expect("plain");
+    record(&tx, crate::audit::testing::LOG, &refused(), MINUTE).expect("plain");
     tx.commit().expect("commit");
     log.conn
         .execute("UPDATE audit SET count = ?1 WHERE counted = 0", [MOST])
@@ -345,7 +346,7 @@ fn a_single_count_onto_one_below_the_largest_reaches_it() {
     let mut log = log();
     at(&mut log, MOST - 1);
     let tx = log.conn.transaction().expect("tx");
-    count(&tx, &refused(), MINUTE).expect("one more");
+    count(&tx, crate::audit::testing::LOG, &refused(), MINUTE).expect("one more");
     tx.commit().expect("commit");
     assert_eq!(counts(&log), [MOST], "i64::MAX by count");
 }
@@ -480,8 +481,11 @@ fn a_refused_count_then_a_plain_record_in_one_transaction_commits() {
     let mut log = log();
     at_most(&mut log);
     let tx = log.conn.transaction().expect("tx");
-    assert!(count_many(&tx, &refused(), MINUTE, 1).is_err(), "refused");
-    record(&tx, &refused(), MINUTE).expect("a plain record");
+    assert!(
+        count_many(&tx, crate::audit::testing::LOG, &refused(), MINUTE, 1).is_err(),
+        "refused"
+    );
+    record(&tx, crate::audit::testing::LOG, &refused(), MINUTE).expect("a plain record");
     tx.commit().expect("commit");
     assert_eq!(counts(&log), [MOST, 1], "the plain record is kept");
 }
@@ -491,8 +495,12 @@ fn a_refused_count_then_a_count_of_another_minute_in_one_transaction_commits() {
     let mut log = log();
     at_most(&mut log);
     let tx = log.conn.transaction().expect("tx");
-    assert!(count_many(&tx, &refused(), MINUTE, 1).is_err(), "refused");
-    count_many(&tx, &refused(), NEXT_MINUTE, 4).expect("another minute");
+    assert!(
+        count_many(&tx, crate::audit::testing::LOG, &refused(), MINUTE, 1).is_err(),
+        "refused"
+    );
+    count_many(&tx, crate::audit::testing::LOG, &refused(), NEXT_MINUTE, 4)
+        .expect("another minute");
     tx.commit().expect("commit");
     assert_eq!(counts(&log), [MOST, 4], "the next minute's record");
 }

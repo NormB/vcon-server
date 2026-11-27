@@ -12,12 +12,13 @@ const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 const OTHER: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc47";
 
 /// The statements a read runs, each named by how its SQL starts.
-const READ: [&str; 6] = [
+const READ: [&str; 7] = [
     "BEGIN IMMEDIATE",
     "SELECT 1 FROM tombstone WHERE uuid = ?1",
     "SELECT current, deleted_at FROM vcon WHERE uuid = ?1",
     "SELECT v.form, v.gzip, v.wrapped_key,",
-    "INSERT INTO audit (at, actor, action, target, version, status, count)",
+    "SELECT max(n) FROM audit WHERE n IS NOT NULL",
+    "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,",
     "COMMIT",
 ];
 
@@ -293,7 +294,8 @@ fn an_audit_export_keeps_its_page_statement() {
     let mut first = Vec::new();
     f.store.export(None, &mut first).expect("exported");
     assert!(!first.is_empty(), "the log has records to export");
-    let page = "SELECT seq, at, actor, action, target, version, status, count FROM audit";
+    let page = "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, \
+                closes FROM audit";
     let after_one = prepared(&f.store.conn());
     assert!(
         keeps(&f.store.conn(), page),

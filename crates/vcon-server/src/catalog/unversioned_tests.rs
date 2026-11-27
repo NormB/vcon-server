@@ -451,5 +451,6 @@ fn tenant_catalog(dir: &Path, key: &Key) -> Result<LocalCatalog, CatalogError> {
         catalog_key,
         &crate::fs::OsFs,
         Durability::Group,
+        crate::audit::testing::LOG,
     )
 }

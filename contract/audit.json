@@ -1,5 +1,6 @@
 {
   "actions": [
+    "audit_chain_start",
     "audit_read",
     "auth_failed",
     "backup",
@@ -75,7 +76,11 @@
     "action",
     "actor",
     "at",
+    "closes",
     "count",
+    "counted",
+    "leaf",
+    "n",
     "seq",
     "status",
     "target",

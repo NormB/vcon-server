@@ -106,10 +106,11 @@ fn new_audit_text() -> Vec<String> {
 
 /// `before`, a catalog's tables and indexes as `declared` reads them at a
 /// version from 5 to 9, as the upgrade to this build leaves them: with the
-/// audit log's mark added, its only change to a catalog of that age that
-/// the version's own step does not touch.
+/// audit log's mark added and then its hash tree (`v13_tests::with_tree`),
+/// its only changes to a catalog of that age that the version's own step
+/// does not touch.
 pub(super) fn with_mark(before: Vec<String>) -> Vec<String> {
-    before
+    let marked = before
         .into_iter()
         .map(|line| {
             if line.starts_with("table|audit|audit|") {
@@ -121,7 +122,8 @@ pub(super) fn with_mark(before: Vec<String>) -> Vec<String> {
                 line
             }
         })
-        .collect()
+        .collect();
+    super::v13_tests::with_tree(marked)
 }
 
 fn audit_text(conn: &Connection) -> Vec<String> {
@@ -132,7 +134,8 @@ fn audit_text(conn: &Connection) -> Vec<String> {
 }
 
 fn count_many(conn: &Connection, entry: &Entry, now: OffsetDateTime, times: u64) {
-    audit::count_many(conn, entry, now, times).expect("the count is written");
+    audit::count_many(conn, crate::audit::testing::LOG, entry, now, times)
+        .expect("the count is written");
 }
 
 fn refused_read() -> Entry {
@@ -154,9 +157,10 @@ fn a_version_9_registry_gains_the_column_at_the_end() {
     assert_eq!(
         columns(&conn, "audit"),
         [
-            "seq", "at", "actor", "action", "target", "version", "status", "count", "counted"
+            "seq", "at", "actor", "action", "target", "version", "status", "count", "counted", "n",
+            "leaf", "closes"
         ],
-        "the audit log's columns"
+        "the audit log's columns: the mark last of version 10's, then version 13's"
     );
 }
 
@@ -165,9 +169,9 @@ fn a_version_9_tenant_catalog_gains_the_column_at_the_end() {
     let conn = tenant(ROWS_V9).upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the upgraded version");
     assert_eq!(
-        columns(&conn, "audit").last().map(String::as_str),
+        columns(&conn, "audit").get(8).map(String::as_str),
         Some("counted"),
-        "the last column"
+        "the last column of version 10, before version 13's three"
     );
 }
 
@@ -222,8 +226,11 @@ fn the_records_a_count_must_have_made_are_marked_counted() {
     );
 }
 
+/// Since version 13 a count adds only to a counted record of the hash
+/// tree: one marked counted by this upgrade keeps the count the tree's
+/// start found, and the minute's count goes on in a record of the tree.
 #[test]
-fn a_count_after_the_upgrade_adds_to_a_record_marked_counted() {
+fn a_count_after_the_upgrade_leaves_a_record_marked_counted_as_it_was() {
     let conn = registry().upgraded();
     count_many(
         &conn,
@@ -234,15 +241,15 @@ fn a_count_after_the_upgrade_adds_to_a_record_marked_counted() {
     assert_eq!(
         rows(
             &conn,
-            "SELECT seq, count FROM audit WHERE seq >= 5 AND action = 'read'"
+            "SELECT seq, count, counted, n FROM audit WHERE seq >= 5 AND action = 'read'"
         ),
-        ["5|10", "10|1"],
-        "seq 5 goes from 7 to 10, and no record is added"
+        ["5|7|1|NULL", "10|1|0|NULL", "12|3|1|1"],
+        "seq 5 keeps its 7; the count is a record of the tree after its start"
     );
     assert_eq!(
-        number(&conn, "SELECT max(seq) FROM audit"),
-        10,
-        "no new record"
+        rows(&conn, "SELECT seq, action, n FROM audit WHERE seq = 11"),
+        ["11|audit_chain_start|0"],
+        "the tree starts before the count"
     );
 }
 
@@ -295,11 +302,17 @@ fn a_0_4_2_registry_reaches_version_10_with_its_counted_records_marked() {
 #[test]
 fn the_seq_goes_on_from_the_last_record_after_the_upgrade() {
     let conn = registry().upgraded();
-    audit::record(&conn, &refused_read(), datetime!(2026-11-21 08:00:00.5 UTC)).expect("a record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &refused_read(),
+        datetime!(2026-11-21 08:00:00.5 UTC),
+    )
+    .expect("a record");
     assert_eq!(
         rows(&conn, "SELECT seq, counted FROM audit WHERE seq > 10"),
-        ["11|0"],
-        "the next seq, a plain record"
+        ["11|0", "12|0"],
+        "the next seqs: the hash tree's start, then the plain record"
     );
 }
 
@@ -365,8 +378,8 @@ fn a_count_after_the_upgrade_adds_nothing_to_a_plain_record_at_a_minute_start() 
             &conn,
             "SELECT seq, count, counted FROM audit WHERE action = 'user_add'"
         ),
-        ["1|1|0", "11|4|1"],
-        "the plain record keeps its 1; the count is a record of its own"
+        ["1|1|0", "12|4|1"],
+        "the plain record keeps its 1; the count is a record of its own, after the tree's start"
     );
 }
 
@@ -598,7 +611,7 @@ fn a_count_of_1_left_plain_takes_a_second_record_in_its_minute_and_the_total_hol
             &conn,
             "SELECT seq, count, counted FROM audit WHERE action = 'mcp'"
         ),
-        ["6|1|0", "11|2|1"],
+        ["6|1|0", "12|2|1"],
         "two records of the minute"
     );
     assert_eq!(

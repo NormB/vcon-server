@@ -283,6 +283,7 @@ fn a_0_4_2_registry_gains_the_user_and_membership_tables_empty() {
         [
             "api_key",
             "audit",
+            "audit_chain",
             "master_key_use",
             "membership",
             "session",
@@ -362,6 +363,7 @@ fn an_upgraded_tenant_catalog_is_declared_as_a_new_one_is() {
         Key::generate().expect("key"),
         &crate::fs::OsFs,
         crate::backend::local::Durability::Group,
+        crate::audit::testing::LOG,
     )
     .expect("a new one");
     let upgraded = Old::tenant().upgraded();
@@ -382,10 +384,13 @@ fn a_tenant_catalog_gains_no_user_tables_and_its_log_changes_the_same_way() {
         SCHEMA_VERSION,
         "the tenant catalog's version"
     );
+    let mut with_tree = super::v12_tests::with_usage_table(before);
+    with_tree.push("audit_chain".to_owned());
+    with_tree.sort();
     assert_eq!(
         tables(&conn),
-        super::v12_tests::with_usage_table(before),
-        "the same tables, and version 12's storage counter"
+        with_tree,
+        "the same tables, version 12's storage counter and version 13's table of the hash tree"
     );
     assert_eq!(
         rows(&conn, "SELECT seq, status FROM audit ORDER BY seq"),
@@ -397,20 +402,32 @@ fn a_tenant_catalog_gains_no_user_tables_and_its_log_changes_the_same_way() {
 #[test]
 fn the_log_goes_on_from_its_last_sequence_number() {
     let conn = Old::registry().upgraded();
-    audit::record(&conn, &filled(), datetime!(2026-11-11 12:00 UTC)).expect("record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-11 12:00 UTC),
+    )
+    .expect("record");
     assert_eq!(
         number(&conn, "SELECT max(seq) FROM audit"),
-        6,
-        "the next record after five"
+        7,
+        "after five, the hash tree's start at 6 and the record at 7"
     );
 }
 
 #[test]
 fn an_upgraded_log_takes_a_record_with_no_status() {
     let conn = Old::registry().upgraded();
-    audit::record(&conn, &filled(), datetime!(2026-11-11 12:00 UTC)).expect("record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-11 12:00 UTC),
+    )
+    .expect("record");
     assert_eq!(
-        rows(&conn, "SELECT typeof(status) FROM audit WHERE seq = 6"),
+        rows(&conn, "SELECT typeof(status) FROM audit WHERE seq = 7"),
         ["null"],
         "what the column holds for a record that answers no request"
     );
@@ -726,7 +743,13 @@ fn an_empty_log_upgrades_and_starts_at_one() {
         0,
         "the upgrade leaves no counter without a number, and none for another table"
     );
-    audit::record(&conn, &filled(), datetime!(2026-11-11 12:00 UTC)).expect("record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-11 12:00 UTC),
+    )
+    .expect("record");
     assert_eq!(
         rows(&conn, "SELECT seq FROM audit"),
         ["1"],
@@ -743,11 +766,17 @@ fn a_sequence_number_already_given_is_never_given_again() {
         .execute_batch("UPDATE sqlite_sequence SET seq = 50 WHERE name = 'audit'")
         .expect("a higher number given");
     let conn = old.upgraded();
-    audit::record(&conn, &filled(), datetime!(2026-11-11 12:00 UTC)).expect("record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-11 12:00 UTC),
+    )
+    .expect("record");
     assert_eq!(
         number(&conn, "SELECT max(seq) FROM audit"),
-        51,
-        "the number after the highest given"
+        52,
+        "the numbers after the highest given: the hash tree's start, then the record"
     );
     assert_eq!(
         rows(&conn, "SELECT name FROM sqlite_sequence ORDER BY name"),
@@ -763,7 +792,13 @@ fn a_number_given_by_a_log_with_no_record_left_is_never_given_again() {
         .execute_batch("INSERT INTO sqlite_sequence (name, seq) VALUES ('audit', 7)")
         .expect("numbers given, and no record left");
     let conn = old.upgraded();
-    audit::record(&conn, &filled(), datetime!(2026-11-11 12:00 UTC)).expect("record");
+    audit::record(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-11 12:00 UTC),
+    )
+    .expect("record");
     assert_eq!(
         rows(&conn, "SELECT seq FROM audit"),
         ["8"],
@@ -792,16 +827,25 @@ fn opening_an_upgraded_catalog_again_changes_nothing() {
 }
 
 #[test]
-fn a_count_in_the_minute_of_an_upgraded_record_adds_to_it() {
+/// Since version 13 a count adds only to a counted record of the hash
+/// tree: the record begun in that minute before the upgrade keeps its
+/// count, and the minute goes on in a record of the tree.
+fn a_count_in_the_minute_of_an_upgraded_record_leaves_it_as_it_was() {
     let conn = Old::registry().upgraded();
-    audit::count(&conn, &filled(), datetime!(2026-11-01 10:02:30 UTC)).expect("count");
+    audit::count(
+        &conn,
+        crate::audit::testing::LOG,
+        &filled(),
+        datetime!(2026-11-01 10:02:30 UTC),
+    )
+    .expect("count");
     assert_eq!(
         rows(
             &conn,
-            "SELECT seq, count FROM audit WHERE action = 'listener_full' ORDER BY seq"
+            "SELECT seq, count, n FROM audit WHERE action = 'listener_full' ORDER BY seq"
         ),
-        ["3|5", "5|1"],
-        "the record begun in that minute before the upgrade holds the new count, and no record is added"
+        ["3|4|NULL", "5|1|NULL", "7|1|1"],
+        "seq 3 keeps its 4; the count is at place 1, after the tree's start"
     );
 }
 

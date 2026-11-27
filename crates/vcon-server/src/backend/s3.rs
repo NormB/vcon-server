@@ -1665,6 +1665,7 @@ pub(crate) mod remote {
                     catalog_key,
                     &crate::fs::OsFs,
                     crate::backend::local::Durability::Group,
+                    crate::audit::Log::Tenant(tenant),
                 )
                 .expect("catalog"),
             )
@@ -2605,6 +2606,50 @@ pub(crate) mod remote {
             synchronous(&beside.store(id).expect("its store")),
             2,
             "FULL: a command beside a server syncs inside COMMIT"
+        );
+    }
+
+    /// With objects in a bucket, a tenant the tenant space opens appends
+    /// its records to its own log: each leaf names the tenant's id, served
+    /// and beside a server alike.
+    #[test]
+    fn a_tenant_with_s3_objects_appends_to_its_own_log() {
+        let (s3, _) = bucket(false);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tenants = tenants_in(dir.path(), &s3);
+        let id = tenants
+            .create(crate::audit::Actor::Cli, "acme", None)
+            .expect("a tenant");
+        let health = crate::audit::Entry {
+            actor: crate::audit::Actor::Cli,
+            action: crate::audit::Action::Health,
+            target: None,
+            version: None,
+            status: 200,
+        };
+        let store = tenants.store(id).expect("its store");
+        store.count(&health).expect("counted");
+        assert!(
+            crate::audit::testing::leaves_of(&store.records(), crate::audit::Log::Tenant(id)) >= 1,
+            "served: the count is a leaf of the tenant's log"
+        );
+        drop(store);
+        drop(tenants);
+        let master = Key::load_master(&dir.path().join("master.key")).expect("the master key");
+        let beside = crate::tenants::Tenants::open_beside_in(
+            &dir.path().join("data"),
+            master,
+            Arc::new(OsFs),
+            TestClock::at(conformance::START),
+            crate::backend::ObjectPlace::S3(s3.clone()),
+            &crate::backend::Catalogs::Local,
+        )
+        .expect("opens beside");
+        let store = beside.store(id).expect("its store");
+        store.count(&health).expect("counted");
+        assert!(
+            crate::audit::testing::leaves_of(&store.records(), crate::audit::Log::Tenant(id)) >= 1,
+            "beside: the counts are leaves of the tenant's log"
         );
     }
 

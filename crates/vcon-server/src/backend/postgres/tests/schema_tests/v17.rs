@@ -150,9 +150,11 @@ fn the_migration_says_why_it_adds_no_row() {
 #[test]
 fn the_how_to_says_what_version_17_changes_under_schema_versions() {
     let page = flat("../../website/content/docs/postgres-catalog.md");
-    let (before, versions) = page
+    let (_, versions) = page
         .split_once(" ### Schema versions ")
         .expect("the how-to has the section Schema versions");
+    // The upgrade step names the binary's version, 18 from schema version
+    // 18 on (schema_tests::v18).
     assert!(
         versions.contains("Version 17 adds the table `tenant_usage`"),
         "version 17, in the section of the schema's versions"
@@ -160,10 +162,6 @@ fn the_how_to_says_what_version_17_changes_under_schema_versions() {
     assert!(
         versions.contains("Version 17 also adds the table `tenant_limit`"),
         "with the table of the tenants' own limits"
-    );
-    assert!(
-        before.contains("schema version 6 to schema version 17"),
-        "the upgrade step names this version"
     );
 }
 

@@ -20,6 +20,7 @@ mod v14;
 mod v15;
 mod v16;
 mod v17;
+mod v18;
 mod v2;
 mod v3;
 mod v4;
@@ -78,6 +79,7 @@ pub(super) mod live {
     /// table cannot be missed by the refusal tests.
     pub(crate) const TENANT_TABLES: &[&str] = &[
         "audit",
+        "audit_chain",
         "audit_key",
         "key_use",
         "manifest",
@@ -96,6 +98,7 @@ pub(super) mod live {
     /// The registry's tables.
     pub(crate) const REGISTRY_TABLES: &[&str] = &[
         "admin_audit",
+        "admin_audit_chain",
         "admin_audit_key",
         "api_key",
         "lease",
@@ -377,6 +380,9 @@ pub(super) mod live {
             "audit_key" => format!(
                 "INSERT INTO vcon.audit_key (tenant, key_id, ordinal, wrapped) VALUES ({t}, '\\x01', 1, '\\x02')"
             ),
+            "audit_chain" => format!(
+                "INSERT INTO vcon.audit_chain (tenant, legacy_max_seq, legacy_count) VALUES ({t}, 0, 0)"
+            ),
             "tenant_lock" => format!("INSERT INTO vcon.tenant_lock (tenant) VALUES ({t})"),
             "tenant_usage" => format!(
                 "INSERT INTO vcon.tenant_usage (tenant, bytes, versions, vcons) VALUES ({t}, 1, 1, 1)"
@@ -404,6 +410,7 @@ pub(super) mod live {
             "session" => "INSERT INTO vcon.session (id_hash, user_id, scopes_sealed, created_at, last_seen_at, idle_expires_at, expires_at, idle_seconds, amr_sealed, csrf_hash) VALUES (decode(repeat('01', 32), 'hex'), '\\x01', '\\x02', 1, 1, 2, 3, 1, '\\x03', decode(repeat('04', 32), 'hex'))".to_owned(),
             "registry_key" => "INSERT INTO vcon.registry_key (catalog_key_id) VALUES ('\\x01')".to_owned(),
             "admin_audit_key" => "INSERT INTO vcon.admin_audit_key (key_id, ordinal, wrapped) VALUES ('\\x01', 1, '\\x02')".to_owned(),
+            "admin_audit_chain" => "INSERT INTO vcon.admin_audit_chain (legacy_max_seq, legacy_count) VALUES (0, 0)".to_owned(),
             "storage_claim" => "INSERT INTO vcon.storage_claim (claim_id) VALUES ('0123456789abcdef0123456789abcdef')".to_owned(),
             "pending_tenant" => "INSERT INTO vcon.pending_tenant (id, started_at) VALUES ('\\x01', 1)".to_owned(),
             "lease" => "INSERT INTO vcon.lease (name, holder, taken_at, expires_at) VALUES ('sweep', 'h', now(), now())".to_owned(),

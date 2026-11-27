@@ -49,7 +49,8 @@ fn exported(entries: &[Entry]) -> Vec<serde_json::Value> {
     let log = rusqlite::Connection::open_in_memory().expect("an in-memory log");
     log.execute_batch(audit::SCHEMA).expect("the audit table");
     for entry in entries {
-        audit::record(&log, entry, OffsetDateTime::UNIX_EPOCH).expect("recorded");
+        audit::record(&log, audit::Log::Admin, entry, OffsetDateTime::UNIX_EPOCH)
+            .expect("recorded");
     }
     let mut out = Vec::new();
     audit::export(&log, None, &mut out).expect("exported");

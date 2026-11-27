@@ -172,11 +172,17 @@ fn the_pack_jobs_cost_the_round_trips_they_did_before() {
 /// A key check that writes no last-used minute.
 const KEY_CHECK_TRIPS: usize = 2;
 
-/// A session's start, a request with it, its step-up and its end.
-const SESSION_TRIPS: (usize, usize, usize, usize) = (10, 3, 4, 6);
+/// A session's start, a request with it, its step-up and its end. Since
+/// schema version 18 the start and the end each cost one more: the copy of
+/// the record to the tenant's log is its transaction's first statement,
+/// and the time its leaf covers is the transaction's clock, read before
+/// the INSERT (was 10, 3, 4, 6).
+const SESSION_TRIPS: (usize, usize, usize, usize) = (11, 3, 4, 7);
 
-/// A tenant's create (not the first), then its rekey.
-const CREATE_AND_REKEY_TRIPS: (usize, usize) = (33, 68);
+/// A tenant's create (not the first), then its rekey. Since schema version
+/// 18 the rekey costs one more, for the same reason: its record in the
+/// tenant's log is its transaction's first statement (was 33, 68).
+const CREATE_AND_REKEY_TRIPS: (usize, usize) = (33, 69);
 
 /// A delete under no retention, which purges the version at once. 22 from
 /// schema version 17: the version's DELETE answers its sealed size, and the

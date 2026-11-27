@@ -1776,6 +1776,7 @@ mod tests {
             [
                 "api_key",
                 "audit",
+                "audit_chain",
                 "master_key_use",
                 "membership",
                 "session",
@@ -3765,6 +3766,7 @@ mod tests {
                      DROP TABLE session; DROP TABLE tenant_limit;
                      ALTER TABLE api_key DROP COLUMN last_used_at;
                      ALTER TABLE api_key DROP COLUMN expires_at;
+                     DROP INDEX audit_n; DROP INDEX audit_closes; DROP TABLE audit_chain;
                      PRAGMA user_version = {from};"
                 ))
                 .expect("back to the old schema");

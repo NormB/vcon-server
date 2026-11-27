@@ -278,8 +278,9 @@ fn a_version_10_tenant_catalog_gains_only_the_counter() {
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
     assert_eq!(
         declared(&conn),
-        super::v12_tests::with_usage(before),
-        "version 11 changes no tenant catalog; version 12 adds its storage counter"
+        super::v13_tests::with_tree(super::v12_tests::with_usage(before)),
+        "version 11 changes no tenant catalog; version 12 adds its storage counter; \
+         version 13 adds the hash tree"
     );
 }
 

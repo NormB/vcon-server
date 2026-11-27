@@ -1656,7 +1656,13 @@ pub(super) mod on_a_server {
         let mut tx = catalog.immediate().expect("begins");
         tx.record(&entry("before"), OffsetDateTime::UNIX_EPOCH)
             .expect("records");
-        as_owner(&db, "REVOKE SELECT ON vcon.audit FROM vcon_app");
+        // An append reads the log's end (schema version 18), so the role
+        // keeps the two columns that read takes, and no other.
+        as_owner(
+            &db,
+            "REVOKE SELECT ON vcon.audit FROM vcon_app; \
+             GRANT SELECT (tenant, n) ON vcon.audit TO vcon_app",
+        );
         let mut out = Vec::new();
         let failed = tx.audit_lines(0, Some(10), &mut out);
         assert!(

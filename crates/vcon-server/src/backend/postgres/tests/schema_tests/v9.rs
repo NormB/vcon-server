@@ -405,7 +405,10 @@ mod on_a_server {
             &owner(db).await,
             scope(table),
             &format!(
-                "SELECT coalesce(jsonb_agg(to_jsonb(t) - 'count' - 'key_id' ORDER BY seq), '[]')::text \
+                // Versions 11 and 18 add columns a record of version 8 has
+                // no value in.
+                "SELECT coalesce(jsonb_agg(to_jsonb(t) - 'count' - 'key_id' - 'n' - 'leaf' - 'closes' \
+                 ORDER BY seq), '[]')::text \
                  FROM vcon.{table} t"
             ),
         )

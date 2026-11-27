@@ -53,6 +53,13 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Each call scans at most 1,000 vCons of a 31-day window by
     default, and a key makes 6 searches a minute.
   - Docs: [Search vCon text](https://vcon-server.com/docs/search-text/)
+- **Every audit record is a leaf of its log's hash tree.**
+  - Effect: `audit export` and `GET /audit` lines carry `n`, `leaf`,
+    `counted` and `closes`; a change to a record changes its leaf.
+  - Limit: Records written before the upgrade have no place; the first
+    record after it, `audit_chain_start`, counts them.
+  - Docs: [Audit log
+    records](https://vcon-server.com/docs/audit-log-records/)
 
 ### Changed
 
@@ -83,6 +90,15 @@ All notable changes to this project are recorded here. The format follows
   - Do: Add 22 MiB for each to a finite `LimitMEMLOCK`.
   - Docs:
     [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
+- **The catalogs move to schema version 13, PostgreSQL to schema version 18.**
+  - Effect: Every audit log keeps each new record's place and leaf; no
+    record written before the upgrade is changed.
+  - Do: On PostgreSQL, run `vcon-server migrate` with the new binary
+    before any server starts.
+  - Limit: A count after the upgrade starts a new record of its minute; the
+    record from before it keeps its count.
+  - Docs: [Schema
+    versions](https://vcon-server.com/docs/postgres-catalog/#schema-versions)
 
 ### Fixed
 

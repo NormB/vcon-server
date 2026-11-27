@@ -21,10 +21,18 @@ use crate::envelope::Key;
 /// 10 added to every audit log the mark of the records a count made, the
 /// only ones a count adds to; version 11 added to server.sqlite the
 /// key-encryption key a key backend wrapped each tenant key under; version
-/// 12 ([`TENANT_USAGE_VERSION`]) added a tenant catalog's storage counter.
-/// A build refuses every version it does not know, so a catalog this
-/// build has opened is refused by release 0.4.19 and earlier.
-pub const SCHEMA_VERSION: i64 = TENANT_USAGE_VERSION;
+/// 12 ([`TENANT_USAGE_VERSION`]) added a tenant catalog's storage counter;
+/// version 13 ([`AUDIT_TREE_VERSION`]) added to every audit log the hash
+/// tree: each record's place and leaf, the place a record closes, and the
+/// table of where the tree started. A build refuses every version it does
+/// not know, so a catalog this build has opened is refused by release
+/// 0.4.19 and earlier.
+pub const SCHEMA_VERSION: i64 = AUDIT_TREE_VERSION;
+
+/// The schema version that added every audit log's hash tree. One
+/// constant, so the version can be renumbered in one place when another
+/// change takes this number first.
+pub const AUDIT_TREE_VERSION: i64 = 13;
 
 /// Brings server.sqlite from version 10 to 11: for each tenant, the
 /// key-encryption key its tenant key is wrapped under, as a key backend
@@ -539,6 +547,11 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if from < TENANT_USAGE_VERSION && has("tenant")? {
                 tx.execute_batch(TENANT_LIMITS)?;
             }
+            // A log older than 5 was made again above from this build's
+            // text, its hash tree included.
+            if (5..AUDIT_TREE_VERSION).contains(&from) && has("audit")? {
+                tx.execute_batch(crate::audit::TREE_COLUMNS)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -766,6 +779,9 @@ mod v11_tests;
 
 #[cfg(test)]
 mod v12_tests;
+
+#[cfg(test)]
+mod v13_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

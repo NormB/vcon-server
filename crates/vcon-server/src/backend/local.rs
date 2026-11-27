@@ -17,7 +17,7 @@ use super::{
     PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow, TenantRow, TenantSpace,
     Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
 };
-use crate::audit::{self, Action, Actor, AuditError, Entry};
+use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
 use crate::clock::{Clock, nanos};
 use crate::envelope::{self, Key};
@@ -136,6 +136,8 @@ fn durability_of(recover: Option<crate::store::pending::Writers>) -> Durability 
 /// A tenant catalog in a SQLCipher file.
 pub struct LocalCatalog {
     conn: Mutex<Connection>,
+    /// The tenant's log, which every leaf of its audit records names.
+    log: Log,
     catalog_key: Key,
     durable: durable::Durable,
     durability: Durability,
@@ -148,11 +150,13 @@ pub struct LocalCatalog {
 impl LocalCatalog {
     /// Opens the catalog at `path` under `catalog_key`, making it if new,
     /// and opens its WAL for the syncs `durability` makes, through `fs`.
+    /// Its audit records are appended to `log`, the tenant's.
     pub fn open(
         path: &Path,
         catalog_key: Key,
         fs: &dyn Fs,
         durability: Durability,
+        log: Log,
     ) -> Result<LocalCatalog, catalog::CatalogError> {
         let schema = format!(
             "{TABLES}{}{}{}",
@@ -181,6 +185,7 @@ impl LocalCatalog {
             .map_err(catalog::CatalogError::Io)?;
         Ok(LocalCatalog {
             conn: Mutex::new(conn),
+            log,
             catalog_key,
             durable: durable::Durable::new(wal),
             durability,
@@ -201,6 +206,7 @@ impl LocalCatalog {
         conn.cached_run(how, []).map_err(io)?;
         Ok(Box::new(LocalTx {
             conn: Held::On(conn),
+            log: self.log,
             durable: &self.durable,
             durability: self.durability,
             open: true,
@@ -387,6 +393,8 @@ impl Catalog for LocalCatalog {
 /// when dropped without a commit.
 struct LocalTx<'a> {
     conn: Held<'a>,
+    /// The log the transaction's records are appended to.
+    log: Log,
     durable: &'a durable::Durable,
     durability: Durability,
     open: bool,
@@ -1369,11 +1377,11 @@ impl CatalogTx for LocalTx<'_> {
     }
 
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        audit::record(&self.conn, entry, now)
+        audit::record(&self.conn, self.log, entry, now)
     }
 
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        audit::count(&self.conn, entry, now)
+        audit::count(&self.conn, self.log, entry, now)
     }
 
     fn count_many(
@@ -1382,7 +1390,7 @@ impl CatalogTx for LocalTx<'_> {
         now: OffsetDateTime,
         times: u64,
     ) -> Result<(), AuditError> {
-        audit::count_many(&self.conn, entry, now, times)
+        audit::count_many(&self.conn, self.log, entry, now, times)
     }
 
     fn audit_lines(
@@ -2473,11 +2481,11 @@ impl RegistryTx for LocalRegistryTx<'_> {
     }
 
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        audit::record(&self.conn, entry, now)
+        audit::record(&self.conn, Log::Admin, entry, now)
     }
 
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        audit::count(&self.conn, entry, now)
+        audit::count(&self.conn, Log::Admin, entry, now)
     }
 
     fn count_many(
@@ -2486,7 +2494,7 @@ impl RegistryTx for LocalRegistryTx<'_> {
         now: OffsetDateTime,
         times: u64,
     ) -> Result<(), AuditError> {
-        audit::count_many(&self.conn, entry, now, times)
+        audit::count_many(&self.conn, Log::Admin, entry, now, times)
     }
 
     fn audit_lines(
@@ -2583,8 +2591,13 @@ impl TenantSpace for LocalTenantSpace {
             #[cfg(feature = "s3")]
             ObjectPlace::S3(s3) => {
                 let catalog_key = envelope::catalog_key(&key).map_err(|_| StoreError::Io)?;
-                let catalog =
-                    LocalCatalog::open(&self.catalog(id), catalog_key, &*self.fs, durability)?;
+                let catalog = LocalCatalog::open(
+                    &self.catalog(id),
+                    catalog_key,
+                    &*self.fs,
+                    durability,
+                    Log::Tenant(id),
+                )?;
                 Store::open_on(
                     id,
                     key,
@@ -2774,7 +2787,7 @@ pub(crate) fn rekey_root(
             version: None,
             status: 200,
         };
-        audit::record(&tx, &entry, now).map_err(|_| TenantError::AuditFailed)?;
+        audit::record(&tx, Log::Admin, &entry, now).map_err(|_| TenantError::AuditFailed)?;
         tx.commit().map_err(tenant_io)?;
         tenants
     };
@@ -2899,8 +2912,14 @@ mod tests {
     fn tenant_catalog(dir: &tempfile::TempDir) -> (std::path::PathBuf, Key, LocalCatalog) {
         let path = dir.path().join("catalog.sqlite");
         let key = Key::generate().expect("a key");
-        let catalog = LocalCatalog::open(&path, under(&key), &OsFs, Durability::Group)
-            .expect("the catalog opens");
+        let catalog = LocalCatalog::open(
+            &path,
+            under(&key),
+            &OsFs,
+            Durability::Group,
+            crate::audit::testing::LOG,
+        )
+        .expect("the catalog opens");
         (path, key, catalog)
     }
 
@@ -3033,8 +3052,14 @@ mod tests {
         tx.add_wrap(KeyId([7; 8])).expect("a row of the file");
         tx.commit().expect("commits");
         drop(catalog);
-        let catalog =
-            LocalCatalog::open(&path, under(&key), &OsFs, Durability::Group).expect("opens again");
+        let catalog = LocalCatalog::open(
+            &path,
+            under(&key),
+            &OsFs,
+            Durability::Group,
+            crate::audit::testing::LOG,
+        )
+        .expect("opens again");
         let mut tx = catalog.snapshot().expect("a snapshot");
         assert_eq!(
             tx.pending().expect("reads"),
@@ -3143,8 +3168,14 @@ mod tests {
         );
         drop(conn);
         drop(catalog);
-        let catalog =
-            LocalCatalog::open(&path, under(&key), &OsFs, Durability::Group).expect("opens again");
+        let catalog = LocalCatalog::open(
+            &path,
+            under(&key),
+            &OsFs,
+            Durability::Group,
+            crate::audit::testing::LOG,
+        )
+        .expect("opens again");
         let mut tx = catalog.snapshot().expect("a snapshot");
         assert_eq!(
             tx.pending_files().expect("reads"),
@@ -3262,8 +3293,14 @@ mod tests {
 
         /// Another catalog on the same file, as another process opens it.
         fn open(&self, durability: Durability) -> LocalCatalog {
-            LocalCatalog::open(&self.path(), under(&self.key), &*self.fs, durability)
-                .expect("opens again")
+            LocalCatalog::open(
+                &self.path(),
+                under(&self.key),
+                &*self.fs,
+                durability,
+                crate::audit::testing::LOG,
+            )
+            .expect("opens again")
         }
     }
 
@@ -3276,6 +3313,7 @@ mod tests {
             under(&key),
             &*fs,
             durability,
+            crate::audit::testing::LOG,
         )
         .expect("the catalog opens");
         Synced {
@@ -3336,6 +3374,41 @@ mod tests {
             Durability::Beside,
             "a command beside a server syncs inside COMMIT"
         );
+    }
+
+    /// A tenant opened by the tenant space, with local objects, appends its
+    /// records to its own log: each leaf names the tenant's id, whether the
+    /// tenant is served or opened beside a server (backend::s3's tests
+    /// hold the same for objects in a bucket).
+    #[test]
+    fn the_tenant_space_opens_a_tenants_log_under_its_id() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let fs: Arc<dyn Fs> = Arc::new(crate::fs::OsFs);
+        let space = LocalTenantSpace::open(dir.path(), fs, ObjectPlace::Local).expect("opens");
+        let id = TenantId::generate();
+        let master = Key::generate().expect("a master key");
+        let ctx = envelope::Context::Tenant { tenant: id };
+        let wrapped = envelope::wrap(&master, &ctx, &Key::generate().expect("a key"));
+        let key = || envelope::unwrap(&master, &ctx, &wrapped).expect("unwraps");
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+        space.make(id, key(), clock.clone()).expect("made");
+        let health = Entry {
+            actor: Actor::Cli,
+            action: Action::Health,
+            target: None,
+            version: None,
+            status: 200,
+        };
+        for recover in [Some(crate::store::pending::Writers::None), None] {
+            let store = space
+                .open(id, key(), recover, clock.clone())
+                .expect("opens");
+            store.count(&health).expect("counted");
+            assert!(
+                audit::testing::leaves_of(&store.records(), Log::Tenant(id)) >= 1,
+                "the count is a leaf of the tenant's log"
+            );
+        }
     }
 
     /// The one rule for every object place: a served tenant with local
@@ -3412,7 +3485,8 @@ mod tests {
                 &dir.path().join("catalog.sqlite"),
                 under(&key),
                 &fs,
-                Durability::Group
+                Durability::Group,
+                crate::audit::testing::LOG
             )
             .is_err(),
             "commits a restart can read must be durable before anything is served"
@@ -3431,7 +3505,8 @@ mod tests {
                 &tenant.join("catalog.sqlite"),
                 under(&key),
                 &fs,
-                Durability::Group
+                Durability::Group,
+                crate::audit::testing::LOG
             )
             .is_err(),
             "the directory sync failed (the model has no such directory)"

@@ -50,6 +50,9 @@ pub(crate) struct PgRegistry {
     /// The keys of the registry's audit log that opened, oldest first:
     /// the last seals the new records (schema version 12).
     audit: Vec<AuditKey>,
+    /// The place the registry's next audit record takes, as this process
+    /// last appended.
+    next: super::catalog::NextPlace,
     #[cfg(test)]
     fault: super::catalog::Fault,
 }
@@ -387,11 +390,12 @@ impl PgRegistry {
             database,
             keys: ColumnKeys::derive(catalog_key).map_err(io)?,
             audit: Vec::new(),
+            next: super::catalog::NextPlace::unknown(),
             #[cfg(test)]
             fault: std::sync::Mutex::new(None),
         };
         let ours = catalog_key.id().0;
-        let audit = {
+        let (audit, next) = {
             let read = registry.begin(Begin::Read)?;
             match read.named()? {
                 Some(held) if held == ours => read.log_keys()?,
@@ -409,6 +413,7 @@ impl PgRegistry {
             return Err(TenantError::Io);
         }
         registry.audit = audit;
+        registry.next = next;
         Ok(registry)
     }
 
@@ -416,7 +421,10 @@ impl PgRegistry {
     /// audit log its first key, in one write, which holds the registry's
     /// lock. A row another open wrote while this one waited is compared,
     /// not written again. Gives the keys of the log.
-    fn claim(&self, ours: &[u8]) -> Result<Vec<AuditKey>, TenantError> {
+    fn claim(
+        &self,
+        ours: &[u8],
+    ) -> Result<(Vec<AuditKey>, super::catalog::NextPlace), TenantError> {
         let tx = self.begin(Begin::Write)?;
         match tx.named()? {
             Some(held) if held == ours => return tx.log_keys(),
@@ -429,7 +437,7 @@ impl PgRegistry {
         if !tx.opens_what_is_there()? {
             return Err(TenantError::WrongKey);
         }
-        let mut audit = tx.log_keys().map_err(|_| TenantError::WrongKey)?;
+        let (mut audit, next) = tx.log_keys().map_err(|_| TenantError::WrongKey)?;
         if audit.is_empty() {
             let (key, wrapped) = new_audit_key(REGISTRY, &self.keys).map_err(io)?;
             tx.0.execute(
@@ -445,7 +453,7 @@ impl PgRegistry {
         )
         .map_err(io)?;
         Box::new(tx).commit().map_err(io)?;
-        Ok(audit)
+        Ok((audit, next))
     }
 
     /// Moves the registry in `database` from the master key `old` to
@@ -560,7 +568,7 @@ impl PgRegistry {
     fn begin(&self, how: Begin) -> Result<PgRegistryTx<'_>, TenantError> {
         let lease = self.database.lease().map_err(io)?;
         let tx = PgTx::begin(&self.database, lease, REGISTRY, Some(&self.keys), how)
-            .with_audit(&self.audit);
+            .with_audit(&self.audit, &self.next);
         #[cfg(test)]
         let tx = tx.with_fault(&self.fault);
         Ok(PgRegistryTx(tx))
@@ -676,15 +684,28 @@ impl PgRegistryTx<'_> {
     /// # Errors
     ///
     /// [`TenantError::Io`] when the newest does not open.
-    fn log_keys(&self) -> Result<Vec<AuditKey>, TenantError> {
+    ///
+    /// With them, in the same statement, the log's last place, which the
+    /// registry's first append then needs no read for.
+    fn log_keys(&self) -> Result<(Vec<AuditKey>, super::catalog::NextPlace), TenantError> {
         let rows = self
             .0
             .query(
-                "SELECT key_id, wrapped FROM vcon.admin_audit_key ORDER BY ordinal",
+                "SELECT key_id, wrapped, (SELECT max(n) FROM vcon.admin_audit \
+                 WHERE n IS NOT NULL), EXISTS (SELECT 1 FROM vcon.admin_audit) \
+                 FROM vcon.admin_audit_key ORDER BY ordinal",
                 &[],
             )
             .map_err(io)?;
-        open_audit_keys(REGISTRY, self.0.keys().map_err(io)?, &rows).map_err(io)
+        let keys = open_audit_keys(REGISTRY, self.0.keys().map_err(io)?, &rows).map_err(io)?;
+        let next = match rows.first() {
+            Some(row) => super::catalog::NextPlace::after(
+                row.try_get::<_, Option<i64>>(2).map_err(io)?,
+                row.try_get::<_, bool>(3).map_err(io)?,
+            ),
+            None => super::catalog::NextPlace::unknown(),
+        };
+        Ok((keys, next))
     }
 
     /// Whether the registry's keys open the rows that are there: one

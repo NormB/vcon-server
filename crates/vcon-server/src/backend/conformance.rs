@@ -1981,6 +1981,7 @@ mod packed_local {
                         catalog_key,
                         &crate::fs::OsFs,
                         durability,
+                        crate::audit::Log::Tenant(tenant),
                     )
                     .expect("catalog");
                     let mut store = Store::open_on(

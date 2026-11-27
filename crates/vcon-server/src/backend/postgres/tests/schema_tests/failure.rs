@@ -133,8 +133,10 @@ mod on_a_server {
                 !matches!(
                     *t,
                     "audit"
+                        | "audit_chain"
                         | "audit_key"
                         | "admin_audit"
+                        | "admin_audit_chain"
                         | "admin_audit_key"
                         | "registry_key"
                         | "storage_claim"

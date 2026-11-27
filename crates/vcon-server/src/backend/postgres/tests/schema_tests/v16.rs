@@ -127,8 +127,8 @@ fn the_how_to_says_what_version_16_changes_under_schema_versions() {
     let (_, versions) = page
         .split_once(" ### Schema versions ")
         .expect("the how-to has the section Schema versions");
-    // The upgrade step names the binary's version, 17 from schema version
-    // 17 on (schema_tests::v17).
+    // The upgrade step names the binary's version, 18 from schema version
+    // 18 on (schema_tests::v18).
     assert!(
         versions.contains("Version 16 adds the columns of a key backend"),
         "version 16, in the section of the schema's versions"

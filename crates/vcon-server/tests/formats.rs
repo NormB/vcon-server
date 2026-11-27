@@ -1550,8 +1550,9 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
     // before version 9 gains the access keys' expiry; one at 9 gains the
     // audit log's mark (a log before version 5 is made again, so a column
     // put in it would not be in the way); one at 10 gains the tenants'
-    // key-encryption keys; one at 11 gains only the table of the tenants'
-    // own limits, so a table of that name already there is in its way.
+    // key-encryption keys; one at 11 gains first the table of the tenants'
+    // own limits, so a table of that name already there is in its way, and
+    // then the audit log's hash tree.
     let column = |table: &str, column: &str| {
         (
             format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"),
@@ -2004,6 +2005,8 @@ const LATER_TABLES: &[(i64, &str)] = &[
     (15, "lease"),
     (17, "tenant_usage"),
     (17, "tenant_limit"),
+    (18, "audit_chain"),
+    (18, "admin_audit_chain"),
 ];
 
 /// The tables of [`LATER_TABLES`] a migration past `release_schema` makes.
@@ -2027,6 +2030,12 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("tenant", "pending_wrapped_kek", 16),
     ("registry_key", "wrapped_root", 16),
     ("registry_key", "pending_wrapped_root", 16),
+    ("audit", "n", 17),
+    ("audit", "leaf", 17),
+    ("audit", "closes", 17),
+    ("admin_audit", "n", 17),
+    ("admin_audit", "leaf", 17),
+    ("admin_audit", "closes", 17),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2058,7 +2067,9 @@ fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
             "pending_file",
             "lease",
             "tenant_usage",
-            "tenant_limit"
+            "tenant_limit",
+            "audit_chain",
+            "admin_audit_chain"
         ],
         "a release at 13 lacks both"
     );
@@ -2069,14 +2080,26 @@ fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
             "pending_file",
             "lease",
             "tenant_usage",
-            "tenant_limit"
+            "tenant_limit",
+            "audit_chain",
+            "admin_audit_chain"
         ],
         "one at 14 lacks the newer"
     );
     assert_eq!(
         tables_made_after(16),
-        ["tenant_usage", "tenant_limit"],
-        "and one at 16 the counter's and the limits'"
+        [
+            "tenant_usage",
+            "tenant_limit",
+            "audit_chain",
+            "admin_audit_chain"
+        ],
+        "and one at 16 the counter's, the limits' and version 18's"
+    );
+    assert_eq!(
+        tables_made_after(17),
+        ["audit_chain", "admin_audit_chain"],
+        "one at 17 lacks version 18's"
     );
 }
 
@@ -2108,8 +2131,13 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 fn the_build_s_last_migration_makes_a_table_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        table_plant("audit_chain"),
+        "the first table of the build's last migration, version 18"
+    );
+    assert_eq!(
+        last_migration_plant(17),
         table_plant("tenant_usage"),
-        "the table of the build's last migration"
+        "version 17's first table"
     );
 }
 
@@ -2172,18 +2200,22 @@ fn a_migration_is_left(release_schema: i64, build_schema: i64) -> bool {
 }
 
 #[test]
-fn a_fixture_one_schema_below_the_builds_runs_the_failed_migration_case() {
-    // The build's last migration is the one a planted table can break;
-    // a fixture one schema below runs it alone, so its failure is tested.
+fn a_fixture_below_the_builds_schema_runs_the_failed_migration_case() {
+    // The build's last migration is the one a planted table can break. A
+    // fixture at any older schema runs it last, after the ones before it,
+    // each in a transaction of its own, so its failure is tested from
+    // there: the failure leaves the version before the build's. One
+    // release can take the schema up more than one version (0.4.19 is at
+    // 16; this build makes 17 and 18), so no released fixture need be
+    // exactly one below.
     let build = i64::from(vcon_server::formats::POSTGRES_SCHEMA);
     let below: Vec<String> = releases_in(&pg_formats_dir())
         .into_iter()
-        .filter(|r| pg_schema(r) == build - 1)
+        .filter(|r| pg_schema(r) < build)
         .collect();
     assert!(
         !below.is_empty(),
-        "a PostgreSQL fixture at schema {} runs the last migration's failure",
-        build - 1
+        "a PostgreSQL fixture below schema {build} runs the last migration's failure"
     );
     assert!(
         below
@@ -3780,7 +3812,7 @@ mod live {
             // A release at the build's schema has the last migration's
             // table already and no migration left to fail: migrate applies
             // nothing and changes nothing. The failure case runs on every
-            // older fixture (a_fixture_one_schema_below_the_builds_runs_the_
+            // older fixture (a_fixture_below_the_builds_schema_runs_the_
             // failed_migration_case holds that one exists).
             let out = r.migrate();
             assert!(
