@@ -533,6 +533,10 @@ pub(crate) mod testing {
     }
 }
 
+pub mod chain;
+pub mod checkpoint;
+pub mod verify;
+
 #[cfg(test)]
 mod counted_tests;
 #[cfg(test)]
