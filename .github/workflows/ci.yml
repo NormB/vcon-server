@@ -1202,6 +1202,47 @@ jobs:
           path: ${{ runner.temp }}/docs-pinned
           key: pinned-docs-${{ matrix.scenario }}-${{ hashFiles('scripts/docs-test-pins.txt') }}
 
+  api-fuzz:
+    # The API schema fuzz (scripts/api_fuzz.py): schemathesis, pinned with
+    # its whole tree by hash in scripts/schemathesis-requirements.txt, runs
+    # against a live server from the OpenAPI document that server serves,
+    # once per key (every tenant scope, read alone, the operator, none),
+    # with a fixed seed and a fixed number of examples per operation.
+    name: API schema fuzz against a live server
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned schemathesis
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/st"
+          "$RUNNER_TEMP/st/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r scripts/schemathesis-requirements.txt
+      - name: Build the server
+        run: cargo build --locked -p vcon-server
+      - name: Fuzz every operation with each key
+        # The server locks all of its memory; the runner's default lock limit
+        # is too small.
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          "$RUNNER_TEMP/st/bin/python" -I scripts/api_fuzz.py run --server target/debug/vcon-server \
+            --st "$RUNNER_TEMP/st/bin/st" --reports api-fuzz-reports
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: api-fuzz-reports
+          path: api-fuzz-reports
+          retention-days: 30
+          if-no-files-found: ignore
+
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every job above, so the how-to scenarios and the fuzz targets,
   # whose check names change with their matrices and which start only after
@@ -1212,7 +1253,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs]
+    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

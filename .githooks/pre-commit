@@ -74,6 +74,7 @@ isolated python3 -I scripts/test_published_metrics.py
 isolated python3 -I scripts/test_release_notes.py
 isolated python3 -I scripts/test_contend_writes.py
 isolated python3 -I scripts/test_perf_gate.py
+isolated python3 -I scripts/test_api_fuzz.py
 isolated python3 -I scripts/test_crash_run.py
 isolated scripts/test-scan-commit-messages.sh
 isolated python3 -I scripts/test_check_site_links.py

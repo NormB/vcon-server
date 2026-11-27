@@ -192,8 +192,8 @@
             },
             "application/json": {
               "schema": {
-                "type": "string",
-                "format": "binary"
+                "type": "object",
+                "description": "One vCon, as a JSON object"
               }
             }
           }
@@ -637,8 +637,8 @@
             },
             "application/json": {
               "schema": {
-                "type": "string",
-                "format": "binary"
+                "type": "object",
+                "description": "One vCon, as a JSON object"
               }
             }
           }
@@ -872,7 +872,7 @@
       "post": {
         "operationId": "mcp",
         "summary": "The MCP server (Model Context Protocol, streamable HTTP)",
-        "description": "Takes one JSON-RPC message per request and answers it in one JSON body, with no session and no event stream; GET and DELETE answer 405. Needs any valid key; each tool needs the scope its area and hints give it. Every request is counted in the key's log as mcp. A request with an Origin header is refused.",
+        "description": "Takes one JSON-RPC message per request and answers it in one JSON body, with no session and no event stream; GET and DELETE answer 405. As MCP's Streamable HTTP transport says, a request's Accept header names both application/json and text/event-stream; one that does not is answered 406. Needs any valid key; each tool needs the scope its area and hints give it. Every request is counted in the key's log as mcp. A request with an Origin header is refused.",
         "security": [
           {
             "bearer": []
@@ -4160,9 +4160,10 @@
         "name": "If-Match",
         "in": "header",
         "required": true,
-        "description": "The current version's ETag",
+        "description": "The current version's ETag: one strong entity-tag. Any other value, `*` and weak tags included, names no version and is refused 412.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^\"[0-9a-f]{32}\"$"
         }
       },
       "limit": {
@@ -4183,7 +4184,8 @@
         "required": false,
         "description": "The previous page's next, unchanged",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32}$"
         }
       },
       "since": {
@@ -4214,6 +4216,7 @@
         "schema": {
           "type": "integer",
           "minimum": 0,
+          "maximum": 9223372036854775807,
           "default": 0
         }
       },
@@ -4591,6 +4594,7 @@
               "string",
               "null"
             ],
+            "pattern": "^(0|[1-9][0-9]{0,8})[ymd]$",
             "description": "A period such as 7y, 18m or 90d; null or absent for the server default"
           }
         }
@@ -4650,7 +4654,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^(0|[1-9][0-9]{0,8})[ymd]$"
           }
         }
       },
@@ -4701,14 +4706,20 @@
             "type": "string"
           },
           "expires_in_days": {
-            "description": "The days until the key expires. Absent, the key expires in 90 days.",
-            "type": "integer",
+            "description": "The days until the key expires. Absent, the key expires in 90 days. Null is as absent.",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1,
             "maximum": 365
           },
           "no_expiry": {
-            "description": "True for a key that never expires; refused with bad-expiry when sent with expires_in_days, or when the configuration sets keys.no_expiry to false.",
-            "type": "boolean"
+            "description": "True for a key that never expires; refused with bad-expiry when sent with expires_in_days, or when the configuration sets keys.no_expiry to false. Null is as absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },

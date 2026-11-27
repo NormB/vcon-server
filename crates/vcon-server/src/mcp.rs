@@ -462,8 +462,10 @@ async fn admit(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     } else {
         match api::read_body(body, &parts.headers, &app.limits).await {
             Ok(body) => {
+                let json = is_json(&parts.headers);
                 parts.extensions.insert(caller);
-                next.run(Request::from_parts(parts, Body::from(body))).await
+                let answer = next.run(Request::from_parts(parts, Body::from(body))).await;
+                as_documented(answer, json)
             }
             Err(refused) => refused.into_response(),
         }
@@ -480,6 +482,28 @@ async fn admit(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     } else {
         Problem::AuditFailed.into_response()
     }
+}
+
+/// Whether the request's media type is application/json, parameters aside.
+fn is_json(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// The transport's answer, with the status openapi.json gives: it answers
+/// 415 for application/json that is no JSON-RPC message, which the
+/// document calls 400 (not one JSON-RPC message), keeping 415 for a body
+/// that is not application/json.
+fn as_documented(answer: Response, json: bool) -> Response {
+    if !(json && answer.status() == axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE) {
+        return answer;
+    }
+    let (mut parts, body) = answer.into_parts();
+    parts.status = axum::http::StatusCode::BAD_REQUEST;
+    Response::from_parts(parts, body)
 }
 
 #[cfg(test)]

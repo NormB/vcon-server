@@ -1,0 +1,66 @@
+# schemathesis's settings for the API schema fuzz (scripts/api_fuzz.py).
+#
+# Each status added below is an answer the server gives by a rule that
+# openapi.json states in prose and OpenAPI cannot state as a schema.
+# scripts/test_api_fuzz.py holds this file: every entry names an operation
+# of the document and a reason, and no other status is added.
+
+# 412: If-Match names no current version. That is the state of the vCon,
+# not the data of the request, and it is answered before the body is read.
+[checks.positive_data_acceptance]
+expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "429", "5xx"]
+
+[checks.negative_data_rejection]
+expected-statuses = ["400", "401", "403", "404", "405", "406", "409", "412", "415", "422", "428", "429", "5xx"]
+
+# view=masked must be the only parameter (http-api.md, "Masked view").
+[[operations]]
+include-path = "/vcons/{uuid}"
+include-method = "GET"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
+
+[[operations]]
+include-path = "/legal/vcons/{uuid}"
+include-method = "GET"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
+
+[[operations]]
+include-path = "/legal/vcons/{uuid}/versions/{version}"
+include-method = "GET"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
+
+# A vCon body is checked by the vCon's own rules (draft-ietf-vcon-vcon-core),
+# which the vcon crate's tests hold; the schema says only that it is an object.
+[[operations]]
+include-path = "/vcons"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
+[[operations]]
+include-path = "/vcons/{uuid}"
+include-method = "PUT"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
+# The idle limit is never above the absolute one (settings.rs).
+[[operations]]
+include-path = "/tenant/settings"
+include-method = "PUT"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
+# expires_in_days and no_expiry together are bad-expiry (NewKeyRequest).
+[[operations]]
+include-path = "/admin/tenants/{id}/keys"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
+[[operations]]
+include-path = "/tenant/keys"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
+# The Accept MCP's Streamable HTTP transport needs (the operation's
+# description); 406 without it.
+[[operations]]
+include-path = "/mcp"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "406", "409", "412", "429", "5xx"]

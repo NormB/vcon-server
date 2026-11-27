@@ -5112,6 +5112,32 @@ mod tests {
             );
         }
 
+        /// A time past the nanoseconds the catalog holds (about 1677 to
+        /// 2262) is still an RFC 3339 time, as openapi.json says: it was
+        /// 400 bad-query (API-FUZZ-9, found by the API schema fuzz). Such a
+        /// bound now means what it says of every stored vCon.
+        #[tokio::test]
+        async fn a_time_past_the_catalogs_range_bounds_as_it_says() {
+            let s = server().await;
+            let writer = s.key(&[Scope::Write]);
+            stored(&s, &writer, 1).await;
+            let reader = s.key(&[Scope::Read]);
+            let all = vec![uuid(1)];
+            let none = Vec::<String>::new();
+            for (query, want) in [
+                ("?since=2263-01-01T00%3A00%3A00Z", &none),
+                ("?until=2263-01-01T00%3A00%3A00Z", &all),
+                ("?since=1600-01-01T00%3A00%3A00Z", &all),
+                ("?until=1600-01-01T00%3A00%3A00Z", &none),
+                (
+                    "?since=9999-12-31T23%3A59%3A59Z&until=0001-01-01T00%3A00%3A00Z",
+                    &none,
+                ),
+            ] {
+                assert_eq!(&uuids(&page(&s, &reader, query).await), want, "{query}");
+            }
+        }
+
         #[tokio::test]
         async fn a_query_the_route_does_not_take_is_a_bad_query_and_recorded() {
             let s = server().await;
@@ -5408,6 +5434,9 @@ mod session_tests;
 
 #[cfg(test)]
 mod key_life_tests;
+
+#[cfg(test)]
+mod description_pattern;
 
 #[cfg(test)]
 mod site_pages {
@@ -5796,6 +5825,269 @@ mod openapi_description {
         );
         assert_eq!(doc["info"]["version"], env!("CARGO_PKG_VERSION"));
         assert!(doc["info"]["title"].as_str().is_some_and(|t| !t.is_empty()));
+    }
+
+    // Where the document allowed what the server refuses, found by the API
+    // schema fuzz (scripts/api_fuzz.py) and held here: API-FUZZ-1, 2, 3,
+    // 5, 6 and 8.
+
+    fn parameter(name: &str) -> &'static serde_json::Value {
+        &document()["components"]["parameters"][name]["schema"]
+    }
+
+    /// Whether `text` is one of `pattern`'s strings, for the patterns these
+    /// tests hold: `^`, then classes or literals each with an optional
+    /// `{n}` or `{m,n}`, then `$`. A pattern of another form fails the test
+    /// that reads it, so a change to it is seen.
+    fn matches(pattern: &str, text: &str) -> bool {
+        super::description_pattern::matches(pattern, text)
+            .unwrap_or_else(|| panic!("{pattern} is no pattern of the form these tests read"))
+    }
+
+    #[test]
+    fn the_audit_after_bound_is_the_largest_seq_the_server_reads() {
+        assert_eq!(
+            parameter("after")["maximum"].as_u64(),
+            Some(i64::MAX as u64),
+            "an after above i64::MAX is refused as bad-query"
+        );
+        assert!(
+            crate::audit::AuditQuery::new(Some(i64::MAX as u64), None).is_ok(),
+            "the maximum is read"
+        );
+        assert!(
+            crate::audit::AuditQuery::new(Some(i64::MAX as u64 + 1), None).is_err(),
+            "one more is not"
+        );
+    }
+
+    #[test]
+    fn a_vcon_sent_as_json_is_described_as_one_object() {
+        for (path, method) in [("/vcons", "post"), ("/vcons/{uuid}", "put")] {
+            let schema = &document()["paths"][path][method]["requestBody"]["content"]["application/json"]
+                ["schema"];
+            assert_eq!(
+                schema["type"], "object",
+                "{method} {path}: a body that is no object is 422 not-json"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cursor_pattern_is_the_text_of_every_cursor_and_nothing_else() {
+        let pattern = parameter("cursor")["pattern"]
+            .as_str()
+            .expect("a cursor pattern");
+        let uuid = uuid::Uuid::from_bytes([0xab; 16]);
+        let written = crate::store::Cursor::after(&crate::store::Listed {
+            uuid,
+            version: crate::ids::VersionId([7; 16]),
+            stored_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_at: time::OffsetDateTime::UNIX_EPOCH,
+        })
+        .to_string();
+        assert!(
+            matches(pattern, &written),
+            "{written}: a cursor the server writes"
+        );
+        for text in [
+            "",
+            "abc",
+            &written[1..],
+            &format!("{written}A"),
+            &written.replace('A', "+"),
+        ] {
+            assert!(
+                crate::store::Cursor::parse(text).is_none(),
+                "{text:?} is no cursor"
+            );
+            assert!(
+                !matches(pattern, text),
+                "{text:?}: the pattern refuses it too"
+            );
+        }
+        for text in ["A".repeat(32), "_-".repeat(16)] {
+            assert_eq!(
+                crate::store::Cursor::parse(&text).is_some(),
+                matches(pattern, &text),
+                "{text}: the server and the pattern agree"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_documents_the_accept_header_its_transport_needs() {
+        let op = &document()["paths"]["/mcp"]["post"];
+        assert!(lists("POST", "/mcp", 406), "406 without that Accept");
+        let said = op["description"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("application/json") && said.contains("text/event-stream"),
+            "the description names both media types: {said}"
+        );
+    }
+
+    #[test]
+    fn the_retention_pattern_is_the_parsers_rule() {
+        let pattern =
+            document()["components"]["schemas"]["NewTenant"]["properties"]["retention"]["pattern"]
+                .as_str()
+                .expect("a retention pattern");
+        for text in ["7y", "18m", "90d", "0d", "999999999y"] {
+            assert!(
+                crate::retention::Retention::parse(text).is_some(),
+                "{text} parses"
+            );
+            assert!(matches(pattern, text), "{text}: the pattern takes it");
+        }
+        for text in ["", "y", "07y", "7w", "-7d", "7 d", "1000000000d", "7Y"] {
+            assert!(!matches(pattern, text), "{text:?}: the pattern refuses it");
+        }
+        let patch = &document()["components"]["schemas"]["NewRetention"]["properties"]["retention"]
+            ["pattern"];
+        assert_eq!(
+            patch.as_str(),
+            Some(pattern),
+            "the change of a tenant says the same"
+        );
+    }
+
+    /// The server reads a null expiry member as an absent one, as
+    /// key_life_tests::null_expiry_fields_are_as_absent_ones holds since
+    /// keys had an expiry; the document said neither is nullable.
+    #[test]
+    fn a_null_expiry_member_is_described_as_an_absent_one() {
+        let members = &document()["components"]["schemas"]["NewKeyRequest"]["properties"];
+        for (name, kind) in [("expires_in_days", "integer"), ("no_expiry", "boolean")] {
+            assert_eq!(
+                members[name]["type"],
+                serde_json::json!([kind, "null"]),
+                "{name}"
+            );
+            let said = members[name]["description"].as_str().unwrap_or_default();
+            assert!(said.contains("Null is as absent"), "{name}: {said}");
+        }
+    }
+
+    #[test]
+    fn if_match_is_described_as_one_strong_tag_of_a_version() {
+        let pattern = parameter("ifMatch")["pattern"]
+            .as_str()
+            .expect("an If-Match pattern");
+        let tag = entity_tag(crate::ids::VersionId([0x5a; 16]));
+        assert!(matches(pattern, &tag), "{tag}: the ETag the server answers");
+        for text in [
+            "",
+            "*",
+            "W/\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\"",
+            "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        ] {
+            assert!(
+                !matches(pattern, text),
+                "{text:?}: names no version this server replaces"
+            );
+        }
+    }
+
+    /// Every entry of contract/accepted.json is a breaking change of the
+    /// document that the server already refused: its proof, a request the
+    /// document at that tag allowed, is sent here and answered with the
+    /// status and problem type the entry gives (scripts/contract_diff.py,
+    /// ACCEPTED_PATH).
+    #[tokio::test]
+    async fn accepted_contract_changes_are_refusals() {
+        use crate::access::{Scope, Scopes};
+        let text = std::fs::read_to_string(format!(
+            "{}/../../contract/accepted.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("contract/accepted.json");
+        let accepted: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let entries = accepted["entries"].as_array().expect("entries");
+        let s = server().await;
+        let operator = s
+            .tenants
+            .create_key(
+                crate::audit::Actor::Cli,
+                None,
+                Scopes::of(&[Scope::Admin]),
+                "op",
+            )
+            .expect("an operator key")
+            .token;
+        let writer = s.key(&[Scope::Write]);
+        let a4 = std::fs::read(format!(
+            "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("A.4");
+        let uuid = serde_json::from_slice::<serde_json::Value>(&a4).expect("A.4 is JSON")["uuid"]
+            .as_str()
+            .expect("a uuid")
+            .to_owned();
+        let stored = s
+            .client()
+            .post(s.url("/vcons"))
+            .bearer_auth(&writer)
+            .header("content-type", "application/vcon")
+            .body(a4)
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(
+            stored.status(),
+            201,
+            "the vCon the proofs replace is stored"
+        );
+        let etag = stored.headers()["etag"].to_str().expect("a tag").to_owned();
+        let fill = |text: &str| {
+            text.replace("{tenant}", &s.tenant.to_string())
+                .replace("{uuid}", &uuid)
+                .replace("{etag}", &etag)
+        };
+        assert!(!entries.is_empty(), "the file holds entries");
+        for entry in entries {
+            let proof = &entry["proof"];
+            let token = match proof["key"].as_str().expect("a key") {
+                "operator" => operator.clone(),
+                "write" => writer.clone(),
+                "read" => s.key(&[Scope::Read]),
+                "audit" => s.key(&[Scope::Audit]),
+                other => panic!("{other} is no key these proofs know"),
+            };
+            let method = Method::from_bytes(proof["method"].as_str().expect("a method").as_bytes())
+                .expect("a method");
+            let mut request = s
+                .client()
+                .request(
+                    method,
+                    s.url(&fill(proof["path"].as_str().expect("a path"))),
+                )
+                .bearer_auth(token);
+            if let Some(tag) = proof["if_match"].as_str() {
+                request = request.header("if-match", fill(tag));
+            }
+            if let Some(body) = proof["body"].as_str() {
+                request = request
+                    .header(
+                        "content-type",
+                        proof["content_type"].as_str().expect("a content type"),
+                    )
+                    .body(body.to_owned());
+            }
+            let answer = request.send().await.expect("an answer");
+            let status = answer.status().as_u16();
+            let change = entry["change"].as_str().unwrap_or_default();
+            assert_eq!(
+                Some(u64::from(status)),
+                proof["status"].as_u64(),
+                "{change}"
+            );
+            assert_eq!(
+                super::tests::pipeline::problem(answer).await,
+                proof["problem"].as_str().expect("a problem type"),
+                "{change}"
+            );
+        }
     }
 
     #[test]

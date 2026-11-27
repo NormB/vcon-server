@@ -49,15 +49,27 @@ pub(crate) fn kind(content_type: Option<&str>) -> Option<Kind> {
     }
 }
 
+/// One report of a reports body: a JSON object, whatever it holds.
+type Report = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+
 /// Whether `body` is JSON of the shape `kind` has: one object for a
-/// violation, one array for reports. Nothing is kept of what it holds.
+/// violation, one array of objects for reports. Nothing is kept of what
+/// it holds.
 pub(crate) fn well_formed(kind: Kind, body: &[u8]) -> bool {
     let opens = match kind {
         Kind::Violation => b'{',
         Kind::Reports => b'[',
     };
     let first = body.iter().find(|byte| !byte.is_ascii_whitespace());
-    first == Some(&opens) && serde_json::from_slice::<serde::de::IgnoredAny>(body).is_ok()
+    if first != Some(&opens) {
+        return false;
+    }
+    match kind {
+        Kind::Violation => serde_json::from_slice::<serde::de::IgnoredAny>(body).is_ok(),
+        // Every report is an object (openapi.json); only the names are kept
+        // while it is read, and then dropped.
+        Kind::Reports => serde_json::from_slice::<Vec<Report>>(body).is_ok(),
+    }
 }
 
 /// Takes one report. The answer is 204, or the problem that refused it:
@@ -340,6 +352,23 @@ mod tests {
         );
     }
 
+    /// openapi.json says reports are an array of objects; `[[null, null]]`
+    /// was answered 204 (API-FUZZ-4, found by the API schema fuzz).
+    #[test]
+    fn reports_whose_items_are_not_objects_have_the_wrong_shape() {
+        for body in [&b"[[null, null]]"[..], b"[1]", b"[{}, \"x\"]", b"[null]"] {
+            assert!(
+                !well_formed(Kind::Reports, body),
+                "{}: every report is an object",
+                String::from_utf8_lossy(body)
+            );
+        }
+        assert!(
+            well_formed(Kind::Reports, b"[{}, {\"type\": \"csp-violation\"}]"),
+            "objects are reports"
+        );
+    }
+
     #[test]
     fn a_body_that_is_not_json_has_no_shape() {
         for kind in [Kind::Violation, Kind::Reports] {
@@ -373,14 +402,16 @@ mod tests {
 
     #[test]
     fn json_nested_five_thousand_deep_is_read_without_a_panic() {
-        let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
-        // The body is skipped, not built, so depth costs no stack.
+        // One report, an object, whose member holds the depth: what a
+        // report holds is skipped, not built, so depth costs no stack.
+        let deep = format!("[{{\"a\":{}{}}}]", "[".repeat(5000), "]".repeat(5000));
         assert!(
             well_formed(Kind::Reports, deep.as_bytes()),
-            "5000 arrays deep"
+            "5000 arrays deep in a report"
         );
+        let short = deep.replacen(']', "", 1);
         assert!(
-            !well_formed(Kind::Reports, &deep.as_bytes()[..9999]),
+            !well_formed(Kind::Reports, short.as_bytes()),
             "and one bracket short"
         );
     }

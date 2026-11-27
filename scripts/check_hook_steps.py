@@ -68,6 +68,7 @@ CI_ONLY = {
     "scripts/scale-run.sh": "stores 100,000 vCons in a live server built in release mode (the three phases of the pilot of 10,000 took 35 s here on 2026-11-20); crates/vcon-scale/tests, which the hook runs, test the harness's rules",
     "scripts/perf_gate.py measure": "runs eight release servers under valgrind (x86_64 counts; the baseline is CI's arch); the hook runs scripts/test_perf_gate.py, which tests every rule",
     "scripts/perf_gate.py compare": "compares the counts `measure` wrote in the same job with the baseline; the hook runs scripts/test_perf_gate.py, which tests the comparison",
+    "scripts/api_fuzz.py run": "runs the pinned schemathesis against a live server for each key; the hook runs scripts/test_api_fuzz.py, which tests every rule and the hooks",
     "scripts/docs_test.py run": "runs a how-to scenario in a container, against a built server",
     "scripts/fuzz.sh run": "runs a fuzz target for a fixed time on the nightly toolchain",
     "scripts/fuzz.sh plant": "plants a panic and runs a fuzz target until it finds it",

@@ -180,8 +180,15 @@ impl Store {
 /// nanoseconds hold.
 fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
     let at = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| BadQuery)?;
-    i64::try_from(at.unix_timestamp_nanos()).map_err(|_| BadQuery)?;
-    Ok(at.to_offset(time::UtcOffset::UTC))
+    // The catalog holds a store time as i64 nanoseconds, about 1677 to
+    // 2262. A bound past either end says the same of every time it holds
+    // as that end does, so it is taken as that end.
+    let nanos = at.unix_timestamp_nanos();
+    let held = nanos.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+    if held == nanos {
+        return Ok(at.to_offset(time::UtcOffset::UTC));
+    }
+    OffsetDateTime::from_unix_timestamp_nanos(held).map_err(|_| BadQuery)
 }
 
 fn rfc3339(at: OffsetDateTime) -> String {
@@ -387,10 +394,25 @@ mod tests {
                 "{time}"
             );
         }
-        // Valid RFC 3339, but past what the catalog's nanoseconds hold.
+        // Valid RFC 3339, but past what the catalog's nanoseconds hold: the
+        // end of that range (API-FUZZ-9; it was BadQuery, which
+        // openapi.json's date-time does not say).
+        let last = OffsetDateTime::from_unix_timestamp_nanos(i128::from(i64::MAX)).expect("a time");
+        let first =
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(i64::MIN)).expect("a time");
         assert_eq!(
-            ListQuery::new(None, None, Some("2263-01-01T00:00:00Z"), None),
-            Err(BadQuery)
+            ListQuery::new(
+                None,
+                None,
+                Some("2263-01-01T00:00:00Z"),
+                Some("1600-01-01T00:00:00Z")
+            ),
+            Ok(ListQuery {
+                since: Some(last),
+                until: Some(first),
+                ..query(100)
+            }),
+            "each taken as the end it is past"
         );
     }
 

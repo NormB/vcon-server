@@ -537,7 +537,15 @@ changed. The script exits 0 when no change is breaking,
   of the older release. In a pull request, make the change additive: add
   an optional parameter or member in place of a required one, and keep the
   old member beside a new one. From 1.0 on, a change that must break a
-  client waits for a new major version.
+  client waits for a new major version. A change that only corrects the
+  document to what the server already did (it refused the value all
+  along) is listed in `contract/accepted.json`. Each entry gives the
+  change line as the script prints it, the release tag it is against, the
+  reason, and a proof: a request the document at the tag allowed, with
+  the status and problem type the server refuses it with. A test of the
+  server sends every proof. The script then prints the change as
+  `accepted`. An entry against an older tag than the newest release, or
+  one that matches no change, fails the check: delete it.
 - **`'v9' names no commit; nothing was decided`.** The clone has no such
   tag: run `git fetch --tags`, and check the name with `git tag`.
 - **`is not local to the document; nothing was decided`.** A `$ref` names

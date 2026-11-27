@@ -2100,5 +2100,122 @@ class AuditEdges(unittest.TestCase):
         self.assertIn("an audit snapshot has no `members` or `actions` list; nothing was decided", err, err)
 
 
+LINE = "breaking GET /audit query after $: maximum lowered to 9223372036854775807"
+PROOF = {"key": "audit", "method": "GET", "path": "/audit?after=9223372036854775808", "status": 400,
+         "problem": "bad-query"}
+
+
+def entry(**more):
+    e = {"against": "v1", "surface": "openapi", "change": LINE, "reason": "the server read after as i64",
+         "proof": dict(PROOF)}
+    e.update(more)
+    return e
+
+
+def audit_break():  # not breaking(changes), the counter above
+    return cd.Change("breaking", "GET /audit query after $", "maximum lowered to 9223372036854775807")
+
+
+class Accepted(unittest.TestCase):
+    """contract/accepted.json: a breaking change of the document that the
+    server already refused is accepted, with its reason and its proof, a
+    request crates/vcon-server/src/api.rs sends to show the refusal; only
+    against the release tag it names."""
+
+    def test_a_listed_change_is_accepted_not_breaking(self):
+        got, problems = cd.accept("openapi", [audit_break()], [entry()], "v1")
+        self.assertEqual([c.kind for c in got], ["accepted"], "accepted")
+        self.assertEqual(problems, [], "nothing else")
+
+    def test_an_accepted_change_is_not_counted_as_breaking(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            n = cd._report("openapi", [cd.Change("accepted", "GET /audit query after $", "x")])
+        self.assertEqual(n, 0, out.getvalue())
+        self.assertIn("openapi: accepted GET /audit query after $: x", out.getvalue(), "printed as accepted")
+
+    def test_another_change_stays_breaking(self):
+        other = cd.Change("breaking", "GET /vcons query cursor $", "pattern changed")
+        got, _ = cd.accept("openapi", [audit_break(), other], [entry()], "v1")
+        self.assertEqual([c.kind for c in got], ["accepted", "breaking"], "only the listed one")
+
+    def test_an_entry_of_another_surface_accepts_nothing_here(self):
+        got, problems = cd.accept("openapi", [audit_break()], [entry(surface="cli")], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "the surface is part of the match")
+        self.assertEqual(problems, [], "the cli entry is checked on the cli surface")
+
+    def test_an_entry_against_an_older_tag_is_stale_and_fails(self):
+        got, problems = cd.accept("openapi", [audit_break()], [entry(against="v0")], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "not accepted")
+        self.assertEqual(len(problems), 1, "the stale entry is named")
+        self.assertIn("v0", problems[0], "with its tag")
+
+    def test_an_entry_that_matches_no_change_fails(self):
+        _, problems = cd.accept("openapi", [], [entry()], "v1")
+        self.assertEqual(len(problems), 1, "an entry for a change that is not there")
+        self.assertIn(LINE, problems[0], "named")
+
+    def test_an_additive_change_is_not_matched(self):
+        add = cd.Change("additive", "GET /audit query after $", "maximum lowered to 9223372036854775807")
+        got, problems = cd.accept("openapi", [add], [entry()], "v1")
+        self.assertEqual([c.kind for c in got], ["additive"], "left as it is")
+        self.assertEqual(len(problems), 1, "and the entry matched nothing")
+
+    def test_an_entry_without_a_reason_is_refused(self):
+        with self.assertRaises(cd.ContractError, msg="a reason is the review"):
+            cd.accept("openapi", [audit_break()], [entry(reason="")], "v1")
+
+    def test_an_entry_without_a_proof_is_refused(self):
+        e = entry()
+        del e["proof"]
+        with self.assertRaises(cd.ContractError, msg="a test proves each entry"):
+            cd.accept("openapi", [audit_break()], [e], "v1")
+
+    def test_a_proof_without_its_status_or_problem_is_refused(self):
+        for name in ("status", "problem", "method", "path", "key"):
+            e = entry()
+            del e["proof"][name]
+            with self.assertRaises(cd.ContractError, msg=f"no {name}"):
+                cd.accept("openapi", [audit_break()], [e], "v1")
+
+    def test_a_proof_that_is_not_a_refusal_is_refused(self):
+        e = entry()
+        e["proof"]["status"] = 200
+        with self.assertRaises(cd.ContractError, msg="an accepted change is one the server refused"):
+            cd.accept("openapi", [audit_break()], [e], "v1")
+
+    def test_against_reads_the_file_and_exits_0_when_every_breaking_change_is_accepted(self):
+        new = changed(lambda d: d["paths"].pop("/vcons/{uuid}"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, new, ["a.md"])
+            line = "breaking GET /vcons/{uuid}: operation removed"
+            (root / "contract").mkdir(exist_ok=True)
+            (root / cd.ACCEPTED_PATH).write_text(json.dumps({"entries": [entry(change=line)]}))
+            fake = FakeGit({("v1", cd.OPENAPI_PATH): json.dumps(BASE), ("v1", cd.PROBLEMS_PATH): ["a.md"]})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cd.against("v1", root, fake)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertIn("openapi: accepted GET /vcons/{uuid}: operation removed", out.getvalue(), "printed")
+
+    def test_against_with_a_stale_entry_exits_1_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, BASE, ["a.md"])
+            (root / "contract").mkdir(exist_ok=True)
+            (root / cd.ACCEPTED_PATH).write_text(json.dumps({"entries": [entry(against="v0")]}))
+            fake = FakeGit({("v1", cd.OPENAPI_PATH): json.dumps(BASE), ("v1", cd.PROBLEMS_PATH): ["a.md"]})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cd.against("v1", root, fake)
+        self.assertEqual(rc, 1, out.getvalue())
+        self.assertIn("stale", out.getvalue(), out.getvalue())
+
+    def test_the_file_in_the_tree_names_the_newest_release_and_proves_each_entry(self):
+        data = json.loads((ROOT / cd.ACCEPTED_PATH).read_text(encoding="utf-8"))
+        for e in data["entries"]:
+            self.assertIn(e["surface"], cd.KINDS, e)
+            cd.accept(e["surface"], [], [e], e["against"])  # its form; matching is the job's
+
+
 if __name__ == "__main__":
     unittest.main()

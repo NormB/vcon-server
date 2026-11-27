@@ -1314,6 +1314,53 @@ of the new version: fix the code, as for any other alert.
   `scripts/test_perf_gate.py`, run by the commit hook, tests every rule
   without valgrind.
 
+### The API schema fuzz
+
+- **Purpose.** The `API schema fuzz against a live server` job of
+  `.github/workflows/ci.yml` runs [schemathesis](https://schemathesis.readthedocs.io/)
+  against a server built from the commit, from the OpenAPI document that
+  server serves at `/openapi.json`. It fails on a 5xx answer, an answer
+  the document does not describe (status, content type, headers or body),
+  invalid input accepted, and the rules of this server below.
+- **What it runs.** `scripts/api_fuzz.py run` makes a fresh server with
+  two tenants, A and B, stores a vCon in each with a marker made at random
+  for the run, and runs `st run` once per key:
+  - `full`: a key of A with every tenant scope;
+  - `read`: a key of A with `read` alone, which may change or administer
+    nothing: such an operation answered 2xx fails;
+  - `operator`: the operator key;
+  - `none`: no key, where every operation the document marks with a
+    security requirement must answer 401.
+
+  Every pass also checks that no answer carries B's marker or B's vCon
+  uuid, and that a masked view (`view=masked`) never carries A's content
+  marker (`scripts/api_fuzz_hooks.py`). The seed (1) and the examples per
+  operation (50) are fixed, and schemathesis keeps no examples between
+  runs (`--generation-database none`), so a run is repeatable.
+- **Prerequisites.** Python 3.12, `openssl`, a build of `vcon-server`, and
+  the pinned schemathesis tree: every package by version and sha256 in
+  `scripts/schemathesis-requirements.txt` (Dependabot's `pip` entry for
+  `/scripts` proposes its updates).
+- **Steps.** From the top of the clone:
+
+  ```sh
+  python3 -m venv .st
+  .st/bin/pip install --require-hashes --no-deps --only-binary :all: -r scripts/schemathesis-requirements.txt
+  cargo build --locked -p vcon-server
+  .st/bin/python -I scripts/api_fuzz.py run --server target/debug/vcon-server --st .st/bin/st --reports api-fuzz-reports
+  ```
+
+- **Verify.** Each pass prints `api-fuzz: pass <name>` and schemathesis's
+  summary, then `api-fuzz: every pass passed`, exit 0.
+- **Troubleshoot.** Exit 1 names each pass that failed; schemathesis
+  prints each failure with a `curl` command that reproduces it, and the
+  pass's JUnit and NDJSON reports are under `api-fuzz-reports/<pass>` (in
+  CI, the `api-fuzz-reports` artifact). A failure is a defect: its fix
+  starts with a test in the server's own suite that fails the same way.
+  Exit 2: the server could not be made, and the message says why.
+  `scripts/test_api_fuzz.py`, run by the commit hook, tests the rules and
+  the hooks without schemathesis.
+
 ### Runner images
 
 Every job names a fixed runner image: `ubuntu-24.04`, or

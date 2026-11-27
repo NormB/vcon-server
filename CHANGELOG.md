@@ -59,6 +59,21 @@ All notable changes to this project are recorded here. The format follows
     a finite `LimitMEMLOCK` can now be computed.
   - Docs:
     [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
+- **`POST /console/csp-report` refuses reports whose items are not objects.**
+  - Effect: A reports body such as `[[null, null]]` is answered 400, as
+    openapi.json says; a browser's reports are objects and still get 204.
+- **openapi.json now states rules the server already applied.**
+  - Effect: Clients and fuzzers see the limits of `after`, cursors,
+    retention, `If-Match`, vCon JSON bodies, the /mcp Accept header and null
+    key expiry fields.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+- **`GET /vcons` takes a `since` or `until` past 2262 or before 1677.**
+  - Was: Such a time, valid RFC 3339, was answered 400 bad-query.
+  - Effect: It bounds the list as it says: a `since` past 2262 lists
+    nothing, an `until` past it bounds nothing.
+- **`POST /mcp` answers 400 to JSON that is no JSON-RPC message.**
+  - Was: It answered 415, which says the body is not application/json.
+  - Effect: 415 is left for a body of another media type.
 
 ## [0.4.19] - 2026-11-27
 

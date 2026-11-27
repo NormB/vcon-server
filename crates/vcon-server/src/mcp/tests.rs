@@ -223,6 +223,41 @@ pub(super) fn list_tools() -> Value {
     json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
 }
 
+/// JSON that is no JSON-RPC message, sent as application/json, was 415,
+/// which openapi.json gives only for a body that is not application/json
+/// (API-FUZZ-10, found by the API schema fuzz). It is 400, the document's
+/// answer for a body that is no message.
+#[tokio::test]
+async fn json_that_is_no_json_rpc_message_is_400() {
+    let s = server().await;
+    let token = s.key(&[Scope::Read]);
+    for body in [json!({}), json!([]), json!(7), json!({"jsonrpc": "2.0"})] {
+        let a = s.post(Some(&token), &body, &[]).await;
+        assert_eq!(a.status, 400, "{body}: {:?}", a.body);
+    }
+    let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+    assert_eq!(
+        s.post(Some(&token), &ping, &[]).await.status,
+        200,
+        "a message is still answered"
+    );
+    let plain = s
+        .client()
+        .post(s.url())
+        .header("content-type", "text/plain")
+        .header("accept", "application/json, text/event-stream")
+        .header("authorization", format!("Bearer {token}"))
+        .body(ping.to_string())
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(
+        plain.status().as_u16(),
+        415,
+        "a body that is not application/json is still 415"
+    );
+}
+
 #[tokio::test]
 async fn the_handshake_names_vcon_server_and_offers_tools_only() {
     let s = server().await;

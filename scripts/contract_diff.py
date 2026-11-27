@@ -884,6 +884,64 @@ SNAPSHOTS = (("cli", CLI_PATH, cli_changes), ("config", CONFIG_PATH, config_chan
              ("formats", FORMATS_PATH, formats_changes), ("audit", AUDIT_PATH, audit_changes))
 
 
+# Breaking changes a reviewed commit accepts against one release tag: a
+# correction of the document to what the server already did. Each entry
+# names the change as this script prints it, the tag, the reason, and its
+# proof: a request the server refuses with the status and problem type
+# given, which crates/vcon-server/src/api.rs
+# (accepted_contract_changes_are_refusals) sends to a server.
+ACCEPTED_PATH = "contract/accepted.json"
+PROOF_KEYS = ("key", "method", "path", "status", "problem")
+
+
+def accept(label: str, changes: list[Change], entries: list, ref: str):
+    """(changes with each listed breaking one made `accepted`, problems):
+    a problem is an entry of this surface against another tag (stale once
+    a newer release is the baseline) or one that matches no change."""
+    problems = []
+    out = list(changes)
+    for e in entries:
+        if not str(e.get("reason", "")).strip():
+            raise ContractError(f"an accepted change has no reason: {e.get('change')!r}")
+        proof = e.get("proof")
+        if not isinstance(proof, dict) or any(k not in proof for k in PROOF_KEYS):
+            raise ContractError(f"an accepted change has no proof with {', '.join(PROOF_KEYS)}: {e.get('change')!r}")
+        if not (isinstance(proof["status"], int) and 400 <= proof["status"] < 500):
+            raise ContractError(f"the proof of {e.get('change')!r} is no refusal: status {proof['status']!r}")
+        if e.get("surface") != label:
+            continue
+        if e.get("against") != ref:
+            problems.append(f"stale accepted change against {e.get('against')}, the baseline is {ref}: "
+                            f"delete it from {ACCEPTED_PATH}: {e.get('change')}")
+            continue
+        matched = False
+        for i, c in enumerate(out):
+            if c.kind == "breaking" and f"{c.kind} {c.path}: {c.message}" == e.get("change"):
+                out[i] = Change("accepted", c.path, c.message)
+                matched = True
+        if not matched:
+            problems.append(f"{ACCEPTED_PATH} accepts a change that is not there: {e.get('change')}")
+    return out, problems
+
+
+def _accepted_entries(root) -> list:
+    path = pathlib.Path(root) / ACCEPTED_PATH
+    if not path.exists():
+        return []
+    entries = json.loads(path.read_text(encoding="utf-8")).get("entries")
+    if not isinstance(entries, list):
+        raise ContractError(f"{ACCEPTED_PATH} has no `entries` list")
+    return entries
+
+
+def _report_accepting(label: str, changes: list[Change], entries: list, ref: str) -> int:
+    changes, problems = accept(label, changes, entries, ref)
+    n = _report(label, changes)
+    for p in problems:
+        print(f"{label}: {p}")
+    return n + len(problems)
+
+
 def _report(label: str, changes: list[Change]) -> int:
     prefix = f"{label}: " if label else ""
     for c in changes:
@@ -904,26 +962,29 @@ def against(ref: str, root, git) -> int:
         return 2
     broken = 0
     try:
+        entries = _accepted_entries(root)
         rc, text = git(["show", f"{ref}:{OPENAPI_PATH}"])
         if rc != 0:
             print(f"openapi: no baseline at {ref}")
         else:
             new = json.loads((root / OPENAPI_PATH).read_text(encoding="utf-8"))
-            broken += _report("openapi", openapi_changes(json.loads(text), new))
+            broken += _report_accepting("openapi", openapi_changes(json.loads(text), new), entries, ref)
         rc, text = git(["ls-tree", "--name-only", ref, "--", PROBLEMS_PATH + "/"])
         old_names = [line.rsplit("/", 1)[-1] for line in text.splitlines() if line]
         if rc != 0 or not old_names:
             print(f"problems: no baseline at {ref}")
         else:
             new_names = os.listdir(root / PROBLEMS_PATH)
-            broken += _report("problems", problem_changes(problem_slugs(old_names), problem_slugs(new_names)))
+            broken += _report_accepting(
+                "problems", problem_changes(problem_slugs(old_names), problem_slugs(new_names)), entries, ref
+            )
         for label, path, changes in SNAPSHOTS:
             rc, text = git(["show", f"{ref}:{path}"])
             if rc != 0:
                 print(f"{label}: no baseline at {ref}")
             else:
                 new = json.loads((root / path).read_text(encoding="utf-8"))
-                broken += _report(label, changes(json.loads(text), new))
+                broken += _report_accepting(label, changes(json.loads(text), new), entries, ref)
     except (OSError, ValueError, ContractError) as e:
         print(f"contract_diff: {e}; nothing was decided", file=sys.stderr)
         return 2
