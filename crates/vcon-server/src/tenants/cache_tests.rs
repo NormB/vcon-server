@@ -402,6 +402,42 @@ fn a_close_whose_sync_failed_is_counted_and_the_store_still_drops() {
     assert!(weak.upgrade().is_none(), "dropped all the same");
 }
 
+/// Every acknowledged write waited for its own syncs before its answer
+/// (a catalog commit, backend/local.rs `commit`; an object, `put`), so a
+/// close only reports: a failed close loses nothing a request was told
+/// is stored, even through a crash right after it.
+#[test]
+fn a_write_acknowledged_before_a_failed_close_survives_a_crash() {
+    let mut f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    let (found, body) = vcon(UUID, "acknowledged");
+    f.tenants
+        .store(id)
+        .expect("store")
+        .create(&caller(), &found, &body)
+        .expect("acknowledged");
+    f.tenants
+        .hooks
+        .close_results
+        .lock()
+        .expect("hook")
+        .push(Err(crate::store::StoreError::Io));
+    f.tenants.set_cache_bounds(idle(1));
+    later(&f, 2);
+    assert_eq!(f.tenants.close_idle().failed, 1, "the close failed");
+    f.restart();
+    assert_eq!(
+        f.tenants
+            .store(id)
+            .expect("opens after the crash")
+            .get(&caller(), found.uuid)
+            .expect("still there")
+            .body,
+        body,
+        "the acknowledged vCon reads back"
+    );
+}
+
 #[test]
 fn a_tenant_being_removed_is_not_closed_and_still_refuses_requests() {
     let f = fixture();

@@ -63,6 +63,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `keys.no_expiry` | Whether a key may be made with no expiry (`"no_expiry": true`, or `key create --no-expiry`). With `false`, such a request is refused with [`bad-expiry`](@/problems/bad-expiry.md), and every new key expires within 365 days. Keys made earlier are not changed | `true` |
 | `key_wrap.backend` | The backend that holds the root key. This release has one, `file`: the master key file `master_key`. Any other name is refused at start, and a key backend's name says it is not in this release | `file` |
 | `key_wrap.start_parallel` | How many tenant keys a start unwraps at once, from 1 to 64 | `8` |
+| `key_wrap.idle_close_after` | Seconds, from 1 to 31536000, after which a tenant's Store that no request used is closed and its keys dropped; the next request opens it again | none: a Store stays open |
+| `key_wrap.max_open_tenants` | How many tenants' Stores may be open at once, from 1 to 1000000; past it, the least recently used one that no request holds is closed | none: no limit |
 | `limits.body` | Largest request body, in bytes | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
 | `limits.connections` | Most connections a listener holds at once, from 1 to 65536. At that number the listener takes no more until one ends | `512` |

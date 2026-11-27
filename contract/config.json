@@ -115,6 +115,16 @@
       "required": "no",
       "type": "string"
     },
+    "key_wrap.idle_close_after": {
+      "default": "none",
+      "required": "no",
+      "type": "integer"
+    },
+    "key_wrap.max_open_tenants": {
+      "default": "none",
+      "required": "no",
+      "type": "integer"
+    },
     "key_wrap.start_parallel": {
       "default": "`8`",
       "required": "no",

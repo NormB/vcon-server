@@ -233,23 +233,33 @@ fn open_on(
         RegistryError::WrongDatabaseKey => ServeError::WrongDatabaseKey,
         other => ServeError::Open(other),
     })?;
+    examine_at_start(&tenants, config)?;
+    Ok(tenants)
+}
+
+/// The checks a start makes of the opened registry before it listens:
+/// every tenant's data under its current key, and no packed version
+/// without Parquet storage.
+fn examine_at_start(tenants: &Tenants, config: &Config) -> Result<(), ServeError> {
     tenants.set_start_parallel(config.key_wrap.start_parallel);
-    let order = tenants.key_order().map_err(ServeError::Registry)?;
+    // Set before the key check, which opens every tenant's Store: with
+    // max_open_tenants each open past it closes the least recently used.
+    tenants.set_cache_bounds(config.key_wrap.cache_bounds());
+    // Packed versions need Parquet storage kept on: nothing turns them
+    // back into objects, and only with it is the bucket checked for what
+    // would keep a purged row's bytes. They are counted in the key
+    // check's own pass, so each Store opens once even under the cap.
+    let parquet_off = config.storage.parquet.is_none();
+    let (order, packed) = tenants
+        .key_order_and_packed(parquet_off)
+        .map_err(ServeError::Registry)?;
     if !order.is_sound() {
         return Err(ServeError::KeysOutOfOrder(order));
     }
-    // Packed versions need Parquet storage kept on: nothing turns them
-    // back into objects, and only with it is the bucket checked for what
-    // would keep a purged row's bytes.
-    if config.storage.parquet.is_none() {
-        let tenants = tenants
-            .tenants_with_packed_versions()
-            .map_err(ServeError::Registry)?;
-        if tenants > 0 {
-            return Err(ServeError::ParquetRemoved { tenants });
-        }
+    if packed > 0 {
+        return Err(ServeError::ParquetRemoved { tenants: packed });
     }
-    Ok(tenants)
+    Ok(())
 }
 
 /// Serves the opened registry until `shutdown` completes or a listener
@@ -325,6 +335,7 @@ async fn serve_opened(
         ROTATION_CHECK,
         move |_| warn_if_rotation_overdue(&watched, rotation_warn),
     ));
+    jobs.extend(key_cache_job(&tenants));
     // With an operator listener each listener serves one kind of key;
     // without one, the one listener serves both.
     let (halt, halted) = tokio::sync::watch::channel(());
@@ -850,6 +861,31 @@ pub(crate) fn overdue_backlog(
     Ok(rotation_overdue(&backlog, rotation_warn, now).then_some(backlog))
 }
 
+/// How often the "key cache" job closes the Stores past the bounds, None
+/// when no bound is set: half of `idle_close_after`, from 1 s to 60 s, so
+/// a Store closes at most half the bound late; 60 s with only
+/// `max_open_tenants`, whose opens trim at once and whose passes close
+/// what a held Store kept open.
+fn key_cache_interval(bounds: crate::tenants::CacheBounds) -> Option<Duration> {
+    const MOST: Duration = Duration::from_secs(60);
+    match (bounds.idle_close_after, bounds.max_open_tenants) {
+        (Some(idle), _) => Some((idle / 2).clamp(Duration::from_secs(1), MOST)),
+        (None, Some(_)) => Some(MOST),
+        (None, None) => None,
+    }
+}
+
+/// The "key cache" job: with `key_wrap.idle_close_after` or
+/// `max_open_tenants`, it closes the Stores past them, their keys dropped,
+/// at [`key_cache_interval`]; None without a bound.
+fn key_cache_job(tenants: &Arc<Tenants>) -> Option<Background> {
+    let interval = key_cache_interval(tenants.cache_bounds())?;
+    let cached = tenants.clone();
+    Some(Background::start("key cache", interval, move |_| {
+        cached.close_idle();
+    }))
+}
+
 /// Logs a warning, with counts only, when key rotation is overdue.
 fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
     match overdue_backlog(tenants, rotation_warn) {
@@ -1019,6 +1055,23 @@ mod tests {
             "key_wrap.start_parallel reaches the start's key check"
         );
         drop(started);
+        let mut bounded = config.clone();
+        let fourth = tempfile::tempdir().expect("temp dir");
+        bounded.data_dir = fourth.path().to_owned();
+        bounded.key_wrap.idle_close_after = Some(Duration::from_secs(900));
+        bounded.key_wrap.max_open_tenants = std::num::NonZeroUsize::new(64);
+        let started = open_or_give_up(
+            &bounded,
+            Key::generate().expect("key"),
+            &crate::backend::Catalogs::Local,
+        )
+        .expect("a start opens a new registry");
+        assert_eq!(
+            started.cache_bounds(),
+            bounded.key_wrap.cache_bounds(),
+            "key_wrap.idle_close_after and max_open_tenants reach the registry before its key check"
+        );
+        drop(started);
         assert!(
             tenants.no_expiry_allowed(),
             "before the configuration is applied a key may have no expiry"
@@ -1066,6 +1119,261 @@ mod tests {
             synchronous, 1,
             "NORMAL: the served tenant's commits share a group sync"
         );
+    }
+
+    fn bounds(idle: Option<u64>, cap: Option<usize>) -> crate::tenants::CacheBounds {
+        crate::tenants::CacheBounds {
+            idle_close_after: idle.map(Duration::from_secs),
+            max_open_tenants: cap.and_then(std::num::NonZeroUsize::new),
+        }
+    }
+
+    #[test]
+    fn without_bounds_no_key_cache_job_runs() {
+        assert_eq!(
+            key_cache_interval(bounds(None, None)),
+            None,
+            "nothing to close"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_key_cache_job_closes_an_idle_store_and_stops() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let start = time::macros::datetime!(2026-11-26 12:00 UTC);
+        let clock = Arc::new(crate::clock::ManualClock::at(start));
+        let tenants = Arc::new(
+            Tenants::open(
+                dir.path(),
+                Key::generate().expect("key"),
+                Arc::new(OsFs),
+                clock.clone(),
+            )
+            .expect("opens"),
+        );
+        assert!(key_cache_job(&tenants).is_none(), "no bound, no job");
+        let id = tenants
+            .create(crate::audit::Actor::Cli, "acme", None)
+            .expect("made");
+        let weak = Arc::downgrade(&tenants.store(id).expect("opened"));
+        tenants.set_cache_bounds(bounds(Some(1), None));
+        clock.set(start + time::Duration::seconds(2));
+        let job = key_cache_job(&tenants).expect("a bound, a job");
+        // The job's first run is at its start; wait for it, bounded.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while weak.upgrade().is_some() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Background::stop_all(vec![job]).await;
+        assert!(
+            weak.upgrade().is_none(),
+            "the idle Store was closed by the job"
+        );
+    }
+
+    #[test]
+    fn the_key_cache_job_runs_at_half_the_idle_bound() {
+        assert_eq!(
+            key_cache_interval(bounds(Some(10), None)),
+            Some(Duration::from_secs(5)),
+            "a Store closes at most 5 s late"
+        );
+    }
+
+    #[test]
+    fn the_key_cache_job_runs_at_least_once_a_minute() {
+        assert_eq!(
+            key_cache_interval(bounds(Some(900), Some(64))),
+            Some(Duration::from_secs(60)),
+            "half of 900 s is past the minute"
+        );
+        assert_eq!(
+            key_cache_interval(bounds(None, Some(64))),
+            Some(Duration::from_secs(60)),
+            "with only the cap, once a minute"
+        );
+    }
+
+    #[test]
+    fn the_key_cache_job_runs_at_most_once_a_second() {
+        assert_eq!(
+            key_cache_interval(bounds(Some(1), None)),
+            Some(Duration::from_secs(1)),
+            "half of 1 s is raised to 1 s"
+        );
+    }
+
+    /// A registry of `n` tenants in a new directory, the first `packed` of
+    /// them with one version placed in a pack file, every Store closed:
+    /// the directory and a master key file to open it again with.
+    fn made_registry(n: usize, packed: usize) -> (tempfile::TempDir, std::path::PathBuf) {
+        use std::io::Read as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().join("master.key");
+        let mut bytes = [0_u8; 32];
+        std::fs::File::open("/dev/urandom")
+            .expect("urandom")
+            .read_exact(&mut bytes)
+            .expect("32 random bytes");
+        std::fs::write(&key, bytes).expect("key file");
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o400)).expect("mode");
+        let tenants = reopened(dir.path(), &key);
+        let caller = crate::store::Caller {
+            key: Key::generate().expect("key").id(),
+        };
+        for i in 0..n {
+            let id = tenants
+                .create(crate::audit::Actor::Cli, &format!("tenant-{i}"), None)
+                .expect("made");
+            if i < packed {
+                let store = tenants.store(id).expect("its store");
+                let (found, body) =
+                    crate::store::testing::vcon("01a07da8-c2bb-83e5-b9a2-279e0d16bc40", "k");
+                store.create(&caller, &found, &body).expect("stored");
+                let changed = store
+                    .conn_for_test()
+                    .execute(
+                        "UPDATE version SET place_file = randomblob(16), place_group = 0, \
+                         place_row = 0",
+                        [],
+                    )
+                    .expect("placed in a pack file");
+                assert_eq!(changed, 1, "one version placed");
+            }
+        }
+        (dir, key)
+    }
+
+    /// The registry in `dir` opened afresh under the key in `key`: no
+    /// Store open, none counted.
+    fn reopened(dir: &std::path::Path, key: &std::path::Path) -> Tenants {
+        Tenants::open(
+            dir,
+            Key::load_master(key).expect("master key"),
+            Arc::new(OsFs),
+            Arc::new(crate::clock::ManualClock::at(
+                time::macros::datetime!(2026-11-27 12:00 UTC),
+            )),
+        )
+        .expect("opens")
+    }
+
+    /// A configuration with `max_open_tenants` set to `cap`, or none.
+    fn capped(cap: Option<usize>) -> Config {
+        let mut config = configured("", "");
+        config.key_wrap.max_open_tenants = cap.and_then(std::num::NonZeroUsize::new);
+        config
+    }
+
+    #[test]
+    fn a_start_opens_each_tenants_store_once() {
+        let (dir, key) = made_registry(5, 0);
+        let tenants = reopened(dir.path(), &key);
+        examine_at_start(&tenants, &capped(None)).expect("a sound registry starts");
+        assert_eq!(tenants.opens_for_test(), 5, "one open a tenant");
+    }
+
+    /// Found on 2026-11-27: with max_open_tenants, the key check left only
+    /// the cap open and the packed-version check opened every other
+    /// tenant's Store again, so a start opened each Store twice.
+    #[test]
+    fn a_start_capped_at_one_opens_each_tenants_store_once() {
+        let (dir, key) = made_registry(5, 0);
+        let tenants = reopened(dir.path(), &key);
+        examine_at_start(&tenants, &capped(Some(1))).expect("a sound registry starts");
+        assert_eq!(tenants.opens_for_test(), 5, "one open a tenant, not two");
+    }
+
+    #[test]
+    fn a_start_capped_below_the_tenants_opens_each_store_once() {
+        let (dir, key) = made_registry(8, 0);
+        let tenants = reopened(dir.path(), &key);
+        examine_at_start(&tenants, &capped(Some(3))).expect("a sound registry starts");
+        assert_eq!(tenants.opens_for_test(), 8, "one open a tenant, not two");
+    }
+
+    #[test]
+    fn a_start_capped_at_the_tenants_keeps_every_store_open() {
+        let (dir, key) = made_registry(4, 0);
+        let tenants = reopened(dir.path(), &key);
+        let config = capped(Some(4));
+        examine_at_start(&tenants, &config).expect("a sound registry starts");
+        // A second check finds every Store still open: none was closed.
+        examine_at_start(&tenants, &config).expect("and starts again");
+        assert_eq!(
+            tenants.opens_for_test(),
+            4,
+            "nothing closed, nothing opened twice"
+        );
+    }
+
+    #[test]
+    fn a_capped_start_leaves_no_more_than_the_cap_open() {
+        let (dir, key) = made_registry(5, 0);
+        let tenants = reopened(dir.path(), &key);
+        let config = capped(Some(2));
+        examine_at_start(&tenants, &config).expect("a sound registry starts");
+        // The cap set again by hand: a pass now closes what the start left
+        // past it.
+        tenants.set_cache_bounds(config.key_wrap.cache_bounds());
+        let closed = tenants.close_idle();
+        assert_eq!(
+            closed.closed, 0,
+            "the start kept to the cap itself: {closed:?}"
+        );
+    }
+
+    #[test]
+    fn a_capped_start_refuses_a_packed_version_without_parquet_storage() {
+        // The packed tenant is the first: the cap of 1 closes its Store
+        // long before the key check ends.
+        let (dir, key) = made_registry(3, 1);
+        let tenants = reopened(dir.path(), &key);
+        assert!(
+            matches!(
+                examine_at_start(&tenants, &capped(Some(1))),
+                Err(ServeError::ParquetRemoved { tenants: 1 })
+            ),
+            "the packed tenant is counted though its Store was closed"
+        );
+    }
+
+    #[test]
+    fn a_start_counts_the_same_packed_tenants_with_and_without_a_cap() {
+        let (dir, key) = made_registry(4, 2);
+        for cap in [None, Some(1), Some(3)] {
+            let tenants = reopened(dir.path(), &key);
+            assert!(
+                matches!(
+                    examine_at_start(&tenants, &capped(cap)),
+                    Err(ServeError::ParquetRemoved { tenants: 2 })
+                ),
+                "two packed tenants, cap {cap:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_with_no_tenant_opens_nothing() {
+        let (dir, key) = made_registry(0, 0);
+        let tenants = reopened(dir.path(), &key);
+        examine_at_start(&tenants, &capped(Some(1))).expect("an empty registry starts");
+        assert_eq!(tenants.opens_for_test(), 0, "no Store to open");
+    }
+
+    #[test]
+    fn a_capped_start_with_parquet_storage_opens_each_store_once() {
+        let (dir, key) = made_registry(5, 1);
+        let tenants = reopened(dir.path(), &key);
+        let mut config = capped(Some(1));
+        config.storage.parquet = Some(ParquetSettings {
+            pack_interval: crate::config::PACK_INTERVAL,
+            pack_limit: crate::config::PACK_LIMIT,
+            reader_grace: crate::config::READER_GRACE,
+        });
+        examine_at_start(&tenants, &config).expect("packed versions are kept with Parquet on");
+        assert_eq!(tenants.opens_for_test(), 5, "no packed-version pass at all");
     }
 
     /// A configuration with these lines before and after the least one.

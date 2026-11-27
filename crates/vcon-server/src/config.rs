@@ -87,11 +87,33 @@ pub struct KeyWrapSettings {
     /// How many tenant keys a start unwraps at once
     /// (`key_wrap.start_parallel`, 1 to 64, 8 unless configured).
     pub start_parallel: usize,
+    /// How long a tenant's Store, and so its keys, stays open unused
+    /// (`key_wrap.idle_close_after`, 1 to 31536000 seconds); none unless
+    /// configured.
+    pub idle_close_after: Option<std::time::Duration>,
+    /// How many tenants' Stores may be open at once
+    /// (`key_wrap.max_open_tenants`, 1 to 1000000); none unless configured.
+    pub max_open_tenants: Option<std::num::NonZeroUsize>,
 }
 
 impl Default for KeyWrapSettings {
     fn default() -> KeyWrapSettings {
-        KeyWrapSettings { start_parallel: 8 }
+        KeyWrapSettings {
+            start_parallel: 8,
+            idle_close_after: None,
+            max_open_tenants: None,
+        }
+    }
+}
+
+impl KeyWrapSettings {
+    /// The bounds on open Stores these settings give the registry.
+    #[must_use]
+    pub fn cache_bounds(&self) -> crate::tenants::CacheBounds {
+        crate::tenants::CacheBounds {
+            idle_close_after: self.idle_close_after,
+            max_open_tenants: self.max_open_tenants,
+        }
     }
 }
 
@@ -456,7 +478,32 @@ fn key_wrap(raw: RawKeyWrap) -> Result<KeyWrapSettings, ConfigError> {
             )));
         }
     };
-    Ok(KeyWrapSettings { start_parallel })
+    let idle_close_after = match raw.idle_close_after {
+        None => None,
+        Some(n @ 1..=31_536_000) => Some(std::time::Duration::from_secs(n.unsigned_abs())),
+        Some(n) => {
+            return Err(ConfigError(format!(
+                "key_wrap.idle_close_after = {n}: a tenant's Store closes after 1 to 31536000 \
+                 seconds unused"
+            )));
+        }
+    };
+    let max_open_tenants = match raw.max_open_tenants {
+        None => None,
+        Some(n @ 1..=1_000_000) => {
+            std::num::NonZeroUsize::new(usize::try_from(n).unwrap_or(1_000_000))
+        }
+        Some(n) => {
+            return Err(ConfigError(format!(
+                "key_wrap.max_open_tenants = {n}: 1 to 1000000 tenants' Stores may be open at once"
+            )));
+        }
+    };
+    Ok(KeyWrapSettings {
+        start_parallel,
+        idle_close_after,
+        max_open_tenants,
+    })
 }
 
 /// A listener's public origin, if `key` is written.
@@ -1089,6 +1136,8 @@ struct Raw {
 struct RawKeyWrap {
     backend: Option<String>,
     start_parallel: Option<i64>,
+    idle_close_after: Option<i64>,
+    max_open_tenants: Option<i64>,
 }
 
 /// The `[keys]` table: the rules for new access keys.
@@ -1258,6 +1307,8 @@ no_expiry = false
 [key_wrap]
 backend = "file"
 start_parallel = 4
+idle_close_after = 900
+max_open_tenants = 4096
 
 [limits]
 body = 10485760
@@ -1424,7 +1475,11 @@ lock_timeout = 20
                 }),
                 public_origin: Origin::parse("https://vcon.example.com"),
                 keys_no_expiry: false,
-                key_wrap: KeyWrapSettings { start_parallel: 4 },
+                key_wrap: KeyWrapSettings {
+                    start_parallel: 4,
+                    idle_close_after: Some(Duration::from_secs(900)),
+                    max_open_tenants: std::num::NonZeroUsize::new(4096),
+                },
             }),
             "every key the file writes is read into its field"
         );
@@ -1782,6 +1837,109 @@ lock_timeout = 20
         fn another_key_in_the_table_is_refused() {
             let error = with("[key_wrap]\ncall_timeout = 5\n").expect_err("an unknown key");
             assert!(error.0.contains("call_timeout"), "{error}");
+        }
+
+        #[test]
+        fn without_the_bounds_no_store_is_closed() {
+            let config = parse(LEAST).expect("parses");
+            assert_eq!(
+                config.key_wrap.cache_bounds(),
+                crate::tenants::CacheBounds::default(),
+                "no bound unless configured"
+            );
+        }
+
+        #[test]
+        fn idle_close_after_is_read_as_seconds() {
+            let config = with("[key_wrap]\nidle_close_after = 900\n").expect("parses");
+            assert_eq!(
+                config.key_wrap.cache_bounds().idle_close_after,
+                Some(std::time::Duration::from_secs(900)),
+                "900 s"
+            );
+        }
+
+        #[test]
+        fn max_open_tenants_is_read_as_written() {
+            let config = with("[key_wrap]\nmax_open_tenants = 4096\n").expect("parses");
+            assert_eq!(
+                config.key_wrap.cache_bounds().max_open_tenants,
+                std::num::NonZeroUsize::new(4096),
+                "4096 open at most"
+            );
+        }
+
+        #[test]
+        fn both_bounds_are_taken_together_with_the_file_backend() {
+            let config = with(
+                "[key_wrap]\nbackend = \"file\"\nidle_close_after = 60\nmax_open_tenants = 2\n",
+            )
+            .expect("parses");
+            assert_eq!(
+                config.key_wrap.cache_bounds(),
+                crate::tenants::CacheBounds {
+                    idle_close_after: Some(std::time::Duration::from_secs(60)),
+                    max_open_tenants: std::num::NonZeroUsize::new(2),
+                },
+                "both, under the master key file"
+            );
+        }
+
+        #[test]
+        fn the_bounds_at_their_ends_are_taken() {
+            for (key, n) in [
+                ("idle_close_after", "1"),
+                ("idle_close_after", "31536000"),
+                ("max_open_tenants", "1"),
+                ("max_open_tenants", "1000000"),
+            ] {
+                assert!(
+                    with(&format!("[key_wrap]\n{key} = {n}\n")).is_ok(),
+                    "{key} = {n}"
+                );
+            }
+        }
+
+        #[test]
+        fn an_idle_close_after_out_of_range_is_refused_by_name() {
+            for n in ["0", "-1", "31536001"] {
+                let error = with(&format!("[key_wrap]\nidle_close_after = {n}\n")).expect_err(n);
+                assert_eq!(
+                    error.0,
+                    format!(
+                        "key_wrap.idle_close_after = {n}: a tenant's Store closes after 1 to \
+                         31536000 seconds unused"
+                    ),
+                    "{n}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_max_open_tenants_out_of_range_is_refused_by_name() {
+            for n in ["0", "-1", "1000001"] {
+                let error = with(&format!("[key_wrap]\nmax_open_tenants = {n}\n")).expect_err(n);
+                assert_eq!(
+                    error.0,
+                    format!(
+                        "key_wrap.max_open_tenants = {n}: 1 to 1000000 tenants' Stores may be \
+                         open at once"
+                    ),
+                    "{n}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_bound_of_another_type_is_refused() {
+            for table in [
+                "[key_wrap]\nidle_close_after = \"900\"\n",
+                "[key_wrap]\nidle_close_after = 1.5\n",
+                "[key_wrap]\nmax_open_tenants = \"64\"\n",
+                "[key_wrap]\nmax_open_tenants = true\n",
+            ] {
+                assert!(with(table).is_err(), "{table}");
+            }
         }
 
         #[test]
@@ -3433,7 +3591,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 68, "{all:?}");
+            assert_eq!(all.len(), 70, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -3496,6 +3654,7 @@ key = "/etc/vcon-server/key.pem"
                 "keys.no_expiry" => format!("`{}`", defaults.keys_no_expiry),
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
+                "key_wrap.idle_close_after" | "key_wrap.max_open_tenants" => "none".to_owned(),
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
@@ -4407,7 +4566,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 68, "FULL sets 68 keys: {keys:?}");
+            assert_eq!(keys.len(), 70, "FULL sets 70 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
@@ -4784,7 +4943,7 @@ key = "/etc/vcon-server/key.pem"
             let full = table(FULL);
             let text = toml::to_string(&without(&full, "limits.timeouts.idle")).expect("TOML");
             assert_eq!(loads(&text), Ok(()), "an optional key may be left out");
-            assert!(!text.contains("idle"), "the key is gone: {text}");
+            assert!(!text.contains("\nidle = "), "the key is gone: {text}");
         }
     }
 }

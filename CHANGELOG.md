@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Two settings close idle tenants' Stores and drop their keys.**
+  - Effect: `key_wrap.idle_close_after` closes a Store unused that long;
+    past `key_wrap.max_open_tenants`, the least recently used closes.
+  - Limit: Off unless configured; a Store a request holds is never closed
+    under it.
+  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
+- **Library: `Tenants::close_idle` closes the Stores past `CacheBounds`.**
+  - Effect: `Tenants::set_cache_bounds` sets the bounds; `close_idle`
+    answers `Closed`, which counts the closes whose sync failed.
+
 ### Changed
 
 - **rmcp goes from 3.9.0 to 3.12.0, without its `chrono` feature.**

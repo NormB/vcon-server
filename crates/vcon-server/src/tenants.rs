@@ -1286,6 +1286,9 @@ impl Tenants {
             .map_err(io)?;
         #[cfg(test)]
         {
+            self.hooks
+                .opens
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let hook = self.hooks.opening.lock().expect("hook").take();
             if let Some(hook) = hook {
                 hook();
@@ -1577,6 +1580,8 @@ mod tests {
         /// syncs inside SQLite's COMMIT, which CrashFs cannot fail, and
         /// the catalog's own failed close is tested in backend/local.rs.
         pub(super) close_results: Mutex<Vec<Result<(), crate::store::StoreError>>>,
+        /// How many times a tenant's Store has been opened.
+        pub(super) opens: std::sync::atomic::AtomicUsize,
     }
 
     /// What a background job runs as it begins its step for a tenant, with
@@ -1588,6 +1593,11 @@ mod tests {
         /// per reading, in order ([`Hooks::clock_steps`]).
         pub(crate) fn step_clock(&self, steps: Vec<i64>) {
             *self.hooks.clock_steps.lock().expect("hook") = steps;
+        }
+
+        /// How many times a tenant's Store has been opened so far.
+        pub(crate) fn opens_for_test(&self) -> usize {
+            self.hooks.opens.load(std::sync::atomic::Ordering::Relaxed)
         }
 
         /// Makes the registry's `nth` commit from now (1: the next) fail as

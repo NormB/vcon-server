@@ -99,9 +99,23 @@ impl Tenants {
 
     /// Counts the tenants whose data is not all under their current key.
     pub fn key_order(&self) -> Result<KeyOrder, TenantError> {
+        self.key_order_and_packed(false).map(|(order, _)| order)
+    }
+
+    /// [`Tenants::key_order`], and with `count_packed` also how many
+    /// tenants have a version packed into a pack file
+    /// ([`Tenants::tenants_with_packed_versions`]), in the same pass: each
+    /// Store is opened once, so with `max_open_tenants` a start does not
+    /// open again the Stores the key check closed. The count is of the
+    /// tenants whose Store opened; read it only when the order is sound.
+    pub(crate) fn key_order_and_packed(
+        &self,
+        count_packed: bool,
+    ) -> Result<(KeyOrder, u64), TenantError> {
         let rows = self.registry.snapshot()?.tenants()?;
         let opens = self.unwrap_all(&rows);
         let mut order = KeyOrder::default();
+        let mut packed = 0;
         for (row, opens) in rows.into_iter().zip(opens) {
             let (id, pending) = (row.id, row.pending.is_some());
             if !opens {
@@ -112,7 +126,12 @@ impl Tenants {
                 order.rotations_stopped += 1;
             }
             let elsewhere = match self.store_or_why(id) {
-                Ok(store) => store.rows_under_other_keys().map_err(io)? > 0,
+                Ok(store) => {
+                    if count_packed && store.packed_versions().map_err(io)? > 0 {
+                        packed += 1;
+                    }
+                    store.rows_under_other_keys().map_err(io)? > 0
+                }
                 Err(OpenFailure::WrongKey) => true,
                 Err(failure) => {
                     order.catalogs_unopened += 1;
@@ -126,7 +145,7 @@ impl Tenants {
                 order.data_under_other_keys += 1;
             }
         }
-        Ok(order)
+        Ok((order, packed))
     }
 
     /// Whether each row's tenant key unwraps, in the rows' order, with at
