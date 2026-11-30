@@ -24,6 +24,14 @@
 # database the caller has migrated, or a `[key_wrap]` table with
 # `max_open_tenants`). SCALE_TENANTS=N (default 1) stores into N tenants, one
 # key each, vCon i into tenant i mod N; the writers write the first.
+# SCALE_ACTIVE=K (default N, at most N) stores only into the first K: the
+# others are made and opened at start, and take no request.
+# SCALE_PREPARE=DIR makes the tenants, their keys and the master key in DIR
+# (new, left read-only) and ends without serving; each run makes its own
+# certificates;
+# SCALE_PREPARED=DIR then runs on a copy of them, making nothing: its
+# tenants are the preparation's, SCALE_ACTIVE takes its first key files.
+# Runs compared against each other use the same preparation.
 #
 # SCALE_SERVE_WRAP=FILE starts `serve` as `FILE SERVER serve ...`, for
 # example scripts/perf-serve.sh, which runs it under valgrind for the
@@ -42,10 +50,43 @@ if [ -n "$wrap" ] && [ ! -x "$wrap" ]; then
   echo "scale-run: SCALE_SERVE_WRAP names $wrap, which cannot be run" >&2
   exit 2
 fi
+prepare="${SCALE_PREPARE:-}"
+prepared="${SCALE_PREPARED:-}"
+if [ -n "$prepare" ] && [ -n "$prepared" ]; then
+  echo "scale-run: SCALE_PREPARE makes a preparation and SCALE_PREPARED runs one: set one of them" >&2
+  exit 2
+fi
+if [ -n "$prepare" ] && [ -e "$prepare" ]; then
+  echo "scale-run: SCALE_PREPARE names $prepare, which exists: name a new directory" >&2
+  exit 2
+fi
+if [ -n "$prepared" ]; then
+  if [ ! -d "$prepared/data" ] || [ ! -r "$prepared/master.key" ] || [ ! -d "$prepared/keys" ]; then
+    echo "scale-run: SCALE_PREPARED names $prepared, which holds no preparation (data, master.key, keys)" >&2
+    exit 2
+  fi
+  # A preparation's tenants are its key files, one a tenant.
+  made_tenants=$(find "$prepared/keys" -maxdepth 1 -name '*.key' | wc -l)
+  if [ -n "${SCALE_TENANTS:-}" ] && [ "$SCALE_TENANTS" != "$made_tenants" ]; then
+    echo "scale-run: SCALE_TENANTS is $SCALE_TENANTS, and the preparation in $prepared has $made_tenants tenants" >&2
+    exit 2
+  fi
+  SCALE_TENANTS=$made_tenants
+fi
 tenants="${SCALE_TENANTS:-1}"
 case "$tenants" in
   '' | *[!0-9]* | 0) echo "scale-run: SCALE_TENANTS must be a number of tenants above 0, not \"$tenants\"" >&2; exit 2 ;;
 esac
+active="${SCALE_ACTIVE:-$tenants}"
+case "$active" in
+  '' | *[!0-9]* | 0) echo "scale-run: SCALE_ACTIVE must be a number of tenants above 0, not \"$active\"" >&2; exit 2 ;;
+esac
+if [ "$active" -gt "$tenants" ]; then
+  echo "scale-run: SCALE_ACTIVE ($active) must not be more than SCALE_TENANTS ($tenants)" >&2
+  exit 2
+fi
+# A preparation makes every tenant's key, so any SCALE_ACTIVE can run it.
+[ -z "$prepare" ] || active=$tenants
 start_seconds="${SCALE_START_SECONDS:-600}"
 case "$start_seconds" in
   '' | *[!0-9]* | 0) echo "scale-run: SCALE_START_SECONDS must be a number of seconds above 0, not \"$start_seconds\"" >&2; exit 2 ;;
@@ -72,6 +113,9 @@ cleanup() {
   if [ -n "$spid" ]; then kill "$spid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true; fi
   if [ -n "$wpid" ]; then kill "$wpid" 2>/dev/null || true; wait "$wpid" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  # A copy of a preparation is read-only until it is made writable; a run
+  # that stops before then still removes it.
+  chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -84,9 +128,18 @@ fail() {
   exit 1
 }
 
-mkdir "$work/data"
-head -c 32 /dev/urandom > "$work/master.key"
-chmod 0400 "$work/master.key"
+if [ -n "$prepared" ]; then
+  # A copy of the preparation, which stays as it is: the server writes
+  # only to the copy of its data directory.
+  cp -a "$prepared/data" "$prepared/master.key" "$work/"
+  chmod -R u+w "$work/data"
+else
+  mkdir "$work/data"
+  head -c 32 /dev/urandom > "$work/master.key"
+  chmod 0400 "$work/master.key"
+fi
+# The certificates, made for each run (they last a day, so a preparation
+# does not keep them).
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
   -subj "/CN=vcon-server scale test CA" \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
@@ -104,22 +157,44 @@ if [ -n "$catalog" ]; then
   { echo; cat "$catalog"; } >> "$work/vcon-server.toml"
 fi
 config=(--config "$work/vcon-server.toml")
-tenant="$("$server" tenant create scale "${config[@]}" | jq -r .id)"
-( umask 077; "$server" key create --tenant "$tenant" --scope write --scope read --label scale \
-  "${config[@]}" | jq -r .token > "$work/api.key" )
-keys=(--key-file "$work/api.key")
-# SCALE_TENANTS=N spreads the vCons over N tenants: the first one above and
-# N-1 more, each with a key file in keys/, which vcon-scale reads with
-# --key-dir in file-name order.
-if [ "$tenants" -gt 1 ]; then
+if [ -n "$prepared" ]; then
+  # The first SCALE_ACTIVE key files of the preparation, in name order.
+  # awk reads the whole list (head would stop early, and under pipefail
+  # sort's SIGPIPE would end the run).
   mkdir "$work/keys"
-  cp "$work/api.key" "$work/keys/000001.key"
-  for i in $(seq 2 "$tenants"); do
-    made="$("$server" tenant create "scale-$i" "${config[@]}" | jq -r .id)"
-    ( umask 077; "$server" key create --tenant "$made" --scope write --scope read --label scale \
-      "${config[@]}" | jq -r .token > "$work/keys/$(printf '%06d' "$i").key" )
-  done
+  find "$prepared/keys" -maxdepth 1 -name '*.key' | sort | awk -v n="$active" 'NR <= n' \
+    | while read -r file; do cp "$file" "$work/keys/"; done
   keys=(--key-dir "$work/keys")
+else
+  tenant="$("$server" tenant create scale "${config[@]}" | jq -r .id)"
+  ( umask 077; "$server" key create --tenant "$tenant" --scope write --scope read --label scale \
+    "${config[@]}" | jq -r .token > "$work/api.key" )
+  keys=(--key-file "$work/api.key")
+  # SCALE_TENANTS=N spreads the vCons over N tenants: the first one above and
+  # N-1 more, each with a key file in keys/, which vcon-scale reads with
+  # --key-dir in file-name order.
+  if [ "$tenants" -gt 1 ]; then
+    mkdir "$work/keys"
+    cp "$work/api.key" "$work/keys/000001.key"
+    for i in $(seq 2 "$tenants"); do
+      made="$("$server" tenant create "scale-$i" "${config[@]}" | jq -r .id)"
+      # Only the first SCALE_ACTIVE tenants take stores, so only they get a key.
+      [ "$i" -le "$active" ] || continue
+      ( umask 077; "$server" key create --tenant "$made" --scope write --scope read --label scale \
+        "${config[@]}" | jq -r .token > "$work/keys/$(printf '%06d' "$i").key" )
+    done
+    keys=(--key-dir "$work/keys")
+  fi
+fi
+# SCALE_PREPARE=DIR keeps what a run needs before its server starts, read
+# only, in DIR, and ends: every tenant's data and a key file a tenant.
+if [ -n "$prepare" ]; then
+  [ -d "$work/keys" ] || { mkdir "$work/keys"; cp "$work/api.key" "$work/keys/000001.key"; }
+  mkdir -p "$prepare"
+  cp -a "$work/data" "$work/master.key" "$work/keys" "$prepare/"
+  chmod -R a-w "$prepare"
+  echo "scale-run: prepared $tenants tenants in $prepare" >&2
+  exit 0
 fi
 
 # The log exists before the server starts: the background child creates

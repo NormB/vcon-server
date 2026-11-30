@@ -414,6 +414,7 @@ HOWTO = (
     "roles-and-scopes.md",
     "tenant-administration.md",
     "session-origin.md",
+    "bound-open-tenants.md",
     "upgrading.md",
 )
 # docs/upgrading.md installs the binary it names as NEW: the one under test.

@@ -210,6 +210,8 @@ FAKE_SERVER = textwrap.dedent(
     rec = pathlib.Path(os.environ["FAKE_DIR"])
     config = args[args.index("--config") + 1]
     if args[0] == "tenant":
+        with open(rec / "tenants", "a") as f:
+            f.write(args[2] + "\\n")
         print(json.dumps({"id": "00112233445566778899aabbccddeeff"}))
         sys.exit(0)
     if args[0] == "key":
@@ -404,7 +406,16 @@ class ScaleRun(unittest.TestCase):
 
     def start_script(self, **env):
         full = dict(os.environ, FAKE_DIR=str(self.rec), SCALE_DISK="test disk")
-        for name in ("SCALE_WRITERS", "SCALE_CATALOG", "SCALE_SERVE_WRAP", "SCALE_TENANTS", "SCALE_START_SECONDS"):
+        for name in (
+            "SCALE_WRITERS",
+            "SCALE_CATALOG",
+            "SCALE_SERVE_WRAP",
+            "SCALE_TENANTS",
+            "SCALE_START_SECONDS",
+            "SCALE_ACTIVE",
+            "SCALE_PREPARE",
+            "SCALE_PREPARED",
+        ):
             full.pop(name, None)
         full.update(env)
         # A session of its own, so the deadline ends the script and every
@@ -592,6 +603,195 @@ class ScaleRun(unittest.TestCase):
 
     def test_a_tenant_count_of_zero_is_refused(self):
         done = self.run_script(SCALE_TENANTS="0", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("above 0", done.stderr, f"the message says why: {done.stderr}")
+
+    def prepared(self, tenants):
+        """A directory SCALE_PREPARE made with `tenants` tenants, and the
+        fake's records cleared, so a later run's are its own."""
+        where = self.dir / "prepared"
+        done = self.run_script(SCALE_TENANTS=str(tenants), SCALE_PREPARE=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the preparation passes: {done.stderr}")
+        for made in self.rec.iterdir():
+            made.unlink()
+        return where
+
+    def listing(self, where):
+        return sorted(str(p.relative_to(where)) for p in where.rglob("*"))
+
+    def test_a_preparation_makes_the_runs_files_and_serves_nothing(self):
+        where = self.dir / "prepared"
+        done = self.run_script(SCALE_TENANTS="3", SCALE_PREPARE=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the preparation passes: {done.stderr}")
+        # No certificate: it is made for a day, and each run makes its own.
+        # Found on 2026-11-30: a preparation of 11-27 served a certificate
+        # that had expired, and every request of the run failed.
+        self.assertEqual(
+            self.listing(where),
+            ["data", "keys", "keys/000001.key", "keys/000002.key", "keys/000003.key", "master.key"],
+            "the data directory, the master key and a key file a tenant",
+        )
+        self.assertEqual(len((self.rec / "tenants").read_text().split()), 3, "three tenants made")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+        self.assertFalse((self.rec / "scale.args").exists(), "vcon-scale did not run")
+        self.assertEqual(list(self.parent.iterdir()), [], "the work directory is gone")
+
+    def test_a_preparation_is_left_read_only(self):
+        where = self.prepared(2)
+        for path in [where, where / "data", where / "keys", where / "keys" / "000001.key"]:
+            self.assertFalse(os.access(path, os.W_OK), f"{path} cannot be written")
+
+    def test_a_preparation_makes_every_tenants_key_whatever_the_active_count(self):
+        where = self.dir / "prepared"
+        done = self.run_script(SCALE_TENANTS="3", SCALE_ACTIVE="1", SCALE_PREPARE=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the preparation passes: {done.stderr}")
+        self.assertEqual(
+            sorted(p.name for p in (where / "keys").iterdir()),
+            ["000001.key", "000002.key", "000003.key"],
+            "a key a tenant, so any active count can run it",
+        )
+
+    def test_a_prepared_run_makes_no_tenant_and_stores_into_every_one(self):
+        where = self.prepared(3)
+        done = self.run_script(SCALE_PREPARED=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertFalse((self.rec / "tenants").exists(), "no tenant was made")
+        args = (self.rec / "scale.args").read_text().split("\n")
+        self.assertIn("--key-dir", args, f"the keys go as a directory: {args}")
+        self.assertEqual(
+            (self.rec / "keys").read_text().split("\n"),
+            ["000001.key fake-token", "000002.key fake-token", "000003.key fake-token"],
+            "every prepared tenant's key",
+        )
+
+    def test_a_prepared_run_with_active_tenants_takes_the_first_keys(self):
+        where = self.prepared(3)
+        done = self.run_script(SCALE_PREPARED=str(where), SCALE_ACTIVE="2", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual(
+            (self.rec / "keys").read_text().split("\n"),
+            ["000001.key fake-token", "000002.key fake-token"],
+            "the first two keys only",
+        )
+
+    def test_a_prepared_run_serves_a_copy_and_leaves_the_preparation_as_it_was(self):
+        where = self.prepared(2)
+        before = self.listing(where)
+        done = self.run_script(SCALE_PREPARED=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        config = (self.rec / "config.toml").read_text()
+        data_dir = [l for l in config.splitlines() if l.startswith("data_dir = ")][0]
+        self.assertNotIn(str(where), data_dir, f"the server's data is a copy: {data_dir}")
+        self.assertIn(str(self.parent), data_dir, f"in the run's work directory: {data_dir}")
+        self.assertEqual(self.listing(where), before, "the preparation is unchanged")
+        self.assertEqual(list(self.parent.iterdir()), [], "the copy is gone")
+
+    def test_a_preparation_of_one_tenant_runs(self):
+        where = self.prepared(1)
+        done = self.run_script(SCALE_PREPARED=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual((self.rec / "keys").read_text().split("\n"), ["000001.key fake-token"], "one key")
+
+    def test_a_few_active_tenants_of_a_large_preparation_run(self):
+        # Found on 2026-11-27: with 1,000 prepared tenants and SCALE_ACTIVE=64
+        # the run ended at once with status 141: the key list was cut short
+        # by `head` under pipefail, and `sort` got SIGPIPE.
+        # A preparation of one tenant, its certificates real, given 1,999
+        # more key files: a list of paths longer than a pipe holds.
+        where = self.prepared(1)
+        (where / "keys").chmod(0o755)
+        for i in range(2, 2001):
+            (where / "keys" / f"{i:06d}.key").write_text("fake-token")
+        done = self.run_script(SCALE_PREPARED=str(where), SCALE_ACTIVE="2", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual(
+            (self.rec / "keys").read_text().split("\n"),
+            ["000001.key fake-token", "000002.key fake-token"],
+            "the first two of 2,000 keys",
+        )
+
+    def test_a_prepared_run_that_stops_while_copying_leaves_nothing(self):
+        # Found on 2026-11-27: a copy of the read-only data directory that
+        # stopped before it was made writable stayed in the parent.
+        where = self.prepared(2)
+        # A data directory with something in it, as a real server's has,
+        # read-only like the rest, and a file in it that cannot be read, so
+        # the copy stops part way.
+        for path in (where, where / "data"):
+            path.chmod(0o755)
+        (where / "data" / "tenants").mkdir()
+        (where / "data" / "tenants" / "catalog").write_text("x")
+        (where / "data" / "tenants" / "unreadable").write_text("x")
+        (where / "data" / "tenants" / "unreadable").chmod(0o000)
+        for path in (where / "data" / "tenants" / "catalog", where / "data" / "tenants", where / "data"):
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        done = self.run_script(SCALE_PREPARED=str(where), FAKE_PUTS="0")
+        self.assertNotEqual(done.returncode, 0, f"the copy fails: {done.stderr}")
+        self.assertEqual(list(self.parent.iterdir()), [], "the work directory is gone, the copy with it")
+
+    def test_a_prepared_directory_that_is_not_there_is_refused(self):
+        done = self.run_script(SCALE_PREPARED=str(self.dir / "none"), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_PREPARED", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
+    def test_a_preparation_into_a_directory_that_exists_is_refused(self):
+        done = self.run_script(SCALE_PREPARE=str(self.parent), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_PREPARE", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "tenants").exists(), "no tenant was made")
+
+    def test_preparing_and_running_a_preparation_at_once_is_refused(self):
+        where = self.prepared(1)
+        done = self.run_script(SCALE_PREPARE=str(self.dir / "other"), SCALE_PREPARED=str(where), FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_PREPARED", done.stderr, f"the message names both: {done.stderr}")
+        self.assertFalse((self.dir / "other").exists(), "nothing prepared")
+
+    def test_a_tenant_count_other_than_the_preparations_is_refused(self):
+        where = self.prepared(2)
+        done = self.run_script(SCALE_PREPARED=str(where), SCALE_TENANTS="3", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("2 tenants", done.stderr, f"the message names the preparation's count: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
+    def test_the_active_tenants_take_the_stores_and_the_rest_are_only_made(self):
+        done = self.run_script(SCALE_TENANTS="4", SCALE_ACTIVE="2", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual(
+            (self.rec / "tenants").read_text().split("\n")[:-1],
+            ["scale", "scale-2", "scale-3", "scale-4"],
+            "every tenant is made",
+        )
+        self.assertEqual(
+            (self.rec / "keys").read_text().split("\n"),
+            ["000001.key fake-token", "000002.key fake-token"],
+            "only the active tenants have a key file",
+        )
+
+    def test_every_tenant_is_active_unless_set(self):
+        done = self.run_script(SCALE_TENANTS="3", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual(len((self.rec / "keys").read_text().split("\n")), 3, "a key file a tenant")
+
+    def test_as_many_active_as_tenants_is_every_tenant(self):
+        done = self.run_script(SCALE_TENANTS="3", SCALE_ACTIVE="3", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        self.assertEqual(len((self.rec / "keys").read_text().split("\n")), 3, "a key file a tenant")
+
+    def test_more_active_tenants_than_tenants_are_refused(self):
+        done = self.run_script(SCALE_TENANTS="2", SCALE_ACTIVE="3", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_ACTIVE", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
+    def test_an_active_count_that_is_not_a_number_is_refused(self):
+        done = self.run_script(SCALE_TENANTS="2", SCALE_ACTIVE="all", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_ACTIVE", done.stderr, f"the message names the variable: {done.stderr}")
+
+    def test_an_active_count_of_zero_is_refused(self):
+        done = self.run_script(SCALE_TENANTS="2", SCALE_ACTIVE="0", FAKE_PUTS="0")
         self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
         self.assertIn("above 0", done.stderr, f"the message says why: {done.stderr}")
 

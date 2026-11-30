@@ -142,7 +142,22 @@ at the end of the run. To bound the open tenants, give `SCALE_CATALOG` a
 file with a `[key_wrap]` table, for example `max_open_tenants = 64`.
 The server opens every tenant's Store before it listens, so its start
 takes longer with more tenants; the script waits for it while it runs, up
-to `SCALE_START_SECONDS` (600 unless set).
+to `SCALE_START_SECONDS` (600 unless set). `SCALE_ACTIVE` (every tenant
+unless set, and at most `SCALE_TENANTS`) stores only into the first that
+many tenants; the others are made, and the server opens them at start,
+but no request names them.
+
+Making 1,000 tenants and their keys takes several minutes of each run. To
+make them once, set `SCALE_PREPARE` to a new directory: the script makes
+the tenants, a key file for each and the master key there, leaves them
+read-only, and ends without serving; each run makes its own certificates,
+which last a day. Set
+`SCALE_PREPARED` to that directory in each run after: the run copies it,
+makes no tenant, and serves the copy, so the preparation stays as it was;
+its tenants are the preparation's, and `SCALE_ACTIVE` takes the first key
+files. A run from a preparation serves the same catalog as one that makes
+its own (tests/scale_prepared.rs). Runs compared against each other use
+the same preparation. Remove one with `chmod -R u+w` and then `rm -r`.
 
 Measured on 2026-11-24 on the Jetson AGX Thor of the first row, 2,000
 stores then 10,000 reads, 8 clients and 2 writers in one tenant, with

@@ -92,6 +92,10 @@ shows. `scripts/docs_test.py` runs them. See
   the configuration key a listener needs before it serves a session, what
   a request by session must carry, and each refusal. No sign-in method
   starts a session yet.
+- [Bound the open tenants](@/docs/bound-open-tenants.md): close a
+  tenant's Store unused for a while, or past a number of open tenants, so
+  its keys leave memory; size the memory-lock limit, and see what a cap
+  below the active tenants costs.
 
 ## Connect an AI agent
 

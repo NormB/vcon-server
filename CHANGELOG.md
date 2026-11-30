@@ -13,7 +13,8 @@ All notable changes to this project are recorded here. The format follows
     past `key_wrap.max_open_tenants`, the least recently used closes.
   - Limit: Off unless configured; a Store a request holds is never closed
     under it.
-  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
+  - Docs:
+    [Bound the open tenants](https://vcon-server.com/docs/bound-open-tenants/)
 - **Library: `Tenants::close_idle` closes the Stores past `CacheBounds`.**
   - Effect: `Tenants::set_cache_bounds` sets the bounds; `close_idle`
     answers `Closed`, which counts the closes whose sync failed.

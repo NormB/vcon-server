@@ -1,7 +1,7 @@
 +++
 title = "Operations"
 description = "Running vcon-server day to day: the data directory, what may run beside the server, the purge sweep, logs, health checks and backups."
-weight = 47
+weight = 48
 
 [extra]
 group = "concepts"
@@ -341,6 +341,21 @@ procedure end to end with the binary
 (`crates/vcon-server/tests/rotation.rs`): it copies the data directory,
 purges a vCon, rotates, destroys the old master key, and then tries every
 key that still exists on the copy.
+
+## Open tenants and their keys
+
+A tenant's Store holds its tenant key and its catalog's key in locked
+memory from the first request for the tenant, and a start opens every
+tenant's Store to check its keys. Unless bounded, every Store stays open
+until the server stops, so the locked memory grows with the tenants and
+every tenant's key stays in memory. `key_wrap.idle_close_after` closes a
+Store no request has used for a while, and `key_wrap.max_open_tenants`
+keeps at most that many open; a closed Store's keys are zeroed, and the
+next request opens it again. The purge sweep, the rotation warning and the
+pack run go through every tenant on each pass, so under a cap far below
+the number of tenants each pass opens most Stores again. The steps, the
+memory-lock limit and the measured costs are on
+[bound the open tenants](@/docs/bound-open-tenants.md).
 
 ## Back up and restore
 
