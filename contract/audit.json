@@ -4,6 +4,8 @@
     "audit_read",
     "auth_failed",
     "backup",
+    "checkpoint_key",
+    "count_closed",
     "create",
     "csp_report",
     "delete",

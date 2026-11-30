@@ -143,11 +143,11 @@ impl Payload {
     }
 }
 
-/// Reads a payload's fields in order.
-struct Reader<'a>(&'a [u8]);
+/// Reads a payload's fields in order: a log's and the server's.
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Result<&'a [u8], PayloadError> {
+    pub(super) fn take(&mut self, len: usize) -> Result<&'a [u8], PayloadError> {
         if self.0.len() < len {
             return Err(PayloadError::Short);
         }
@@ -156,7 +156,7 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], PayloadError> {
+    pub(super) fn array<const N: usize>(&mut self) -> Result<[u8; N], PayloadError> {
         Ok(self.take(N)?.try_into().expect("take gave N bytes"))
     }
 }
@@ -209,8 +209,13 @@ impl Signer {
 
     /// The signature of `payload`'s bytes.
     pub fn sign(&self, payload: &Payload) -> [u8; 64] {
+        self.sign_bytes(&payload.to_bytes())
+    }
+
+    /// The signature of `bytes`: a payload's, a log's or the server's.
+    pub fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
         let mut out = [0; 64];
-        out.copy_from_slice(self.pair.sign(&payload.to_bytes()).as_ref());
+        out.copy_from_slice(self.pair.sign(bytes).as_ref());
         out
     }
 }

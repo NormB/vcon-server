@@ -727,13 +727,15 @@ pub(crate) mod tests {
     /// pack tables, and none of what later versions added (the storage
     /// counter). AUTOINCREMENT's own table goes too, since only
     /// `manifest` uses it. The audit log's hash tree (version 13) goes
-    /// with its indexes and table; its columns are left, as the upgrade
+    /// with its indexes and tables; its columns are left, as the upgrade
     /// from before version 5 makes the log again from this build's text.
     pub(crate) const BEFORE_PACKS: &str = "
         DROP TABLE tenant_usage;
         DROP INDEX audit_n;
         DROP INDEX audit_closes;
         DROP TABLE audit_chain;
+        DROP TABLE audit_checkpoint;
+        DROP TABLE audit_signing_key;
         DROP INDEX version_place;
         ALTER TABLE version DROP COLUMN place_file;
         ALTER TABLE version DROP COLUMN place_group;

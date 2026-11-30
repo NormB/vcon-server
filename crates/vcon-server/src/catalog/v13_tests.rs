@@ -97,8 +97,9 @@ fn new_audit_text() -> Vec<String> {
 /// `before`, a catalog's tables and indexes as `declared` reads them at a
 /// version from 5 to 12 with the audit log's mark, as the upgrade to
 /// version 13 leaves them: the audit table with the tree's three columns
-/// last, and the tree's two indexes and its table, each as a new catalog
-/// declares it. Nothing else changes.
+/// last, and the tree's two indexes and its three tables (chain,
+/// checkpoints, signing keys), each as a new catalog declares it. Nothing
+/// else changes.
 pub(super) fn with_tree(before: Vec<String>) -> Vec<String> {
     let dir = tempfile::tempdir().expect("temp dir");
     let new = declared(
@@ -132,7 +133,16 @@ pub(super) fn with_tree(before: Vec<String>) -> Vec<String> {
             }
         })
         .collect();
-    after.extend(["audit_chain", "audit_closes", "audit_n"].map(named));
+    after.extend(
+        [
+            "audit_chain",
+            "audit_checkpoint",
+            "audit_closes",
+            "audit_n",
+            "audit_signing_key",
+        ]
+        .map(named),
+    );
     after.sort_by(|a, b| a.split('|').nth(1).cmp(&b.split('|').nth(1)));
     after
 }
@@ -358,5 +368,38 @@ fn the_seq_goes_on_from_the_last_record_after_the_upgrade() {
         number(&conn, "SELECT max(seq) FROM audit"),
         4,
         "seq 3 and 4: the start and the read"
+    );
+}
+
+/// The tables `conn` declares whose names are `names`, as declared.
+fn tables_named(conn: &Connection, names: &[&str]) -> Vec<String> {
+    declared(conn)
+        .into_iter()
+        .filter(|row| {
+            names
+                .iter()
+                .any(|n| row.starts_with(&format!("table|{n}|")))
+        })
+        .collect()
+}
+
+const SERVER: [&str; 2] = ["audit_deployment", "server_checkpoint"];
+
+#[test]
+fn a_version_12_registry_gains_the_server_checkpoint_tables_as_a_new_one_declares_them() {
+    let new = Connection::open_in_memory().expect("memory");
+    new.execute_batch(audit::server::SERVER_TABLES)
+        .expect("made");
+    let upgraded = tables_named(&registry().upgraded(), &SERVER);
+    assert_eq!(upgraded.len(), 2, "both tables: {upgraded:?}");
+    assert_eq!(upgraded, tables_named(&new, &SERVER), "the same text");
+}
+
+#[test]
+fn a_version_12_tenant_catalog_gains_no_server_checkpoint_table() {
+    assert_eq!(
+        tables_named(&tenant(TENANT_ROWS).upgraded(), &SERVER),
+        Vec::<String>::new(),
+        "only server.sqlite holds them"
     );
 }

@@ -369,6 +369,10 @@ impl fmt::Display for CommandError {
                     "the master key has wrapped all the tenant keys it may; run rekey master"
                 }
                 TenantError::AuditFailed => "the audit record could not be written",
+                TenantError::RolledBack => {
+                    "the tenant's audit log is behind the newest server checkpoint: its catalog \
+                     was put back from an older copy; vcon-server check names it"
+                }
                 TenantError::Closing => "the tenant is being removed",
                 TenantError::CliOnly => "only the command line may do this",
                 TenantError::BadSetting(_) => {
@@ -2662,6 +2666,7 @@ mod tests {
                 TenantError::UnderHold => "--override-holds",
                 TenantError::LimitReached => "rekey master",
                 TenantError::AuditFailed => "audit record",
+                TenantError::RolledBack => "older copy",
                 TenantError::Closing => "being removed",
                 TenantError::CliOnly => "command line",
                 TenantError::BadScopes => "scopes",

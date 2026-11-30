@@ -264,11 +264,11 @@ fn a_catalog_with_no_version_table_gains_no_counter() {
     let mut before = tables(&old.raw());
     let conn = old.upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
-    before.push("audit_chain".to_owned());
+    before.extend(["audit_chain", "audit_checkpoint", "audit_signing_key"].map(str::to_owned));
     before.sort();
     assert_eq!(
         tables(&conn),
         before,
-        "no counter where no versions are kept; version 13's tree table only"
+        "no counter where no versions are kept; version 13's tree tables only"
     );
 }

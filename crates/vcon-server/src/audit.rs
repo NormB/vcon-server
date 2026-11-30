@@ -29,6 +29,20 @@ CREATE TABLE audit_chain (
     legacy_max_seq INTEGER NOT NULL,
     legacy_count INTEGER NOT NULL
 );
+CREATE TABLE audit_checkpoint (
+    n INTEGER PRIMARY KEY NOT NULL CHECK (n > 0),
+    frontier BLOB NOT NULL,
+    payload BLOB NOT NULL,
+    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    key_id BLOB NOT NULL CHECK (length(key_id) = 16),
+    at TEXT NOT NULL
+);
+CREATE TABLE audit_signing_key (
+    ordinal INTEGER PRIMARY KEY NOT NULL CHECK (ordinal >= 0),
+    key_id BLOB NOT NULL UNIQUE CHECK (length(key_id) = 16),
+    public BLOB NOT NULL CHECK (length(public) = 32),
+    seed BLOB NOT NULL CHECK (length(seed) = 32)
+);
 "
     };
 }
@@ -217,6 +231,15 @@ pub enum Action {
     /// record of a log that holds records from before the tree: its count
     /// is how many those are. It answers no request.
     AuditChainStart,
+    /// The close of a counted record, written by a checkpoint once the
+    /// record's minute ended: `closes` names the record and `count` is its
+    /// count, which a count adds nothing to after it. It answers no
+    /// request.
+    CountClosed,
+    /// The publication of a log's checkpoint signing key, written by the
+    /// checkpoint that first uses it: the target is the key's id in hex.
+    /// It answers no request.
+    CheckpointKey,
 }
 
 impl Action {
@@ -294,6 +317,8 @@ impl Action {
             Action::Search => "search",
             Action::SearchHit => "search_hit",
             Action::AuditChainStart => "audit_chain_start",
+            Action::CountClosed => "count_closed",
+            Action::CheckpointKey => "checkpoint_key",
         }
     }
 }
@@ -723,6 +748,9 @@ pub(crate) mod testing {
 pub mod chain;
 pub mod checkpoint;
 pub mod lines;
+pub mod local_tree;
+pub mod server;
+pub mod tree;
 pub mod verify;
 
 #[cfg(test)]
@@ -1146,6 +1174,8 @@ mod tests {
             Action::Search => "search",
             Action::SearchHit => "search_hit",
             Action::AuditChainStart => "audit_chain_start",
+            Action::CountClosed => "count_closed",
+            Action::CheckpointKey => "checkpoint_key",
         };
         let every = [
             Action::Create,
@@ -1219,6 +1249,8 @@ mod tests {
             Action::Search,
             Action::SearchHit,
             Action::AuditChainStart,
+            Action::CountClosed,
+            Action::CheckpointKey,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for action in every {

@@ -1,0 +1,279 @@
+//! The checkpoint job's tick over every log a server keeps, and the
+//! start's check of each tenant's log against the newest server
+//! checkpoint (design 3.2, 3.4). Kept apart from `tenants.rs`, which only
+//! declares it.
+
+use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
+
+use super::{TenantError, Tenants};
+use crate::audit::chain::Log;
+use crate::audit::server::{self, Covered, LogKey, ServerPayload, Standing};
+use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome};
+use crate::audit::{self, AuditError};
+use crate::ids::TenantId;
+
+/// What one tick did, in counts only: no tenant is named.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TickReport {
+    /// Logs whose checkpoint was made.
+    pub made: u64,
+    /// Logs whose checkpoint failed; they wait for the next tick, and the
+    /// server checkpoint keeps what the one before it held of them.
+    pub failed: u64,
+    /// The line of the server checkpoint made, if one was.
+    pub line: Option<String>,
+}
+
+impl Tenants {
+    /// One tick of the checkpoint job: each tenant's log, then the admin
+    /// log, each in a transaction of its own, and, when any was made, the
+    /// server checkpoint over every log's newest, in the registry. Its
+    /// line is printed, and appended to `anchor`, only after its commit
+    /// returned. `stopping` is asked before each tenant.
+    pub fn checkpoint_tick(
+        &self,
+        close_after: Duration,
+        anchor: Option<&Path>,
+        stopping: &dyn Fn() -> bool,
+    ) -> TickReport {
+        let mut report = TickReport::default();
+        let deployment = match self.deployment() {
+            Ok(id) => id,
+            Err(_) => {
+                report.failed += 1;
+                return report;
+            }
+        };
+        let job = Job {
+            deployment,
+            close_after,
+            close_limit: CLOSE_LIMIT,
+        };
+        let previous = self
+            .registry
+            .snapshot()
+            .ok()
+            .and_then(|mut tx| tx.newest_server_checkpoint().ok())
+            .flatten();
+        let held = |log: LogKey| {
+            previous
+                .as_ref()
+                .and_then(|p| p.covered.iter().find(|c| c.log == log).copied())
+        };
+        let mut covered = Vec::new();
+        let ids = match self.ids() {
+            Ok(ids) => ids,
+            Err(_) => {
+                report.failed += 1;
+                return report;
+            }
+        };
+        for id in ids {
+            if stopping() {
+                return report;
+            }
+            let log = Log::Tenant(id);
+            let outcome = self
+                .store(id)
+                .map_err(|_| ())
+                .and_then(|store| store.checkpoint(&job).map_err(|_| ()));
+            note(&mut report, &mut covered, log, outcome, held(log.into()));
+        }
+        let admin = self.checkpoint_admin(&job);
+        note(
+            &mut report,
+            &mut covered,
+            Log::Admin,
+            admin,
+            held(Log::Admin.into()),
+        );
+        if report.made == 0 && previous.is_some() {
+            return report;
+        }
+        if covered.is_empty() {
+            return report;
+        }
+        match self.add_server_checkpoint(previous.as_ref(), covered, deployment) {
+            Ok(line) => {
+                tracing::info!("{line}");
+                if let Some(anchor) = anchor
+                    && append_line(anchor, &line).is_err()
+                {
+                    tracing::error!(
+                        "the audit anchor file could not be written; the next checkpoint tries again"
+                    );
+                }
+                report.line = Some(line);
+            }
+            Err(_) => report.failed += 1,
+        }
+        report
+    }
+
+    /// The installation's id, made with the first tick.
+    fn deployment(&self) -> Result<[u8; 16], TenantError> {
+        let found = self
+            .registry
+            .snapshot()?
+            .deployment()
+            .map_err(audit_failed)?;
+        if let Some(id) = found {
+            return Ok(id);
+        }
+        let mut tx = self.registry.immediate()?;
+        let id = tx
+            .make_deployment(
+                audit::tree::random_seed()[..16]
+                    .try_into()
+                    .expect("16 bytes"),
+            )
+            .map_err(audit_failed)?;
+        super::commit(tx)?;
+        Ok(id)
+    }
+
+    /// The admin log's checkpoint, in a transaction of its own.
+    fn checkpoint_admin(&self, job: &Job) -> Result<Outcome, ()> {
+        let mut tx = self.registry.immediate().map_err(|_| ())?;
+        let outcome = tx.checkpoint(job, self.clock.now()).map_err(|_| ())?;
+        if let Outcome::Made(_) = outcome {
+            super::commit(tx).map_err(|_| ())?;
+        }
+        Ok(outcome)
+    }
+
+    /// Makes, signs with the admin log's key and commits the server
+    /// checkpoint after `previous`; answers its line.
+    fn add_server_checkpoint(
+        &self,
+        previous: Option<&server::StoredServer>,
+        covered: Vec<Covered>,
+        deployment: [u8; 16],
+    ) -> Result<String, TenantError> {
+        let now = self.clock.now();
+        let mut tx = self.registry.immediate()?;
+        let signer = tx.server_signer(now).map_err(audit_failed)?;
+        let stored = server::make(previous, covered, deployment, audit::rfc3339(now), &signer)
+            .map_err(|_| TenantError::AuditFailed)?;
+        tx.add_server_checkpoint(&stored).map_err(audit_failed)?;
+        super::commit(tx)?;
+        let payload =
+            ServerPayload::from_bytes(&stored.payload).map_err(|_| TenantError::AuditFailed)?;
+        Ok(payload.line())
+    }
+
+    /// Each tenant whose log is not whole against the newest server
+    /// checkpoint, and how it stands. A tenant whose log cannot be read
+    /// is left to its open's own failure.
+    pub fn audit_standing(&self) -> Result<Vec<(TenantId, Standing)>, TenantError> {
+        let Some(newest) = self
+            .registry
+            .snapshot()?
+            .newest_server_checkpoint()
+            .map_err(audit_failed)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for id in self.ids()? {
+            let key = LogKey::from(Log::Tenant(id));
+            let covered = newest.covered.iter().find(|c| c.log == key);
+            if covered.is_none() {
+                continue;
+            }
+            // Not `store`: a tenant the start refused is still named.
+            let Ok(store) = self.store_or_why(id) else {
+                continue;
+            };
+            let Ok(mine) = store.newest_checkpoint() else {
+                continue;
+            };
+            let standing = server::standing(covered, mine);
+            if standing != Standing::Whole {
+                out.push((id, standing));
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Tenants {
+    /// The start's check: each tenant not whole against the newest server
+    /// checkpoint is refused from now on, and named with how it stands.
+    pub fn refuse_rolled_back(&self) -> Result<Vec<(TenantId, Standing)>, TenantError> {
+        let named = self.audit_standing()?;
+        let mut refused = self.refused.lock().map_err(|_| TenantError::Io)?;
+        refused.extend(named.iter().copied());
+        Ok(named)
+    }
+
+    /// Whether the start refused tenant `id`.
+    pub(super) fn is_refused(&self, id: TenantId) -> bool {
+        self.refused
+            .lock()
+            .map_or(true, |refused| refused.contains_key(&id))
+    }
+
+    /// How server.sqlite stands against the anchor file at `path`: behind
+    /// when the file's newest line is past its newest server checkpoint.
+    /// A file that does not exist yet is whole.
+    pub fn anchor_standing(&self, path: &Path) -> Result<Standing, TenantError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Standing::Whole),
+            Err(_) => return Err(TenantError::Io),
+        };
+        let newest = self
+            .registry
+            .snapshot()?
+            .newest_server_checkpoint()
+            .map_err(audit_failed)?;
+        Ok(server::anchor_standing(&text, newest.as_ref()))
+    }
+}
+
+fn audit_failed(_: AuditError) -> TenantError {
+    TenantError::AuditFailed
+}
+
+/// Adds what one log's checkpoint did to the tick: its newest to cover,
+/// or, when it failed, what the server checkpoint before held of it.
+fn note(
+    report: &mut TickReport,
+    covered: &mut Vec<Covered>,
+    log: Log,
+    outcome: Result<Outcome, ()>,
+    held: Option<Covered>,
+) {
+    let newest = match outcome {
+        Ok(Outcome::Made(newest)) => {
+            report.made += 1;
+            Some(newest)
+        }
+        Ok(Outcome::Idle(newest)) => newest,
+        Err(()) => {
+            report.failed += 1;
+            covered.extend(held);
+            return;
+        }
+    };
+    if let Some(newest) = newest {
+        covered.push(Covered {
+            log: log.into(),
+            n: newest.n,
+            hash: newest.hash,
+        });
+    }
+}
+
+/// Appends `line` to the anchor file and syncs it.
+fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(format!("{line}\n").as_bytes())?;
+    file.sync_all()
+}

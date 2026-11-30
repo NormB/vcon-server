@@ -33,6 +33,9 @@ mod backup;
 mod cache;
 #[cfg(test)]
 mod cache_tests;
+pub mod checkpoint;
+#[cfg(test)]
+mod checkpoint_tests;
 mod examine;
 pub(crate) mod key_life;
 #[cfg(test)]
@@ -102,6 +105,10 @@ pub enum TenantError {
     LimitReached,
     /// The audit record could not be written, so nothing was done.
     AuditFailed,
+    /// The tenant's audit log is behind, or differs from, the newest
+    /// server checkpoint: its catalog was put back from an older copy.
+    /// The start refused it; the rest of the server serves.
+    RolledBack,
     /// The tenant is being removed.
     Closing,
     /// Only the command line may do this: make an operator key.
@@ -538,6 +545,10 @@ pub struct Tenants {
     registry: Box<dyn Registry>,
     /// Each tenant's Store, once a request has opened it.
     stores: Mutex<HashMap<TenantId, Slot>>,
+    /// The tenants the start found behind, or different from, the newest
+    /// server checkpoint, and how each stands: their requests are refused
+    /// until a start finds them whole.
+    refused: Mutex<HashMap<TenantId, crate::audit::server::Standing>>,
     /// The recovery its Stores are opened with, and who else that
     /// recovery assumes may be writing; none for a process opened beside
     /// a server, whose recovery would take the server's work under way
@@ -694,6 +705,7 @@ impl Tenants {
             wrap,
             registry,
             stores: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
             recovery,
             fs,
             clock,
@@ -1149,6 +1161,9 @@ impl Tenants {
     /// command): `check` and `serve`'s start-up check, which call
     /// `store_or_why`, print it themselves.
     pub fn store(&self, id: TenantId) -> Result<Arc<Store>, TenantError> {
+        if self.is_refused(id) {
+            return Err(TenantError::RolledBack);
+        }
         let store = self.store_or_why(id).map_err(TenantError::from);
         if let Err(TenantError::UnknownSchema(version)) = store {
             // The version only, as the other open failures log no tenant:
@@ -1612,6 +1627,13 @@ mod tests {
             self.hooks.opens.load(std::sync::atomic::Ordering::Relaxed)
         }
 
+        /// Closes the tenant's Store and forgets it, so the next request
+        /// opens its catalog again, as after a restart.
+        pub(crate) fn forget_store(&self, id: TenantId) {
+            drop(self.drain(id).expect("not closing"));
+            self.stores().remove(&id);
+        }
+
         /// Makes the registry's `nth` commit from now (1: the next) fail as
         /// `how`.
         pub(crate) fn fail_registry_commit(&self, nth: usize, how: CommitError) {
@@ -1777,8 +1799,12 @@ mod tests {
                 "api_key",
                 "audit",
                 "audit_chain",
+                "audit_checkpoint",
+                "audit_deployment",
+                "audit_signing_key",
                 "master_key_use",
                 "membership",
+                "server_checkpoint",
                 "session",
                 "sqlite_sequence",
                 "tenant",
@@ -3767,6 +3793,8 @@ mod tests {
                      ALTER TABLE api_key DROP COLUMN last_used_at;
                      ALTER TABLE api_key DROP COLUMN expires_at;
                      DROP INDEX audit_n; DROP INDEX audit_closes; DROP TABLE audit_chain;
+                     DROP TABLE audit_checkpoint; DROP TABLE audit_signing_key;
+                     DROP TABLE server_checkpoint; DROP TABLE audit_deployment;
                      PRAGMA user_version = {from};"
                 ))
                 .expect("back to the old schema");

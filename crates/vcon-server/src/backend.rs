@@ -480,6 +480,22 @@ pub trait CatalogTx {
         now: OffsetDateTime,
         times: u64,
     ) -> Result<(), AuditError>;
+    /// Makes a checkpoint of the log at `now` (`audit::tree::checkpoint`);
+    /// the transaction is to be committed when one was made.
+    fn checkpoint(
+        &mut self,
+        _job: &crate::audit::tree::Job,
+        _now: OffsetDateTime,
+    ) -> Result<crate::audit::tree::Outcome, AuditError> {
+        Err(no_tree())
+    }
+    /// The log's newest checkpoint: the records it covers and the SHA-256
+    /// of its payload.
+    fn newest_checkpoint(
+        &mut self,
+    ) -> Result<Option<(u64, crate::audit::chain::Hash)>, AuditError> {
+        Err(no_tree())
+    }
     /// Writes at most `limit` audit records after the seq `after` as JSON
     /// lines, oldest first; None is no limit.
     fn audit_lines(
@@ -878,7 +894,50 @@ pub trait RegistryTx {
         limit: Option<u32>,
         out: &mut dyn Write,
     ) -> Result<(), AuditError>;
+    /// Makes a checkpoint of the admin log at `now`.
+    fn checkpoint(
+        &mut self,
+        _job: &crate::audit::tree::Job,
+        _now: OffsetDateTime,
+    ) -> Result<crate::audit::tree::Outcome, AuditError> {
+        Err(no_tree())
+    }
+    /// The installation's id, if it has one yet.
+    fn deployment(&mut self) -> Result<Option<[u8; 16]>, AuditError> {
+        Err(no_tree())
+    }
+    /// Stores `id` as the installation's id unless it has one; answers the
+    /// id it has after.
+    fn make_deployment(&mut self, _id: [u8; 16]) -> Result<[u8; 16], AuditError> {
+        Err(no_tree())
+    }
+    /// The newest server checkpoint.
+    fn newest_server_checkpoint(
+        &mut self,
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
+        Err(no_tree())
+    }
+    fn add_server_checkpoint(
+        &mut self,
+        _stored: &crate::audit::server::StoredServer,
+    ) -> Result<(), AuditError> {
+        Err(no_tree())
+    }
+    /// The admin log's signer, made (with its `checkpoint_key` record at
+    /// `now`) when the admin log has no key yet.
+    fn server_signer(
+        &mut self,
+        _now: OffsetDateTime,
+    ) -> Result<crate::audit::checkpoint::Signer, AuditError> {
+        Err(no_tree())
+    }
     fn commit(self: Box<Self>) -> Result<(), CommitError>;
+}
+
+/// TEMPORARY (commit 3 in progress): the answer of a catalog whose
+/// checkpoints are not written yet (PostgreSQL until its tables land).
+fn no_tree() -> AuditError {
+    AuditError::Database("this catalog keeps no checkpoints yet".to_owned())
 }
 
 /// Where each tenant's catalog and objects are made, opened and removed.

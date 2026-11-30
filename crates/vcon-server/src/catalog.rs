@@ -552,6 +552,9 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if (5..AUDIT_TREE_VERSION).contains(&from) && has("audit")? {
                 tx.execute_batch(crate::audit::TREE_COLUMNS)?;
             }
+            if from < AUDIT_TREE_VERSION && has("tenant")? {
+                tx.execute_batch(crate::audit::server::SERVER_TABLES)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }

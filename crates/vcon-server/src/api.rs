@@ -1932,9 +1932,10 @@ impl Problem {
                 | TenantError::BadSetting(_)
                 | TenantError::BadLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,
                 TenantError::CliOnly => StatusCode::FORBIDDEN,
-                TenantError::LimitReached | TenantError::AuditFailed | TenantError::Closing => {
-                    StatusCode::SERVICE_UNAVAILABLE
-                }
+                TenantError::LimitReached
+                | TenantError::AuditFailed
+                | TenantError::RolledBack
+                | TenantError::Closing => StatusCode::SERVICE_UNAVAILABLE,
                 TenantError::WrongKey
                 | TenantError::NoFileBackup
                 | TenantError::UnknownSchema(_)
@@ -2073,6 +2074,10 @@ impl Problem {
                 TenantError::AuditFailed => {
                     ("audit-failed", "The audit record could not be written")
                 }
+                TenantError::RolledBack => (
+                    "audit-rolled-back",
+                    "The tenant's audit log is behind the server checkpoint",
+                ),
                 TenantError::Closing => ("unavailable", "The service cannot answer now"),
                 TenantError::BadName
                 | TenantError::WrongKey
@@ -2960,6 +2965,7 @@ mod tests {
             (TenantError::UnderHold, 409, "under-hold"),
             (TenantError::LimitReached, 503, "master-key-limit"),
             (TenantError::AuditFailed, 503, "audit-failed"),
+            (TenantError::RolledBack, 503, "audit-rolled-back"),
             (TenantError::Closing, 503, "unavailable"),
             (TenantError::CliOnly, 403, "forbidden"),
             (TenantError::BadScopes, 422, "bad-scopes"),
@@ -6007,6 +6013,7 @@ mod site_pages {
             TenantError::UnderHold,
             TenantError::LimitReached,
             TenantError::AuditFailed,
+            TenantError::RolledBack,
             TenantError::Closing,
             TenantError::CliOnly,
             TenantError::BadScopes,
@@ -6027,6 +6034,7 @@ mod site_pages {
                 | TenantError::UnderHold
                 | TenantError::LimitReached
                 | TenantError::AuditFailed
+                | TenantError::RolledBack
                 | TenantError::Closing
                 | TenantError::CliOnly
                 | TenantError::BadScopes

@@ -284,8 +284,12 @@ fn a_0_4_2_registry_gains_the_user_and_membership_tables_empty() {
             "api_key",
             "audit",
             "audit_chain",
+            "audit_checkpoint",
+            "audit_deployment",
+            "audit_signing_key",
             "master_key_use",
             "membership",
+            "server_checkpoint",
             "session",
             "tenant",
             "tenant_limit",
@@ -385,12 +389,12 @@ fn a_tenant_catalog_gains_no_user_tables_and_its_log_changes_the_same_way() {
         "the tenant catalog's version"
     );
     let mut with_tree = super::v12_tests::with_usage_table(before);
-    with_tree.push("audit_chain".to_owned());
+    with_tree.extend(["audit_chain", "audit_checkpoint", "audit_signing_key"].map(str::to_owned));
     with_tree.sort();
     assert_eq!(
         tables(&conn),
         with_tree,
-        "the same tables, version 12's storage counter and version 13's table of the hash tree"
+        "the same tables, version 12's storage counter and version 13's tables of the hash tree"
     );
     assert_eq!(
         rows(&conn, "SELECT seq, status FROM audit ORDER BY seq"),

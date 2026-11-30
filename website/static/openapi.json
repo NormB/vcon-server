@@ -5559,6 +5559,7 @@
               "https://vcon-server.com/problems/ambiguous-form",
               "https://vcon-server.com/problems/at-capacity",
               "https://vcon-server.com/problems/audit-failed",
+              "https://vcon-server.com/problems/audit-rolled-back",
               "https://vcon-server.com/problems/bad-body",
               "https://vcon-server.com/problems/bad-critical",
               "https://vcon-server.com/problems/bad-gzip",

@@ -1166,6 +1166,30 @@ impl Store {
         crate::clock::from_nanos(now).ok_or(StoreError::Damaged)
     }
 
+    /// A checkpoint of the tenant's log, in a write transaction of its own,
+    /// committed only when one was made: an idle log writes nothing.
+    pub fn checkpoint(&self, job: &audit::tree::Job) -> Result<audit::tree::Outcome, StoreError> {
+        let mut tx = self.catalog.immediate()?;
+        let outcome = tx
+            .checkpoint(job, self.clock.now())
+            .map_err(|_| StoreError::AuditFailed)?;
+        if let audit::tree::Outcome::Made(_) = outcome {
+            commit(tx)?;
+        }
+        Ok(outcome)
+    }
+
+    /// The tenant's newest checkpoint: the records it covers and the
+    /// SHA-256 of its payload.
+    pub fn newest_checkpoint(&self) -> Result<Option<(u64, audit::chain::Hash)>, StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        let newest = tx
+            .newest_checkpoint()
+            .map_err(|_| StoreError::AuditFailed)?;
+        tx.end()?;
+        Ok(newest)
+    }
+
     /// Records, in a transaction of its own, an action on the tenant taken
     /// elsewhere, such as a change to its retention period.
     pub fn log(&self, entry: &Entry) -> Result<(), StoreError> {

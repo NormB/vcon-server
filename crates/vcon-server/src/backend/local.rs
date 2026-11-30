@@ -1380,6 +1380,18 @@ impl CatalogTx for LocalTx<'_> {
         audit::record(&self.conn, self.log, entry, now)
     }
 
+    fn checkpoint(
+        &mut self,
+        job: &audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<audit::tree::Outcome, AuditError> {
+        audit::local_tree::checkpoint(&self.conn, self.log, job, now)
+    }
+
+    fn newest_checkpoint(&mut self) -> Result<Option<(u64, audit::chain::Hash)>, AuditError> {
+        audit::local_tree::newest(&self.conn)
+    }
+
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
         audit::count(&self.conn, self.log, entry, now)
     }
@@ -1639,12 +1651,13 @@ impl LocalRegistry {
     /// Opens `<dir>/server.sqlite` under `catalog_key`, making it if new.
     pub fn open(dir: &Path, catalog_key: Key) -> Result<LocalRegistry, RegistryError> {
         let schema = format!(
-            "{REGISTRY_TABLES}{}{}{}{}{}",
+            "{REGISTRY_TABLES}{}{}{}{}{}{}",
             catalog::USER_TABLES,
             catalog::TENANT_SETTINGS,
             catalog::TENANT_LIMITS,
             catalog::SESSIONS,
-            audit::SCHEMA
+            audit::SCHEMA,
+            audit::server::SERVER_TABLES
         );
         let path = dir.join("server.sqlite");
         let conn = catalog::open(&path, &catalog_key, &schema).map_err(|e| match e {
@@ -2486,6 +2499,42 @@ impl RegistryTx for LocalRegistryTx<'_> {
 
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
         audit::count(&self.conn, Log::Admin, entry, now)
+    }
+
+    fn checkpoint(
+        &mut self,
+        job: &audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<audit::tree::Outcome, AuditError> {
+        audit::local_tree::checkpoint(&self.conn, Log::Admin, job, now)
+    }
+
+    fn deployment(&mut self) -> Result<Option<[u8; 16]>, AuditError> {
+        audit::local_tree::deployment(&self.conn)
+    }
+
+    fn make_deployment(&mut self, id: [u8; 16]) -> Result<[u8; 16], AuditError> {
+        audit::local_tree::make_deployment(&self.conn, id)
+    }
+
+    fn newest_server_checkpoint(
+        &mut self,
+    ) -> Result<Option<audit::server::StoredServer>, AuditError> {
+        audit::local_tree::newest_server(&self.conn)
+    }
+
+    fn add_server_checkpoint(
+        &mut self,
+        stored: &audit::server::StoredServer,
+    ) -> Result<(), AuditError> {
+        audit::local_tree::add_server(&self.conn, stored)
+    }
+
+    fn server_signer(
+        &mut self,
+        now: OffsetDateTime,
+    ) -> Result<audit::checkpoint::Signer, AuditError> {
+        audit::local_tree::signer(&self.conn, Log::Admin, now)
     }
 
     fn count_many(

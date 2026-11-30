@@ -1,0 +1,904 @@
+//! The checkpoint job's tick over every log of a local server, and the
+//! check of each tenant's log against the newest server checkpoint.
+
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::Connection;
+use time::macros::datetime;
+
+use super::checkpoint::TickReport;
+use super::tests::{Fixture, fixture};
+use super::{Actor, TenantError};
+use crate::audit::chain::{self, Log};
+use crate::audit::checkpoint::verify_signature;
+use crate::audit::server::{self, LogKey, ServerPayload, Standing};
+use crate::audit::{Action, Entry, NO_ANSWER, local_tree};
+use crate::ids::TenantId;
+
+const CLOSE_AFTER: Duration = Duration::from_secs(120);
+
+fn made(f: &Fixture, name: &str) -> TenantId {
+    f.tenants.create(Actor::Cli, name, None).expect("made")
+}
+
+/// One record in the tenant's log.
+fn record(f: &Fixture, id: TenantId) {
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .log(&Entry {
+            actor: Actor::Cli,
+            action: Action::Retention,
+            target: None,
+            version: None,
+            status: NO_ANSWER,
+        })
+        .expect("recorded");
+}
+
+fn tick(f: &Fixture) -> TickReport {
+    f.tenants.checkpoint_tick(CLOSE_AFTER, None, &|| false)
+}
+
+fn tick_to(f: &Fixture, anchor: &Path) -> TickReport {
+    f.tenants
+        .checkpoint_tick(CLOSE_AFTER, Some(anchor), &|| false)
+}
+
+/// The server checkpoints in server.sqlite, by n.
+fn servers(conn: &Connection) -> Vec<server::StoredServer> {
+    let mut rows = conn
+        .prepare(
+            "SELECT n, payload, signature, key_id, at, covered FROM server_checkpoint ORDER BY n",
+        )
+        .expect("prepare");
+    rows.query_map([], |r| {
+        Ok(server::StoredServer {
+            n: r.get::<_, i64>(0)?.try_into().expect("n"),
+            payload: r.get(1)?,
+            signature: r.get(2)?,
+            key_id: r.get::<_, Vec<u8>>(3)?.try_into().expect("16 bytes"),
+            at: r.get(4)?,
+            covered: server::covered_from(&r.get::<_, Vec<u8>>(5)?).expect("whole entries"),
+        })
+    })
+    .expect("query")
+    .collect::<Result<_, _>>()
+    .expect("rows")
+}
+
+fn payload(stored: &server::StoredServer) -> ServerPayload {
+    ServerPayload::from_bytes(&stored.payload).expect("parses")
+}
+
+/// The tenant's newest checkpoint: n and the hash of its payload.
+fn newest(f: &Fixture, id: TenantId) -> Option<(u64, chain::Hash)> {
+    let store = f.tenants.store(id).expect("opens");
+    let conn = store.conn_for_test();
+    local_tree::checkpoints(&conn, 0)
+        .expect("read")
+        .last()
+        .map(|c| (c.n, chain::sha256(&c.payload)))
+}
+
+/// The files of the tenant's catalog (the file, its WAL and shared
+/// memory), by name.
+fn copy_catalog(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("list") {
+        let entry = entry.expect("entry");
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("catalog.sqlite") {
+            files.push((name, std::fs::read(entry.path()).expect("read")));
+        }
+    }
+    assert!(
+        !files.is_empty(),
+        "the catalog's files are in {}",
+        dir.display()
+    );
+    files
+}
+
+/// Puts back the catalog files `copy_catalog` took, and removes the ones
+/// made after it.
+fn put_back(dir: &Path, files: &[(std::ffi::OsString, Vec<u8>)]) {
+    for entry in std::fs::read_dir(dir).expect("list") {
+        let entry = entry.expect("entry");
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("catalog.sqlite")
+        {
+            std::fs::remove_file(entry.path()).expect("removed");
+        }
+    }
+    for (name, bytes) in files {
+        std::fs::write(dir.join(name), bytes).expect("put back");
+    }
+}
+
+fn covered_of(stored: &server::StoredServer, log: Log) -> Option<server::Covered> {
+    stored
+        .covered
+        .iter()
+        .find(|c| c.log == LogKey::from(log))
+        .copied()
+}
+
+// Success.
+
+#[test]
+fn a_tick_checkpoints_a_tenant_and_the_admin_log_and_covers_both() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let report = tick(&f);
+    assert_eq!(report.failed, 0, "nothing failed: {report:?}");
+    assert_eq!(
+        report.made, 2,
+        "the tenant's log and the admin log: {report:?}"
+    );
+    let stored = servers(&f.conn());
+    assert_eq!(stored.len(), 1, "one server checkpoint");
+    assert_eq!(
+        covered_of(&stored[0], Log::Tenant(id)).map(|c| (c.n, c.hash)),
+        newest(&f, id),
+        "the tenant's newest checkpoint is covered"
+    );
+    assert!(
+        covered_of(&stored[0], Log::Admin).is_some(),
+        "the admin log is covered"
+    );
+}
+
+#[test]
+fn the_report_holds_the_stored_checkpoints_line() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let report = tick(&f);
+    let stored = servers(&f.conn());
+    assert_eq!(
+        report.line,
+        Some(payload(&stored[0]).line()),
+        "the line printed"
+    );
+    assert!(
+        report
+            .line
+            .as_deref()
+            .is_some_and(|l| l.starts_with("audit_checkpoint n=1 root=")),
+        "the line's form: {:?}",
+        report.line
+    );
+}
+
+#[test]
+fn the_server_checkpoint_is_signed_by_the_admin_logs_key() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let stored = servers(&f.conn());
+    let keys = local_tree::keys(&f.conn()).expect("keys");
+    let key = keys
+        .iter()
+        .find(|k| k.key_id == stored[0].key_id)
+        .expect("the admin log has the key that signed");
+    assert!(
+        verify_signature(&key.public, &stored[0].payload, &stored[0].signature),
+        "the signature verifies with the admin log's published key"
+    );
+}
+
+#[test]
+fn a_tick_after_new_records_names_the_server_checkpoint_before() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    record(&f, id);
+    let report = tick(&f);
+    assert!(
+        report.line.is_some(),
+        "a second server checkpoint: {report:?}"
+    );
+    let stored = servers(&f.conn());
+    assert_eq!(stored.len(), 2, "two");
+    let (one, two) = (payload(&stored[0]), payload(&stored[1]));
+    assert_eq!(
+        (two.n, two.prev),
+        (2, one.hash()),
+        "the second names the first"
+    );
+    assert_eq!(two.deployment, one.deployment, "one deployment");
+}
+
+#[test]
+fn the_anchor_file_gets_the_line() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    let report = tick_to(&f, &anchor);
+    let text = std::fs::read_to_string(&anchor).expect("the anchor file");
+    assert_eq!(
+        Some(text),
+        report.line.map(|l| format!("{l}\n")),
+        "one line, the server checkpoint's"
+    );
+}
+
+#[test]
+fn the_anchor_file_keeps_each_line_in_order() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    let anchor = f.dir.path().join("anchor.log");
+    record(&f, id);
+    let one = tick_to(&f, &anchor).line.expect("first");
+    record(&f, id);
+    let two = tick_to(&f, &anchor).line.expect("second");
+    assert_eq!(
+        std::fs::read_to_string(&anchor).expect("read"),
+        format!("{one}\n{two}\n"),
+        "appended"
+    );
+}
+
+#[test]
+fn every_tenant_with_records_is_covered() {
+    let f = fixture();
+    let ids: Vec<TenantId> = ["a1", "b2", "c3"].iter().map(|n| made(&f, n)).collect();
+    for id in &ids {
+        record(&f, *id);
+    }
+    tick(&f);
+    let stored = servers(&f.conn());
+    for id in ids {
+        assert!(
+            covered_of(&stored[0], Log::Tenant(id)).is_some(),
+            "{id} covered"
+        );
+    }
+    assert_eq!(
+        payload(&stored[0]).logs,
+        4,
+        "three tenants and the admin log"
+    );
+}
+
+#[test]
+fn a_log_that_did_not_change_is_covered_by_its_newest_checkpoint() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    record(&f, a);
+    tick(&f);
+    let stored = servers(&f.conn());
+    assert_eq!(
+        covered_of(&stored[1], Log::Tenant(b)),
+        covered_of(&stored[0], Log::Tenant(b)),
+        "beta's entry is its same newest checkpoint"
+    );
+    assert_eq!(
+        covered_of(&stored[1], Log::Tenant(a)).map(|c| (c.n, c.hash)),
+        newest(&f, a),
+        "acme's newest"
+    );
+}
+
+#[test]
+fn every_tenant_is_whole_after_a_tick() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "nothing named"
+    );
+}
+
+#[test]
+fn a_tenant_made_after_the_server_checkpoint_is_whole() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let late = made(&f, "late");
+    record(&f, late);
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "not covered yet"
+    );
+}
+
+#[test]
+fn a_tick_closes_a_due_count() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .count(&Entry {
+            actor: Actor::Cli,
+            action: Action::Retention,
+            target: None,
+            version: None,
+            status: 403,
+        })
+        .expect("counted");
+    f.clock.set(datetime!(2026-10-23 12:10 UTC));
+    tick(&f);
+    let store = f.tenants.store(id).expect("opens");
+    let closes: i64 = store
+        .conn_for_test()
+        .query_row(
+            "SELECT count(*) FROM audit WHERE action = 'count_closed'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(
+        closes, 1,
+        "the count's minute ended more than close_after ago"
+    );
+}
+
+#[test]
+fn the_deployment_is_made_once() {
+    let mut f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    f.restart();
+    record(&f, id);
+    tick(&f);
+    let stored = servers(&f.conn());
+    assert_eq!(
+        payload(&stored[0]).deployment,
+        payload(&stored[1]).deployment,
+        "the same id after a restart"
+    );
+    let rows: i64 = f.count("SELECT count(*) FROM audit_deployment");
+    assert_eq!(rows, 1, "one row");
+}
+
+// Failure.
+
+#[test]
+fn a_tenant_put_back_from_an_older_copy_is_behind() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    // The catalog and its WAL together are the older copy: the file alone
+    // would be read through the newer WAL left beside it.
+    let dir = f.tenants_dir().join(id.to_string());
+    f.tenants.forget_store(id);
+    let old = copy_catalog(&dir);
+    record(&f, id);
+    tick(&f);
+    f.tenants.forget_store(id);
+    put_back(&dir, &old);
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        vec![(id, Standing::Behind)],
+        "the older copy is named"
+    );
+}
+
+#[test]
+fn a_tenant_whose_checkpoints_are_gone_is_behind() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .conn_for_test()
+        .execute_batch("DELETE FROM audit_checkpoint")
+        .expect("deleted");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        vec![(id, Standing::Behind)],
+        "named"
+    );
+}
+
+#[test]
+fn a_tenant_with_another_checkpoint_at_the_same_place_differs() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let store = f.tenants.store(id).expect("opens");
+    store
+        .conn_for_test()
+        // `||` makes text of a blob: cast back, as a payload is a blob.
+        .execute_batch("UPDATE audit_checkpoint SET payload = CAST(payload || x'00' AS BLOB)")
+        .expect("changed");
+    let held = covered_of(&servers(&f.conn())[0], Log::Tenant(id)).expect("covered");
+    let mine = store.newest_checkpoint().expect("read").expect("one");
+    assert_eq!(mine.0, held.n, "the same place");
+    assert_ne!(mine.1, held.hash, "the store reads the changed payload");
+    drop(store);
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        vec![(id, Standing::Differs)],
+        "named"
+    );
+}
+
+#[test]
+fn only_the_changed_tenant_is_named() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    f.tenants
+        .store(b)
+        .expect("opens")
+        .conn_for_test()
+        .execute_batch("DELETE FROM audit_checkpoint")
+        .expect("deleted");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        vec![(b, Standing::Behind)],
+        "beta only"
+    );
+}
+
+#[test]
+fn a_failed_commit_of_the_server_checkpoint_prints_and_anchors_nothing() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    // The admin log's checkpoint is the registry's first commit of the
+    // tick after the deployment's; the server checkpoint's is the next.
+    tick_to(&f, &anchor);
+    record(&f, id);
+    f.tenants
+        .fail_registry_commit(1, crate::backend::CommitError::RolledBack);
+    let report = tick_to(&f, &anchor);
+    assert_eq!(report.line, None, "no line: {report:?}");
+    assert!(report.failed >= 1, "counted: {report:?}");
+    assert_eq!(
+        std::fs::read_to_string(&anchor)
+            .expect("read")
+            .lines()
+            .count(),
+        1,
+        "only the first tick's line"
+    );
+}
+
+#[test]
+fn a_tenant_that_does_not_open_keeps_its_entry_and_is_counted() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    let before = covered_of(&servers(&f.conn())[0], Log::Tenant(b));
+    // Forgotten, not closing: the broken file is what fails the open.
+    f.tenants.forget_store(b);
+    let path = f.tenants_dir().join(b.to_string()).join("catalog.sqlite");
+    std::fs::write(&path, b"not a catalog").expect("broken");
+    record(&f, a);
+    let report = tick(&f);
+    assert_eq!(report.failed, 1, "beta counted: {report:?}");
+    let stored = servers(&f.conn());
+    assert_eq!(
+        covered_of(&stored[1], Log::Tenant(b)),
+        before,
+        "the server checkpoint keeps what it held of beta"
+    );
+}
+
+#[test]
+fn an_anchor_file_that_cannot_be_written_leaves_the_checkpoint() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("no-such-dir").join("anchor.log");
+    let report = tick_to(&f, &anchor);
+    assert!(report.line.is_some(), "the checkpoint stands: {report:?}");
+    assert_eq!(servers(&f.conn()).len(), 1, "stored");
+    assert!(!anchor.exists(), "no file");
+}
+
+#[test]
+fn a_stopping_server_checkpoints_no_tenant() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let report = f.tenants.checkpoint_tick(CLOSE_AFTER, None, &|| true);
+    assert_eq!(report, TickReport::default(), "nothing done");
+    assert_eq!(newest(&f, id), None, "no checkpoint");
+    assert!(servers(&f.conn()).is_empty(), "no server checkpoint");
+}
+
+#[test]
+fn a_changed_server_checkpoint_payload_does_not_verify() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let stored = servers(&f.conn());
+    let key = local_tree::keys(&f.conn()).expect("keys")[0];
+    let mut bytes = stored[0].payload.clone();
+    bytes[40] ^= 1;
+    assert!(
+        !verify_signature(&key.public, &bytes, &stored[0].signature),
+        "the signature covers the payload"
+    );
+}
+
+#[test]
+fn an_inclusion_proof_shows_each_log_in_the_server_root() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    let stored = &servers(&f.conn())[0];
+    let leaves: Vec<chain::Hash> = stored.covered.iter().map(server::Covered::leaf).collect();
+    let root = payload(stored).root;
+    for (m, leaf) in leaves.iter().enumerate() {
+        let proof = server::inclusion_proof(&leaves, m).expect("a leaf");
+        assert!(
+            server::verify_inclusion(leaf, m as u64, leaves.len() as u64, &proof, &root),
+            "log {m}"
+        );
+    }
+    let mut other = leaves[0];
+    other[0] ^= 1;
+    let proof = server::inclusion_proof(&leaves, 0).expect("a leaf");
+    assert!(
+        !server::verify_inclusion(&other, 0, leaves.len() as u64, &proof, &root),
+        "a changed entry is not in the root"
+    );
+}
+
+// Edge.
+
+#[test]
+fn a_server_with_no_records_makes_no_server_checkpoint() {
+    let f = fixture();
+    let report = tick(&f);
+    assert_eq!(report.line, None, "nothing to cover: {report:?}");
+    assert!(servers(&f.conn()).is_empty(), "none stored");
+}
+
+#[test]
+fn a_second_tick_with_nothing_new_makes_nothing() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let report = tick(&f);
+    assert_eq!(
+        (report.made, report.line.clone()),
+        (0, None),
+        "idle: {report:?}"
+    );
+    assert_eq!(servers(&f.conn()).len(), 1, "still one");
+}
+
+#[test]
+fn a_tenant_with_an_empty_log_is_not_covered() {
+    let f = fixture();
+    let (a, empty) = (made(&f, "acme"), made(&f, "empty"));
+    record(&f, a);
+    f.tenants
+        .store(empty)
+        .expect("opens")
+        .conn_for_test()
+        .execute_batch("DELETE FROM audit")
+        .expect("emptied");
+    tick(&f);
+    assert_eq!(
+        covered_of(&servers(&f.conn())[0], Log::Tenant(empty)),
+        None,
+        "an empty log has no checkpoint to cover"
+    );
+}
+
+#[test]
+fn a_restart_keeps_the_server_checkpoints() {
+    let mut f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    f.restart();
+    assert_eq!(servers(&f.conn()).len(), 1, "synced with its commit");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "whole"
+    );
+}
+
+#[test]
+fn a_removed_tenant_is_left_out_of_the_next_server_checkpoint() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    f.tenants
+        .remove(Actor::Cli, b, super::Removal::Force)
+        .expect("removed");
+    tick(&f);
+    let stored = servers(&f.conn());
+    assert_eq!(
+        stored.len(),
+        2,
+        "the removal is an admin record, so a new one"
+    );
+    assert_eq!(covered_of(&stored[1], Log::Tenant(b)), None, "beta gone");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "nothing named"
+    );
+}
+
+#[test]
+fn the_server_checkpoint_numbers_rise_by_one() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    for _ in 0..3 {
+        record(&f, id);
+        tick(&f);
+    }
+    let numbers: Vec<u64> = servers(&f.conn()).iter().map(|s| s.n).collect();
+    assert_eq!(numbers, vec![1, 2, 3], "one more each");
+}
+
+#[test]
+fn a_tenant_ahead_of_the_server_checkpoint_is_whole() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    record(&f, id);
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .checkpoint(&crate::audit::tree::Job {
+            deployment: [0; 16],
+            close_after: CLOSE_AFTER,
+            close_limit: crate::audit::tree::CLOSE_LIMIT,
+        })
+        .expect("a checkpoint the server checkpoint has not seen");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "ahead is whole"
+    );
+}
+
+// The start's refusal of a tenant put back from an older copy (design
+// A12: that tenant is refused, the rest serves), and its anchor check.
+
+/// Puts tenant `id`'s catalog back from the copy taken before a later
+/// record and tick: its log is then behind the newest server checkpoint.
+fn roll_back(f: &Fixture, id: TenantId) {
+    let dir = f.tenants_dir().join(id.to_string());
+    record(f, id);
+    tick(f);
+    f.tenants.forget_store(id);
+    let old = copy_catalog(&dir);
+    record(f, id);
+    tick(f);
+    f.tenants.forget_store(id);
+    put_back(&dir, &old);
+}
+
+#[test]
+fn a_tenant_behind_the_server_checkpoint_is_refused() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Behind)],
+        "the start names it"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "its requests are refused"
+    );
+}
+
+#[test]
+fn the_other_tenants_still_serve_beside_a_refused_one() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, b);
+    roll_back(&f, a);
+    f.tenants.refuse_rolled_back().expect("read");
+    assert!(f.tenants.store(b).is_ok(), "beta serves");
+    assert_eq!(
+        f.tenants.store(a).err(),
+        Some(TenantError::RolledBack),
+        "acme refused"
+    );
+}
+
+#[test]
+fn a_whole_server_refuses_no_tenant() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        Vec::new(),
+        "nothing"
+    );
+    assert!(f.tenants.store(id).is_ok(), "serves");
+}
+
+#[test]
+fn a_tenant_with_another_checkpoint_at_its_place_is_refused() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .conn_for_test()
+        .execute_batch("UPDATE audit_checkpoint SET payload = CAST(payload || x'00' AS BLOB)")
+        .expect("changed");
+    f.tenants.forget_store(id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Differs)],
+        "named"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "refused"
+    );
+}
+
+#[test]
+fn a_refused_tenant_is_still_named_by_the_standing_check() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    f.tenants.refuse_rolled_back().expect("read");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        vec![(id, Standing::Behind)],
+        "check still names it after the refusal"
+    );
+}
+
+#[test]
+fn a_refused_tenant_keeps_its_entry_in_the_next_server_checkpoint() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    roll_back(&f, a);
+    f.tenants.refuse_rolled_back().expect("read");
+    let held = covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(a));
+    assert!(held.is_some(), "covered before");
+    record(&f, b);
+    let report = tick(&f);
+    assert_eq!(
+        report.failed, 1,
+        "the refused log is not checkpointed: {report:?}"
+    );
+    assert_eq!(
+        covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(a)),
+        held,
+        "the older copy's checkpoint is never covered over the newer one"
+    );
+}
+
+#[test]
+fn a_refused_tenant_stays_refused_on_a_second_start_check() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    f.tenants.refuse_rolled_back().expect("read");
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read again"),
+        vec![(id, Standing::Behind)],
+        "named again"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "refused"
+    );
+}
+
+#[test]
+fn a_server_with_no_server_checkpoint_refuses_no_tenant() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        Vec::new(),
+        "nothing to compare"
+    );
+    assert!(f.tenants.store(id).is_ok(), "serves");
+}
+
+#[test]
+fn an_anchor_file_that_does_not_exist_is_whole() {
+    let f = fixture();
+    let anchor = f.dir.path().join("anchor.log");
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Whole),
+        "a first start"
+    );
+}
+
+#[test]
+fn an_anchor_file_written_by_the_tick_is_whole() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    tick_to(&f, &anchor);
+    record(&f, id);
+    tick_to(&f, &anchor);
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Whole),
+        "in step"
+    );
+}
+
+#[test]
+fn server_sqlite_put_back_behind_its_anchor_file_is_behind() {
+    let mut f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    tick_to(&f, &anchor);
+    record(&f, id);
+    tick_to(&f, &anchor);
+    // server.sqlite as it was before the second tick, the anchor file not.
+    f.conn()
+        .execute_batch("DELETE FROM server_checkpoint WHERE n = 2")
+        .expect("put back");
+    f.restart();
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Behind),
+        "refused start"
+    );
+}
+
+#[test]
+fn an_anchor_file_that_cannot_be_read_is_an_error() {
+    let f = fixture();
+    // A directory where the file should be.
+    let anchor = f.dir.path().to_path_buf();
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Err(TenantError::Io),
+        "not whole"
+    );
+}
