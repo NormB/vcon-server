@@ -223,7 +223,8 @@ def _toml(tree: Tree, rel: str) -> dict:
 
 
 _CRATE_FILE = re.compile(r"(.+)/(?:tests/([^/]+)\.rs|src/lib\.rs)")
-_HOOK_TEST = re.compile(r"^\s*(?:python3\s+-I\s+)?(scripts/test[_-][\w-]+\.(?:py|sh))\b", re.M)
+# `isolated ` runs a hook step against the decoy repository (scripts/hook-decoy.sh).
+_HOOK_TEST = re.compile(r"^\s*(?:isolated\s+)?(?:python3\s+-I\s+)?(scripts/test[_-][\w-]+\.(?:py|sh))\b", re.M)
 
 
 def hook_script_tests(tree: Tree) -> list[str]:
@@ -646,7 +647,7 @@ RUNNERS: dict[str, str] = {
 # (`scan_input | python3 -I scripts/scan_forbidden.py`, the staged diff on its
 # standard input) or named as an argument (`install ... scripts/cc-lld.sh`) is not.
 _STEP = re.compile(
-    r"^\s*(?:if\s+)?(?:!\s*)?(?:[A-Z_]+=\S*\s+)*((?:python3\s+-I\s+)?(scripts/[\w.-]+\.(?:py|sh)))"
+    r"^\s*(?:if\s+)?(?:!\s*)?(?:isolated\s+)?(?:[A-Z_]+=\S*\s+)*((?:python3\s+-I\s+)?(scripts/[\w.-]+\.(?:py|sh)))"
     r"((?:[ \t]+[^\s\"'$`()|;&<>]+)*)"
 )
 
