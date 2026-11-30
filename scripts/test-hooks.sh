@@ -102,12 +102,14 @@ cp "$src/LICENSE-MIT" "$src/LICENSE-APACHE" .
 cp "$src/LICENSE-MIT" "$src/LICENSE-APACHE" crates/vcon-server/
 # The HTTP API's OpenAPI document, the problem pages and the snapshots of
 # the command line, the configuration, the MCP tools, the environment
-# variables, the on-disk formats and the audit records, which
+# variables, the on-disk formats and the audit records, and the accepted
+# breaking changes (contract/accepted.json), which
 # scripts/test_contract_diff.py reads.
 cp "$src/crates/vcon-server/openapi.json" crates/vcon-server/
 mkdir -p contract
 cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json" \
-  "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" contract/
+  "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" \
+  "$src/contract/accepted.json" contract/
 mkdir -p website/content/problems
 cp -R "$src/website/content/problems/." website/content/problems/
 # cargo-deny's rules and the OSV ignores, which scripts/test_deny_config.py
