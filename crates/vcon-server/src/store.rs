@@ -596,18 +596,22 @@ impl Store {
             // The version's time, and the uuid's first: the list keeps
             // its place by it through replace, delete and restore.
             let stored_at = self.now_in(tx.as_mut())?;
-            tx.insert_version(&NewVersion {
-                version,
-                uuid,
-                form: form_name(found.form),
-                gzip: found.gzip,
-                size: i64::try_from(body.len()).map_err(io)?,
-                stored_at,
-                key: key_id,
-                wrapped: &wrapped,
-            })?;
+            // The version's row and its size on the counter are one
+            // statement where a statement is a round trip.
+            tx.insert_counted_version(
+                &NewVersion {
+                    version,
+                    uuid,
+                    form: form_name(found.form),
+                    gzip: found.gzip,
+                    size: i64::try_from(body.len()).map_err(io)?,
+                    stored_at,
+                    key: key_id,
+                    wrapped: &wrapped,
+                },
+                added(size, 1)?,
+            )?;
             tx.insert_vcon(uuid, version, stored_at)?;
-            tx.add_usage(added(size, 1)?)?;
             self.record(&mut tx, &entry(201, Some(version)))?;
             kept(tx.commit(), &unknown)?;
             Ok(Created::New(version))
@@ -819,19 +823,21 @@ impl Store {
                 return Err(StoreError::OverQuota(over));
             }
             let now = self.now_in(tx.as_mut())?;
-            tx.insert_version(&NewVersion {
-                version,
-                uuid,
-                form: form_name(found.form),
-                gzip: found.gzip,
-                size: i64::try_from(body.len()).map_err(io)?,
-                stored_at: now,
-                key: key_id,
-                wrapped: &wrapped,
-            })?;
+            tx.insert_counted_version(
+                &NewVersion {
+                    version,
+                    uuid,
+                    form: form_name(found.form),
+                    gzip: found.gzip,
+                    size: i64::try_from(body.len()).map_err(io)?,
+                    stored_at: now,
+                    key: key_id,
+                    wrapped: &wrapped,
+                },
+                added(size, 0)?,
+            )?;
             tx.hide_version(if_match, now)?;
             tx.set_current(uuid, version)?;
-            tx.add_usage(added(size, 0)?)?;
             self.record(&mut tx, &entry(200, Some(version)))?;
             kept(tx.commit(), &unknown)?;
             Ok(version)

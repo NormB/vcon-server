@@ -387,11 +387,11 @@ pub(super) mod on_a_server {
     /// the pending row of its write and its last deletes it. It is 12 with
     /// the wrap reserve (store.rs WRAP_RESERVE): this first create of a
     /// Store reserves its wraps in one statement where the wrap was read
-    /// and added in two; a create whose wrap comes from the reserve is one
-    /// fewer (wrap_reserve_tests.rs). It is 13 from schema version 17: the
-    /// transaction that adds the version's row also adds its size to the
-    /// tenant's storage counter.
-    const CREATE_TRIPS: usize = 13;
+    /// and added in two; a create whose wrap comes from the reserve is 11
+    /// (wrap_reserve_tests.rs). From schema version 17 the version's row
+    /// and its size added to the tenant's storage counter are one
+    /// statement, so the counter adds no round trip.
+    const CREATE_TRIPS: usize = 12;
     const GET_TRIPS: usize = 8;
     const LIST_TRIPS: usize = 3;
 

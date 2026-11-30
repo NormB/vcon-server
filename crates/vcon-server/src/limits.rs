@@ -291,30 +291,48 @@ impl Gate {
         }
     }
 
+    /// The rates of `[limits.rate]`, which a tenant without its own values
+    /// has.
+    #[must_use]
+    pub fn defaults(&self) -> crate::config::RateLimits {
+        self.defaults
+    }
+
     /// Takes one request of `caller` from its key's bucket and its
-    /// tenant's, under the configured rates.
+    /// tenant's, under its tenant's `limits` over the configured rates. A
+    /// key of no tenant, an operator's, has the configured rates alone.
     ///
     /// # Errors
     ///
     /// The limit that refused it, and the wait.
-    pub fn admit(&self, caller: &crate::access::Caller) -> Result<(), Refused> {
+    pub fn admit(
+        &self,
+        caller: &crate::access::Caller,
+        limits: &TenantLimits,
+    ) -> Result<(), Refused> {
+        let rates = if caller.tenant.is_some() {
+            limits.rates(self.defaults)
+        } else {
+            self.defaults
+        };
         self.rates.admit(
             caller.key,
             caller.tenant,
-            self.defaults.key,
-            self.defaults.tenant,
+            rates.key,
+            rates.tenant,
             self.now(),
         )
     }
 
-    /// Takes one request of a session of `tenant` from its tenant's bucket.
+    /// Takes one request of a session of `tenant` from its tenant's
+    /// bucket, under the tenant's `limits` over the configured rate.
     ///
     /// # Errors
     ///
     /// The tenant limit and the wait.
-    pub fn admit_session(&self, tenant: TenantId) -> Result<(), Refused> {
-        self.rates
-            .admit_session(tenant, self.defaults.tenant, self.now())
+    pub fn admit_session(&self, tenant: TenantId, limits: &TenantLimits) -> Result<(), Refused> {
+        let rates = limits.rates(self.defaults);
+        self.rates.admit_session(tenant, rates.tenant, self.now())
     }
 
     /// Adds one refusal of `key` (of `tenant`) in `minute`. The answer says
@@ -492,10 +510,17 @@ impl Quotas {
         }
     }
 
-    /// The quota `tenant`'s writes are held to.
+    /// The quota of a tenant with `limits` of its own: its values, and the
+    /// server's for the rest.
     #[must_use]
-    pub fn of(&self, tenant: TenantId) -> Quota {
-        let _ = tenant;
+    pub fn of(&self, limits: &TenantLimits) -> Quota {
+        limits.quota(self.default_quota())
+    }
+
+    /// The quota of `[limits.quota]`, which a tenant without its own values
+    /// has.
+    #[must_use]
+    pub fn default_quota(&self) -> Quota {
         *self
             .default
             .read()
@@ -543,5 +568,13 @@ pub fn fits(usage: Usage, quota: Quota, bytes: u64, vcons: u64) -> Result<(), Ov
     Ok(())
 }
 
+mod tenant;
+
+pub use tenant::{
+    BadLimit, Changes, Name, Refresh, Refreshed, STALE, Setting, Table, TenantLimits,
+};
+
+#[cfg(test)]
+mod tenant_tests;
 #[cfg(test)]
 mod tests;

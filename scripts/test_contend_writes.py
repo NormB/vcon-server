@@ -145,6 +145,57 @@ class Loop(unittest.TestCase):
             self.assertAlmostEqual(ms, 2.0, places=6, msg="the time between the reads around the request, in ms")
 
 
+class Rated(unittest.TestCase):
+    """A writer of a rated tenant (--rated) waits a 429's Retry-After and
+    sends the same request again, counting each refusal."""
+
+    def test_a_rated_writer_waits_the_retry_after_and_sends_again(self):
+        fake = Fake([(201, '"v1"'), (429, None, "2"), (200, '"v2"')])
+        slept = []
+        # The stop is asked after each write and after each refusal.
+        done = cw.write_loop(fake.send, UUID, stop_after(2), Clock(), "k", rated=True, sleep=slept.append)
+        self.assertIsNone(done.error, f"a 429 does not end a rated writer: {done.error}")
+        self.assertEqual(done.writes, 2, "the store and the replacement taken after the wait")
+        self.assertEqual(done.refused, 1, "one refusal counted")
+        self.assertEqual(slept, [2.0], "the Retry-After seconds")
+        self.assertEqual(fake.sent[2][3]["If-Match"], '"v1"', "the same replacement is sent again")
+
+    def test_a_429_without_retry_after_waits_one_second(self):
+        fake = Fake([(429, None), (201, '"v1"')])
+        slept = []
+        done = cw.write_loop(fake.send, UUID, stop_after(1), Clock(), "k", rated=True, sleep=slept.append)
+        self.assertEqual(slept, [1.0], "one second when the server names no wait")
+        self.assertEqual((done.writes, done.refused), (1, 1), "then the store")
+
+    def test_an_unrated_writer_ends_on_a_429(self):
+        fake = Fake([(429, None, "1")])
+        done = cw.write_loop(fake.send, UUID, stop_after(5), Clock(), "k")
+        self.assertIn("429", done.error, f"without --rated a refusal ends the writer: {done.error}")
+
+    def test_a_refused_request_has_no_latency(self):
+        fake = Fake([(429, None, "1"), (429, None, "1"), (201, '"v1"')])
+        done = cw.write_loop(fake.send, UUID, stop_after(2), Clock(), "k", rated=True, sleep=lambda s: None)
+        self.assertEqual(len(done.latencies), 1, "only the taken write is timed")
+        self.assertEqual(done.refused, 2, "both refusals counted")
+
+    def test_a_stop_during_refusals_ends_the_writer_without_an_error(self):
+        fake = Fake([(201, '"v1"'), (429, None, "1")])
+        done = cw.write_loop(fake.send, UUID, stop_after(1), Clock(), "k", rated=True, sleep=lambda s: None)
+        self.assertIsNone(done.error, "stopped, not failed")
+        self.assertEqual((done.writes, done.refused), (1, 1), "the store, then one refusal")
+        self.assertEqual(len(fake.sent), 2, "no request after the stop")
+
+    def test_the_summary_adds_the_refusals(self):
+        a = cw.Done(writes=3, latencies=[1.0], error=None, refused=4)
+        b = cw.Done(writes=1, latencies=[2.0], error=None)
+        self.assertEqual(cw.summary([a, b], seconds=1.0)["refused"], 4, "every writer's refusals")
+
+    def test_rated_is_read_from_the_command_line(self):
+        base = ["--port", "1", "--ca", "c", "--key-file", "k", "--stop", "s", "--out", "o"]
+        self.assertFalse(cw.parse(base).rated, "off by default")
+        self.assertTrue(cw.parse(base + ["--rated"]).rated, "on with the flag")
+
+
 class Summary(unittest.TestCase):
     def test_percentiles_are_nearest_rank(self):
         values = [float(v) for v in range(1, 101)]
@@ -210,8 +261,11 @@ FAKE_SERVER = textwrap.dedent(
     rec = pathlib.Path(os.environ["FAKE_DIR"])
     config = args[args.index("--config") + 1]
     if args[0] == "tenant":
-        with open(rec / "tenants", "a") as f:
-            f.write(args[2] + "\\n")
+        if args[1] == "create":
+            with open(rec / "tenants", "a") as f:
+                f.write(args[2] + "\\n")
+        with open(rec / "tenant-calls", "a") as calls:
+            calls.write(" ".join(args[: args.index("--config")]) + "\\n")
         print(json.dumps({"id": "00112233445566778899aabbccddeeff"}))
         sys.exit(0)
     if args[0] == "key":
@@ -808,6 +862,41 @@ class ScaleRun(unittest.TestCase):
         self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
         self.assertIn("above 0", done.stderr, f"the message says why: {done.stderr}")
         self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+    def test_a_rated_neighbor_writes_in_a_tenant_of_its_own(self):
+        done = self.run_script(SCALE_NEIGHBOR_WRITERS="1", SCALE_NEIGHBOR_RATE="5", FAKE_PUTS="3")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        result = json.loads((self.dir / "run-neighbor.json").read_text())
+        self.assertEqual(result["writers"], 1, f"one neighbor writer ran: {result}")
+        self.assertEqual(result["errors"], [], f"it did not fail: {result}")
+        self.assertIn("refused", result, f"its refusals are counted: {result}")
+        calls = (self.rec / "tenant-calls").read_text().splitlines()
+        self.assertEqual(
+            calls,
+            [
+                "tenant create scale",
+                "tenant create neighbor",
+                "tenant limits 00112233445566778899aabbccddeeff --rate 5",
+            ],
+            "the neighbor's own tenant, then its own rate",
+        )
+        self.assertFalse(self.writes.exists(), "the measured tenant's writers did not run")
+
+    def test_a_neighbor_without_a_rate_keeps_the_servers_limits(self):
+        done = self.run_script(SCALE_NEIGHBOR_WRITERS="1", FAKE_PUTS="2")
+        self.assertEqual(done.returncode, 0, f"the run passes: {done.stderr}")
+        calls = (self.rec / "tenant-calls").read_text()
+        self.assertNotIn("tenant limits", calls, f"no limit of its own: {calls}")
+
+    def test_a_neighbor_rate_that_is_not_a_number_is_refused(self):
+        done = self.run_script(SCALE_NEIGHBOR_WRITERS="1", SCALE_NEIGHBOR_RATE="fast", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_NEIGHBOR_RATE", done.stderr, f"the message names the variable: {done.stderr}")
+        self.assertFalse((self.rec / "config.toml").exists(), "no server was started")
+
+    def test_a_neighbor_count_that_is_not_a_number_is_refused(self):
+        done = self.run_script(SCALE_NEIGHBOR_WRITERS="many", FAKE_PUTS="0")
+        self.assertEqual(done.returncode, 2, f"refused as a usage error: {done.stderr}")
+        self.assertIn("SCALE_NEIGHBOR_WRITERS", done.stderr, f"the message names the variable: {done.stderr}")
 
     def test_the_catalog_file_is_added_to_the_servers_configuration(self):
         catalog = self.dir / "catalog.toml"

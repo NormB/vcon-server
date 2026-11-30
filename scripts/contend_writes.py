@@ -9,7 +9,12 @@ writes, writes a second, write latency p50 and p99, and the error of each
 writer that a refused or failed request ended.
 
   python3 -I scripts/contend_writes.py --port PORT --ca CA --key-file KEY
-      --stop FILE --out FILE [--writers N]
+      --stop FILE --out FILE [--writers N] [--rated]
+
+With --rated, a 429 does not end a writer: it waits the Retry-After
+seconds and sends the same request again, and the summary counts the
+refusals (`refused`). scripts/scale-run.sh runs the noisy neighbor's
+writers so (SCALE_NEIGHBOR_WRITERS).
 
 Exits 1 when any writer ended on an error, 0 otherwise.
 """
@@ -25,9 +30,10 @@ import threading
 import time
 import uuid as uuidlib
 
-# The writes one writer made, each one's latency in milliseconds, and the
-# error that ended it (None when the stop file did).
-Done = collections.namedtuple("Done", "writes latencies error")
+# The writes one writer made, each one's latency in milliseconds, the
+# error that ended it (None when the stop file did), and the requests a
+# rate refused with 429 (a --rated writer waits and sends them again).
+Done = collections.namedtuple("Done", "writes latencies error refused", defaults=(0,))
 
 CREATED_AT = "2026-10-25T12:00:00Z"
 
@@ -58,15 +64,18 @@ def body(uuid, n):
     ).encode()
 
 
-def write_loop(send, uuid, stop, clock, token):
+def write_loop(send, uuid, stop, clock, token, rated=False, sleep=time.sleep):
     """Stores `uuid`, then replaces it until `stop()` answers True.
 
-    `send(method, path, body, headers)` answers (status, ETag or None);
-    `clock()` reads seconds. The first refused or failed request ends the
-    loop, and its Done carries why.
+    `send(method, path, body, headers)` answers (status, ETag or None) or
+    (status, ETag or None, Retry-After or None); `clock()` reads seconds.
+    The first refused or failed request ends the loop, and its Done carries
+    why, except a 429 to a `rated` writer: it waits the Retry-After seconds
+    (1 when there is none) with `sleep`, counts the refusal, and sends the
+    same request again.
     """
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/vcon"}
-    writes, latencies, n = 0, [], 0
+    writes, latencies, n, refused = 0, [], 0, 0
     request = ("POST", "/vcons", 201)
     tag = None
     while True:
@@ -76,19 +85,28 @@ def write_loop(send, uuid, stop, clock, token):
             sent["If-Match"] = tag
         started = clock()
         try:
-            status, tag = send(method, path, body(uuid, n), sent)
+            answer = send(method, path, body(uuid, n), sent)
         except OSError as e:
-            return Done(writes, latencies, f"{method} {path}: {e}")
+            return Done(writes, latencies, f"{method} {path}: {e}", refused)
         ended = clock()
+        status, got = answer[0], answer[1]
+        if status == 429 and rated:
+            refused += 1
+            retry = answer[2] if len(answer) > 2 else None
+            sleep(float(retry) if retry else 1.0)
+            if stop():
+                return Done(writes, latencies, None, refused)
+            continue
         if status != want:
-            return Done(writes, latencies, f"{method} {path}: {status}, not {want}")
-        if not tag:
-            return Done(writes, latencies, f"{method} {path}: {status} without an ETag")
+            return Done(writes, latencies, f"{method} {path}: {status}, not {want}", refused)
+        if not got:
+            return Done(writes, latencies, f"{method} {path}: {status} without an ETag", refused)
+        tag = got
         writes += 1
         n += 1
         latencies.append((ended - started) * 1000.0)
         if stop():
-            return Done(writes, latencies, None)
+            return Done(writes, latencies, None, refused)
         request = ("PUT", "/vcons/" + uuid, 200)
 
 
@@ -112,6 +130,7 @@ def summary(done, seconds):
         "writes_per_s": writes / seconds if seconds > 0 else None,
         "p50_ms": percentile(latencies, 50),
         "p99_ms": percentile(latencies, 99),
+        "refused": sum(d.refused for d in done),
         "errors": [d.error for d in done if d.error is not None],
     }
 
@@ -130,7 +149,7 @@ def connect(port, ca):
         conn.request(method, path, body=data, headers=headers)
         answer = conn.getresponse()
         answer.read()
-        return answer.status, answer.getheader("ETag")
+        return answer.status, answer.getheader("ETag"), answer.getheader("Retry-After")
 
     return send
 
@@ -143,6 +162,11 @@ def parse(argv):
     parser.add_argument("--stop", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--writers", type=int, default=2)
+    parser.add_argument(
+        "--rated",
+        action="store_true",
+        help="wait out a 429's Retry-After and send again, counting the refusals",
+    )
     args = parser.parse_args(argv)
     if args.writers < 1:
         parser.error("--writers must be at least 1")
@@ -162,7 +186,7 @@ def main(argv):
         except (OSError, ssl.SSLError) as e:
             done[i] = Done(0, [], f"connect: {e}")
             return
-        done[i] = write_loop(send, str(uuidlib.uuid4()), stop, time.monotonic, token)
+        done[i] = write_loop(send, str(uuidlib.uuid4()), stop, time.monotonic, token, rated=args.rated)
 
     started = time.monotonic()
     threads = [threading.Thread(target=run, args=(i,)) for i in range(args.writers)]

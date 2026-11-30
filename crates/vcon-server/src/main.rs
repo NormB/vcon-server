@@ -197,6 +197,43 @@ enum TenantCommand {
         /// none (the default), counts, or full, which holds personal data.
         metadata: String,
     },
+    /// Sets a tenant's own request rates and storage quota, or with no
+    /// flag prints them and its usage. A running server takes a change
+    /// within 10 seconds.
+    Limits {
+        #[command(flatten)]
+        config: ConfigArg,
+        /// The tenant's id.
+        id: String,
+        /// Requests a second for all the tenant's keys and sessions: a
+        /// number, none for no limit, or default for the server's.
+        #[arg(long, value_name = "VALUE")]
+        rate: Option<String>,
+        /// The burst of --rate: a number, or default.
+        #[arg(long, value_name = "VALUE")]
+        rate_burst: Option<String>,
+        /// Requests a second for each key of the tenant: a number, none or
+        /// default.
+        #[arg(long, value_name = "VALUE")]
+        key_rate: Option<String>,
+        /// The burst of --key-rate: a number, or default.
+        #[arg(long, value_name = "VALUE")]
+        key_burst: Option<String>,
+        /// The bytes the tenant may keep: a number, none or default.
+        #[arg(long, value_name = "VALUE")]
+        bytes: Option<String>,
+        /// The vCons the tenant may keep: a number, none or default.
+        #[arg(long, value_name = "VALUE")]
+        vcons: Option<String>,
+    },
+    /// Counts a tenant's storage again from its rows and keeps the count,
+    /// for a counter `check` reports as differing from the rows.
+    Recount {
+        #[command(flatten)]
+        config: ConfigArg,
+        /// The tenant's id.
+        id: String,
+    },
     /// Sets the roles a membership in a tenant may be given: its role cap.
     SetRoleCap {
         #[command(flatten)]
@@ -550,6 +587,30 @@ fn tenant(command: TenantCommand) -> (ConfigArg, commands::Command) {
             config,
             commands::Command::TenantSetMetadata { id, metadata },
         ),
+        TenantCommand::Limits {
+            config,
+            id,
+            rate,
+            rate_burst,
+            key_rate,
+            key_burst,
+            bytes,
+            vcons,
+        } => {
+            let change = [
+                ("rate", rate),
+                ("rate_burst", rate_burst),
+                ("key_rate", key_rate),
+                ("key_burst", key_burst),
+                ("bytes", bytes),
+                ("vcons", vcons),
+            ]
+            .into_iter()
+            .filter_map(|(name, text)| text.map(|text| (name.to_owned(), text)))
+            .collect();
+            (config, commands::Command::TenantLimits { id, change })
+        }
+        TenantCommand::Recount { config, id } => (config, commands::Command::TenantRecount { id }),
         TenantCommand::SetRoleCap {
             config,
             id,

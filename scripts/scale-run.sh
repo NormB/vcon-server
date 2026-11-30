@@ -14,6 +14,13 @@
 # `--` go to vcon-scale as they are (--concurrency, --reads, --seed,
 # --mix, --max-load, --list-pages). See website/content/docs/scale.md.
 #
+# SCALE_NEIGHBOR_WRITERS=N makes a second tenant, `neighbor`, and runs N
+# writers in it for the whole run (contend_writes.py --rated: a 429 waits
+# its Retry-After), their summary in OUT with `.json` replaced by
+# `-neighbor.json`; SCALE_NEIGHBOR_RATE=R (a number or none) sets that
+# tenant's own rate with `vcon-server tenant limits`, and the measured
+# tenant keeps the server's: the noisy-neighbor run of
+# website/content/docs/scale.md.
 # SCALE_WRITERS=N also runs N writers (scripts/contend_writes.py) for the
 # whole of vcon-scale's run: each stores a vCon of its own in the same
 # tenant and replaces it until vcon-scale ends, so reads are measured while
@@ -91,6 +98,15 @@ start_seconds="${SCALE_START_SECONDS:-600}"
 case "$start_seconds" in
   '' | *[!0-9]* | 0) echo "scale-run: SCALE_START_SECONDS must be a number of seconds above 0, not \"$start_seconds\"" >&2; exit 2 ;;
 esac
+neighbors="${SCALE_NEIGHBOR_WRITERS:-0}"
+case "$neighbors" in
+  '' | *[!0-9]*) echo "scale-run: SCALE_NEIGHBOR_WRITERS must be a number of writers, not \"$neighbors\"" >&2; exit 2 ;;
+esac
+neighbor_rate="${SCALE_NEIGHBOR_RATE:-}"
+case "$neighbor_rate" in
+  '' | none) ;;
+  *[!0-9]*) echo "scale-run: SCALE_NEIGHBOR_RATE must be a number or none, not \"$neighbor_rate\"" >&2; exit 2 ;;
+esac
 catalog="${SCALE_CATALOG:-}"
 if [ -n "$catalog" ] && [ ! -r "$catalog" ]; then
   echo "scale-run: SCALE_CATALOG names $catalog, which cannot be read" >&2
@@ -108,10 +124,12 @@ if [ "$#" -gt 0 ] && [ "$1" = -- ]; then shift; fi
 work="$(mktemp -d -p "$parent" vcon-scale.XXXXXX)"
 pid=""
 wpid=""
+npid=""
 spid=""
 cleanup() {
   if [ -n "$spid" ]; then kill "$spid" 2>/dev/null || true; wait "$spid" 2>/dev/null || true; fi
   if [ -n "$wpid" ]; then kill "$wpid" 2>/dev/null || true; wait "$wpid" 2>/dev/null || true; fi
+  if [ -n "$npid" ]; then kill "$npid" 2>/dev/null || true; wait "$npid" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   # A copy of a preparation is read-only until it is made writable; a run
   # that stops before then still removes it.
@@ -196,6 +214,17 @@ if [ -n "$prepare" ]; then
   echo "scale-run: prepared $tenants tenants in $prepare" >&2
   exit 0
 fi
+# The noisy neighbor: a second tenant whose writers run for the whole of
+# vcon-scale's run, held to its own rate when SCALE_NEIGHBOR_RATE is set;
+# the measured tenant keeps the server's limits.
+if [ "$neighbors" -gt 0 ]; then
+  neighbor="$("$server" tenant create neighbor "${config[@]}" | jq -r .id)"
+  ( umask 077; "$server" key create --tenant "$neighbor" --scope write --scope read \
+    --label neighbor "${config[@]}" | jq -r .token > "$work/neighbor.key" )
+  if [ -n "$neighbor_rate" ]; then
+    "$server" tenant limits "$neighbor" --rate "$neighbor_rate" "${config[@]}" > /dev/null
+  fi
+fi
 
 # The log exists before the server starts: the background child creates
 # its redirection target only when it runs, and a first read of the log
@@ -235,6 +264,12 @@ if [ "$writers" -gt 0 ]; then
     --writers "$writers" &
   wpid=$!
 fi
+if [ "$neighbors" -gt 0 ]; then
+  python3 -I "$root/scripts/contend_writes.py" --port "$port" --ca "$work/ca.pem" \
+    --key-file "$work/neighbor.key" --stop "$work/stop-writers" \
+    --out "${out%.json}-neighbor.json" --writers "$neighbors" --rated &
+  npid=$!
+fi
 
 status=0
 # In the background, waited for: bash runs a trap only once the foreground
@@ -258,6 +293,16 @@ if [ -n "$wpid" ]; then
   if [ "$wstatus" -ne 0 ]; then
     echo "scale-run: the writers exited $wstatus" >&2
     [ "$status" -ne 0 ] || status="$wstatus"
+  fi
+fi
+if [ -n "$npid" ]; then
+  touch "$work/stop-writers"
+  nstatus=0
+  wait "$npid" || nstatus=$?
+  npid=""
+  if [ "$nstatus" -ne 0 ]; then
+    echo "scale-run: the neighbor's writers exited $nstatus" >&2
+    [ "$status" -ne 0 ] || status="$nstatus"
   fi
 fi
 exit "$status"

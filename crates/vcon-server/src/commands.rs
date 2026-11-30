@@ -52,6 +52,18 @@ pub enum Command {
         id: String,
         metadata: String,
     },
+    /// Changes a tenant's own limits, each (name, text) as a flag gave it:
+    /// a number, `none` for no limit, or `default` for the server's. With
+    /// no change, prints the limits and the tenant's usage.
+    TenantLimits {
+        id: String,
+        change: Vec<(String, String)>,
+    },
+    /// Counts a tenant's usage again from its rows and keeps the count as
+    /// its counter.
+    TenantRecount {
+        id: String,
+    },
     /// Sets the roles a membership in the tenant may be given; `roles`
     /// None removes the cap.
     TenantSetRoleCap {
@@ -163,6 +175,8 @@ impl Command {
             Command::TenantSetRetention { .. } => Work::TenantSetRetention,
             Command::TenantRemove { .. } => Work::TenantRemove,
             Command::TenantSetMetadata { .. } => Work::TenantSetMetadata,
+            Command::TenantLimits { .. } => Work::TenantLimits,
+            Command::TenantRecount { .. } => Work::TenantRecount,
             Command::TenantSetRoleCap { .. } => Work::TenantSetRoleCap,
             Command::TenantRoleCap { .. } => Work::TenantRoleCap,
             Command::ExportParquet { .. } => Work::ExportParquet,
@@ -334,6 +348,7 @@ impl fmt::Display for CommandError {
                 "the tenant's catalog is at schema version {version}, which this build does not \
                  know: a newer build upgraded it; run that build or a newer one"
             ),
+            CommandError::Tenant(TenantError::BadLimit(why)) => write!(f, "{why}"),
             CommandError::Tenant(e) => f.write_str(match e {
                 TenantError::NotFound => "no tenant has this id",
                 TenantError::NameTaken => "another tenant has this name",
@@ -359,7 +374,7 @@ impl fmt::Display for CommandError {
                 TenantError::BadSetting(_) => {
                     "a setting's name or value is not one the tenant may set"
                 }
-                TenantError::WrongKey => unreachable!("matched above"),
+                TenantError::WrongKey | TenantError::BadLimit(_) => unreachable!("matched above"),
                 TenantError::NoFileBackup => {
                     "the registry is kept in PostgreSQL, which this backend does not copy into a file; back up the catalog database with pg_dump"
                 }
@@ -594,6 +609,35 @@ fn run_on(
             line(
                 out,
                 &serde_json::json!({ "id": id.to_string(), "metadata": level.as_str() }),
+            )
+        }
+        Command::TenantLimits { id, change } => {
+            let id = tenant_id(id)?;
+            let view =
+                |limits: &crate::limits::TenantLimits| limits.to_json(config.rates, config.quota);
+            if change.is_empty() {
+                let (own, usage) = tenants.limits_and_usage(who, id)?;
+                return line(
+                    out,
+                    &serde_json::json!({
+                        "id": id.to_string(),
+                        "limits": view(&own),
+                        "usage": usage.to_json(),
+                    }),
+                );
+            }
+            let own = tenants.set_limits(who, id, &limits_body(change))?;
+            line(
+                out,
+                &serde_json::json!({ "id": id.to_string(), "limits": view(&own) }),
+            )
+        }
+        Command::TenantRecount { id } => {
+            let id = tenant_id(id)?;
+            let usage = tenants.recount(id)?;
+            line(
+                out,
+                &serde_json::json!({ "id": id.to_string(), "usage": usage.to_json() }),
             )
         }
         Command::TenantSetRoleCap { id, roles } => {
@@ -1133,6 +1177,26 @@ fn period(text: &str) -> Result<Retention, CommandError> {
 /// no tenant.
 fn tenant_id(text: &str) -> Result<TenantId, CommandError> {
     TenantId::parse(text).ok_or(CommandError::Tenant(TenantError::NotFound))
+}
+
+/// The body `PUT /admin/tenants/{id}/limits` would carry for the flags of
+/// `tenant limits`: `default` is null, `none` stays `none`, digits are a
+/// number, and any other text goes as text, which the one rule of the
+/// route and the command, `TenantLimits::changed`, refuses.
+fn limits_body(change: &[(String, String)]) -> serde_json::Value {
+    let value = |text: &str| match text {
+        "default" => serde_json::Value::Null,
+        text if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => text
+            .parse::<u64>()
+            .map_or_else(|_| serde_json::json!(text), |n| serde_json::json!(n)),
+        text => serde_json::json!(text),
+    };
+    serde_json::Value::Object(
+        change
+            .iter()
+            .map(|(name, text)| (name.clone(), value(text)))
+            .collect(),
+    )
 }
 
 /// Writes one JSON object as a line.
@@ -2603,6 +2667,7 @@ mod tests {
                 TenantError::BadScopes => "scopes",
                 TenantError::BadExpiry => "1 to 365 days",
                 TenantError::BadSetting(_) => "setting",
+                TenantError::BadLimit(_) => "a tenant's limits are",
                 // Display folds a registry made under another master key
                 // into WrongMasterKey's message.
                 TenantError::WrongKey => "is not the one server.sqlite was made under",
@@ -2699,6 +2764,242 @@ mod tests {
                 json!({"moved": 0})
             ],
             "a second run moves nothing"
+        );
+    }
+
+    /// `tenant limits <id>` with each (flag name, text).
+    fn limits(s: &Setup, id: &str, change: &[(&str, &str)]) -> Result<Vec<Value>, CommandError> {
+        s.run(Command::TenantLimits {
+            id: id.to_owned(),
+            change: change
+                .iter()
+                .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+                .collect(),
+        })
+    }
+
+    fn recount(s: &Setup, id: &str) -> Result<Vec<Value>, CommandError> {
+        s.run(Command::TenantRecount { id: id.to_owned() })
+    }
+
+    #[test]
+    fn tenant_limits_sets_values_and_prints_each_with_its_source() {
+        let s = setup();
+        let id = s.create("acme");
+        let out = limits(&s, &id, &[("rate", "10"), ("bytes", "none")]).expect("set");
+        assert_eq!(out.len(), 1, "one line: {out:?}");
+        assert_eq!(out[0]["id"], id.as_str(), "{out:?}");
+        let shown = &out[0]["limits"];
+        assert_eq!(
+            shown["rate"],
+            json!({"value": 10, "source": "tenant"}),
+            "{out:?}"
+        );
+        assert_eq!(
+            shown["bytes"],
+            json!({"value": null, "source": "tenant"}),
+            "{out:?}"
+        );
+        assert_eq!(
+            shown["vcons"],
+            json!({"value": null, "source": "server"}),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn tenant_limits_with_no_flag_prints_the_values_and_the_usage() {
+        let s = setup();
+        let id = s.create("acme");
+        store_one(&s, &id);
+        limits(&s, &id, &[("vcons", "5")]).expect("set");
+        let out = limits(&s, &id, &[]).expect("read");
+        assert_eq!(out[0]["limits"]["vcons"]["value"], 5, "{out:?}");
+        assert_eq!(out[0]["usage"]["vcons"], 1, "{out:?}");
+        assert_eq!(out[0]["usage"]["versions"], 1, "{out:?}");
+    }
+
+    #[test]
+    fn tenant_limits_set_on_the_command_line_are_the_registry_s() {
+        let s = setup();
+        let id = s.create("acme");
+        limits(&s, &id, &[("key_rate", "3"), ("key_burst", "6")]).expect("set");
+        let tenant = TenantId::parse(&id).expect("an id");
+        let (own, _) = s.tenants().limits_of(tenant).expect("read");
+        assert_eq!(
+            own.key_rate,
+            Some(crate::limits::Setting::Value(3)),
+            "the rate, as a server reads it"
+        );
+        assert_eq!(
+            own.key_burst,
+            Some(crate::limits::Setting::Value(6)),
+            "and its burst"
+        );
+    }
+
+    #[test]
+    fn default_returns_a_value_to_the_server_s() {
+        let s = setup();
+        let id = s.create("acme");
+        limits(&s, &id, &[("vcons", "5")]).expect("set");
+        let out = limits(&s, &id, &[("vcons", "default")]).expect("set");
+        assert_eq!(
+            out[0]["limits"]["vcons"],
+            json!({"value": null, "source": "server"}),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn tenant_recount_sets_the_counter_to_the_rows() {
+        let s = setup();
+        let id = s.create("acme");
+        store_one(&s, &id);
+        let store = s
+            .tenants()
+            .store(TenantId::parse(&id).expect("an id"))
+            .expect("the store");
+        // A counter that differs from the rows, as `check` would report.
+        // With no quota a create keeps no counter row, so the row is
+        // written whole.
+        let planted = store
+            .conn_for_test()
+            .execute(
+                "INSERT OR REPLACE INTO tenant_usage (only, bytes, versions, vcons) \
+                 VALUES (1, 1, 9, 99)",
+                [],
+            )
+            .expect("a wrong counter");
+        assert_eq!(planted, 1, "the counter row is there");
+        assert_eq!(
+            store.usage().expect("the counter").vcons,
+            99,
+            "the server reads the wrong counter before the recount"
+        );
+        drop(store);
+        let out = recount(&s, &id).expect("counted");
+        assert_eq!(out[0]["id"], id.as_str(), "{out:?}");
+        assert_eq!(out[0]["usage"]["vcons"], 1, "{out:?}");
+        assert_eq!(out[0]["usage"]["versions"], 1, "{out:?}");
+        let kept = s
+            .tenants()
+            .store(TenantId::parse(&id).expect("an id"))
+            .expect("the store")
+            .usage()
+            .expect("the counter");
+        assert_eq!(kept.to_json(), out[0]["usage"], "the counter is the count");
+    }
+
+    #[test]
+    fn tenant_limits_and_recount_run_beside_a_server() {
+        for command in [
+            Command::TenantLimits {
+                id: String::new(),
+                change: Vec::new(),
+            },
+            Command::TenantRecount { id: String::new() },
+        ] {
+            assert_eq!(command.work().sharing(), Sharing::Beside, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn tenant_limits_of_an_unknown_or_malformed_tenant_are_not_found() {
+        let s = setup();
+        for id in [TenantId::generate().to_string(), "not-an-id".to_owned()] {
+            assert_eq!(
+                tenant_error(limits(&s, &id, &[("vcons", "1")])),
+                TenantError::NotFound,
+                "{id}"
+            );
+            assert_eq!(
+                tenant_error(limits(&s, &id, &[])),
+                TenantError::NotFound,
+                "{id}: nor its view"
+            );
+            assert_eq!(
+                tenant_error(recount(&s, &id)),
+                TenantError::NotFound,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_limit_is_refused_with_its_reason_and_changes_nothing() {
+        let s = setup();
+        let id = s.create("acme");
+        limits(&s, &id, &[("vcons", "4")]).expect("set");
+        for change in [
+            [("vcons", "0")],
+            [("vcons", "many")],
+            [("rate_burst", "3")],
+            [("bytes", "-1")],
+        ] {
+            let error = limits(&s, &id, &change).expect_err("refused");
+            assert!(
+                matches!(error, CommandError::Tenant(TenantError::BadLimit(_))),
+                "{change:?}: {error:?}"
+            );
+            assert!(!error.to_string().is_empty(), "{change:?}: a reason");
+        }
+        let out = limits(&s, &id, &[]).expect("read");
+        assert_eq!(out[0]["limits"]["vcons"]["value"], 4, "unchanged: {out:?}");
+    }
+
+    #[test]
+    fn a_rate_past_its_bound_is_refused() {
+        let s = setup();
+        let id = s.create("acme");
+        let error = limits(&s, &id, &[("rate", "1000001")]).expect_err("refused");
+        assert!(
+            matches!(error, CommandError::Tenant(TenantError::BadLimit(_))),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_largest_bytes_and_a_rate_of_one_are_taken() {
+        let s = setup();
+        let id = s.create("acme");
+        let largest = i64::MAX.to_string();
+        let out = limits(&s, &id, &[("bytes", &largest), ("rate", "1")]).expect("set");
+        assert_eq!(out[0]["limits"]["bytes"]["value"], i64::MAX, "{out:?}");
+        assert_eq!(out[0]["limits"]["rate"]["value"], 1, "{out:?}");
+        let past = (u64::MAX).to_string();
+        assert!(
+            limits(&s, &id, &[("bytes", &past)]).is_err(),
+            "past the largest quota"
+        );
+    }
+
+    #[test]
+    fn default_on_a_value_never_set_changes_nothing() {
+        let s = setup();
+        let id = s.create("acme");
+        let out = limits(&s, &id, &[("rate", "default")]).expect("set");
+        assert_eq!(
+            out[0]["limits"]["rate"],
+            json!({"value": null, "source": "server"}),
+            "{out:?}"
+        );
+        let tenant = TenantId::parse(&id).expect("an id");
+        assert!(
+            s.tenants().limit_rows_for_test(tenant).is_empty(),
+            "no row was written"
+        );
+    }
+
+    #[test]
+    fn recount_of_an_empty_tenant_is_zero() {
+        let s = setup();
+        let id = s.create("acme");
+        let out = recount(&s, &id).expect("counted");
+        assert_eq!(
+            out[0]["usage"],
+            json!({"bytes": 0, "versions": 0, "vcons": 0}),
+            "{out:?}"
         );
     }
 
@@ -2884,6 +3185,7 @@ mod tests {
             TenantError::BadScopes,
             TenantError::BadExpiry,
             TenantError::BadSetting(crate::settings::SettingError::UnknownName),
+            TenantError::BadLimit(crate::limits::BadLimit::UnknownName),
             TenantError::WrongKey,
             TenantError::NoFileBackup,
             TenantError::UnknownSchema(11),

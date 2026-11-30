@@ -1,5 +1,5 @@
 //! The routes of a tenant's administrator: `/tenant/settings`,
-//! `/tenant/keys` and `/tenant/memberships`.
+//! `/tenant/keys`, `/tenant/memberships` and `/tenant/usage`.
 //!
 //! Each needs a key of a tenant that holds `tenant_admin`, and works in
 //! that key's tenant alone: no route takes a tenant's id. A refusal before
@@ -86,6 +86,30 @@ pub(super) async fn settings_read(
     };
     match read.await {
         Ok(settings) => json_answer(StatusCode::OK, &settings.to_json()),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// `GET /tenant/usage`: the key's tenant's usage and every limit in force
+/// on it. A tenant reads its limits here and cannot change them.
+pub(super) async fn usage_read(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let read = async {
+        let asked = asked(&app, &headers, body, Action::UsageRead).await?;
+        let tenants = app.tenants.clone();
+        // Tenants records its own outcomes.
+        blocking(move || tenants.usage(asked.who(), asked.tenant))
+            .await
+            .map_err(Problem::Tenant)
+    };
+    match read.await {
+        Ok((limits, usage)) => json_answer(
+            StatusCode::OK,
+            &serde_json::json!({ "usage": usage.to_json(), "limits": app.limits_view(&limits) }),
+        ),
         Err(refused) => refused.into_response(),
     }
 }

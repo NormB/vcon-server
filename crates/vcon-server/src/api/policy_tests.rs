@@ -93,6 +93,16 @@ const POLICY: &[(&str, &str, Needs)] = &[
         Needs::Scope(Scope::Admin),
     ),
     (
+        "PUT",
+        "/admin/tenants/{id}/limits",
+        Needs::Scope(Scope::Admin),
+    ),
+    (
+        "GET",
+        "/admin/tenants/{id}/limits",
+        Needs::Scope(Scope::Admin),
+    ),
+    (
         "GET",
         "/admin/tenants/{id}/keys",
         Needs::Scope(Scope::Admin),
@@ -104,6 +114,7 @@ const POLICY: &[(&str, &str, Needs)] = &[
     ),
     ("DELETE", "/admin/keys/{id}", Needs::Scope(Scope::Admin)),
     ("GET", "/tenant/settings", Needs::Scope(Scope::TenantAdmin)),
+    ("GET", "/tenant/usage", Needs::Scope(Scope::TenantAdmin)),
     ("PUT", "/tenant/settings", Needs::Scope(Scope::TenantAdmin)),
     ("GET", "/tenant/keys", Needs::Scope(Scope::TenantAdmin)),
     ("POST", "/tenant/keys", Needs::Scope(Scope::TenantAdmin)),
@@ -304,7 +315,7 @@ fn the_roles_reach_the_routes_the_plan_gives_them() {
     };
     assert_eq!(
         Role::ALL.map(opened),
-        [2, 2, 1, 6, 1, 6, 9],
+        [2, 2, 1, 6, 1, 7, 11],
         "reader, producer, records, legal, auditor, tenant-admin, operator"
     );
 }
@@ -335,8 +346,8 @@ async fn a_tenant_admin_reaches_the_tenant_routes_and_no_vcon() {
         .collect();
     assert_eq!(
         reached.len(),
-        6,
-        "the six routes under /tenant: {reached:?}"
+        7,
+        "the seven routes under /tenant: {reached:?}"
     );
     assert!(
         reached.iter().all(|route| route.starts_with("/tenant/")),

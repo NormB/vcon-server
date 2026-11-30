@@ -113,6 +113,20 @@ Their summary goes beside the result file, in `contended-writes.json`:
 the writes, writes a second, and the write latency p50 and p99 in
 milliseconds. A writer that fails fails the run, and its error is printed.
 
+### A noisy neighbor
+
+To measure one tenant's reads while another tenant writes, set
+`SCALE_NEIGHBOR_WRITERS` to a number of writers: the run makes a second
+tenant, `neighbor`, and its writers store and replace vCons there for the
+whole run. Set `SCALE_NEIGHBOR_RATE` to a number of requests a second to
+hold that tenant to its own rate (it is set with
+`vcon-server tenant limits`, see [tenant limits](@/docs/tenant-limits.md)),
+or leave it out for no limit of its own. The neighbor's writers wait a 429's
+`Retry-After` and send again, so a refusal does not end them. Their summary
+goes beside the result file with `-neighbor.json` in place of `.json`, and
+counts the refusals as `refused`. Compare the measured tenant's read p99
+with the neighbor limited, with it not limited, and with no neighbor.
+
 To run against another catalog, set `SCALE_CATALOG` to a file whose text
 is added to the end of the server's configuration, for example the
 `[storage]` and `[catalog]` tables of

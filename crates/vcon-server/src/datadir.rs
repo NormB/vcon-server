@@ -31,6 +31,8 @@ pub enum Work {
     TenantSetRetention,
     TenantRemove,
     TenantSetMetadata,
+    TenantLimits,
+    TenantRecount,
     TenantSetRoleCap,
     TenantRoleCap,
     ExportParquet,
@@ -74,6 +76,8 @@ impl Work {
             | Work::AuditExport
             | Work::Backup
             | Work::TenantSetMetadata
+            | Work::TenantLimits
+            | Work::TenantRecount
             | Work::TenantSetRoleCap
             | Work::TenantRoleCap
             | Work::ExportParquet => Sharing::Beside,
@@ -188,6 +192,8 @@ mod tests {
             Work::Check => Sharing::Alone,
             Work::Backup => Sharing::Beside,
             Work::TenantSetMetadata => Sharing::Beside,
+            Work::TenantLimits => Sharing::Beside,
+            Work::TenantRecount => Sharing::Beside,
             Work::TenantSetRoleCap => Sharing::Beside,
             Work::TenantRoleCap => Sharing::Beside,
             Work::ExportParquet => Sharing::Beside,
@@ -213,6 +219,8 @@ mod tests {
             Work::Check,
             Work::Backup,
             Work::TenantSetMetadata,
+            Work::TenantLimits,
+            Work::TenantRecount,
             Work::TenantSetRoleCap,
             Work::TenantRoleCap,
             Work::ExportParquet,

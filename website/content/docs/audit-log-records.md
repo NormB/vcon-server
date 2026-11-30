@@ -66,6 +66,7 @@ action through MCP is recorded as its HTTP route records it.
 | `audit_read` | a page of a log read over HTTPS or MCP (`GET /audit`, `GET /admin/audit`) | the log read |
 | `retention` | the tenant's retention period changed, copied from the admin log's `tenant_retention` | the tenant's |
 | `metadata` | the tenant's metadata level changed, copied from the admin log's `tenant_metadata` | the tenant's |
+| `limits` | the tenant's own limits changed, copied from the admin log's `tenant_limits` | the tenant's |
 | `export` | a run of `vcon-server export parquet`, with its outcome (actor `cli`) | the tenant's |
 | `key_info` | a key reading what it may do (`GET /key`) | the key's |
 | `openapi` | a read of `GET /openapi.json` | the key's |
@@ -74,7 +75,7 @@ action through MCP is recorded as its HTTP route records it.
 | `mcp` | a request to `/mcp`, [counted](@/docs/audit-logs.md#counted-records) | the key's |
 | `wrong_listener` | a valid key, or a live session, refused because it came to the listener that serves the other kind, on a server with an [operator listener](@/docs/operator-listener.md), [counted](@/docs/audit-logs.md#counted-records) | the admin log for an operator key or session; the tenant's for a tenant key or session, or the admin log when the tenant's cannot be opened |
 | `listener_full` | a listener that held [`limits.connections`](@/docs/configuration.md#the-most-connections-at-once) connections and took no more until one ended. The record describes a state of the listener and answers no request: its actor is empty, its `status` is `null`, and its `count` is the times the listener became full in the minute, not the connections that waited; [counted](@/docs/audit-logs.md#counted-records) | admin |
-| `rate_limited` | requests of a key refused 429 [`rate-limited`](@/problems/rate-limited.md) by a rate of [`[limits.rate]`](@/docs/tenant-limits.md), the key's or its tenant's, before their route ran. The actor is the key and `status` is 429; one record for each key a minute, written when the minute ends or by the server's first refusal of a later minute, whose `count` is how many were refused; [counted](@/docs/audit-logs.md#counted-records) | tenant; admin for an operator key |
+| `rate_limited` | requests of a key refused 429 [`rate-limited`](@/problems/rate-limited.md) by a rate of [`[limits.rate]`](@/docs/tenant-limits.md), the key's or its tenant's, before their route ran. The actor is the key and `status` is 429; one record for each key a minute, written when the minute ends or by the server's first refusal of a later minute, whose `count` is how many were refused. A session's request past its tenant's rate is counted under the user (`user:<id>`) in the tenant's log; [counted](@/docs/audit-logs.md#counted-records) | tenant; admin for an operator key |
 | `csp_report` | a request to `POST /console/csp-report`, where a browser reports that a [console](@/docs/console.md#reports-of-a-broken-policy) page broke its content-security policy. The route takes no key, so the actor is empty; `status` is 204 for a report taken, 400, 408, 413 or 415 for a request refused, or 429 for the requests refused in the minute past the listener's number of reports (one record, written when the minute ends); nothing the report says is kept; [counted](@/docs/audit-logs.md#counted-records) | admin |
 | `key_create` | a key made, over the admin API, at `POST /tenant/keys` or by `vcon-server key create` | admin, copied to the tenant's for a tenant key |
 | `key_revoke` | a key revoked, over the admin API, at `DELETE /tenant/keys/{id}` or by `vcon-server key revoke` | admin, copied to the tenant's for a tenant key, and for a refusal at `DELETE /tenant/keys/{id}` to the log of the tenant whose key asked |
@@ -89,6 +90,7 @@ action through MCP is recorded as its HTTP route records it.
 | `settings_read` | a tenant's settings read, at `GET /tenant/settings`; the target is the tenant id | admin, copied to the tenant's |
 | `settings_set` | a tenant's settings changed, at `PUT /tenant/settings`; a refused change is recorded too | admin, copied to the tenant's |
 | `membership_list` | a tenant's memberships listed, at `GET /tenant/memberships`; the target is the tenant id | admin, copied to the tenant's |
+| `usage_read` | a tenant's usage and limits read by its administrator, at `GET /tenant/usage`; the target is the tenant id | admin, copied to the tenant's |
 | `session_start` | a session started for a user who signed in; the actor is `user:` and the user id, and the target is the user id, then the tenant id or `operator`, joined by `/`; a refused start is recorded too. No sign-in method starts one yet | admin, copied to the tenant's |
 | `session_read` | a session read by its own browser, at `GET /session`, one record for each user and minute | the tenant's; admin for an operator's session |
 | `session_end` | a session ended by its user, at `POST /session/logout`; actor and target as for `session_start` | admin, copied to the tenant's |
@@ -96,6 +98,8 @@ action through MCP is recorded as its HTTP route records it.
 | `tenant_list` | the tenants listed | admin |
 | `tenant_retention` | a tenant's retention period changed | admin |
 | `tenant_metadata` | a tenant's metadata level changed (`PUT /admin/tenants/{id}/metadata`, `vcon-server tenant set-metadata`) | admin |
+| `tenant_limits` | a tenant's own limits changed, or the change refused with its status (`PUT /admin/tenants/{id}/limits`, `vcon-server tenant limits` with a flag); see [tenant limits](@/docs/tenant-limits.md) | admin |
+| `tenant_limits_read` | a tenant's limits and usage read by an operator (`GET /admin/tenants/{id}/limits`, `vcon-server tenant limits` with no flag) | admin |
 | `tenant_remove` | a tenant removed | admin |
 | `rekey_tenant` | a tenant key rotated (`vcon-server rekey tenant`) | admin |
 | `rekey_master` | the master key rotated (`vcon-server rekey master`) | admin |

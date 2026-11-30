@@ -102,6 +102,10 @@ pub fn router(app: Arc<App>) -> Router {
             patch(tenant_retention).delete(tenant_remove),
         )
         .route("/admin/tenants/{id}/metadata", put(tenant_metadata))
+        .route(
+            "/admin/tenants/{id}/limits",
+            put(tenant_limits_set).get(tenant_limits_read),
+        )
         .route("/admin/tenants/{id}/keys", post(key_create).get(key_list))
         .route("/admin/keys/{id}", axum::routing::delete(key_revoke))
         .route(
@@ -117,6 +121,7 @@ pub fn router(app: Arc<App>) -> Router {
             axum::routing::delete(tenant_plane::key_revoke),
         )
         .route("/tenant/memberships", get(tenant_plane::member_list))
+        .route("/tenant/usage", get(tenant_plane::usage_read))
         .route("/session", get(session_routes::session_read))
         .route("/session/logout", post(session_routes::session_end))
         .merge(crate::console::router_with(post(csp_report::receive)))
@@ -230,7 +235,7 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
         admitted.body.clone(),
         admitted.caller.key,
     );
-    let quota = app.quotas.of(admitted.tenant);
+    let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes.
     match blocking(move || store.create_within(&StoreCaller { key }, &found, &body, quota)).await {
         Ok(Created::New(version)) => (
@@ -579,7 +584,7 @@ async fn replace(
         admitted.body.clone(),
         admitted.caller.key,
     );
-    let quota = app.quotas.of(admitted.tenant);
+    let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes.
     let replaced =
         blocking(move || store.replace_within(&StoreCaller { key }, current, &found, &body, quota));
@@ -1068,6 +1073,87 @@ async fn tenant_metadata(
     }
 }
 
+/// The tenant a `/admin/tenants/{id}/...` route names, or its refusal,
+/// recorded as `action`.
+async fn named_tenant(
+    app: &Arc<App>,
+    key: KeyId,
+    id: &str,
+    action: Action,
+) -> Result<TenantId, Problem> {
+    match TenantId::parse(id) {
+        Some(id) => Ok(id),
+        None => {
+            let refused = Problem::Tenant(TenantError::NotFound);
+            Err(app
+                .refuse(None, refusal(key, action, refused), refused)
+                .await)
+        }
+    }
+}
+
+/// `PUT /admin/tenants/{id}/limits`: sets the tenant's own rates and
+/// quota as the body says, and answers 200 with every limit in force on
+/// it. The command line's `tenant limits` makes the same change.
+async fn tenant_limits_set(
+    State(app): State<Arc<App>>,
+    UriPath(id): UriPath<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let action = Action::TenantLimits;
+    let changed = async {
+        let (key, body) = admin_admit(&app, &headers, body, action).await?;
+        let id = named_tenant(&app, key, &id, action).await?;
+        let change: serde_json::Value = admin_body(&app, key, action, &body).await?;
+        let tenants = app.tenants.clone();
+        // Tenants records its own outcomes.
+        let limits = blocking(move || tenants.set_limits(Actor::Key(key), id, &change))
+            .await
+            .map_err(Problem::Tenant)?;
+        Ok::<_, Problem>((id, limits))
+    };
+    match changed.await {
+        Ok((id, limits)) => json_answer(
+            StatusCode::OK,
+            &serde_json::json!({ "id": id.to_string(), "limits": app.limits_view(&limits) }),
+        ),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// `GET /admin/tenants/{id}/limits`: every limit in force on the tenant,
+/// whether each is its own or the server's, and its usage.
+async fn tenant_limits_read(
+    State(app): State<Arc<App>>,
+    UriPath(id): UriPath<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let action = Action::TenantLimitsRead;
+    let read = async {
+        let (key, _) = admin_admit(&app, &headers, body, action).await?;
+        let id = named_tenant(&app, key, &id, action).await?;
+        let tenants = app.tenants.clone();
+        // Tenants records its own outcomes.
+        let (limits, usage) = blocking(move || tenants.limits_and_usage(Actor::Key(key), id))
+            .await
+            .map_err(Problem::Tenant)?;
+        Ok::<_, Problem>((id, limits, usage))
+    };
+    match read.await {
+        Ok((id, limits, usage)) => json_answer(
+            StatusCode::OK,
+            &serde_json::json!({
+                "id": id.to_string(),
+                "limits": app.limits_view(&limits),
+                "usage": usage.to_json(),
+            }),
+        ),
+        Err(refused) => refused.into_response(),
+    }
+}
+
 /// `DELETE /admin/tenants/{id}`: removes a tenant that keeps no version,
 /// or with `?force=true` one that does, unless a uuid of it is under a
 /// legal hold; answers 204.
@@ -1386,6 +1472,9 @@ struct Admitted {
     tenant: TenantId,
     store: Arc<Store>,
     body: Bytes,
+    /// The tenant's own limits the request was rated under, whose quota
+    /// its write is held to.
+    limits: crate::limits::TenantLimits,
 }
 
 /// The steps every vCon request takes before its route's own work, in
@@ -1399,7 +1488,7 @@ async fn admit(
     scope: Scope,
     action: Action,
 ) -> Result<Admitted, Problem> {
-    let caller = authenticated(app, headers).await?;
+    let (caller, limits) = authenticated_with_limits(app, headers).await?;
     let entry = |refused| refusal(caller.key, action, refused);
     let Ok(tenant) = access::tenant_for(&caller, scope) else {
         let refused = Problem::Forbidden;
@@ -1416,6 +1505,7 @@ async fn admit(
             tenant,
             store,
             body,
+            limits,
         }),
         Err(refused) => Err(app.refuse(Some(tenant), entry(refused), refused).await),
     }
@@ -1431,6 +1521,16 @@ async fn admit(
 /// as a failed authentication with no actor: a script uses a key and a
 /// browser a session, and a request with both is neither.
 pub(crate) async fn authenticated(app: &Arc<App>, headers: &HeaderMap) -> Result<Caller, Problem> {
+    Ok(authenticated_with_limits(app, headers).await?.0)
+}
+
+/// [`authenticated`], with the caller's tenant's own limits the request
+/// was rated under, which the rest of the request then uses: one request
+/// reads the table of limits once.
+async fn authenticated_with_limits(
+    app: &Arc<App>,
+    headers: &HeaderMap,
+) -> Result<(Caller, crate::limits::TenantLimits), Problem> {
     let authorization = headers
         .get(AUTHORIZATION)
         .map(|v| v.to_str().unwrap_or_default().to_owned());
@@ -1464,9 +1564,16 @@ pub(crate) async fn authenticated(app: &Arc<App>, headers: &HeaderMap) -> Result
 /// or by the first refusal of a later minute, so a flood of them costs no
 /// write each. The first refusal of a minute is also logged, without the
 /// key or tenant, which only the audit names.
-async fn rated(app: &Arc<App>, caller: Caller) -> Result<Caller, Problem> {
-    let Err(refused) = app.rates.admit(&caller) else {
-        return Ok(caller);
+async fn rated(
+    app: &Arc<App>,
+    caller: Caller,
+) -> Result<(Caller, crate::limits::TenantLimits), Problem> {
+    let limits = match caller.tenant {
+        Some(tenant) => app.tenant_limits(tenant).await?,
+        None => crate::limits::TenantLimits::default(),
+    };
+    let Err(refused) = app.rates.admit(&caller, &limits) else {
+        return Ok((caller, limits));
     };
     let now = app.tenants.now();
     let minute = report_gate::minute_of(now);
@@ -1519,6 +1626,45 @@ async fn write_refusals(app: &Arc<App>, refusals: Vec<crate::limits::Refusals>) 
 }
 
 impl App {
+    /// `tenant`'s own limits on this server. A table older than
+    /// [`crate::limits::STALE`] answers at once and starts its one refresh
+    /// on a blocking thread, which no request waits for: a change made on
+    /// another server is in force here within that time. Only the table's
+    /// first read, at the first request, waits for the registry.
+    pub(crate) async fn tenant_limits(
+        &self,
+        tenant: TenantId,
+    ) -> Result<crate::limits::TenantLimits, Problem> {
+        let (limits, refresh) = match self.tenants.loaded_limits_of(tenant) {
+            Some(found) => found,
+            None => {
+                let tenants = self.tenants.clone();
+                blocking(move || tenants.limits_of(tenant))
+                    .await
+                    .map_err(Problem::Tenant)?
+            }
+        };
+        if let Some(refresh) = refresh {
+            let tenants = self.tenants.clone();
+            // The refresh is not awaited: it puts what it reads in force
+            // for the requests after it.
+            drop(tokio::task::spawn_blocking(move || {
+                tenants.refresh_limits(refresh);
+            }));
+        }
+        Ok(limits)
+    }
+
+    /// The quota `tenant`'s writes are held to on this server.
+    pub(crate) async fn quota_of(&self, tenant: TenantId) -> Result<crate::limits::Quota, Problem> {
+        Ok(self.quotas.of(&self.tenant_limits(tenant).await?))
+    }
+
+    /// Each limit in force under `limits` on this server, with its source.
+    pub(crate) fn limits_view(&self, limits: &crate::limits::TenantLimits) -> serde_json::Value {
+        limits.to_json(self.rates.defaults(), self.quotas.default_quota())
+    }
+
     /// Records a refusal in the tenant's log, or the admin log when there
     /// is no tenant or its log cannot be opened, and answers it; a refusal
     /// that cannot be recorded answers that the audit failed.
@@ -1766,7 +1912,8 @@ impl Problem {
                 TenantError::BadName
                 | TenantError::BadScopes
                 | TenantError::BadExpiry
-                | TenantError::BadSetting(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                | TenantError::BadSetting(_)
+                | TenantError::BadLimit(_) => StatusCode::UNPROCESSABLE_ENTITY,
                 TenantError::CliOnly => StatusCode::FORBIDDEN,
                 TenantError::LimitReached | TenantError::AuditFailed | TenantError::Closing => {
                     StatusCode::SERVICE_UNAVAILABLE
@@ -1896,6 +2043,9 @@ impl Problem {
                     "bad-setting",
                     "A setting's name or value is not one a tenant may set",
                 ),
+                TenantError::BadLimit(_) => {
+                    ("invalid-body", "The body is not one this route takes")
+                }
                 TenantError::CliOnly => ("forbidden", "The key does not allow this"),
                 TenantError::LimitReached => ("master-key-limit", "The master key must be rotated"),
                 TenantError::AuditFailed => {
@@ -3421,6 +3571,18 @@ mod tests {
                     "tenant_metadata",
                 ),
                 (
+                    Method::PUT,
+                    format!("/admin/tenants/{id}/limits"),
+                    Some(r#"{"bytes":1000}"#),
+                    "tenant_limits",
+                ),
+                (
+                    Method::GET,
+                    format!("/admin/tenants/{id}/limits"),
+                    None,
+                    "tenant_limits_read",
+                ),
+                (
                     Method::DELETE,
                     format!("/admin/tenants/{id}"),
                     None,
@@ -3749,6 +3911,15 @@ mod tests {
                      BEGIN SELECT RAISE(ABORT, 'the disk has failed'); END;",
                 )
                 .expect("damaged");
+            // A stored limit the server cannot read is damage too, not a
+            // bad body: the limits routes answer 500 for it.
+            s.tenants
+                .conn_for_test()
+                .execute_batch(&format!(
+                    "INSERT INTO tenant_limit (tenant, name, value) VALUES (x'{}', 'rate', 'x');",
+                    s.tenant
+                ))
+                .expect("an unreadable limit");
             for (method, path, body, _) in routes(s.tenant, kept) {
                 let answer = call(&s, method.clone(), &path, Some(&op), body).await;
                 assert_eq!(answer.status(), 500, "{method} {path}");
@@ -5561,6 +5732,8 @@ mod removal_tests;
 mod tenant_routes;
 
 #[cfg(test)]
+mod limit_routes;
+#[cfg(test)]
 mod rate_routes;
 
 #[cfg(test)]
@@ -5729,6 +5902,7 @@ mod site_pages {
             TenantError::BadScopes,
             TenantError::BadExpiry,
             TenantError::BadSetting(crate::settings::SettingError::UnknownName),
+            TenantError::BadLimit(crate::limits::BadLimit::NotAnObject),
             TenantError::WrongKey,
             TenantError::NoFileBackup,
             TenantError::UnknownSchema(11),
@@ -5748,6 +5922,7 @@ mod site_pages {
                 | TenantError::BadScopes
                 | TenantError::BadExpiry
                 | TenantError::BadSetting(_)
+                | TenantError::BadLimit(_)
                 | TenantError::WrongKey
                 | TenantError::NoFileBackup
                 | TenantError::UnknownSchema(_)

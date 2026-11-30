@@ -279,6 +279,8 @@ goes unnoticed.
 | `GET /admin/tenants` | | `200` `[{"id", "name", "retention", "metadata"}]` by name; `retention` `null` means the server default |
 | `PATCH /admin/tenants/{id}` | `{"retention": "90d"}` or `{"retention": null}`; the member is required | `200` `{"id", "retention"}` |
 | `PUT /admin/tenants/{id}/metadata` | `{"metadata": "counts"}`: `none`, `counts` or `full` (see [export to Parquet](@/docs/export-parquet.md#choose-the-metadata-level)) | `200` `{"id", "metadata"}` |
+| `PUT /admin/tenants/{id}/limits` | the tenant's own limits to change, of `rate`, `rate_burst`, `key_rate`, `key_burst`, `bytes` and `vcons`: a number, `"none"` for no limit, or `null` for the server's value, such as `{"rate": 10, "bytes": "none"}`; a member left out keeps its value (see [tenant limits](@/docs/tenant-limits.md#set-one-tenant-s-own-limits)) | `200` `{"id", "limits"}`, each limit `{"value", "source"}` |
+| `GET /admin/tenants/{id}/limits` | | `200` `{"id", "limits", "usage"}`; `usage` is `{"bytes", "versions", "vcons"}` |
 | `DELETE /admin/tenants/{id}` | optional `?force=true` (or `force=false`) | `204` |
 | `POST /admin/tenants/{id}/keys` | `{"scopes": ["write", "read"], "label": "producer-1"}`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
 | `GET /admin/tenants/{id}/keys` | | `200` `[{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}]`, oldest first; never a token |
@@ -307,6 +309,7 @@ and a tenant key without the scope get
 |---|---|---|
 | `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds` |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
+| `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
 | `GET /tenant/keys` | | `200` `[{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}]`, oldest first; never a token |
 | `DELETE /tenant/keys/{id}` | | `204`, also when already revoked; a key of another tenant is `404` |

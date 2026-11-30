@@ -79,7 +79,7 @@ impl Tenants {
     /// tenant's row. A tenant that is not there or is being removed is
     /// refused here, and the refusal recorded in the admin log alone: there
     /// is no tenant's log to copy it to.
-    fn begin(
+    pub(super) fn begin(
         &self,
         tenant: TenantId,
         entry: impl Fn(u16) -> Entry,
@@ -99,7 +99,12 @@ impl Tenants {
     /// Ends a call: its record in the admin log with its work, then the
     /// copy in the tenant's log. The copy opens the tenant's Store, which
     /// reads the registry, so it follows the commit.
-    fn end(&self, mut tx: RTx<'_>, tenant: TenantId, entry: &Entry) -> Result<(), TenantError> {
+    pub(super) fn end(
+        &self,
+        mut tx: RTx<'_>,
+        tenant: TenantId,
+        entry: &Entry,
+    ) -> Result<(), TenantError> {
         self.record(&mut tx, entry)?;
         commit(tx)?;
         self.copy_to_tenant(tenant, entry)

@@ -40,6 +40,9 @@ mod key_order_tests;
 #[cfg(test)]
 mod key_wrap_tests;
 mod keys;
+mod limits;
+#[cfg(test)]
+mod nesting_tests;
 mod rekey;
 #[cfg(test)]
 mod rekey_root_tests;
@@ -111,6 +114,9 @@ pub enum TenantError {
     BadExpiry,
     /// A change to a tenant's settings that the list of settings refuses.
     BadSetting(crate::settings::SettingError),
+    /// A change to a tenant's own limits that their bounds refuse. A stored
+    /// row the server cannot read is `Io`.
+    BadLimit(crate::limits::BadLimit),
     /// server.sqlite was made under another master key.
     WrongKey,
     /// A copy of the registry into a local file was asked of a registry
@@ -547,6 +553,9 @@ pub struct Tenants {
     /// How long a Store may stay open unused and how many may be open
     /// (`key_wrap.idle_close_after`, `key_wrap.max_open_tenants`).
     bounds: Mutex<CacheBounds>,
+    /// Each tenant's own limits, read from the registry on first use and
+    /// shared by every listener's requests.
+    limits: std::sync::OnceLock<Arc<crate::limits::Table>>,
     #[cfg(test)]
     hooks: tests::Hooks,
 }
@@ -691,6 +700,7 @@ impl Tenants {
             no_expiry: std::sync::atomic::AtomicBool::new(true),
             start_parallel: std::sync::atomic::AtomicUsize::new(8),
             bounds: Mutex::new(CacheBounds::default()),
+            limits: std::sync::OnceLock::new(),
             #[cfg(test)]
             hooks: tests::Hooks::default(),
         }
@@ -1114,14 +1124,16 @@ impl Tenants {
         {
             let mut tx = self.registry.immediate()?;
             tx.delete_tenant(id, nanos(self.clock.now()))?;
-            // A membership, a setting and a session are in a tenant: none
-            // outlives its tenant.
+            // A membership, a setting, a limit and a session are in a
+            // tenant: none outlives its tenant.
             tx.delete_memberships_in(id)?;
             tx.delete_settings_in(id)?;
+            tx.delete_limits_in(id)?;
             tx.delete_sessions_in(id)?;
             self.record(&mut tx, &entry(204))?;
             commit(tx)?;
         }
+        self.forget_limits(id);
         // The removal stands with its commit. The Store is closed before
         // its directory goes; a directory left here, by a crash or a
         // failed removal, goes at the next start.

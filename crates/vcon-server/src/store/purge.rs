@@ -149,8 +149,9 @@ impl Store {
         }
         // The counter loses the version's body, the version and, with the
         // uuid's last version, the vCon, in the purge's own transaction.
-        let size = tx.version_size(version)?.ok_or(StoreError::Damaged)?;
-        tx.delete_version(version)?;
+        let size = tx
+            .delete_version_sized(version)?
+            .ok_or(StoreError::Damaged)?;
         let gone = row.deleted && tx.versions_of(row.uuid)? == 0;
         if gone {
             tx.tombstone(row.uuid, nanos(now))?;

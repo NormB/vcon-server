@@ -82,7 +82,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `limits.rate.tenant` | Requests a second all the keys of one tenant may make together, from 1 to 1000000. An operator key has no tenant, so only `limits.rate.key` limits it | none: no limit |
 | `limits.rate.tenant_burst` | Requests one tenant may make at once above `limits.rate.tenant`, from 1 to 1000000; set only with `limits.rate.tenant` | `limits.rate.tenant` |
 | `limits.quota.bytes` | Most bytes of vCons one tenant may keep: every kept version's body as it was sent, from 1 to 9223372036854775807. A store or replace past it is refused with [`quota-exceeded`](@/problems/quota-exceeded.md), and `vcon-server check` reports each tenant's usage | none: no limit |
-| `limits.quota.vcons` | Most vCons one tenant may keep, deleted ones included until they are purged, from 1 to 9223372036854775807 | none: no limit |
+| `limits.quota.vcons` | Most vCons one tenant may keep, deleted ones included until they are purged, from 1 to 9223372036854775807. Each of the six `limits.rate` and `limits.quota` values can also be set for one tenant, over this one, with `vcon-server tenant limits` (see [tenant limits](@/docs/tenant-limits.md#set-one-tenant-s-own-limits)) | none: no limit |
 | `supported_critical` | Extension names accepted in a vCon's `critical` list, for all tenants | none |
 | `mcp.calls_per_second` | MCP tool calls one key may make in each one-second window | `100` |
 | `mcp.concurrent` | MCP tool calls running at once on the server | `100` |

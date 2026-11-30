@@ -6,10 +6,11 @@
 //! (401 `no-session`); where the request comes from (403 `bad-origin`); the
 //! session in the registry (401 `no-session`); its CSRF token, on every
 //! request but the hand-out (403 `bad-csrf`); and the listener's plane
-//! (403 `wrong-listener`). The origin is checked before the registry is
-//! read, so a request from elsewhere learns nothing about a cookie. Each
-//! refusal is counted in the audit as `auth_failed`, and a session at the
-//! other plane's listener as `wrong_listener`.
+//! (403 `wrong-listener`); then its tenant's rate (429 `rate-limited`). The
+//! origin is checked before the registry is read, so a request from
+//! elsewhere learns nothing about a cookie. Each refusal is counted in the
+//! audit as `auth_failed`, a session at the other plane's listener as
+//! `wrong_listener`, and one past its tenant's rate as `rate_limited`.
 
 use std::sync::Arc;
 
@@ -52,6 +53,29 @@ async fn refuse_unknown(app: &Arc<App>, refused: Problem, clear: bool) -> Refuse
     let status = refused.status().as_u16();
     blocking(move || tenants.count_session(Action::AuthFailed, status, None)).await;
     (refused, clear)
+}
+
+/// Takes a request of a session in a tenant from its tenant's bucket, as
+/// its keys' requests are taken, under the tenant's own limits. A refusal
+/// is 429 `rate-limited` and counted under the session's user; the
+/// session stays. An operator's session is in no tenant and has no tenant
+/// rate.
+async fn rated(app: &Arc<App>, session: &SessionInfo) -> Result<(), Refused> {
+    let Some(tenant) = session.tenant else {
+        return Ok(());
+    };
+    let limits = app
+        .tenant_limits(tenant)
+        .await
+        .map_err(|refused| (refused, false))?;
+    let Err(refused) = app.rates.admit_session(tenant, &limits) else {
+        return Ok(());
+    };
+    let tenants = app.tenants.clone();
+    let known = Some((session.user, session.tenant));
+    let status = StatusCode::TOO_MANY_REQUESTS.as_u16();
+    blocking(move || tenants.count_session(Action::RateLimited, status, known)).await;
+    Err((Problem::Rated(refused), false))
 }
 
 /// Admits a request by its session, as the module's text orders the
@@ -102,7 +126,10 @@ async fn by_session(
     })
     .await;
     match checked {
-        Ok(Ok(session)) => Ok(BySession { id, session }),
+        Ok(Ok(session)) => {
+            rated(app, &session).await?;
+            Ok(BySession { id, session })
+        }
         Ok(Err(refused)) => Err((refused, false)),
         Err(SessionError::NoSession) => Err((Problem::NoSession, true)),
         Err(SessionError::BadCsrf) => Err((Problem::BadCsrf, false)),

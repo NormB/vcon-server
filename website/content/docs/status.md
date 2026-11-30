@@ -353,6 +353,12 @@ release holds yet. Release 0.4.19 does not have these:
   replace past a tenant's bytes or vCons is refused 507 `quota-exceeded`
   and keeps nothing, and `check` reports each tenant's usage. Off unless
   configured; deleted vCons count until they are purged.
+- **One tenant's own rates and quota.** An operator sets them with
+  `vcon-server tenant limits` or `PUT /admin/tenants/{id}/limits`, over
+  the server's; a tenant's administrator reads its usage at
+  `GET /tenant/usage`, and `tenant recount` counts a tenant again. A
+  session's requests take from its tenant's rate. Another server takes a
+  change within about 10 seconds.
 - **Catalog schema version 12.** Each tenant's `catalog.sqlite` gains its
   storage counter, with no row until the server first counts the tenant.
   A release up to 0.4.19 refuses a data directory this build has opened,

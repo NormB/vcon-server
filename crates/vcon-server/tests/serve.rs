@@ -2503,6 +2503,117 @@ async fn a_backup_taken_under_write_load_checks_whole_and_serves() {
     assert_eq!(read.bytes().await.expect("body").to_vec(), first);
 }
 
+/// `tenant recount` beside a running server that is storing vCons, two
+/// processes on one catalog, leaves the counter exact: each recount and
+/// each store are a transaction of their own under the catalog's write
+/// lock, so once the writes stop, the counter the server reads is a count
+/// of the rows, and the vCons the load stored are all in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recount_beside_a_server_under_write_load_keeps_the_counter_exact() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    let s = setup();
+    let started = start(serve(&s));
+    let client = started.client(&s);
+    let port = started.addr.port();
+    let tenant = s.tenant.to_string();
+    let operator = token_of(&beside(
+        &s,
+        &["key", "create", "--operator", "--label", "o"],
+    ));
+    let usage_of_server = || {
+        let (client, operator) = (client.clone(), operator.clone());
+        let url = format!("https://localhost:{port}/admin/tenants/{tenant}/limits");
+        async move {
+            let answer = client
+                .get(url)
+                .bearer_auth(&operator)
+                .send()
+                .await
+                .expect("an answer");
+            assert_eq!(answer.status(), 200, "the operator reads the usage");
+            let body: serde_json::Value =
+                serde_json::from_slice(&answer.bytes().await.expect("body")).expect("JSON");
+            body["usage"].clone()
+        }
+    };
+    let before = usage_of_server().await;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let written = Arc::new(AtomicU64::new(0));
+    let load = {
+        let (client, token, stop, written) = (
+            client.clone(),
+            s.token.clone(),
+            stop.clone(),
+            written.clone(),
+        );
+        tokio::spawn(async move {
+            let mut n = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                let body = format!(
+                    r#"{{"uuid": "01a07da8-c2bb-83e5-b9a2-{n:012x}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#
+                );
+                let answer = client
+                    .post(format!("https://localhost:{port}/vcons"))
+                    .bearer_auth(&token)
+                    .header("content-type", "application/vcon")
+                    .body(body)
+                    .send()
+                    .await
+                    .expect("an answer");
+                assert_eq!(answer.status(), 201, "store {n}");
+                n += 1;
+                written.store(n, Ordering::SeqCst);
+            }
+        })
+    };
+    while written.load(Ordering::SeqCst) < 5 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let recount = || {
+        let (config, tenant) = (s.config.clone(), tenant.clone());
+        tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+                .args(["tenant", "recount", &tenant, "--config"])
+                .arg(&config)
+                .output()
+                .expect("runs")
+        })
+    };
+    let at_start = written.load(Ordering::SeqCst);
+    for n in 0..3 {
+        let out = recount().await.expect("joins");
+        assert!(
+            out.status.success(),
+            "recount {n} beside the server: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(
+        written.load(Ordering::SeqCst) > at_start,
+        "vCons were stored while the recounts ran"
+    );
+    stop.store(true, Ordering::SeqCst);
+    load.await.expect("the load");
+    let stored = written.load(Ordering::SeqCst);
+
+    let counter = usage_of_server().await;
+    let out = recount().await.expect("joins");
+    assert!(out.status.success(), "the last recount");
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON line");
+    assert_eq!(printed["id"], tenant.as_str(), "{printed}");
+    assert_eq!(
+        counter, printed["usage"],
+        "the counter the server kept is the count of the rows"
+    );
+    assert_eq!(
+        counter["vcons"].as_u64(),
+        before["vcons"].as_u64().map(|v| v + stored),
+        "every stored vCon is counted once: {counter}"
+    );
+}
+
 /// The PostgreSQL schema version `vcon-server migrate` leaves: the number
 /// of migration files, `schema_v<n>.sql`, in the source. Read from the
 /// files, so a test that states the version does not fall behind a new

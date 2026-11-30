@@ -29,6 +29,15 @@ All notable changes to this project are recorded here. The format follows
     `quota-exceeded`, keeps nothing, and `check` reports each tenant's usage.
   - Limit: Off unless configured; deleted vCons count until they are purged.
   - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
+- **An operator sets one tenant's own rates and quota.**
+  - Effect: `tenant limits` and `PUT /admin/tenants/{id}/limits` set them;
+    `GET /tenant/usage` shows a tenant its usage.
+  - Limit: Another server takes a change within about 10 seconds.
+  - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
+- **A session's requests take from its tenant's rate.**
+  - Effect: A session past its tenant's rate is refused 429 `rate-limited`
+    and keeps its cookie.
+  - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
 - **Catalog schema version 12 and PostgreSQL schema version 17 hold a
   storage counter.**
   - Effect: A tenant is counted from its rows when a quota first needs it,

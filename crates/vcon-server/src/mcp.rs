@@ -194,10 +194,17 @@ pub(crate) async fn opened(
     let store = api::blocking(move || tenants.store(tenant))
         .await
         .map_err(|_| Outcome::Refused(Problem::Unavailable))?;
+    // One read of the tenant's limits for the tool call; the request's
+    // rate was taken in `admit`, from the table as it was then.
+    let quota = server
+        .app
+        .quota_of(tenant)
+        .await
+        .map_err(Outcome::Refused)?;
     Ok(Opened {
         store,
         who: crate::store::Caller { key: caller.key },
-        quota: server.app.quotas.of(tenant),
+        quota,
     })
 }
 

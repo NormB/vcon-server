@@ -178,10 +178,11 @@ const SESSION_TRIPS: (usize, usize, usize, usize) = (10, 3, 4, 6);
 /// A tenant's create (not the first), then its rekey.
 const CREATE_AND_REKEY_TRIPS: (usize, usize) = (33, 68);
 
-/// A delete under no retention, which purges the version at once. 23 from
-/// schema version 17: the purge reads the version's size and takes it off
-/// the tenant's storage counter.
-const DELETE_AND_PURGE_TRIPS: usize = 23;
+/// A delete under no retention, which purges the version at once. 22 from
+/// schema version 17: the version's DELETE answers its sealed size, and the
+/// purge then takes it off the tenant's storage counter, one statement more
+/// than 21, since the database cannot open a sealed size itself.
+const DELETE_AND_PURGE_TRIPS: usize = 22;
 
 /// A publish of one manifest, a removal that finds the files inside the
 /// grace, and a pruning that keeps the older manifest.

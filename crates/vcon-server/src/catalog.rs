@@ -215,12 +215,10 @@ CREATE TABLE tenant_usage (
 
 /// The limits an operator has set for each tenant, in server.sqlite (also
 /// version [`TENANT_USAGE_VERSION`], so a new registry and an upgraded one
-/// both make it): one row for each value set, a name and its value. A name
-/// with no row has the server's value. It is not `tenant_setting`, which a
-/// tenant's administrator reads and writes: a tenant does not set its own
-/// limits. The registry reads and writes it (`RegistryTx::limits`,
-/// `put_limit`), but no part of the server calls those yet: the per-tenant
-/// limits, which come in the change after this table's, do.
+/// both make it): one row for each value set, the name and the value as
+/// `crate::limits::TenantLimits::rows` writes them. A name with no row has
+/// the server's value. It is not `tenant_setting`, which a tenant's
+/// administrator reads and writes: a tenant does not set its own limits.
 pub(crate) const TENANT_LIMITS: &str = "
 CREATE TABLE tenant_limit (
     tenant BLOB NOT NULL,

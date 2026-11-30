@@ -1,6 +1,6 @@
 +++
 title = "Tenant limits"
-description = "Limit how many requests a second each key and each tenant may send, and how much storage each tenant may keep: the configuration, the restart, the refusals a client sees, the usage check reports, and how to take the limits away."
+description = "Limit how many requests a second each key and each tenant may send, and how much storage each tenant may keep: the configuration, the restart, the refusals a client sees, one tenant's own limits, the usage, and how to take the limits away."
 weight = 40
 
 [extra]
@@ -18,9 +18,12 @@ or store enough vCons, to slow every other tenant or fill the disk. The
 | Bytes one tenant keeps | `limits.quota.bytes` | 507 [`quota-exceeded`](@/problems/quota-exceeded.md), `limit` `"bytes"` |
 | vCons one tenant keeps | `limits.quota.vcons` | 507 [`quota-exceeded`](@/problems/quota-exceeded.md), `limit` `"vcons"` |
 
-Every key is off unless set, and each applies to every tenant alike. A
-refused request is answered before its body is read and before its route
-runs. A rate's `_burst` key (`limits.rate.key_burst`,
+Every key is off unless set, and each applies to every tenant that has no
+value of its own: an operator can set any of them for one tenant, with
+`vcon-server tenant limits` or `PUT /admin/tenants/{id}/limits` (see
+[one tenant's own limits](#set-one-tenant-s-own-limits)). A session's
+requests take from its tenant's rate as its keys' do. A refused request is
+answered before its body is read and before its route runs. A rate's `_burst` key (`limits.rate.key_burst`,
 `limits.rate.tenant_burst`) sets how many requests may come at once above
 the rate; unset, it is one second of the rate. See
 [configuration](@/docs/configuration.md) for the bounds of each key.
@@ -150,6 +153,79 @@ CI runs every command on this page against a live server, after
    Nothing was kept: reads, lists and deletes still work, and only a new
    store or a replace is refused.
 
+## Set one tenant's own limits
+
+An operator can give one tenant values of its own over the server's:
+`rate`, `rate_burst`, `key_rate`, `key_burst`, `bytes` and `vcons`, the
+names of the configuration's keys. Each is a number, `none` for no limit
+for that tenant, or `default` for the server's value. The command line's
+`vcon-server tenant limits` runs beside the server, and the operator route
+`PUT /admin/tenants/{id}/limits` takes the same names in a JSON body, with
+null for `default`; both make the same change and record `tenant_limits`
+in the admin log and `limits` in the tenant's. A tenant cannot change its
+own limits.
+
+The server that takes the route's request puts the change in force at
+once. Every other server, and a running server when the change came from
+the command line, reads the limits again when its copy is 10 seconds old,
+at the next request after that, so a change reaches it within about 10
+seconds; until then it answers with the limits it read before. No request
+waits for that read.
+
+1. Give `acme` room for five vCons:
+
+   ```sh
+   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons 5 --config $CONFIG | jq -c .limits.vcons
+   ```
+
+   ```text
+   {"value":5,"source":"tenant"}
+   ```
+
+2. Within the 10 seconds, the server takes the new quota, and the store
+   that was refused above is kept:
+
+   ```sh
+   ROOM=$(cat /proc/sys/kernel/random/uuid)
+   for try in $(seq 15); do
+     sleep 2
+     code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert $CA -X POST "$URL/vcons" \
+       -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" \
+       -d "{\"uuid\": \"$ROOM\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}")
+     [ "$code" = 201 ] && break
+   done
+   echo "$code"
+   ```
+
+   ```text
+   201
+   ```
+
+3. Read the tenant's limits, each with its source, and its usage:
+
+   ```sh
+   sudo -u vcon vcon-server tenant limits "$TENANT" --config $CONFIG | jq -c '.limits.vcons, .limits.rate'
+   ```
+
+   ```text
+   {"value":5,"source":"tenant"}
+   {"value":1,"source":"server"}
+   ```
+
+   The same answer, with `usage`, is `GET /admin/tenants/{id}/limits` for
+   an operator key. A key of the tenant that holds `tenant_admin` reads its
+   own limits and usage at `GET /tenant/usage`, and no other tenant's.
+
+4. Return the quota to the server's:
+
+   ```sh
+   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons default --config $CONFIG | jq -c .limits.vcons
+   ```
+
+   ```text
+   {"value":1,"source":"server"}
+   ```
+
 ## See each tenant's usage
 
 `vcon-server check` reports each tenant's storage as `usage`: the bytes of
@@ -181,7 +257,11 @@ sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == "acme")
 
 `usage_counter` is the counter the server keeps for the quota, or `null`
 for a tenant it has not counted yet. When the two differ, `check` names it
-as a problem.
+as a problem, and `vcon-server tenant recount <id> --config $CONFIG` counts
+the tenant's rows again and keeps that count as its counter. It runs
+beside a running server: the count and the new counter are one
+transaction under the tenant's write lock, so a store at the same time is
+counted once.
 
 ## Take the limits away
 
@@ -232,4 +312,13 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
   the bodies of every version a tenant keeps, deleted ones included until
   they are purged, and a replace adds its whole body because the old
   version is kept. Raise `limits.quota.bytes`, or let the retention period
-  purge old versions.
+  purge old versions. `vcon-server tenant limits <id>` prints which value
+  is in force and whether it is the tenant's own or the server's.
+- **A change made with `tenant limits` is not in force yet.** A running
+  server reads the limits again within about 10 seconds; step 2 above
+  tries for 30. A change that keeps being ignored was made with a
+  configuration that names another data directory or database: run
+  `tenant limits <id>` with the server's `--config`.
+- **`tenant limits` refuses a value.** The line names the reason: a rate
+  of 0 or over 1000000, a burst without its rate, a quota of 0 or over the
+  largest, or a name that is not one of the six.

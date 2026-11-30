@@ -2471,6 +2471,66 @@ impl CatalogTx for PgTx<'_> {
             .transpose()
     }
 
+    /// The version's row and the counter's change in one statement, one
+    /// round trip: the UPDATE runs in a data-changing WITH, which the
+    /// database runs whether or not the INSERT reads it.
+    fn insert_counted_version(
+        &mut self,
+        row: &NewVersion,
+        change: UsageChange,
+    ) -> Result<(), StoreError> {
+        let mac = self.uuid_mac(row.uuid)?;
+        let id = row.version.0;
+        let form = self.seal("version", "form_sealed", &id, row.form.as_bytes())?;
+        let gzip = self.seal("version", "gzip_sealed", &id, &gzip_byte(row.gzip))?;
+        let size = self.seal("version", "size_sealed", &id, &size_bytes(row.size))?;
+        self.execute(
+            "WITH counted AS (
+                 UPDATE vcon.tenant_usage SET bytes = bytes + $10, versions = versions + $11,
+                     vcons = vcons + $12
+                 WHERE tenant = $1
+             )
+             INSERT INTO vcon.version
+                 (tenant, version, uuid_mac, form_sealed, gzip_sealed, size_sealed, stored_at,
+                  hidden_at, tenant_key_id, wrapped_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9)",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&id.as_slice(), Type::BYTEA),
+                (&mac.as_slice(), Type::BYTEA),
+                (&form, Type::BYTEA),
+                (&gzip, Type::BYTEA),
+                (&size, Type::BYTEA),
+                (&row.stored_at, Type::INT8),
+                (&row.key.0.as_slice(), Type::BYTEA),
+                (&row.wrapped, Type::BYTEA),
+                (&change.bytes, Type::INT8),
+                (&change.versions, Type::INT8),
+                (&change.vcons, Type::INT8),
+            ],
+        )
+        .map(drop)
+    }
+
+    /// The DELETE answers the row's sealed size, so the purge needs no
+    /// SELECT of it first.
+    fn delete_version_sized(&mut self, version: VersionId) -> Result<Option<u64>, StoreError> {
+        let rows = self.query(
+            "DELETE FROM vcon.version WHERE tenant = $1 AND version = $2 RETURNING size_sealed",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&version.0.as_slice(), Type::BYTEA),
+            ],
+        )?;
+        rows.first()
+            .map(|row| {
+                let sealed: Vec<u8> = row.try_get(0).map_err(io)?;
+                let size = size_of(&self.unseal("version", "size_sealed", &version.0, &sealed)?)?;
+                u64::try_from(size).map_err(|_| StoreError::Damaged)
+            })
+            .transpose()
+    }
+
     fn add_usage(&mut self, change: UsageChange) -> Result<(), StoreError> {
         // No row is a tenant not counted yet: nothing to change.
         self.execute(

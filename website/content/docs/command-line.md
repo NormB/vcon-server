@@ -62,6 +62,9 @@ The exit codes, the commands and their flags are surfaces of the
 | `tenant set-role-cap <id> --role <r> [--role <r>...]` | `{"id", "role_cap"}` | yes |
 | `tenant set-role-cap <id> --all` | `{"id", "role_cap"}` | yes |
 | `tenant role-cap <id>` | `{"id", "role_cap"}` | yes |
+| `tenant limits <id> [--rate <v>] [--rate-burst <v>] [--key-rate <v>] [--key-burst <v>] [--bytes <v>] [--vcons <v>]` | `{"id", "limits"}` | yes |
+| `tenant limits <id>` | `{"id", "limits", "usage"}` | yes |
+| `tenant recount <id>` | `{"id", "usage"}` | yes |
 | `tenant remove <id> [--force [--override-holds]]` | nothing | no |
 
 `tenant remove` without `--force` removes only a tenant that keeps no
@@ -77,6 +80,18 @@ carry: `none` (the default), `counts` or `full`. See
 given, and `--all` removes the cap; `tenant role-cap` prints it. `role_cap`
 is the cap's roles, or `null` for a tenant with no cap. See
 [roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md).
+
+`tenant limits` sets the tenant's own request rates and storage quota over
+the server's `[limits.rate]` and `[limits.quota]`: each flag is a number,
+`none` for no limit, or `default` for the server's value, and a flag left
+out keeps its value. With no flag it prints the limits and the tenant's
+usage. `limits` holds each of `rate`, `rate_burst`, `key_rate`,
+`key_burst`, `bytes` and `vcons` as `{"value", "source"}`: the value in
+force (`null` for no limit) and `tenant` or `server`. A running server takes
+the change within about 10 seconds. `tenant recount` counts the tenant's
+storage again from its rows and keeps the count as its counter, for a
+counter `check` reports as differing. See
+[tenant limits](@/docs/tenant-limits.md).
 
 ## Keys
 
@@ -329,7 +344,8 @@ Commands marked "no" refuse while `serve`, or any other command, holds the
 data directory, with exit code 1 and `the data directory is in use; stop the
 server and any other command first`. The others run beside the server, and
 the server sees their changes at its next request: a revoked key is refused at
-once. See [operations](@/docs/operations.md#one-server-per-directory).
+once. A tenant's limits are the exception: the server reads them again within
+about 10 seconds. See [operations](@/docs/operations.md#one-server-per-directory).
 
 ## A first tenant, from nothing
 

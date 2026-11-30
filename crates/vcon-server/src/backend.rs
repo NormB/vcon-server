@@ -442,6 +442,28 @@ pub trait CatalogTx {
     fn usage(&mut self) -> Result<Option<crate::limits::Usage>, StoreError>;
     /// Changes the counter by `change`; a tenant not counted yet stays so.
     fn add_usage(&mut self, change: UsageChange) -> Result<(), StoreError>;
+    /// Adds the version `row` and changes the counter by `change`, as
+    /// `insert_version` then `add_usage` do. A backend whose every
+    /// statement is a round trip does both in one.
+    fn insert_counted_version(
+        &mut self,
+        row: &NewVersion,
+        change: UsageChange,
+    ) -> Result<(), StoreError> {
+        self.insert_version(row)?;
+        self.add_usage(change)
+    }
+    /// Deletes `version`'s row and answers its body size as stored, or
+    /// None when no row has it, as `version_size` then `delete_version`
+    /// do. A backend whose every statement is a round trip does both in
+    /// one.
+    fn delete_version_sized(&mut self, version: VersionId) -> Result<Option<u64>, StoreError> {
+        let size = self.version_size(version)?;
+        if size.is_some() {
+            self.delete_version(version)?;
+        }
+        Ok(size)
+    }
     /// Sets the counter to `usage`, or with None makes it not counted.
     fn set_usage(&mut self, usage: Option<crate::limits::Usage>) -> Result<(), StoreError>;
     /// The tenant's storage counted from its rows.
@@ -828,50 +850,15 @@ pub trait RegistryTx {
     /// The limits an operator has set for a tenant (`tenant_limit`), as
     /// (name, value) by name. The table does not know the names: the
     /// caller reads them.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the per-tenant limits call it from the next change; the tests do now"
-        )
-    )]
     fn limits(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError>;
     /// Every tenant's limits, as (tenant, name, value), by the tenant's
     /// bytes then the name's.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the per-tenant limits call it from the next change; the tests do now"
-        )
-    )]
     fn all_limits(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError>;
     /// Sets one of a tenant's limits, over the value it had.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the per-tenant limits call it from the next change; the tests do now"
-        )
-    )]
     fn put_limit(&mut self, tenant: TenantId, name: &str, value: &str) -> Result<(), TenantError>;
     /// Removes one of a tenant's limits, if it was set.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the per-tenant limits call it from the next change; the tests do now"
-        )
-    )]
     fn delete_limit(&mut self, tenant: TenantId, name: &str) -> Result<(), TenantError>;
     /// Removes every limit of a tenant.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the per-tenant limits call it from the next change; the tests do now"
-        )
-    )]
     fn delete_limits_in(&mut self, tenant: TenantId) -> Result<(), TenantError>;
     /// The times of the admin records of `action` with `status`, as
     /// stored.

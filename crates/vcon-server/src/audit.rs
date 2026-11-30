@@ -120,6 +120,14 @@ pub enum Action {
     TenantMetadata,
     /// The tenant's metadata level set, in its own log.
     Metadata,
+    /// A tenant's own limits set, in the admin log.
+    TenantLimits,
+    /// The tenant's own limits set, in its own log.
+    Limits,
+    /// A tenant's limits and usage read by an operator, in the admin log.
+    TenantLimitsRead,
+    /// The tenant's usage read by its administrator, in its own log.
+    UsageRead,
     /// A request to the MCP server, counted (`count`), not recorded.
     Mcp,
     /// A valid key refused because the listener it came to serves the
@@ -215,6 +223,10 @@ impl Action {
             Action::Export => "export",
             Action::TenantMetadata => "tenant_metadata",
             Action::Metadata => "metadata",
+            Action::TenantLimits => "tenant_limits",
+            Action::Limits => "limits",
+            Action::TenantLimitsRead => "tenant_limits_read",
+            Action::UsageRead => "usage_read",
             Action::Mcp => "mcp",
             Action::WrongListener => "wrong_listener",
             Action::ListenerFull => "listener_full",
@@ -838,6 +850,10 @@ mod tests {
             Action::Export => "export",
             Action::TenantMetadata => "tenant_metadata",
             Action::Metadata => "metadata",
+            Action::TenantLimits => "tenant_limits",
+            Action::Limits => "limits",
+            Action::TenantLimitsRead => "tenant_limits_read",
+            Action::UsageRead => "usage_read",
             Action::Mcp => "mcp",
             Action::WrongListener => "wrong_listener",
             Action::ListenerFull => "listener_full",
@@ -904,6 +920,10 @@ mod tests {
             Action::Export,
             Action::TenantMetadata,
             Action::Metadata,
+            Action::TenantLimits,
+            Action::Limits,
+            Action::TenantLimitsRead,
+            Action::UsageRead,
             Action::Mcp,
             Action::WrongListener,
             Action::ListenerFull,

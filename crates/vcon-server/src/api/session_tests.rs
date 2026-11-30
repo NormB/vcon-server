@@ -1057,3 +1057,119 @@ mod limits {
         );
     }
 }
+
+/// A session's requests take from its tenant's rate, as its keys' do.
+mod rated {
+    use super::super::tests::pipeline::server_rating;
+    use super::*;
+    use crate::config::RateLimits;
+    use crate::limits::Rate;
+
+    fn one_a_second() -> RateLimits {
+        RateLimits {
+            key: None,
+            tenant: Some(Rate {
+                per_second: 1,
+                burst: 1,
+            }),
+        }
+    }
+
+    async fn body_of(answer: reqwest::Response) -> Value {
+        serde_json::from_slice(&answer.bytes().await.expect("a body")).expect("JSON")
+    }
+
+    #[tokio::test]
+    async fn a_session_past_its_tenant_s_rate_is_429_and_counted() {
+        let s = server_rating(one_a_second()).await;
+        let (user, started) = signed_in(&s);
+        assert_eq!(
+            read(&s, &started.id).await.status(),
+            200,
+            "the burst of one"
+        );
+        let answer = read(&s, &started.id).await;
+        assert_eq!(answer.status(), 429, "past the tenant's rate");
+        assert!(
+            answer.headers().contains_key("retry-after"),
+            "with the wait"
+        );
+        assert!(
+            answer.headers().get("set-cookie").is_none(),
+            "the session stays"
+        );
+        let body = body_of(answer).await;
+        assert_eq!(
+            body["type"], "https://vcon-server.com/problems/rate-limited",
+            "{body}"
+        );
+        assert_eq!(body["limit"], "tenant", "{body}");
+        let counted = counted(&s.tenant_log("rate_limited"));
+        assert_eq!(
+            counted,
+            [(json!(format!("user:{user}")), json!(429), json!(1))],
+            "the refusal is counted under the user"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tenant_s_own_rate_holds_its_sessions() {
+        let s = server().await;
+        s.tenants
+            .set_limits(Actor::Cli, s.tenant, &json!({"rate": 1}))
+            .expect("set");
+        let (_, started) = signed_in(&s);
+        assert_eq!(read(&s, &started.id).await.status(), 200, "the first");
+        assert_eq!(
+            read(&s, &started.id).await.status(),
+            429,
+            "the tenant's own rate, with no server rate"
+        );
+    }
+
+    #[tokio::test]
+    async fn none_frees_a_tenant_s_sessions_from_the_server_rate() {
+        let s = server_rating(one_a_second()).await;
+        s.tenants
+            .set_limits(Actor::Cli, s.tenant, &json!({"rate": "none"}))
+            .expect("set");
+        let (_, started) = signed_in(&s);
+        for n in 0..4 {
+            assert_eq!(read(&s, &started.id).await.status(), 200, "read {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_operator_session_takes_no_tenant_rate() {
+        let s = server_rating(one_a_second()).await;
+        let (_, started) = operator_signed_in(&s);
+        for n in 0..4 {
+            assert_eq!(read(&s, &started.id).await.status(), 200, "read {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_tenants_sessions_have_their_own_buckets() {
+        let s = server_rating(one_a_second()).await;
+        let (_, first) = signed_in(&s);
+        let beta = s.tenants.create(Actor::Cli, "beta", None).expect("made");
+        let user = s
+            .tenants
+            .add_user(Actor::Cli, "Beta member", None)
+            .expect("a user");
+        s.tenants
+            .grant_membership(Actor::Cli, user, Some(beta), Roles::of(&[Role::Reader]))
+            .expect("granted");
+        let second = s
+            .tenants
+            .start_session(user, Some(beta), &["hwk"])
+            .expect("a session");
+        assert_eq!(read(&s, &first.id).await.status(), 200, "acme's");
+        assert_eq!(
+            read(&s, &second.id).await.status(),
+            200,
+            "beta's, not acme's bucket"
+        );
+        assert_eq!(read(&s, &first.id).await.status(), 429, "acme's is spent");
+    }
+}

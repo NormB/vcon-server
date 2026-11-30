@@ -680,8 +680,114 @@
         }
       }
     },
+    "vcon-server tenant limits": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "ID",
+          "repeated": false,
+          "required": true,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--bytes": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        },
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<CONFIG>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--key-burst": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        },
+        "--key-rate": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        },
+        "--rate": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        },
+        "--rate-burst": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        },
+        "--vcons": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<VALUE>",
+          "values": null
+        }
+      }
+    },
     "vcon-server tenant list": {
       "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<CONFIG>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server tenant recount": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "ID",
+          "repeated": false,
+          "required": true,
+          "values": null
+        }
+      ],
       "flags": {
         "--config": {
           "default": null,
