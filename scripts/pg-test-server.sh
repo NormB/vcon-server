@@ -6,6 +6,12 @@
 #   scripts/pg-test-server.sh start <image> <dir>
 #   scripts/pg-test-server.sh stop <dir>
 #   scripts/pg-test-server.sh leftovers <dir>
+#   scripts/pg-test-server.sh sweep [--older-than <seconds>]
+#
+# Every container and the network carry the labels vcon-pg-test=<dir> and
+# vcon-pg-test.started=<epoch seconds>. sweep removes the labeled ones whose
+# <dir> is gone or, with --older-than, that are older: what a start leaves
+# when its stop never runs (a killed run, a removed worktree).
 #
 # start makes <dir> (it must not exist), a CA and a second CA, a server
 # certificate for localhost, 127.0.0.1, ::1 and the name `primary`, client
@@ -30,6 +36,8 @@
 set -euo pipefail
 
 die() { echo "pg-test-server: $*" >&2; exit 1; }
+
+LABEL=vcon-pg-test
 
 # Waits up to 60 seconds for the server in container $1 to take TCP
 # connections, then prints its log and fails.
@@ -85,6 +93,10 @@ start() {
   mkdir -m 0700 "$dir"
   dir="$(cd "$dir" && pwd)"
   : > "$dir/containers"
+  # Every container and the network carry their dir and start time, so a
+  # start whose stop never ran (a killed run, a removed worktree) is found by
+  # `sweep` rather than by nothing (PG-TEST-SERVER-UNLABELED-CONTAINERS).
+  local -a mark=(--label "$LABEL=$dir" --label "$LABEL.started=$(date +%s)")
   local major
   major="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$image" | sed -n 's/^PG_MAJOR=//p')"
   [ -n "$major" ] || die "cannot read the server version of $image"
@@ -151,7 +163,7 @@ INIT
   chmod 0644 "$dir/server/init.sh" "$dir/server/pg_hba.conf" "$dir/server/ca.pem" "$dir/server/server.crt"
 
   local net="vcon-pg-test-$(openssl rand -hex 4)"
-  docker network create "$net" > /dev/null
+  docker network create "${mark[@]}" "$net" > /dev/null
   echo "$net" > "$dir/network"
   local password
   password="$(cat "$dir/password")"
@@ -169,7 +181,7 @@ install -o postgres -m 0644 /certs/server.crt /certs/ca.pem /certs/pg_hba.conf /
   local tls='-c ssl=on -c ssl_cert_file=/pgconf/server.crt -c ssl_key_file=/pgconf/server.key -c ssl_ca_file=/pgconf/ca.pem -c hba_file=/pgconf/pg_hba.conf -c fsync=off -c full_page_writes=off -c synchronous_commit=off'
 
   local primary
-  primary="$(docker run -d --network "$net" --network-alias primary \
+  primary="$(docker run -d "${mark[@]}" --network "$net" --network-alias primary \
     -p 127.0.0.1:0:5432 -p '[::1]:0:5432' \
     -e POSTGRES_PASSWORD="$password" -e VCON_TEST_PASSWORD="$password" \
     -v "$dir/server:/certs:ro" --entrypoint sh "$image" -c "$setup
@@ -180,7 +192,7 @@ exec docker-entrypoint.sh postgres $tls")"
   ready "$primary"
 
   local standby
-  standby="$(docker run -d --network "$net" -p 127.0.0.1:0:5432 \
+  standby="$(docker run -d "${mark[@]}" --network "$net" -p 127.0.0.1:0:5432 \
     -e PGPASSWORD="$password" -v "$dir/server:/certs:ro" --entrypoint sh "$image" -c "$setup
 install -d -o postgres -m 0700 /standby
 \"\$run_as\" postgres pg_basebackup -D /standby -R -X stream \
@@ -190,7 +202,7 @@ exec \"\$run_as\" postgres postgres -D /standby $tls")"
   ready "$standby"
 
   local plain
-  plain="$(docker run -d --network "$net" -p 127.0.0.1:0:5432 \
+  plain="$(docker run -d "${mark[@]}" --network "$net" -p 127.0.0.1:0:5432 \
     -e POSTGRES_PASSWORD="$password" "$image")"
   echo "$plain" >> "$dir/containers"
   ready "$plain"
@@ -233,9 +245,48 @@ leftovers() {
   [ "$count" = 0 ] || die "a test did not drop its database"
 }
 
+# Removes each labeled container, then each labeled network, whose dir is
+# gone, or, with an age, that started more than that many seconds ago, and
+# names each one and why. A label without a start time is judged by its dir
+# alone. Nothing without the label is touched.
+sweep() {
+  local older="" now id dir started why kind
+  if [ "${1:-}" = "--older-than" ]; then
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--older-than takes a number of seconds, not '${2:-}'"
+    older="$2"
+  fi
+  now="$(date +%s)"
+  for kind in container network; do
+    while IFS=$'\t' read -r id dir started; do
+      [ -n "$id" ] || continue
+      why=""
+      if [ ! -d "$dir" ]; then
+        why="$dir is gone"
+      elif [ -n "$older" ] && [[ "$started" =~ ^[0-9]+$ ]] && [ $((now - started)) -gt "$older" ]; then
+        why="older than $older s, from $dir"
+      fi
+      [ -n "$why" ] || continue
+      if [ "$kind" = container ]; then
+        docker rm -f "$id" > /dev/null
+      else
+        docker network rm "$id" > /dev/null
+      fi
+      echo "pg-test-server: removed $kind $id ($why)"
+    done < <(
+      if [ "$kind" = container ]; then
+        docker ps -a --filter "label=$LABEL" --format "{{.ID}}\t{{.Label \"$LABEL\"}}\t{{.Label \"$LABEL.started\"}}"
+      else
+        docker network ls --filter "label=$LABEL" --format "{{.ID}}\t{{.Label \"$LABEL\"}}\t{{.Label \"$LABEL.started\"}}"
+      fi
+    )
+  done
+}
+
+USAGE="usage: $0 start <image> <dir> | stop <dir> | leftovers <dir> | sweep [--older-than <s>]"
 case "${1:-}" in
-  start) [ $# -eq 3 ] || die "usage: $0 start <image> <dir>"; start "$2" "$3" ;;
-  stop) [ $# -eq 2 ] || die "usage: $0 stop <dir>"; stop "$2" ;;
-  leftovers) [ $# -eq 2 ] || die "usage: $0 leftovers <dir>"; leftovers "$2" ;;
-  *) die "usage: $0 start <image> <dir> | stop <dir> | leftovers <dir>" ;;
+  start) [ $# -eq 3 ] || die "$USAGE"; start "$2" "$3" ;;
+  stop) [ $# -eq 2 ] || die "$USAGE"; stop "$2" ;;
+  leftovers) [ $# -eq 2 ] || die "$USAGE"; leftovers "$2" ;;
+  sweep) { [ $# -eq 1 ] || [ $# -eq 3 ]; } || die "$USAGE"; sweep "${@:2}" ;;
+  *) die "$USAGE" ;;
 esac

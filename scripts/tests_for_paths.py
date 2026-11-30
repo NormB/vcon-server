@@ -40,7 +40,12 @@ THE ORDER. The likeliest miss first: (1) the whole-tree gates that run for
 every change; (2) the whole-tree gates whose scope holds the change; (3) the
 tests that name, include or compile a touched file; (4) the how-to scenarios.
 `--format chain` prints the jobs as one shell command, each joined to the
-next with `&&`, so the run stops at the first failure.
+next with `&&`, so the run stops at the first failure. The short script and
+hook-step jobs run in groups, one quick job a group:
+`tests_for_paths.py --run-group K/N <paths>` runs group K's commands in
+order, each in a session of its own, under one deadline inside the quick
+slot's cap, and names what failed or did not run. A test binary keeps a quick
+job of its own, and the scenarios a main-slot one.
 
 `--format text` (the default) ends each command with its reason as a shell
 comment; `commands` prints the commands alone, `names` the binary and test
@@ -88,7 +93,11 @@ import os
 import pathlib
 import posixpath
 import re
+import shlex
+import signal
+import subprocess
 import sys
+import time
 import tomllib
 import typing
 
@@ -98,6 +107,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
 HOOK = ".githooks/pre-commit"
 QUICK = "heavy-run --quick -- "
+# A group of short script jobs is one quick job (TESTS-FOR-PATHS-CHAIN-ONE-JOB-
+# PER-TEST): its commands share GROUP_BUDGET seconds, inside the quick slot's
+# 600 s cap, and a group is filled to half of it by SCRIPT_ESTIMATE seconds a
+# job, for a loaded host. Measured 2026-11-27: 19 quick jobs of one chain ran
+# 173 s in all. PER_COMMAND bounds each command inside the group.
+GROUP_BUDGET = 540
+SCRIPT_ESTIMATE = 30
+PER_COMMAND = 300
+SHELL_SYNTAX = re.compile(r"[|&;<>()$`\\\"'*?\[\]{}~]")
 PUSH_RUN = 'heavy-run -- python3 -I scripts/docs_test.py push "$(git rev-parse HEAD)" --since origin/main'
 
 # The command name in two halves: only scripts/tree_files.py runs it.
@@ -877,14 +895,101 @@ def normalize(path: str, cwd: pathlib.Path, repo: pathlib.Path) -> str | None:
     return None
 
 
-def _print(jobs: list[Job], form: str) -> None:
+def groupable(job: Job) -> bool:
+    """A quick script or hook-step job whose command is plain words: it can
+    run inside a group. A test binary keeps a quick job of its own (the quick
+    slot takes one test binary a job), and the scenarios run in the main slot."""
+    if job.kind not in ("script", "hook-step") or not job.command.startswith(QUICK):
+        return False
+    return not SHELL_SYNTAX.search(job.command[len(QUICK):])
+
+
+def group_argv(job: Job) -> list[str]:
+    """The command a group runs for `job`: its own, without heavy-run."""
+    return shlex.split(job.command[len(QUICK):])
+
+
+def groups(jobs: list[Job]) -> list[list[Job]]:
+    """The groupable jobs, in order, in groups of at most half GROUP_BUDGET by
+    their estimate. Groups of one job are left out: that job runs as it is."""
+    per = max(1, GROUP_BUDGET // 2 // SCRIPT_ESTIMATE)
+    pool = [j for j in jobs if groupable(j)]
+    cut = [pool[i : i + per] for i in range(0, len(pool), per)]
+    return [g for g in cut if len(g) > 1]
+
+
+def chain_lines(jobs: list[Job], paths: list[str], *, everywhere: bool = False) -> list[str]:
+    """One shell command, a job a line joined by `&&`, so it stops at the
+    first failure: each group of `groups` is one quick job of
+    `tests_for_paths.py --run-group K/N <paths>`, where its first job was."""
+    grouped = groups(jobs)
+    first = {id(g[0]): k for k, g in enumerate(grouped, 1)}
+    members = {id(j) for g in grouped for j in g}
+    rest = (["--everywhere"] if everywhere else []) + [shlex.quote(p) for p in paths]
+    lines = []
+    for job in jobs:
+        if id(job) in first:
+            lines.append(f"{QUICK}python3 -I scripts/tests_for_paths.py --run-group {first[id(job)]}/{len(grouped)} "
+                         + " ".join(rest))
+        elif id(job) not in members:
+            lines.append(job.command)
+    return [line + (" && \\" if i < len(lines) - 1 else "") for i, line in enumerate(lines)]
+
+
+def run_command(argv: list[str], timeout: float) -> int | None:
+    """Run `argv` in a session of its own: its exit status, or None when it
+    passed `timeout` seconds, after its whole session was ended."""
+    proc = subprocess.Popen(argv, start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return None
+
+
+def run_group(commands: list[list[str]], *, run=run_command, clock=time.monotonic,
+              budget: float = GROUP_BUDGET, per_command: float = PER_COMMAND) -> int:
+    """Run `commands` in order under one deadline of `budget` seconds, each
+    under the smaller of `per_command` and what is left: 0 when all pass; the
+    first failure's status, or 124 at a bound, naming what did not run."""
+    end = clock() + budget
+
+    def left_out(i):
+        for argv in commands[i:]:
+            print(f"not run: {shlex.join(argv)}", flush=True)
+
+    for i, argv in enumerate(commands):
+        remaining = end - clock()
+        if remaining <= 0:
+            print(f"TIMED OUT: the group's {budget:.0f} s were spent", flush=True)
+            left_out(i)
+            return 124
+        start = clock()
+        rc = run(argv, min(per_command, remaining))
+        name = shlex.join(argv)
+        if rc is None:
+            print(f"TIMED OUT: {name}", flush=True)
+            left_out(i + 1)
+            return 124
+        if rc != 0:
+            print(f"FAILED: {name} (exit {rc})", flush=True)
+            left_out(i + 1)
+            return rc
+        print(f"ok: {name} ({clock() - start:.0f} s)", flush=True)
+    return 0
+
+
+def _print(jobs: list[Job], form: str, paths: list[str] | None = None, everywhere: bool = False) -> None:
     if form == "json":
         print(json.dumps([dataclasses.asdict(j) for j in jobs], indent=2))
         return
     if form == "chain":
-        # One shell command: each job runs only when the one before passed.
-        for i, job in enumerate(jobs):
-            print(job.command + (" && \\" if i < len(jobs) - 1 else ""))
+        for line in chain_lines(jobs, paths, everywhere=everywhere):
+            print(line)
         return
     for job in jobs:
         if form == "names":
@@ -912,7 +1017,15 @@ def main(
     parser.add_argument("--everywhere", action="store_true", help="every whole-tree binary, without its scope")
     parser.add_argument("--whole-tree", action="store_true", help="list every whole-tree binary and its scope")
     parser.add_argument("--check", action="store_true", help="hold the rule to the census")
+    parser.add_argument("--run-group", metavar="K/N", help="run group K of the N that `--format chain` prints")
     args = parser.parse_args(argv)
+    group = None
+    if args.run_group is not None:
+        m = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", args.run_group)
+        if not m or int(m.group(1)) > int(m.group(2)):
+            print(f"tests_for_paths: --run-group takes K/N with 1 <= K <= N, not {args.run_group!r}", file=sys.stderr)
+            return 2
+        group = (int(m.group(1)), int(m.group(2)))
     if not (args.paths or args.check or args.whole_tree):
         parser.error("name the paths the change touches, or --check, or --whole-tree")
     tree = tree if tree is not None else Tree.of_repo(repo)
@@ -936,7 +1049,15 @@ def main(
             print(f"tests_for_paths: {raw} is outside the repository", file=sys.stderr)
             return 2
         paths.append(rel)
-    _print(select(tree, paths, everywhere=args.everywhere, scenarios_needed=scenarios_needed), args.format)
+    jobs = select(tree, paths, everywhere=args.everywhere, scenarios_needed=scenarios_needed)
+    if group is not None:
+        found = groups(jobs)
+        if len(found) != group[1]:
+            print(f"tests_for_paths: the selection has {len(found)} group(s) now, not {group[1]}: "
+                  "print the chain again", file=sys.stderr)
+            return 2
+        return run_group([group_argv(j) for j in found[group[0] - 1]])
+    _print(jobs, args.format, paths, args.everywhere)
     return 0
 
 

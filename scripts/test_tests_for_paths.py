@@ -21,6 +21,7 @@ import json
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
 sys.dont_write_bytecode = True
@@ -767,6 +768,185 @@ class RealTree(unittest.TestCase):
 
     def test_success_every_script_test_the_hook_runs_exists(self):
         self.assertTrue(all(real().read(p) is not None for p in tfp.hook_script_tests(real())))
+
+
+# TESTS-FOR-PATHS-CHAIN-ONE-JOB-PER-TEST. On 2026-11-27 `--format chain` for
+# scripts/docs_test.py and its test printed 42 lines; run as printed, 19 quick
+# jobs paid 2691 s of queue wait for 173 s of run time. The short script jobs
+# now run in groups, one quick job each, under a deadline inside the job.
+def script_job(i, command=None):
+    return tfp.Job("script", f"scripts/test_{i}.py", f"scripts/test_{i}.py",
+                   command or f"{tfp.QUICK}python3 -I scripts/test_{i}.py", ["names it"], tfp.PHASE_NAMED)
+
+
+def cargo_job(name):
+    return tfp.Job("cargo", name, f"{SERVER}tests/{name}.rs",
+                   f"{tfp.QUICK}scripts/nextest.sh run -p vcon-server --locked --test {name}", ["names it"], tfp.PHASE_NAMED)
+
+
+SCENARIO_JOB = tfp.Job("docs-scenarios", "docs scenarios", None, tfp.PUSH_RUN, ["runs pages"], tfp.PHASE_SCENARIOS)
+
+
+class ChainGroups(unittest.TestCase):
+    def lines(self, jobs, paths=("scripts/a.py",), everywhere=False):
+        return tfp.chain_lines(jobs, list(paths), everywhere=everywhere)
+
+    def test_success_twelve_script_jobs_are_two_quick_jobs(self):
+        lines = self.lines([script_job(i) for i in range(12)])
+        self.assertEqual([l.split(" -- ", 1)[1].split(" scripts/a.py")[0] for l in lines],
+                         ["python3 -I scripts/tests_for_paths.py --run-group 1/2",
+                          "python3 -I scripts/tests_for_paths.py --run-group 2/2"], lines)
+
+    def test_success_a_group_holds_as_many_jobs_as_fit_half_the_budget(self):
+        # One job past a full group is left on its own line, as it is.
+        per = tfp.GROUP_BUDGET // 2 // tfp.SCRIPT_ESTIMATE
+        jobs = [script_job(i) for i in range(per + 1)]
+        self.assertEqual([len(g) for g in tfp.groups(jobs)], [per])
+        lines = [l.removesuffix(" && \\") for l in self.lines(jobs)]
+        self.assertEqual((len(lines), lines[-1]), (2, jobs[-1].command), lines)
+
+    def test_success_each_group_estimate_is_inside_the_quick_cap(self):
+        for g in tfp.groups([script_job(i) for i in range(40)]):
+            self.assertLessEqual(len(g) * tfp.SCRIPT_ESTIMATE, tfp.GROUP_BUDGET)
+        self.assertLess(tfp.GROUP_BUDGET, 600)
+
+    def test_success_a_test_binary_keeps_a_quick_job_of_its_own(self):
+        lines = self.lines([cargo_job("a"), script_job(1), script_job(2), cargo_job("b")])
+        self.assertEqual(sum("nextest.sh run" in l for l in lines), 2, lines)
+        self.assertEqual(sum("--run-group" in l for l in lines), 1, lines)
+
+    def test_success_the_scenario_run_stays_last_and_in_the_main_slot(self):
+        lines = self.lines([script_job(1), script_job(2), SCENARIO_JOB])
+        self.assertEqual(lines[-1], tfp.PUSH_RUN)
+
+    def test_success_the_lines_are_one_chain_that_stops_at_a_failure(self):
+        lines = self.lines([script_job(1), script_job(2), cargo_job("a")])
+        self.assertTrue(all(l.endswith(" && \\") for l in lines[:-1]) and not lines[-1].endswith("\\"), lines)
+
+    def test_success_the_group_line_names_the_paths_and_everywhere(self):
+        line = self.lines([script_job(1), script_job(2)], paths=["scripts/a b.py"], everywhere=True)[0]
+        self.assertIn("--run-group 1/1 --everywhere 'scripts/a b.py'", line)
+
+    def test_success_the_2026_11_27_case_is_a_handful_of_lines(self):
+        jobs = [cargo_job(f"t{i}") for i in range(11)] + [script_job(i) for i in range(30)] + [SCENARIO_JOB]
+        self.assertLessEqual(len(self.lines(jobs)), 11 + 4 + 1)
+
+    def test_failure_a_command_with_shell_syntax_is_not_grouped(self):
+        piped = script_job(9, f"{tfp.QUICK}scripts/x.sh | tail -1")
+        lines = self.lines([script_job(1), script_job(2), piped])
+        self.assertIn(piped.command + "", [l.removesuffix(" && \\") for l in lines])
+
+    def test_failure_a_main_slot_job_is_never_grouped(self):
+        main_job = script_job(7, "heavy-run -- python3 -I scripts/test_7.py")
+        groups = tfp.groups([script_job(1), main_job, script_job(2)])
+        self.assertNotIn(main_job, [j for g in groups for j in g])
+
+    def test_failure_a_cargo_job_is_never_grouped(self):
+        self.assertEqual(tfp.groups([cargo_job("a"), cargo_job("b")]), [])
+
+    def test_edge_one_script_job_alone_is_printed_as_it_is(self):
+        self.assertEqual(self.lines([script_job(1)]), [script_job(1).command])
+
+    def test_edge_no_jobs_print_no_lines(self):
+        self.assertEqual(self.lines([]), [])
+
+    def test_edge_exactly_one_group_full(self):
+        per = tfp.GROUP_BUDGET // 2 // tfp.SCRIPT_ESTIMATE
+        self.assertEqual(len(tfp.groups([script_job(i) for i in range(per)])), 1)
+
+    def test_edge_a_group_line_sits_where_its_first_job_was(self):
+        lines = self.lines([cargo_job("a"), script_job(1), cargo_job("b"), script_job(2)])
+        self.assertEqual(["nextest" in lines[0], "--run-group" in lines[1], "nextest" in lines[2]], [True, True, True])
+
+    def test_edge_the_group_commands_drop_the_quick_prefix(self):
+        self.assertEqual(tfp.group_argv(script_job(1)), ["python3", "-I", "scripts/test_1.py"])
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+class RunGroup(unittest.TestCase):
+    def run_group(self, results, budget=100.0, per=50.0):
+        clock = FakeClock()
+        ran = []
+
+        def run(argv, timeout):
+            ran.append((argv, timeout))
+            rc, took = results.pop(0)
+            clock.t += took
+            return rc
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = tfp.run_group([["a"], ["b"], ["c"]], run=run, clock=clock, budget=budget, per_command=per)
+        return rc, ran, out.getvalue()
+
+    def test_success_every_command_runs_and_passes(self):
+        rc, ran, out = self.run_group([(0, 1), (0, 1), (0, 1)])
+        self.assertEqual((rc, [a for a, _ in ran]), (0, [["a"], ["b"], ["c"]]), out)
+
+    def test_success_each_pass_is_named_with_its_seconds(self):
+        _, _, out = self.run_group([(0, 2), (0, 1), (0, 1)])
+        self.assertIn("ok: a (2 s)", out)
+
+    def test_failure_the_first_failure_ends_the_group_and_is_named(self):
+        rc, ran, out = self.run_group([(0, 1), (3, 1)])
+        self.assertEqual((rc, len(ran)), (3, 2))
+        self.assertIn("FAILED: b (exit 3)", out)
+        self.assertIn("not run: c", out)
+
+    def test_failure_the_deadline_ends_the_group_with_124(self):
+        rc, ran, out = self.run_group([(0, 60), (0, 50)], budget=100)
+        self.assertEqual((rc, len(ran)), (124, 2), out)
+        self.assertIn("not run: c", out)
+
+    def test_failure_a_command_past_its_bound_is_124_and_named(self):
+        rc, _, out = self.run_group([(None, 50)], per=50)
+        self.assertEqual(rc, 124)
+        self.assertIn("TIMED OUT: a", out)
+
+    def test_edge_a_command_gets_the_smaller_of_its_bound_and_what_is_left(self):
+        _, ran, _ = self.run_group([(0, 80), (0, 1), (0, 1)], budget=100, per=50)
+        self.assertEqual(ran[1][1], 20)
+
+    def test_edge_an_empty_group_passes(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(tfp.run_group([], run=None, clock=FakeClock(), budget=1, per_command=1), 0)
+
+
+class RunGroupCommandLine(unittest.TestCase):
+    def test_success_run_group_runs_the_group_it_names(self):
+        jobs = [script_job(1), script_job(2)]
+        seen = []
+        with unittest.mock.patch.object(tfp, "select", return_value=jobs), \
+                unittest.mock.patch.object(tfp, "run_group", side_effect=lambda cmds, **kw: seen.append(cmds) or 0):
+            rc, _, _ = run_main(["--run-group", "1/1", "scripts/a.py"], tree=tree({}))
+        self.assertEqual((rc, seen), (0, [[tfp.group_argv(j) for j in jobs]]))
+
+    def test_failure_a_group_count_that_changed_is_refused(self):
+        with unittest.mock.patch.object(tfp, "select", return_value=[script_job(1), script_job(2)]):
+            rc, _, err = run_main(["--run-group", "1/3", "scripts/a.py"], tree=tree({}))
+        self.assertEqual(rc, 2)
+        self.assertIn("the selection has 1 group(s) now, not 3", err)
+
+    def test_failure_a_malformed_group_is_refused(self):
+        rc, _, err = run_main(["--run-group", "x", "scripts/a.py"], tree=tree({}))
+        self.assertEqual(rc, 2)
+        self.assertIn("--run-group takes K/N", err)
+
+    def test_edge_the_real_runner_ends_a_command_past_its_bound(self):
+        import time as _time
+
+        start = _time.monotonic()
+        rc = tfp.run_command([sys.executable, "-c", "import time; time.sleep(30)"], timeout=1)
+        self.assertIsNone(rc, "a command past its bound has no exit status")
+        self.assertLess(_time.monotonic() - start, 20)
 
 
 if __name__ == "__main__":

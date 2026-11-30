@@ -152,6 +152,25 @@ scripts/pg-test-server.sh stop "$PWD/target/pg-test"
 `stop` removes the containers and the network `start` made, by the ids
 `start` recorded, and the directory.
 
+Each container and the network carry the labels `vcon-pg-test=<dir>` and
+`vcon-pg-test.started=<seconds since the epoch>`. When a `stop` never ran
+(a run was killed, or its directory was deleted with a worktree), `sweep`
+removes every labeled container and network whose directory is gone, and
+names each one:
+
+```sh
+scripts/pg-test-server.sh sweep
+scripts/pg-test-server.sh sweep --older-than 86400
+```
+
+With `--older-than`, it also removes those that started more than that many
+seconds ago, even if their directory is still there. To check that nothing
+is left, run `docker ps -a --filter label=vcon-pg-test`: the output must
+have no lines after the header. `sweep` never touches a container without
+the label, such as one a `start` made before the labels were added; find
+those with `docker ps -a --filter network=<the name in <dir>/network>` and
+remove them with `docker rm -f <id>`.
+
 ## Linking
 
 Test and development builds on aarch64 Linux link with the Rust
