@@ -1,0 +1,378 @@
+//! The wrap reserve on the local catalog: a write's wrap is covered by a
+//! synced reservation in `key_use` before it is made, so a crash at any
+//! point can leave wraps counted and never made, never one made and not
+//! counted. The NIST SP 800-38D 8.3 limit (envelope::wrap_limit) acts on
+//! the reserved count, and a reservation never crosses it.
+
+use super::testing::vcon;
+use super::tests::{Fixture, UUID, count, fixture, restart};
+use super::{Created, StoreError, WRAP_RESERVE};
+use crate::backend::CommitError;
+use crate::fs::Op;
+
+const LIMIT: i64 = 1 << 32;
+
+fn uuid(n: u32) -> String {
+    format!("01a07da8-c2bb-83e5-b9a2-{n:012x}")
+}
+
+fn reserved(f: &Fixture) -> i64 {
+    count(&f.store, "SELECT coalesce(sum(wraps), 0) FROM key_use")
+}
+
+/// The wraps made so far: each object written is one wrap of the key.
+fn made(f: &Fixture) -> usize {
+    f.fs.log()
+        .iter()
+        .filter(|op| matches!(op, Op::Write(p) if p.starts_with(&f.store.objects_dir)))
+        .count()
+}
+
+fn create(f: &Fixture, n: u32) -> Result<Created, StoreError> {
+    let (found, body) = vcon(&uuid(n), &format!("vcon {n}"));
+    f.store.create(&f.caller, &found, &body)
+}
+
+/// The log of one create from now on.
+fn create_log(f: &Fixture, n: u32) -> Vec<Op> {
+    let before = f.fs.log().len();
+    create(f, n).expect("created");
+    f.fs.log()[before..].to_vec()
+}
+
+fn first(ops: &[Op], is: impl Fn(&Op) -> bool) -> Option<usize> {
+    ops.iter().position(is)
+}
+
+/// A store whose key has `left` wraps before the limit, with no reserve
+/// held (a restart drops it).
+fn near_the_limit(left: i64) -> Fixture {
+    let mut f = fixture();
+    create(&f, 0).expect("created");
+    f.store
+        .conn()
+        .execute_batch(&format!("UPDATE key_use SET wraps = {}", LIMIT - left))
+        .expect("sets the count");
+    restart(&mut f);
+    f
+}
+
+// Success.
+
+#[test]
+fn a_first_create_syncs_its_reservation_before_its_object() {
+    let f = fixture();
+    let ops = create_log(&f, 1);
+    let sync = first(&ops, |op| matches!(op, Op::SyncData(_))).expect("a WAL sync");
+    let write = first(&ops, |op| matches!(op, Op::Write(_))).expect("the object");
+    assert!(
+        sync < write,
+        "the reservation is synced before the wrap: {ops:?}"
+    );
+}
+
+#[test]
+fn a_first_create_reserves_a_whole_block() {
+    let f = fixture();
+    create(&f, 1).expect("created");
+    assert_eq!(reserved(&f), WRAP_RESERVE as i64, "one block reserved");
+}
+
+#[test]
+fn creates_within_a_block_reserve_nothing_more() {
+    let f = fixture();
+    for n in 0..WRAP_RESERVE as u32 {
+        create(&f, n).expect("created");
+    }
+    assert_eq!(reserved(&f), WRAP_RESERVE as i64, "still one block");
+    assert_eq!(made(&f), WRAP_RESERVE as usize, "a block of wraps made");
+}
+
+#[test]
+fn a_create_past_a_block_reserves_the_next() {
+    let f = fixture();
+    for n in 0..=WRAP_RESERVE as u32 {
+        create(&f, n).expect("created");
+    }
+    assert_eq!(reserved(&f), 2 * WRAP_RESERVE as i64, "two blocks");
+}
+
+#[test]
+fn a_create_from_the_reserve_syncs_nothing_before_its_object() {
+    let f = fixture();
+    create(&f, 0).expect("created");
+    let ops = create_log(&f, 1);
+    let write = first(&ops, |op| matches!(op, Op::Write(_))).expect("the object");
+    assert_eq!(
+        first(&ops[..write], |op| matches!(op, Op::SyncData(_))),
+        None,
+        "no WAL sync before the object: {ops:?}"
+    );
+}
+
+#[test]
+fn a_replace_takes_its_wrap_from_the_reserve() {
+    let f = fixture();
+    let (found, body) = vcon(UUID, "first");
+    let Ok(Created::New(old)) = f.store.create(&f.caller, &found, &body) else {
+        panic!("stored")
+    };
+    let (_, newer) = vcon(UUID, "second");
+    f.store
+        .replace(&f.caller, old, &found, &newer)
+        .expect("replaced");
+    assert_eq!(reserved(&f), WRAP_RESERVE as i64, "one block for both");
+}
+
+#[test]
+fn the_wraps_made_never_pass_the_wraps_reserved() {
+    let mut f = fixture();
+    for round in 0..3u32 {
+        for n in 0..5 {
+            create(&f, round * 100 + n).expect("created");
+        }
+        restart(&mut f);
+        assert!(
+            made(&f) as i64 <= reserved(&f),
+            "round {round}: {} made, {} reserved",
+            made(&f),
+            reserved(&f)
+        );
+    }
+}
+
+// Failure.
+
+#[test]
+fn a_reservation_that_rolls_back_makes_no_wrap_and_credits_nothing() {
+    let f = fixture();
+    f.store.catalog.fail_commit(1, CommitError::RolledBack);
+    assert_eq!(create(&f, 1), Err(StoreError::Io), "refused");
+    assert_eq!(made(&f), 0, "no wrap made");
+    assert_eq!(reserved(&f), 0, "nothing reserved");
+    create(&f, 2).expect("the next create reserves anew");
+    assert_eq!(reserved(&f), WRAP_RESERVE as i64, "one block");
+}
+
+#[test]
+fn a_reservation_whose_sync_fails_makes_no_wrap() {
+    let f = fixture();
+    f.fs.fail_from(f.fs.log().len());
+    assert_eq!(create(&f, 1), Err(StoreError::Io), "refused");
+    assert_eq!(made(&f), 0, "no object written: {:?}", f.fs.log());
+}
+
+#[test]
+fn a_reservation_whose_outcome_is_unknown_makes_no_wrap() {
+    let mut f = fixture();
+    f.store.catalog.fail_commit(1, CommitError::Unknown);
+    assert_eq!(create(&f, 1), Err(StoreError::Io), "refused");
+    assert_eq!(made(&f), 0, "no wrap made");
+    restart(&mut f);
+    create(&f, 2).expect("created after the restart");
+    assert!(made(&f) as i64 <= reserved(&f), "covered");
+}
+
+#[test]
+fn a_key_at_the_limit_refuses_and_reserves_nothing() {
+    let f = near_the_limit(0);
+    let before = made(&f);
+    assert_eq!(create(&f, 1), Err(StoreError::LimitReached), "refused");
+    assert_eq!(made(&f), before, "no wrap made");
+    assert_eq!(reserved(&f), LIMIT, "the count stays at the limit");
+}
+
+// Edge: the limit, a crash at every step.
+
+#[test]
+fn a_reservation_that_would_cross_the_limit_is_shrunk_to_it() {
+    let f = near_the_limit(3);
+    create(&f, 1).expect("created");
+    assert_eq!(reserved(&f), LIMIT, "shrunk to the limit, never past it");
+}
+
+#[test]
+fn a_shrunk_reservation_serves_its_wraps_and_then_refuses() {
+    let f = near_the_limit(3);
+    for n in 1..=3 {
+        create(&f, n).expect("within the limit");
+    }
+    assert_eq!(create(&f, 4), Err(StoreError::LimitReached), "the limit");
+    assert_eq!(reserved(&f), LIMIT, "never past the limit");
+}
+
+#[test]
+fn one_wrap_left_is_reserved_and_made() {
+    let f = near_the_limit(1);
+    create(&f, 1).expect("the last wrap");
+    assert_eq!(create(&f, 2), Err(StoreError::LimitReached), "then refused");
+    assert_eq!(reserved(&f), LIMIT, "exactly the limit");
+}
+
+#[test]
+fn a_restart_leaves_at_most_a_block_less_one_unused() {
+    let mut f = fixture();
+    create(&f, 1).expect("created");
+    restart(&mut f);
+    create(&f, 2).expect("created");
+    let unused = reserved(&f) - made(&f) as i64;
+    assert!(
+        unused <= 2 * (WRAP_RESERVE as i64 - 1),
+        "{unused} unused after one restart"
+    );
+    assert_eq!(
+        reserved(&f),
+        2 * WRAP_RESERVE as i64,
+        "a new block after it"
+    );
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_reserving_create_leaves_every_wrap_covered() {
+    let steps = {
+        let f = fixture();
+        create_log(&f, 1).len()
+    };
+    for step in 0..=steps {
+        let mut f = fixture();
+        f.fs.fail_from(f.fs.log().len() + step);
+        let _ = create(&f, 1);
+        restart(&mut f);
+        assert!(
+            made(&f) as i64 <= reserved(&f),
+            "step {step}: {} made, {} reserved",
+            made(&f),
+            reserved(&f)
+        );
+    }
+}
+
+// Concurrent writes on one store: a reservation under way is the only one.
+
+/// A write that begins while another write's reservation waits for its
+/// sync does not reserve a block of its own: it waits for that
+/// reservation and takes its wrap from it.
+#[test]
+fn a_write_during_a_reservation_takes_its_wrap_from_it() {
+    let f = fixture();
+    f.fs.hold_syncs();
+    std::thread::scope(|t| {
+        let first = t.spawn(|| create(&f, 1));
+        f.fs.await_held(1);
+        let second = t.spawn(|| create(&f, 2));
+        super::sync_tests::still_waiting(&second, "the second write waits while the sync is held");
+        f.fs.release_syncs();
+        assert!(
+            first.join().expect("ends").is_ok(),
+            "the first write is stored"
+        );
+        assert!(
+            second.join().expect("ends").is_ok(),
+            "the second write is stored"
+        );
+    });
+    assert_eq!(
+        reserved(&f),
+        WRAP_RESERVE as i64,
+        "one block for both writes"
+    );
+    assert_eq!(made(&f), 2, "two wraps made");
+}
+
+/// Eight first writes at once on a fresh store reserve one block between
+/// them, so a crash after them leaves at most a block less eight unused.
+#[test]
+fn concurrent_first_writes_reserve_one_block() {
+    let f = fixture();
+    let f = &f;
+    std::thread::scope(|t| {
+        let writers: Vec<_> = (0..8u32).map(|n| t.spawn(move || create(f, n))).collect();
+        for (n, writer) in writers.into_iter().enumerate() {
+            assert!(writer.join().expect("ends").is_ok(), "write {n} is stored");
+        }
+    });
+    assert_eq!(
+        reserved(f),
+        WRAP_RESERVE as i64,
+        "one block for eight writes"
+    );
+    assert_eq!(made(f), 8, "eight wraps made");
+}
+
+/// However many writes run at once, the wraps counted and not made stay
+/// under one block: the bound the encryption page states for a crash.
+#[test]
+fn concurrent_writes_leave_less_than_a_block_unused() {
+    let f = fixture();
+    let writes = WRAP_RESERVE as u32 + 5;
+    std::thread::scope(|t| {
+        let writers: Vec<_> = (0..8u32)
+            .map(|w| {
+                let f = &f;
+                t.spawn(move || {
+                    for n in (w..writes).step_by(8) {
+                        create(f, n).expect("stored");
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().expect("a writer ends");
+        }
+    });
+    let unused = reserved(&f) - made(&f) as i64;
+    assert_eq!(made(&f), writes as usize, "every write made its wrap");
+    assert!(
+        (0..WRAP_RESERVE as i64).contains(&unused),
+        "{unused} counted and not made, {} reserved",
+        reserved(&f)
+    );
+}
+
+/// A write waiting for a reservation whose sync then fails makes no wrap:
+/// the reservation may be lost, and nothing else covers it.
+#[test]
+fn a_write_waiting_for_a_reservation_whose_sync_fails_makes_no_wrap() {
+    let f = fixture();
+    f.fs.hold_syncs();
+    std::thread::scope(|t| {
+        let first = t.spawn(|| create(&f, 1));
+        f.fs.await_held(1);
+        let second = t.spawn(|| create(&f, 2));
+        super::sync_tests::still_waiting(&second, "the second write waits while the sync is held");
+        f.fs.fail_syncs();
+        assert_eq!(
+            first.join().expect("ends"),
+            Err(StoreError::Io),
+            "first refused"
+        );
+        assert_eq!(
+            second.join().expect("ends"),
+            Err(StoreError::Io),
+            "second refused"
+        );
+    });
+    assert_eq!(made(&f), 0, "no wrap made: {:?}", f.fs.log());
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_create_from_the_reserve_leaves_every_wrap_covered() {
+    let steps = {
+        let f = fixture();
+        create(&f, 0).expect("created");
+        create_log(&f, 1).len()
+    };
+    for step in 0..=steps {
+        let mut f = fixture();
+        create(&f, 0).expect("created");
+        f.fs.fail_from(f.fs.log().len() + step);
+        let _ = create(&f, 1);
+        restart(&mut f);
+        assert!(
+            made(&f) as i64 <= reserved(&f),
+            "step {step}: {} made, {} reserved",
+            made(&f),
+            reserved(&f)
+        );
+    }
+}

@@ -378,15 +378,18 @@ pub enum WrapLimit {
     Refuse,
 }
 
+/// The wraps one wrapping key may make (NIST SP 800-38D 8.3, 2^32).
+pub const MAX_WRAPS: u64 = 1 << 32;
+
 /// The wrap-count limit for one wrapping key. Each wrap uses a random
 /// nonce, and NIST SP 800-38D 8.3 allows at most 2^32 such encryptions
 /// under one key, so a key that has made 2^32 wraps makes no more. The
-/// warning starts at half that.
+/// warning starts at half that. A store counts wraps as it reserves them
+/// (store.rs WRAP_RESERVE), so `wraps` is the count reserved.
 #[must_use]
 pub fn wrap_limit(wraps: u64) -> WrapLimit {
-    const REFUSE_AT: u64 = 1 << 32;
-    const WARN_AT: u64 = 1 << 31;
-    if wraps >= REFUSE_AT {
+    const WARN_AT: u64 = MAX_WRAPS / 2;
+    if wraps >= MAX_WRAPS {
         WrapLimit::Refuse
     } else if wraps >= WARN_AT {
         WrapLimit::Warn

@@ -27,6 +27,12 @@ master key (32-byte file, never stored by the server)
   [`limit-reached`](@/problems/limit-reached.md) (or
   [`master-key-limit`](@/problems/master-key-limit.md)) until the key is
   rotated.
+- Each wrap of a tenant key is counted before it is made. A server counts
+  a tenant key's wraps 64 at a time, in a commit that is on disk before
+  the first of them is made, so a crash or a restart leaves at most 63
+  wraps per server counted and never made: the key reaches its limit
+  sooner, never later. The refusal at 2^32 acts on that count, and no
+  block is counted past 2^32.
 - Catalogs are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
   key (no salt, info `vcon-server/v1 catalog`), with `secure_delete` on.
 - The cryptography is AWS-LC, through `aws-lc-rs`.

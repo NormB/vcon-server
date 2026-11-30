@@ -2044,6 +2044,44 @@ impl CatalogTx for PgTx<'_> {
         .map(drop)
     }
 
+    /// One statement, in one round trip: the key's row is made if new, and
+    /// its count raised by what is left below `limit`, at most `most`; it
+    /// returns that rise. Every write of the tenant, here and on any other
+    /// server, holds the tenant's lock from its begin (`begin_text`), so no
+    /// other transaction changes the count between this statement's
+    /// snapshot, which `old` reads, and its upsert: a second server's
+    /// reservation waits for this transaction's end and then reads what it
+    /// added. `old` takes no row lock: a lock on the row this statement's
+    /// own upsert changes skips that row, and the whole count would then be
+    /// taken for the rise.
+    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError> {
+        let tenant = self.tenant.0.to_vec();
+        let key = key.0.to_vec();
+        let most = i64::try_from(most).map_err(io)?;
+        let limit = i64::try_from(limit).map_err(io)?;
+        let rows = self.query(
+            "WITH old AS (
+                 SELECT wraps FROM vcon.key_use
+                 WHERE tenant = $1 AND tenant_key_id = $2
+             ), new AS (
+                 INSERT INTO vcon.key_use AS k (tenant, tenant_key_id, wraps)
+                 VALUES ($1, $2, LEAST($3, GREATEST($4, 0)))
+                 ON CONFLICT (tenant, tenant_key_id)
+                 DO UPDATE SET wraps = k.wraps + LEAST($3, GREATEST($4 - k.wraps, 0))
+                 RETURNING wraps
+             )
+             SELECT (SELECT wraps FROM new) - coalesce((SELECT wraps FROM old), 0)",
+            &[
+                (&tenant, Type::BYTEA),
+                (&key, Type::BYTEA),
+                (&most, Type::INT8),
+                (&limit, Type::INT8),
+            ],
+        )?;
+        let granted: i64 = rows.first().ok_or(StoreError::Io)?.try_get(0).map_err(io)?;
+        u64::try_from(granted).map_err(io)
+    }
+
     /// The time is the transaction's reading of the database's clock
     /// ([`PgTx::clock`]); the process's clock, `_at`, is not read.
     fn add_pending(&mut self, version: VersionId, _at: i64) -> Result<(), StoreError> {

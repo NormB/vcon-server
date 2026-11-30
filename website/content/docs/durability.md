@@ -30,6 +30,15 @@ Each tenant has a catalog file, `catalog.sqlite`, in write-ahead log
   returned. So is a request that only read: it waits until every commit
   it may have seen is synced, so it never answers from a commit that a
   power cut could still undo.
+- **A store or a replace.** A write's first commit counts the wrap of
+  the tenant key that its object needs, and marks the write as under way.
+  The server counts those wraps ahead, 64 at a time, in a commit that is
+  synced before the first of them is made. A write that takes its wrap
+  from that block does not wait for its first commit's sync: the commit
+  that adds its version is synced before the answer, and a sync covers
+  every commit written before it. So a store or a replace waits for one
+  sync of the WAL; the first write after a start, or after a block is
+  used up, waits for two.
 - **Files deleted after a commit.** An object file, a Parquet pack file
   or a manifest is deleted only after the commit that no longer needs it
   is synced, or after a read of that commit has waited for its sync.
@@ -121,6 +130,13 @@ SQLite's source as vcon-server builds it (the SQLCipher copy in the
 So after a power cut the catalog holds a prefix of the commits that
 includes every commit whose sync returned, which is every commit whose
 request was answered.
+
+What a power cut can lose is a write that was accepted and not yet
+answered: its first commit, its object, or both. Start-up recovery
+removes an object that no catalog row names, so no part of such a write
+is left, and the vCon reads as it was before it. A write that was
+answered is never lost. Wraps the server counted ahead and had not made
+stay counted: see [Security](@/docs/security.md).
 
 ## Run the crash test
 

@@ -4,9 +4,7 @@
 //! the catalog and the objects are reached through the backend traits.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
 use crate::backend::local::LocalConn;
@@ -21,7 +19,7 @@ use crate::backend::{
 };
 use crate::catalog;
 use crate::clock::{Clock, nanos};
-use crate::envelope::{self, Context, Key, WrapLimit};
+use crate::envelope::{self, Context, Key};
 use crate::fs::Fs;
 use crate::ids::{KeyId, TenantId, VersionId};
 use crate::retention::Retention;
@@ -61,6 +59,10 @@ mod stop_measure_tests;
 mod stop_within_tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod window_tests;
+#[cfg(test)]
+mod wrap_reserve_tests;
 
 pub use backup::{BackupError, Copied, TRIES};
 pub use examine::{Examination, ExamineError};
@@ -179,6 +181,13 @@ impl From<catalog::CatalogError> for OpenError {
 type Tx<'a> = Box<dyn CatalogTx + 'a>;
 
 /// One tenant's vCons.
+/// The wraps a store reserves for its tenant key at a time: one synced
+/// commit adds this many to the key's count (`key_use`) before the first
+/// of them is made, and the writes after it take theirs from the reserve
+/// with no commit of the count. A restart or a crash leaves at most this
+/// many less one counted and never made; none is ever made uncounted.
+pub(crate) const WRAP_RESERVE: u64 = 64;
+
 pub struct Store {
     tenant: TenantId,
     tenant_key: Key,
@@ -194,6 +203,9 @@ pub struct Store {
     clock: Arc<dyn Clock>,
     /// The reads waiting to record themselves, committed together.
     group: group::Group,
+    /// The wraps of the tenant key reserved by a synced commit and not
+    /// yet taken (WRAP_RESERVE), and the key they are of.
+    reserve: Mutex<Option<(KeyId, u64)>>,
     /// The local objects directory, for tests that look at its files.
     #[cfg(test)]
     objects_dir: PathBuf,
@@ -320,6 +332,7 @@ impl Store {
             fs,
             clock,
             group: group::Group::default(),
+            reserve: Mutex::new(None),
             #[cfg(test)]
             objects_dir: PathBuf::new(),
             #[cfg(test)]
@@ -487,38 +500,41 @@ impl Store {
         let version = VersionId::generate();
         {
             let mut tx = self.catalog.immediate()?;
-            let refused = match state(&mut tx, uuid)? {
-                State::Gone => Some((410, None, StoreError::Gone)),
+            let next = match state(&mut tx, uuid)? {
+                State::Gone => Err((410, None, StoreError::Gone)),
                 State::Live(current) => match self.read_version(&mut tx, uuid, current) {
                     Ok(stored) if stored == body => {
                         self.record(&mut tx, &entry(200, Some(current)))?;
                         commit(tx)?;
                         return Ok(Created::Same(current));
                     }
-                    Ok(_) => Some((409, None, StoreError::Conflict)),
-                    Err(StoreError::Damaged) => Some((500, Some(current), StoreError::Damaged)),
+                    Ok(_) => Err((409, None, StoreError::Conflict)),
+                    Err(StoreError::Damaged) => Err((500, Some(current), StoreError::Damaged)),
                     Err(e) => return Err(e),
                 },
-                State::Absent if envelope::wrap_limit(tx.wraps(key_id)?) == WrapLimit::Refuse => {
-                    Some((503, None, StoreError::LimitReached))
-                }
                 // The wrap is counted before it is made, so every wrap is
                 // counted once whether this write wins or loses. The
                 // pending row marks the object as a write under way until
                 // its row is added (store/pending.rs).
-                State::Absent => {
-                    tx.add_wrap(key_id)?;
-                    tx.add_pending(version, nanos(self.clock.now()))?;
-                    None
+                State::Absent => match self.wrap(&mut tx, key_id)? {
+                    None => Err((503, None, StoreError::LimitReached)),
+                    Some(taken) => {
+                        tx.add_pending(version, nanos(self.clock.now()))?;
+                        Ok(taken)
+                    }
+                },
+            };
+            let wrap = match next {
+                Ok(wrap) => wrap,
+                Err((status, version, error)) => {
+                    self.record(&mut tx, &entry(status, version))?;
+                    commit(tx)?;
+                    return Err(error);
                 }
             };
-            if let Some((status, version, error)) = refused {
-                self.record(&mut tx, &entry(status, version))?;
-                commit(tx)?;
-                return Err(error);
-            }
-            commit(tx)?;
+            self.begin_write(tx, key_id, wrap)?;
         }
+        self.begun();
 
         let wrapped = self.write_version(uuid, version, body)?;
         self.pause();
@@ -708,21 +724,24 @@ impl Store {
         };
         {
             let mut tx = self.catalog.immediate()?;
-            let refused = match refusal(&mut tx)? {
-                None if envelope::wrap_limit(tx.wraps(key_id)?) == WrapLimit::Refuse => {
-                    Some((503, StoreError::LimitReached))
-                }
-                other => other,
+            let next = match refusal(&mut tx)? {
+                None => self
+                    .wrap(&mut tx, key_id)?
+                    .ok_or((503, StoreError::LimitReached)),
+                Some(refused) => Err(refused),
             };
-            if let Some((status, error)) = refused {
-                self.record(&mut tx, &entry(status, None))?;
-                commit(tx)?;
-                return Err(error);
-            }
-            tx.add_wrap(key_id)?;
+            let wrap = match next {
+                Ok(wrap) => wrap,
+                Err((status, error)) => {
+                    self.record(&mut tx, &entry(status, None))?;
+                    commit(tx)?;
+                    return Err(error);
+                }
+            };
             tx.add_pending(version, nanos(self.clock.now()))?;
-            commit(tx)?;
+            self.begin_write(tx, key_id, wrap)?;
         }
+        self.begun();
 
         let wrapped = self.write_version(uuid, version, body)?;
         self.pause();
@@ -868,6 +887,18 @@ impl Store {
         if failed && !unknown {
             // Best effort: start-up recovery removes any object left over.
             let _ = self.objects.remove(version);
+        }
+    }
+
+    /// In tests, runs the hook set for the gap between a write's first
+    /// transaction and its object.
+    fn begun(&self) {
+        #[cfg(test)]
+        {
+            let hook = self.hooks.before_object.lock().expect("hook").take();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
     }
 
@@ -1081,6 +1112,19 @@ impl Store {
         *self.hooks.between.lock().expect("hook") = Some(hook);
     }
 
+    /// Sets the hook a write runs once, after its first transaction and
+    /// before its object is written.
+    #[cfg(test)]
+    pub(crate) fn on_before_object(&self, hook: Box<dyn FnOnce() + Send>) {
+        *self.hooks.before_object.lock().expect("hook") = Some(hook);
+    }
+
+    /// The wraps the catalog counts for this Store's tenant key, for tests.
+    #[cfg(test)]
+    pub(crate) fn wraps_counted(&self) -> Result<u64, StoreError> {
+        self.read(|tx| tx.wraps(self.tenant_key.id()))
+    }
+
     /// The catalog's pending rows, for tests.
     #[cfg(test)]
     pub(crate) fn pending_writes(&self) -> Result<Vec<(VersionId, i64)>, StoreError> {
@@ -1204,6 +1248,75 @@ fn version_row(tx: &mut Tx, version: VersionId) -> Result<VersionRow, StoreError
 
 fn commit(tx: Tx) -> Result<(), StoreError> {
     tx.commit().map_err(io)
+}
+
+/// The reserve, locked: the tenant key's wraps counted and not yet taken.
+type Reserve<'a> = MutexGuard<'a, Option<(KeyId, u64)>>;
+
+/// A write's wrap of the tenant key, before its object is written: taken
+/// from the reserve, or reserved in the write's first transaction.
+enum Wrap<'a> {
+    /// Taken from wraps a synced commit already counted.
+    Taken,
+    /// Reserved in this transaction, this many in all: its commit must be
+    /// synced before the wrap is made, and the rest go to the reserve. The
+    /// reserve stays locked until then, so a write that begins meanwhile
+    /// waits and takes its wrap from this reservation instead of making
+    /// one of its own.
+    Reserved(u64, Reserve<'a>),
+}
+
+impl Store {
+    /// The wrap a write of the tenant key makes, counted before it is
+    /// made: from the reserve, or a new reservation in `tx` of up to
+    /// WRAP_RESERVE wraps, never past the key's limit. None at the limit.
+    fn wrap(&self, tx: &mut Tx, key: KeyId) -> Result<Option<Wrap<'_>>, StoreError> {
+        let mut reserve = self
+            .reserve
+            .lock()
+            .expect("no thread panicked holding the reserve");
+        if let Some((held, left)) = reserve.as_mut()
+            && *held == key
+            && *left > 0
+        {
+            *left -= 1;
+            return Ok(Some(Wrap::Taken));
+        }
+        let granted = tx.reserve_wraps(key, WRAP_RESERVE, envelope::MAX_WRAPS)?;
+        Ok((granted > 0).then_some(Wrap::Reserved(granted, reserve)))
+    }
+
+    /// Ends a write's first transaction. With a wrap taken from the
+    /// reserve, it holds only the pending row, and is not waited for
+    /// (`ahead`). With a new reservation, it is committed and synced, and
+    /// only then is the rest of the reservation put in the reserve: no wrap
+    /// is ever made that a synced commit has not counted. The reserve was
+    /// empty for this key, and stayed locked, so it then holds the
+    /// reservation less this write's wrap: at most WRAP_RESERVE - 1. A
+    /// failed commit leaves it as it was.
+    fn begin_write(&self, tx: Tx, key: KeyId, wrap: Wrap<'_>) -> Result<(), StoreError> {
+        match wrap {
+            Wrap::Taken => ahead(tx),
+            Wrap::Reserved(granted, mut reserve) => {
+                commit(tx)?;
+                *reserve = Some((key, granted - 1));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A write's first commit when its wrap came from the reserve: it holds
+/// the pending row (a table of the connection's own, never in the file),
+/// so a recovery that runs while the write is under way keeps its object.
+/// It is written and seen by every later transaction but not waited for:
+/// nothing in it needs to outlive a crash, and the write's last commit,
+/// later in the same catalog, is waited for before any answer. A power cut
+/// meanwhile leaves the object named by no row, which start-up recovery
+/// finds by listing the storage and removes (backend/conformance.rs
+/// a_create_cut_off_with_its_pending_row_lost_leaves_nothing).
+fn ahead(tx: Tx) -> Result<(), StoreError> {
+    tx.commit_unsynced().map_err(io)
 }
 
 /// The commit that adds a version's rows: an error is Io, and one whose
@@ -1355,7 +1468,7 @@ pub(crate) mod tests {
     use crate::catalog;
     use crate::fs::{CrashFs, Op};
 
-    const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+    pub(super) const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 
     /// What a backup runs at each try, after it copies the catalog.
     pub(crate) type BackupHook = Box<dyn FnMut(&Store) + Send>;
@@ -1370,6 +1483,9 @@ pub(crate) mod tests {
         /// write's files, a read's decryption) and the transaction that
         /// confirms it.
         pub(super) between: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        /// Runs once, in a write, after its first transaction and before
+        /// its object is written.
+        pub(super) before_object: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Runs at each try of a backup, after the catalog is copied and
         /// before its versions' files are.
         pub(super) copied: Mutex<Option<BackupHook>>,
@@ -1514,7 +1630,7 @@ pub(crate) mod tests {
         exported(&store.conn(), None)
     }
 
-    fn count(store: &Store, sql: &str) -> i64 {
+    pub(super) fn count(store: &Store, sql: &str) -> i64 {
         store.conn().query_row(sql, [], |r| r.get(0)).expect(sql)
     }
 
@@ -1645,8 +1761,9 @@ pub(crate) mod tests {
         assert_eq!(
             f.fs.log()[ops..],
             [
-                // The pending row's commit is durable before the object is
-                // written, so recovery never takes the object for a leftover.
+                // A fresh store's first write reserves a block of wraps:
+                // that commit is synced before the object, so no wrap is
+                // made that a crash could leave uncounted (WRAP_RESERVE).
                 Op::SyncData(wal(&f)),
                 Op::Write(tmp.clone()),
                 Op::SyncFile(tmp.clone()),
@@ -1680,7 +1797,11 @@ pub(crate) mod tests {
             )
             .expect("vcon row");
         assert_eq!(current, version.0);
-        assert_eq!(wraps(&f.store), 1, "one data key wrapped");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "one data key wrapped, counted in the block reserved for it"
+        );
         let log = audit_log(&f.store);
         assert_eq!(log.len(), 1);
         assert_eq!(log[0]["action"], "create");
@@ -1707,7 +1828,6 @@ pub(crate) mod tests {
         assert_eq!(
             f.fs.log()[ops..],
             [
-                Op::SyncData(wal(&f)),
                 Op::Write(tmp.clone()),
                 Op::SyncFile(tmp.clone()),
                 Op::Rename(tmp, done),
@@ -1737,7 +1857,11 @@ pub(crate) mod tests {
         );
         only_its_record_synced(&f, ops);
         assert_eq!(count(&f.store, "SELECT count(*) FROM version"), 1);
-        assert_eq!(wraps(&f.store), 1, "nothing wrapped");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "the stored vCon's block, nothing more reserved"
+        );
         let log = audit_log(&f.store);
         assert_eq!(
             (log[1]["status"].clone(), log[1]["version"].clone()),
@@ -1758,7 +1882,11 @@ pub(crate) mod tests {
             Err(StoreError::Conflict)
         );
         only_its_record_synced(&f, ops);
-        assert_eq!(wraps(&f.store), 1, "nothing wrapped");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "the stored vCon's block, nothing more reserved"
+        );
         assert_eq!(audit_log(&f.store)[1]["status"], 409);
     }
 
@@ -1903,7 +2031,11 @@ pub(crate) mod tests {
             1,
             "the loser's file is gone"
         );
-        assert_eq!(wraps(&f.store), 2, "both wraps are counted");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "both wraps are counted, in one reserved block"
+        );
         let statuses: Vec<_> = audit_log(&f.store)
             .iter()
             .map(|r| r["status"].clone())
@@ -2517,7 +2649,7 @@ pub(crate) mod tests {
     }
 
     /// Stores `subject` under UUID and returns its version.
-    fn stored(f: &Fixture, subject: &str) -> (Inspection, VersionId) {
+    pub(super) fn stored(f: &Fixture, subject: &str) -> (Inspection, VersionId) {
         let (found, body) = vcon(UUID, subject);
         let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
             panic!("a new vCon")
@@ -2603,7 +2735,11 @@ pub(crate) mod tests {
             Err(StoreError::PreconditionFailed)
         );
         only_its_record_synced(&f, ops);
-        assert_eq!(wraps(&f.store), 1, "nothing wrapped");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "the stored vCon's block, nothing more reserved"
+        );
         assert_eq!(get_entry_status(&f), 412);
     }
 
@@ -2652,12 +2788,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_replace_at_the_wrap_limit_is_refused() {
-        let f = fixture();
+        let mut f = fixture();
         let (found, old) = stored(&f, "first");
         f.store
             .conn()
             .execute("UPDATE key_use SET wraps = ?1", [1_i64 << 32])
             .expect("at the limit");
+        // A restart drops the reserve the create left: the replace must
+        // reserve, and the key has no wrap left.
+        restart(&mut f);
         let (_, newer) = vcon(UUID, "second");
         assert_eq!(
             f.store.replace(&f.caller, old, &found, &newer),
@@ -2689,7 +2828,11 @@ pub(crate) mod tests {
             2,
             "first and winner only"
         );
-        assert_eq!(wraps(&f.store), 3, "every wrap counted");
+        assert_eq!(
+            wraps(&f.store),
+            WRAP_RESERVE as i64,
+            "every wrap counted, in one reserved block"
+        );
         assert_eq!(get_entry_status(&f), 412);
     }
 
@@ -3126,18 +3269,20 @@ pub(crate) mod tests {
         assert!(f.open().is_ok(), "opens once the reader is done");
     }
 
-    /// The filesystem steps a create makes when nothing fails (pinned by
-    /// a_new_vcon_is_written_in_order_and_recorded): the pending row's
-    /// sync, write, sync, rename, sync the directory, the final commit's
-    /// sync.
-    const WRITE_STEPS: usize = 6;
+    /// The filesystem steps a fresh store's first create makes when nothing
+    /// fails (pinned by a_new_vcon_is_written_in_order_and_recorded): the
+    /// wrap reservation's sync, write, sync, rename, sync the directory, the
+    /// final commit's sync.
+    pub(super) const WRITE_STEPS: usize = 6;
 
-    /// The same for a replace (pinned by
-    /// a_replace_is_written_in_order_and_synced).
-    const REPLACE_STEPS: usize = 6;
+    /// The steps of a replace after a create, whose wrap comes from the
+    /// reserve (pinned by a_replace_is_written_in_order_and_synced): write,
+    /// sync, rename, sync the directory, the final commit's sync, which
+    /// covers the unsynced first commit too.
+    pub(super) const REPLACE_STEPS: usize = 5;
 
     /// After a restart, no row lacks its file and every file has a row.
-    fn assert_whole(f: &Fixture, step: usize) {
+    pub(super) fn assert_whole(f: &Fixture, step: usize) {
         assert_eq!(
             f.store.check(),
             Ok(vec![]),
@@ -3272,7 +3417,7 @@ pub(crate) mod tests {
     /// also lost the pending row (the commit that added it): the synced
     /// object outlives the crash, and the restart's recovery, which lists
     /// the objects directory, removes it with no row to go by.
-    fn cut_with_its_pending_row_lost(f: &mut Fixture) {
+    pub(super) fn cut_with_its_pending_row_lost(f: &mut Fixture) {
         f.fs.crash();
         f.store
             .conn()
@@ -3282,7 +3427,7 @@ pub(crate) mod tests {
     }
 
     /// The objects in the store's objects directory, by name.
-    fn object_names(f: &Fixture) -> Vec<String> {
+    pub(super) fn object_names(f: &Fixture) -> Vec<String> {
         let mut names: Vec<String> =
             f.fs.list(&f.store.objects_dir)
                 .expect("list")

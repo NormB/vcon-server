@@ -13,6 +13,12 @@ All notable changes to this project are recorded here. The format follows
     through parquet, which still requires it.
   - Do: Code that uses the library builds with rmcp 3.12.0 or later, which
     the crate now requires.
+- **A store or replace on a data directory waits for one disk sync, not two.**
+  - Effect: Each tenant key's wraps are counted 64 at a time, so most
+    writes skip the sync of their first commit.
+  - Limit: A crash or restart leaves up to 63 wraps per server counted and
+    never made, so a tenant key reaches its rotation limit sooner.
+  - Docs: [Durability](https://vcon-server.com/docs/durability/)
 
 ### Fixed
 

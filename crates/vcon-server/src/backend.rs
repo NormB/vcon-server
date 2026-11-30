@@ -282,6 +282,13 @@ pub trait CatalogTx {
     /// Wraps counted against a tenant key.
     fn wraps(&mut self, key: KeyId) -> Result<u64, StoreError>;
     fn add_wrap(&mut self, key: KeyId) -> Result<(), StoreError>;
+    /// Reserves up to `most` wraps of `key` without passing `limit` wraps
+    /// counted in all: adds what it grants to the count, read and added
+    /// inside the write transaction, which holds the tenant's one write
+    /// order (a local catalog's immediate transaction, PostgreSQL's tenant
+    /// lock), so two servers on one catalog never grant past `limit`
+    /// together. The wraps granted; 0 at the limit.
+    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError>;
     /// Records that a write of `version` began, before its object is
     /// written: until the row that names the object is added, this
     /// pending row tells recovery the object is a write under way. `at` is
@@ -425,6 +432,17 @@ pub trait CatalogTx {
         out: &mut dyn Write,
     ) -> Result<(), AuditError>;
     fn commit(self: Box<Self>) -> Result<(), CommitError>;
+    /// Commits, and returns once the commit is written and seen by every
+    /// later transaction, without waiting until it is durable where
+    /// `commit` would wait for that (the local catalog's group sync); a
+    /// catalog whose COMMIT is durable when it returns commits as `commit`
+    /// does. Only for a commit that nothing is answered from, and whose
+    /// caller commits again on this catalog, waiting, before it answers:
+    /// the later commit is durable only with every one before it (a WAL
+    /// keeps a prefix of its commits), so its wait covers this one.
+    fn commit_unsynced(self: Box<Self>) -> Result<(), CommitError> {
+        self.commit()
+    }
     /// Ends a transaction without committing it, once nothing it read can
     /// be lost: the local catalog rolls it back, lets the connection go and
     /// waits until every commit it may have seen is durable. Dropping a

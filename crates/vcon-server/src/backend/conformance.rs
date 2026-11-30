@@ -100,7 +100,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 26] = [
+    let checks: [Check; 29] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -165,6 +165,18 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "a_replace_cut_off_with_its_pending_row_lost_keeps_the_old_version",
             a_replace_cut_off_with_its_pending_row_lost_keeps_the_old_version,
+        ),
+        (
+            "every_wrap_is_counted_before_it_is_made",
+            every_wrap_is_counted_before_it_is_made,
+        ),
+        (
+            "a_create_cut_off_before_its_object_leaves_nothing",
+            a_create_cut_off_before_its_object_leaves_nothing,
+        ),
+        (
+            "a_replace_cut_off_before_its_object_keeps_the_old_version",
+            a_replace_cut_off_before_its_object_keeps_the_old_version,
         ),
     ];
     for (name, check) in checks {
@@ -522,6 +534,178 @@ fn a_replace_cut_off_with_its_pending_row_lost_keeps_the_old_version(h: &dyn Har
         vec![first.to_string()],
         "{name}: nothing left of the new version after the write ends"
     );
+}
+
+/// Runs `write` on a thread of its own, stops it after its first
+/// transaction and before its object is written, runs `during` while it is
+/// stopped, and returns what the write returned.
+fn stopped_before_object<T: Send>(
+    store: &Store,
+    write: impl FnOnce(&Store) -> T + Send,
+    during: impl FnOnce(),
+) -> T {
+    let (stopped, at_stop) = std::sync::mpsc::channel();
+    let (go, on_go) = std::sync::mpsc::channel::<()>();
+    store.on_before_object(Box::new(move || {
+        stopped.send(()).expect("the test waits");
+        on_go.recv().expect("the test lets the write go on");
+    }));
+    std::thread::scope(|scope| {
+        // Owned here, as in `stopped`, so a failed check in `during` ends
+        // the write's wait while the scope unwinds.
+        let go = go;
+        let writer = scope.spawn(|| write(store));
+        at_stop
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the write stops before its object");
+        during();
+        go.send(()).expect("the write waits");
+        writer.join().expect("the write ends")
+    })
+}
+
+/// Every wrap a write makes is counted before it is made: while a create,
+/// and then a replace, is stopped between its object and its row, the
+/// tenant key's count covers every object the storage holds, and so does
+/// the count a restart reads.
+fn every_wrap_is_counted_before_it_is_made(h: &dyn Harness) {
+    let name = "every_wrap_is_counted_before_it_is_made";
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let (found, body) = vcon(&uuid(1), "first");
+    let covered = |what: &str, made: u64| {
+        let counted = f.store.wraps_counted().expect("reads the count");
+        assert!(
+            made <= counted,
+            "{name}: {what}: {made} made, {counted} counted"
+        );
+    };
+    let created = stopped(
+        &f.store,
+        |store| store.create(&who, &found, &body),
+        || covered("the create stopped", (f.held)().len() as u64),
+    );
+    let Ok(Created::New(first)) = created else {
+        panic!("{name}: stored, got {created:?}")
+    };
+    let (_, newer) = vcon(&uuid(1), "second");
+    let replaced = stopped(
+        &f.store,
+        |store| store.replace(&who, first, &found, &newer),
+        || covered("the replace stopped", 2),
+    );
+    assert!(replaced.is_ok(), "{name}: replaced, got {replaced:?}");
+    let restarted = (f.reopen)();
+    let counted = restarted.wraps_counted().expect("reads the count");
+    assert!(
+        2 <= counted,
+        "{name}: after a restart: 2 made, {counted} counted"
+    );
+}
+
+/// A create cut off after its first commit and before its object: the
+/// restart's recovery leaves no vCon and no object, and the count covers
+/// the wrap the write was about to make. The process the cut stopped never
+/// goes on; this one does, and its last transaction refuses the row.
+fn a_create_cut_off_before_its_object_leaves_nothing(h: &dyn Harness) {
+    let name = "a_create_cut_off_before_its_object_leaves_nothing";
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let (found, body) = vcon(&uuid(1), "first");
+    let created = stopped_before_object(
+        &f.store,
+        |store| store.create(&who, &found, &body),
+        || {
+            assert_eq!((f.held)(), Vec::<String>::new(), "{name}: no object yet");
+            let restarted = (f.reopen)();
+            assert!(
+                matches!(restarted.get(&who, found.uuid), Err(StoreError::NotFound)),
+                "{name}: no vCon"
+            );
+            assert_eq!(restarted.check(), Ok(vec![]), "{name}: check is clean");
+            let counted = restarted.wraps_counted().expect("reads the count");
+            assert!(
+                1 <= counted,
+                "{name}: the wrap to come is counted: {counted}"
+            );
+        },
+    );
+    // Whether the write that goes on is answered depends on the catalog:
+    // a local pending row is the writer's connection's own, so the
+    // restart's recovery cannot take it, and the write then ends as any
+    // other; a shared catalog's recovery removes it, and the write's last
+    // transaction refuses. Either way the outcome is whole.
+    match created {
+        Ok(Created::New(version)) => {
+            let stored = f.store.get(&who, found.uuid).expect("reads");
+            assert_eq!(
+                (stored.version, stored.body),
+                (version, body.clone()),
+                "{name}: answered, and whole"
+            );
+            assert_eq!(
+                (f.held)(),
+                vec![version.to_string()],
+                "{name}: its object alone"
+            );
+        }
+        Err(StoreError::Io) => assert_eq!(
+            (f.held)(),
+            Vec::<String>::new(),
+            "{name}: refused, and nothing left after the write ends"
+        ),
+        other => panic!("{name}: answered or refused, got {other:?}"),
+    }
+    let counted = f.store.wraps_counted().expect("reads the count");
+    assert!(1 <= counted, "{name}: the wrap is counted: {counted}");
+}
+
+/// The same for a replace: the old version reads back whole, and only its
+/// object is left.
+fn a_replace_cut_off_before_its_object_keeps_the_old_version(h: &dyn Harness) {
+    let name = "a_replace_cut_off_before_its_object_keeps_the_old_version";
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let (first, old) = new_version(&f.store, &who, &uuid(1), "first");
+    let (found, body) = vcon(&uuid(1), "second");
+    let replaced = stopped_before_object(
+        &f.store,
+        |store| store.replace(&who, first, &found, &body),
+        || {
+            let restarted = (f.reopen)();
+            let stored = restarted.get(&who, found.uuid).expect("reads");
+            assert_eq!(
+                (stored.version, stored.body),
+                (first, old.clone()),
+                "{name}: the old version, whole"
+            );
+            assert_eq!(restarted.check(), Ok(vec![]), "{name}: check is clean");
+            let counted = restarted.wraps_counted().expect("reads the count");
+            assert!(2 <= counted, "{name}: both wraps counted: {counted}");
+        },
+    );
+    // As for a create: answered on a catalog whose pending row the
+    // restart could not take, refused on one whose recovery removed it.
+    match replaced {
+        Ok(version) => {
+            let stored = f.store.get(&who, found.uuid).expect("reads");
+            assert_eq!(
+                (stored.version, stored.body),
+                (version, body.clone()),
+                "{name}: answered, and whole"
+            );
+            assert!(
+                (f.held)().contains(&version.to_string()),
+                "{name}: its object is kept"
+            );
+        }
+        Err(StoreError::Io) => assert_eq!(
+            (f.held)(),
+            vec![first.to_string()],
+            "{name}: refused, and only the old version's object is left"
+        ),
+        other => panic!("{name}: answered or refused, got {other:?}"),
+    }
 }
 
 fn a_write_that_ended_leaves_no_pending_row(h: &dyn Harness) {

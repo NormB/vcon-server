@@ -621,6 +621,23 @@ impl CatalogTx for LocalTx<'_> {
         Ok(())
     }
 
+    /// Inside the catalog's one immediate transaction at a time, which
+    /// holds the file's write lock from the read to the add.
+    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError> {
+        let granted = limit.saturating_sub(self.wraps(key)?).min(most);
+        if granted > 0 {
+            let n = i64::try_from(granted).map_err(io)?;
+            self.conn
+                .cached_run(
+                    "INSERT INTO key_use (tenant_key_id, wraps) VALUES (?1, ?2)
+                     ON CONFLICT (tenant_key_id) DO UPDATE SET wraps = wraps + ?2",
+                    rusqlite::params![key.bytes(), n],
+                )
+                .map_err(io)?;
+        }
+        Ok(granted)
+    }
+
     fn add_pending(&mut self, version: VersionId, at: i64) -> Result<(), StoreError> {
         self.conn
             .execute(
@@ -1264,6 +1281,29 @@ impl CatalogTx for LocalTx<'_> {
     /// connection let go, then the wait for the group sync; with `Beside`,
     /// COMMIT syncs (FULL), which covers every frame before it as well.
     fn commit(mut self: Box<Self>) -> Result<(), CommitError> {
+        match self.write_commit()? {
+            Some(n) => self.durable.wait(n).map_err(|_| CommitError::Unknown),
+            None => Ok(()),
+        }
+    }
+
+    /// With `Group`: numbered and written, the connection let go, and no
+    /// wait for the group sync; the caller's next commit waits for it.
+    /// With `Beside`, as `commit`: COMMIT syncs.
+    fn commit_unsynced(mut self: Box<Self>) -> Result<(), CommitError> {
+        self.write_commit().map(drop)
+    }
+
+    fn end(mut self: Box<Self>) -> Result<(), StoreError> {
+        self.finish().map_err(io)
+    }
+}
+
+impl LocalTx<'_> {
+    /// COMMIT, numbered for the group sync with `Group`, and the
+    /// connection let go: the commit's number, for its wait, or None when
+    /// there is nothing to wait for.
+    fn write_commit(&mut self) -> Result<Option<u64>, CommitError> {
         let number = match self.durability {
             // Poisoned: nothing more is written to this catalog; Drop
             // rolls the transaction back.
@@ -1280,7 +1320,9 @@ impl CatalogTx for LocalTx<'_> {
             if let Some(n) = number {
                 self.durable.written(n);
             }
-            return outcome;
+            // An injected outcome is the commit's whole answer: nothing
+            // to wait for.
+            return outcome.map(|()| None);
         }
         let outcome = end(&self.conn);
         if let Some(n) = number {
@@ -1289,14 +1331,7 @@ impl CatalogTx for LocalTx<'_> {
         self.open = outcome == Err(CommitError::RolledBack) && !self.conn.is_autocommit();
         outcome?;
         self.conn = Held::Gone;
-        match number {
-            Some(n) => self.durable.wait(n).map_err(|_| CommitError::Unknown),
-            None => Ok(()),
-        }
-    }
-
-    fn end(mut self: Box<Self>) -> Result<(), StoreError> {
-        self.finish().map_err(io)
+        Ok(number)
     }
 }
 
@@ -3340,6 +3375,196 @@ mod tests {
             committing.join().expect("ends").expect("commits");
             dropping.join().expect("the drop ends after the sync");
         });
+    }
+
+    /// A commit that writes a frame to the WAL, not waited for.
+    fn wrap_unsynced(catalog: &LocalCatalog, key: KeyId) -> Result<(), CommitError> {
+        let mut tx = catalog.immediate().expect("a write begins");
+        tx.add_wrap(key).expect("adds a wrap");
+        tx.commit_unsynced()
+    }
+
+    /// Waits up to 20 s for `thread` to end: an unsynced commit must
+    /// return with every sync held.
+    fn ends_while_held<T>(thread: &std::thread::ScopedJoinHandle<'_, T>, what: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !thread.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn an_unsynced_commit_returns_while_every_sync_is_held() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        let before = s.syncs();
+        s.fs.hold_syncs();
+        std::thread::scope(|t| {
+            let committing = t.spawn(|| wrap_unsynced(&s.catalog, key));
+            ends_while_held(&committing, "an unsynced commit does not wait for a sync");
+            s.fs.release_syncs();
+            committing
+                .join()
+                .expect("ends")
+                .expect("commits without its sync");
+        });
+        assert_eq!(s.syncs(), before, "no sync made for it");
+    }
+
+    #[test]
+    fn an_unsynced_commit_is_seen_by_the_next_transaction() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        wrap_unsynced(&s.catalog, key).expect("commits");
+        let mut tx = s.catalog.immediate().expect("a write begins");
+        assert_eq!(tx.wraps(key).expect("reads"), 1, "the commit is visible");
+    }
+
+    #[test]
+    fn a_commit_after_an_unsynced_one_makes_both_durable_with_one_sync() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        let before = s.syncs();
+        wrap_unsynced(&s.catalog, key).expect("the first commits");
+        wrap(&s.catalog, key).expect("the second commits");
+        assert_eq!(s.syncs() - before, 1, "one sync covers both");
+        let mut tx = s.catalog.snapshot().expect("a snapshot");
+        assert_eq!(tx.wraps(key).expect("reads"), 2, "both commits are kept");
+        tx.end().expect("ends without another sync");
+        assert_eq!(s.syncs() - before, 1, "nothing left to sync");
+    }
+
+    #[test]
+    fn a_commit_after_an_unsynced_one_waits_for_the_sync() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        wrap_unsynced(&s.catalog, key).expect("the first commits");
+        s.fs.hold_syncs();
+        std::thread::scope(|t| {
+            let committing = t.spawn(|| wrap(&s.catalog, key));
+            s.fs.await_held(1);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+            while std::time::Instant::now() < deadline {
+                assert!(!committing.is_finished(), "the waited commit waits");
+                std::thread::yield_now();
+            }
+            s.fs.release_syncs();
+            committing
+                .join()
+                .expect("ends")
+                .expect("commits once synced");
+        });
+    }
+
+    #[test]
+    fn a_snapshot_that_saw_an_unsynced_commit_ends_only_after_a_sync() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        wrap_unsynced(&s.catalog, key).expect("commits");
+        let before = s.syncs();
+        let mut tx = s.catalog.snapshot().expect("a snapshot");
+        assert_eq!(tx.wraps(key).expect("reads"), 1, "it sees the commit");
+        tx.end().expect("ends after the sync");
+        assert_eq!(
+            s.syncs() - before,
+            1,
+            "what it saw is made durable before it ends"
+        );
+    }
+
+    #[test]
+    fn a_failed_sync_after_an_unsynced_commit_fails_the_next_commit_as_unknown() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        wrap_unsynced(&s.catalog, key).expect("the first commits");
+        s.fs.fail_syncs();
+        assert_eq!(
+            wrap(&s.catalog, key),
+            Err(CommitError::Unknown),
+            "the sync covering both failed: both may or may not be kept"
+        );
+        s.fs.heal_syncs();
+        assert!(
+            s.catalog.immediate().is_err(),
+            "the catalog is poisoned: no later write begins"
+        );
+    }
+
+    /// A write that began before another commit's sync failed is refused
+    /// at its unsynced COMMIT, and leaves nothing in the file.
+    #[test]
+    fn an_unsynced_commit_on_a_poisoned_catalog_writes_nothing() {
+        let s = synced(Durability::Group);
+        let key = a_key();
+        s.fs.hold_syncs();
+        std::thread::scope(|t| {
+            // This commit lets the connection go and waits for its sync.
+            let waited = t.spawn(|| wrap(&s.catalog, key));
+            s.fs.await_held(1);
+            let mut tx = s.catalog.immediate().expect("a write begins");
+            tx.add_wrap(key).expect("adds a wrap");
+            s.fs.fail_syncs();
+            assert_eq!(
+                waited.join().expect("ends"),
+                Err(CommitError::Unknown),
+                "the held sync failed"
+            );
+            assert_eq!(
+                tx.commit_unsynced(),
+                Err(CommitError::RolledBack),
+                "refused before COMMIT: the catalog is poisoned"
+            );
+        });
+        s.fs.heal_syncs();
+        s.fs.release_syncs();
+        let reopened = s.open(Durability::Group);
+        let mut tx = reopened.snapshot().expect("a snapshot");
+        assert_eq!(
+            tx.wraps(key).expect("reads"),
+            1,
+            "only the first commit, whose outcome was unknown, is in the file"
+        );
+    }
+
+    #[test]
+    fn a_close_after_an_unsynced_commit_syncs_it() {
+        let s = synced(Durability::Group);
+        wrap_unsynced(&s.catalog, a_key()).expect("commits");
+        let before = s.syncs();
+        assert_eq!(s.catalog.close(), Ok(()), "durable once closed");
+        assert_eq!(s.syncs() - before, 1, "the close made it durable");
+    }
+
+    #[test]
+    fn a_close_after_an_unsynced_commit_whose_sync_fails_says_so() {
+        let s = synced(Durability::Group);
+        wrap_unsynced(&s.catalog, a_key()).expect("commits");
+        s.fs.fail_syncs();
+        assert_eq!(
+            s.catalog.close(),
+            Err(StoreError::Io),
+            "a commit may be lost: the close says so"
+        );
+    }
+
+    #[test]
+    fn an_unsynced_commit_beside_a_server_is_synced_inside_commit() {
+        let s = synced(Durability::Group);
+        let beside = s.open(Durability::Beside);
+        let key = a_key();
+        let before = s.syncs();
+        s.fs.hold_syncs();
+        std::thread::scope(|t| {
+            // FULL: COMMIT syncs the WAL itself, not through the held
+            // handle, and there is no wait after it.
+            let committing = t.spawn(|| wrap_unsynced(&beside, key));
+            ends_while_held(&committing, "COMMIT syncs; nothing waits on the handle");
+            s.fs.release_syncs();
+            committing.join().expect("ends").expect("commits");
+        });
+        assert_eq!(s.syncs(), before, "no group sync for a FULL commit");
+        assert_eq!(synchronous(&beside), 2, "the connection beside is FULL");
     }
 
     #[test]

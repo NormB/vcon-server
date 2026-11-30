@@ -383,9 +383,13 @@ pub(super) mod on_a_server {
     /// that adds one is seen here. A `get` is two transactions of four:
     /// two reads and the version's row, or two reads and the audit
     /// record, with the begin in the first one's round trip, then the end.
-    /// A create is 13 from schema version 14: its first transaction adds
-    /// the pending row of its write and its last deletes it.
-    const CREATE_TRIPS: usize = 13;
+    /// A create was 13 from schema version 14: its first transaction adds
+    /// the pending row of its write and its last deletes it. It is 12 with
+    /// the wrap reserve (store.rs WRAP_RESERVE): this first create of a
+    /// Store reserves its wraps in one statement where the wrap was read
+    /// and added in two; a create whose wrap comes from the reserve is 11
+    /// (wrap_reserve_tests.rs).
+    const CREATE_TRIPS: usize = 12;
     const GET_TRIPS: usize = 8;
     const LIST_TRIPS: usize = 3;
 

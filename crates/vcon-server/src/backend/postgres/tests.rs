@@ -26,6 +26,7 @@ mod schema_tests;
 mod space_tests;
 mod success;
 mod tenants_tests;
+mod wrap_reserve_tests;
 
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;

@@ -2699,6 +2699,13 @@ mod tests {
         let f = fixture();
         let (id, store) = served(&f, "acme");
         let caller = a_caller();
+        // One create first, so the store holds a reserve of wraps (store.rs
+        // WRAP_RESERVE): each create below takes its wrap from it, commits
+        // its first transaction without a wait, and waits only for its
+        // version's commit, which is what these tests count. A fresh
+        // store's first creates would wait in turn behind its reservation.
+        let (found, body) = numbered(9999, "primer");
+        store.create(&caller, &found, &body).expect("stored");
         let vcons: Vec<_> = (0..writers).map(|n| numbered(n, "first")).collect();
         let before = f.fs.syncs(&wal_of(&f, id));
         f.fs.hold_syncs();
@@ -2786,14 +2793,17 @@ mod tests {
     #[test]
     fn one_writer_waits_for_the_group_sync() {
         let made = writers_at_once(1);
-        assert_eq!(made, 2, "one create: two commits, two syncs");
+        assert_eq!(
+            made, 1,
+            "one create from the reserve: one waited-for commit, one sync"
+        );
     }
 
     #[test]
     fn two_writers_wait_for_the_group_sync_and_share_it() {
         let made = writers_at_once(2);
         assert!(
-            (2..=4).contains(&made),
+            (1..=2).contains(&made),
             "two creates: their syncs shared where they met, {made} made"
         );
     }
@@ -2801,11 +2811,12 @@ mod tests {
     #[test]
     fn eight_writers_wait_for_the_group_sync_and_share_it() {
         let made = writers_at_once(8);
-        // The held sync covers the first commit; one more covers the other
-        // seven first commits; the last commits take at most one each.
+        // The held sync covers the commits written before it began; every
+        // other create's commit is written while it is held, since all
+        // eight wait before it is let go, so one more sync covers them all.
         assert!(
-            (2..=10).contains(&made),
-            "eight creates: fewer syncs than their sixteen commits, {made} made"
+            (1..=2).contains(&made),
+            "eight creates: fewer syncs than their eight waited-for commits, {made} made"
         );
     }
 
