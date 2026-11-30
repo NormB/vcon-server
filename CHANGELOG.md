@@ -38,6 +38,12 @@ All notable changes to this project are recorded here. The format follows
     ... already exists`.
   - Effect: The refusal names the file and its cause, and nothing is
     written to the file.
+- **On PostgreSQL, the rotation warning and `check` judge by the database's
+  clock.**
+  - Was: Both judged times the database's clock wrote against the host's
+    clock, so a host clock set days apart changed their verdicts.
+  - Effect: A host's clock no longer changes either verdict; a data
+    directory keeps this process's clock, as before.
 
 ## [0.4.19] - 2026-11-27
 

@@ -1324,3 +1324,126 @@ fn a_tenant_key_s_rotation_and_its_record_are_one_reading() {
         "which is the database's"
     );
 }
+
+// The rotation warning and `check` judge at the registry's clock, which on
+// a database is the database's (backlog
+// CLOCK-SEAM-ROTATION-WARNING-AND-CHECK).
+
+/// A day: the rotation warning's period in these tests.
+const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+#[test]
+fn the_registry_clock_of_a_server_is_the_database_s_not_its_host_s() {
+    let w = world();
+    let behind = w.serve_at(conformance::START);
+    let read = behind.1.registry_clock().expect("the clock reads");
+    let off = (read - time::OffsetDateTime::now_utc()).abs();
+    assert!(
+        off < Span::minutes(2),
+        "the database's clock, on this host: {read}, {off} off"
+    );
+    assert!(
+        read - conformance::START > Span::days(1),
+        "not the server's host clock"
+    );
+    stop(behind);
+}
+
+#[test]
+fn a_removal_just_now_is_not_overdue_to_a_server_whose_clock_is_a_year_ahead() {
+    let w = world();
+    let first = w.serve();
+    let id = first.1.create(Actor::Cli, "gone", None).expect("a tenant");
+    first
+        .1
+        .remove(Actor::Cli, id, Removal::Empty)
+        .expect("removed");
+    let ahead = w.serve_at(conformance::START + AHEAD_OF_THE_DATABASE);
+    let found = crate::serve::overdue_backlog(&ahead.1, DAY).expect("the backlog reads");
+    assert_eq!(
+        found.map(|b| b.removals),
+        None,
+        "the removal is seconds old on the database's clock"
+    );
+    stop(ahead);
+    stop(first);
+}
+
+#[test]
+fn a_removal_a_rotation_warn_old_on_the_database_s_clock_is_overdue_to_a_server_behind() {
+    let w = world();
+    let first = w.serve();
+    let id = first.1.create(Actor::Cli, "gone", None).expect("a tenant");
+    first
+        .1
+        .remove(Actor::Cli, id, Removal::Empty)
+        .expect("removed");
+    let behind = w.serve_at(conformance::START - DAYS);
+    // The next reading of the registry's clock, the verdict's, two days on.
+    behind.1.step_clock(vec![2 * 86_400 * SECOND]);
+    let found = crate::serve::overdue_backlog(&behind.1, DAY).expect("the backlog reads");
+    assert_eq!(
+        found.map(|b| b.removals),
+        Some(1),
+        "two days on the database's clock"
+    );
+    stop(behind);
+    stop(first);
+}
+
+/// `check`'s result on a database, from a command whose host clock is at
+/// `at`, with the next readings of the registry's clock moved by `steps`,
+/// under a default retention of a day (`deleted_on_the_first` makes its
+/// tenant with none of its own), and the lines it printed.
+fn check_at(
+    w: &World,
+    at: time::OffsetDateTime,
+    steps: Vec<i64>,
+) -> (
+    Result<(), crate::commands::CommandError>,
+    Vec<serde_json::Value>,
+) {
+    let config = crate::config::parse(&format!(
+        "listen = \"127.0.0.1:1\"\ndata_dir = {:?}\nmaster_key = {:?}\nretention_default = \
+         \"1d\"\n[tls]\ncert = \"c\"\nkey = \"k\"\n",
+        w.data(),
+        w.dir.path().join("master.key"),
+    ))
+    .expect("a configuration");
+    let other = w.beside_at(at);
+    other.1.step_clock(steps);
+    let mut out = Vec::new();
+    let found = crate::commands::check(&config, &other.1, &mut out);
+    stop(other);
+    let lines = String::from_utf8(out)
+        .expect("text")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect();
+    (found, lines)
+}
+
+#[test]
+fn a_vcon_deleted_just_now_is_no_problem_to_a_check_whose_clock_is_a_year_ahead() {
+    let w = world();
+    let (first, _id) = deleted_on_the_first(&w);
+    let (found, lines) = check_at(&w, conformance::START + AHEAD_OF_THE_DATABASE, vec![]);
+    assert!(
+        found.is_ok(),
+        "nothing is due on the database's clock: {found:?} {lines:?}"
+    );
+    stop(first);
+}
+
+#[test]
+fn a_sweep_stalled_on_the_database_s_clock_is_a_problem_to_a_check_behind() {
+    let w = world();
+    let (first, _id) = deleted_on_the_first(&w);
+    let (found, lines) = check_at(&w, conformance::START - DAYS, vec![3 * 86_400 * SECOND]);
+    assert!(
+        matches!(found, Err(crate::commands::CommandError::CheckFound(1))),
+        "three days on the database's clock, past a day's retention and purge_interval: \
+         {found:?} {lines:?}"
+    );
+    stop(first);
+}

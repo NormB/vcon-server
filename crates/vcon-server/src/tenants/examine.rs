@@ -171,6 +171,17 @@ impl Tenants {
         Ok(count)
     }
 
+    /// The time now by the registry's clock, the clock that wrote the
+    /// purge, removal and store times the rotation warning and `check`
+    /// judge: on a database the database's, so a server's host clock set
+    /// apart from it changes no verdict; on a data directory this
+    /// process's, as `Tenants::now_in` reads it.
+    pub fn registry_clock(&self) -> Result<OffsetDateTime, TenantError> {
+        let mut tx = self.registry.snapshot()?;
+        let now = self.now_in(tx.as_mut())?;
+        from_nanos(now).ok_or(TenantError::Io)
+    }
+
     /// The rotation backlog: purges per tenant since its key's rotation,
     /// and removals since the master key's.
     pub fn rotation_backlog(&self) -> Result<RotationBacklog, TenantError> {

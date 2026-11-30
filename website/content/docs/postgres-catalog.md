@@ -891,7 +891,9 @@ hours or days apart:
 - the vCons list in the order they were stored, and the versions of a
   vCon in the order they were written;
 - who does each job and until when, and which write is still under way,
-  are decided by the database's clock alone.
+  are decided by the database's clock alone;
+- the warning that key rotation is overdue, and what `vcon-server check`
+  reports as due or stalled, are judged at the database's clock.
 
 A host's clock still sets the minute of a counted audit record (such as
 a refused request) and the times only shown, such as when a key was

@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use crate::access::Plane;
 use crate::api::{self, App, Limits, TlsError};
 use crate::backend::{self, Job};
-use crate::clock::{Clock, SystemClock};
+use crate::clock::SystemClock;
 use crate::config::{Config, Operator, ParquetSettings, StorageError};
 use crate::datadir::{self, LockError, Work};
 use crate::envelope::{Key, KeyError};
@@ -839,10 +839,21 @@ pub fn rotation_overdue(
 /// How often `serve` looks at the rotation backlog.
 const ROTATION_CHECK: Duration = Duration::from_secs(86_400);
 
+/// The rotation backlog when key rotation is overdue, else `None`, judged
+/// by the registry's clock, which wrote the purge and removal times.
+pub(crate) fn overdue_backlog(
+    tenants: &Tenants,
+    rotation_warn: Duration,
+) -> Result<Option<RotationBacklog>, TenantError> {
+    let backlog = tenants.rotation_backlog()?;
+    let now = tenants.registry_clock()?;
+    Ok(rotation_overdue(&backlog, rotation_warn, now).then_some(backlog))
+}
+
 /// Logs a warning, with counts only, when key rotation is overdue.
 fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
-    match tenants.rotation_backlog() {
-        Ok(backlog) if rotation_overdue(&backlog, rotation_warn, SystemClock.now()) => {
+    match overdue_backlog(tenants, rotation_warn) {
+        Ok(Some(backlog)) => {
             tracing::warn!(
                 tenants_with_purges = backlog.tenants_with_purges,
                 purges = backlog.purges,
@@ -850,10 +861,13 @@ fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
                 "key rotation overdue: purged vCons and removed tenants stay readable on old copies until it"
             );
         }
-        Ok(_) => {}
+        Ok(None) => {}
         Err(_) => tracing::warn!("the key rotation backlog could not be read"),
     }
 }
+
+#[cfg(test)]
+mod rotation_clock_tests;
 
 #[cfg(test)]
 mod start_tests;

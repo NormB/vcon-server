@@ -983,8 +983,14 @@ fn move_objects(
     line(out, &serde_json::json!({ "moved": total }))
 }
 
-fn check(config: &Config, tenants: &Tenants, out: &mut dyn Write) -> Result<(), CommandError> {
-    let now = SystemClock.now();
+pub(crate) fn check(
+    config: &Config,
+    tenants: &Tenants,
+    out: &mut dyn Write,
+) -> Result<(), CommandError> {
+    // The registry's clock wrote the store times judged here: on a
+    // database the database's, not this host's.
+    let now = tenants.registry_clock()?;
     let found = tenants.examine(config.retention_default, now)?;
     let time = |at: Option<OffsetDateTime>| at.and_then(|at| at.format(&Rfc3339).ok());
     let mut total = 0;
@@ -1117,6 +1123,9 @@ fn tenant_id(text: &str) -> Result<TenantId, CommandError> {
 fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandError> {
     writeln!(out, "{value}").map_err(CommandError::Output)
 }
+
+#[cfg(test)]
+mod check_clock_tests;
 
 #[cfg(test)]
 mod tests {
