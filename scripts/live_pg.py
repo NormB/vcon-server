@@ -167,8 +167,13 @@ def pg_only_crates(run=subprocess.run, cwd=ROOT) -> set[str]:
     """The crates `cargo tree -p vcon-server --features postgres -e normal`
     lists that the same tree without the feature does not."""
 
+    # The package's name, from its manifest: scripts/test-hooks.sh's fixture
+    # names its own.
+    with open(os.path.join(cwd, CRATE, "Cargo.toml"), "rb") as f:
+        package = tomllib.load(f)["package"]["name"]
+
     def tree(*features: str) -> set[str]:
-        argv = ["cargo", "tree", "-p", "vcon-server", *features, "-e", "normal", "--prefix", "none", "--locked", "-f", "{p}"]
+        argv = ["cargo", "tree", "-p", package, *features, "-e", "normal", "--prefix", "none", "--locked", "-f", "{p}"]
         done = run(argv, cwd=cwd, capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LiveError(f"{' '.join(argv)}: {(done.stderr or '').strip()}")
@@ -181,7 +186,17 @@ def trait_files_in(root) -> list[str]:
     """The files of the crate that define the traits the PostgreSQL backend
     implements (`impl <Trait> for`), found from the source."""
     src = os.path.join(str(root), CRATE, "src")
-    backend = [os.path.join(src, "backend", "postgres.rs")]
+    root_file = os.path.join(src, "backend", "postgres.rs")
+    # Only another package (scripts/test-hooks.sh's fixture crate) may lack
+    # the backend: vcon-server without it is a moved or renamed file, which
+    # must not let the rule find no trait files and stamp anyway.
+    with open(os.path.join(str(root), CRATE, "Cargo.toml"), "rb") as f:
+        package = tomllib.load(f)["package"]["name"]
+    if not os.path.exists(root_file):
+        if package == "vcon-server":
+            raise LiveError(f"{CRATE}src/backend/postgres.rs is not there: the rule's paths need updating")
+        return []
+    backend = [root_file]
     for d, _, names in os.walk(os.path.join(src, "backend", "postgres")):
         backend += [os.path.join(d, n) for n in names if n.endswith(".rs")]
     traits = set()

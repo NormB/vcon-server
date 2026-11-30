@@ -14,6 +14,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.dont_write_bytecode = True
@@ -240,12 +241,58 @@ class Success(unittest.TestCase):
         self.assertTrue(all(c[0] == "scripts/nextest.sh" for c in p["commands"]), p["commands"])
 
     def test_the_trait_files_are_where_the_backends_traits_are_defined(self):
-        self.assertEqual(sorted(live_pg.trait_files_in(ROOT)), sorted(live_pg.TRAIT_FILES), "held to the source")
+        # The real tree holds the backend; scripts/test-hooks.sh's fixture
+        # does not, and then no file is found.
+        package = tomllib.loads((ROOT / C / "Cargo.toml").read_text())["package"]["name"]
+        want = sorted(live_pg.TRAIT_FILES) if package == "vcon-server" else []
+        self.assertEqual(sorted(live_pg.trait_files_in(ROOT)), want, "held to the source")
 
-    def test_the_postgres_only_crates_hold_tokio_postgres_and_not_serde(self):
+    def test_a_tree_without_the_backend_has_no_trait_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, C, "src"))
+            pathlib.Path(d, C, "Cargo.toml").write_text('[package]\nname = "hook-fixture"\n')
+            pathlib.Path(d, C, "src/lib.rs").write_text("pub trait Catalog {}\n")
+            self.assertEqual(live_pg.trait_files_in(d), [], "a fixture crate implements no trait")
+
+    def test_vcon_server_without_its_backend_file_fails_loudly(self):
+        # A moved or renamed backend must not make the rule find no trait
+        # files and stamp anyway.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, C, "src/backend/postgres"))
+            pathlib.Path(d, C, "Cargo.toml").write_text('[package]\nname = "vcon-server"\n')
+            pathlib.Path(d, C, "src/backend/postgres/pool.rs").write_text("impl Catalog for Pg {}\n")
+            with self.assertRaises(live_pg.LiveError) as caught:
+                live_pg.trait_files_in(d)
+            self.assertIn("backend/postgres.rs", str(caught.exception), "names the file")
+
+    def test_the_real_tree_has_trait_files_when_it_is_vcon_server(self):
+        package = tomllib.loads((ROOT / C / "Cargo.toml").read_text())["package"]["name"]
+        if package == "vcon-server":
+            self.assertTrue(live_pg.trait_files_in(ROOT), "the backend implements the catalog's traits")
+
+    def test_the_postgres_only_crates_hold_the_postgres_features_dependencies(self):
+        # From the tree the test runs in: the real one, or test-hooks.sh's
+        # fixture, whose package has another name and other dependencies.
+        manifest = tomllib.loads((ROOT / C / "Cargo.toml").read_text())
+        feature = manifest.get("features", {}).get("postgres", [])
+        direct = {d.removeprefix("dep:") for d in feature if d.startswith("dep:")}
         found = live_pg.pg_only_crates()
-        self.assertIn("tokio-postgres", found, "the backend's driver")
+        if "tokio-postgres" in direct:
+            self.assertIn("tokio-postgres", found, "the backend's driver, which no other build links")
         self.assertNotIn("serde", found, "linked by every build")
+
+    def test_the_package_cargo_tree_asks_for_is_read_from_its_manifest(self):
+        asked = []
+
+        def run(argv, **kw):
+            asked.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, C))
+            pathlib.Path(d, C, "Cargo.toml").write_text('[package]\nname = "hook-fixture"\n')
+            live_pg.pg_only_crates(run=run, cwd=d)
+        self.assertTrue(asked and all(a[a.index("-p") + 1] == "hook-fixture" for a in asked), asked)
 
     def test_check_accepts_a_stamp_of_the_tip(self):
         git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], files=ci_files(SHA_B))
