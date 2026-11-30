@@ -150,11 +150,7 @@ impl Database {
         let secrets = Secrets::read(settings)?;
         let connector = Connector::new(settings, secrets, Purpose::Serve)?;
         let runtime = OwnRuntime(Some(
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .thread_name("vcon-postgres")
-                .enable_all()
-                .build()
+            crate::runtime::build(crate::runtime::POSTGRES_CLIENT, "vcon-postgres")
                 .map_err(|e| StorageError(format!("the runtime cannot start: {e}")))?,
         ));
         let pool = Pool::new(connector, settings.pool, settings.connect_timeout);

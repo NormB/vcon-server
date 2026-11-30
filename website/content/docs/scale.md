@@ -169,6 +169,64 @@ loads of 13.4 to 23.8; medians:
   and 5,000 reads with no writers, median of 3 runs each: 3.623 billion
   before and 3.615 billion after.
 
+## Threads and locked memory
+
+`serve` runs at most `limits.blocking_threads` threads for catalog and
+file work (128 unless set) and limits glibc's malloc to two arenas. Up to
+release 0.4.19 the bound was tokio's own, 512 threads, and glibc's arena
+limit was eight for each CPU. Each thread's stack and each arena's 64 MiB
+reservation is locked memory. These runs used the harness with one tenant,
+on the Jetson AGX Thor of the first row, built in release mode; each cell
+is the median of 3 runs, interleaved, with the 1-minute load at each start
+between 13 and 57.
+
+Bound sweep, 256 clients, 10,000 stores and 5,000 reads (2026-11-27, a
+build that read the bound from its environment):
+
+| Blocking threads | Stores a second | Threads | Locked memory |
+|---|---|---|---|
+| 32 | 850 | 48 | 3.2 GB |
+| 64 | 1,019 | 80 | 5.4 GB |
+| 128 | 1,128 | 144 | 7.6 GB |
+| 512, first run of each round | 1,189 | 230-249 | 7.8 GB |
+| 512, last run of each round | 1,066 | 230-249 | 7.8 GB |
+
+The sweep kept glibc's own arena limit, so its locked memory is mostly
+arena reservations. Two arenas against four, both at 128 threads: 1,621
+and 1,578 stores a second at 256 clients, with 418 MB and 545 MB locked;
+367 and 354 at 8 clients, with 170 MB and 297 MB locked.
+
+The bounded build against 0.4.19's server (2026-11-30, two runs of 0.4.19
+in each round):
+
+| Clients | 0.4.19, first run | 0.4.19, second run | Bounded | Locked memory, 0.4.19 | Locked memory, bounded |
+|---|---|---|---|---|---|
+| 8 | 1,614 | 1,557 | 1,534 | 2.0-2.3 GB | 166-175 MB |
+| 256 | 2,148 | 2,087 | 1,907 | 7.80-7.85 GB | 416-418 MB |
+
+To tell the two changes apart, a second session ran the bounded build
+with `MALLOC_ARENA_MAX=112`, glibc's own limit on 14 CPUs, which keeps the
+thread bound and lifts the arena limit (256 clients, 2026-11-30, two runs
+of 0.4.19 in each round):
+
+| Build | Stores a second | Threads | Locked memory |
+|---|---|---|---|
+| 0.4.19, first run | 1,781 | 228-264 | 7.8-7.9 GB |
+| 0.4.19, second run | 1,759 | 228-264 | 7.8-7.9 GB |
+| Bounded, glibc's arena limit | 1,754 | 144 | 7.6 GB |
+| Bounded, two arenas | 1,727 | 144 | 416-417 MB |
+
+Against the median of the six 0.4.19 runs, 1,770, the thread bound alone
+stored 0.9% fewer vCons a second and both changes 2.4% fewer; the two
+0.4.19 runs differed by 1.2%. In the session above, both changes stored
+9.9% fewer, and one of the three runs was 1,437.
+
+Between 33 threads at 8 clients and 144 at 256, the bounded build's locked
+memory grew by 2,208 kB for each thread, which leaves 99,400 kB for the
+rest; between servers of 100 and 300 tenants it grew by 368 kB for each
+tenant. These are the numbers of the
+[locked memory](@/docs/operations.md#locked-memory) formula.
+
 ## Check the result
 
 The harness prints one line, the count, the rate, the read p99 and the

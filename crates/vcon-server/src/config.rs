@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -46,6 +47,9 @@ pub struct Config {
     /// (`limits.timeouts.handshake`, `first_head`, `head` and `idle`), and
     /// how many a listener holds at once (`limits.connections`).
     pub connection: ConnectionLimits,
+    /// The async workers and the most blocking threads `serve` runs
+    /// (`limits.workers`, `limits.blocking_threads`).
+    pub threads: crate::runtime::Threads,
     /// Extension names accepted in `critical` and `must_support`.
     pub supported_critical: BTreeSet<String>,
     /// The MCP server's limits.
@@ -411,6 +415,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             READ_TIMEOUT,
         )?,
         connection: connection_limits(&raw.limits)?,
+        threads: threads(&raw.limits)?,
         supported_critical: raw.supported_critical.into_iter().collect(),
         mcp: mcp_limits(&raw.mcp)?,
         reports: report_limits(&raw.limits)?,
@@ -976,6 +981,36 @@ fn connections(value: Option<u64>, default: usize) -> Result<usize, ConfigError>
         })
 }
 
+/// `serve`'s threads: `limits.workers` and `limits.blocking_threads`, each
+/// from 1 to [`crate::runtime::THREADS_MAX`], or its default.
+fn threads(limits: &RawLimits) -> Result<crate::runtime::Threads, ConfigError> {
+    let read = |key: &str, value: Option<u64>, default: NonZeroUsize| {
+        let Some(value) = value else {
+            return Ok(default);
+        };
+        let value = positive(key, value)?;
+        usize::try_from(value)
+            .ok()
+            .filter(|n| *n <= crate::runtime::THREADS_MAX)
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| {
+                ConfigError(format!(
+                    "{key} must be at most {}, and is {value}",
+                    crate::runtime::THREADS_MAX
+                ))
+            })
+    };
+    let default = crate::runtime::serve_default();
+    Ok(crate::runtime::Threads {
+        workers: read("limits.workers", limits.workers, default.workers)?,
+        blocking: read(
+            "limits.blocking_threads",
+            limits.blocking_threads,
+            default.blocking,
+        )?,
+    })
+}
+
 /// The `[limits]` keys that bound a connection and the number of them,
 /// each that is not written at its default.
 fn connection_limits(limits: &RawLimits) -> Result<ConnectionLimits, ConfigError> {
@@ -1173,6 +1208,8 @@ struct RawLimits {
     body: Option<u64>,
     inflated: Option<u64>,
     connections: Option<u64>,
+    workers: Option<u64>,
+    blocking_threads: Option<u64>,
     csp_reports: Option<u64>,
     csp_reports_per_address: Option<u64>,
     #[serde(default)]
@@ -1226,6 +1263,8 @@ start_parallel = 4
 body = 10485760
 inflated = 104857600
 connections = 64
+workers = 6
+blocking_threads = 40
 csp_reports = 300
 csp_reports_per_address = 30
 
@@ -1314,6 +1353,10 @@ lock_timeout = 20
                     goodbye: Duration::from_secs(5),
                     accept_pause: Duration::from_secs(1),
                     max: 64,
+                },
+                threads: crate::runtime::Threads {
+                    workers: 6.try_into().expect("above 0"),
+                    blocking: 40.try_into().expect("above 0"),
                 },
                 supported_critical: ["known", "other"].map(String::from).into(),
                 mcp: crate::mcp::Limits {
@@ -2441,6 +2484,118 @@ lock_timeout = 20
                 assert!(error.0.contains("connections"), "{value}: {error}");
             }
         }
+
+        /// `serve`'s thread keys, in the order the page lists them.
+        const THREAD_KEYS: [&str; 2] = ["workers", "blocking_threads"];
+
+        fn threads_of(line: &str) -> crate::runtime::Threads {
+            with_limit(line).expect("parses").threads
+        }
+
+        #[test]
+        fn serve_runs_the_default_threads_unless_told() {
+            let default = crate::runtime::serve_default();
+            assert_eq!(
+                parse(LEAST).expect("parses").threads,
+                default,
+                "no [limits]"
+            );
+            assert_eq!(
+                threads_of("body = 1024"),
+                default,
+                "a [limits] that does not say"
+            );
+            assert_eq!(default.blocking.get(), 128, "the measured blocking bound");
+        }
+
+        #[test]
+        fn the_workers_are_read_and_change_no_other_limit() {
+            let threads = threads_of("workers = 3");
+            assert_eq!(threads.workers.get(), 3, "the workers written");
+            assert_eq!(
+                threads.blocking,
+                crate::runtime::BLOCKING_DEFAULT,
+                "the blocking bound stays at its default"
+            );
+        }
+
+        #[test]
+        fn the_blocking_threads_are_read_and_change_no_other_limit() {
+            let threads = threads_of("blocking_threads = 32");
+            assert_eq!(threads.blocking.get(), 32, "the bound written");
+            assert_eq!(
+                threads.workers,
+                crate::runtime::serve_default().workers,
+                "the workers stay at their default"
+            );
+        }
+
+        #[test]
+        fn no_thread_at_all_is_refused_by_name() {
+            for key in THREAD_KEYS {
+                let error = with_limit(&format!("{key} = 0")).expect_err("zero");
+                assert_eq!(
+                    error.0,
+                    format!("limits.{key} must be more than 0"),
+                    "a runtime with no {key} serves nothing"
+                );
+            }
+        }
+
+        #[test]
+        fn more_threads_than_1024_are_refused_by_name_with_the_bound() {
+            for key in THREAD_KEYS {
+                for value in [1025_u64, 1_000_000, u64::MAX] {
+                    let error = with_limit(&format!("{key} = {value}")).expect_err("too many");
+                    assert_eq!(
+                        error.0,
+                        format!("limits.{key} must be at most 1024, and is {value}"),
+                        "{key} = {value}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn a_thread_count_that_is_not_a_whole_number_is_refused() {
+            for key in THREAD_KEYS {
+                for value in ["-1", "1.5", "\"8\"", "true", "[8]"] {
+                    let error = with_limit(&format!("{key} = {value}")).expect_err(value);
+                    assert!(error.0.contains(key), "{key} = {value}: {error}");
+                }
+            }
+        }
+
+        #[test]
+        fn one_thread_and_1024_are_the_bounds_and_both_are_taken() {
+            for value in [1_usize, 1024] {
+                let threads = threads_of(&format!("workers = {value}\nblocking_threads = {value}"));
+                assert_eq!(
+                    (threads.workers.get(), threads.blocking.get()),
+                    (value, value),
+                    "{value}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_thread_key_written_outside_the_limits_table_is_refused() {
+            for key in THREAD_KEYS {
+                let error = parse(&format!("{LEAST}\n{key} = 4\n")).expect_err("the wrong table");
+                assert!(error.0.contains(key), "{key}: {error}");
+            }
+        }
+
+        #[test]
+        fn more_workers_than_this_host_has_cpus_are_taken_as_written() {
+            let cpus = std::thread::available_parallelism().expect("this host's CPUs");
+            let more = cpus.get() + 1;
+            assert_eq!(
+                threads_of(&format!("workers = {more}")).workers.get(),
+                more,
+                "the operator's number, not the host's"
+            );
+        }
     }
 
     #[test]
@@ -2565,6 +2720,26 @@ key = "/etc/vcon-server/key.pem"
                     connection: ConnectionLimits {
                         max: 512,
                         ..base.connection
+                    },
+                    ..base.clone()
+                },
+            ),
+            (
+                "workers = 6\n",
+                Config {
+                    threads: crate::runtime::Threads {
+                        workers: crate::runtime::serve_default().workers,
+                        ..base.threads
+                    },
+                    ..base.clone()
+                },
+            ),
+            (
+                "blocking_threads = 40\n",
+                Config {
+                    threads: crate::runtime::Threads {
+                        blocking: crate::runtime::BLOCKING_DEFAULT,
+                        ..base.threads
                     },
                     ..base.clone()
                 },
@@ -3156,6 +3331,18 @@ key = "/etc/vcon-server/key.pem"
                 "connections = 65537",
                 "limits.connections",
             ),
+            ("workers = 6", "workers = 0", "limits.workers"),
+            ("workers = 6", "workers = 1025", "limits.workers"),
+            (
+                "blocking_threads = 40",
+                "blocking_threads = 0",
+                "limits.blocking_threads",
+            ),
+            (
+                "blocking_threads = 40",
+                "blocking_threads = 1025",
+                "limits.blocking_threads",
+            ),
             (
                 "calls_per_second = 20",
                 "calls_per_second = 0",
@@ -3246,7 +3433,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 66, "{all:?}");
+            assert_eq!(all.len(), 68, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -3288,6 +3475,11 @@ key = "/etc/vcon-server/key.pem"
                 "limits.body" => format!("`{}`", defaults.body_limit),
                 "limits.inflated" => format!("`{}`", defaults.inflated_limit),
                 "limits.connections" => format!("`{}`", defaults.connection.max),
+                "limits.workers" => format!(
+                    "one for each CPU, at most `{}`",
+                    crate::runtime::WORKERS_DEFAULT_MOST
+                ),
+                "limits.blocking_threads" => format!("`{}`", defaults.threads.blocking),
                 "limits.csp_reports" => format!("`{}`", defaults.reports.per_minute),
                 "limits.csp_reports_per_address" => {
                     format!("`{}`", defaults.reports.per_address)
@@ -4215,7 +4407,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 66, "FULL sets 66 keys: {keys:?}");
+            assert_eq!(keys.len(), 68, "FULL sets 68 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

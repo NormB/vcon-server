@@ -456,6 +456,52 @@ enum Slot {
     Closing,
 }
 
+/// A tenant marked closing ([`Tenants::begin_removal`]) and its Store, if a
+/// request had opened it, while the handles given out before are dropped.
+/// Handles are plain `Arc`s, so the wait watches the count; requests are
+/// short and removal is rare.
+pub struct Draining {
+    id: TenantId,
+    store: Option<Arc<Store>>,
+}
+
+impl Draining {
+    /// Whether every handle given out before has been dropped. No new one
+    /// is handed out, so once true it stays true.
+    #[must_use]
+    pub fn drained(&self) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| Arc::strong_count(store) == 1)
+    }
+
+    /// The tenant's Store, now held only here, once every handle is
+    /// dropped; `None` if no request had opened it.
+    fn wait(self) -> Option<Store> {
+        let mut store = self.store?;
+        loop {
+            match Arc::try_unwrap(store) {
+                Ok(store) => return Some(store),
+                Err(shared) => {
+                    store = shared;
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+}
+
+/// The admin record of a removal of `id` by `who`, with its status.
+fn removal_entry(who: Actor, id: TenantId) -> impl Fn(u16) -> Entry {
+    move |status| Entry {
+        actor: who,
+        action: Action::TenantRemove,
+        target: Some(id.to_string()),
+        version: None,
+        status,
+    }
+}
+
 /// The registry of tenants.
 pub struct Tenants {
     /// Where each tenant's catalog and objects are kept.
@@ -979,21 +1025,35 @@ impl Tenants {
     /// losing it. A refused or failed removal leaves the tenant served
     /// again.
     pub fn remove(&self, who: Actor, id: TenantId, removal: Removal) -> Result<(), TenantError> {
-        let entry = |status| Entry {
-            actor: who,
-            action: Action::TenantRemove,
-            target: Some(id.to_string()),
-            version: None,
-            status,
-        };
-        let drained = match self.drain(id) {
-            Ok(drained) => drained,
-            Err(error) => {
-                self.record_alone(&entry(503))?;
-                return Err(error);
-            }
-        };
-        let result = self.remove_drained(id, removal, drained, entry);
+        let draining = self.begin_removal(who, id)?;
+        self.finish_removal(who, draining, removal)
+    }
+
+    /// The first half of [`Tenants::remove`]: marks the tenant closing, so
+    /// no new handle is handed out, and returns at once. A caller that may
+    /// not wait on its thread, such as `serve`'s, waits for
+    /// [`Draining::drained`] elsewhere and then calls
+    /// [`Tenants::finish_removal`]. A tenant already closing is refused and
+    /// the refusal recorded.
+    pub fn begin_removal(&self, who: Actor, id: TenantId) -> Result<Draining, TenantError> {
+        self.begin_drain(id).or_else(|error| {
+            self.record_alone(&removal_entry(who, id)(503))?;
+            Err(error)
+        })
+    }
+
+    /// The second half of [`Tenants::remove`]: waits until the tenant is
+    /// drained, at once when [`Draining::drained`] has said so, then
+    /// removes it, or refuses and serves it again.
+    pub fn finish_removal(
+        &self,
+        who: Actor,
+        draining: Draining,
+        removal: Removal,
+    ) -> Result<(), TenantError> {
+        let id = draining.id;
+        let drained = draining.wait();
+        let result = self.remove_drained(id, removal, drained, removal_entry(who, id));
         if result.is_err() {
             self.stores().remove(&id);
         }
@@ -1114,25 +1174,20 @@ impl Tenants {
     /// Returns the tenant's Store if a request had opened it, now held
     /// only here.
     fn drain(&self, id: TenantId) -> Result<Option<Store>, TenantError> {
-        let slot = {
-            let mut stores = self.stores();
-            if matches!(stores.get(&id), Some(Slot::Closing)) {
-                return Err(TenantError::Closing);
-            }
-            stores.insert(id, Slot::Closing)
-        };
-        let Some(Slot::Open(mut store)) = slot else {
-            return Ok(None);
-        };
-        loop {
-            match Arc::try_unwrap(store) {
-                Ok(store) => return Ok(Some(store)),
-                Err(shared) => {
-                    store = shared;
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
+        Ok(self.begin_drain(id)?.wait())
+    }
+
+    /// Marks the tenant closing and returns what holds its Store meanwhile.
+    fn begin_drain(&self, id: TenantId) -> Result<Draining, TenantError> {
+        let mut stores = self.stores();
+        if matches!(stores.get(&id), Some(Slot::Closing)) {
+            return Err(TenantError::Closing);
         }
+        let store = match stores.insert(id, Slot::Closing) {
+            Some(Slot::Open(store)) => Some(store),
+            _ => None,
+        };
+        Ok(Draining { id, store })
     }
 
     fn stores(&self) -> MutexGuard<'_, HashMap<TenantId, Slot>> {

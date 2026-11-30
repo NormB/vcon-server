@@ -398,6 +398,158 @@ async fn mlock_serve_stores_reads_keeps_its_memory_locked_and_stops_on_sigterm()
     assert!(status.success(), "it stopped cleanly: {status:?}");
 }
 
+// ---- The threads and the locked memory of a server under a burst. ----
+//
+// `limits.workers` and `limits.blocking_threads` bound serve's threads, and
+// serve limits glibc to `runtime::MALLOC_ARENAS` malloc arenas, each past
+// the main one a 64 MiB reservation the memory lock counts. A burst of reads
+// at once needs a blocking thread for each; the threads it starts stay ten
+// seconds after it (tokio's keep-alive), so a count right after it sees them.
+
+/// The threads serve runs besides its runtime's: the main thread and the
+/// stderr writer (crate::stderr). Measured 2 at 8 and 256 clients on
+/// 2026-11-27.
+const OTHER_THREADS: u64 = 2;
+
+/// Reads sent at once in a burst.
+const BURST: usize = 64;
+
+/// `s`'s configuration with `lines` added to its `[limits]` table.
+fn with_limits(s: &Setup, lines: &str) {
+    let text = std::fs::read_to_string(&s.config).expect("read the configuration");
+    let edited = text.replacen("[limits]\n", &format!("[limits]\n{lines}"), 1);
+    assert_ne!(text, edited, "the configuration has a [limits] table");
+    std::fs::write(&s.config, edited).expect("write the configuration");
+}
+
+/// A count field of a process's status, such as `Threads`.
+fn status_count(pid: u32, field: &str) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .expect("read status")
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(field)?
+                .strip_prefix(':')?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("{field}"))
+}
+
+/// Stores the A.4 vCon, then reads it `reads` times at once; the statuses
+/// of the reads.
+async fn read_burst(started: &Started, s: &Setup, reads: usize) -> Vec<u16> {
+    let client = started.client(s);
+    let body = std::fs::read(format!(
+        "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("A.4");
+    let stored = client
+        .post(started.url("/vcons"))
+        .bearer_auth(&s.token)
+        .header("content-type", "application/vcon")
+        .body(body)
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(stored.status(), 201, "the vCon is stored");
+    let mut all = tokio::task::JoinSet::new();
+    for _ in 0..reads {
+        let read = client
+            .get(started.url(&format!("/vcons/{UUID}")))
+            .bearer_auth(&s.token)
+            .send();
+        all.spawn(async move { read.await.expect("an answer").status().as_u16() });
+    }
+    all.join_all().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_never_grows_serve_past_its_workers_and_blocking_threads() {
+    let s = setup();
+    with_limits(&s, "workers = 2\nblocking_threads = 4\n");
+    let started = start(serve(&s));
+    let pid = started.running.0.id();
+    let statuses = read_burst(&started, &s, BURST).await;
+    assert!(
+        statuses.iter().all(|&s| s == 200),
+        "every read answered: {statuses:?}"
+    );
+    let threads = status_count(pid, "Threads");
+    assert!(
+        threads <= 2 + 4 + OTHER_THREADS,
+        "{threads} threads after a burst of {BURST}, with 2 workers and 4 blocking threads"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_locks_no_more_than_its_threads_stacks_and_one_arena() {
+    let s = setup();
+    with_limits(&s, "workers = 2\nblocking_threads = 4\n");
+    let started = start(serve(&s));
+    let pid = started.running.0.id();
+    let idle = status_kb(pid, "VmLck");
+    let statuses = read_burst(&started, &s, BURST).await;
+    assert!(
+        statuses.iter().all(|&s| s == 200),
+        "every read answered: {statuses:?}"
+    );
+    let busy = status_kb(pid, "VmLck");
+    // Four new blocking threads, each a 2 MiB stack and its guard, at most
+    // one arena past the main one (MALLOC_ARENAS = 2), and 32 MiB for what
+    // the reads themselves hold. glibc's own limit (8 for each CPU) gave
+    // each new thread an arena of its own: 64 MiB each.
+    let most = 4 * 2200 + 64 * 1024 + 32 * 1024;
+    assert!(
+        busy.saturating_sub(idle) <= most,
+        "{idle} kB locked idle and {busy} kB after a burst of {BURST}: more than {most} kB more"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_one_blocking_thread_answers_every_read_of_a_burst() {
+    let s = setup();
+    with_limits(&s, "workers = 1\nblocking_threads = 1\n");
+    let started = start(serve(&s));
+    let pid = started.running.0.id();
+    let statuses = read_burst(&started, &s, BURST).await;
+    assert_eq!(
+        statuses,
+        vec![200; BURST],
+        "every read waited for the one thread and was answered"
+    );
+    let threads = status_count(pid, "Threads");
+    assert!(
+        threads <= 1 + 1 + OTHER_THREADS,
+        "{threads} threads with 1 worker and 1 blocking thread"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_left_at_its_defaults_stays_within_them_under_a_burst() {
+    let s = setup();
+    let started = start(serve(&s));
+    let pid = started.running.0.id();
+    // More reads at once than the default bound, so an unbounded pool
+    // would pass it.
+    let statuses = read_burst(&started, &s, 200).await;
+    assert!(
+        statuses.iter().all(|&s| s == 200),
+        "every read answered: {statuses:?}"
+    );
+    let threads = status_count(pid, "Threads");
+    let workers = std::thread::available_parallelism()
+        .expect("this host's CPUs")
+        .get()
+        .min(16) as u64;
+    assert!(
+        threads <= workers + 128 + OTHER_THREADS,
+        "{threads} threads with {workers} workers and 128 blocking threads"
+    );
+}
+
 // ---- A server or a command whose stderr is closed. ----
 //
 // A log reader can go away while the server runs (a `serve 2>&1 | tee`

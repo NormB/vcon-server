@@ -1080,9 +1080,8 @@ async fn tenant_remove(
         let Some(removal) = removal(uri.query()) else {
             return Err(refuse(Problem::BadQuery).await);
         };
-        let tenants = app.tenants.clone();
         // Tenants records its own outcomes.
-        blocking(move || tenants.remove(Actor::Key(key), id, removal))
+        remove_tenant(app.tenants.clone(), Actor::Key(key), id, removal)
             .await
             .map_err(Problem::Tenant)
     };
@@ -1496,6 +1495,43 @@ pub(crate) async fn read_body(
             Err(Problem::TooLarge)
         }
         Ok(Err(_)) => Err(Problem::BadBody),
+    }
+}
+
+/// How often a removal looks whether its tenant's last request has let
+/// the Store go.
+const DRAIN_POLL: Duration = Duration::from_millis(1);
+
+/// Removes tenant `id` for `who` (`Tenants::remove`), the one way a
+/// request removes a tenant.
+///
+/// The wait for the tenant's requests in flight holds no blocking thread.
+/// Those requests hold the tenant's Store across awaits, and each one's
+/// next step needs a blocking thread: a removal that waited on one could,
+/// with others, hold every blocking thread (`limits.blocking_threads`)
+/// while the requests it waits for wait in the queue, and neither would
+/// end. The removal runs as a task of its own, so it goes on to its end
+/// when the caller's task ends, as blocking work does: a tenant left
+/// closing would answer 503 until a restart.
+pub(crate) async fn remove_tenant(
+    tenants: Arc<Tenants>,
+    who: Actor,
+    id: TenantId,
+    removal: Removal,
+) -> Result<(), TenantError> {
+    let removing = tokio::spawn(async move {
+        let begin = tenants.clone();
+        let draining = blocking(move || begin.begin_removal(who, id)).await?;
+        while !draining.drained() {
+            tokio::time::sleep(DRAIN_POLL).await;
+        }
+        blocking(move || tenants.finish_removal(who, draining, removal)).await
+    });
+    match removing.await {
+        Ok(done) => done,
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        // Only a runtime that is shutting down cancels the task.
+        Err(_) => Err(TenantError::Io),
     }
 }
 
@@ -5360,6 +5396,9 @@ mod plane_routes;
 
 #[cfg(test)]
 mod policy_tests;
+
+#[cfg(test)]
+mod removal_tests;
 
 #[cfg(test)]
 mod tenant_routes;

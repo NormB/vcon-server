@@ -32,6 +32,7 @@ crates/
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
         ├── access.rs      tokens, scopes, authentication
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread
+        ├── runtime.rs     the async runtimes of the long-lived commands, with bounded threads
         ├── store.rs       one tenant's vCons: versions, deletes, purges, legal reads
         ├── backend.rs     where the data is kept: local files, an S3 bucket, PostgreSQL
         ├── export.rs      export parquet: a tenant's versions as Parquet files

@@ -222,12 +222,7 @@ pub(crate) fn read_ca(path: &std::path::Path, table: &str) -> Result<Vec<u8>, St
 
 /// The runtime every call to the bucket runs on, apart from the caller's.
 fn client_runtime() -> Result<tokio::runtime::Runtime, ObjectError> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("vcon-s3")
-        .enable_all()
-        .build()
-        .map_err(ObjectError::Io)
+    crate::runtime::build(crate::runtime::S3_CLIENT, "vcon-s3").map_err(ObjectError::Io)
 }
 
 /// Runs `call` on `runtime` and waits for its answer. Unlike

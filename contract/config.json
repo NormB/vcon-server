@@ -125,6 +125,11 @@
       "required": "no",
       "type": "boolean"
     },
+    "limits.blocking_threads": {
+      "default": "`128`",
+      "required": "no",
+      "type": "integer"
+    },
     "limits.body": {
       "default": "`16777216`",
       "required": "no",
@@ -172,6 +177,11 @@
     },
     "limits.timeouts.read": {
       "default": "`60`",
+      "required": "no",
+      "type": "integer"
+    },
+    "limits.workers": {
+      "default": "one for each CPU, at most `16`",
       "required": "no",
       "type": "integer"
     },

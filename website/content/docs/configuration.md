@@ -66,6 +66,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `limits.body` | Largest request body, in bytes | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
 | `limits.connections` | Most connections a listener holds at once, from 1 to 65536. At that number the listener takes no more until one ends | `512` |
+| `limits.workers` | Async worker threads `serve` runs, from 1 to 1024. They handle connections, TLS and requests | one for each CPU, at most `16` |
+| `limits.blocking_threads` | Most threads `serve` runs at once for catalog and file work, from 1 to 1024. A call that finds them all busy waits for one. Each thread's stack is locked memory; see [locked memory](@/docs/operations.md#locked-memory) | `128` |
 | `limits.csp_reports` | Most [reports of a broken console policy](@/docs/console.md#reports-of-a-broken-policy) a listener takes in one minute, from 1 to 6000; a report past it is refused with 429 | `120` |
 | `limits.csp_reports_per_address` | Most such reports a listener takes in one minute from one source address, from 1 to `limits.csp_reports`. Unset, it is 20, or `limits.csp_reports` when that is less | `20` |
 | `limits.timeouts.read` | Seconds a request body may take to arrive | `60` |
@@ -227,6 +229,7 @@ key = "/etc/vcon-server/key.pem"
 body = 16777216
 inflated = 67108864
 connections = 512
+blocking_threads = 128
 csp_reports = 120
 csp_reports_per_address = 20
 

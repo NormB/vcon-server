@@ -212,6 +212,52 @@ Only the log depends on standard error. The audit records are written with
 the change they record, in the catalogs, and a dropped log line takes none
 of them with it.
 
+## Locked memory
+
+The server locks all of its memory, so that no key or vCon body can reach
+swap. The lock limit (`LimitMEMLOCK` under systemd, `--ulimit memlock` in a
+container) must cover all of it, or the server cannot start or grow.
+`LimitMEMLOCK=infinity` always does. To set a finite limit, add up what the
+server locks, as measured:
+
+- 97 MiB for the binary, its first allocations and one malloc arena;
+- 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
+  and 2 more;
+- 0.36 MiB for each tenant in the registry, since all are opened at start.
+
+```text
+LimitMEMLOCK >= 97 MiB + (workers + blocking_threads + 2) x 2.2 MiB + tenants x 0.36 MiB
+```
+
+Add 25% for other hosts and other loads: the numbers were measured with a
+release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).
+For example, with 16 workers, the default 128 blocking threads and 1,000
+tenants, the sum is 778 MiB; with 25% added, set `LimitMEMLOCK=1G`.
+
+The thread count is bounded: `limits.workers` (one for each CPU, at most 16)
+run the connections, and at most `limits.blocking_threads` (128) run the
+catalog and file work; a call that finds them all busy waits for one. Each
+thread's stack is locked. Lower `limits.blocking_threads` to lock less, or
+raise it for more stores at once at 2.2 MiB each. At 8 clients the bound
+and the arena limit below cost no measured throughput. At 256 clients
+storing into one tenant, the two together stored 2.4% and 9.9% fewer vCons
+a second than 0.4.19 in two measurements; in the one that measured each
+alone, the bound cost 0.9% and the arena limit the rest
+([scale](@/docs/scale.md#threads-and-locked-memory)).
+
+Each binary sets glibc's malloc to at most two arenas. glibc's own limit is
+eight for each CPU, and each arena past the main one reserves 64 MiB that
+the lock counts. A `MALLOC_ARENA_MAX`, or `glibc.malloc.arena_max` in
+`GLIBC_TUNABLES`, in the server's environment replaces that limit; each
+arena it allows past two adds 64 MiB to the sum above.
+
+The `VmLck` and `Threads` lines of the server's `/proc/<pid>/status` show
+what it locks and how many threads it runs; that file belongs to root,
+because the server forbids core dumps of itself. If the server cannot lock its memory at start, it stops with `memory cannot
+be locked`. Raise the limit, or lower the thread keys. A limit reached
+later, as the server grows, fails the allocation that reached it: raise the
+limit to the formula's sum.
+
 ## Health checks
 
 `GET /health` with any valid key answers `200` while `server.sqlite` answers,

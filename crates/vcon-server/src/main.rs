@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use vcon_server::commands::{self, Log, Owner, Place};
 use vcon_server::tenants::KeyLife;
-use vcon_server::{config, envelope, serve};
+use vcon_server::{config, envelope, runtime, serve};
 
 /// A vCon server: stores IETF vCons, encrypted at rest.
 #[derive(Parser)]
@@ -447,6 +447,9 @@ fn main() -> ExitCode {
 fn run() -> ExitCode {
     // Parsing touches no secret, and `--help` must work anywhere.
     let cli = Cli::parse();
+    // Before any thread starts, so no thread has made an arena of its own:
+    // each arena reserves 64 MiB that the memory lock below counts.
+    let _ = runtime::limit_malloc_arenas_unless_set();
     // Then, before any key, token or body is read: no core dumps, and all
     // memory locked, so none can reach a dump or swap.
     if let Err(e) = envelope::disable_core_dumps() {
@@ -645,7 +648,7 @@ fn run_serve(config: &Path) -> Result<(), ExitCode> {
         .log_internal_errors(false)
         .init();
     let config = config::load(config).map_err(|e| fail(format!("configuration: {e}")))?;
-    runtime()?.block_on(async {
+    runtime(config.threads)?.block_on(async {
         // Taken before the server starts, so a signal that arrives at any
         // moment from here on is an orderly stop.
         let stop =
@@ -654,12 +657,10 @@ fn run_serve(config: &Path) -> Result<(), ExitCode> {
     })
 }
 
-/// The async runtime `serve` and `mcp` run on, or the exit for a runtime
-/// that cannot start.
-fn runtime() -> Result<tokio::runtime::Runtime, ExitCode> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+/// The async runtime `serve` and `mcp` run on, with `threads`, or the exit
+/// for a runtime that cannot start.
+fn runtime(threads: runtime::Threads) -> Result<tokio::runtime::Runtime, ExitCode> {
+    runtime::build(threads, "vcon-server")
         .map_err(|e| fail(format!("the runtime cannot start: {e}")))
 }
 
@@ -674,7 +675,7 @@ fn mcp(config: &Path) -> ExitCode {
 fn run_mcp(config: &Path) -> Result<(), ExitCode> {
     let config = vcon_server::mcp::stdio::client_config(config)
         .map_err(|e| fail(format!("client file: {e}")))?;
-    runtime()?
+    runtime(runtime::MCP_STDIO)?
         .block_on(vcon_server::mcp::stdio::stdio(&config))
         .map_err(fail)
 }

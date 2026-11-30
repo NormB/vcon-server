@@ -644,6 +644,9 @@ mod edge {
             "src/lib.rs",
             "src/backend/postgres/tests.rs",
             "src/backend/s3.rs",
+            // A removal under a bounded blocking pool: its tests end by
+            // this deadline rather than hang when a removal never ends.
+            "src/api/removal_tests.rs",
         ];
         let mut found = Vec::new();
         let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
@@ -688,6 +691,10 @@ mod edge {
         assert!(
             first > tests_start,
             "s3.rs names the live deadline only after its test module starts"
+        );
+        assert!(
+            source("src/api.rs").contains("#[cfg(test)]\nmod removal_tests;"),
+            "api.rs declares removal_tests under #[cfg(test)]"
         );
     }
 

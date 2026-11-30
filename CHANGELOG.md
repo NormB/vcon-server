@@ -44,6 +44,15 @@ All notable changes to this project are recorded here. The format follows
     clock, so a host clock set days apart changed their verdicts.
   - Effect: A host's clock no longer changes either verdict; a data
     directory keeps this process's clock, as before.
+- **A burst of requests no longer grows the threads and the locked memory.**
+  - Was: A burst started up to 512 threads, each with locked malloc space;
+    256 clients locked 7.8 GB.
+  - Effect: `serve` runs at most `limits.blocking_threads` (128) such threads
+    and two malloc arenas; 256 clients locked under 0.5 GB.
+  - Do: To lock less, lower `limits.blocking_threads` and `limits.workers`;
+    a finite `LimitMEMLOCK` can now be computed.
+  - Docs:
+    [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
 
 ## [0.4.19] - 2026-11-27
 

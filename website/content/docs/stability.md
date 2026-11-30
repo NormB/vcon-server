@@ -46,6 +46,8 @@ tests that the table does not list.
 |---|---|---|
 | `NO_COLOR` | `vcon-server tui` | Set to anything but the empty string, it turns color off. |
 | `TERM` | `vcon-server tui` | `dumb`, or not set, turns color off. |
+| `MALLOC_ARENA_MAX` | every `vcon-server` command | Set, it is glibc's malloc arena limit, and the command does not set its own limit of 2. See [locked memory](@/docs/operations.md#locked-memory). |
+| `GLIBC_TUNABLES` | every `vcon-server` command | With `glibc.malloc.arena_max` in it, that is glibc's malloc arena limit, and the command does not set its own limit of 2. |
 | `AWS_ACCESS_KEY_ID` | the AWS SDK | The access key id of the S3 backend, when the configuration sets no `storage.s3.access_key_id`. |
 | `AWS_SECRET_ACCESS_KEY` | the AWS SDK | The secret access key that goes with `AWS_ACCESS_KEY_ID`. |
 

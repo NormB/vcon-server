@@ -987,6 +987,7 @@ mod tests {
             inflated_limit: 67_890,
             read_timeout: Duration::from_secs(17),
             connection: crate::api::ConnectionLimits::default(),
+            threads: crate::runtime::serve_default(),
             supported_critical: ["known".to_owned()].into(),
             mcp: crate::mcp::Limits {
                 calls_per_second: 3,

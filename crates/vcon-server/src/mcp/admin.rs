@@ -270,10 +270,14 @@ fn tenant_remove<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Ru
         } else {
             Removal::Empty
         };
-        let tenants = server.app.tenants.clone();
-        api::blocking(move || tenants.remove(Actor::Key(caller.key), id, removal))
-            .await
-            .map_err(answered)?;
+        api::remove_tenant(
+            server.app.tenants.clone(),
+            Actor::Key(caller.key),
+            id,
+            removal,
+        )
+        .await
+        .map_err(answered)?;
         Ok(json!({"id": id.to_string()}))
     })
 }
