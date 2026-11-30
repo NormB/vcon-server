@@ -256,6 +256,12 @@ pub trait Catalog: Send + Sync {
     /// returns at once.
     #[cfg(test)]
     fn await_sync_waiters(&self, _n: usize) {}
+    /// For tests: the threads waiting now for a sync of the local
+    /// catalog's WAL; 0 for a catalog with no such sync.
+    #[cfg(test)]
+    fn sync_waiters(&self) -> usize {
+        0
+    }
 }
 
 /// The statements Store runs in a catalog transaction. Dropping one

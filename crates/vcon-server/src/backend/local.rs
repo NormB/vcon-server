@@ -371,6 +371,11 @@ impl Catalog for LocalCatalog {
     fn await_sync_waiters(&self, n: usize) {
         self.durable.await_waiting(n);
     }
+
+    #[cfg(test)]
+    fn sync_waiters(&self) -> usize {
+        self.durable.waiting()
+    }
 }
 
 /// A transaction on a local catalog, begun with `BEGIN`, and rolled back

@@ -279,6 +279,50 @@ fn a_write_during_a_reservation_takes_its_wrap_from_it() {
     assert_eq!(made(&f), 2, "two wraps made");
 }
 
+/// Eight first creates at once on a fresh store, its syncs held: the first
+/// reserves a block and waits for that commit's sync holding the reserve,
+/// so it is the one thread waiting for a sync; the other seven wait for the
+/// reserve, not for syncs of their own. Once the sync is let go, every
+/// create is answered within a bound, each wrap from that one block.
+#[test]
+fn concurrent_first_creates_wait_in_turn_behind_one_reservation() {
+    const WRITERS: u32 = 8;
+    let f = fixture();
+    let f = &f;
+    f.fs.hold_syncs();
+    std::thread::scope(|t| {
+        let writers: Vec<_> = (0..WRITERS)
+            .map(|n| t.spawn(move || create(f, n)))
+            .collect();
+        f.fs.await_held(1);
+        for writer in &writers {
+            super::sync_tests::still_waiting(
+                writer,
+                "no answer while the reservation's sync is held",
+            );
+        }
+        assert_eq!(
+            f.store.sync_waiters(),
+            1,
+            "only the reservation waits for a sync; the other creates wait for the reserve"
+        );
+        f.fs.release_syncs();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        for (n, writer) in writers.into_iter().enumerate() {
+            while !writer.is_finished() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "create {n} answered within 20 s of the release"
+                );
+                std::thread::yield_now();
+            }
+            assert!(writer.join().expect("ends").is_ok(), "create {n} is stored");
+        }
+    });
+    assert_eq!(reserved(f), WRAP_RESERVE as i64, "one block for all eight");
+    assert_eq!(made(f), WRITERS as usize, "one wrap per create");
+}
+
 /// Eight first writes at once on a fresh store reserve one block between
 /// them, so a crash after them leaves at most a block less eight unused.
 #[test]

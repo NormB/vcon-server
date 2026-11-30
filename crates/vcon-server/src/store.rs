@@ -1160,6 +1160,12 @@ impl Store {
         self.catalog.await_sync_waiters(n);
     }
 
+    /// In tests, the threads waiting now for a sync of the catalog's WAL.
+    #[cfg(test)]
+    pub(crate) fn sync_waiters(&self) -> usize {
+        self.catalog.sync_waiters()
+    }
+
     #[cfg(test)]
     pub(crate) fn records(&self) -> Vec<serde_json::Value> {
         crate::audit::testing::exported(&self.conn(), None)
