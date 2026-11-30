@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **rmcp goes from 3.9.0 to 3.12.0, without its `chrono` feature.**
+  - Effect: chrono (RUSTSEC-2026-0543, unmaintained) reaches the build only
+    through parquet, which still requires it.
+  - Do: Code that uses the library builds with rmcp 3.12.0 or later, which
+    the crate now requires.
+
 ### Fixed
 
 - **A tenant catalog from a newer release is named with its schema version.**

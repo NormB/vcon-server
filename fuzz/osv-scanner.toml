@@ -9,4 +9,4 @@
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 ignoreUntil = 2027-02-15
-reason = "chrono is unmaintained: informational, no patched version; required non-optionally by rmcp and parquet in their newest releases; no direct chrono use in vcon-server"
+reason = "chrono is unmaintained: informational, no patched version; required non-optionally by parquet in its newest release (60.2.0); optional in rmcp since 3.12.0, whose chrono feature this build leaves off; no direct chrono use in vcon-server"

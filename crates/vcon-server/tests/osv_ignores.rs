@@ -17,10 +17,87 @@ use std::path::{Path, PathBuf};
 
 /// The advisories the configuration may ignore, each with words its reason
 /// must hold. Adding one is a decision: it is made here, in review.
-const ALLOWED: &[(&str, &[&str])] = &[(
-    "RUSTSEC-2026-0543",
-    &["unmaintained", "rmcp", "parquet", "no direct chrono use"],
-)];
+const ALLOWED: &[(&str, &[&str])] = &[(CHRONO_ADVISORY, &["unmaintained", "no direct chrono use"])];
+
+/// RUSTSEC-2026-0543: chrono is unmaintained. The owner's decision of
+/// 2026-11-17 is to ignore this advisory only, and to take chrono out of
+/// every path that can drop it.
+const CHRONO_ADVISORY: &str = "RUSTSEC-2026-0543";
+
+/// The crates of the lockfiles that may depend on chrono, and must: each
+/// requires it non-optionally in its newest release. The ignore's reason
+/// names each of them. rmcp left this list with 3.12.0, whose `chrono`
+/// feature this build does not turn on.
+const CHRONO_VIA: &[&str] = &["parquet"];
+
+/// The words the reason of the ignore `id` must hold.
+fn reason_words(id: &str) -> Vec<&'static str> {
+    let mut words: Vec<&'static str> = ALLOWED
+        .iter()
+        .filter(|(a, _)| *a == id)
+        .flat_map(|(_, w)| w.iter().copied())
+        .collect();
+    if id == CHRONO_ADVISORY {
+        words.extend(CHRONO_VIA.iter().copied());
+    }
+    words
+}
+
+/// The packages of the Cargo.lock `text` that depend on chrono.
+fn chrono_dependents(text: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let doc: toml::Table = text.parse().map_err(|e| format!("not TOML: {e}"))?;
+    let mut out = std::collections::BTreeSet::new();
+    let Some(packages) = doc.get("package") else {
+        return Ok(out);
+    };
+    let packages = packages
+        .as_array()
+        .ok_or_else(|| "package is not a list of tables".to_owned())?;
+    for package in packages {
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("");
+        let Some(deps) = package.get("dependencies") else {
+            continue;
+        };
+        let deps = deps
+            .as_array()
+            .ok_or_else(|| format!("{name}: dependencies is not a list"))?;
+        // An entry is "name", "name version" or "name version (source)".
+        let brings = deps
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .any(|d| d.split(' ').next() == Some("chrono"));
+        if brings {
+            out.insert(name.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// What is wrong with the chrono `dependents` of one lockfile, given the
+/// crates `allowed` to bring it, and whether that lockfile `must` hold each
+/// of them (the root Cargo.lock does; another lockfile may hold fewer).
+fn via_problems(
+    dependents: &std::collections::BTreeSet<String>,
+    allowed: &[&str],
+    must: bool,
+) -> Vec<String> {
+    let mut out: Vec<String> = dependents
+        .iter()
+        .filter(|d| !allowed.contains(&d.as_str()))
+        .map(|d| format!("{d} depends on chrono and is not in CHRONO_VIA"))
+        .collect();
+    if must {
+        for a in allowed.iter().filter(|a| !dependents.contains(**a)) {
+            out.push(format!(
+                "{a} no longer depends on chrono: take it out of CHRONO_VIA and the reason"
+            ));
+        }
+    }
+    out
+}
 
 /// The longest an ignore may run from today.
 const MOST_DAYS: i64 = 90;
@@ -53,15 +130,15 @@ fn problems(text: &str, today: time::Date) -> Vec<String> {
             out.push(format!("{id} is ignored twice"));
         }
         seen.push(id);
-        let Some((_, words)) = ALLOWED.iter().find(|(a, _)| *a == id) else {
+        if !ALLOWED.iter().any(|(a, _)| *a == id) {
             out.push(format!("{id:?} is not an allowed advisory"));
             continue;
-        };
+        }
         let reason = entry
             .get("reason")
             .and_then(toml::Value::as_str)
             .unwrap_or("");
-        for word in *words {
+        for word in reason_words(id) {
             if !reason.contains(word) {
                 out.push(format!("{id}: the reason does not say {word:?}"));
             }
@@ -95,11 +172,25 @@ fn depends_on_chrono(text: &str) -> bool {
         return false;
     };
     let tables = ["dependencies", "dev-dependencies", "build-dependencies"];
-    let direct = tables.iter().any(|t| {
-        doc.get(*t)
-            .and_then(toml::Value::as_table)
-            .is_some_and(|deps| deps.contains_key("chrono"))
-    });
+    let names = |within: &toml::Table| {
+        tables.iter().any(|t| {
+            within
+                .get(*t)
+                .and_then(toml::Value::as_table)
+                .is_some_and(|deps| deps.contains_key("chrono"))
+        })
+    };
+    // `[target.'cfg(...)'.dependencies]` holds a dependency for one target.
+    let for_a_target = doc
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|targets| {
+            targets
+                .values()
+                .filter_map(toml::Value::as_table)
+                .any(names)
+        });
+    let direct = names(&doc) || for_a_target;
     let workspace = doc
         .get("workspace")
         .and_then(|w| w.get("dependencies"))
@@ -460,11 +551,13 @@ fn an_ignore_longer_than_90_days_is_refused() {
 
 #[test]
 fn a_reason_missing_a_word_is_refused() {
-    let text = GOOD.replace("rmcp and parquet", "dependencies");
+    let text = GOOD
+        .replace("unmaintained", "old")
+        .replace("rmcp and parquet", "dependencies");
     assert_eq!(
         problems(&text, on(2026, time::Month::November, 17)),
         [
-            "RUSTSEC-2026-0543: the reason does not say \"rmcp\"",
+            "RUSTSEC-2026-0543: the reason does not say \"unmaintained\"",
             "RUSTSEC-2026-0543: the reason does not say \"parquet\""
         ],
         "each missing word named"
@@ -849,5 +942,285 @@ fn this_tree_is_listed_either_way() {
         files.iter().any(|f| f == "fuzz/Cargo.lock"),
         "a checkout or the hook's copy holds fuzz/Cargo.lock: {} files",
         files.len()
+    );
+}
+
+// Chrono's paths into the lockfiles: only the crates of CHRONO_VIA bring
+// it, each of them still does, and the ignore's reason names each.
+
+fn set(names: &[&str]) -> std::collections::BTreeSet<String> {
+    names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+/// A Cargo.lock whose `packages` are (name, dependencies) pairs.
+fn lock(packages: &[(&str, &[&str])]) -> String {
+    let mut text = String::from("version = 4\n");
+    for (name, deps) in packages {
+        text.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n"
+        ));
+        if !deps.is_empty() {
+            let list: Vec<String> = deps.iter().map(|d| format!(" \"{d}\",")).collect();
+            text.push_str(&format!("dependencies = [\n{}\n]\n", list.join("\n")));
+        }
+    }
+    text
+}
+
+fn read_lock(path: &str) -> String {
+    std::fs::read_to_string(root().join(path)).expect("a lockfile")
+}
+
+#[test]
+fn chrono_reaches_the_root_lockfile_only_through_the_allowed_crates() {
+    let found = chrono_dependents(&read_lock("Cargo.lock")).expect("Cargo.lock parses");
+    assert_eq!(
+        via_problems(&found, CHRONO_VIA, true),
+        Vec::<String>::new(),
+        "Cargo.lock: chrono comes in through {found:?}"
+    );
+}
+
+#[test]
+fn chrono_reaches_the_fuzz_lockfile_only_through_the_allowed_crates() {
+    let found = chrono_dependents(&read_lock("fuzz/Cargo.lock")).expect("fuzz/Cargo.lock parses");
+    assert_eq!(
+        via_problems(&found, CHRONO_VIA, false),
+        Vec::<String>::new(),
+        "fuzz/Cargo.lock: chrono comes in through {found:?}"
+    );
+}
+
+#[test]
+fn the_root_lockfile_still_holds_chrono() {
+    let found = chrono_dependents(&read_lock("Cargo.lock")).expect("Cargo.lock parses");
+    assert!(
+        !found.is_empty(),
+        "no package of Cargo.lock depends on chrono: the ignore of {CHRONO_ADVISORY} can go"
+    );
+}
+
+#[test]
+fn the_reason_names_every_crate_that_brings_chrono() {
+    let text = std::fs::read_to_string(root().join("osv-scanner.toml")).expect("osv-scanner.toml");
+    let doc: toml::Table = text.parse().expect("TOML");
+    let reason = doc["IgnoredVulns"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|e| e.get("id").and_then(toml::Value::as_str) == Some(CHRONO_ADVISORY))
+        })
+        .and_then(|e| e.get("reason"))
+        .and_then(toml::Value::as_str)
+        .expect("the chrono ignore has a reason");
+    for via in CHRONO_VIA {
+        assert!(
+            reason.contains(via),
+            "the reason does not name {via}: {reason}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_chrono_entry_makes_a_dependent() {
+    let text = lock(&[("parquet", &["chrono"]), ("chrono", &[])]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&["parquet"])),
+        "bare entry"
+    );
+}
+
+#[test]
+fn a_versioned_chrono_entry_makes_a_dependent() {
+    let text = lock(&[("parquet", &["chrono 0.4.45"])]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&["parquet"])),
+        "versioned entry"
+    );
+}
+
+#[test]
+fn a_sourced_chrono_entry_makes_a_dependent() {
+    let text = lock(&[(
+        "parquet",
+        &["chrono 0.4.45 (registry+https://github.com/rust-lang/crates.io-index)"],
+    )]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&["parquet"])),
+        "sourced entry"
+    );
+}
+
+#[test]
+fn every_dependent_is_found() {
+    let text = lock(&[
+        ("parquet", &["arrow", "chrono"]),
+        ("rmcp", &["chrono", "serde"]),
+        ("schemars", &["chrono"]),
+        ("serde", &[]),
+    ]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&["parquet", "rmcp", "schemars"])),
+        "three dependents"
+    );
+}
+
+#[test]
+fn the_allowed_dependents_alone_have_no_problem() {
+    assert_eq!(
+        via_problems(&set(&["parquet"]), &["parquet"], true),
+        Vec::<String>::new(),
+        "parquet only"
+    );
+}
+
+#[test]
+fn a_lockfile_that_may_hold_fewer_has_no_problem_without_them() {
+    assert_eq!(
+        via_problems(&set(&[]), &["parquet"], false),
+        Vec::<String>::new(),
+        "fuzz may lack parquet's chrono"
+    );
+}
+
+#[test]
+fn a_crate_outside_the_list_that_brings_chrono_is_refused() {
+    assert_eq!(
+        via_problems(&set(&["parquet", "rmcp"]), &["parquet"], true),
+        ["rmcp depends on chrono and is not in CHRONO_VIA"],
+        "rmcp"
+    );
+}
+
+#[test]
+fn each_crate_outside_the_list_is_named() {
+    assert_eq!(
+        via_problems(&set(&["parquet", "rmcp", "schemars"]), &["parquet"], true),
+        [
+            "rmcp depends on chrono and is not in CHRONO_VIA",
+            "schemars depends on chrono and is not in CHRONO_VIA",
+        ],
+        "rmcp and schemars"
+    );
+}
+
+#[test]
+fn an_allowed_crate_that_no_longer_brings_chrono_is_refused() {
+    assert_eq!(
+        via_problems(&set(&["rmcp"]), &["parquet", "rmcp"], true),
+        ["parquet no longer depends on chrono: take it out of CHRONO_VIA and the reason"],
+        "parquet gone"
+    );
+}
+
+#[test]
+fn a_lockfile_that_is_not_toml_is_refused() {
+    assert!(chrono_dependents("[[package]\nname =").is_err(), "not TOML");
+}
+
+#[test]
+fn a_package_list_that_is_not_a_list_is_refused() {
+    assert!(
+        chrono_dependents("package = \"x\"\n").is_err(),
+        "package is a string"
+    );
+}
+
+#[test]
+fn a_dependency_list_that_is_not_a_list_is_refused() {
+    let text = "[[package]]\nname = \"parquet\"\ndependencies = \"chrono\"\n";
+    assert!(chrono_dependents(text).is_err(), "dependencies is a string");
+}
+
+#[test]
+fn a_reason_without_an_allowed_crate_is_refused() {
+    let text = "[[IgnoredVulns]]\nid = \"RUSTSEC-2026-0543\"\nignoreUntil = 2027-02-15\nreason = \
+                \"unmaintained; required by rmcp; no direct chrono use\"\n";
+    assert_eq!(
+        problems(text, on(2026, time::Month::November, 26)),
+        ["RUSTSEC-2026-0543: the reason does not say \"parquet\""],
+        "parquet missing from the reason"
+    );
+}
+
+#[test]
+fn a_chrono_dependency_for_one_target_is_found() {
+    assert!(
+        depends_on_chrono("[target.'cfg(unix)'.dependencies]\nchrono = \"0.4\"\n"),
+        "a target table"
+    );
+    assert!(
+        depends_on_chrono("[target.'cfg(unix)'.dev-dependencies]\nchrono = \"0.4\"\n"),
+        "a target dev table"
+    );
+}
+
+#[test]
+fn a_crate_whose_name_starts_with_chrono_is_not_chrono() {
+    let text = lock(&[("tz", &["chrono-tz 0.10.0"]), ("x", &["chronoutil"])]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&[])),
+        "chrono-tz and chronoutil"
+    );
+}
+
+#[test]
+fn chrono_does_not_depend_on_itself() {
+    let text = lock(&[("chrono", &["num-traits"]), ("num-traits", &[])]);
+    assert_eq!(chrono_dependents(&text), Ok(set(&[])), "chrono alone");
+}
+
+#[test]
+fn a_package_with_no_dependencies_is_no_dependent() {
+    let text = lock(&[("parquet", &[]), ("chrono", &[])]);
+    assert_eq!(
+        chrono_dependents(&text),
+        Ok(set(&[])),
+        "no dependencies key"
+    );
+}
+
+#[test]
+fn a_lockfile_with_no_package_has_no_dependent() {
+    assert_eq!(
+        chrono_dependents("version = 4\n"),
+        Ok(set(&[])),
+        "no package"
+    );
+}
+
+#[test]
+fn two_versions_of_one_dependent_name_it_once() {
+    let text = "[[package]]\nname = \"parquet\"\nversion = \"59.0.0\"\ndependencies = [\"chrono\"]\n\n\
+                [[package]]\nname = \"parquet\"\nversion = \"60.2.0\"\ndependencies = [\"chrono\"]\n";
+    assert_eq!(chrono_dependents(text), Ok(set(&["parquet"])), "one name");
+}
+
+#[test]
+fn the_reason_words_hold_the_allowed_crates() {
+    let words = reason_words(CHRONO_ADVISORY);
+    for via in CHRONO_VIA {
+        assert!(
+            words.contains(via),
+            "{via} is not a word the reason must hold: {words:?}"
+        );
+    }
+    assert!(
+        words.contains(&"unmaintained"),
+        "the advisory's own words stay: {words:?}"
+    );
+}
+
+#[test]
+fn another_advisory_gets_no_chrono_words() {
+    assert_eq!(
+        reason_words("RUSTSEC-2000-0001"),
+        Vec::<&str>::new(),
+        "unknown id"
     );
 }
