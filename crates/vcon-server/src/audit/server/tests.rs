@@ -3,7 +3,7 @@
 //! that show one log's checkpoint in it.
 
 use super::{
-    COVERED_LEN, Covered, LogKey, ServerPayload, Standing, StoredServer, anchor_standing,
+    COVERED_LEN, Covered, LogKey, ServerPayload, Standing, StoredServer, anchor_n, anchor_standing,
     checkpoint_line, covered_bytes, covered_from, covers_the_same, inclusion_proof, key_line, make,
     standing, verify_inclusion,
 };
@@ -471,12 +471,12 @@ fn second() -> StoredServer {
 #[test]
 fn a_missing_or_empty_anchor_file_is_whole() {
     assert_eq!(
-        anchor_standing("", Some(&first())),
+        anchor_standing("", Some(&first()), None),
         Standing::Whole,
         "empty"
     );
     assert_eq!(
-        anchor_standing("", None),
+        anchor_standing("", None, None),
         Standing::Whole,
         "nothing on either side"
     );
@@ -486,7 +486,7 @@ fn a_missing_or_empty_anchor_file_is_whole() {
 fn an_anchor_naming_the_newest_server_checkpoint_is_whole() {
     let first = first();
     assert_eq!(
-        anchor_standing(&anchored(&first, ""), Some(&first)),
+        anchor_standing(&anchored(&first, ""), Some(&first), Some(&first)),
         Standing::Whole,
         "the same line"
     );
@@ -498,7 +498,7 @@ fn a_server_checkpoint_past_the_anchor_is_whole() {
     // leaves the database one ahead of the file.
     let first = first();
     assert_eq!(
-        anchor_standing(&anchored(&first, ""), Some(&second())),
+        anchor_standing(&anchored(&first, ""), Some(&second()), Some(&first)),
         Standing::Whole,
         "the database ahead of its anchor is not a rollback"
     );
@@ -508,7 +508,7 @@ fn a_server_checkpoint_past_the_anchor_is_whole() {
 fn an_anchor_past_the_newest_server_checkpoint_is_behind() {
     let second = second();
     assert_eq!(
-        anchor_standing(&anchored(&second, ""), Some(&first())),
+        anchor_standing(&anchored(&second, ""), Some(&first()), None),
         Standing::Behind,
         "server.sqlite put back from an older copy"
     );
@@ -517,7 +517,7 @@ fn an_anchor_past_the_newest_server_checkpoint_is_behind() {
 #[test]
 fn an_anchor_with_no_server_checkpoint_at_all_is_behind() {
     assert_eq!(
-        anchor_standing(&anchored(&first(), ""), None),
+        anchor_standing(&anchored(&first(), ""), None, None),
         Standing::Behind,
         "every server checkpoint gone"
     );
@@ -529,7 +529,7 @@ fn another_server_checkpoint_at_the_anchors_n_differs() {
     let other = make(None, three(), [0x0e; 16], AT.to_owned(), &signer()).expect("made");
     assert_eq!(payload(&other).n, payload(&first).n, "the same n");
     assert_eq!(
-        anchor_standing(&anchored(&first, ""), Some(&other)),
+        anchor_standing(&anchored(&first, ""), Some(&other), Some(&other)),
         Standing::Differs,
         "another history at the same place"
     );
@@ -540,12 +540,12 @@ fn only_the_last_line_of_the_anchor_counts() {
     let (first, second) = (first(), second());
     let text = format!("{}\n{}\n", payload(&first).line(), payload(&second).line());
     assert_eq!(
-        anchor_standing(&text, Some(&second)),
+        anchor_standing(&text, Some(&second), Some(&second)),
         Standing::Whole,
         "the newest line"
     );
     assert_eq!(
-        anchor_standing(&text, Some(&first)),
+        anchor_standing(&text, Some(&first), None),
         Standing::Behind,
         "one behind it"
     );
@@ -559,7 +559,7 @@ fn a_last_line_cut_by_a_crash_is_not_read() {
     let line = payload(&second).line();
     let text = anchored(&first, &line[..line.len() / 2]);
     assert_eq!(
-        anchor_standing(&text, Some(&first)),
+        anchor_standing(&text, Some(&first), Some(&first)),
         Standing::Whole,
         "the cut line is skipped"
     );
@@ -574,7 +574,7 @@ fn a_whole_last_line_that_does_not_parse_differs() {
         "audit_checkpoint\n",
     ] {
         assert_eq!(
-            anchor_standing(&anchored(&first, line), Some(&first)),
+            anchor_standing(&anchored(&first, line), Some(&first), None),
             Standing::Differs,
             "{line:?} is not a line the server wrote"
         );
@@ -589,10 +589,64 @@ fn an_anchor_line_with_a_changed_hash_differs() {
     let changed = format!("{}{other}\n", &line[..line.len() - 1]);
     assert_ne!(changed.trim_end(), line, "changed");
     assert_eq!(
-        anchor_standing(&changed, Some(&first)),
+        anchor_standing(&changed, Some(&first), Some(&first)),
         Standing::Differs,
         "the hash is compared"
     );
+}
+
+// The anchor's newest line against the server checkpoint of its n when
+// server.sqlite is ahead of it (TLA+ finding 4): not the n alone.
+
+#[test]
+fn an_anchor_line_of_another_history_differs_though_server_sqlite_is_ahead() {
+    // server.sqlite put back to a copy whose checkpoint 1 is not the one
+    // the anchor holds, and whose checkpoint 2 came after it.
+    let first = first();
+    let other = make(None, three(), [0x0e; 16], AT.to_owned(), &signer()).expect("made");
+    let ahead = make(Some(&other), three(), [0x0e; 16], AT.to_owned(), &signer()).expect("made");
+    assert_eq!(payload(&ahead).n, 2, "ahead of the line");
+    assert_eq!(
+        anchor_standing(&anchored(&first, ""), Some(&ahead), Some(&other)),
+        Standing::Differs,
+        "checkpoint 1 of server.sqlite is not the anchor's"
+    );
+}
+
+#[test]
+fn an_anchor_line_whose_n_server_sqlite_lacks_differs() {
+    let first = first();
+    assert_eq!(
+        anchor_standing(&anchored(&first, ""), Some(&second()), None),
+        Standing::Differs,
+        "no server checkpoint at the line's n"
+    );
+}
+
+#[test]
+fn a_server_checkpoint_of_another_n_is_not_the_lines() {
+    // What the caller looked up must be the line's n: another one is not
+    // read as the line's.
+    let (first, second) = (first(), second());
+    assert_eq!(
+        anchor_standing(&anchored(&first, ""), Some(&second), Some(&second)),
+        Standing::Differs,
+        "checkpoint 2 is not line 1's"
+    );
+}
+
+#[test]
+fn the_anchors_n_is_read_from_its_newest_whole_line() {
+    let (first, second) = (first(), second());
+    let line = payload(&second).line();
+    assert_eq!(anchor_n(&anchored(&first, "")), Some(1), "one line");
+    assert_eq!(
+        anchor_n(&anchored(&first, &line[..10])),
+        Some(1),
+        "a cut line is not read"
+    );
+    assert_eq!(anchor_n(""), None, "no line");
+    assert_eq!(anchor_n("junk\n"), None, "not a line the server writes");
 }
 
 // Whether a tick's logs cover what the newest server checkpoint covers

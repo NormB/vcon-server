@@ -1478,3 +1478,62 @@ fn a_tick_whose_failed_log_keeps_its_entry_makes_no_server_checkpoint() {
     assert_eq!(report.line, None, "nothing new to cover: {report:?}");
     assert_eq!(servers(&f.conn()).len(), 1, "still one");
 }
+
+// The anchor's newest line against server.sqlite's checkpoint of the same
+// n, when server.sqlite is ahead of the file (TLA+ finding 4).
+
+/// An anchor file whose newest line is server checkpoint 1's, and a
+/// server.sqlite one checkpoint ahead of it (the line of 2 never reached
+/// the file); answers the file's path and line 1.
+fn anchor_one_behind(f: &Fixture) -> (std::path::PathBuf, String) {
+    let id = made(f, "acme");
+    record(f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    let line = tick_to(f, &anchor).line.expect("line 1");
+    record(f, id);
+    tick(f);
+    assert_eq!(servers(&f.conn()).len(), 2, "server.sqlite at 2");
+    (anchor, line)
+}
+
+#[test]
+fn an_anchor_one_line_behind_server_sqlite_is_whole() {
+    // A crash between the commit and the anchor line leaves the file one
+    // behind: not a rollback.
+    let f = fixture();
+    let (anchor, _) = anchor_one_behind(&f);
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Whole),
+        "line 1 is server.sqlite's checkpoint 1"
+    );
+}
+
+#[test]
+fn an_anchor_line_server_sqlite_does_not_hold_differs_though_it_is_ahead() {
+    let f = fixture();
+    let (anchor, line) = anchor_one_behind(&f);
+    let other = if line.ends_with('0') { '1' } else { '0' };
+    let changed = format!("{}{other}\n", &line[..line.len() - 1]);
+    std::fs::write(&anchor, &changed).expect("another history's line 1");
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Differs),
+        "server.sqlite's checkpoint 1 is not the anchor's"
+    );
+}
+
+#[test]
+fn an_anchor_line_whose_checkpoint_server_sqlite_lost_differs() {
+    let mut f = fixture();
+    let (anchor, _) = anchor_one_behind(&f);
+    f.conn()
+        .execute_batch("DELETE FROM server_checkpoint WHERE n = 1")
+        .expect("lost");
+    f.restart();
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Differs),
+        "no checkpoint 1 to match the line"
+    );
+}

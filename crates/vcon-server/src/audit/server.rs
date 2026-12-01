@@ -318,20 +318,19 @@ pub fn standing(covered: Option<&Covered>, newest: Option<(u64, Hash)>) -> Stand
 
 /// How `newest`, the newest server checkpoint, stands against the anchor
 /// file's `text`: behind when the file's newest whole line is past it,
-/// different when that line names its n with another hash or is not a
-/// line the server writes. A line with no newline was cut by a crash
+/// different when `at_n`, server.sqlite's checkpoint of that line's n
+/// ([`anchor_n`]), is missing or has another line, or when the line is
+/// not one the server writes. A line with no newline was cut by a crash
 /// while written, and the one before it is read.
-pub fn anchor_standing(text: &str, newest: Option<&StoredServer>) -> Standing {
-    // Only whole lines: what follows the last newline was cut.
-    let whole = text.rfind('\n').map_or("", |end| &text[..end]);
-    let Some(line) = whole.rsplit('\n').next().filter(|l| !l.is_empty()) else {
+pub fn anchor_standing(
+    text: &str,
+    newest: Option<&StoredServer>,
+    at_n: Option<&StoredServer>,
+) -> Standing {
+    let Some(line) = anchor_line(text) else {
         return Standing::Whole;
     };
-    let Some(n) = line
-        .strip_prefix("audit_checkpoint n=")
-        .and_then(|rest| rest.split(' ').next())
-        .and_then(|n| n.parse::<u64>().ok())
-    else {
+    let Some(n) = line_n(line) else {
         return Standing::Differs;
     };
     let Some(newest) = newest else {
@@ -340,13 +339,35 @@ pub fn anchor_standing(text: &str, newest: Option<&StoredServer>) -> Standing {
     if newest.n < n {
         return Standing::Behind;
     }
-    if newest.n > n {
-        return Standing::Whole;
-    }
-    match ServerPayload::from_bytes(&newest.payload) {
+    // Ahead or level: the line must be server.sqlite's own checkpoint of
+    // its n, not only a number below its newest. A checkpoint of another
+    // n has another line, since the line names its n.
+    let Some(at_n) = at_n else {
+        return Standing::Differs;
+    };
+    match ServerPayload::from_bytes(&at_n.payload) {
         Ok(payload) if payload.line() == line => Standing::Whole,
         _ => Standing::Differs,
     }
+}
+
+/// The anchor file's newest whole line, if it has one: what follows the
+/// last newline was cut.
+fn anchor_line(text: &str) -> Option<&str> {
+    let whole = text.rfind('\n').map_or("", |end| &text[..end]);
+    whole.rsplit('\n').next().filter(|l| !l.is_empty())
+}
+
+fn line_n(line: &str) -> Option<u64> {
+    line.strip_prefix("audit_checkpoint n=")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse::<u64>().ok())
+}
+
+/// The n the anchor file's newest whole line names, if it names one: the
+/// server checkpoint [`anchor_standing`] compares it with.
+pub fn anchor_n(text: &str) -> Option<u64> {
+    anchor_line(text).and_then(line_n)
 }
 
 /// The RFC 9162 inclusion proof (section 2.1.3, its generation) of leaf `m` in the tree

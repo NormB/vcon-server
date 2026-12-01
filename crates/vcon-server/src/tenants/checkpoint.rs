@@ -311,12 +311,21 @@ impl Tenants {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Standing::Whole),
             Err(_) => return Err(TenantError::Io),
         };
-        let newest = self
-            .registry
-            .snapshot()?
-            .newest_server_checkpoint()
-            .map_err(audit_failed)?;
-        Ok(server::anchor_standing(&text, newest.as_ref()))
+        let mut tx = self.registry.snapshot()?;
+        let newest = tx.newest_server_checkpoint().map_err(audit_failed)?;
+        // The server checkpoint of the line's n, read only when server.sqlite
+        // has reached it: the line must be that checkpoint's.
+        let at_n = match (server::anchor_n(&text), &newest) {
+            (Some(n), Some(newest)) if newest.n >= n => {
+                tx.server_checkpoint_at(n).map_err(audit_failed)?
+            }
+            _ => None,
+        };
+        Ok(server::anchor_standing(
+            &text,
+            newest.as_ref(),
+            at_n.as_ref(),
+        ))
     }
 }
 

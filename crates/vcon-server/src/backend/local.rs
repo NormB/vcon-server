@@ -2531,6 +2531,13 @@ impl RegistryTx for LocalRegistryTx<'_> {
         audit::local_tree::newest_server(&self.conn)
     }
 
+    fn server_checkpoint_at(
+        &mut self,
+        n: u64,
+    ) -> Result<Option<audit::server::StoredServer>, AuditError> {
+        audit::local_tree::server_at(&self.conn, n)
+    }
+
     fn server_checkpoints(&mut self) -> Result<Vec<audit::server::StoredServer>, AuditError> {
         audit::local_tree::server_checkpoints(&self.conn)
     }

@@ -128,6 +128,21 @@ pub fn newest_server(registry: &Connection) -> Result<Option<StoredServer>, Audi
     row.map(server_from).transpose()
 }
 
+/// The server checkpoint numbered `n` (server.sqlite), if there is one.
+pub fn server_at(registry: &Connection, n: u64) -> Result<Option<StoredServer>, AuditError> {
+    let Ok(n) = i64::try_from(n) else {
+        return Ok(None);
+    };
+    let row = registry
+        .cached_row(
+            "SELECT n, payload, signature, key_id, at, covered FROM server_checkpoint WHERE n = ?1",
+            [n],
+            server_row,
+        )
+        .optional()?;
+    row.map(server_from).transpose()
+}
+
 /// Every server checkpoint, by n.
 pub fn server_checkpoints(registry: &Connection) -> Result<Vec<StoredServer>, AuditError> {
     let mut rows = registry.prepare_cached(

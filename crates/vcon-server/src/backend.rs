@@ -927,6 +927,13 @@ pub trait RegistryTx {
     ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
         Err(no_tree())
     }
+    /// The server checkpoint numbered `n`, if there is one.
+    fn server_checkpoint_at(
+        &mut self,
+        _n: u64,
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
+        Err(no_tree())
+    }
     /// Every server checkpoint, by n.
     fn server_checkpoints(
         &mut self,
