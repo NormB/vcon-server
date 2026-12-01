@@ -367,9 +367,19 @@ fn note(
 const READ_BACK: u64 = 4096;
 
 /// Appends `line` to the anchor file after its last whole line and syncs
-/// it. A line a crash or a failed write cut part way is dropped first:
+/// it and its directory. A line a crash or a failed write cut part way is
+/// dropped first:
 /// written onto it, the new line would read as the cut one's start.
 pub(super) fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    append_line_with(path, line, &sync_dir)
+}
+
+/// `append_line`, syncing the file's directory with `sync_dir`.
+pub(super) fn append_line_with(
+    path: &Path,
+    line: &str,
+    sync_dir: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -380,7 +390,24 @@ pub(super) fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     file.set_len(whole)?;
     file.seek(SeekFrom::Start(whole))?;
     file.write_all(format!("{line}\n").as_bytes())?;
-    file.sync_all()
+    file.sync_all()?;
+    // The file's entry in its directory: without it a power cut after the
+    // first line can lose the file. Every line, so a failed sync is tried
+    // again by the next.
+    sync_dir(anchor_dir(path))
+}
+
+/// The directory that holds `path`'s entry: its parent, or the current
+/// directory for a bare file name.
+pub(super) fn anchor_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Syncs directory `dir`, so an entry made in it lasts a power cut.
+pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
 }
 
 /// The length of `file`'s whole lines: up to and with its last newline,

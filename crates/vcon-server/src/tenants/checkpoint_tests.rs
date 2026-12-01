@@ -1537,3 +1537,89 @@ fn an_anchor_line_whose_checkpoint_server_sqlite_lost_differs() {
         "no checkpoint 1 to match the line"
     );
 }
+
+// The anchor file's directory is synced after each line, so the file's
+// entry lasts a power cut after its first line (F5).
+
+/// Appends `line` to `path`, recording each directory synced and the
+/// file's text at that moment.
+fn append_recorded(
+    path: &Path,
+    line: &str,
+) -> (std::io::Result<()>, Vec<(std::path::PathBuf, String)>) {
+    let synced = std::cell::RefCell::new(Vec::new());
+    let result = super::checkpoint::append_line_with(path, line, &|dir| {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        synced.borrow_mut().push((dir.to_path_buf(), text));
+        Ok(())
+    });
+    (result, synced.into_inner())
+}
+
+#[test]
+fn the_new_anchor_files_directory_is_synced_after_its_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    let (result, synced) = append_recorded(&path, "one");
+    assert!(result.is_ok(), "appended: {result:?}");
+    assert_eq!(
+        synced,
+        vec![(dir.path().to_path_buf(), "one\n".to_owned())],
+        "the directory once, after the line is in the file"
+    );
+}
+
+#[test]
+fn the_directory_is_synced_after_every_line() {
+    // A directory sync that failed once is tried again by the next line.
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    append_recorded(&path, "one").0.expect("first");
+    let (result, synced) = append_recorded(&path, "two");
+    assert!(result.is_ok(), "appended: {result:?}");
+    assert_eq!(
+        synced,
+        vec![(dir.path().to_path_buf(), "one\ntwo\n".to_owned())],
+        "synced again"
+    );
+}
+
+#[test]
+fn a_failed_directory_sync_fails_the_append() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    let result = super::checkpoint::append_line_with(&path, "one", &|_| {
+        Err(std::io::Error::other("sync failed"))
+    });
+    assert!(
+        result.is_err(),
+        "the tick logs it and tries again: {result:?}"
+    );
+}
+
+#[test]
+fn a_directory_that_cannot_be_opened_does_not_sync() {
+    let dir = tempfile::tempdir().expect("dir");
+    assert!(
+        super::checkpoint::sync_dir(&dir.path().join("gone")).is_err(),
+        "a missing directory is an error"
+    );
+    assert!(
+        super::checkpoint::sync_dir(dir.path()).is_ok(),
+        "a directory syncs"
+    );
+}
+
+#[test]
+fn the_anchor_files_directory_is_its_parent_or_the_current_one() {
+    assert_eq!(
+        super::checkpoint::anchor_dir(Path::new("/var/lib/anchor/anchor.log")),
+        Path::new("/var/lib/anchor"),
+        "the parent"
+    );
+    assert_eq!(
+        super::checkpoint::anchor_dir(Path::new("anchor.log")),
+        Path::new("."),
+        "a bare name is in the current directory"
+    );
+}
