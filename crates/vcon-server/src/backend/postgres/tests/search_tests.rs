@@ -50,7 +50,7 @@ mod on_a_server {
             None,
             Arc::new(OsFs),
             clock.clone(),
-            true,
+            Some(crate::store::pending::Writers::None),
         )
         .expect("opens");
         Tenant {
