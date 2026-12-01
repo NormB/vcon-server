@@ -7,6 +7,8 @@ mod on_a_server {
     use std::sync::Arc;
 
     use serde_json::{Value, json};
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
     use uuid::Uuid;
 
     use super::super::super::catalog::{Database, PgCatalog};
@@ -78,11 +80,36 @@ mod on_a_server {
         format!("01a07da8-c2bb-83e5-b9a2-{n:012x}")
     }
 
-    /// Stores vCon `n` at `n` minutes after START, so newest first is the
-    /// order of `n` down; ties are the list's own order, which differs by
-    /// backend.
+    /// One minute, in the nanoseconds the catalog's clock is stepped by.
+    const MINUTE_NANOS: i64 = 60_000_000_000;
+
+    /// The database's clock now, to the second: a stored time is the
+    /// database's, not this host's (main 6a1a085), so the window is built
+    /// around it.
+    fn base(t: &Tenant) -> OffsetDateTime {
+        t.store
+            .catalog_time()
+            .expect("the database's clock")
+            .replace_nanosecond(0)
+            .expect("a whole second")
+    }
+
+    /// The window of [`search`]: the hour before and after `base`, as the
+    /// request and the record write it.
+    fn window(base: OffsetDateTime) -> (String, String) {
+        let text = |at: OffsetDateTime| at.format(&Rfc3339).expect("RFC 3339");
+        (
+            text(base - time::Duration::hours(1)),
+            text(base + time::Duration::hours(1)),
+        )
+    }
+
+    /// Stores vCon `n` at `n` minutes past the database's clock, so newest
+    /// first is the order of `n` down; ties are the list's own order,
+    /// which differs by backend.
     fn stored(t: &Tenant, n: u32, subject: &str) -> VersionId {
         t.clock.set(START + time::Duration::minutes(i64::from(n)));
+        t.store.step_clock(vec![i64::from(n) * MINUTE_NANOS]);
         let (found, body) = vcon(&uuid(n), subject);
         let Ok(Created::New(version)) = t.store.create(&t.caller, &found, &body) else {
             panic!("vCon {n} is new")
@@ -90,21 +117,23 @@ mod on_a_server {
         version
     }
 
-    /// A search for `text` over the hour around START, with `extra` fields.
-    fn search(t: &Tenant, text: &str, extra: &Value) -> Found {
+    /// A search for `text` over the hour around `base`, with `extra`
+    /// fields.
+    fn search(t: &Tenant, base: OffsetDateTime, text: &str, extra: &Value) -> Found {
         let settings = Settings {
             enabled: true,
             ..Settings::DEFAULT
         };
+        let (since, until) = window(base);
         let mut body = json!({
             "text": text,
-            "since": "2026-10-23T11:00:00Z",
-            "until": "2026-10-23T13:00:00Z",
+            "since": since,
+            "until": until,
         });
         if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
             body.extend(extra.clone());
         }
-        let query = Query::from_json(&body, &settings, START).expect("a query");
+        let query = Query::from_json(&body, &settings, base).expect("a query");
         t.store
             .search(&t.caller, &query, &settings)
             .expect("a search")
@@ -130,17 +159,49 @@ mod on_a_server {
     }
 
     #[test]
-    fn a_search_on_postgresql_answers_its_hits_and_records_each() {
-        assert_eq!(
-            START,
-            time::macros::datetime!(2026-10-23 12:00 UTC),
-            "the window holds START"
-        );
+    fn the_end_of_a_window_without_until_is_the_databases_clock() {
+        // The route ends a window without `until` at Store::catalog_time:
+        // on PostgreSQL the database's clock, which the stored times are
+        // kept by, never this host's (the test's clock is at START, weeks
+        // before the database's).
         let (_db, t) = tenant();
+        let now = t.store.catalog_time().expect("the database's clock");
+        let wall = OffsetDateTime::now_utc();
+        assert!(
+            (now - wall).abs() < time::Duration::hours(1),
+            "the database's clock ({now}), not the host clock's START ({START})"
+        );
+        let stored_one = stored(&t, 0, "refund");
+        let settings = Settings {
+            enabled: true,
+            ..Settings::DEFAULT
+        };
+        let (since, _) = window(base(&t));
+        let query = Query::from_json(
+            &json!({"text": "refund", "since": since}),
+            &settings,
+            t.store.catalog_time().expect("the database's clock"),
+        )
+        .expect("a query");
+        let found = t
+            .store
+            .search(&t.caller, &query, &settings)
+            .expect("a search");
+        assert_eq!(
+            found.hits.iter().map(|h| h.version).collect::<Vec<_>>(),
+            vec![stored_one],
+            "a vCon stored a moment ago is in the window"
+        );
+    }
+
+    #[test]
+    fn a_search_on_postgresql_answers_its_hits_and_records_each() {
+        let (_db, t) = tenant();
+        let base = base(&t);
         let one = stored(&t, 1, "refund asked");
         stored(&t, 2, "other");
         stored(&t, 3, "refund sent");
-        let found = search(&t, "refund", &json!({}));
+        let found = search(&t, base, "refund", &json!({}));
         assert_eq!(
             hit_uuids(&found),
             vec![uuid(3), uuid(1)],
@@ -160,8 +221,10 @@ mod on_a_server {
         );
         let searches = records(&t, "search");
         assert_eq!(searches.len(), 1, "one search record: {searches:?}");
+        let (since, until) = window(base);
         assert_eq!(
-            searches[0]["target"], "2026-10-23T11:00:00Z/2026-10-23T13:00:00Z",
+            searches[0]["target"],
+            format!("{since}/{until}"),
             "the window, not the text"
         );
     }
@@ -169,6 +232,7 @@ mod on_a_server {
     #[test]
     fn following_next_on_postgresql_covers_the_window_exactly_once() {
         let (_db, t) = tenant();
+        let base = base(&t);
         for n in 1..=5 {
             stored(&t, n, "refund");
         }
@@ -178,7 +242,7 @@ mod on_a_server {
                 Some(next) => json!({"hits": 2, "cursor": next}),
                 None => json!({"hits": 2}),
             };
-            let found = search(&t, "refund", &extra);
+            let found = search(&t, base, "refund", &extra);
             seen.extend(hit_uuids(&found));
             cursor = found.next.map(|c| c.to_string());
             if cursor.is_none() {
@@ -195,13 +259,14 @@ mod on_a_server {
     #[test]
     fn a_deleted_vcon_on_postgresql_is_not_searched() {
         let (_db, t) = tenant();
+        let base = base(&t);
         stored(&t, 1, "refund");
         stored(&t, 2, "refund");
         let gone = Uuid::parse_str(&uuid(2)).expect("a uuid");
         t.store
             .delete(&t.caller, gone, Retention::Years(7))
             .expect("deletes");
-        let found = search(&t, "refund", &json!({}));
+        let found = search(&t, base, "refund", &json!({}));
         assert_eq!(
             (hit_uuids(&found), found.scanned),
             (vec![uuid(1)], 1),
@@ -213,14 +278,15 @@ mod on_a_server {
     fn a_search_on_postgresql_sees_only_its_own_tenant() {
         let (db, database) = database();
         let (a, b) = (tenant_on(&database), tenant_on(&database));
+        let base = base(&a);
         stored(&a, 1, "refund");
-        let found = search(&b, "refund", &json!({}));
+        let found = search(&b, base, "refund", &json!({}));
         assert!(
             found.hits.is_empty() && found.scanned == 0,
             "b sees none of a's: {found:?}"
         );
         assert_eq!(
-            hit_uuids(&search(&a, "refund", &json!({}))),
+            hit_uuids(&search(&a, base, "refund", &json!({}))),
             vec![uuid(1)],
             "a sees its own"
         );
@@ -231,8 +297,14 @@ mod on_a_server {
     #[test]
     fn the_search_text_is_in_no_record_on_postgresql() {
         let (_db, t) = tenant();
+        let base = base(&t);
         stored(&t, 1, "zebra-term");
-        search(&t, "zebra-term", &json!({}));
+        let found = search(&t, base, "zebra-term", &json!({}));
+        assert_eq!(
+            hit_uuids(&found),
+            vec![uuid(1)],
+            "the search ran and hit, so its records were written"
+        );
         let other = PgCatalog::open(t.database.clone(), t.tenant, &t.catalog_key)
             .expect("a second catalog");
         let mut out = Vec::new();

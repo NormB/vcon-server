@@ -1146,10 +1146,19 @@ impl Store {
         read.map(|()| out).map_err(io)
     }
 
-    /// The time by the Store's clock, the one its records are written at:
-    /// where a search that names no end ends.
-    pub(crate) fn now(&self) -> time::OffsetDateTime {
-        self.clock.now()
+    /// The time by the catalog's clock ([`Store::now_in`]), read in a
+    /// transaction of its own: on a database the database's clock, which
+    /// every stored time is kept by; on a data directory this process's.
+    /// Where a search that names no end ends.
+    ///
+    /// # Errors
+    ///
+    /// The catalog's, when the transaction or the reading fails; Damaged
+    /// for a reading no time can hold.
+    pub(crate) fn catalog_time(&self) -> Result<time::OffsetDateTime, StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        let now = self.now_in(tx.as_mut())?;
+        crate::clock::from_nanos(now).ok_or(StoreError::Damaged)
     }
 
     /// Records, in a transaction of its own, an action on the tenant taken

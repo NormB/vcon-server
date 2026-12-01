@@ -129,10 +129,15 @@ The request's fields:
 | `case` | `insensitive` or `sensitive` | `insensitive` |
 | `parts` | Any of `parties`, `subject`, `dialog`, `analysis` | all four |
 | `since` | Start of the window, RFC 3339, by first stored time, included | required |
-| `until` | End of the window, RFC 3339, not included | now |
+| `until` | End of the window, RFC 3339, not included | now, by the catalog's clock |
 | `scan` | vCons to scan in this call, 1 to `search.max_scan` | `search.max_scan` |
 | `hits` | Hits to answer in this call, 1 to `search.max_hits` | `search.max_hits` |
 | `cursor` | The `next` of an earlier answer, to go on | none |
+
+The catalog's clock is the one the stored times are kept by. With a
+PostgreSQL catalog it is the database server's clock, so a vCon that another
+server stored a moment ago is inside a window without `until`, even when this
+host's clock is behind. With a data directory it is this server's clock.
 
 An answer that stops before the window's end (`stopped` is `scan`, `hits`,
 `bytes` or `time`) carries `next`: send the same request again with `cursor`

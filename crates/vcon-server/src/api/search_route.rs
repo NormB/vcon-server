@@ -78,7 +78,16 @@ pub(crate) async fn searched(
         }
         Err(Refused::Busy) => return Err(counted(store, key, Problem::SearchBusy, None).await),
     };
-    let query = Query::from_json(body, &settings, store.now())
+    // A window that names no end ends at the catalog's clock: on a
+    // database the database's, which every stored time is kept by, so a
+    // vCon another server stored a moment ago is inside it whatever this
+    // host's clock says.
+    let now = {
+        let store = Arc::clone(&store);
+        blocking(move || store.catalog_time()).await
+    }
+    .map_err(|error| Unanswered::unrecorded(Problem::Store(error)))?;
+    let query = Query::from_json(body, &settings, now)
         .map_err(|_| Unanswered::unrecorded(Problem::BadQuery))?;
     let query = held(query, answer_bytes);
     let who = StoreCaller { key };

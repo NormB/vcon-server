@@ -242,6 +242,58 @@ async fn a_window_without_until_ends_at_the_servers_clock() {
     );
 }
 
+/// One hour, in the nanoseconds the catalog's clock is stepped by.
+const HOUR_NANOS: i64 = 3_600_000_000_000;
+
+#[tokio::test]
+async fn a_window_without_until_ends_at_the_catalogs_clock() {
+    // A database keeps stored times by its own clock, which can be ahead
+    // of this host's: the default end is that clock, or a vCon stored a
+    // moment ago by another server would be outside the window.
+    let s = server().await;
+    store(&s, 1, "refund", "x").await;
+    s.tenants
+        .store(s.tenant)
+        .expect("its store")
+        .step_clock(vec![HOUR_NANOS]);
+    let got = found(&s, &reader(&s), &json!({"text": "refund", "since": SINCE})).await;
+    let until = got["window"]["until"].as_str().expect("a time");
+    assert!(
+        until.starts_with("2026-10-23T13:00:00"),
+        "the catalog's clock, an hour past this host's, ends the window: {until}"
+    );
+    assert_eq!(
+        hit_uuids(&got),
+        vec![uuid(1)],
+        "stored before the catalog's now"
+    );
+}
+
+#[tokio::test]
+async fn a_catalog_clock_behind_this_hosts_ends_the_window_before_a_later_vcon() {
+    // The other way: a vCon stored at the catalog's clock is outside a
+    // window that ends at an earlier reading of it, whatever this host's
+    // clock says.
+    let s = server().await;
+    s.clock.set(START + time::Duration::hours(1));
+    store(&s, 1, "refund", "x").await;
+    s.tenants
+        .store(s.tenant)
+        .expect("its store")
+        .step_clock(vec![-2 * HOUR_NANOS]);
+    let got = found(&s, &reader(&s), &json!({"text": "refund", "since": SINCE})).await;
+    let until = got["window"]["until"].as_str().expect("a time");
+    assert!(
+        until.starts_with("2026-10-23T11:00:00"),
+        "the catalog's clock, two hours behind this host's, ends the window: {until}"
+    );
+    assert_eq!(
+        hit_uuids(&got),
+        Vec::<String>::new(),
+        "stored after the window's end"
+    );
+}
+
 #[tokio::test]
 async fn a_regular_expression_and_the_parts_asked_are_honored() {
     let s = server().await;
