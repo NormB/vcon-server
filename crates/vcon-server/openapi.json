@@ -4723,7 +4723,7 @@
       "put": {
         "operationId": "setTenantLimits",
         "summary": "Set a tenant's own request rates and storage quota",
-        "description": "Needs a key with the admin scope. Each member the body names is set: a number is the tenant's own value, `none` removes the limit for this tenant, and null returns it to the server's value. A member the body leaves out keeps its value. The change is in force on this server at once and on every other server of the registry within 10 seconds.",
+        "description": "Needs a key with the admin scope. Each member the body names is set: a number is the tenant's own value, `none` removes the limit for this tenant, and null returns it to the server's value. A burst is a number or null, never `none`, and needs a rate of the tenant's own, set in the same body or before: a burst without its rate is 422 invalid-body. A member the body leaves out keeps its value. The change is in force on this server at once and on every other server of the registry within 10 seconds.",
         "security": [
           {
             "bearer": []
@@ -6295,7 +6295,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 1000000
               },
               {
                 "type": "string",
@@ -6312,13 +6313,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "none"
-                ]
+                "minimum": 1,
+                "maximum": 1000000
               },
               {
                 "type": "null"
@@ -6329,7 +6325,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 1000000
               },
               {
                 "type": "string",
@@ -6346,13 +6343,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "none"
-                ]
+                "minimum": 1,
+                "maximum": 1000000
               },
               {
                 "type": "null"
@@ -6363,7 +6355,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 9223372036854775807
               },
               {
                 "type": "string",
@@ -6380,7 +6373,8 @@
             "oneOf": [
               {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "maximum": 9223372036854775807
               },
               {
                 "type": "string",

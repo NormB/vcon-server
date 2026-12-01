@@ -6184,6 +6184,69 @@ mod openapi_description {
         );
     }
 
+    /// A change of one tenant limit alone, with the rate a burst needs.
+    fn one_limit(name: crate::limits::Name, value: serde_json::Value) -> serde_json::Value {
+        use crate::limits::Name;
+        let mut body = serde_json::Map::new();
+        let rate = match name {
+            Name::RateBurst => Some("rate"),
+            Name::KeyBurst => Some("key_rate"),
+            _ => None,
+        };
+        if let Some(rate) = rate {
+            body.insert(rate.to_owned(), 1.into());
+        }
+        body.insert(name.as_str().to_owned(), value);
+        body.into()
+    }
+
+    /// API-FUZZ-11 (found by the API schema fuzz on 2026-12-01: a vcons of
+    /// 9223372036854775808 was 422 invalid-body): each value of a tenant's
+    /// limits change is described with the bounds the server takes, and
+    /// `none` only where the server takes it.
+    #[test]
+    fn each_tenant_limit_is_described_with_the_bounds_the_server_takes() {
+        let properties = &document()["components"]["schemas"]["TenantLimitsChange"]["properties"];
+        let current = crate::limits::TenantLimits::default();
+        for name in crate::limits::Name::ALL {
+            let branches = properties[name.as_str()]["oneOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{}: a oneOf", name.as_str()));
+            let number = branches
+                .iter()
+                .find(|b| b["type"] == "integer")
+                .unwrap_or_else(|| panic!("{}: an integer branch", name.as_str()));
+            let least = number["minimum"].as_u64().expect("a minimum");
+            let most = number["maximum"]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{}: no maximum in {number}", name.as_str()));
+            for (value, taken) in [(least, true), (least - 1, false), (most, true)] {
+                assert_eq!(
+                    current.changed(&one_limit(name, value.into())).is_ok(),
+                    taken,
+                    "{} = {value}",
+                    name.as_str()
+                );
+            }
+            if let Some(over) = most.checked_add(1) {
+                assert!(
+                    current.changed(&one_limit(name, over.into())).is_err(),
+                    "{} = {over} is past the maximum and refused",
+                    name.as_str()
+                );
+            }
+            let described = branches
+                .iter()
+                .any(|b| b["enum"] == serde_json::json!(["none"]));
+            assert_eq!(
+                current.changed(&one_limit(name, "none".into())).is_ok(),
+                described,
+                "{}: none is described exactly where it is taken",
+                name.as_str()
+            );
+        }
+    }
+
     #[test]
     fn a_vcon_sent_as_json_is_described_as_one_object() {
         for (path, method) in [("/vcons", "post"), ("/vcons/{uuid}", "put")] {

@@ -66,6 +66,13 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403",
 include-name = "POST /tenant/keys"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
 
+# 422: a burst needs a rate of the tenant's own, in the same body or set
+# before (TenantLimits::check_bursts); a schema cannot read what is
+# stored.
+[[operations]]
+include-name = "PUT /admin/tenants/{id}/limits"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+
 # 413: a report body is read up to 16 KiB (csp_report.rs BODY_LIMIT); a
 # schema states no size in bytes.
 [[operations]]

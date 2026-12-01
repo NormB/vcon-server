@@ -160,7 +160,8 @@ CI runs every command on this page against a live server, after
 An operator can give one tenant values of its own over the server's:
 `rate`, `rate_burst`, `key_rate`, `key_burst`, `bytes` and `vcons`, the
 names of the configuration's keys. Each is a number, `none` for no limit
-for that tenant, or `default` for the server's value. The command line's
+for that tenant (a rate or a quota; a burst is a number), or `default` for
+the server's value. The command line's
 `vcon-server tenant limits` runs beside the server, and the operator route
 `PUT /admin/tenants/{id}/limits` takes the same names in a JSON body, with
 null for `default`; both make the same change and record `tenant_limits`

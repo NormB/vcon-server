@@ -497,7 +497,8 @@ ADDED = {
     "400": {("GET", "/vcons/{uuid}"), ("GET", "/legal/vcons/{uuid}"),
             ("GET", "/legal/vcons/{uuid}/versions/{version}")},
     "422": {("POST", "/vcons"), ("PUT", "/vcons/{uuid}"), ("PUT", "/tenant/settings"),
-            ("POST", "/admin/tenants/{id}/keys"), ("POST", "/tenant/keys")},
+            ("POST", "/admin/tenants/{id}/keys"), ("POST", "/tenant/keys"),
+            ("PUT", "/admin/tenants/{id}/limits")},
     "406": {("POST", "/mcp")},
     # The 16 KiB limit of a CSP report body (csp_report.rs BODY_LIMIT).
     "413": {("POST", "/console/csp-report")},
@@ -555,6 +556,18 @@ class Settings(unittest.TestCase):
 
     def test_every_check_is_enabled_by_the_file(self):
         self.assertIs(self.config()["checks"]["enabled"], True, "every check, as --checks all did")
+
+    def test_a_limits_change_may_be_422_for_a_burst_without_its_rate(self):
+        # A burst needs a rate of the tenant's own, in the same body or
+        # set before (TenantLimits::check_bursts); a schema cannot read
+        # what is stored. The operation's description states it.
+        name = "PUT /admin/tenants/{id}/limits"
+        entries = [e for e in self.config()["operations"] if e["include-name"] == name]
+        self.assertEqual(len(entries), 1, f"{name}: one entry")
+        got = entries[0]["checks"]["positive_data_acceptance"]["expected-statuses"]
+        self.assertIn("422", got, f"{name}: 422 may answer schema-valid data")
+        put = DOC["paths"]["/admin/tenants/{id}/limits"]["put"]["description"]
+        self.assertIn("a burst without its rate is 422", put, "the rule is in the description")
 
     def test_a_missing_if_match_may_be_428(self):
         # RFC 6585: 428 is the answer to a request that must be
