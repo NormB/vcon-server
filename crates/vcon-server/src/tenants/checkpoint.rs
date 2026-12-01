@@ -28,8 +28,9 @@ pub struct TickReport {
 
 impl Tenants {
     /// One tick of the checkpoint job: each tenant's log, then the admin
-    /// log, each in a transaction of its own, and, when any was made, the
-    /// server checkpoint over every log's newest, in the registry. Its
+    /// log, each in a transaction of its own, and, when what it would cover
+    /// differs from what the newest one covers, the server checkpoint over
+    /// every log's newest, in the registry. Its
     /// line is printed, and appended to `anchor`, only after its commit
     /// returned. `stopping` is asked before each tenant.
     pub fn checkpoint_tick(
@@ -89,7 +90,12 @@ impl Tenants {
             admin,
             held(Log::Admin.into()),
         );
-        if report.made == 0 && previous.is_some() {
+        // Not only when a log made a checkpoint: one a crash or a failed
+        // commit left uncovered is covered now, though every log is idle.
+        if previous
+            .as_ref()
+            .is_some_and(|p| server::covers_the_same(p, &covered))
+        {
             return report;
         }
         if covered.is_empty() {

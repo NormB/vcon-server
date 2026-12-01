@@ -219,13 +219,12 @@ pub fn covered_from(bytes: &[u8]) -> Option<Vec<Covered>> {
 /// here), signed by `signer`.
 pub fn make(
     previous: Option<&StoredServer>,
-    mut covered: Vec<Covered>,
+    covered: Vec<Covered>,
     deployment: [u8; 16],
     at: String,
     signer: &Signer,
 ) -> Result<StoredServer, PayloadError> {
-    covered.sort();
-    covered.dedup_by_key(|c| c.log);
+    let covered = in_order(covered);
     let (n, prev) = match previous {
         Some(stored) => {
             let payload = ServerPayload::from_bytes(&stored.payload)?;
@@ -254,6 +253,19 @@ pub fn make(
         at,
         covered,
     })
+}
+
+/// Whether a server checkpoint over `covered` would cover what `previous`
+/// covers: the same logs at the same checkpoints, in any order.
+pub fn covers_the_same(previous: &StoredServer, covered: &[Covered]) -> bool {
+    previous.covered == in_order(covered.to_vec())
+}
+
+/// `covered` as a server checkpoint holds it: by log, one entry each.
+fn in_order(mut covered: Vec<Covered>) -> Vec<Covered> {
+    covered.sort();
+    covered.dedup_by_key(|c| c.log);
+    covered
 }
 
 /// How a log stands against the newest server checkpoint.

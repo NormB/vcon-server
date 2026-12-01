@@ -1380,3 +1380,101 @@ fn a_tenant_not_covered_is_whole_without_being_read() {
         "nothing to compare"
     );
 }
+
+// A log checkpoint no server checkpoint covers (TLA+ finding 3): the next
+// tick covers it, even when every log is idle by then.
+
+/// A tenant checkpoint made as a tick makes it, with no server
+/// checkpoint after it: what a crash between the two commits leaves.
+fn checkpoint_alone(f: &Fixture, id: TenantId) {
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .checkpoint(&crate::audit::tree::Job {
+            deployment: [0; 16],
+            close_after: CLOSE_AFTER,
+            close_limit: crate::audit::tree::CLOSE_LIMIT,
+        })
+        .expect("a checkpoint the server checkpoint has not seen");
+}
+
+#[test]
+fn a_checkpoint_a_crash_left_uncovered_is_covered_by_the_next_idle_tick() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    record(&f, id);
+    checkpoint_alone(&f, id);
+    let report = tick(&f);
+    assert_eq!(report.made, 0, "every log idle: {report:?}");
+    assert!(report.line.is_some(), "a server checkpoint: {report:?}");
+    assert_eq!(
+        covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(id)).map(|c| (c.n, c.hash)),
+        newest(&f, id),
+        "it covers the tenant's newest checkpoint"
+    );
+}
+
+#[test]
+fn a_checkpoint_whose_server_checkpoint_failed_is_covered_by_the_next_tick() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    record(&f, id);
+    f.tenants
+        .fail_registry_commit(1, crate::backend::CommitError::RolledBack);
+    let failed = tick(&f);
+    assert_eq!(
+        failed.line, None,
+        "the server checkpoint failed: {failed:?}"
+    );
+    let report = tick(&f);
+    assert!(report.line.is_some(), "made by the next tick: {report:?}");
+    assert_eq!(
+        covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(id)).map(|c| (c.n, c.hash)),
+        newest(&f, id),
+        "it covers the tenant's newest checkpoint"
+    );
+}
+
+#[test]
+fn a_tenant_put_back_to_before_an_uncovered_checkpoint_is_behind_after_a_tick() {
+    // The model's example: the checkpoint the crash left uncovered, then
+    // idle ticks, then the catalog put back to the copy before it.
+    let f = fixture();
+    let id = made(&f, "acme");
+    let dir = f.tenants_dir().join(id.to_string());
+    record(&f, id);
+    tick(&f);
+    f.tenants.forget_store(id);
+    let older = copy_catalog(&dir);
+    record(&f, id);
+    checkpoint_alone(&f, id);
+    tick(&f);
+    tick(&f);
+    f.tenants.forget_store(id);
+    put_back(&dir, &older);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Behind)],
+        "the restore is seen"
+    );
+}
+
+#[test]
+fn a_tick_whose_failed_log_keeps_its_entry_makes_no_server_checkpoint() {
+    // Nothing a server checkpoint would cover changed: the failed log's
+    // entry is the one held, the other log is idle.
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    unreadable(&f, b);
+    let report = tick(&f);
+    assert_eq!(report.failed, 1, "beta failed: {report:?}");
+    assert_eq!(report.line, None, "nothing new to cover: {report:?}");
+    assert_eq!(servers(&f.conn()).len(), 1, "still one");
+}

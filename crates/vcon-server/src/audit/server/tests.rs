@@ -4,8 +4,8 @@
 
 use super::{
     COVERED_LEN, Covered, LogKey, ServerPayload, Standing, StoredServer, anchor_standing,
-    checkpoint_line, covered_bytes, covered_from, inclusion_proof, key_line, make, standing,
-    verify_inclusion,
+    checkpoint_line, covered_bytes, covered_from, covers_the_same, inclusion_proof, key_line, make,
+    standing, verify_inclusion,
 };
 use crate::audit::chain::{self, Frontier, Hash, Log, sha256};
 use crate::audit::checkpoint::{PayloadError, Signer, verify_signature};
@@ -593,6 +593,59 @@ fn an_anchor_line_with_a_changed_hash_differs() {
         Standing::Differs,
         "the hash is compared"
     );
+}
+
+// Whether a tick's logs cover what the newest server checkpoint covers
+// (TLA+ finding 3): a server checkpoint is made whenever they do not.
+
+#[test]
+fn the_same_logs_in_another_order_cover_the_same() {
+    let mut reordered = three();
+    reordered.reverse();
+    assert!(
+        covers_the_same(&first(), &reordered),
+        "the order a tick finds the logs in is not a change"
+    );
+    assert!(covers_the_same(&first(), &three()), "as made");
+}
+
+#[test]
+fn a_log_named_twice_covers_the_same_as_once() {
+    let mut twice = three();
+    twice.push(three()[0]);
+    assert!(
+        covers_the_same(&first(), &twice),
+        "make keeps one entry per log"
+    );
+}
+
+#[test]
+fn a_log_further_on_does_not_cover_the_same() {
+    let mut further = three();
+    further[0].n += 1;
+    assert!(
+        !covers_the_same(&first(), &further),
+        "a newer checkpoint of one log is a change"
+    );
+}
+
+#[test]
+fn another_checkpoint_at_the_same_place_does_not_cover_the_same() {
+    let mut other = three();
+    other[1].hash = [0xee; 32];
+    assert!(
+        !covers_the_same(&first(), &other),
+        "the hash is compared, not only n"
+    );
+}
+
+#[test]
+fn a_log_more_or_fewer_does_not_cover_the_same() {
+    let mut more = three();
+    more.push(covered(tenant(0x50), 1, 4));
+    assert!(!covers_the_same(&first(), &more), "a log added");
+    let fewer = three()[..2].to_vec();
+    assert!(!covers_the_same(&first(), &fewer), "a log gone");
 }
 
 // The lines GET /audit/checkpoints and GET /audit/checkpoint-keys serve.
