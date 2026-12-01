@@ -1,7 +1,7 @@
 +++
 title = "The vcon library"
 description = "Read, check and write vCons in your own Rust code with the vcon crate."
-weight = 56
+weight = 57
 
 [extra]
 group = "reference"

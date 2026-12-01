@@ -1,7 +1,7 @@
 +++
 title = "Command line"
 description = "Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server."
-weight = 54
+weight = 55
 
 [extra]
 group = "reference"

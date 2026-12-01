@@ -2966,6 +2966,71 @@ pub(crate) mod tests {
         assert_eq!(get_entry_status(&f), 503);
     }
 
+    /// The quota of one byte: every new version is past it.
+    fn one_byte() -> Quota {
+        Quota {
+            bytes: Some(1),
+            vcons: None,
+        }
+    }
+
+    // The quota is checked before the wrap, in create and in replace: a
+    // write the quota refuses takes no wrap from the reserve and reserves
+    // none. So a replace both past its quota and at its key's wrap limit
+    // answers 507, not 503.
+    #[test]
+    fn a_replace_past_its_quota_at_the_wrap_limit_is_refused_for_the_quota() {
+        let mut f = fixture();
+        let (found, old) = stored(&f, "first");
+        f.store
+            .conn()
+            .execute("UPDATE key_use SET wraps = ?1", [1_i64 << 32])
+            .expect("at the limit");
+        restart(&mut f);
+        let (_, newer) = vcon(UUID, "second");
+        let refused = f
+            .store
+            .replace_within(&f.caller, old, &found, &newer, one_byte());
+        assert!(
+            matches!(refused, Err(StoreError::OverQuota(_))),
+            "the quota answers before the wrap limit, got {refused:?}"
+        );
+        assert_eq!(get_entry_status(&f), 507, "the record says 507");
+    }
+
+    #[test]
+    fn a_replace_past_its_quota_reserves_no_wrap() {
+        let mut f = fixture();
+        let (found, old) = stored(&f, "first");
+        // A restart drops the reserve the create left: a replace that took
+        // a wrap now would reserve a new block.
+        restart(&mut f);
+        let before = wraps(&f.store);
+        let (_, newer) = vcon(UUID, "second");
+        let refused = f
+            .store
+            .replace_within(&f.caller, old, &found, &newer, one_byte());
+        assert!(
+            matches!(refused, Err(StoreError::OverQuota(_))),
+            "past the quota, got {refused:?}"
+        );
+        assert_eq!(wraps(&f.store), before, "no wrap was reserved");
+        assert_eq!(get_entry_status(&f), 507, "the record says 507");
+    }
+
+    #[test]
+    fn a_create_past_its_quota_reserves_no_wrap() {
+        let f = fixture();
+        let (found, body) = vcon(UUID, "first");
+        let refused = f.store.create_within(&f.caller, &found, &body, one_byte());
+        assert!(
+            matches!(refused, Err(StoreError::OverQuota(_))),
+            "past the quota, got {refused:?}"
+        );
+        assert_eq!(wraps(&f.store), 0, "no wrap was reserved");
+        assert_eq!(get_entry_status(&f), 507, "the record says 507");
+    }
+
     #[test]
     fn of_two_replaces_racing_on_one_version_the_second_to_commit_loses() {
         let f = Arc::new(fixture());
