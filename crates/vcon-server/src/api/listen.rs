@@ -12,7 +12,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
-use axum::http::Version;
+use axum::http::header::CONNECTION;
+use axum::http::{HeaderValue, Version};
 use axum::middleware::{self, Next};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
@@ -261,8 +262,25 @@ async fn connection(tcp: TcpStream, acceptor: TlsAcceptor, app: Router, limits: 
                     request.extensions_mut().insert(Peer(peer));
                 }
                 let request_in_flight = seen.begin(request.version() == Version::HTTP_2);
+                // An HTTP/1 request's body is watched to its end, so an
+                // answer given before it is read says the connection ends.
+                let watched =
+                    request.version() < Version::HTTP_2 && !request.body().is_end_stream();
+                let request = if watched {
+                    seen.set_body_unread(true);
+                    let held = seen.clone();
+                    request.map(|body| Body::new(Reading { body, held }))
+                } else {
+                    request
+                };
+                let held = seen.clone();
                 async move {
-                    let answer = next.run(request).await;
+                    let mut answer = next.run(request).await;
+                    if watched && held.body_unread() {
+                        answer
+                            .headers_mut()
+                            .insert(CONNECTION, HeaderValue::from_static("close"));
+                    }
                     answer.map(|body| {
                         Body::new(Answering {
                             body,
@@ -377,6 +395,42 @@ impl HttpBody for Answering {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
         Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// A request body on an HTTP/1 connection, telling the connection's
+/// [`Held`] when it has been read to its end. An answer given before then
+/// says `Connection: close`: hyper 1.12 (proto/h1/dispatch.rs poll_read,
+/// then proto/h1/conn.rs poll_drain_or_close_read) ends such a connection
+/// unless the rest of the body is already at hand, and it decides that
+/// after the answer's head is written, so the head would not say so and a
+/// client would send its next request on a connection that is gone.
+struct Reading {
+    body: Body,
+    held: Arc<Held>,
+}
+
+impl HttpBody for Reading {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
+        let frame = Pin::new(&mut self.body).poll_frame(cx);
+        if matches!(frame, Poll::Ready(None)) || self.body.is_end_stream() {
+            self.held.set_body_unread(false);
+        }
+        frame
     }
 
     fn is_end_stream(&self) -> bool {
@@ -608,6 +662,26 @@ mod tests {
         };
         let app = Router::new()
             .route("/ping", get(|| async { "pong" }))
+            // An answer given before the body is read, as the server's
+            // refusals are (401, 403, 413 by length, 429).
+            .route(
+                "/refuse/{status}",
+                axum::routing::post(
+                    |axum::extract::Path(status): axum::extract::Path<u16>| async move {
+                        (
+                            axum::http::StatusCode::from_u16(status).expect("a status"),
+                            "no",
+                        )
+                    },
+                ),
+            )
+            // An answer given after the whole body is read.
+            .route(
+                "/read",
+                axum::routing::post(
+                    |body: axum::body::Bytes| async move { body.len().to_string() },
+                ),
+            )
             .route(
                 "/slow",
                 get(|| async {
@@ -1107,6 +1181,173 @@ mod tests {
             answer.starts_with("HTTP/1.1 200 OK"),
             "answered first: {answer}"
         );
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    // An answer given before the request's body is read. hyper (1.12,
+    // proto/h1/conn.rs poll_drain_or_close_read) then ends the connection
+    // unless the rest of the body is already at hand, after the answer's
+    // head is written: an answer that does not say so is one a client
+    // reuses, and its next request finds the connection gone (the API
+    // schema fuzz's SSLError "EOF occurred in violation of protocol", CI
+    // run 46700414234).
+
+    /// The head of the next answer on `stream`, its body read past by its
+    /// content-length.
+    async fn answer_head(stream: &mut (impl AsyncReadExt + Unpin)) -> String {
+        let mut read = Vec::new();
+        let mut byte = [0; 1];
+        while !read.ends_with(b"\r\n\r\n") {
+            let n = tokio::time::timeout(PATIENCE, stream.read(&mut byte))
+                .await
+                .expect("an answer in time")
+                .expect("an answer, not an error");
+            assert_eq!(n, 1, "the connection ended inside an answer's head");
+            read.push(byte[0]);
+        }
+        let head = String::from_utf8(read).expect("a head in ASCII");
+        let length: usize = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse().expect("a length"))
+            })
+            .expect("a content-length");
+        let mut body = vec![0; length];
+        tokio::time::timeout(PATIENCE, stream.read_exact(&mut body))
+            .await
+            .expect("the body in time")
+            .expect("the body");
+        head
+    }
+
+    /// Whether `head` says the connection ends after it.
+    fn says_close(head: &str) -> bool {
+        head.lines().any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.eq_ignore_ascii_case("connection")
+                    && value.trim().eq_ignore_ascii_case("close")
+            })
+        })
+    }
+
+    /// The refusals the server answers before it reads a body.
+    const REFUSALS: [u16; 4] = [401, 403, 413, 429];
+
+    #[tokio::test]
+    async fn an_answer_before_the_body_arrives_says_the_connection_ends() {
+        let s = running(NEVER, vec![]).await;
+        for status in REFUSALS {
+            let mut c = s.tls(b"http/1.1").await;
+            // The head alone: the body is still to come when the answer
+            // is given, as when a client writes them apart.
+            c.write_all(
+                format!(
+                    "POST /refuse/{status} HTTP/1.1\r\nhost: localhost\r\ncontent-length: 10\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("sent");
+            let head = answer_head(&mut c).await;
+            assert!(
+                head.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{status}: answered: {head}"
+            );
+            assert!(
+                says_close(&head),
+                "{status}: the answer says the connection ends, so it is not reused: {head}"
+            );
+            let mut rest = Vec::new();
+            let ended = tokio::time::timeout(PATIENCE, c.read_to_end(&mut rest))
+                .await
+                .expect("the server ends the connection");
+            assert!(
+                ended.is_ok() && rest.is_empty(),
+                "{status}: ended in order, with TLS's close_notify: {ended:?} after {rest:?}"
+            );
+        }
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_a_large_body_on_a_kept_connection_says_the_connection_ends() {
+        let s = running(NEVER, vec![]).await;
+        let body = vec![b'x'; 100 * 1024];
+        for status in REFUSALS {
+            let mut c = s.tls(b"http/1.1").await;
+            let mut request = format!(
+                "POST /refuse/{status} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            request.extend_from_slice(&body);
+            c.write_all(&request).await.expect("sent");
+            let head = answer_head(&mut c).await;
+            assert!(
+                head.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{status}: answered: {head}"
+            );
+            assert!(
+                says_close(&head),
+                "{status}: 100 KiB left unread: the answer says the connection ends: {head}"
+            );
+        }
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_body_read_whole_keeps_the_connection_for_the_next_request() {
+        let s = running(NEVER, vec![]).await;
+        let body = vec![b'x'; 100 * 1024];
+        let mut c = s.tls(b"http/1.1").await;
+        for _ in 0..2 {
+            let mut request = format!(
+                "POST /read HTTP/1.1\r\nhost: localhost\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            )
+            .into_bytes();
+            request.extend_from_slice(&body);
+            c.write_all(&request).await.expect("sent");
+            let head = answer_head(&mut c).await;
+            assert!(head.starts_with("HTTP/1.1 200 "), "read whole: {head}");
+            assert!(!says_close(&head), "the connection is kept: {head}");
+        }
+        c.write_all(b"GET /ping HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .await
+            .expect("sent");
+        let head = answer_head(&mut c).await;
+        assert!(
+            head.starts_with("HTTP/1.1 200 "),
+            "the next request on it is answered: {head}"
+        );
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_request_without_a_body_keeps_the_connection() {
+        let s = running(NEVER, vec![]).await;
+        let mut c = s.tls(b"http/1.1").await;
+        for status in REFUSALS {
+            c.write_all(
+                format!(
+                    "POST /refuse/{status} HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("sent");
+            let head = answer_head(&mut c).await;
+            assert!(
+                head.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{status}: answered: {head}"
+            );
+            assert!(
+                !says_close(&head),
+                "{status}: nothing was left unread, so the connection is kept: {head}"
+            );
+        }
         s.stopped().await.expect("serving ended without an error");
     }
 

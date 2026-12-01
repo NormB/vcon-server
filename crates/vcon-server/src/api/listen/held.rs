@@ -1,6 +1,7 @@
 //! What a held connection is doing, and from that the limit it is under
 //! and what the listener does when the limit is reached.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -116,6 +117,10 @@ impl Doing {
 pub(super) struct Held {
     doing: Mutex<Doing>,
     changed: Notify,
+    /// Whether the HTTP/1 request being answered has body still unread.
+    /// One request at a time is answered on an HTTP/1 connection, so one
+    /// flag serves it.
+    unread: AtomicBool,
 }
 
 impl Held {
@@ -123,7 +128,18 @@ impl Held {
         Arc::new(Self {
             doing: Mutex::new(Doing::new(Instant::now(), h2)),
             changed: Notify::new(),
+            unread: AtomicBool::new(false),
         })
+    }
+
+    /// Whether the request being answered has body still unread.
+    pub(super) fn body_unread(&self) -> bool {
+        self.unread.load(Ordering::Acquire)
+    }
+
+    /// Sets whether the request being answered has body still unread.
+    pub(super) fn set_body_unread(&self, unread: bool) {
+        self.unread.store(unread, Ordering::Release);
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Doing) -> T) -> T {

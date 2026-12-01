@@ -119,6 +119,11 @@ All notable changes to this project are recorded here. The format follows
     with a data directory, the tenant failed every request until a restart.
   - Effect: Those reads are answered with an error, and the tenant goes on
     serving.
+- **A refusal given before the body is read says the connection ends.**
+  - Was: After a 401, 403, 413 or 429 to a request with a body, the next
+    request on that HTTP/1.1 connection could get a disconnect error.
+  - Effect: Such an answer carries `Connection: close`, so the client opens
+    a new connection for its next request.
 
 ## [0.4.19] - 2026-11-27
 
