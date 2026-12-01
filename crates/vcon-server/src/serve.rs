@@ -1,6 +1,7 @@
 //! `vcon-server serve`: the server, run from its configuration.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -10,13 +11,15 @@ use tokio::net::TcpListener;
 
 use crate::access::Plane;
 use crate::api::{self, App, Limits, TlsError};
+use crate::audit::server::Standing;
 use crate::backend::{self, Job};
 use crate::clock::SystemClock;
-use crate::config::{Config, Operator, ParquetSettings, StorageError};
+use crate::config::{AuditSettings, Config, Operator, ParquetSettings, StorageError};
 use crate::datadir::{self, LockError, Work};
 use crate::envelope::{Key, KeyError};
 use crate::fs::OsFs;
 use crate::retention::Retention;
+use crate::tenants::checkpoint::{StartCheck, TickReport};
 use crate::tenants::{KeyOrder, RegistryError, RotationBacklog, TenantError, Tenants, with_causes};
 use time::OffsetDateTime;
 
@@ -56,6 +59,18 @@ pub enum ServeError {
     OperatorListen(io::Error),
     /// Serving failed.
     Serve(io::Error),
+    /// The audit anchor file's newest line is past the registry's newest
+    /// server checkpoint.
+    AuditAnchorBehind {
+        /// The anchor file (`audit.anchor.file`).
+        file: PathBuf,
+    },
+    /// The audit anchor file's newest line is not the registry's server
+    /// checkpoint of that number.
+    AuditAnchorDiffers {
+        /// The anchor file (`audit.anchor.file`).
+        file: PathBuf,
+    },
 }
 
 impl fmt::Display for ServeError {
@@ -138,8 +153,31 @@ impl fmt::Display for ServeError {
             }
             ServeError::Serve(e) => write!(f, "serving failed: {e}"),
             ServeError::Storage(e) => write!(f, "the storage cannot be used: {e}"),
+            ServeError::AuditAnchorBehind { file } => write!(
+                f,
+                "the audit anchor file {} holds a server checkpoint newer than any the \
+                 registry holds: the registry was put back from an older copy; put back its \
+                 newest copy, then start again",
+                file.display()
+            ),
+            ServeError::AuditAnchorDiffers { file } => write!(
+                f,
+                "the audit anchor file {} ends with a line that is not the registry's server \
+                 checkpoint of that number: the registry or the file was changed; put back the \
+                 newest copy of each, then start again",
+                file.display()
+            ),
         }
     }
+}
+
+/// The start's warning for `count` tenants refused by the audit check: a
+/// count, no tenant named, since the log line may leave the host.
+fn refused_warning(count: usize) -> String {
+    format!(
+        "{count} tenant(s) refused: their audit log is behind, or differs from, the newest \
+         server checkpoint; vcon-server check names them"
+    )
 }
 
 /// Runs the server until `shutdown` completes: locks the data directory,
@@ -238,8 +276,9 @@ fn open_on(
 }
 
 /// The checks a start makes of the opened registry before it listens:
-/// every tenant's data under its current key, and no packed version
-/// without Parquet storage.
+/// every tenant's data under its current key, no packed version without
+/// Parquet storage, and the audit check of the anchor file and of each
+/// tenant's log.
 fn examine_at_start(tenants: &Tenants, config: &Config) -> Result<(), ServeError> {
     tenants.set_start_parallel(config.key_wrap.start_parallel);
     // Set before the key check, which opens every tenant's Store: with
@@ -258,6 +297,24 @@ fn examine_at_start(tenants: &Tenants, config: &Config) -> Result<(), ServeError
     }
     if packed > 0 {
         return Err(ServeError::ParquetRemoved { tenants: packed });
+    }
+    // The audit check: the anchor file against the registry, then each
+    // tenant's log against the newest server checkpoint. A tenant not
+    // whole is refused; the others serve.
+    let anchor = config.audit.anchor.as_deref();
+    match tenants.audit_start(anchor).map_err(ServeError::Registry)? {
+        StartCheck::Anchor(Standing::Behind) => {
+            return Err(ServeError::AuditAnchorBehind {
+                file: anchor.map(Path::to_path_buf).unwrap_or_default(),
+            });
+        }
+        StartCheck::Anchor(_) => {
+            return Err(ServeError::AuditAnchorDiffers {
+                file: anchor.map(Path::to_path_buf).unwrap_or_default(),
+            });
+        }
+        StartCheck::Refused(0) => {}
+        StartCheck::Refused(count) => tracing::warn!("{}", refused_warning(count)),
     }
     Ok(())
 }
@@ -306,9 +363,9 @@ async fn serve_opened(
     tracing::info!(listen = %bound, "serving");
     // The background jobs, each at start and then its interval after each
     // run ends, until the server stops: the purge sweep, the pack run with
-    // Parquet storage, and the rotation warning. On a database that several
-    // servers serve, the sweep and the pack run are done by the one that
-    // holds the job's lease.
+    // Parquet storage, the audit checkpoint run and the rotation warning. On
+    // a database that several servers serve, the sweep, the pack run and the
+    // checkpoint run are done by the one that holds the job's lease.
     let (swept, default) = (tenants.clone(), config.retention_default);
     let ttl = lease_for(config.purge_interval);
     let mut jobs = vec![Background::start(
@@ -329,6 +386,15 @@ async fn serve_opened(
             },
         ));
     }
+    let (signed, audit) = (tenants.clone(), config.audit.clone());
+    let ttl = lease_for(audit.checkpoint_interval);
+    jobs.push(Background::start(
+        "audit checkpoint",
+        audit.checkpoint_interval,
+        move |stopping| {
+            lead_checkpoint(&signed, &audit, ttl, stopping);
+        },
+    ));
     let (watched, rotation_warn) = (tenants.clone(), config.rotation_warn);
     jobs.push(Background::start(
         "rotation warning",
@@ -681,6 +747,30 @@ pub fn lead_pack(
     ))
 }
 
+/// The audit checkpoint run, when this server holds its lease, as
+/// [`lead_pack`] holds the pack run's: a checkpoint of each log with new
+/// records, then the server checkpoint over them (`Tenants::checkpoint_tick`).
+/// `None` when another server holds it, or the server is stopping.
+pub fn lead_checkpoint(
+    tenants: &Tenants,
+    settings: &AuditSettings,
+    ttl: Duration,
+    stopping: &dyn Fn() -> bool,
+) -> Option<TickReport> {
+    if stopping() {
+        return None;
+    }
+    if !holds(tenants, Job::Checkpoint, ttl) {
+        tracing::info!("audit checkpoint: another server holds it");
+        return None;
+    }
+    Some(
+        tenants.checkpoint_tick(settings.close_after, settings.anchor.as_deref(), &|| {
+            stopping() || !holds(tenants, Job::Checkpoint, ttl)
+        }),
+    )
+}
+
 /// Gives up this server's leases, as a server that stops does, so the
 /// next server takes the jobs at once. A lease not given up ends by
 /// itself.
@@ -692,7 +782,7 @@ pub fn lead_pack(
 /// many leases were not given up.
 pub(crate) fn give_up_leases(tenants: &Tenants) -> usize {
     let mut kept = 0;
-    for job in [Job::Sweep, Job::Pack] {
+    for job in [Job::Sweep, Job::Pack, Job::Checkpoint] {
         let given_up = (0..GIVE_UP_TRIES).any(|_| tenants.step_down(job).is_ok());
         if !given_up {
             kept += 1;
@@ -714,6 +804,7 @@ fn job_name(job: Job) -> &'static str {
     match job {
         Job::Sweep => "purge sweep",
         Job::Pack => "pack run",
+        Job::Checkpoint => "audit checkpoint",
     }
 }
 
@@ -1001,6 +1092,201 @@ mod tests {
                 "2 tenant catalog(s) cannot be opened: Permission denied (os error 13); vcon-server check names the tenants"
             );
         }
+
+        /// The anchor refusals name the file, what was found, and what
+        /// the operator puts back.
+        #[test]
+        fn an_anchor_file_ahead_of_the_registry_names_the_file() {
+            let file = PathBuf::from("/var/log/vcon-server/anchor.log");
+            assert_eq!(
+                ServeError::AuditAnchorBehind { file }.to_string(),
+                "the audit anchor file /var/log/vcon-server/anchor.log holds a server \
+                 checkpoint newer than any the registry holds: the registry was put back from \
+                 an older copy; put back its newest copy, then start again",
+                "the refusal's text"
+            );
+        }
+
+        #[test]
+        fn an_anchor_file_that_differs_names_the_file() {
+            let file = PathBuf::from("/var/log/vcon-server/anchor.log");
+            assert_eq!(
+                ServeError::AuditAnchorDiffers { file }.to_string(),
+                "the audit anchor file /var/log/vcon-server/anchor.log ends with a line that is \
+                 not the registry's server checkpoint of that number: the registry or the file \
+                 was changed; put back the newest copy of each, then start again",
+                "the refusal's text"
+            );
+        }
+
+        #[test]
+        fn the_refused_tenants_warning_gives_a_count_and_names_none() {
+            assert_eq!(
+                refused_warning(3),
+                "3 tenant(s) refused: their audit log is behind, or differs from, the newest \
+                 server checkpoint; vcon-server check names them",
+                "the warning"
+            );
+        }
+
+        /// A master key file the tests can open the same registry with
+        /// twice.
+        fn master_file(dir: &Path) -> PathBuf {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("master.key");
+            std::fs::write(&path, [7u8; 32]).expect("written");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("0600");
+            path
+        }
+
+        fn started(config: &Config, master: &Path) -> Result<Tenants, ServeError> {
+            open_or_give_up(
+                config,
+                Key::load_master(master).expect("the master key"),
+                &crate::backend::Catalogs::Local,
+            )
+        }
+
+        fn with_anchor(data: &Path, anchor: &Path) -> Config {
+            let mut config = super::configured("", "");
+            config.data_dir = data.to_owned();
+            config.audit.anchor = Some(anchor.to_owned());
+            config
+        }
+
+        #[test]
+        fn a_start_whose_anchor_line_differs_is_refused() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let anchor = outside.path().join("anchor.log");
+            std::fs::write(&anchor, "not a line the server writes\n").expect("written");
+            let master = master_file(outside.path());
+            let refused = started(&with_anchor(data.path(), &anchor), &master);
+            assert!(
+                matches!(&refused, Err(ServeError::AuditAnchorDiffers { file }) if *file == anchor),
+                "refused naming the file: {:?}",
+                refused.err()
+            );
+        }
+
+        #[test]
+        fn a_start_behind_its_anchor_file_is_refused() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let anchor = outside.path().join("anchor.log");
+            // A line past a registry that holds no server checkpoint.
+            std::fs::write(&anchor, "audit_checkpoint n=1 root=00 size=1\n").expect("written");
+            let master = master_file(outside.path());
+            let refused = started(&with_anchor(data.path(), &anchor), &master);
+            assert!(
+                matches!(&refused, Err(ServeError::AuditAnchorBehind { file }) if *file == anchor),
+                "refused naming the file: {:?}",
+                refused.err()
+            );
+        }
+
+        #[test]
+        fn a_start_with_an_anchor_file_not_made_yet_opens() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let anchor = outside.path().join("anchor.log");
+            let master = master_file(outside.path());
+            assert!(
+                started(&with_anchor(data.path(), &anchor), &master).is_ok(),
+                "a first start"
+            );
+        }
+
+        #[test]
+        fn a_start_that_cannot_read_its_anchor_file_is_refused() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            // A directory where the file should be.
+            let master = master_file(outside.path());
+            let refused = started(&with_anchor(data.path(), outside.path()), &master);
+            assert!(
+                matches!(&refused, Err(ServeError::Registry(TenantError::Io))),
+                "not read: {:?}",
+                refused.err()
+            );
+        }
+
+        /// A tenant whose catalog was put back from an older copy is
+        /// refused by the start; the start goes on.
+        #[test]
+        fn a_start_refuses_a_rolled_back_tenant_and_serves() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let master = master_file(outside.path());
+            let mut config = super::configured("", "");
+            config.data_dir = data.path().to_owned();
+            let record = |tenants: &Tenants, id| {
+                tenants
+                    .store(id)
+                    .expect("opens")
+                    .log(&crate::audit::Entry {
+                        actor: crate::audit::Actor::Cli,
+                        action: crate::audit::Action::Retention,
+                        target: None,
+                        version: None,
+                        status: crate::audit::NO_ANSWER,
+                    })
+                    .expect("recorded");
+                tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+            };
+            let catalog = |id: crate::ids::TenantId| {
+                let dir = data.path().join("tenants").join(id.to_string());
+                let mut files: Vec<_> = std::fs::read_dir(&dir)
+                    .expect("list")
+                    .map(|e| e.expect("entry").path())
+                    .filter(|p| p.to_string_lossy().contains("catalog.sqlite"))
+                    .collect();
+                files.sort();
+                files
+            };
+            let (id, other) = {
+                let tenants = started(&config, &master).expect("opens");
+                let id = tenants
+                    .create(crate::audit::Actor::Cli, "acme", None)
+                    .expect("made");
+                let other = tenants
+                    .create(crate::audit::Actor::Cli, "beta", None)
+                    .expect("made");
+                record(&tenants, id);
+                (id, other)
+            };
+            let old: Vec<_> = catalog(id)
+                .into_iter()
+                .map(|p| (p.clone(), std::fs::read(&p).expect("read")))
+                .collect();
+            {
+                let tenants = started(&config, &master).expect("opens");
+                record(&tenants, id);
+            }
+            for path in catalog(id) {
+                std::fs::remove_file(path).expect("removed");
+            }
+            for (path, bytes) in &old {
+                std::fs::write(path, bytes).expect("put back");
+            }
+            let tenants = started(&config, &master).expect("the start goes on");
+            assert_eq!(
+                tenants.store(id).err(),
+                Some(TenantError::RolledBack),
+                "acme is refused"
+            );
+            assert!(tenants.store(other).is_ok(), "beta serves");
+        }
     }
     use crate::retention::Retention;
 
@@ -1051,6 +1337,7 @@ mod tests {
             public_origin: None,
             keys_no_expiry: false,
             key_wrap: crate::config::KeyWrapSettings::default(),
+            audit: crate::config::AuditSettings::default(),
         };
         let other = tempfile::tempdir().expect("temp dir");
         let mut three = config.clone();
@@ -1458,7 +1745,8 @@ mod tests {
         use crate::ids::{KeyId, TenantId};
         use crate::retention::Retention;
         use crate::serve::{
-            PackRunReport, SweepReport, every, lead_pack, lead_sweep, lease_for, sweep, sweep_while,
+            PackRunReport, SweepReport, every, lead_checkpoint, lead_pack, lead_sweep, lease_for,
+            sweep, sweep_while,
         };
         use crate::store::Caller;
         use crate::store::testing::vcon;
@@ -1572,6 +1860,124 @@ mod tests {
                 "no tenant, nothing packed, and the run was this server's"
             );
         }
+
+        /// One record in tenant `id`'s audit log.
+        fn audited(tenants: &Tenants, id: TenantId) {
+            tenants
+                .store(id)
+                .expect("its store")
+                .log(&crate::audit::Entry {
+                    actor: Actor::Cli,
+                    action: crate::audit::Action::Retention,
+                    target: None,
+                    version: None,
+                    status: crate::audit::NO_ANSWER,
+                })
+                .expect("recorded");
+        }
+
+        #[test]
+        fn a_server_with_a_data_directory_always_leads_the_audit_checkpoint() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+            audited(&f.tenants, id);
+            let settings = crate::config::AuditSettings::default();
+            let report = lead_checkpoint(
+                &f.tenants,
+                &settings,
+                lease_for(settings.checkpoint_interval),
+                &|| false,
+            )
+            .expect("one process: it always holds the lease");
+            assert_eq!(
+                (report.made, report.failed),
+                (2, 0),
+                "the tenant's log and the admin log: {report:?}"
+            );
+            assert!(report.line.is_some(), "a server checkpoint was made");
+        }
+
+        #[test]
+        fn a_stopping_server_leads_no_audit_checkpoint() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+            audited(&f.tenants, id);
+            let settings = crate::config::AuditSettings::default();
+            assert_eq!(
+                lead_checkpoint(&f.tenants, &settings, lease_for(MINUTE), &|| true),
+                None,
+                "no run while the server stops"
+            );
+        }
+
+        #[test]
+        fn the_audit_checkpoint_appends_to_the_configured_anchor_file() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+            audited(&f.tenants, id);
+            let outside = tempfile::tempdir().expect("dir");
+            let anchor = outside.path().join("anchor.log");
+            let settings = crate::config::AuditSettings {
+                anchor: Some(anchor.clone()),
+                ..Default::default()
+            };
+            let report =
+                lead_checkpoint(&f.tenants, &settings, lease_for(MINUTE), &|| false).expect("led");
+            assert_eq!(
+                std::fs::read_to_string(&anchor).expect("the anchor file"),
+                format!("{}\n", report.line.expect("a line")),
+                "the line, appended"
+            );
+        }
+
+        /// The closes a run makes, in tenant `id`'s log.
+        fn closes(tenants: &Tenants, id: TenantId) -> i64 {
+            tenants
+                .store(id)
+                .expect("its store")
+                .conn_for_test()
+                .query_row(
+                    "SELECT count(*) FROM audit WHERE action = 'count_closed'",
+                    [],
+                    |r| r.get(0),
+                )
+                .expect("count")
+        }
+
+        /// `audit.close_after` reaches the run: a count ten minutes old
+        /// is closed under 5 minutes and left open under an hour.
+        #[test]
+        fn the_audit_checkpoint_closes_a_count_by_its_close_after() {
+            for (close_after, expected) in [(300, 1), (3600, 0)] {
+                let f = fixture();
+                let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+                audited(&f.tenants, id);
+                f.tenants
+                    .store(id)
+                    .expect("its store")
+                    .count(&crate::audit::Entry {
+                        actor: Actor::Cli,
+                        action: crate::audit::Action::Retention,
+                        target: None,
+                        version: None,
+                        status: 403,
+                    })
+                    .expect("counted");
+                f.clock.set(datetime!(2026-10-23 12:10 UTC));
+                let settings = crate::config::AuditSettings {
+                    close_after: Duration::from_secs(close_after),
+                    ..Default::default()
+                };
+                lead_checkpoint(&f.tenants, &settings, lease_for(MINUTE), &|| false).expect("led");
+                assert_eq!(
+                    closes(&f.tenants, id),
+                    expected,
+                    "close_after = {close_after} s"
+                );
+            }
+        }
+
+        const MINUTE: Duration = Duration::from_secs(60);
 
         #[test]
         fn a_sweep_stops_at_the_tenant_where_its_lease_was_lost() {

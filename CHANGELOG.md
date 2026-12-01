@@ -60,6 +60,16 @@ All notable changes to this project are recorded here. The format follows
     record after it, `audit_chain_start`, counts them.
   - Docs: [Audit log
     records](https://vcon-server.com/docs/audit-log-records/)
+- **Each audit log gets signed checkpoints, checked again at every start.**
+  - Effect: `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`, and
+    their `/admin/audit/` twins, serve the checkpoints and the keys that
+    sign them.
+  - Do: Set `[audit.anchor] file` to a path outside `data_dir` to keep each
+    server checkpoint where a restored data directory cannot change it.
+  - Limit: A tenant whose catalog was put back from an older copy is refused
+    with `audit-rolled-back`; `vcon-server check` names it.
+  - Docs: [HTTP
+    API](https://vcon-server.com/docs/http-api/#checkpoints-and-signing-keys)
 
 ### Changed
 

@@ -1,5 +1,20 @@
 {
   "keys": {
+    "audit.anchor.file": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
+    "audit.checkpoint_interval": {
+      "default": "`60`",
+      "required": "no",
+      "type": "integer"
+    },
+    "audit.close_after": {
+      "default": "`120`",
+      "required": "no",
+      "type": "integer"
+    },
     "catalog.backend": {
       "default": "`local`",
       "required": "no",

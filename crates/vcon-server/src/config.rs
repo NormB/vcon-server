@@ -84,6 +84,35 @@ pub struct Config {
     pub keys_no_expiry: bool,
     /// The `[key_wrap]` table: the backend that holds the root key.
     pub key_wrap: KeyWrapSettings,
+    /// The `[audit]` table: the audit checkpoint job and the anchor file.
+    pub audit: AuditSettings,
+}
+
+/// The `[audit]` table: how often the checkpoint job signs each audit log,
+/// how long a counted record stays open before a count may close it, and
+/// the anchor file (`[audit.anchor]`) each server checkpoint is appended to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AuditSettings {
+    /// Time between checkpoint runs (`audit.checkpoint_interval`, 60
+    /// seconds unless configured).
+    pub checkpoint_interval: Duration,
+    /// How long a counted record stays open (`audit.close_after`, 120
+    /// seconds unless configured).
+    pub close_after: Duration,
+    /// The file outside the data directory that each server checkpoint is
+    /// appended to (`audit.anchor.file`); none unless configured.
+    pub anchor: Option<PathBuf>,
+}
+
+impl Default for AuditSettings {
+    fn default() -> AuditSettings {
+        AuditSettings {
+            checkpoint_interval: Duration::from_secs(60),
+            close_after: Duration::from_secs(120),
+            anchor: None,
+        }
+    }
 }
 
 /// The `[limits.rate]` table: the rate of one key (`key`, `key_burst`)
@@ -445,6 +474,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let search = search_settings(&raw.search, inflated_limit, cores)?;
     let mcp = mcp_limits(&raw.mcp)?;
     answers_fit(&search, &mcp)?;
+    let audit = audit(raw.audit, &raw.data_dir)?;
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -483,7 +513,59 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         public_origin,
         keys_no_expiry: raw.keys.no_expiry.unwrap_or(true),
         key_wrap: key_wrap(raw.key_wrap)?,
+        audit,
     })
+}
+
+/// The `[audit]` table, checked. The anchor file is an absolute path
+/// outside `data_dir`, so that a copy of the data directory put back does
+/// not put back the anchor with it.
+fn audit(raw: RawAudit, data_dir: &Path) -> Result<AuditSettings, ConfigError> {
+    let defaults = AuditSettings::default();
+    let anchor = match raw.anchor {
+        None => None,
+        Some(RawAnchor { file }) => {
+            if !file.is_absolute() {
+                return Err(ConfigError(
+                    "audit.anchor.file must be an absolute path".to_owned(),
+                ));
+            }
+            if lexical(&file).starts_with(lexical(data_dir)) {
+                return Err(ConfigError(
+                    "audit.anchor.file is inside data_dir: a copy of the data directory put \
+                     back would put back the anchor file with it; keep it outside"
+                        .to_owned(),
+                ));
+            }
+            Some(file)
+        }
+    };
+    Ok(AuditSettings {
+        checkpoint_interval: seconds(
+            "audit.checkpoint_interval",
+            raw.checkpoint_interval,
+            defaults.checkpoint_interval,
+        )?,
+        close_after: seconds("audit.close_after", raw.close_after, defaults.close_after)?,
+        anchor,
+    })
+}
+
+/// `path` with its `.` components dropped and each `..` taking off the
+/// component before it, without reading the file system.
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The `[key_wrap]` table, checked.
@@ -1264,6 +1346,24 @@ struct Raw {
     keys: RawKeys,
     #[serde(default)]
     key_wrap: RawKeyWrap,
+    #[serde(default)]
+    audit: RawAudit,
+}
+
+/// The `[audit]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawAudit {
+    checkpoint_interval: Option<u64>,
+    close_after: Option<u64>,
+    anchor: Option<RawAnchor>,
+}
+
+/// The `[audit.anchor]` table as written: its file is required.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnchor {
+    file: PathBuf,
 }
 
 #[derive(Deserialize, Default)]
@@ -1548,6 +1648,13 @@ start_parallel = 4
 idle_close_after = 900
 max_open_tenants = 4096
 
+[audit]
+checkpoint_interval = 300
+close_after = 900
+
+[audit.anchor]
+file = "/var/log/vcon-server/anchor.log"
+
 [limits]
 body = 10485760
 inflated = 104857600
@@ -1768,6 +1875,11 @@ lock_timeout = 20
                     start_parallel: 4,
                     idle_close_after: Some(Duration::from_secs(900)),
                     max_open_tenants: std::num::NonZeroUsize::new(4096),
+                },
+                audit: AuditSettings {
+                    checkpoint_interval: Duration::from_secs(300),
+                    close_after: Duration::from_secs(900),
+                    anchor: Some("/var/log/vcon-server/anchor.log".into()),
                 },
             }),
             "every key the file writes is read into its field"
@@ -2269,6 +2381,138 @@ lock_timeout = 20
                     .start_parallel,
                 1,
                 "one at a time"
+            );
+        }
+    }
+
+    /// `[audit]`: how often the checkpoint job runs, how long a counted
+    /// record stays open, and the anchor file.
+    mod audit {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n{table}"))
+        }
+
+        #[test]
+        fn without_the_table_the_job_runs_each_minute_and_closes_after_two() {
+            let config = parse(LEAST).expect("parses");
+            assert_eq!(config.audit, AuditSettings::default(), "the defaults");
+            assert_eq!(
+                (
+                    config.audit.checkpoint_interval,
+                    config.audit.close_after,
+                    config.audit.anchor
+                ),
+                (Duration::from_secs(60), Duration::from_secs(120), None),
+                "60 s, 120 s, no anchor file"
+            );
+        }
+
+        #[test]
+        fn each_key_is_read_as_written() {
+            let config = with(
+                "[audit]\ncheckpoint_interval = 30\nclose_after = 300\n\n\
+                 [audit.anchor]\nfile = \"/var/log/vcon-server/anchor.log\"\n",
+            )
+            .expect("parses");
+            assert_eq!(
+                config.audit.checkpoint_interval,
+                Duration::from_secs(30),
+                "interval"
+            );
+            assert_eq!(
+                config.audit.close_after,
+                Duration::from_secs(300),
+                "close_after"
+            );
+            assert_eq!(
+                config.audit.anchor.as_deref(),
+                Some(Path::new("/var/log/vcon-server/anchor.log")),
+                "the anchor file"
+            );
+        }
+
+        #[test]
+        fn a_key_left_out_keeps_its_default() {
+            let config = with("[audit]\nclose_after = 600\n").expect("parses");
+            assert_eq!(
+                config.audit.checkpoint_interval,
+                Duration::from_secs(60),
+                "default"
+            );
+            assert_eq!(
+                config.audit.close_after,
+                Duration::from_secs(600),
+                "written"
+            );
+        }
+
+        #[test]
+        fn a_zero_is_refused_naming_its_key() {
+            for key in ["checkpoint_interval", "close_after"] {
+                let error = with(&format!("[audit]\n{key} = 0\n")).expect_err(key);
+                assert_eq!(error.0, format!("audit.{key} must be more than 0"), "{key}");
+            }
+        }
+
+        #[test]
+        fn an_unknown_key_is_refused() {
+            assert!(with("[audit]\ninterval = 60\n").is_err(), "[audit]");
+            assert!(
+                with("[audit.anchor]\npath = \"/x\"\n").is_err(),
+                "[audit.anchor]"
+            );
+        }
+
+        #[test]
+        fn an_anchor_table_without_its_file_is_refused() {
+            assert!(
+                with("[audit.anchor]\n").is_err(),
+                "file is required in the table"
+            );
+        }
+
+        #[test]
+        fn an_anchor_file_inside_the_data_directory_is_refused() {
+            // The anchor is outside so that a restored data directory does
+            // not take it back with it.
+            for file in [
+                "/var/lib/vcon-server/anchor.log",
+                "/var/lib/vcon-server/sub/anchor.log",
+                "/var/lib/other/../vcon-server/anchor.log",
+                "/var/lib/./vcon-server/anchor.log",
+            ] {
+                let error = with(&format!("[audit.anchor]\nfile = \"{file}\"\n"))
+                    .expect_err("inside data_dir");
+                assert_eq!(
+                    error.0,
+                    "audit.anchor.file is inside data_dir: a copy of the data directory put \
+                     back would put back the anchor file with it; keep it outside",
+                    "the refusal of {file}"
+                );
+            }
+        }
+
+        #[test]
+        fn an_anchor_file_beside_the_data_directory_is_taken() {
+            // A sibling whose name starts with the data directory's name is
+            // not inside it.
+            let config = with("[audit.anchor]\nfile = \"/var/lib/vcon-server-anchor.log\"\n")
+                .expect("a sibling path");
+            assert_eq!(
+                config.audit.anchor.as_deref(),
+                Some(Path::new("/var/lib/vcon-server-anchor.log")),
+                "the sibling file"
+            );
+        }
+
+        #[test]
+        fn a_relative_anchor_file_is_refused() {
+            let error = with("[audit.anchor]\nfile = \"anchor.log\"\n").expect_err("relative path");
+            assert_eq!(
+                error.0, "audit.anchor.file must be an absolute path",
+                "the refusal"
             );
         }
     }
@@ -3453,6 +3697,15 @@ key = "/etc/vcon-server/key.pem"
                 "catalog.postgres.lock_timeout",
                 pg.lock_timeout != least_pg.lock_timeout,
             ),
+            (
+                "audit.checkpoint_interval",
+                full.audit.checkpoint_interval != least.audit.checkpoint_interval,
+            ),
+            (
+                "audit.close_after",
+                full.audit.close_after != least.audit.close_after,
+            ),
+            ("audit.anchor.file", full.audit.anchor != least.audit.anchor),
         ] {
             assert!(
                 differs,
@@ -4392,7 +4645,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 86, "{all:?}");
+            assert_eq!(all.len(), 89, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4464,6 +4717,14 @@ key = "/etc/vcon-server/key.pem"
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
                 "key_wrap.idle_close_after" | "key_wrap.max_open_tenants" => "none".to_owned(),
+                "audit.checkpoint_interval" => {
+                    format!("`{}`", defaults.audit.checkpoint_interval.as_secs())
+                }
+                "audit.close_after" => format!("`{}`", defaults.audit.close_after.as_secs()),
+                "audit.anchor.file" => {
+                    assert_eq!(defaults.audit.anchor, None, "the page says none");
+                    "none".to_owned()
+                }
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
@@ -5387,7 +5648,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 86, "FULL sets 86 keys: {keys:?}");
+            assert_eq!(keys.len(), 89, "FULL sets 89 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
@@ -5413,6 +5674,7 @@ key = "/etc/vcon-server/key.pem"
                 .map(|(k, v)| (k.clone(), v["required"].as_str().expect("text").to_owned()))
                 .collect();
             let expected: BTreeMap<String, String> = [
+                ("audit.anchor.file", WITH_TABLE),
                 ("catalog.postgres.dbname", WITH_TABLE),
                 ("catalog.postgres.hosts", WITH_TABLE),
                 ("catalog.postgres.user", WITH_TABLE),

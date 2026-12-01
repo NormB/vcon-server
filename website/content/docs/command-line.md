@@ -216,8 +216,12 @@ tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,
 packed versions with no `[storage.parquet]` in the configuration (`serve`
 refuses to start then), a stopped rotation, a storage counter that differs
-from the rows, or a version that has waited
-longer than `purge_interval` (a sweep that is not keeping up). Leftovers and work waiting for rotation are
+from the rows, a version that has waited
+longer than `purge_interval` (a sweep that is not keeping up), or an audit
+log behind, or different from, what the newest server checkpoint holds of it
+(the tenant's catalog was put back from an older copy, and `serve` refuses
+the tenant's requests with
+[`audit-rolled-back`](@/problems/audit-rolled-back.md)). Leftovers and work waiting for rotation are
 reported but are not problems.
 
 Objects that cannot be read, such as files the service account may not read

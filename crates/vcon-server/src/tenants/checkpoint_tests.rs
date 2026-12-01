@@ -7,7 +7,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 use time::macros::datetime;
 
-use super::checkpoint::TickReport;
+use super::checkpoint::{StartCheck, TickReport};
 use super::tests::{Fixture, fixture};
 use super::{Actor, TenantError};
 use crate::audit::chain::{self, Log};
@@ -900,5 +900,163 @@ fn an_anchor_file_that_cannot_be_read_is_an_error() {
         f.tenants.anchor_standing(&anchor),
         Err(TenantError::Io),
         "not whole"
+    );
+}
+
+// The start's whole check: the anchor file first, then each tenant.
+
+#[test]
+fn a_whole_start_refuses_nothing() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    tick_to(&f, &anchor);
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Refused(0)),
+        "whole, with an anchor file"
+    );
+    assert!(f.tenants.store(id).is_ok(), "serves");
+}
+
+#[test]
+fn a_start_without_an_anchor_refuses_a_rolled_back_tenant() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    assert_eq!(
+        f.tenants.audit_start(None),
+        Ok(StartCheck::Refused(1)),
+        "one tenant refused"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "its requests are refused"
+    );
+}
+
+#[test]
+fn a_start_with_a_whole_anchor_still_refuses_a_rolled_back_tenant() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, b);
+    roll_back(&f, a);
+    // The anchor file holds the newest server checkpoint's line.
+    let anchor = f.dir.path().join("anchor.log");
+    let line = payload(servers(&f.conn()).last().expect("one")).line();
+    std::fs::write(&anchor, format!("{line}\n")).expect("written");
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Refused(1)),
+        "acme only"
+    );
+    assert!(f.tenants.store(b).is_ok(), "beta serves");
+}
+
+#[test]
+fn a_start_with_a_missing_anchor_file_checks_the_tenants() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    let anchor = f.dir.path().join("not-yet.log");
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Refused(1)),
+        "a first start with an anchor configured"
+    );
+}
+
+#[test]
+fn a_start_behind_its_anchor_file_is_refused_whole() {
+    let mut f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    tick_to(&f, &anchor);
+    record(&f, id);
+    tick_to(&f, &anchor);
+    f.conn()
+        .execute_batch("DELETE FROM server_checkpoint WHERE n = 2")
+        .expect("put back");
+    f.restart();
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Anchor(Standing::Behind)),
+        "the start is refused"
+    );
+}
+
+#[test]
+fn a_start_whose_anchor_line_differs_is_refused_whole() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    tick_to(&f, &anchor);
+    std::fs::write(&anchor, "not a line the server writes\n").expect("written");
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Anchor(Standing::Differs)),
+        "the start is refused"
+    );
+}
+
+#[test]
+fn a_start_refused_by_its_anchor_refuses_no_tenant_itself() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    std::fs::write(&anchor, "not a line the server writes\n").expect("written");
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Ok(StartCheck::Anchor(Standing::Differs)),
+        "the anchor is read first"
+    );
+    // The tenants are not checked: the server does not start.
+    assert_ne!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "no tenant was put in the refused set"
+    );
+}
+
+#[test]
+fn a_start_whose_anchor_cannot_be_read_is_an_error() {
+    let f = fixture();
+    let anchor = f.dir.path().to_path_buf();
+    assert_eq!(
+        f.tenants.audit_start(Some(&anchor)),
+        Err(TenantError::Io),
+        "a directory where the file should be"
+    );
+}
+
+#[test]
+fn two_rolled_back_tenants_are_counted() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    // Both put back from copies taken before the last tick; one tick
+    // between two roll_back calls would cover the first one again.
+    let dirs = [a, b].map(|id| f.tenants_dir().join(id.to_string()));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    f.tenants.forget_store(a);
+    f.tenants.forget_store(b);
+    let old = dirs.each_ref().map(|dir| copy_catalog(dir));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    f.tenants.forget_store(a);
+    f.tenants.forget_store(b);
+    put_back(&dirs[0], &old[0]);
+    put_back(&dirs[1], &old[1]);
+    assert_eq!(
+        f.tenants.audit_start(None),
+        Ok(StartCheck::Refused(2)),
+        "both"
     );
 }

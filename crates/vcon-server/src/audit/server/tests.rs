@@ -4,10 +4,12 @@
 
 use super::{
     COVERED_LEN, Covered, LogKey, ServerPayload, Standing, StoredServer, anchor_standing,
-    covered_bytes, covered_from, inclusion_proof, make, standing, verify_inclusion,
+    checkpoint_line, covered_bytes, covered_from, inclusion_proof, key_line, make, standing,
+    verify_inclusion,
 };
-use crate::audit::chain::{self, Hash, Log, sha256};
+use crate::audit::chain::{self, Frontier, Hash, Log, sha256};
 use crate::audit::checkpoint::{PayloadError, Signer, verify_signature};
+use crate::audit::tree::{PublicKey, Stored};
 use crate::ids::TenantId;
 
 const DEPLOYMENT: [u8; 16] = [0x0d; 16];
@@ -591,4 +593,240 @@ fn an_anchor_line_with_a_changed_hash_differs() {
         Standing::Differs,
         "the hash is compared"
     );
+}
+
+// The lines GET /audit/checkpoints and GET /audit/checkpoint-keys serve.
+
+/// A log checkpoint of tenant 0x10 at `n`, whose payload is `byte`s.
+fn log_checkpoint(n: u64, byte: u8) -> Stored {
+    Stored {
+        n,
+        frontier: Frontier::from_parts(1, vec![[0xf1; 32]]).expect("one root"),
+        payload: vec![byte; 40],
+        signature: vec![0x5e; 64],
+        key_id: [0x4b; 16],
+        at: AT.to_owned(),
+    }
+}
+
+/// A server checkpoint covering tenant 0x10's log at `stored`, and two
+/// other logs.
+fn covering(previous: Option<&StoredServer>, stored: &Stored) -> StoredServer {
+    let mine = Covered {
+        log: tenant(0x10),
+        n: stored.n,
+        hash: sha256(&stored.payload),
+    };
+    let others = vec![
+        covered(tenant(0x30), 5, 1),
+        covered(LogKey::from(Log::Admin), 9, 2),
+    ];
+    make(
+        previous,
+        [others, vec![mine]].concat(),
+        DEPLOYMENT,
+        AT.to_owned(),
+        &signer(),
+    )
+    .expect("made")
+}
+
+fn json(line: &str) -> serde_json::Value {
+    assert!(line.ends_with('\n'), "one whole line: {line:?}");
+    serde_json::from_str(line).expect("JSON")
+}
+
+#[test]
+fn a_checkpoint_line_holds_what_a_verifier_reads() {
+    let stored = log_checkpoint(3, 0xa0);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        &[],
+    ));
+    assert_eq!(line["n"], 3, "the records covered");
+    assert_eq!(line["at"], AT, "when");
+    assert_eq!(line["key_id"], chain::hex(&[0x4b; 16]), "the signing key");
+    assert_eq!(line["payload"], chain::hex(&[0xa0; 40]), "the payload");
+    assert_eq!(line["signature"], chain::hex(&[0x5e; 64]), "the signature");
+    assert_eq!(
+        line["frontier"],
+        serde_json::json!([chain::hex(&[0xf1; 32])]),
+        "the frontier's roots"
+    );
+}
+
+#[test]
+fn a_checkpoint_no_server_checkpoint_covers_has_a_null_server() {
+    let stored = log_checkpoint(3, 0xa0);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        &[],
+    ));
+    assert!(line["server"].is_null(), "not covered yet: {line}");
+}
+
+#[test]
+fn a_covered_checkpoint_carries_a_proof_that_verifies() {
+    let stored = log_checkpoint(3, 0xa0);
+    let server = covering(None, &stored);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        std::slice::from_ref(&server),
+    ));
+    let at = &line["server"];
+    assert_eq!(at["n"], 1, "the server checkpoint's number");
+    assert_eq!(at["payload"], chain::hex(&server.payload), "its payload");
+    assert_eq!(
+        at["signature"],
+        chain::hex(&server.signature),
+        "its signature"
+    );
+    let index = at["index"].as_u64().expect("an index");
+    let size = at["size"].as_u64().expect("a size");
+    assert_eq!(size, 3, "three logs");
+    let proof: Vec<Hash> = at["proof"]
+        .as_array()
+        .expect("a proof")
+        .iter()
+        .map(|h| {
+            let bytes = hex_bytes(h.as_str().expect("hex"));
+            bytes.try_into().expect("32 bytes")
+        })
+        .collect();
+    let leaf = Covered {
+        log: tenant(0x10),
+        n: 3,
+        hash: sha256(&stored.payload),
+    }
+    .leaf();
+    assert!(
+        verify_inclusion(&leaf, index, size, &proof, &payload(&server).root),
+        "the proof shows the log's leaf in the server root"
+    );
+}
+
+/// Held by mutation B21: the log is the second leaf, so a proof of the
+/// first does not verify.
+#[test]
+fn a_proof_of_a_log_past_the_first_leaf_verifies() {
+    let stored = log_checkpoint(3, 0xa0);
+    let mine = Covered {
+        log: tenant(0x40),
+        n: 3,
+        hash: sha256(&stored.payload),
+    };
+    let server = make(
+        None,
+        vec![
+            covered(tenant(0x10), 5, 1),
+            mine,
+            covered(LogKey::from(Log::Admin), 9, 2),
+        ],
+        DEPLOYMENT,
+        AT.to_owned(),
+        &signer(),
+    )
+    .expect("made");
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x40; 16])),
+        &stored,
+        std::slice::from_ref(&server),
+    ));
+    let at = &line["server"];
+    assert_eq!(at["index"], 1, "the second leaf");
+    let proof: Vec<Hash> = at["proof"]
+        .as_array()
+        .expect("a proof")
+        .iter()
+        .map(|h| {
+            hex_bytes(h.as_str().expect("hex"))
+                .try_into()
+                .expect("32 bytes")
+        })
+        .collect();
+    assert!(
+        verify_inclusion(&mine.leaf(), 1, 3, &proof, &payload(&server).root),
+        "the proof is of the second leaf"
+    );
+}
+
+#[test]
+fn the_first_server_checkpoint_that_covers_it_is_named() {
+    let stored = log_checkpoint(3, 0xa0);
+    let one = covering(None, &stored);
+    let two = covering(Some(&one), &stored);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        &[one, two],
+    ));
+    assert_eq!(line["server"]["n"], 1, "the first that covers it");
+}
+
+#[test]
+fn a_server_checkpoint_of_another_checkpoint_of_the_log_is_not_named() {
+    let older = log_checkpoint(2, 0xb0);
+    let server = covering(None, &older);
+    let stored = log_checkpoint(3, 0xa0);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        &[server],
+    ));
+    assert!(line["server"].is_null(), "it covers n 2, not n 3: {line}");
+}
+
+#[test]
+fn a_server_checkpoint_of_the_same_n_with_another_hash_is_not_named() {
+    let other = log_checkpoint(3, 0xb0);
+    let server = covering(None, &other);
+    let stored = log_checkpoint(3, 0xa0);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x10; 16])),
+        &stored,
+        &[server],
+    ));
+    assert!(line["server"].is_null(), "another payload at n 3: {line}");
+}
+
+#[test]
+fn a_server_checkpoint_of_another_log_is_not_named() {
+    let stored = log_checkpoint(3, 0xa0);
+    let server = covering(None, &stored);
+    let line = json(&checkpoint_line(
+        Log::Tenant(TenantId([0x30; 16])),
+        &stored,
+        &[server],
+    ));
+    assert!(line["server"].is_null(), "tenant 0x30's log: {line}");
+}
+
+#[test]
+fn a_key_line_names_the_public_key_and_its_algorithm() {
+    let line = json(&key_line(&PublicKey {
+        ordinal: 1,
+        key_id: [0x4b; 16],
+        public: [0x9a; 32],
+    }));
+    assert_eq!(
+        line,
+        serde_json::json!({
+            "ordinal": 1,
+            "key_id": chain::hex(&[0x4b; 16]),
+            "alg": "ed25519",
+            "public": chain::hex(&[0x9a; 32]),
+        }),
+        "the whole line"
+    );
+}
+
+/// The bytes of lower-case hex text.
+fn hex_bytes(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex"))
+        .collect()
 }

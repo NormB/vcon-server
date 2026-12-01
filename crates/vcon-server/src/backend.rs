@@ -496,6 +496,14 @@ pub trait CatalogTx {
     ) -> Result<Option<(u64, crate::audit::chain::Hash)>, AuditError> {
         Err(no_tree())
     }
+    /// The log's checkpoints that cover more than `after` records, by n.
+    fn checkpoints(&mut self, _after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
+        Err(no_tree())
+    }
+    /// The log's signing keys, by ordinal, without their seeds.
+    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError> {
+        Err(no_tree())
+    }
     /// Writes at most `limit` audit records after the seq `after` as JSON
     /// lines, oldest first; None is no limit.
     fn audit_lines(
@@ -711,6 +719,8 @@ pub enum Job {
     Sweep,
     /// The pack run.
     Pack,
+    /// The audit checkpoint run.
+    Checkpoint,
 }
 
 /// The registry: tenants, access keys, users, their memberships and
@@ -915,6 +925,21 @@ pub trait RegistryTx {
     fn newest_server_checkpoint(
         &mut self,
     ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
+        Err(no_tree())
+    }
+    /// Every server checkpoint, by n.
+    fn server_checkpoints(
+        &mut self,
+    ) -> Result<Vec<crate::audit::server::StoredServer>, AuditError> {
+        Err(no_tree())
+    }
+    /// The admin log's checkpoints that cover more than `after` records,
+    /// by n.
+    fn checkpoints(&mut self, _after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
+        Err(no_tree())
+    }
+    /// The admin log's signing keys, by ordinal, without their seeds.
+    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError> {
         Err(no_tree())
     }
     fn add_server_checkpoint(

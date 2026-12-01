@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::{TenantError, Tenants};
 use crate::audit::chain::Log;
 use crate::audit::server::{self, Covered, LogKey, ServerPayload, Standing};
-use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome};
+use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome, PublicKey, Stored};
 use crate::audit::{self, AuditError};
 use crate::ids::TenantId;
 
@@ -200,6 +200,52 @@ impl Tenants {
 }
 
 impl Tenants {
+    /// Every server checkpoint, by n.
+    pub fn server_checkpoints(&self) -> Result<Vec<server::StoredServer>, TenantError> {
+        self.registry
+            .snapshot()?
+            .server_checkpoints()
+            .map_err(audit_failed)
+    }
+
+    /// The admin log's checkpoints that cover more than `after` records,
+    /// by n, and its signing keys, public parts only, read in one
+    /// snapshot.
+    pub fn admin_checkpoints(
+        &self,
+        after: u64,
+    ) -> Result<(Vec<Stored>, Vec<PublicKey>), TenantError> {
+        let mut tx = self.registry.snapshot()?;
+        let stored = tx.checkpoints(after).map_err(audit_failed)?;
+        let keys = tx.checkpoint_keys().map_err(audit_failed)?;
+        Ok((stored, keys))
+    }
+}
+
+/// What the start's audit check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartCheck {
+    /// The anchor file's newest line is not the registry's: the start is
+    /// refused, and no tenant is checked.
+    Anchor(Standing),
+    /// This many tenants were refused; the others serve.
+    Refused(usize),
+}
+
+impl Tenants {
+    /// The start's audit check: the anchor file at `anchor`, when one is
+    /// configured, against the newest server checkpoint; then, when that
+    /// is whole, each tenant against it ([`Tenants::refuse_rolled_back`]).
+    pub fn audit_start(&self, anchor: Option<&Path>) -> Result<StartCheck, TenantError> {
+        if let Some(path) = anchor {
+            let standing = self.anchor_standing(path)?;
+            if standing != Standing::Whole {
+                return Ok(StartCheck::Anchor(standing));
+            }
+        }
+        Ok(StartCheck::Refused(self.refuse_rolled_back()?.len()))
+    }
+
     /// The start's check: each tenant not whole against the newest server
     /// checkpoint is refused from now on, and named with how it stands.
     pub fn refuse_rolled_back(&self) -> Result<Vec<(TenantId, Standing)>, TenantError> {

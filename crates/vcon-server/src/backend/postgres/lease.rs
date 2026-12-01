@@ -108,5 +108,6 @@ pub(crate) fn name(job: Job) -> &'static str {
     match job {
         Job::Sweep => "sweep",
         Job::Pack => "pack",
+        Job::Checkpoint => "checkpoint",
     }
 }

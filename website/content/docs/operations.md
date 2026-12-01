@@ -319,7 +319,8 @@ not yet answered; start-up recovery removes what they left.
 `vcon-server check`, with the server stopped, opens every stored version and
 prints one JSON line per tenant and a summary line. It reports damage,
 catalogs that do not open, objects the storage did not read, leftover
-files, versions past due for purge and work waiting for key rotation, and
+files, versions past due for purge, work waiting for key rotation and audit
+logs put back behind the newest server checkpoint, and
 exits 1 when anything needs the operator. The restore, upgrade and key
 rotation guides each run it before the server is started again. The
 [command line](@/docs/command-line.md#checking) page says what each member

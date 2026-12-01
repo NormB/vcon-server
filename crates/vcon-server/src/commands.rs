@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use crate::access::{Scope, Scopes};
+use crate::audit::server::Standing;
 use crate::audit::{Actor, AuditError};
 use crate::backend;
 use crate::clock::{Clock, SystemClock};
@@ -1041,13 +1042,22 @@ pub(crate) fn check(
     let now = tenants.registry_clock()?;
     let found = tenants.examine(config.retention_default, now)?;
     let time = |at: Option<OffsetDateTime>| at.and_then(|at| at.format(&Rfc3339).ok());
+    // Each tenant whose audit log is not whole against the newest server
+    // checkpoint: the ones serve refuses.
+    let standing = tenants.audit_standing()?;
     let mut total = 0;
     for tenant in &found.tenants {
-        let named = problems(
+        let mut named = problems(
             tenant,
             config.purge_interval,
             now,
             config.storage.parquet.is_some(),
+        );
+        named.extend(
+            standing
+                .iter()
+                .filter(|(id, _)| *id == tenant.id)
+                .filter_map(|(_, s)| audit_problem(*s)),
         );
         total += named.len();
         let store = tenant.store.as_ref().ok();
@@ -1083,6 +1093,26 @@ pub(crate) fn check(
     match total {
         0 => Ok(()),
         n => Err(CommandError::CheckFound(n)),
+    }
+}
+
+/// `check`'s problem for a tenant whose audit log stands as `standing`
+/// against the newest server checkpoint; none when it is whole.
+pub(crate) fn audit_problem(standing: Standing) -> Option<String> {
+    match standing {
+        Standing::Whole => None,
+        Standing::Behind => Some(
+            "its audit log is behind the newest server checkpoint: its catalog was put back \
+             from an older copy, and serve refuses its requests; put back the newest copy of \
+             its catalog"
+                .to_owned(),
+        ),
+        Standing::Differs => Some(
+            "its audit log differs from what the newest server checkpoint holds of it: its \
+             catalog was changed or put back from another copy, and serve refuses its \
+             requests; put back the newest copy of its catalog"
+                .to_owned(),
+        ),
     }
 }
 
@@ -2194,6 +2224,117 @@ mod tests {
                 Err(CommandError::DataDir(LockError::InUse(Sharing::Alone)))
             ));
             drop(server);
+        }
+
+        #[test]
+        fn a_whole_audit_log_is_no_problem() {
+            assert_eq!(audit_problem(Standing::Whole), None, "nothing to name");
+        }
+
+        #[test]
+        fn an_audit_log_behind_says_what_was_put_back() {
+            assert_eq!(
+                audit_problem(Standing::Behind).as_deref(),
+                Some(
+                    "its audit log is behind the newest server checkpoint: its catalog was put \
+                     back from an older copy, and serve refuses its requests; put back the \
+                     newest copy of its catalog"
+                ),
+                "the problem"
+            );
+        }
+
+        #[test]
+        fn an_audit_log_that_differs_says_it_was_changed() {
+            assert_eq!(
+                audit_problem(Standing::Differs).as_deref(),
+                Some(
+                    "its audit log differs from what the newest server checkpoint holds of it: \
+                     its catalog was changed or put back from another copy, and serve refuses \
+                     its requests; put back the newest copy of its catalog"
+                ),
+                "the problem"
+            );
+        }
+
+        /// One record in tenant `id`'s log, then a checkpoint run.
+        fn audited(s: &Setup, id: TenantId) {
+            let tenants = s.tenants();
+            tenants
+                .store(id)
+                .expect("its store")
+                .log(&crate::audit::Entry {
+                    actor: crate::audit::Actor::Cli,
+                    action: crate::audit::Action::Retention,
+                    target: None,
+                    version: None,
+                    status: crate::audit::NO_ANSWER,
+                })
+                .expect("recorded");
+            tenants.checkpoint_tick(std::time::Duration::from_secs(120), None, &|| false);
+        }
+
+        /// The catalog files of tenant `id`, by path, read now.
+        fn catalog_of(s: &Setup, id: TenantId) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+            let dir = s.config.data_dir.join("tenants").join(id.to_string());
+            std::fs::read_dir(&dir)
+                .expect("list")
+                .map(|e| e.expect("entry").path())
+                .filter(|p| p.to_string_lossy().contains("catalog.sqlite"))
+                .map(|p| {
+                    let bytes = std::fs::read(&p).expect("read");
+                    (p, bytes)
+                })
+                .collect()
+        }
+
+        #[test]
+        fn check_names_a_tenant_whose_audit_log_was_put_back() {
+            let s = setup();
+            let acme = TenantId::parse(&s.create("acme")).expect("id");
+            let beta = TenantId::parse(&s.create("beta")).expect("id");
+            audited(&s, acme);
+            audited(&s, beta);
+            let old = catalog_of(&s, acme);
+            audited(&s, acme);
+            for (path, _) in catalog_of(&s, acme) {
+                std::fs::remove_file(path).expect("removed");
+            }
+            for (path, bytes) in &old {
+                std::fs::write(path, bytes).expect("put back");
+            }
+            let mut printed = Vec::new();
+            let found = run(&s.config, &Command::Check, &mut printed);
+            assert!(
+                matches!(found, Err(CommandError::CheckFound(1))),
+                "one problem: {found:?}"
+            );
+            let lines: Vec<Value> = String::from_utf8(printed)
+                .expect("text")
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("json"))
+                .collect();
+            let of = |id: TenantId| {
+                lines
+                    .iter()
+                    .find(|l| l["tenant"] == id.to_string())
+                    .unwrap_or_else(|| panic!("a line for {id}: {lines:?}"))
+                    .clone()
+            };
+            assert_eq!(
+                of(acme)["problems"],
+                json!([audit_problem(Standing::Behind).expect("a problem")]),
+                "acme is named, behind"
+            );
+            assert_eq!(of(beta)["problems"], json!([]), "beta is whole");
+        }
+
+        #[test]
+        fn check_of_a_server_with_no_server_checkpoint_names_no_audit_problem() {
+            let s = setup();
+            s.create("acme");
+            let out = s.run(Command::Check).expect("nothing wrong");
+            assert_eq!(out[0]["problems"], json!([]), "no checkpoint yet");
         }
     }
 

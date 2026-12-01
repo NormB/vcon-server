@@ -422,6 +422,36 @@ while :; do
 done
 ```
 
+### Checkpoints and signing keys
+
+| Route | Scope | Answers |
+|---|---|---|
+| `GET /audit/checkpoints` | `audit` (a tenant key) | `200`: the signed checkpoints of the key's tenant log |
+| `GET /audit/checkpoint-keys` | `audit` (a tenant key) | `200`: the public keys that sign them |
+| `GET /admin/audit/checkpoints` | `admin` (an operator key) | `200`: the signed checkpoints of the admin log |
+| `GET /admin/audit/checkpoint-keys` | `admin` (an operator key) | `200`: the public keys that sign them |
+
+Each answers `Content-Type: application/jsonl`, oldest first. The server
+makes a checkpoint of each log that has new records every
+`audit.checkpoint_interval` (see [configuration](@/docs/configuration.md)).
+
+- A checkpoint line holds `n` (the records it covers), `at`, `key_id`,
+  `payload` and `signature` (hex), and `frontier` (the subtree roots, hex).
+  `server` is the first server checkpoint that covers it: its `n`,
+  `payload`, `signature` and `key_id`, and the RFC 9162 inclusion proof of
+  the log's leaf (`index`, `size`, `proof`); it is `null` until a server
+  checkpoint covers it.
+- A key line holds `ordinal` (0 for the log's first key), `key_id`, `alg`
+  (`ed25519`) and `public` (hex).
+- On the checkpoint routes, `after` is a number of records: only
+  checkpoints that cover more are served (default `0`, every one). The
+  key routes take no parameter. A parameter a route does not take, one
+  given twice, or a bad value is
+  [`bad-query`](@/problems/bad-query.md) (400).
+- These reads are not recorded: they serve hashes and public keys, and a
+  record of each read would make the next checkpoint of a log no one
+  writes to.
+
 ## Your key
 
 | Route | Scope | Answers |

@@ -94,7 +94,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/health", get(health))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))
+        .route("/audit/checkpoints", get(tenant_checkpoints_read))
+        .route("/audit/checkpoint-keys", get(tenant_checkpoint_keys_read))
         .route("/admin/audit", get(admin_audit_read))
+        .route("/admin/audit/checkpoints", get(admin_checkpoints_read))
+        .route(
+            "/admin/audit/checkpoint-keys",
+            get(admin_checkpoint_keys_read),
+        )
         .route("/openapi.json", get(openapi))
         .route("/legal/vcons/{uuid}", get(legal_read))
         .route("/legal/vcons/{uuid}/versions", get(legal_versions))
@@ -388,6 +395,165 @@ async fn admin_audit_read(
         Ok(lines) => (StatusCode::OK, [(CONTENT_TYPE, JSON_LINES)], lines).into_response(),
         Err(refused) => refused.into_response(),
     }
+}
+
+/// `after` of a checkpoint route's query, the only parameter the
+/// checkpoint routes take (the key routes take none): the records a
+/// served checkpoint covers more than; 0 when not named.
+fn checkpoints_after(served: Served, text: Option<&str>) -> Result<u64, BadQuery> {
+    let names: &[&str] = match served {
+        Served::Checkpoints => &["after"],
+        Served::Keys => &[],
+    };
+    let read = crate::query::pairs(text, names)?;
+    Ok(read
+        .get("after")
+        .map(|n| n.parse::<u64>().map_err(|_| BadQuery))
+        .transpose()?
+        .unwrap_or(0))
+}
+
+/// The checkpoint routes' answer: one JSON line each.
+fn checkpoint_page(lines: String) -> Response {
+    (StatusCode::OK, [(CONTENT_TYPE, JSON_LINES)], lines).into_response()
+}
+
+/// What a checkpoint route of a log serves: its checkpoints, each with
+/// the server checkpoint that covers it, or its signing keys.
+#[derive(Clone, Copy)]
+enum Served {
+    Checkpoints,
+    Keys,
+}
+
+/// The lines of `served` from a log's `stored` checkpoints and `keys`.
+fn served_lines(
+    served: Served,
+    log: crate::audit::chain::Log,
+    stored: &[crate::audit::tree::Stored],
+    keys: &[crate::audit::tree::PublicKey],
+    servers: &[crate::audit::server::StoredServer],
+) -> String {
+    match served {
+        Served::Checkpoints => stored
+            .iter()
+            .map(|c| crate::audit::server::checkpoint_line(log, c, servers))
+            .collect(),
+        Served::Keys => keys.iter().map(crate::audit::server::key_line).collect(),
+    }
+}
+
+/// `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`: the
+/// tenant's log's checkpoints after `after`, or its signing keys. A read
+/// of hashes and public keys, not recorded: an auditor that polls them
+/// would otherwise make each idle log's next checkpoint.
+async fn tenant_checkpoints(
+    app: Arc<App>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+    served: Served,
+) -> Response {
+    let admitted = match admit(&app, &headers, body, Scope::Audit, Action::AuditRead).await {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused.into_response(),
+    };
+    let Ok(after) = checkpoints_after(served, uri.query()) else {
+        let refused = Problem::BadQuery;
+        let entry = refusal(admitted.caller.key, Action::AuditRead, refused);
+        return app
+            .refuse(Some(admitted.tenant), entry, refused)
+            .await
+            .into_response();
+    };
+    let (store, tenants, tenant) = (admitted.store.clone(), app.tenants.clone(), admitted.tenant);
+    let read = blocking(move || {
+        let (stored, keys) = store.checkpoints(after).map_err(failed)?;
+        let servers = match served {
+            Served::Checkpoints => tenants.server_checkpoints().map_err(Problem::Tenant)?,
+            Served::Keys => Vec::new(),
+        };
+        let log = crate::audit::chain::Log::Tenant(tenant);
+        Ok::<_, Problem>(served_lines(served, log, &stored, &keys, &servers))
+    })
+    .await;
+    match read {
+        Ok(lines) => checkpoint_page(lines),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+async fn tenant_checkpoints_read(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    tenant_checkpoints(app, uri, headers, body, Served::Checkpoints).await
+}
+
+async fn tenant_checkpoint_keys_read(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    tenant_checkpoints(app, uri, headers, body, Served::Keys).await
+}
+
+/// `GET /admin/audit/checkpoints` and `GET /admin/audit/checkpoint-keys`:
+/// the admin log's, as the tenant routes serve a tenant's.
+async fn admin_checkpoints(
+    app: Arc<App>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+    served: Served,
+) -> Response {
+    let action = Action::AuditRead;
+    let read = async {
+        let (key, _) = admin_admit(&app, &headers, body, action).await?;
+        let Ok(after) = checkpoints_after(served, uri.query()) else {
+            let refused = Problem::BadQuery;
+            return Err(app
+                .refuse(None, refusal(key, action, refused), refused)
+                .await);
+        };
+        let tenants = app.tenants.clone();
+        blocking(move || {
+            let (stored, keys) = tenants.admin_checkpoints(after)?;
+            let servers = match served {
+                Served::Checkpoints => tenants.server_checkpoints()?,
+                Served::Keys => Vec::new(),
+            };
+            let log = crate::audit::chain::Log::Admin;
+            Ok(served_lines(served, log, &stored, &keys, &servers))
+        })
+        .await
+        .map_err(Problem::Tenant)
+    };
+    match read.await {
+        Ok(lines) => checkpoint_page(lines),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+async fn admin_checkpoints_read(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    admin_checkpoints(app, uri, headers, body, Served::Checkpoints).await
+}
+
+async fn admin_checkpoint_keys_read(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    admin_checkpoints(app, uri, headers, body, Served::Keys).await
 }
 
 /// What a tenant or legal read asks for by its query.
@@ -5332,6 +5498,188 @@ mod tests {
             let answer = get(&s, "/admin/audit", Some(&op)).await;
             assert_eq!(answer.status(), 503);
             assert_eq!(problem(answer).await, "audit-failed");
+        }
+
+        // The checkpoint routes.
+
+        fn tick(s: &Server) {
+            s.tenants
+                .checkpoint_tick(std::time::Duration::from_secs(120), None, &|| false);
+        }
+
+        fn lines(bytes: &[u8]) -> Vec<serde_json::Value> {
+            std::str::from_utf8(bytes)
+                .expect("text")
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("a JSON line"))
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn the_tenant_checkpoints_are_served_with_the_server_checkpoint_of_each() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            let auditor = s.key(&[Scope::Audit]);
+            let served = lines(&body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await);
+            assert_eq!(served.len(), 1, "one checkpoint: {served:?}");
+            let (n, _) = s
+                .tenants
+                .store(s.tenant)
+                .expect("its store")
+                .newest_checkpoint()
+                .expect("read")
+                .expect("one");
+            assert_eq!(served[0]["n"], n, "the newest checkpoint");
+            assert_eq!(served[0]["server"]["n"], 1, "covered by the first");
+        }
+
+        /// Held by mutation B26: a tenant checkpoint that a later server
+        /// checkpoint covers again names the first.
+        #[tokio::test]
+        async fn a_checkpoint_covered_twice_names_the_first_server_checkpoint() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            // Only the admin log changes: the second server checkpoint
+            // covers the tenant's same checkpoint.
+            operator(&s);
+            tick(&s);
+            assert_eq!(
+                s.tenants.server_checkpoints().expect("read").len(),
+                2,
+                "two server checkpoints"
+            );
+            let auditor = s.key(&[Scope::Audit]);
+            let served = lines(&body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await);
+            assert_eq!(served.len(), 1, "one tenant checkpoint: {served:?}");
+            assert_eq!(served[0]["server"]["n"], 1, "the first that covers it");
+        }
+
+        #[tokio::test]
+        async fn the_tenant_checkpoints_after_a_number_are_served() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            three_stored_more(&s).await;
+            tick(&s);
+            let auditor = s.key(&[Scope::Audit]);
+            let all = lines(&body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await);
+            assert_eq!(all.len(), 2, "two checkpoints: {all:?}");
+            let first = all[0]["n"].as_u64().expect("n");
+            let after = lines(
+                &body(
+                    get(
+                        &s,
+                        &format!("/audit/checkpoints?after={first}"),
+                        Some(&auditor),
+                    )
+                    .await,
+                )
+                .await,
+            );
+            assert_eq!(after, all[1..].to_vec(), "only the second");
+        }
+
+        #[tokio::test]
+        async fn a_tenant_with_no_checkpoint_gets_an_empty_page() {
+            let s = server().await;
+            let auditor = s.key(&[Scope::Audit]);
+            assert_eq!(
+                body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await,
+                b"",
+                "nothing yet"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_checkpoint_query_that_is_not_a_number_is_400() {
+            let s = server().await;
+            let (auditor, op) = (s.key(&[Scope::Audit]), operator(&s));
+            for (path, token) in [
+                ("/audit/checkpoints?after=x", &auditor),
+                ("/audit/checkpoints?limit=1", &auditor),
+                ("/admin/audit/checkpoints?after=-1", &op),
+                ("/audit/checkpoint-keys?after=1", &auditor),
+                ("/admin/audit/checkpoint-keys?after=1", &op),
+            ] {
+                let answer = get(&s, path, Some(token)).await;
+                assert_eq!(answer.status(), 400, "{path}");
+                assert_eq!(problem(answer).await, "bad-query", "{path}");
+            }
+        }
+
+        #[tokio::test]
+        async fn the_tenant_signing_keys_are_served_and_sign_its_checkpoints() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            let auditor = s.key(&[Scope::Audit]);
+            let keys = lines(&body(get(&s, "/audit/checkpoint-keys", Some(&auditor)).await).await);
+            assert_eq!(keys.len(), 1, "one key: {keys:?}");
+            assert_eq!(keys[0]["ordinal"], 0, "the first key");
+            let served = lines(&body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await);
+            assert_eq!(
+                served[0]["key_id"], keys[0]["key_id"],
+                "the checkpoint names the key served"
+            );
+        }
+
+        #[tokio::test]
+        async fn the_admin_checkpoints_and_keys_are_served_to_an_operator() {
+            let s = server().await;
+            tick(&s);
+            let op = operator(&s);
+            let served = lines(&body(get(&s, "/admin/audit/checkpoints", Some(&op)).await).await);
+            assert_eq!(served.len(), 1, "the admin log's checkpoint: {served:?}");
+            assert_eq!(served[0]["server"]["n"], 1, "covered by the first");
+            let keys = lines(&body(get(&s, "/admin/audit/checkpoint-keys", Some(&op)).await).await);
+            assert_eq!(keys.len(), 1, "the admin log's key: {keys:?}");
+            assert_eq!(served[0]["key_id"], keys[0]["key_id"], "it signs them");
+        }
+
+        #[tokio::test]
+        async fn the_tenant_and_admin_checkpoints_differ() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            let (auditor, op) = (s.key(&[Scope::Audit]), operator(&s));
+            assert_ne!(
+                body(get(&s, "/audit/checkpoints", Some(&auditor)).await).await,
+                body(get(&s, "/admin/audit/checkpoints", Some(&op)).await).await,
+                "each route serves its own log"
+            );
+        }
+
+        #[tokio::test]
+        async fn the_checkpoint_routes_need_their_scope() {
+            let s = server().await;
+            let writer = s.key(&[Scope::Write]);
+            let auditor = s.key(&[Scope::Audit]);
+            for path in ["/audit/checkpoints", "/audit/checkpoint-keys"] {
+                assert_eq!(get(&s, path, None).await.status(), 401, "{path}");
+                assert_eq!(get(&s, path, Some(&writer)).await.status(), 403, "{path}");
+            }
+            for path in ["/admin/audit/checkpoints", "/admin/audit/checkpoint-keys"] {
+                assert_eq!(get(&s, path, None).await.status(), 401, "{path}");
+                assert_eq!(get(&s, path, Some(&auditor)).await.status(), 403, "{path}");
+            }
+        }
+
+        async fn three_stored_more(s: &Server) {
+            let writer = s.key(&[Scope::Write]);
+            for n in 4..=6 {
+                let answer = s
+                    .client()
+                    .post(s.url("/vcons"))
+                    .bearer_auth(&writer)
+                    .header("content-type", "application/vcon")
+                    .body(vcon(&format!("01a07da8-c2bb-83e5-b9a2-{n:012x}"), "x").1)
+                    .send()
+                    .await
+                    .expect("an answer");
+                assert_eq!(answer.status(), 201, "vCon {n} stored");
+            }
         }
     }
 

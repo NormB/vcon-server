@@ -57,7 +57,19 @@ const POLICY: &[(&str, &str, Needs)] = &[
     ("PATCH", "/console/{other}", Needs::NoKey),
     ("DELETE", "/console/{other}", Needs::NoKey),
     ("GET", "/audit", Needs::Scope(Scope::Audit)),
+    ("GET", "/audit/checkpoints", Needs::Scope(Scope::Audit)),
+    ("GET", "/audit/checkpoint-keys", Needs::Scope(Scope::Audit)),
     ("GET", "/admin/audit", Needs::Scope(Scope::Admin)),
+    (
+        "GET",
+        "/admin/audit/checkpoints",
+        Needs::Scope(Scope::Admin),
+    ),
+    (
+        "GET",
+        "/admin/audit/checkpoint-keys",
+        Needs::Scope(Scope::Admin),
+    ),
     ("GET", "/legal/vcons/{uuid}", Needs::Scope(Scope::Legal)),
     (
         "GET",
@@ -316,7 +328,7 @@ fn the_roles_reach_the_routes_the_plan_gives_them() {
     };
     assert_eq!(
         Role::ALL.map(opened),
-        [3, 2, 1, 6, 1, 7, 11],
+        [3, 2, 1, 6, 3, 7, 13],
         "reader, producer, records, legal, auditor, tenant-admin, operator"
     );
 }

@@ -75,6 +75,11 @@ fn a_ttl_is_given_to_the_database_in_seconds() {
 fn each_job_has_a_row_of_its_own() {
     assert_eq!(name(Job::Sweep), "sweep", "the purge sweep's row");
     assert_eq!(name(Job::Pack), "pack", "the pack run's row");
+    assert_eq!(
+        name(Job::Checkpoint),
+        "checkpoint",
+        "the audit checkpoint run's row"
+    );
 }
 
 #[test]

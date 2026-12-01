@@ -122,29 +122,50 @@ pub fn newest_server(registry: &Connection) -> Result<Option<StoredServer>, Audi
             "SELECT n, payload, signature, key_id, at, covered FROM server_checkpoint
              ORDER BY n DESC LIMIT 1",
             [],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Vec<u8>>(1)?,
-                    r.get::<_, Vec<u8>>(2)?,
-                    r.get::<_, Vec<u8>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Vec<u8>>(5)?,
-                ))
-            },
+            server_row,
         )
         .optional()?;
-    row.map(|(n, payload, signature, key_id, at, covered)| {
-        Ok(StoredServer {
-            n: unsigned(n)?,
-            payload,
-            signature,
-            key_id: fixed(key_id)?,
-            at,
-            covered: covered_from(&covered).ok_or_else(|| wrong("a server checkpoint"))?,
-        })
+    row.map(server_from).transpose()
+}
+
+/// Every server checkpoint, by n.
+pub fn server_checkpoints(registry: &Connection) -> Result<Vec<StoredServer>, AuditError> {
+    let mut rows = registry.prepare_cached(
+        "SELECT n, payload, signature, key_id, at, covered FROM server_checkpoint ORDER BY n",
+    )?;
+    let rows = rows.query_map([], server_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(server_from(row?)?);
+    }
+    Ok(out)
+}
+
+/// A server checkpoint row's columns as read.
+type ServerRow = (i64, Vec<u8>, Vec<u8>, Vec<u8>, String, Vec<u8>);
+
+fn server_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+    ))
+}
+
+fn server_from(
+    (n, payload, signature, key_id, at, covered): ServerRow,
+) -> Result<StoredServer, AuditError> {
+    Ok(StoredServer {
+        n: unsigned(n)?,
+        payload,
+        signature,
+        key_id: fixed(key_id)?,
+        at,
+        covered: covered_from(&covered).ok_or_else(|| wrong("a server checkpoint"))?,
     })
-    .transpose()
 }
 
 /// Stores a server checkpoint (server.sqlite).

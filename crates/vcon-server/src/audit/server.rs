@@ -9,6 +9,7 @@ use std::fmt;
 
 use super::chain::{self, Hash, Log, sha256};
 use super::checkpoint::{ED25519_ALG, PayloadError, Reader, Signer};
+use super::tree::{PublicKey, Stored};
 
 /// The tables of server.sqlite that hold the server checkpoints and the
 /// installation's id (catalog schema version 13): a new registry and an
@@ -394,6 +395,56 @@ pub fn verify_inclusion(leaf: &Hash, m: u64, n: u64, proof: &[Hash], root: &Hash
         snode >>= 1;
     }
     snode == 0 && r == *root
+}
+
+/// One line of `GET /audit/checkpoints` (and the admin log's twin):
+/// `stored`, a checkpoint of `log`, with what a verifier reads (its
+/// payload, signature, key id and frontier in hex), and under `server`
+/// the first of `servers` that covers it, with the RFC 9162 inclusion
+/// proof of its leaf; `server` is null when none covers it yet.
+pub fn checkpoint_line(log: Log, stored: &Stored, servers: &[StoredServer]) -> String {
+    let key = LogKey::from(log);
+    let hash = sha256(&stored.payload);
+    let server = servers.iter().find_map(|server| {
+        let index = server
+            .covered
+            .iter()
+            // The payload's hash binds its n.
+            .position(|c| c.log == key && c.hash == hash)?;
+        let leaves: Vec<Hash> = server.covered.iter().map(Covered::leaf).collect();
+        let proof = inclusion_proof(&leaves, index)?;
+        Some(serde_json::json!({
+            "n": server.n,
+            "index": index,
+            "size": leaves.len(),
+            "proof": proof.iter().map(|h| chain::hex(h)).collect::<Vec<_>>(),
+            "payload": chain::hex(&server.payload),
+            "signature": chain::hex(&server.signature),
+            "key_id": chain::hex(&server.key_id),
+        }))
+    });
+    let line = serde_json::json!({
+        "n": stored.n,
+        "at": stored.at,
+        "key_id": chain::hex(&stored.key_id),
+        "payload": chain::hex(&stored.payload),
+        "signature": chain::hex(&stored.signature),
+        "frontier": stored.frontier.roots().iter().map(|h| chain::hex(h)).collect::<Vec<_>>(),
+        "server": server,
+    });
+    format!("{line}\n")
+}
+
+/// One line of `GET /audit/checkpoint-keys`: a log's signing key, public
+/// part only.
+pub fn key_line(key: &PublicKey) -> String {
+    let line = serde_json::json!({
+        "ordinal": key.ordinal,
+        "key_id": chain::hex(&key.key_id),
+        "alg": "ed25519",
+        "public": chain::hex(&key.public),
+    });
+    format!("{line}\n")
 }
 
 #[cfg(test)]

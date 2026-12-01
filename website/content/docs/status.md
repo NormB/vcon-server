@@ -375,6 +375,12 @@ release holds yet. Release 0.4.19 does not have these:
   `counted` and `closes`; a log's first record after the upgrade,
   `audit_chain_start`, counts the records written before it. The catalogs
   move to schema version 13, PostgreSQL to 18.
+- **Signed checkpoints of every audit log.** A job signs a checkpoint of
+  each log with new records every `audit.checkpoint_interval`, and a
+  server checkpoint over all of them; `GET /audit/checkpoints` and
+  `GET /audit/checkpoint-keys`, and their `/admin/audit/` twins, serve
+  them. A start refuses a tenant whose catalog was put back from an older
+  copy with `audit-rolled-back`, and `vcon-server check` names it.
 
 ## Being built
 

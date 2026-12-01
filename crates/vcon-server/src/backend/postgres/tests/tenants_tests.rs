@@ -1024,6 +1024,24 @@ mod on_a_server {
     }
 
     #[test]
+    fn only_the_server_that_holds_the_checkpoint_lease_checkpoints() {
+        let w = world();
+        let (_one, first, _) = w.serve_clocked();
+        let (_two, second, _) = w.serve_clocked();
+        let settings = crate::config::AuditSettings::default();
+        let ttl = crate::serve::lease_for(settings.checkpoint_interval);
+        assert!(
+            crate::serve::lead_checkpoint(&first, &settings, ttl, &|| false).is_some(),
+            "the first leads"
+        );
+        assert_eq!(
+            crate::serve::lead_checkpoint(&second, &settings, ttl, &|| false),
+            None,
+            "the second leaves the checkpoint run to the first"
+        );
+    }
+
+    #[test]
     fn the_sweep_s_leader_removes_a_space_with_no_row_while_it_serves() {
         let w = world();
         let (_serving, first) = w.serve();
@@ -1656,8 +1674,8 @@ mod on_a_server {
         w.as_owner("REVOKE DELETE ON vcon.lease FROM vcon_app");
         assert_eq!(
             crate::serve::give_up_leases(&first),
-            2,
-            "neither lease is given up after its tries, and each is logged"
+            3,
+            "no lease of the three jobs is given up after its tries, and each is logged"
         );
         assert_eq!(w.registry_rows("lease"), 1, "the lease is still there");
         assert_eq!(
@@ -1707,6 +1725,16 @@ mod on_a_server {
             crate::serve::lead_pack(&first, &settings, ttl, &|| true),
             None,
             "nor its pack run"
+        );
+        assert_eq!(
+            crate::serve::lead_checkpoint(
+                &first,
+                &crate::config::AuditSettings::default(),
+                ttl,
+                &|| true
+            ),
+            None,
+            "nor its checkpoint run"
         );
         assert_eq!(w.registry_rows("lease"), 0, "no lease is taken again");
         assert_eq!(

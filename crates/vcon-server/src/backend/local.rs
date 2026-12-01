@@ -1392,6 +1392,14 @@ impl CatalogTx for LocalTx<'_> {
         audit::local_tree::newest(&self.conn)
     }
 
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<audit::tree::Stored>, AuditError> {
+        audit::local_tree::checkpoints(&self.conn, after)
+    }
+
+    fn checkpoint_keys(&mut self) -> Result<Vec<audit::tree::PublicKey>, AuditError> {
+        audit::local_tree::keys(&self.conn)
+    }
+
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
         audit::count(&self.conn, self.log, entry, now)
     }
@@ -2521,6 +2529,18 @@ impl RegistryTx for LocalRegistryTx<'_> {
         &mut self,
     ) -> Result<Option<audit::server::StoredServer>, AuditError> {
         audit::local_tree::newest_server(&self.conn)
+    }
+
+    fn server_checkpoints(&mut self) -> Result<Vec<audit::server::StoredServer>, AuditError> {
+        audit::local_tree::server_checkpoints(&self.conn)
+    }
+
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<audit::tree::Stored>, AuditError> {
+        audit::local_tree::checkpoints(&self.conn, after)
+    }
+
+    fn checkpoint_keys(&mut self) -> Result<Vec<audit::tree::PublicKey>, AuditError> {
+        audit::local_tree::keys(&self.conn)
     }
 
     fn add_server_checkpoint(

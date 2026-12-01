@@ -1190,6 +1190,21 @@ impl Store {
         Ok(newest)
     }
 
+    /// The tenant's checkpoints that cover more than `after` records, by
+    /// n, and its signing keys, public parts only, read in one snapshot.
+    pub fn checkpoints(
+        &self,
+        after: u64,
+    ) -> Result<(Vec<audit::tree::Stored>, Vec<audit::tree::PublicKey>), StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        let read = tx
+            .checkpoints(after)
+            .and_then(|stored| Ok((stored, tx.checkpoint_keys()?)))
+            .map_err(|_| StoreError::AuditFailed)?;
+        tx.end()?;
+        Ok(read)
+    }
+
     /// Records, in a transaction of its own, an action on the tenant taken
     /// elsewhere, such as a change to its retention period.
     pub fn log(&self, entry: &Entry) -> Result<(), StoreError> {
