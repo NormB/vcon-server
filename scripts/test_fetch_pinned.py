@@ -281,10 +281,11 @@ class Failure(Case):
         self.assertEqual(self.server.hits("/a"), 1)
         self.assertIn("HTTP 404", r.stderr)
 
-    def test_a_403_exits_4_with_no_retry(self):
-        r = self.fetch(self.server.plan("/a", {"status": 403, "body": b"Forbidden"}))
+    def test_a_410_exits_4_after_one_request(self):
+        r = self.fetch(self.server.plan("/a", {"status": 410, "body": b"Gone"}))
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertEqual(self.server.hits("/a"), 1)
+        self.assertIn("HTTP 410", r.stderr)
 
     def test_substituted_bytes_exit_3_and_leave_no_file(self):
         r = self.fetch(self.server.plan("/a", {"body": OTHER}))
@@ -478,6 +479,176 @@ class Edge(Case):
         r = self.fetch(self.server.plan("/a", {"status": 503}, {}))
         self.assertIn("retrying in 0.01 s", r.stderr)
         self.assertIn("HTTP 503", r.stderr)
+
+
+# ---------------------------------------------------------------------------
+# FETCH-PINNED-UNKNOWN-STATUS-NO-RETRY: only 404 and 410 are permanent.
+#
+# On 2026-11-30 release-assets.githubusercontent.com answered "HTTP 618", a
+# status no standard defines, to three downloads that each worked minutes
+# later: this repository's coverage job (cargo-llvm-cov v0.9.1) and sipnab's
+# 0.5.278 release job (cargo-cyclonedx 0.5.9). The script treated every
+# status other than 408, 429 and 5xx as permanent and exited 4 on the first
+# attempt. Now a status is permanent only when it says the file is not there
+# (404, 410); a checksum mismatch after a download stays permanent (exit 3).
+# 401 and 403 are retried: GitHub documents 403 as one of its two rate-limit
+# answers ("you will receive a 403 or 429 response", docs.github.com, REST
+# API rate limits, "Exceeding the rate limit"), and the asset host's signed
+# redirect URLs are fetched fresh on every attempt.
+# ---------------------------------------------------------------------------
+
+
+class UnknownStatus(Case):
+    def warnings(self, r):
+        return [line for line in r.stderr.splitlines() if line.startswith("::warning::")]
+
+    def test_a_618_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618, "body": b"?"}, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 2, r.stderr)
+
+    def test_a_618_behind_the_release_redirect_is_retried(self):
+        # The 2026-11-30 shape: github.com answers 302, the asset host 618.
+        target = self.server.plan("/asset", {"status": 618, "body": b"?"}, {})
+        r = self.fetch(self.server.plan("/release", {"status": 302, "body": b"", "location": target}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/release"), 2, r.stderr)
+        self.assertEqual(self.server.hits("/asset"), 2, r.stderr)
+
+    def test_three_618s_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", *[{"status": 618}] * 3, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 4, r.stderr)
+
+    def test_a_403_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 403, "body": b"rate limited"}, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 2, r.stderr)
+
+    def test_a_401_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 401}, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 2, r.stderr)
+
+    def test_a_400_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 400}, {}))
+        self.assertPinned(r)
+
+    def test_a_499_and_a_599_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 499}, {"status": 599}, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 3, r.stderr)
+
+    def test_a_999_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 999}, {}))
+        self.assertPinned(r)
+
+    def test_a_mix_of_618_403_and_504_then_a_200_succeed(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {"status": 403}, {"status": 504}, {}))
+        self.assertPinned(r)
+        self.assertEqual(self.server.hits("/a"), 4, r.stderr)
+
+    def test_each_failed_attempt_names_its_status(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {"status": 403}, {}))
+        self.assertPinned(r)
+        w = self.warnings(r)
+        self.assertEqual(len(w), 2, r.stderr)
+        self.assertIn("attempt 1", w[0])
+        self.assertIn("HTTP 618", w[0])
+        self.assertIn("attempt 2", w[1])
+        self.assertIn("HTTP 403", w[1])
+
+    def test_the_success_line_names_the_status(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {}))
+        self.assertPinned(r)
+        self.assertIn("on attempt 2 (HTTP 200)", r.stdout)
+
+    def test_a_203_with_the_pinned_bytes_is_a_download(self):
+        r = self.fetch(self.server.plan("/a", {"status": 203}))
+        self.assertPinned(r)
+        self.assertIn("(HTTP 203)", r.stdout)
+
+    def test_618_for_the_whole_budget_exits_1_not_4(self):
+        url = self.server.plan("/a", {"status": 618})
+        r = self.fetch(url, extra=[*FAST, "--budget", "0.1"])
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertGreaterEqual(self.server.hits("/a"), 2, r.stderr)
+        self.assertIn("HTTP 618", r.stderr)
+        self.assertIn("re-run", r.stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_403_for_the_whole_budget_exits_1(self):
+        r = self.fetch(self.server.plan("/a", {"status": 403}), extra=[*FAST, "--budget", "0.1"])
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("HTTP 403", r.stderr)
+
+    def test_a_404_after_618s_exits_4_on_the_404(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {"status": 618}, {"status": 404}))
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 3, r.stderr)
+        self.assertIn("HTTP 404 on attempt 3", r.stderr)
+
+    def test_a_410_after_a_618_exits_4(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {"status": 410}))
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 2, r.stderr)
+
+    def test_a_404_behind_the_release_redirect_exits_4(self):
+        target = self.server.plan("/asset", {"status": 404, "body": b"Not Found"})
+        r = self.fetch(self.server.plan("/release", {"status": 302, "body": b"", "location": target}))
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(self.server.hits("/release"), 1, r.stderr)
+
+    def test_wrong_bytes_after_a_618_exit_3_and_are_not_retried(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}, {"body": OTHER}))
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 2, r.stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_a_404_announces_no_retry(self):
+        r = self.fetch(self.server.plan("/a", {"status": 404}))
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertNotIn("retrying", r.stderr)
+
+    def test_618s_leave_no_temporary_file(self):
+        r = self.fetch(self.server.plan("/a", {"status": 618}), extra=[*FAST, "--budget", "0.1"])
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_every_4xx_but_404_and_410_is_retried(self):
+        for status in (400, 401, 402, 403, 405, 406, 409, 411, 418, 451):
+            path = f"/{status}"
+            dest = self.dir / str(status) / "tool.tar.gz"
+            r = self.fetch(self.server.plan(path, {"status": status}, {}), dest=dest)
+            self.assertEqual(r.returncode, 0, (status, r.stderr))
+            self.assertEqual(self.server.hits(path), 2, (status, r.stderr))
+
+    def test_404_and_410_are_the_only_permanent_statuses(self):
+        for status in (404, 410):
+            path = f"/{status}"
+            dest = self.dir / str(status) / "tool.tar.gz"
+            r = self.fetch(self.server.plan(path, {"status": status}, {}), dest=dest)
+            self.assertEqual(r.returncode, 4, (status, r.stderr))
+            self.assertEqual(self.server.hits(path), 1, (status, r.stderr))
+
+    def test_a_timed_out_attempt_says_it_had_no_http_status(self):
+        r = self.fetch(self.server.plan("/a", {"stall": 3}, {}), extra=[*FAST, "--attempt-timeout", "1"])
+        self.assertPinned(r)
+        self.assertIn("no HTTP status", r.stderr)
+
+    def test_a_transfer_cut_short_names_the_status_it_began_with(self):
+        r = self.fetch(self.server.plan("/a", {"truncate": True}, {}))
+        self.assertPinned(r)
+        w = self.warnings(r)
+        self.assertEqual(len(w), 1, r.stderr)
+        self.assertIn("HTTP 200", w[0])
+
+    def test_a_file_url_success_says_it_had_no_http_status(self):
+        src = self.dir / "src.tar.gz"
+        src.write_bytes(PAYLOAD)
+        r = self.fetch(src.as_uri())
+        self.assertPinned(r)
+        self.assertIn("(no HTTP status)", r.stdout)
 
 
 if __name__ == "__main__":

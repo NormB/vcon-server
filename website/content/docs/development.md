@@ -1540,15 +1540,19 @@ Every such download now goes through one rule:
   - It hashes a file already at the destination first. On a match it uses
     that file and fetches nothing. On a mismatch it deletes the file with a
     warning, then fetches it again.
-  - It retries HTTP 408, 429 and 5xx, timeouts, refused or reset connections
-    and transfers cut short. The delay starts at 5 seconds and doubles up to
-    60. It retries only while the time spent plus the next delay stays within
-    300 seconds, and curl's time limit bounds each attempt.
+  - It retries every HTTP status except 404 and 410, and timeouts, refused or
+    reset connections and transfers cut short. That includes 5xx, 408, 429,
+    401, 403 (GitHub's rate limits answer 403 or 429) and statuses no standard
+    defines: on 2026-11-30 GitHub's asset host answered `HTTP 618` to
+    downloads that worked minutes later. The delay starts at 5 seconds and
+    doubles up to 60. It retries only while the time spent plus the next
+    delay stays within 300 seconds, and curl's time limit bounds each attempt.
+    Each attempt's line names its HTTP status, or says it had none.
   - Its exit status names the kind of failure: `1` is an outage, so a re-run
     can pass; `3` is bytes that do not match the pin, so a re-run cannot; `4`
-    is a permanent refusal such as HTTP 404, so the URL or the version is
-    wrong; `2` is wrong arguments. Each error names the URL and the last HTTP
-    status or curl error.
+    is a permanent refusal (HTTP 404 or 410, a missing file, a bad URL), so
+    the URL or the version is wrong; `2` is wrong arguments. Each error names
+    the URL and the last HTTP status or curl error.
 - `.github/actions/pinned-download` runs that script between an `actions/cache` restore and save. The key is
   the tool's name, its version and its sha256. The script runs on every run,
   so it hashes a restored file before anything uses it. The save runs only
