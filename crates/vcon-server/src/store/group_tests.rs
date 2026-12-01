@@ -691,6 +691,45 @@ fn a_batch_that_panics_answers_the_other_reads_it_took_with_an_error() {
     );
 }
 
+/// A batch that panics leaves its tenant serving: the next read is
+/// answered and recorded, and a write is kept, with no panic.
+#[test]
+fn after_a_batch_panics_the_tenant_reads_and_writes_again() {
+    let f = Arc::new(fixture());
+    let (uuid, body) = stored(&f, A, "first");
+    *f.store.hooks.in_batch.lock().expect("hook") =
+        Some(Box::new(|| panic!("a planted panic in a batch")));
+    let (answer, answered) = mpsc::channel();
+    let g = f.clone();
+    let reader = std::thread::spawn(move || {
+        let _ = answer.send(g.store.get(&g.caller, uuid));
+    });
+    assert_eq!(
+        ended(0, 1, &answered, reader).map(|_| ()),
+        Err("a planted panic in a batch".to_owned()),
+        "the read that ran the batch panics"
+    );
+    let (answer, answered) = mpsc::channel();
+    let g = f.clone();
+    let reader = std::thread::spawn(move || {
+        let _ = answer.send(g.store.get(&g.caller, uuid));
+    });
+    let next = ended(0, 1, &answered, reader)
+        .unwrap_or_else(|said| panic!("the next read panicked: {said}"));
+    assert_eq!(
+        next.expect("the next read").body,
+        body,
+        "the next read is answered"
+    );
+    assert_no_reader_holds(&f);
+    stored(&f, B, "second");
+    assert_eq!(
+        reads(&f),
+        [(Value::from(A), Value::from(200))],
+        "only the answered read is recorded"
+    );
+}
+
 // The queue on its own (Group::queued), with batches that run no catalog.
 
 /// A read for the queue's own tests: its fields are never looked at.

@@ -185,14 +185,12 @@ impl LocalCatalog {
         })
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn
-            .lock()
-            .expect("no thread panicked holding the catalog")
+    fn conn(&self) -> rusqlite::Result<MutexGuard<'_, Connection>> {
+        hold(&self.conn)
     }
 
     fn begin(&self, how: &str) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
-        let conn = self.conn();
+        let conn = self.conn().map_err(io)?;
         self.durable.check().map_err(io)?;
         conn.cached_run(how, []).map_err(io)?;
         Ok(Box::new(LocalTx {
@@ -236,6 +234,7 @@ impl Catalog for LocalCatalog {
     fn recover(&self) -> Result<(), StoreError> {
         let busy: i64 = self
             .conn()
+            .map_err(io)?
             .cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(io)?;
         if busy != 0 {
@@ -251,7 +250,7 @@ impl Catalog for LocalCatalog {
     fn after_purge(&self) -> Result<(), StoreError> {
         loop {
             let busy: i64 = {
-                let conn = self.conn();
+                let conn = self.conn().map_err(io)?;
                 conn.busy_timeout(std::time::Duration::ZERO).map_err(io)?;
                 let busy = conn.cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
                 conn.busy_timeout(catalog::BUSY_TIMEOUT).map_err(io)?;
@@ -274,7 +273,7 @@ impl Catalog for LocalCatalog {
     /// copy is made, before it is returned.
     fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         {
-            let conn = self.conn();
+            let conn = self.conn().map_err(io)?;
             if self.durability == Durability::Group {
                 self.durable.wait(self.durable.seen()).map_err(io)?;
             }
@@ -316,7 +315,7 @@ impl Catalog for LocalCatalog {
     /// held); with `Beside`, a read transaction fixes what is read, the WAL
     /// is synced, and only then are the records written out.
     fn export(&self, after: i64, out: &mut dyn Write) -> Result<(), AuditError> {
-        let conn = self.conn();
+        let conn = self.conn()?;
         let poisoned = |_| AuditError::Sqlite(not_durable());
         match self.durability {
             Durability::Group => {
@@ -345,7 +344,7 @@ impl Catalog for LocalCatalog {
     /// own commits sync inside COMMIT and whose reads synced at their end:
     /// Io once a sync failed.
     fn close(&self) -> Result<(), StoreError> {
-        let _conn = self.conn();
+        let _conn = self.conn().map_err(io)?;
         match self.durability {
             Durability::Group => self.durable.wait(self.durable.seen()).map_err(io),
             Durability::Beside => self.durable.check().map_err(io),
@@ -364,7 +363,7 @@ impl Catalog for LocalCatalog {
 
     #[cfg(test)]
     fn local_conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn()
+        self.conn().expect("the catalog's connection")
     }
 
     #[cfg(test)]
@@ -421,6 +420,33 @@ impl LocalTx<'_> {
             }
         }
     }
+}
+
+/// Locks a catalog's or server.sqlite's connection. A thread that panicked
+/// holding it left the lock poisoned, and maybe a transaction open (a
+/// LocalTx rolls back as it is dropped, but that ROLLBACK's error is not
+/// seen). Such a connection is used again only once SQLite says it is in
+/// no transaction, after a ROLLBACK if it was in one: what the panicked
+/// thread did is then undone, and every later caller begins from a
+/// committed state, as on a connection just opened. Until then each caller
+/// gets an error, and the next one tries again. The lock guards nothing
+/// but the connection, so no other state is left half changed.
+fn hold(conn: &Mutex<Connection>) -> rusqlite::Result<MutexGuard<'_, Connection>> {
+    let held = match conn.lock() {
+        Ok(held) => return Ok(held),
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !held.is_autocommit() {
+        held.execute_batch("ROLLBACK")?;
+    }
+    if !held.is_autocommit() {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some("a transaction is still open after ROLLBACK".to_owned()),
+        ));
+    }
+    conn.clear_poison();
+    Ok(held)
 }
 
 /// The error of a catalog whose WAL could not be synced (durable.rs).
@@ -1537,14 +1563,12 @@ impl LocalRegistry {
         })
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn
-            .lock()
-            .expect("no thread panicked holding server.sqlite")
+    fn conn(&self) -> rusqlite::Result<MutexGuard<'_, Connection>> {
+        hold(&self.conn)
     }
 
     fn begin(&self, how: &str) -> Result<Box<dyn RegistryTx + '_>, TenantError> {
-        let conn = self.conn();
+        let conn = self.conn().map_err(tenant_io)?;
         conn.cached_run(how, []).map_err(tenant_io)?;
         Ok(Box::new(LocalRegistryTx {
             conn,
@@ -1565,11 +1589,12 @@ impl Registry for LocalRegistry {
     }
 
     fn export(&self, after: i64, out: &mut dyn Write) -> Result<(), AuditError> {
-        audit::export(&self.conn(), Some(after), out)
+        audit::export(&*self.conn()?, Some(after), out)
     }
 
     fn backup_into(&self, to: &Path) -> Result<Vec<TenantId>, TenantError> {
-        catalog::backup(&self.conn(), to, &self.catalog_key).map_err(tenant_io)?;
+        catalog::backup(&*self.conn().map_err(tenant_io)?, to, &self.catalog_key)
+            .map_err(tenant_io)?;
         let copy = catalog::open(to, &self.catalog_key, "").map_err(tenant_io)?;
         let mut rows = copy
             .prepare_cached("SELECT id FROM tenant ORDER BY id")
@@ -1607,7 +1632,7 @@ impl LocalRegistry {
     /// The connection to server.sqlite, for tests that read or break the
     /// registry directly.
     pub(crate) fn local_conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn()
+        self.conn().expect("server.sqlite's connection")
     }
 }
 
@@ -3945,5 +3970,112 @@ mod tests {
                 .is_err(),
             "a copy could hold a commit that may be lost"
         );
+    }
+
+    // A thread that panics holding a connection: the next caller gets the
+    // connection outside any transaction, or an error, never a panic.
+
+    /// Runs `f`, which panics, and returns once it has.
+    fn panics_in(f: impl FnOnce()) {
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        assert!(ended.is_err(), "the planted panic happened");
+    }
+
+    /// `f`'s result, or a failed test naming `what` if `f` panicked.
+    fn without_panic<T>(what: &str, f: impl FnOnce() -> T) -> T {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+            .unwrap_or_else(|_| panic!("{what} panicked: a poisoned connection was not recovered"))
+    }
+
+    #[test]
+    fn a_transaction_that_panics_leaves_the_catalog_serving() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (_, _, catalog) = tenant_catalog(&dir);
+        let version = VersionId::generate();
+        panics_in(|| {
+            let mut tx = catalog.immediate().expect("a write");
+            tx.add_pending(version, 7).expect("adds the row");
+            panic!("a planted panic in a transaction");
+        });
+        let pending = without_panic("the next transaction", || {
+            catalog
+                .immediate()
+                .expect("the next transaction begins")
+                .pending()
+                .expect("reads")
+        });
+        assert_eq!(
+            pending,
+            vec![],
+            "the panicked transaction's row was not kept"
+        );
+    }
+
+    #[test]
+    fn a_panic_inside_an_open_sql_transaction_is_rolled_back_before_reuse() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (_, _, catalog) = tenant_catalog(&dir);
+        panics_in(|| {
+            let conn = catalog.local_conn();
+            conn.execute_batch("BEGIN IMMEDIATE; CREATE TABLE planted (x);")
+                .expect("a transaction is left open");
+            panic!("a planted panic inside BEGIN");
+        });
+        without_panic("the next snapshot", || {
+            drop(catalog.snapshot().expect("a snapshot begins"));
+        });
+        assert!(
+            !has_table(&catalog.local_conn(), "planted"),
+            "what the open transaction did was rolled back"
+        );
+    }
+
+    #[test]
+    fn a_recovered_catalog_is_no_longer_poisoned() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (_, _, catalog) = tenant_catalog(&dir);
+        panics_in(|| {
+            let _conn = catalog.local_conn();
+            panic!("a planted panic holding the connection");
+        });
+        without_panic("the recovery", || {
+            drop(catalog.snapshot().expect("a snapshot"))
+        });
+        assert!(
+            !catalog.conn.is_poisoned(),
+            "recovered once: a later caller does not recover again"
+        );
+    }
+
+    #[test]
+    fn a_catalog_close_after_a_panic_does_not_panic() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (_, _, catalog) = tenant_catalog(&dir);
+        panics_in(|| {
+            let _conn = catalog.local_conn();
+            panic!("a planted panic holding the connection");
+        });
+        without_panic("close", || catalog.close().expect("closes"));
+    }
+
+    #[test]
+    fn a_registry_transaction_that_panics_leaves_the_registry_serving() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let key = Key::generate().expect("a key");
+        let registry = LocalRegistry::open(dir.path(), under(&key)).expect("a registry");
+        panics_in(|| {
+            let conn = registry.local_conn();
+            conn.execute_batch("BEGIN IMMEDIATE; CREATE TABLE planted (x);")
+                .expect("a transaction is left open");
+            panic!("a planted panic inside BEGIN");
+        });
+        without_panic("the next registry transaction", || {
+            drop(registry.immediate().expect("the next transaction begins"));
+        });
+        assert!(
+            !has_table(&registry.local_conn(), "planted"),
+            "what the open transaction did was rolled back"
+        );
+        assert!(!registry.conn.is_poisoned(), "and the lock is not poisoned");
     }
 }
