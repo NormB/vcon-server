@@ -105,11 +105,13 @@ CI runs every command on this page against a live server, after
 ## Check it
 
 1. Two requests at once, on one connection: the first is answered, and the
-   second is past the tenant's one request a second:
+   second is past the tenant's one request a second. curl takes one `-o`
+   for each URL, so each answer's body is set aside and only the codes are
+   printed:
 
    ```sh
    sleep 1
-   curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA -H "Authorization: Bearer $KEY" "$URL/vcons" "$URL/vcons"
+   curl -sS -o /dev/null -o /dev/null -w '%{http_code}\n' --cacert $CA -H "Authorization: Bearer $KEY" "$URL/vcons" "$URL/vcons"
    ```
 
    ```text
