@@ -1,0 +1,14 @@
+{"e": "start", "refused": []}
+{"e": "admin"}
+{"e": "append", "t": "t1"}
+{"e": "cp", "t": "t1"}
+{"e": "admin_cp"}
+{"e": "server_cp", "n": 1}
+{"e": "anchor"}
+{"e": "append", "t": "t1"}
+{"e": "cp", "t": "t1"}
+{"e": "server_cp", "n": 2}
+{"e": "anchor"}
+{"e": "stop"}
+{"e": "restore_server", "scps": 1}
+{"e": "start_refused", "result": "behind"}
