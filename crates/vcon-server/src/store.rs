@@ -1503,6 +1503,9 @@ pub(crate) mod tests {
         /// Runs in every read, after its body is read and before it joins
         /// the queue for its last step.
         pub(super) before_confirm: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        /// Runs once, in the next batch of reads' last steps, in its
+        /// transaction, before the first read's step.
+        pub(super) in_batch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Runs in every read's first step, between the read of the
         /// vCon's current version and the read of that version's row.
         pub(super) in_first_step: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,

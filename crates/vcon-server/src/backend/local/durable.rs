@@ -149,20 +149,16 @@ impl Durable {
             }
             state.syncing = true;
             state.started += 1;
-            let (number, covers) = (state.started, state.written);
+            let mut sync = Syncing {
+                durable: self,
+                number: state.started,
+                covers: state.written,
+                ok: false,
+            };
             drop(state);
-            let synced = self.wal.sync_data();
+            sync.ok = self.wal.sync_data().is_ok();
+            drop(sync);
             state = self.state();
-            state.waiting -= 1;
-            state.syncing = false;
-            match synced {
-                Ok(()) => {
-                    state.synced = state.synced.max(covers);
-                    state.finished = number;
-                }
-                Err(_) => state.poisoned = true,
-            }
-            self.turn.notify_all();
         }
     }
 
@@ -183,6 +179,36 @@ impl Durable {
             );
             std::thread::yield_now();
         }
+    }
+}
+
+/// The sync running now. Dropped, also when the sync panics, it records
+/// how the sync ended and wakes every waiter. Only a sync that returned Ok
+/// counts; any other end poisons the catalog, since what it was to make
+/// durable may not be on disk.
+struct Syncing<'a> {
+    durable: &'a Durable,
+    /// Its number among the syncs started.
+    number: u64,
+    /// The highest commit written when it started.
+    covers: u64,
+    /// It returned Ok.
+    ok: bool,
+}
+
+impl Drop for Syncing<'_> {
+    fn drop(&mut self) {
+        let mut state = self.durable.state();
+        state.waiting -= 1;
+        state.syncing = false;
+        if self.ok {
+            state.synced = state.synced.max(self.covers);
+            state.finished = self.number;
+        } else {
+            state.poisoned = true;
+        }
+        drop(state);
+        self.durable.turn.notify_all();
     }
 }
 
@@ -557,6 +583,107 @@ mod tests {
             r.syncs(),
             2,
             "the sync running when sync_now was called may have begun before what it read"
+        );
+    }
+
+    /// A WAL whose sync waits for the test's word, then panics.
+    struct PanickingWal {
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl SyncHandle for PanickingWal {
+        fn sync_data(&self) -> std::io::Result<()> {
+            let _ = self
+                .go
+                .lock()
+                .expect("go")
+                .recv_timeout(std::time::Duration::from_secs(60));
+            panic!("a planted panic in a sync");
+        }
+    }
+
+    /// A Durable over a PanickingWal, and the word that lets its sync go.
+    fn panicking() -> (Arc<Durable>, std::sync::mpsc::Sender<()>) {
+        let (go, wait) = std::sync::mpsc::channel();
+        let wal = PanickingWal {
+            go: Mutex::new(wait),
+        };
+        (Arc::new(Durable::new(Box::new(wal))), go)
+    }
+
+    /// `f` on a thread of its own: its result, or None if it panicked. A
+    /// call that neither returns nor panics within 60 s fails the test
+    /// instead of hanging it.
+    fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let t = std::thread::spawn(move || {
+            let _ = answer.send(f());
+        });
+        match answered.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(value) => {
+                t.join().expect("ends");
+                Some(value)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                assert!(t.join().is_err(), "ended without a value: it panicked");
+                None
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("the call did not return within 60 s")
+            }
+        }
+    }
+
+    #[test]
+    fn a_sync_that_panics_fails_every_waiter_behind_it() {
+        let (durable, go) = panicking();
+        let n = durable.begin_commit().expect("numbered");
+        durable.written(n);
+        let syncing = {
+            let d = durable.clone();
+            std::thread::spawn(move || d.wait(n))
+        };
+        durable.await_waiting(1);
+        let behind = {
+            let d = durable.clone();
+            std::thread::spawn(move || bounded(move || d.wait(n)))
+        };
+        durable.await_waiting(2);
+        go.send(()).expect("the sync waits for the word");
+        assert!(syncing.join().is_err(), "the syncing waiter panics");
+        assert_eq!(
+            behind.join().expect("the bounded wait ends"),
+            Some(Err(Poisoned)),
+            "the waiter behind a sync that panicked fails: the commit may not be on disk"
+        );
+        assert_eq!(durable.waiting(), 0, "no thread is counted as waiting");
+    }
+
+    #[test]
+    fn after_a_sync_panics_every_later_wait_fails_at_once() {
+        let (durable, go) = panicking();
+        let n = durable.begin_commit().expect("numbered");
+        durable.written(n);
+        go.send(()).expect("the sync may go");
+        let d = durable.clone();
+        assert_eq!(bounded(move || d.wait(n)), None, "the sync panics");
+        let d = durable.clone();
+        assert_eq!(
+            bounded(move || d.wait(n)),
+            Some(Err(Poisoned)),
+            "a later wait does not wait for a sync that will never return"
+        );
+        let d = durable.clone();
+        assert_eq!(
+            bounded(move || d.sync_now()),
+            Some(Err(Poisoned)),
+            "nor does sync_now"
+        );
+        assert_eq!(durable.check(), Err(Poisoned), "no transaction begins");
+        assert_eq!(
+            durable.begin_commit(),
+            Err(Poisoned),
+            "no commit is numbered"
         );
     }
 

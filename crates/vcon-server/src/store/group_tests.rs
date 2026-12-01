@@ -2,18 +2,20 @@
 //! transaction (store/group.rs), and none is answered before that commit.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::group::{Confirm, Confirmed, Group};
 use super::testing::vcon;
 use super::tests::{Fixture, fixture};
 use super::{StoreError, Stored};
+use crate::audit::Action;
 use crate::backend::CommitError;
-use crate::ids::VersionId;
+use crate::ids::{KeyId, VersionId};
 
 const A: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bca1";
 const B: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bcb2";
@@ -38,6 +40,56 @@ fn together(
     uuids: &[Uuid],
     held: impl FnOnce(&Connection),
 ) -> Vec<Result<Stored, StoreError>> {
+    together_ending(f, uuids, held)
+        .into_iter()
+        .enumerate()
+        .map(|(i, ended)| ended.unwrap_or_else(|said| panic!("reader {i} panicked: {said}")))
+        .collect()
+}
+
+/// What a panic said, as text.
+fn said(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// What reader `i` of `n` ended with: its answer, or what its panic said.
+/// A reader neither answered nor ended within PATIENCE fails the test.
+fn ended<T>(
+    i: usize,
+    n: usize,
+    answered: &mpsc::Receiver<T>,
+    reader: std::thread::JoinHandle<()>,
+) -> Result<T, String> {
+    match answered.recv_timeout(PATIENCE) {
+        Ok(outcome) => {
+            // It ends once it has answered: wait for that (see
+            // assert_no_reader_holds).
+            reader.join().expect("the reader ends");
+            Ok(outcome)
+        }
+        // It ended without answering: it panicked.
+        Err(mpsc::RecvTimeoutError::Disconnected) => match reader.join() {
+            Err(payload) => Err(said(payload.as_ref())),
+            Ok(()) => panic!("reader {i} of {n} ended without an answer or a panic"),
+        },
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            panic!("reader {i} of {n} not answered within {PATIENCE:?}")
+        }
+    }
+}
+
+/// `together`, where a reader may panic: each reader's answer, or what
+/// its panic said. A reader neither answered nor ended within PATIENCE
+/// fails the test.
+fn together_ending(
+    f: &Arc<Fixture>,
+    uuids: &[Uuid],
+    held: impl FnOnce(&Connection),
+) -> Vec<Result<Result<Stored, StoreError>, String>> {
     let n = uuids.len();
     let first = Arc::new(Barrier::new(n + 1));
     let second = Arc::new(Barrier::new(n + 1));
@@ -79,15 +131,7 @@ fn together(
     let outcomes = readers
         .into_iter()
         .enumerate()
-        .map(|(i, (answered, reader))| {
-            let outcome = answered
-                .recv_timeout(PATIENCE)
-                .unwrap_or_else(|_| panic!("reader {i} of {n} not answered within {PATIENCE:?}"));
-            // It ends once it has answered: wait for that (see
-            // assert_no_reader_holds).
-            reader.join().expect("the reader ends");
-            outcome
-        })
+        .map(|(i, (answered, reader))| ended(i, n, &answered, reader))
         .collect();
     *f.store.hooks.before_confirm.lock().expect("hook") = None;
     assert_no_reader_holds(f);
@@ -613,4 +657,228 @@ fn an_answered_batch_is_in_the_log_after_the_store_is_opened_again() {
         .filter(|r| r["action"] == "read" && r["status"] == 200)
         .count();
     assert_eq!(kept, 5, "the five answered reads are in the log");
+}
+
+/// A batch that panics (a poisoned lock's `expect`, an `unreachable!`)
+/// fails the read that ran it, and answers every other read it took with
+/// an error: none of them is left waiting for an outcome no batch will
+/// give.
+#[test]
+fn a_batch_that_panics_answers_the_other_reads_it_took_with_an_error() {
+    let f = Arc::new(fixture());
+    let (uuid, _) = stored(&f, A, "first");
+    let ended = together_ending(&f, &[uuid; 3], |_| {
+        *f.store.hooks.in_batch.lock().expect("hook") =
+            Some(Box::new(|| panic!("a planted panic in a batch")));
+    });
+    let panics: Vec<&String> = ended.iter().filter_map(|e| e.as_ref().err()).collect();
+    assert_eq!(
+        panics,
+        [&"a planted panic in a batch".to_owned()],
+        "only the read that ran the batch panics: {ended:?}"
+    );
+    let answers: Vec<&Result<Stored, StoreError>> =
+        ended.iter().filter_map(|e| e.as_ref().ok()).collect();
+    assert_eq!(
+        answers,
+        [&Err(StoreError::Io), &Err(StoreError::Io)],
+        "the other two reads are answered with an error"
+    );
+    assert_eq!(
+        f.store.group.untaken(),
+        0,
+        "no outcome is left behind for a read that will not take it"
+    );
+}
+
+// The queue on its own (Group::queued), with batches that run no catalog.
+
+/// A read for the queue's own tests: its fields are never looked at.
+fn a_read() -> Confirm {
+    Confirm {
+        key: KeyId([0; 8]),
+        action: Action::Read,
+        uuid: Uuid::nil(),
+        version: None,
+        opened: true,
+        place: None,
+    }
+}
+
+/// What a test's batches do.
+#[derive(Clone, Copy)]
+enum Plan {
+    /// The first batch panics; every later one answers each of its reads.
+    PanicInBatch,
+    /// The first batch's begin panics; every later batch answers.
+    PanicInBegin,
+    /// The first batch gives no outcomes at all; every later one answers.
+    NoOutcomes,
+}
+
+/// What the queue's batches saw, and the Group they ran in.
+struct Queued {
+    group: Arc<Group>,
+    /// The size of each batch `each` ran, in order.
+    sizes: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Queued {
+    fn new() -> Queued {
+        Queued {
+            group: Arc::new(Group::default()),
+            sizes: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// `n` reads, each on a thread of its own, through the queue. The first
+    /// begin waits until all `n` reads wait, so the first batch takes all
+    /// of them. Returns what each read ended with.
+    fn run(&self, n: usize, plan: Plan) -> Vec<Result<Result<Confirmed, StoreError>, String>> {
+        let begun = Arc::new(AtomicUsize::new(0));
+        let readers: Vec<_> = (0..n)
+            .map(|_| {
+                let (group, sizes, begun) =
+                    (self.group.clone(), self.sizes.clone(), begun.clone());
+                let (answer, answered) = mpsc::channel();
+                let reader = std::thread::spawn(move || {
+                    let waits = group.clone();
+                    let outcome = group.queued(
+                        a_read(),
+                        || {
+                            if begun.fetch_add(1, Ordering::SeqCst) == 0 {
+                                let deadline = Instant::now() + PATIENCE;
+                                while waits.waiting() < n {
+                                    assert!(Instant::now() < deadline, "{n} reads queued");
+                                    std::thread::yield_now();
+                                }
+                                if matches!(plan, Plan::PanicInBegin) {
+                                    panic!("a planted panic in a begin");
+                                }
+                            }
+                            Ok(())
+                        },
+                        |(), batch| {
+                            assert!(
+                                !batch.is_empty(),
+                                "an empty batch ran: a read was taken into a batch and never answered"
+                            );
+                            let mut sizes = sizes.lock().expect("sizes");
+                            sizes.push(batch.len());
+                            let first = sizes.len() == 1;
+                            drop(sizes);
+                            match plan {
+                                Plan::PanicInBatch if first => {
+                                    panic!("a planted panic in a batch")
+                                }
+                                Plan::NoOutcomes if first => Vec::new(),
+                                _ => vec![Ok(Confirmed::Answer); batch.len()],
+                            }
+                        },
+                    );
+                    let _ = answer.send(outcome);
+                });
+                (answered, reader)
+            })
+            .collect();
+        readers
+            .into_iter()
+            .enumerate()
+            .map(|(i, (answered, reader))| ended(i, n, &answered, reader))
+            .collect()
+    }
+
+    fn sizes(&self) -> Vec<usize> {
+        self.sizes.lock().expect("sizes").clone()
+    }
+}
+
+/// The reads that ended with each kind of outcome: (panics, errors,
+/// answers).
+fn tally(ended: &[Result<Result<Confirmed, StoreError>, String>]) -> (usize, usize, usize) {
+    let panics = ended.iter().filter(|e| e.is_err()).count();
+    let errors = ended
+        .iter()
+        .filter(|e| matches!(e, Ok(Err(StoreError::Io))))
+        .count();
+    let answers = ended
+        .iter()
+        .filter(|e| matches!(e, Ok(Ok(Confirmed::Answer))))
+        .count();
+    (panics, errors, answers)
+}
+
+#[test]
+fn a_panicking_batch_answers_every_other_read_it_took_with_an_error() {
+    let q = Queued::new();
+    let ended = q.run(4, Plan::PanicInBatch);
+    assert_eq!(
+        tally(&ended),
+        (1, 3, 0),
+        "the read that ran the batch panics; the three others get an error: {ended:?}"
+    );
+    assert!(
+        ended
+            .iter()
+            .filter_map(|e| e.as_ref().err())
+            .all(|said| said == "a planted panic in a batch"),
+        "the one panic is the planted one: {ended:?}"
+    );
+    assert_eq!(q.sizes(), [4], "one batch ran, and no empty one after it");
+    assert_eq!(q.group.untaken(), 0, "no outcome is left behind");
+}
+
+#[test]
+fn after_a_panicking_batch_the_next_read_is_answered() {
+    let q = Queued::new();
+    q.run(2, Plan::PanicInBatch);
+    let ended = q.run(1, Plan::PanicInBatch);
+    assert_eq!(
+        tally(&ended),
+        (0, 0, 1),
+        "the queue is not left led by the read that panicked: {ended:?}"
+    );
+    assert_eq!(q.sizes(), [2, 1], "the next read ran in a batch of its own");
+}
+
+#[test]
+fn a_lone_read_whose_batch_panics_leaves_no_outcome_behind() {
+    let q = Queued::new();
+    let ended = q.run(1, Plan::PanicInBatch);
+    assert_eq!(tally(&ended), (1, 0, 0), "the read panics: {ended:?}");
+    assert_eq!(
+        q.group.untaken(),
+        0,
+        "no outcome is kept for the read that panicked: nothing would take it"
+    );
+}
+
+#[test]
+fn a_panic_before_the_batch_is_taken_leaves_its_reads_for_the_next_batch() {
+    let q = Queued::new();
+    let ended = q.run(3, Plan::PanicInBegin);
+    assert_eq!(
+        tally(&ended),
+        (1, 0, 2),
+        "the read whose begin panicked panics; the other two are answered by the next batch: {ended:?}"
+    );
+    assert_eq!(
+        q.sizes(),
+        [2],
+        "the batch that panicked took no read; the next took the two left"
+    );
+    assert_eq!(q.group.untaken(), 0, "no outcome is left behind");
+}
+
+#[test]
+fn a_batch_that_gives_no_outcomes_fails_each_read_it_took() {
+    let q = Queued::new();
+    let ended = q.run(3, Plan::NoOutcomes);
+    assert_eq!(
+        tally(&ended),
+        (0, 3, 0),
+        "each read without an outcome gets an error: {ended:?}"
+    );
+    assert_eq!(q.sizes(), [3], "and no empty batch ran after it");
+    assert_eq!(q.group.untaken(), 0, "no outcome is left behind");
 }

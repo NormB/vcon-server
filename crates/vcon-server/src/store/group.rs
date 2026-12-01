@@ -82,6 +82,22 @@ impl Group {
     /// Runs `read`'s last step, in a batch with every other read waiting
     /// for it, and returns its outcome once the batch is committed.
     pub(super) fn confirm(&self, store: &Store, read: Confirm) -> Result<Confirmed, StoreError> {
+        self.queued(
+            read,
+            || store.catalog.immediate(),
+            |tx, batch| batch_in(store, tx, batch),
+        )
+    }
+
+    /// `confirm`'s queue: `begin` opens a batch's transaction and `each`
+    /// runs the batch in it. Apart from the catalog, so that tests can run
+    /// batches that do what no catalog can be made to do, such as panic.
+    pub(super) fn queued<T>(
+        &self,
+        read: Confirm,
+        begin: impl Fn() -> Result<T, StoreError>,
+        each: impl Fn(T, &[(u64, Confirm)]) -> Vec<Result<Confirmed, StoreError>>,
+    ) -> Result<Confirmed, StoreError> {
         let mut queue = self.lock();
         let ticket = queue.next;
         queue.next += 1;
@@ -101,7 +117,13 @@ impl Group {
             drop(queue);
             // The lead is dropped, handing the turn on, before the queue is
             // locked again.
-            Lead { group: self }.run(store);
+            Lead {
+                group: self,
+                own: ticket,
+                taken: Vec::new(),
+                outcomes: None,
+            }
+            .run(&begin, &each);
             queue = self.lock();
         }
     }
@@ -111,22 +133,40 @@ impl Group {
     pub(super) fn waiting(&self) -> usize {
         self.lock().waiting.len()
     }
+
+    /// The outcomes no read has taken yet, for tests.
+    #[cfg(test)]
+    pub(super) fn untaken(&self) -> usize {
+        self.lock().done.len()
+    }
 }
 
-/// The read that runs a batch. Dropped, also on a panic, it hands the turn
-/// on, so no read waits for a batch that will not run.
+/// The read that runs a batch. Dropped, also on a panic, it gives each read
+/// the batch took its outcome and hands the turn on, so no read waits for
+/// an outcome or a batch that will not come.
 struct Lead<'a> {
     group: &'a Group,
+    /// The ticket of the read that leads.
+    own: u64,
+    /// The tickets of the reads the batch took.
+    taken: Vec<u64>,
+    /// Their outcomes, once the batch has run.
+    outcomes: Option<Vec<Result<Confirmed, StoreError>>>,
 }
 
 impl Lead<'_> {
-    fn run(&self, store: &Store) {
-        let tx = store.catalog.immediate();
+    fn run<T>(
+        &mut self,
+        begin: impl Fn() -> Result<T, StoreError>,
+        each: impl Fn(T, &[(u64, Confirm)]) -> Vec<Result<Confirmed, StoreError>>,
+    ) {
+        let tx = begin();
         // Taken once the catalog is held: every read that came while this
         // one waited for it is in the batch.
         let batch = std::mem::take(&mut self.group.lock().waiting);
+        self.taken = batch.iter().map(|(t, _)| *t).collect();
         let outcomes = match tx {
-            Ok(tx) => batch_in(store, tx, &batch),
+            Ok(tx) => each(tx, &batch),
             Err(e) => vec![Err(e); batch.len()],
         };
         #[cfg(test)]
@@ -135,16 +175,40 @@ impl Lead<'_> {
             .lock()
             .expect("batches")
             .push(batch.len());
-        let mut queue = self.group.lock();
-        queue
-            .done
-            .extend(batch.iter().map(|(t, _)| *t).zip(outcomes));
+        self.outcomes = Some(outcomes);
     }
 }
 
 impl Drop for Lead<'_> {
+    /// The one place a batch's outcomes are given. A batch that panicked
+    /// has none: its transaction was dropped without a commit, so each
+    /// other read it took gets an error, and the lead's own read, which is
+    /// ending in that panic, is taken out of the queue if no batch took
+    /// it, so no later batch records a read that was not answered.
     fn drop(&mut self) {
         let mut queue = self.group.lock();
+        match self.outcomes.take() {
+            Some(outcomes) => {
+                // A batch gives one outcome for each read; a read it gave
+                // none fails rather than waits.
+                let mut outcomes = outcomes.into_iter();
+                let given = self
+                    .taken
+                    .iter()
+                    .map(|&t| (t, outcomes.next().unwrap_or(Err(StoreError::Io))));
+                queue.done.extend(given);
+            }
+            None => {
+                let own = self.own;
+                queue.waiting.retain(|(t, _)| *t != own);
+                let failed = self
+                    .taken
+                    .iter()
+                    .filter(|&&t| t != own)
+                    .map(|&t| (t, Err(StoreError::Io)));
+                queue.done.extend(failed);
+            }
+        }
         queue.leading = false;
         drop(queue);
         self.group.turn.notify_all();
@@ -164,6 +228,13 @@ fn batch_in(
     mut tx: Tx,
     batch: &[(u64, Confirm)],
 ) -> Vec<Result<Confirmed, StoreError>> {
+    #[cfg(test)]
+    {
+        let hook = store.hooks.in_batch.lock().expect("hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
     let lone = batch.len() == 1;
     let mut outcomes: Vec<_> = batch
         .iter()

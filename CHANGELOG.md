@@ -87,6 +87,10 @@ All notable changes to this project are recorded here. The format follows
 - **`POST /mcp` answers 400 to JSON that is no JSON-RPC message.**
   - Was: It answered 415, which says the body is not application/json.
   - Effect: 415 is left for a body of another media type.
+- **An internal error in one read no longer stalls the reads beside it.**
+  - Was: With a PostgreSQL catalog, the other reads recorded with it got no
+    answer, and each held a server thread until the server stopped.
+  - Effect: Those reads are answered with an error.
 
 ## [0.4.19] - 2026-11-27
 
