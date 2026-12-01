@@ -172,14 +172,16 @@ at the next request after that, so a change reaches it within about 10
 seconds; until then it answers with the limits it read before. No request
 waits for that read.
 
-1. Give `acme` room for five vCons:
+1. Give `acme` room for one vCon more than it keeps. `tenant limits` with no
+   flag prints its usage; with `--vcons` it sets the tenant's own quota:
 
    ```sh
-   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons 5 --config $CONFIG | jq -c .limits.vcons
+   KEPT=$(sudo -u vcon vcon-server tenant limits "$TENANT" --config $CONFIG | jq .usage.vcons)
+   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons $((KEPT + 1)) --config $CONFIG | jq -r .limits.vcons.source
    ```
 
    ```text
-   {"value":5,"source":"tenant"}
+   tenant
    ```
 
 2. Within the 10 seconds, the server takes the new quota, and the store
@@ -204,13 +206,17 @@ waits for that read.
 3. Read the tenant's limits, each with its source, and its usage:
 
    ```sh
-   sudo -u vcon vcon-server tenant limits "$TENANT" --config $CONFIG | jq -c '.limits.vcons, .limits.rate'
+   sudo -u vcon vcon-server tenant limits "$TENANT" --config $CONFIG | jq -r '.limits.vcons.source, .limits.rate.source, .limits.rate.value'
    ```
 
    ```text
-   {"value":5,"source":"tenant"}
-   {"value":1,"source":"server"}
+   tenant
+   server
+   1
    ```
+
+   Each limit is `{"source", "value"}`: `tenant` or `server`, and the value
+   in force, or `null` for no limit.
 
    The same answer, with `usage`, is `GET /admin/tenants/{id}/limits` for
    an operator key. A key of the tenant that holds `tenant_admin` reads its
@@ -219,11 +225,12 @@ waits for that read.
 4. Return the quota to the server's:
 
    ```sh
-   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons default --config $CONFIG | jq -c .limits.vcons
+   sudo -u vcon vcon-server tenant limits "$TENANT" --vcons default --config $CONFIG | jq -r '.limits.vcons.source, .limits.vcons.value'
    ```
 
    ```text
-   {"value":1,"source":"server"}
+   server
+   1
    ```
 
 ## See each tenant's usage
