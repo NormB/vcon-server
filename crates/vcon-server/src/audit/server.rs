@@ -304,7 +304,14 @@ impl fmt::Display for Standing {
 
 /// How the log whose newest checkpoint is `newest` (n and hash) stands
 /// against `covered`, what the newest server checkpoint holds of it.
-pub fn standing(covered: Option<&Covered>, newest: Option<(u64, Hash)>) -> Standing {
+/// `at_covered` is the hash of the log's own checkpoint at the covered n,
+/// if it has one: a log past the covered place must still hold the
+/// covered checkpoint there.
+pub fn standing(
+    covered: Option<&Covered>,
+    newest: Option<(u64, Hash)>,
+    at_covered: Option<Hash>,
+) -> Standing {
     let Some(covered) = covered else {
         return Standing::Whole;
     };
@@ -312,6 +319,7 @@ pub fn standing(covered: Option<&Covered>, newest: Option<(u64, Hash)>) -> Stand
         None => Standing::Behind,
         Some((n, _)) if n < covered.n => Standing::Behind,
         Some((n, hash)) if n == covered.n && hash != covered.hash => Standing::Differs,
+        Some((n, _)) if n > covered.n && at_covered != Some(covered.hash) => Standing::Differs,
         Some(_) => Standing::Whole,
     }
 }

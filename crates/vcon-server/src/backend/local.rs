@@ -1392,6 +1392,10 @@ impl CatalogTx for LocalTx<'_> {
         audit::local_tree::newest(&self.conn)
     }
 
+    fn checkpoint_hash_at(&mut self, n: u64) -> Result<Option<audit::chain::Hash>, AuditError> {
+        audit::local_tree::hash_at(&self.conn, n)
+    }
+
     fn checkpoints(&mut self, after: u64) -> Result<Vec<audit::tree::Stored>, AuditError> {
         audit::local_tree::checkpoints(&self.conn, after)
     }

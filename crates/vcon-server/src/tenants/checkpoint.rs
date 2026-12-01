@@ -202,10 +202,10 @@ impl Tenants {
         };
         // Not `store`: a tenant the start refused is still read.
         let store = self.store_or_why(id).map_err(TenantError::from)?;
-        let mine = store
-            .newest_checkpoint()
+        let (mine, at_covered) = store
+            .checkpoint_and_hash_at(covered.n)
             .map_err(|_| TenantError::AuditFailed)?;
-        Ok(server::standing(Some(covered), mine))
+        Ok(server::standing(Some(covered), mine, at_covered))
     }
 
     fn newest_server(&self) -> Result<Option<server::StoredServer>, TenantError> {

@@ -84,6 +84,19 @@ pub fn newest(log: &Connection) -> Result<Option<(u64, Hash)>, AuditError> {
         .transpose()
 }
 
+/// The SHA-256 of the payload of the log's checkpoint at `n`, if it has
+/// one.
+pub fn hash_at(log: &Connection, n: u64) -> Result<Option<Hash>, AuditError> {
+    let payload = log
+        .cached_row(
+            "SELECT payload FROM audit_checkpoint WHERE n = ?1",
+            [signed(n)?],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .optional()?;
+    Ok(payload.map(|payload| chain::sha256(&payload)))
+}
+
 /// The signer of `log`, the log `tx` holds: its newest key, or a new one
 /// stored with its `checkpoint_key` record at `now`.
 pub fn signer(tx: &Connection, log: Log, now: OffsetDateTime) -> Result<Signer, AuditError> {

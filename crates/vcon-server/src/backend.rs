@@ -496,6 +496,14 @@ pub trait CatalogTx {
     ) -> Result<Option<(u64, crate::audit::chain::Hash)>, AuditError> {
         Err(no_tree())
     }
+    /// The SHA-256 of the payload of the log's checkpoint at `n`, if it
+    /// has one.
+    fn checkpoint_hash_at(
+        &mut self,
+        _n: u64,
+    ) -> Result<Option<crate::audit::chain::Hash>, AuditError> {
+        Err(no_tree())
+    }
     /// The log's checkpoints that cover more than `after` records, by n.
     fn checkpoints(&mut self, _after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
         Err(no_tree())

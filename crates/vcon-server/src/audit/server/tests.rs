@@ -221,7 +221,7 @@ fn every_leaf_has_a_proof_that_verifies() {
 fn a_log_at_its_covered_checkpoint_is_whole() {
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
-        standing(Some(&c), Some((5, [9; 32]))),
+        standing(Some(&c), Some((5, [9; 32])), Some([9; 32])),
         Standing::Whole,
         "the same"
     );
@@ -231,9 +231,31 @@ fn a_log_at_its_covered_checkpoint_is_whole() {
 fn a_log_past_its_covered_checkpoint_is_whole() {
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
-        standing(Some(&c), Some((8, [1; 32]))),
+        standing(Some(&c), Some((8, [1; 32])), Some([9; 32])),
         Standing::Whole,
-        "a later one"
+        "a later one, the covered one still held"
+    );
+}
+
+#[test]
+fn a_log_past_its_covered_place_without_the_covered_checkpoint_differs() {
+    // TLA+ finding 6: a copy from another history, ahead in n, that lacks
+    // the covered checkpoint.
+    let c = covered(tenant(1), 5, 9);
+    assert_eq!(
+        standing(Some(&c), Some((8, [1; 32])), None),
+        Standing::Differs,
+        "no checkpoint at the covered place"
+    );
+}
+
+#[test]
+fn a_log_past_its_covered_place_with_another_checkpoint_there_differs() {
+    let c = covered(tenant(1), 5, 9);
+    assert_eq!(
+        standing(Some(&c), Some((8, [1; 32])), Some([8; 32])),
+        Standing::Differs,
+        "another checkpoint at the covered place"
     );
 }
 
@@ -243,7 +265,7 @@ fn a_log_past_its_covered_checkpoint_is_whole() {
 fn a_log_behind_its_covered_checkpoint_is_behind() {
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
-        standing(Some(&c), Some((4, [9; 32]))),
+        standing(Some(&c), Some((4, [9; 32])), None),
         Standing::Behind,
         "older copy"
     );
@@ -253,7 +275,7 @@ fn a_log_behind_its_covered_checkpoint_is_behind() {
 fn a_log_with_no_checkpoint_left_is_behind() {
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
-        standing(Some(&c), None),
+        standing(Some(&c), None, None),
         Standing::Behind,
         "its checkpoints gone"
     );
@@ -263,7 +285,7 @@ fn a_log_with_no_checkpoint_left_is_behind() {
 fn a_log_with_another_checkpoint_at_the_same_n_differs() {
     let c = covered(tenant(1), 5, 9);
     assert_eq!(
-        standing(Some(&c), Some((5, [8; 32]))),
+        standing(Some(&c), Some((5, [8; 32])), Some([8; 32])),
         Standing::Differs,
         "another history"
     );
@@ -383,9 +405,9 @@ fn a_changed_payload_does_not_verify() {
 
 #[test]
 fn a_log_the_server_checkpoint_does_not_cover_is_whole() {
-    assert_eq!(standing(None, None), Standing::Whole, "a new tenant");
+    assert_eq!(standing(None, None, None), Standing::Whole, "a new tenant");
     assert_eq!(
-        standing(None, Some((3, [1; 32]))),
+        standing(None, Some((3, [1; 32])), None),
         Standing::Whole,
         "a new tenant"
     );

@@ -1623,3 +1623,69 @@ fn the_anchor_files_directory_is_its_parent_or_the_current_one() {
         "a bare name is in the current directory"
     );
 }
+
+// A tenant ahead of the covered checkpoint that does not hold it (TLA+
+// finding 6): two restores, the first one unseen.
+
+#[test]
+fn a_tenant_restored_twice_ahead_without_the_covered_checkpoint_differs() {
+    // TLC's trace, one tenant: (1) records and a checkpoint the crash
+    // leaves uncovered; (2) the catalog put back to the copy before them,
+    // unseen since nothing covered them; (3) a tick checkpoints that copy
+    // and covers it; (4) the catalog put back to the copy of step 1.
+    let f = fixture();
+    let id = made(&f, "acme");
+    let dir = f.tenants_dir().join(id.to_string());
+    record(&f, id);
+    f.tenants.forget_store(id);
+    let before = copy_catalog(&dir);
+    record(&f, id);
+    record(&f, id);
+    checkpoint_alone(&f, id);
+    let ahead = newest(&f, id).expect("a checkpoint");
+    f.tenants.forget_store(id);
+    let other = copy_catalog(&dir);
+    put_back(&dir, &before);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        Vec::new(),
+        "the first restore is not seen: no server checkpoint yet"
+    );
+    tick(&f);
+    let held =
+        covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(id)).expect("covered");
+    assert!(
+        ahead.0 > held.n,
+        "the other copy is ahead: {ahead:?} {held:?}"
+    );
+    f.tenants.forget_store(id);
+    put_back(&dir, &other);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Differs)],
+        "it lacks the covered checkpoint"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "not served"
+    );
+}
+
+#[test]
+fn a_tenant_ahead_that_holds_the_covered_checkpoint_is_whole() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    record(&f, id);
+    checkpoint_alone(&f, id);
+    record(&f, id);
+    checkpoint_alone(&f, id);
+    f.tenants.forget_store(id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        Vec::new(),
+        "two checkpoints past the covered one, which it still holds"
+    );
+}

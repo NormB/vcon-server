@@ -189,6 +189,13 @@ impl From<catalog::CatalogError> for OpenError {
 /// A catalog transaction.
 type Tx<'a> = Box<dyn CatalogTx + 'a>;
 
+/// A log's newest checkpoint (n and the SHA-256 of its payload), and the
+/// hash of its checkpoint at a given n, if it has one.
+pub type NewestAndAt = (
+    Option<(u64, audit::chain::Hash)>,
+    Option<audit::chain::Hash>,
+);
+
 /// One tenant's vCons.
 /// The wraps a store reserves for its tenant key at a time: one synced
 /// commit adds this many to the key's count (`key_use`) before the first
@@ -1188,6 +1195,21 @@ impl Store {
             .map_err(|_| StoreError::AuditFailed)?;
         tx.end()?;
         Ok(newest)
+    }
+
+    /// The tenant's newest checkpoint (n and the SHA-256 of its payload)
+    /// and the hash of its checkpoint at `n`, read in one snapshot: what
+    /// its standing against a server checkpoint that covers `n` needs.
+    pub fn checkpoint_and_hash_at(&self, n: u64) -> Result<NewestAndAt, StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        let newest = tx
+            .newest_checkpoint()
+            .map_err(|_| StoreError::AuditFailed)?;
+        let at = tx
+            .checkpoint_hash_at(n)
+            .map_err(|_| StoreError::AuditFailed)?;
+        tx.end()?;
+        Ok((newest, at))
     }
 
     /// The tenant's checkpoints that cover more than `after` records, by
