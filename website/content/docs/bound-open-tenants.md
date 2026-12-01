@@ -76,16 +76,19 @@ is what this page recommends. For a number, in KiB:
 ```
 
 - **threads:** the server's threads (`Threads:` in
-  `/proc/<pid>/status`). The server runs one worker thread a CPU, and up
-  to 512 more for disk and catalog work while it is busy; nothing in the
-  configuration bounds the second number yet.
-- **arenas:** the C library makes arenas as threads contend for memory;
-  the runs below made 27 to 33 with 28 to 34 threads. Set `MALLOC_ARENA_MAX=2` in the server's environment (a
-  systemd unit: `Environment=MALLOC_ARENA_MAX=2`) to keep it to 1 besides
-  the main one.
+  `/proc/<pid>/status`): at most `limits.workers`, plus
+  `limits.blocking_threads` for disk and catalog work, plus 2. See
+  [locked memory](@/docs/operations.md#locked-memory) for both keys and
+  the limit they set.
+- **arenas:** the C library's arenas past the main one. The server limits
+  malloc to two arenas unless its environment sets `MALLOC_ARENA_MAX`, or
+  `glibc.malloc.arena_max` in `GLIBC_TUNABLES`, so count 1; with a larger
+  setting, count that number less one.
 - **open tenants:** `max_open_tenants`, or every tenant without it.
 
-Measured on the machine above on 2026-11-27, `VmLck` at the end of a run:
+Measured on the machine above on 2026-11-27, `VmLck` at the end of a run,
+with a build from before the server limited its arenas, so the rows with
+`MALLOC_ARENA_MAX` not set show the C library's own limit:
 
 | Tenants | `max_open_tenants` | `MALLOC_ARENA_MAX` | Threads | `VmLck` |
 |---|---|---|---|---|
@@ -183,12 +186,12 @@ term even where a run showed none.
 
 The server started with the keys: it refuses a value out of range by name
 (see [when a step fails](#when-a-step-fails)). Compare its locked memory
-with the formula, for its threads, an arena for each (no
-`MALLOC_ARENA_MAX` here) and the cap of 64:
+with the formula, for its threads, the one arena past the main one that
+the server allows itself and the cap of 64:
 
 ```sh
 awk '/^VmLck:/ {l = $2} /^Threads:/ {t = $2}
-  END {limit = 40960 + (2048 + 65536) * t + 300 * 64
+  END {limit = 40960 + 2048 * t + 65536 + 300 * 64
        print (l <= limit ? "within the bound" : "over the bound: " l " KiB, more than " limit)}' \
   /proc/$(pidof vcon-server)/status
 ```
@@ -268,5 +271,7 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
   another. Raise `max_open_tenants` above the active tenants, or remove it
   and keep `idle_close_after` alone.
 - **The check prints `over the bound`:** more threads or tenants are open
-  than the formula's numbers allow for. Compare `Threads` with the
-  server's CPUs and read the formula's terms again.
+  than the formula's numbers allow for, or the environment allows more
+  arenas. Compare `Threads` with `limits.workers` and
+  `limits.blocking_threads`, check `MALLOC_ARENA_MAX` in the server's
+  environment, and read the formula's terms again.
