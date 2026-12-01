@@ -75,6 +75,8 @@ is what this page recommends. For a number, in KiB:
 40,960 + 2,048 x threads + 65,536 x arenas + 300 x open tenants
 ```
 
+- **40,960:** the program, its libraries and its first allocations, for a
+  release build; a debug build of the same code maps about 22 MiB more.
 - **threads:** the server's threads (`Threads:` in
   `/proc/<pid>/status`): at most `limits.workers`, plus
   `limits.blocking_threads` for disk and catalog work, plus 2. See
@@ -187,11 +189,13 @@ term even where a run showed none.
 The server started with the keys: it refuses a value out of range by name
 (see [when a step fails](#when-a-step-fails)). Compare its locked memory
 with the formula, for its threads, the one arena past the main one that
-the server allows itself and the cap of 64:
+the server allows itself and the cap of 64, plus the 25% that
+[locked memory](@/docs/operations.md#locked-memory) adds for other hosts
+and loads:
 
 ```sh
 awk '/^VmLck:/ {l = $2} /^Threads:/ {t = $2}
-  END {limit = 40960 + 2048 * t + 65536 + 300 * 64
+  END {limit = int((40960 + 2048 * t + 65536 + 300 * 64) * 5 / 4)
        print (l <= limit ? "within the bound" : "over the bound: " l " KiB, more than " limit)}' \
   /proc/$(pidof vcon-server)/status
 ```
