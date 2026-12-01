@@ -132,26 +132,40 @@ jobs:
           # tests failed, each at its locked-memory assertion; the plain
           # test job runs them all.
           #
+          # Left out too: the tests of glibc's malloc arena limit
+          # (tests/malloc_arenas.rs), each named with the prefix
+          # glibc_malloc_. They measure glibc's allocator, and under the
+          # sanitizer its own allocator replaces glibc's: its mallopt refuses
+          # the limit, and its shadow memory maps the same no-access regions
+          # the tests count. Measured on #316's first run: the three that set
+          # a limit failed at took: false, and the one without a limit
+          # passed on the sanitizer's own regions, which is no measure of
+          # glibc's. The plain test job runs them all.
+          #
           # By prefix, not by a list of names: a list went stale when one of
           # them was renamed (#66), and the job failed for a test it meant
-          # to leave out. A test that loses the prefix runs here and fails
-          # at its assertion, loudly. And the two must agree: the mlock_
-          # tests in the source and the mlock_ tests this build lists, so a
-          # prefix that matches nothing, or a name the build does not hold,
-          # fails here before anything runs.
+          # to leave out. A test that loses its prefix runs here and fails
+          # at its assertion, loudly. And for each prefix the two must
+          # agree: the tests in the source and the tests this build lists,
+          # so a prefix that matches nothing, or a name the build does not
+          # hold, fails here before anything runs.
           #
           # The tests run under nextest, as in ci.yml, for the per-test
           # deadline; its list prints "<binary> <path::name>" per test.
           build=("+$NIGHTLY" -Zbuild-std --target x86_64-unknown-linux-gnu
             --locked -p vcon-server --lib --bins --tests)
-          defined="$(git grep -hoE '\bfn mlock_[a-z0-9_]+' -- crates | sed 's/^fn //' | sort -u)"
-          listed="$(scripts/nextest.sh list "${build[@]}" --message-format oneline 2>/dev/null \
-            | sed -n 's/^[^ ]* \([a-z0-9_]*::\)*\(mlock_[a-z0-9_]*\)$/\2/p' | sort -u)"
-          mapfile -t names <<< "$defined"; echo "left out under AddressSanitizer:"; printf '  %s\n' "${names[@]}"
-          [ -n "$defined" ] || { echo "::error::no test is named mlock_*; the skip below would leave out nothing"; exit 1; }
-          if [ "$defined" != "$listed" ]; then
-            echo "::error::the mlock_ tests in the source and in this build differ"
-            diff <(printf '%s\n' "$defined") <(printf '%s\n' "$listed") || true
-            exit 1
-          fi
-          scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_
+          all="$(scripts/nextest.sh list "${build[@]}" --message-format oneline 2>/dev/null)"
+          echo "left out under AddressSanitizer:"
+          for prefix in mlock_ glibc_malloc_; do
+            defined="$(git grep -hoE "\\bfn ${prefix}[a-z0-9_]+" -- crates | sed 's/^fn //' | sort -u)"
+            listed="$(printf '%s\n' "$all" \
+              | sed -n "s/^[^ ]* \\([a-z0-9_]*::\\)*\\(${prefix}[a-z0-9_]*\\)\$/\\2/p" | sort -u)"
+            mapfile -t names <<< "$defined"; printf '  %s\n' "${names[@]}"
+            [ -n "$defined" ] || { echo "::error::no test is named ${prefix}*; the skip below would leave out nothing"; exit 1; }
+            if [ "$defined" != "$listed" ]; then
+              echo "::error::the ${prefix} tests in the source and in this build differ"
+              diff <(printf '%s\n' "$defined") <(printf '%s\n' "$listed") || true
+              exit 1
+            fi
+          done
+          scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_ --skip glibc_malloc_

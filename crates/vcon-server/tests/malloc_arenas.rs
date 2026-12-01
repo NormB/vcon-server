@@ -6,7 +6,11 @@
 //! runs this binary again as a child running only [`CHILD_TEST`], so the
 //! arenas it counts are its own threads' and no other test's: tests run in
 //! parallel here; the child still runs on libtest's thread, so it reports the
-//! arenas made before it asked for the limit. An arena's reservation is an anonymous mapping with no
+//! arenas made before it asked for the limit. The tests that count arenas
+//! are named `glibc_malloc_`: AddressSanitizer replaces glibc's malloc with
+//! its own allocator, whose `mallopt` refuses the limit and whose shadow
+//! memory is mapped the same way, so .github/workflows/sanitizers.yml leaves
+//! `glibc_malloc_` tests out; the plain test job runs them. An arena's reservation is an anonymous mapping with no
 //! access (`---p` in /proc/self/maps) of tens of MiB; no other mapping of the
 //! child has that shape.
 
@@ -138,7 +142,7 @@ fn child_counts_its_arenas() {
 // Success.
 
 #[test]
-fn with_the_binarys_limit_sixteen_threads_share_at_most_one_arena_past_the_main_one() {
+fn glibc_malloc_with_the_binarys_limit_sixteen_threads_share_at_most_one_arena_past_the_main_one() {
     let seen = child(&MALLOC_ARENAS.to_string());
     assert!(seen.took, "glibc took the limit: {seen:?}");
     assert!(
@@ -148,7 +152,7 @@ fn with_the_binarys_limit_sixteen_threads_share_at_most_one_arena_past_the_main_
 }
 
 #[test]
-fn a_limit_of_four_allows_at_most_three_arenas_past_the_main_one() {
+fn glibc_malloc_a_limit_of_four_allows_at_most_three_arenas_past_the_main_one() {
     let seen = child("4");
     assert!(seen.took, "glibc took the limit: {seen:?}");
     assert!(within(&seen, 4), "more than 4 arenas: {seen:?}");
@@ -162,7 +166,7 @@ fn the_binarys_limit_is_two_arenas() {
 // Failure.
 
 #[test]
-fn without_a_limit_the_threads_make_more_arenas_than_the_limit_allows() {
+fn glibc_malloc_without_a_limit_the_threads_make_more_arenas_than_the_limit_allows() {
     // The control: the count sees arenas, so a low count above is the limit's.
     let seen = child("none");
     assert!(!seen.took, "no limit was asked for: {seen:?}");
@@ -196,7 +200,7 @@ fn an_operator_arena_max_tunable_is_left_as_set() {
 // Edge.
 
 #[test]
-fn a_limit_of_one_keeps_every_thread_on_the_main_arena() {
+fn glibc_malloc_a_limit_of_one_keeps_every_thread_on_the_main_arena() {
     let seen = child("1");
     assert!(seen.took, "glibc took the limit: {seen:?}");
     assert_eq!(
