@@ -11,7 +11,8 @@ changes nothing, and no operation that needs a key answers without one.
 These tests drive each rule with values given here, the hooks module
 through a stand-in for schemathesis's `check` decorator, and the command
 line of each pass. No server and no schemathesis run here; CI's job runs
-both on every pull request.
+both on every pull request. ServerLog drives `run` itself against small
+stand-ins for both, to show the server's log is kept on every outcome.
 
 Run with: python3 -I scripts/test_api_fuzz.py
 """
@@ -561,6 +562,153 @@ class Settings(unittest.TestCase):
         got = self.config()["checks"]["missing_required_header"]["expected-statuses"]
         self.assertEqual(sorted(got), sorted(MISSING_HEADER + ["428"]), "the defaults and 428")
 
+
+
+# A stand-in for the server: `tenant create` and `key create` print what the
+# real commands print, and `serve` answers on TLS with the config's
+# certificate: 201 to a stored vCon and the repository's document at
+# /openapi.json. Its log carries FAKE_SERVER_MARK; with FAKE_SERVER_STOP it
+# stops at once instead.
+FAKE_SERVER = r'''#!/usr/bin/env python3
+import http.server, json, os, re, ssl, sys
+args = sys.argv[1:]
+if args[:2] == ["tenant", "create"]:
+    print(json.dumps({"id": "0" * 32}))
+elif args[:2] == ["key", "create"]:
+    print(json.dumps({"token": "fake-token"}))
+elif args[:1] == ["serve"]:
+    print("log line " + os.environ["FAKE_SERVER_MARK"], file=sys.stderr, flush=True)
+    if os.environ.get("FAKE_SERVER_STOP"):
+        sys.exit(3)
+    text = open(args[args.index("--config") + 1]).read()
+    cert = re.search(r'(?m)^cert = "([^"]+)"', text).group(1)
+    key = re.search(r'(?m)^key = "([^"]+)"', text).group(1)
+    doc = open(os.environ["FAKE_SERVER_DOC"], "rb").read()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(201)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(doc)))
+            self.end_headers()
+            self.wfile.write(doc)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    print(f"x serving listen=127.0.0.1:{httpd.server_address[1]}", file=sys.stderr, flush=True)
+    httpd.serve_forever()
+'''
+
+# A stand-in for `st`: it exits with FAKE_ST_EXIT.
+FAKE_ST = '#!/usr/bin/env python3\nimport os, sys\nsys.exit(int(os.environ["FAKE_ST_EXIT"]))\n'
+
+
+class ServerLog(unittest.TestCase):
+    """run keeps the server's log as <reports>/server.log on every outcome,
+    so CI's artifact shows what the server said about a failed request
+    (run 46700414234 lost a connection the reports could not explain)."""
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="test-api-fuzz."))
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.server = self.dir / "fake-server"
+        self.server.write_text(FAKE_SERVER)
+        self.st = self.dir / "fake-st"
+        self.st.write_text(FAKE_ST)
+        for f in (self.server, self.st):
+            f.chmod(0o755)
+        self.reports = self.dir / "reports"
+        self.mark = f"mark-{os.getpid()}-{id(self)}"
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.update(FAKE_SERVER_MARK=self.mark, FAKE_SERVER_DOC=str(ROOT / "crates/vcon-server/openapi.json"))
+
+    def run_fuzz(self, st_exit=0, stop=False):
+        import contextlib
+        import io
+        import os
+
+        os.environ["FAKE_ST_EXIT"] = str(st_exit)
+        if stop:
+            os.environ["FAKE_SERVER_STOP"] = "1"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return af.run(str(self.server), str(self.st), str(self.reports))
+            except af.FuzzError as e:
+                return e
+
+    def kept(self):
+        return (self.reports / "server.log").read_text()
+
+    def test_a_passing_run_keeps_the_log(self):
+        got = self.run_fuzz(st_exit=0)
+        self.assertEqual(got, 0, f"every pass passed: {got}")
+        self.assertIn(self.mark, self.kept())
+
+    def test_a_failing_run_keeps_the_log(self):
+        self.assertEqual(self.run_fuzz(st_exit=1), 1, "a pass failed")
+        self.assertIn(self.mark, self.kept())
+
+    def test_a_server_that_stops_leaves_its_log(self):
+        got = self.run_fuzz(stop=True)
+        self.assertIsInstance(got, af.FuzzError, "the server stopped")
+        self.assertIn(self.mark, self.kept())
+
+    def test_the_kept_log_is_the_whole_log(self):
+        self.run_fuzz(st_exit=0)
+        self.assertRegex(self.kept(), r"(?m)^x serving listen=127\.0\.0\.1:\d+$", "the line after the mark too")
+
+    def test_a_log_that_cannot_be_kept_still_removes_the_work_dir(self):
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+
+        made = []
+        real = af.tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(real(dir=self.dir, **kw))
+            return made[-1]
+
+        self.reports.write_text("a file where the directory goes")
+        os.environ["FAKE_ST_EXIT"] = "0"
+        with mock.patch.object(af.tempfile, "mkdtemp", mkdtemp), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(OSError, msg="the log cannot be kept"):
+                af.run(str(self.server), str(self.st), str(self.reports))
+        self.assertEqual(len(made), 1, "one work dir")
+        self.assertFalse(pathlib.Path(made[0]).exists(), "the work dir is removed all the same")
+
+    def test_keep_copies_the_file_and_makes_the_directory(self):
+        log = self.dir / "a.log"
+        log.write_bytes(b"one\ntwo\n")
+        af.keep_server_log(log, str(self.dir / "new" / "reports"))
+        self.assertEqual((self.dir / "new" / "reports" / "server.log").read_bytes(), b"one\ntwo\n")
+
+    def test_keep_without_a_log_writes_nothing(self):
+        af.keep_server_log(self.dir / "absent.log", str(self.reports))
+        self.assertFalse((self.reports / "server.log").exists(), "no log, no file")
+
+    def test_keep_replaces_an_older_log(self):
+        self.reports.mkdir()
+        (self.reports / "server.log").write_text("old")
+        log = self.dir / "a.log"
+        log.write_text("new")
+        af.keep_server_log(log, str(self.reports))
+        self.assertEqual(self.kept(), "new")
 
 
 def POSITIVE_ORDER(status):

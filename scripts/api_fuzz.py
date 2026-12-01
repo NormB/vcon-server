@@ -30,7 +30,8 @@ schemathesis keeps no examples between runs, so a run is repeatable.
 
 Exit 0 when every pass passed and the server logged no panic; 1 naming
 each pass that failed; 2 when the server could not be made. Each pass
-writes its JUnit and NDJSON reports under DIR/<pass>.
+writes its JUnit and NDJSON reports under DIR/<pass>, and every run,
+passed or failed, leaves the server's log as DIR/server.log.
 
 Run with: python3 -I scripts/api_fuzz.py run ... (from anywhere); the
 schemathesis tree is pinned with hashes in
@@ -313,6 +314,16 @@ def _request(ctx, method, url, key, body=None):
         return answer.status, answer.read()
 
 
+def keep_server_log(log: pathlib.Path, reports: str) -> None:
+    """Copy the server's log to <reports>/server.log, so a run's artifact
+    shows what the server said about a request the reports cannot explain.
+    No log (the server never started) writes nothing."""
+    if not log.exists():
+        return
+    os.makedirs(reports, exist_ok=True)
+    shutil.copyfile(log, os.path.join(reports, "server.log"))
+
+
 def run(server: str, st: str, reports: str) -> int:
     work = pathlib.Path(tempfile.mkdtemp(prefix="vcon-api-fuzz."))
     proc = None
@@ -392,7 +403,10 @@ def run(server: str, st: str, reports: str) -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        shutil.rmtree(work, ignore_errors=True)
+        try:
+            keep_server_log(work / "server.log", reports)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def main(argv: list[str]) -> int:
