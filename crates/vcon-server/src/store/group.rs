@@ -148,8 +148,9 @@ struct Lead<'a> {
     group: &'a Group,
     /// The ticket of the read that leads.
     own: u64,
-    /// The tickets of the reads the batch took.
-    taken: Vec<u64>,
+    /// The reads the batch took, with their tickets: the queue's own list,
+    /// kept here so that answering them allocates nothing.
+    taken: Vec<(u64, Confirm)>,
     /// Their outcomes, once the batch has run.
     outcomes: Option<Vec<Result<Confirmed, StoreError>>>,
 }
@@ -163,18 +164,17 @@ impl Lead<'_> {
         let tx = begin();
         // Taken once the catalog is held: every read that came while this
         // one waited for it is in the batch.
-        let batch = std::mem::take(&mut self.group.lock().waiting);
-        self.taken = batch.iter().map(|(t, _)| *t).collect();
+        self.taken = std::mem::take(&mut self.group.lock().waiting);
         let outcomes = match tx {
-            Ok(tx) => each(tx, &batch),
-            Err(e) => vec![Err(e); batch.len()],
+            Ok(tx) => each(tx, &self.taken),
+            Err(e) => vec![Err(e); self.taken.len()],
         };
         #[cfg(test)]
         self.group
             .batches
             .lock()
             .expect("batches")
-            .push(batch.len());
+            .push(self.taken.len());
         self.outcomes = Some(outcomes);
     }
 }
@@ -195,7 +195,7 @@ impl Drop for Lead<'_> {
                 let given = self
                     .taken
                     .iter()
-                    .map(|&t| (t, outcomes.next().unwrap_or(Err(StoreError::Io))));
+                    .map(|&(t, _)| (t, outcomes.next().unwrap_or(Err(StoreError::Io))));
                 queue.done.extend(given);
             }
             None => {
@@ -204,8 +204,8 @@ impl Drop for Lead<'_> {
                 let failed = self
                     .taken
                     .iter()
-                    .filter(|&&t| t != own)
-                    .map(|&t| (t, Err(StoreError::Io)));
+                    .filter(|&&(t, _)| t != own)
+                    .map(|&(t, _)| (t, Err(StoreError::Io)));
                 queue.done.extend(failed);
             }
         }

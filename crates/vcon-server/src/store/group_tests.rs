@@ -1,6 +1,8 @@
 //! Reads that reach their last step together commit their records in one
 //! transaction (store/group.rs), and none is answered before that commit.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -731,6 +733,95 @@ fn after_a_batch_panics_the_tenant_reads_and_writes_again() {
 }
 
 // The queue on its own (Group::queued), with batches that run no catalog.
+
+/// The library's test allocator: the system allocator, counting the heap
+/// blocks each thread allocates, so a test can hold the queue's own
+/// allocations per batch (the perf gate's reads run one at a time, each a
+/// batch of one).
+struct Counting;
+
+thread_local! {
+    static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// One more block on this thread. A const thread-local Cell with no
+/// destructor allocates nothing, so counting cannot re-enter the
+/// allocator; `try_with` skips the count while the thread is ending.
+fn count() {
+    let _ = ALLOCATED.try_with(|n| n.set(n.get() + 1));
+}
+
+/// The blocks this thread has allocated so far.
+fn allocated() -> usize {
+    ALLOCATED.with(Cell::get)
+}
+
+// SAFETY: each method passes its call on to `System` unchanged, so the
+// GlobalAlloc contract `System` meets is met here; counting allocates
+// nothing.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: the caller's guarantees for `alloc` are passed on as is.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: the caller's guarantees for `alloc_zeroed` are passed on.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count();
+        // SAFETY: `ptr` and `layout` came from this allocator, which is
+        // `System`'s, as the caller's contract for `realloc` requires.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` and `layout` came from `System` through this
+        // allocator, as the caller's contract for `dealloc` requires.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// A read that runs as a batch of its own allocates only its place in the
+/// queue and its batch's outcomes: running the batch and answering it from
+/// the queue costs no block of its own.
+#[test]
+fn a_lone_batch_allocates_only_its_place_in_the_queue_and_its_outcomes() {
+    let group = Group::default();
+    let run = |read: Confirm| {
+        group.queued(
+            read,
+            || Ok(()),
+            |(), batch: &[(u64, Confirm)]| vec![Ok(Confirmed::Answer); batch.len()],
+        )
+    };
+    // The first read also gives the queue's list of outcomes its room.
+    assert_eq!(
+        run(a_read()),
+        Ok(Confirmed::Answer),
+        "the first read is answered"
+    );
+    let read = a_read();
+    let before = allocated();
+    let outcome = run(read);
+    let blocks = allocated() - before;
+    assert_eq!(
+        outcome,
+        Ok(Confirmed::Answer),
+        "the second read is answered"
+    );
+    assert!(
+        blocks <= 2,
+        "a lone batch allocated {blocks} blocks: its place in the queue and its outcomes are 2"
+    );
+}
 
 /// A read for the queue's own tests: its fields are never looked at.
 fn a_read() -> Confirm {
