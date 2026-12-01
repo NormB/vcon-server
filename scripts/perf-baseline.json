@@ -11,16 +11,16 @@
   "metrics": {
     "create.allocations": {
       "tolerance": 0.009,
-      "value": 316.66
+      "value": 303.662
     },
     "create.fsyncs": {
       "slack": 0.006,
       "tolerance": 0.0,
-      "value": 4.036
+      "value": 3.046
     },
     "create.instructions": {
       "tolerance": 0.011,
-      "value": 1956944.384
+      "value": 1809498.142
     },
     "create.mprotects": {
       "slack": 0.674,
@@ -43,7 +43,7 @@
     "list.fsyncs": {
       "slack": 0.003,
       "tolerance": 0.0,
-      "value": 1.013
+      "value": 1.009
     },
     "list.instructions": {
       "tolerance": 0.005,
@@ -70,7 +70,7 @@
     "read.fsyncs": {
       "slack": 0.006,
       "tolerance": 0.0,
-      "value": 1.014
+      "value": 1.006
     },
     "read.instructions": {
       "tolerance": 0.008,
