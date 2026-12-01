@@ -685,11 +685,13 @@ fn a_close_during_a_long_operation_waits_for_it() {
 }
 
 #[test]
-fn a_hundred_tenants_at_a_cap_of_one_keep_one_open() {
-    // A hundred, on the real file system: a thousand took 84 s here
-    // (2026-11-26, load 14), most of it the creates' syncs. The rule over
-    // a thousand is a_thousand_open_at_a_cap_of_one_close_all_but_the_newest,
-    // and the scale harness opens a thousand tenants through a server.
+fn ten_tenants_at_a_cap_of_one_keep_one_open() {
+    // Ten, on the real file system: each create and open syncs its catalog
+    // (SQLite synchronous=FULL), so the run time follows the host's disk. A
+    // hundred passed in 1 to 6 s and failed nextest's 180 s once under a
+    // busy disk (2026-12-01). The rule over a thousand is
+    // a_thousand_open_at_a_cap_of_one_close_all_but_the_newest, and the
+    // scale harness opens a thousand tenants through a server.
     let dir = tempfile::tempdir().expect("a directory");
     let tenants = Tenants::open(
         dir.path(),
@@ -698,14 +700,14 @@ fn a_hundred_tenants_at_a_cap_of_one_keep_one_open() {
         Arc::new(crate::clock::ManualClock::at(NOW)),
     )
     .expect("opens");
-    let ids = made(&tenants, 100);
+    let ids = made(&tenants, 10);
     tenants.set_cache_bounds(cap(1));
     for id in &ids {
         drop(tenants.store(*id).expect("opens"));
     }
-    assert_eq!(open_count(&tenants), 1, "one of a hundred stays open");
+    assert_eq!(open_count(&tenants), 1, "one of ten stays open");
     assert!(
-        tenants.stores().contains_key(&ids[99]),
+        tenants.stores().contains_key(&ids[9]),
         "the last one opened"
     );
 }
