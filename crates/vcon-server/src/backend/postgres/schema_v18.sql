@@ -99,3 +99,114 @@ BEGIN
         USING ERRCODE = 'insufficient_privilege';
 END
 $$;
+-- The checkpoints of each log: the root of its tree at n records, signed
+-- by the log's key, with the subtree roots (frontier) the next checkpoint
+-- folds its leaves onto. A checkpoint is written by the server's
+-- checkpoint job in a transaction of its own and never changed: the
+-- application role may read and insert one, and a trigger refuses every
+-- UPDATE, DELETE and TRUNCATE.
+--
+-- The signing keys of each log, by ordinal: the public key and the
+-- Ed25519 seed sealed under the tenant's column keys (the registry's for
+-- the admin log), as vcon.audit_key holds the audit key. A rekey seals
+-- the seed again, which is one UPDATE of wrapped.
+--
+-- vcon.server_checkpoint holds the server checkpoints: one root over the
+-- newest checkpoint of every log, signed by the admin log's key, made
+-- after each tick of the job. vcon.audit_deployment holds the
+-- installation's id, made by the first tick.
+CREATE TABLE vcon.audit_checkpoint (
+    tenant bytea NOT NULL,
+    n bigint NOT NULL CHECK (n > 0),
+    frontier bytea NOT NULL CHECK (octet_length(frontier) % 32 = 0),
+    payload bytea NOT NULL,
+    signature bytea NOT NULL CHECK (octet_length(signature) = 64),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 16),
+    at text NOT NULL,
+    PRIMARY KEY (tenant, n)
+);
+CREATE TABLE vcon.admin_audit_checkpoint (
+    n bigint PRIMARY KEY CHECK (n > 0),
+    frontier bytea NOT NULL CHECK (octet_length(frontier) % 32 = 0),
+    payload bytea NOT NULL,
+    signature bytea NOT NULL CHECK (octet_length(signature) = 64),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 16),
+    at text NOT NULL
+);
+CREATE TABLE vcon.audit_signing_key (
+    tenant bytea NOT NULL,
+    ordinal integer NOT NULL CHECK (ordinal >= 0),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 16),
+    public bytea NOT NULL CHECK (octet_length(public) = 32),
+    wrapped bytea NOT NULL,
+    PRIMARY KEY (tenant, ordinal),
+    UNIQUE (tenant, key_id)
+);
+CREATE TABLE vcon.admin_audit_signing_key (
+    ordinal integer PRIMARY KEY CHECK (ordinal >= 0),
+    key_id bytea NOT NULL UNIQUE CHECK (octet_length(key_id) = 16),
+    public bytea NOT NULL CHECK (octet_length(public) = 32),
+    wrapped bytea NOT NULL
+);
+CREATE TABLE vcon.server_checkpoint (
+    n bigint PRIMARY KEY CHECK (n > 0),
+    payload bytea NOT NULL,
+    signature bytea NOT NULL CHECK (octet_length(signature) = 64),
+    key_id bytea NOT NULL CHECK (octet_length(key_id) = 16),
+    at text NOT NULL,
+    covered bytea NOT NULL CHECK (octet_length(covered) % 57 = 0)
+);
+CREATE TABLE vcon.audit_deployment (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    id bytea NOT NULL CHECK (octet_length(id) = 16)
+);
+ALTER TABLE vcon.audit_checkpoint ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.audit_checkpoint FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_rows ON vcon.audit_checkpoint
+    USING (tenant = vcon.tenant()) WITH CHECK (tenant = vcon.tenant());
+ALTER TABLE vcon.audit_signing_key ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.audit_signing_key FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_rows ON vcon.audit_signing_key
+    USING (tenant = vcon.tenant()) WITH CHECK (tenant = vcon.tenant());
+ALTER TABLE vcon.admin_audit_checkpoint ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.admin_audit_checkpoint FORCE ROW LEVEL SECURITY;
+CREATE POLICY registry_rows ON vcon.admin_audit_checkpoint
+    USING (vcon.in_registry() = (n IS NOT NULL)) WITH CHECK (vcon.in_registry());
+ALTER TABLE vcon.admin_audit_signing_key ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.admin_audit_signing_key FORCE ROW LEVEL SECURITY;
+CREATE POLICY registry_rows ON vcon.admin_audit_signing_key
+    USING (vcon.in_registry() = (ordinal IS NOT NULL)) WITH CHECK (vcon.in_registry());
+ALTER TABLE vcon.server_checkpoint ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.server_checkpoint FORCE ROW LEVEL SECURITY;
+CREATE POLICY registry_rows ON vcon.server_checkpoint
+    USING (vcon.in_registry() = (n IS NOT NULL)) WITH CHECK (vcon.in_registry());
+ALTER TABLE vcon.audit_deployment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vcon.audit_deployment FORCE ROW LEVEL SECURITY;
+CREATE POLICY registry_rows ON vcon.audit_deployment
+    USING (vcon.in_registry() = (one IS NOT NULL)) WITH CHECK (vcon.in_registry());
+GRANT SELECT, INSERT ON vcon.audit_checkpoint, vcon.admin_audit_checkpoint,
+    vcon.audit_signing_key, vcon.admin_audit_signing_key, vcon.server_checkpoint,
+    vcon.audit_deployment TO vcon_app;
+GRANT UPDATE (wrapped) ON vcon.audit_signing_key, vcon.admin_audit_signing_key TO vcon_app;
+CREATE FUNCTION vcon.checkpoint_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'a checkpoint is not changed or deleted'
+        USING ERRCODE = 'insufficient_privilege';
+END
+$$;
+REVOKE ALL ON FUNCTION vcon.checkpoint_append_only() FROM PUBLIC;
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON vcon.audit_checkpoint
+    FOR EACH ROW EXECUTE FUNCTION vcon.checkpoint_append_only();
+CREATE TRIGGER not_emptied BEFORE TRUNCATE ON vcon.audit_checkpoint
+    FOR EACH STATEMENT EXECUTE FUNCTION vcon.checkpoint_append_only();
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON vcon.admin_audit_checkpoint
+    FOR EACH ROW EXECUTE FUNCTION vcon.checkpoint_append_only();
+CREATE TRIGGER not_emptied BEFORE TRUNCATE ON vcon.admin_audit_checkpoint
+    FOR EACH STATEMENT EXECUTE FUNCTION vcon.checkpoint_append_only();
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON vcon.server_checkpoint
+    FOR EACH ROW EXECUTE FUNCTION vcon.checkpoint_append_only();
+CREATE TRIGGER not_emptied BEFORE TRUNCATE ON vcon.server_checkpoint
+    FOR EACH STATEMENT EXECUTE FUNCTION vcon.checkpoint_append_only();

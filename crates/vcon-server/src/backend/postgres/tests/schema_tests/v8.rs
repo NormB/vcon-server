@@ -297,8 +297,12 @@ pub(super) mod on_a_server {
         one(
             &db.admin().await,
             TENANT_A,
+            // Version 18's checkpoint tables have triggers of these names
+            // too, which run a function of their own: they are not version
+            // 8's.
             "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN \
-             ('number_rows', 'append_only', 'not_emptied')",
+             ('number_rows', 'append_only', 'not_emptied') \
+             AND tgfoid::regproc::text <> 'vcon.checkpoint_append_only'",
         )
         .await
     }

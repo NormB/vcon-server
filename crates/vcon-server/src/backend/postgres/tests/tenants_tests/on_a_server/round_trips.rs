@@ -181,8 +181,10 @@ const SESSION_TRIPS: (usize, usize, usize, usize) = (11, 3, 4, 7);
 
 /// A tenant's create (not the first), then its rekey. Since schema version
 /// 18 the rekey costs one more, for the same reason: its record in the
-/// tenant's log is its transaction's first statement (was 33, 68).
-const CREATE_AND_REKEY_TRIPS: (usize, usize) = (33, 69);
+/// tenant's log is its transaction's first statement (was 33, 68); and
+/// one more, the read of the log's signing keys whose seeds the rekey
+/// seals again (was 33, 69).
+const CREATE_AND_REKEY_TRIPS: (usize, usize) = (33, 70);
 
 /// A delete under no retention, which purges the version at once. 22 from
 /// schema version 17: the version's DELETE answers its sealed size, and the

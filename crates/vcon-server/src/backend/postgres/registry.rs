@@ -1731,6 +1731,63 @@ impl RegistryTx for PgRegistryTx<'_> {
         self.0.audit_lines(after, limit.map(i64::from), out)
     }
 
+    fn checkpoint(
+        &mut self,
+        job: &crate::audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<crate::audit::tree::Outcome, AuditError> {
+        self.0.tree_checkpoint(job, now)
+    }
+
+    fn deployment(&mut self) -> Result<Option<[u8; 16]>, AuditError> {
+        self.0.deployment()
+    }
+
+    fn make_deployment(&mut self, id: [u8; 16]) -> Result<[u8; 16], AuditError> {
+        self.0.make_deployment(id)
+    }
+
+    fn newest_server_checkpoint(
+        &mut self,
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
+        self.0.newest_server()
+    }
+
+    fn server_checkpoint_at(
+        &mut self,
+        n: u64,
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
+        self.0.server_at(n)
+    }
+
+    fn server_checkpoints(
+        &mut self,
+    ) -> Result<Vec<crate::audit::server::StoredServer>, AuditError> {
+        self.0.server_checkpoints()
+    }
+
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
+        self.0.tree_checkpoints(after)
+    }
+
+    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError> {
+        self.0.tree_keys()
+    }
+
+    fn add_server_checkpoint(
+        &mut self,
+        stored: &crate::audit::server::StoredServer,
+    ) -> Result<(), AuditError> {
+        self.0.add_server(stored)
+    }
+
+    fn server_signer(
+        &mut self,
+        now: OffsetDateTime,
+    ) -> Result<crate::audit::checkpoint::Signer, AuditError> {
+        self.0.tree_signer(now)
+    }
+
     fn commit(self: Box<Self>) -> Result<(), CommitError> {
         self.0.finish()
     }

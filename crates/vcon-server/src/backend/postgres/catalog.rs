@@ -58,6 +58,10 @@ use crate::ids::{FileId, KeyId, TenantId, VersionId};
 use crate::limits::Usage;
 use crate::store::StoreError;
 
+mod tree;
+
+use tree::reseal_signing_keys;
+
 /// An audit record's target as its two columns hold it, the HMAC and the
 /// sealed copy; both absent for a record with no target.
 type SealedTarget = (Option<Vec<u8>>, Option<Vec<u8>>);
@@ -1021,7 +1025,9 @@ pub(super) fn audit_key_statements(tenant: TenantId) -> (&'static str, &'static 
 /// Seals each key of the audit log of the transaction's tenant, or of
 /// the registry, again with the keys `to`. A key that does not open
 /// under the transaction's keys is left as it is, as
-/// [`PgCatalog::audit_keys`] leaves it out; the newest must open.
+/// [`PgCatalog::audit_keys`] leaves it out; the newest must open. The
+/// seeds of the log's signing keys are sealed again with them
+/// ([`reseal_signing_keys`]), each of which must open.
 pub(super) fn reseal_audit_keys(tx: &PgTx<'_>, to: &ColumnKeys) -> Result<(), StoreError> {
     let tenant = tx.tenant;
     let id_of_tenant = tenant.0.as_slice();
@@ -1053,7 +1059,7 @@ pub(super) fn reseal_audit_keys(tx: &PgTx<'_>, to: &ColumnKeys) -> Result<(), St
             Err(_) => return Err(StoreError::Damaged),
         }
     }
-    Ok(())
+    reseal_signing_keys(tx, to)
 }
 
 /// Makes the MAC and the sealed copy of each uuid in `table`, the vCons
@@ -1691,23 +1697,40 @@ impl<'a> PgTx<'a> {
         limit: Option<i64>,
         out: &mut dyn Write,
     ) -> Result<(), AuditError> {
+        self.lines_where(
+            "seq > $1",
+            "LIMIT $2",
+            vec![(&after, Type::INT8), (&limit, Type::INT8)],
+            out,
+        )
+    }
+
+    /// Writes the records of the log that meet `condition`, by seq, as
+    /// JSON lines; `tail` follows the order (a limit), and `params` are
+    /// the parameters both name. One decoder serves the export and the
+    /// checkpoint's read of the records from before the tree.
+    fn lines_where(
+        &self,
+        condition: &str,
+        tail: &str,
+        params: Vec<Param<'_>>,
+        out: &mut dyn Write,
+    ) -> Result<(), AuditError> {
         let table = self.audit_table();
         let tenant = self.tenant.0.as_slice();
+        let mut params: Vec<Param<'_>> = params;
         // The tenant is the last parameter, which only a tenant's log has.
-        let mut params: Vec<Param<'_>> = vec![(&after, Type::INT8), (&limit, Type::INT8)];
-        let of_tenant = if table.by_tenant {
+        let of_tenant = self.of_tenant(params.len() + 1, true);
+        if table.by_tenant {
             params.push((&tenant, Type::BYTEA));
-            "AND tenant = $3"
-        } else {
-            ""
-        };
+        }
         let rows = self
             .query_checked(
                 &format!(
                     // A record names the audit key that sealed its target.
                     "SELECT seq, at, actor, action, target_mac, target_sealed, version, status, \
-                     count, key_id, n, leaf, counted, closes FROM {} WHERE seq > $1 {of_tenant} \
-                     ORDER BY seq LIMIT $2",
+                     count, key_id, n, leaf, counted, closes FROM {} WHERE {condition} \
+                     {of_tenant} ORDER BY seq {tail}",
                     table.sql
                 ),
                 &params,
@@ -3302,6 +3325,30 @@ impl CatalogTx for PgTx<'_> {
         times: u64,
     ) -> Result<(), AuditError> {
         self.count_record(entry, now, times)
+    }
+
+    fn checkpoint(
+        &mut self,
+        job: &audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<audit::tree::Outcome, AuditError> {
+        self.tree_checkpoint(job, now)
+    }
+
+    fn newest_checkpoint(&mut self) -> Result<Option<(u64, audit::chain::Hash)>, AuditError> {
+        self.tree_newest()
+    }
+
+    fn checkpoint_hash_at(&mut self, n: u64) -> Result<Option<audit::chain::Hash>, AuditError> {
+        self.tree_hash_at(n)
+    }
+
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<audit::tree::Stored>, AuditError> {
+        self.tree_checkpoints(after)
+    }
+
+    fn checkpoint_keys(&mut self) -> Result<Vec<audit::tree::PublicKey>, AuditError> {
+        self.tree_keys()
     }
 
     fn audit_lines(

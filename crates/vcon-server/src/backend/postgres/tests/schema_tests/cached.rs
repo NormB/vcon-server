@@ -17,8 +17,8 @@ mod on_a_server {
     use tokio_postgres::{Client, SimpleQueryMessage};
 
     use super::super::live::{
-        Db, REGISTRY_TABLES, TENANT_A, TENANT_B, TENANT_TABLES, db_message, in_scope,
-        insert_registry_row, insert_tenant_row,
+        Db, REGISTRY_TABLES, TENANT_A, TENANT_B, TENANT_TABLES, UNDELETED_AUDIT_TABLES, db_message,
+        in_scope, insert_registry_row, insert_tenant_row,
     };
 
     /// The runs that make the server cache a generic plan: five custom
@@ -39,24 +39,13 @@ mod on_a_server {
         TENANT_TABLES.iter().chain(REGISTRY_TABLES).copied()
     }
 
-    /// The tables the application role may delete from: every one but the
-    /// two audit logs, since schema version 11 the keys of a tenant's
-    /// log, since version 12 the id of the registry's key and the keys of
-    /// the registry's log, since version 13 the claim of the bucket
-    /// prefix, and since version 18 the chain rows of both logs.
+    /// The tables the application role may delete from: every one but
+    /// the tables of the audit logs (`UNDELETED_AUDIT_TABLES`), since
+    /// schema version 12 the id of the registry's key, and since version
+    /// 13 the claim of the bucket prefix.
     fn deletable() -> impl Iterator<Item = &'static str> {
         all_tables().filter(|t| {
-            !matches!(
-                *t,
-                "audit"
-                    | "audit_chain"
-                    | "audit_key"
-                    | "admin_audit"
-                    | "admin_audit_chain"
-                    | "admin_audit_key"
-                    | "registry_key"
-                    | "storage_claim"
-            )
+            !UNDELETED_AUDIT_TABLES.contains(t) && !matches!(*t, "registry_key" | "storage_claim")
         })
     }
 
@@ -350,7 +339,7 @@ mod on_a_server {
         let (_db, app) = with_a_row_in_every_table().await;
         for table in TENANT_TABLES
             .iter()
-            .filter(|t| !matches!(**t, "audit" | "audit_chain" | "audit_key"))
+            .filter(|t| !UNDELETED_AUDIT_TABLES.contains(t))
         {
             let name = format!("d_{table}");
             cached(&app, &name, &format!("DELETE FROM vcon.{table}"), TENANT_B).await;

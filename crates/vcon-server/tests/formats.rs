@@ -2007,6 +2007,12 @@ const LATER_TABLES: &[(i64, &str)] = &[
     (17, "tenant_limit"),
     (18, "audit_chain"),
     (18, "admin_audit_chain"),
+    (18, "audit_checkpoint"),
+    (18, "admin_audit_checkpoint"),
+    (18, "audit_signing_key"),
+    (18, "admin_audit_signing_key"),
+    (18, "server_checkpoint"),
+    (18, "audit_deployment"),
 ];
 
 /// The tables of [`LATER_TABLES`] a migration past `release_schema` makes.
@@ -2030,12 +2036,12 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("tenant", "pending_wrapped_kek", 16),
     ("registry_key", "wrapped_root", 16),
     ("registry_key", "pending_wrapped_root", 16),
-    ("audit", "n", 17),
-    ("audit", "leaf", 17),
-    ("audit", "closes", 17),
-    ("admin_audit", "n", 17),
-    ("admin_audit", "leaf", 17),
-    ("admin_audit", "closes", 17),
+    ("audit", "n", 18),
+    ("audit", "leaf", 18),
+    ("audit", "closes", 18),
+    ("admin_audit", "n", 18),
+    ("admin_audit", "leaf", 18),
+    ("admin_audit", "closes", 18),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2069,7 +2075,13 @@ fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
             "tenant_usage",
             "tenant_limit",
             "audit_chain",
-            "admin_audit_chain"
+            "admin_audit_chain",
+            "audit_checkpoint",
+            "admin_audit_checkpoint",
+            "audit_signing_key",
+            "admin_audit_signing_key",
+            "server_checkpoint",
+            "audit_deployment"
         ],
         "a release at 13 lacks both"
     );
@@ -2082,7 +2094,13 @@ fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
             "tenant_usage",
             "tenant_limit",
             "audit_chain",
-            "admin_audit_chain"
+            "admin_audit_chain",
+            "audit_checkpoint",
+            "admin_audit_checkpoint",
+            "audit_signing_key",
+            "admin_audit_signing_key",
+            "server_checkpoint",
+            "audit_deployment"
         ],
         "one at 14 lacks the newer"
     );
@@ -2092,13 +2110,28 @@ fn the_tables_made_after_a_schema_are_the_later_migrations_tables() {
             "tenant_usage",
             "tenant_limit",
             "audit_chain",
-            "admin_audit_chain"
+            "admin_audit_chain",
+            "audit_checkpoint",
+            "admin_audit_checkpoint",
+            "audit_signing_key",
+            "admin_audit_signing_key",
+            "server_checkpoint",
+            "audit_deployment"
         ],
         "and one at 16 the counter's, the limits' and version 18's"
     );
     assert_eq!(
         tables_made_after(17),
-        ["audit_chain", "admin_audit_chain"],
+        [
+            "audit_chain",
+            "admin_audit_chain",
+            "audit_checkpoint",
+            "admin_audit_checkpoint",
+            "audit_signing_key",
+            "admin_audit_signing_key",
+            "server_checkpoint",
+            "audit_deployment"
+        ],
         "one at 17 lacks version 18's"
     );
 }

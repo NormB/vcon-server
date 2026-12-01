@@ -63,8 +63,8 @@ mod on_a_server {
     use super::super::super::live::{standby, value};
     use super::super::super::why;
     use super::super::live::{
-        Db, REGISTRY_TABLES, TENANT_A, TENANT_B, TENANT_TABLES, count, in_scope,
-        insert_registry_row, insert_tenant_row, no_scope,
+        Db, REGISTRY_TABLES, TENANT_A, TENANT_B, TENANT_TABLES, UNDELETED_AUDIT_TABLES, count,
+        in_scope, insert_registry_row, insert_tenant_row, no_scope,
     };
 
     fn is_no_tenant(result: &Result<(), String>) -> bool {
@@ -117,11 +117,10 @@ mod on_a_server {
     async fn every_table_refuses_an_update_or_delete_with_no_tenant() {
         let db = Db::migrated().await;
         let app = db.app().await;
-        // The application role deletes no audit record and, since schema
-        // version 11, no key of a tenant's log (schema_tests::v11); since
-        // version 12, neither the id of the registry's key nor a key of
-        // the registry's log (schema_tests::v12); since version 13 it
-        // neither changes nor deletes the claim of the bucket prefix
+        // The application role deletes no row of an audit log's tables
+        // (UNDELETED_AUDIT_TABLES); since version 12, it deletes not the
+        // id of the registry's key (schema_tests::v12); since version 13
+        // it neither changes nor deletes the claim of the bucket prefix
         // (schema_tests::v13); since version 14 it changes no pending row,
         // and its DELETE with no tenant is refused in schema_tests::v14;
         // since version 15 it changes no creating row of the registry and
@@ -130,20 +129,15 @@ mod on_a_server {
         let writable: Vec<&str> = all_tables()
             .into_iter()
             .filter(|t| {
-                !matches!(
-                    *t,
-                    "audit"
-                        | "audit_chain"
-                        | "audit_key"
-                        | "admin_audit"
-                        | "admin_audit_chain"
-                        | "admin_audit_key"
-                        | "registry_key"
-                        | "storage_claim"
-                        | "pending_write"
-                        | "pending_file"
-                        | "pending_tenant"
-                )
+                !UNDELETED_AUDIT_TABLES.contains(t)
+                    && !matches!(
+                        *t,
+                        "registry_key"
+                            | "storage_claim"
+                            | "pending_write"
+                            | "pending_file"
+                            | "pending_tenant"
+                    )
             })
             .collect();
         for table in &writable {

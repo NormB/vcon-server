@@ -741,6 +741,22 @@ record written before the tree keeps its count. Every record
 there is keeps NULL in each new column, so the migration reads and
 rewrites no row, and its time does not grow with a log.
 
+Version 18 also makes the tables of the signed checkpoints.
+`audit_checkpoint` (by tenant, under the tenant's policy) and
+`admin_audit_checkpoint` hold each checkpoint of a log: the records it
+covers, the roots of the tree it folds the next records onto, its
+payload, its Ed25519 signature, the id of the key that signed it, and its
+time. `audit_signing_key` and `admin_audit_signing_key` hold each log's
+signing keys by ordinal: the key id, the public key, and the key's seed
+sealed under the tenant's catalog key (the registry's for the admin
+log), as the audit key is sealed. A rotation of that key seals each seed
+again. `server_checkpoint` holds the server checkpoints, each one root
+over the newest checkpoint of every log, signed by the admin log's key,
+and `audit_deployment` holds the installation's id. `vcon_app` reads and
+adds rows of these six tables, and changes only the sealed seed of a
+signing key; a trigger refuses every `UPDATE`, `DELETE` and `TRUNCATE`
+of a checkpoint, from every role.
+
 The audit key does not rotate with the tenant key: a rotation seals the
 same audit key under the new catalog key and changes no audit record.
 The statements of that rotation move a tenant's catalog to the new key
@@ -752,7 +768,8 @@ column `key_id` is there so that the records before such a change stay
 readable under the key they name.
 
 A tenant's audit records are never deleted: the statements that remove a
-tenant delete its rows from every table but `audit` and `audit_key`, and
+tenant delete its rows from every table but `audit`, `audit_key`,
+`audit_chain`, `audit_checkpoint` and `audit_signing_key`, and
 the database refuses a `DELETE` of a record from every role. No server
 runs those statements yet. A kept record shows its time, actor, action,
 status and count to a transaction that sets `vcon.tenant` to the removed

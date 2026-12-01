@@ -95,7 +95,11 @@ THREADS = "4"
 
 # The files that define the traits the PostgreSQL backend implements
 # (`trait_files_in` finds them from the source; a test holds the two equal).
-TRAIT_FILES = (CRATE + "src/backend.rs", CRATE + "src/backend/s3/claim.rs")
+TRAIT_FILES = (
+    CRATE + "src/audit/tree.rs",
+    CRATE + "src/backend.rs",
+    CRATE + "src/backend/s3/claim.rs",
+)
 LIVE_FILES = frozenset(
     {
         CRATE + "src/backend/postgres.rs",

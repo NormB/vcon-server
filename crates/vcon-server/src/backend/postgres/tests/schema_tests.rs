@@ -80,7 +80,9 @@ pub(super) mod live {
     pub(crate) const TENANT_TABLES: &[&str] = &[
         "audit",
         "audit_chain",
+        "audit_checkpoint",
         "audit_key",
+        "audit_signing_key",
         "key_use",
         "manifest",
         "parquet_file",
@@ -95,17 +97,42 @@ pub(super) mod live {
         "version",
     ];
 
+    /// The tables of the audit logs the application role deletes no row
+    /// of: the two logs, since schema version 11 the keys of a tenant's
+    /// log, since version 12 the keys of the registry's log, and since
+    /// version 18 the chain rows of both logs, their checkpoints and
+    /// signing keys, the server checkpoints and the installation's id.
+    /// One list, which every test of the role's deletes reads.
+    pub(crate) const UNDELETED_AUDIT_TABLES: &[&str] = &[
+        "audit",
+        "audit_chain",
+        "audit_key",
+        "audit_checkpoint",
+        "audit_signing_key",
+        "admin_audit",
+        "admin_audit_chain",
+        "admin_audit_key",
+        "admin_audit_checkpoint",
+        "admin_audit_signing_key",
+        "server_checkpoint",
+        "audit_deployment",
+    ];
+
     /// The registry's tables.
     pub(crate) const REGISTRY_TABLES: &[&str] = &[
         "admin_audit",
         "admin_audit_chain",
+        "admin_audit_checkpoint",
         "admin_audit_key",
+        "admin_audit_signing_key",
         "api_key",
+        "audit_deployment",
         "lease",
         "master_key_use",
         "membership",
         "pending_tenant",
         "registry_key",
+        "server_checkpoint",
         "session",
         "storage_claim",
         "tenant",
@@ -383,6 +410,15 @@ pub(super) mod live {
             "audit_chain" => format!(
                 "INSERT INTO vcon.audit_chain (tenant, legacy_max_seq, legacy_count) VALUES ({t}, 0, 0)"
             ),
+            "audit_checkpoint" => format!(
+                "INSERT INTO vcon.audit_checkpoint (tenant, n, frontier, payload, signature, key_id, at) \
+                 VALUES ({t}, 1, decode(repeat('01', 32), 'hex'), '\\x02', decode(repeat('03', 64), 'hex'), \
+                 decode(repeat('04', 16), 'hex'), 't')"
+            ),
+            "audit_signing_key" => format!(
+                "INSERT INTO vcon.audit_signing_key (tenant, ordinal, key_id, public, wrapped) \
+                 VALUES ({t}, 0, decode(repeat('01', 16), 'hex'), decode(repeat('02', 32), 'hex'), '\\x03')"
+            ),
             "tenant_lock" => format!("INSERT INTO vcon.tenant_lock (tenant) VALUES ({t})"),
             "tenant_usage" => format!(
                 "INSERT INTO vcon.tenant_usage (tenant, bytes, versions, vcons) VALUES ({t}, 1, 1, 1)"
@@ -411,6 +447,10 @@ pub(super) mod live {
             "registry_key" => "INSERT INTO vcon.registry_key (catalog_key_id) VALUES ('\\x01')".to_owned(),
             "admin_audit_key" => "INSERT INTO vcon.admin_audit_key (key_id, ordinal, wrapped) VALUES ('\\x01', 1, '\\x02')".to_owned(),
             "admin_audit_chain" => "INSERT INTO vcon.admin_audit_chain (legacy_max_seq, legacy_count) VALUES (0, 0)".to_owned(),
+            "admin_audit_checkpoint" => "INSERT INTO vcon.admin_audit_checkpoint (n, frontier, payload, signature, key_id, at) VALUES (1, decode(repeat('01', 32), 'hex'), '\\x02', decode(repeat('03', 64), 'hex'), decode(repeat('04', 16), 'hex'), 't')".to_owned(),
+            "admin_audit_signing_key" => "INSERT INTO vcon.admin_audit_signing_key (ordinal, key_id, public, wrapped) VALUES (0, decode(repeat('01', 16), 'hex'), decode(repeat('02', 32), 'hex'), '\\x03')".to_owned(),
+            "server_checkpoint" => "INSERT INTO vcon.server_checkpoint (n, payload, signature, key_id, at, covered) VALUES (1, '\\x02', decode(repeat('03', 64), 'hex'), decode(repeat('04', 16), 'hex'), 't', '\\x')".to_owned(),
+            "audit_deployment" => "INSERT INTO vcon.audit_deployment (id) VALUES (decode(repeat('01', 16), 'hex'))".to_owned(),
             "storage_claim" => "INSERT INTO vcon.storage_claim (claim_id) VALUES ('0123456789abcdef0123456789abcdef')".to_owned(),
             "pending_tenant" => "INSERT INTO vcon.pending_tenant (id, started_at) VALUES ('\\x01', 1)".to_owned(),
             "lease" => "INSERT INTO vcon.lease (name, holder, taken_at, expires_at) VALUES ('sweep', 'h', now(), now())".to_owned(),

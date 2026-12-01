@@ -484,34 +484,23 @@ pub trait CatalogTx {
     /// the transaction is to be committed when one was made.
     fn checkpoint(
         &mut self,
-        _job: &crate::audit::tree::Job,
-        _now: OffsetDateTime,
-    ) -> Result<crate::audit::tree::Outcome, AuditError> {
-        Err(no_tree())
-    }
+        job: &crate::audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<crate::audit::tree::Outcome, AuditError>;
     /// The log's newest checkpoint: the records it covers and the SHA-256
     /// of its payload.
-    fn newest_checkpoint(
-        &mut self,
-    ) -> Result<Option<(u64, crate::audit::chain::Hash)>, AuditError> {
-        Err(no_tree())
-    }
+    fn newest_checkpoint(&mut self)
+    -> Result<Option<(u64, crate::audit::chain::Hash)>, AuditError>;
     /// The SHA-256 of the payload of the log's checkpoint at `n`, if it
     /// has one.
     fn checkpoint_hash_at(
         &mut self,
-        _n: u64,
-    ) -> Result<Option<crate::audit::chain::Hash>, AuditError> {
-        Err(no_tree())
-    }
+        n: u64,
+    ) -> Result<Option<crate::audit::chain::Hash>, AuditError>;
     /// The log's checkpoints that cover more than `after` records, by n.
-    fn checkpoints(&mut self, _after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
-        Err(no_tree())
-    }
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError>;
     /// The log's signing keys, by ordinal, without their seeds.
-    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError> {
-        Err(no_tree())
-    }
+    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError>;
     /// Writes at most `limit` audit records after the seq `after` as JSON
     /// lines, oldest first; None is no limit.
     fn audit_lines(
@@ -915,69 +904,43 @@ pub trait RegistryTx {
     /// Makes a checkpoint of the admin log at `now`.
     fn checkpoint(
         &mut self,
-        _job: &crate::audit::tree::Job,
-        _now: OffsetDateTime,
-    ) -> Result<crate::audit::tree::Outcome, AuditError> {
-        Err(no_tree())
-    }
+        job: &crate::audit::tree::Job,
+        now: OffsetDateTime,
+    ) -> Result<crate::audit::tree::Outcome, AuditError>;
     /// The installation's id, if it has one yet.
-    fn deployment(&mut self) -> Result<Option<[u8; 16]>, AuditError> {
-        Err(no_tree())
-    }
+    fn deployment(&mut self) -> Result<Option<[u8; 16]>, AuditError>;
     /// Stores `id` as the installation's id unless it has one; answers the
     /// id it has after.
-    fn make_deployment(&mut self, _id: [u8; 16]) -> Result<[u8; 16], AuditError> {
-        Err(no_tree())
-    }
+    fn make_deployment(&mut self, id: [u8; 16]) -> Result<[u8; 16], AuditError>;
     /// The newest server checkpoint.
     fn newest_server_checkpoint(
         &mut self,
-    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
-        Err(no_tree())
-    }
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError>;
     /// The server checkpoint numbered `n`, if there is one.
     fn server_checkpoint_at(
         &mut self,
-        _n: u64,
-    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError> {
-        Err(no_tree())
-    }
+        n: u64,
+    ) -> Result<Option<crate::audit::server::StoredServer>, AuditError>;
     /// Every server checkpoint, by n.
-    fn server_checkpoints(
-        &mut self,
-    ) -> Result<Vec<crate::audit::server::StoredServer>, AuditError> {
-        Err(no_tree())
-    }
+    fn server_checkpoints(&mut self)
+    -> Result<Vec<crate::audit::server::StoredServer>, AuditError>;
     /// The admin log's checkpoints that cover more than `after` records,
     /// by n.
-    fn checkpoints(&mut self, _after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError> {
-        Err(no_tree())
-    }
+    fn checkpoints(&mut self, after: u64) -> Result<Vec<crate::audit::tree::Stored>, AuditError>;
     /// The admin log's signing keys, by ordinal, without their seeds.
-    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError> {
-        Err(no_tree())
-    }
+    fn checkpoint_keys(&mut self) -> Result<Vec<crate::audit::tree::PublicKey>, AuditError>;
+    /// Stores a server checkpoint.
     fn add_server_checkpoint(
         &mut self,
-        _stored: &crate::audit::server::StoredServer,
-    ) -> Result<(), AuditError> {
-        Err(no_tree())
-    }
+        stored: &crate::audit::server::StoredServer,
+    ) -> Result<(), AuditError>;
     /// The admin log's signer, made (with its `checkpoint_key` record at
     /// `now`) when the admin log has no key yet.
     fn server_signer(
         &mut self,
-        _now: OffsetDateTime,
-    ) -> Result<crate::audit::checkpoint::Signer, AuditError> {
-        Err(no_tree())
-    }
+        now: OffsetDateTime,
+    ) -> Result<crate::audit::checkpoint::Signer, AuditError>;
     fn commit(self: Box<Self>) -> Result<(), CommitError>;
-}
-
-/// TEMPORARY (commit 3 in progress): the answer of a catalog whose
-/// checkpoints are not written yet (PostgreSQL until its tables land).
-fn no_tree() -> AuditError {
-    AuditError::Database("this catalog keeps no checkpoints yet".to_owned())
 }
 
 /// Where each tenant's catalog and objects are made, opened and removed.

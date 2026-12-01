@@ -113,7 +113,78 @@ fn the_chain_tables_are_read_and_written_once_by_the_application_role() {
         ),
         "read and insert: {line}"
     );
-    assert_eq!(line.matches("GRANT").count(), 1, "and no other grant");
+    assert!(
+        line.contains(
+            "GRANT SELECT, INSERT ON vcon.audit_checkpoint, vcon.admin_audit_checkpoint, \
+             vcon.audit_signing_key, vcon.admin_audit_signing_key, vcon.server_checkpoint, \
+             vcon.audit_deployment TO vcon_app;"
+        ),
+        "the checkpoint tables, read and insert: {line}"
+    );
+    assert!(
+        line.contains(
+            "GRANT UPDATE (wrapped) ON vcon.audit_signing_key, vcon.admin_audit_signing_key \
+             TO vcon_app;"
+        ),
+        "a seed sealed again, and no other column: {line}"
+    );
+    assert_eq!(line.matches("GRANT").count(), 3, "and no other grant");
+}
+
+#[test]
+fn a_checkpoint_is_not_changed_deleted_or_emptied() {
+    let line = one_line();
+    for table in [
+        "vcon.audit_checkpoint",
+        "vcon.admin_audit_checkpoint",
+        "vcon.server_checkpoint",
+    ] {
+        for part in [
+            format!(
+                "CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON {table} FOR EACH ROW \
+                 EXECUTE FUNCTION vcon.checkpoint_append_only();"
+            ),
+            format!(
+                "CREATE TRIGGER not_emptied BEFORE TRUNCATE ON {table} FOR EACH STATEMENT \
+                 EXECUTE FUNCTION vcon.checkpoint_append_only();"
+            ),
+        ] {
+            assert!(line.contains(&part), "{part}: {line}");
+        }
+    }
+    assert_eq!(
+        line.matches("CREATE TRIGGER").count(),
+        6,
+        "two for each checkpoint table, none else"
+    );
+}
+
+#[test]
+fn every_checkpoint_table_is_under_its_policy() {
+    let line = one_line();
+    for table in ["audit_checkpoint", "audit_signing_key"] {
+        let part = format!(
+            "CREATE POLICY tenant_rows ON vcon.{table} USING (tenant = vcon.tenant()) \
+             WITH CHECK (tenant = vcon.tenant());"
+        );
+        assert!(line.contains(&part), "{part}: {line}");
+    }
+    for table in [
+        "audit_checkpoint",
+        "audit_signing_key",
+        "admin_audit_checkpoint",
+        "admin_audit_signing_key",
+        "server_checkpoint",
+        "audit_deployment",
+    ] {
+        let part = format!("ALTER TABLE vcon.{table} FORCE ROW LEVEL SECURITY;");
+        assert!(line.contains(&part), "{part}: {line}");
+    }
+    assert_eq!(
+        line.matches("CREATE POLICY registry_rows").count(),
+        5,
+        "the admin chain and the four registry checkpoint tables"
+    );
 }
 
 #[test]
@@ -249,12 +320,12 @@ fn the_registry_s_branch_reads_no_tenant_column() {
 }
 
 #[test]
-fn version_18_makes_two_tables_and_four_indexes() {
+fn version_18_makes_eight_tables_and_four_indexes() {
     let line = one_line();
     assert_eq!(
         line.matches("CREATE TABLE").count(),
-        2,
-        "the two chain tables"
+        8,
+        "the two chain tables, the four of checkpoints and keys, the server's two"
     );
     assert_eq!(
         line.matches("CREATE UNIQUE INDEX").count() + line.matches("CREATE INDEX").count(),
