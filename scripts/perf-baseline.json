@@ -22,9 +22,14 @@
       "tolerance": 0.011,
       "value": 1956944.384
     },
+    "create.mprotects": {
+      "slack": 0.674,
+      "tolerance": 0.0,
+      "value": 0.121
+    },
     "create.syscalls": {
-      "tolerance": 0.011,
-      "value": 69.376
+      "tolerance": 0.01,
+      "value": 69.281
     },
     "create.threads": {
       "slack": 0.006,
@@ -44,9 +49,14 @@
       "tolerance": 0.005,
       "value": 3788319.195
     },
+    "list.mprotects": {
+      "slack": 0.309,
+      "tolerance": 0.0,
+      "value": 0.162
+    },
     "list.syscalls": {
-      "tolerance": 0.016,
-      "value": 18.674
+      "tolerance": 0.007,
+      "value": 18.515
     },
     "list.threads": {
       "slack": 0.003,
@@ -66,9 +76,14 @@
       "tolerance": 0.008,
       "value": 672293.946
     },
+    "read.mprotects": {
+      "slack": 0.662,
+      "tolerance": 0.0,
+      "value": 0.045
+    },
     "read.syscalls": {
-      "tolerance": 0.005,
-      "value": 26.722
+      "tolerance": 0.006,
+      "value": 26.657
     },
     "read.threads": {
       "slack": 0.006,

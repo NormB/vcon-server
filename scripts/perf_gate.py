@@ -72,7 +72,7 @@ import sys
 import tempfile
 
 OPERATIONS = ("create", "read", "list")
-METRICS = ("instructions", "syscalls", "fsyncs", "threads", "allocations")
+METRICS = ("instructions", "syscalls", "fsyncs", "threads", "allocations", "mprotects")
 TOOLS = ("cachegrind", "dhat")
 # The band of a metric the baseline does not hold yet.
 DEFAULT_TOLERANCE = 0.02
@@ -85,7 +85,7 @@ FSYNC_TOLERANCE = 0.01
 # may carry `slack`, an absolute part (k events a run over the
 # operations), and compare refuses a band that holds one more per
 # operation.
-EVENT_METRICS = (".fsyncs", ".threads")
+EVENT_METRICS = (".fsyncs", ".threads", ".mprotects")
 # Per-operation numbers are rounded to three places; two equal counts
 # differ by less than half the last place.
 EPSILON = 0.0005
@@ -106,6 +106,21 @@ TIMING_CALLS = frozenset(
 # follows the scheduling (on 2026-11-27, 10 and 5 in two runs of one
 # workload). They are the `threads` metric, not syscalls.
 THREAD_CALLS = frozenset({"clone", "clone3", "set_robust_list", "rseq", "sigaltstack"})
+# glibc grows a malloc arena's heap with one mprotect per new high-water
+# mark, a page at a time for an arena past the main one. Since #316 the
+# server keeps two arenas, and which phase a heap grows in follows which
+# arena each thread lands on: the scheduling. mprotect calls, base / read
+# workload, in four runs (perf-measured artifacts): main 4630c70 197 / 216;
+# #316 on cd98c98 38 / 46; #316 on 4630c70 44 / 232 and 225 / 177 (one
+# server binary). read.syscalls with them was 26.70, 26.69, 27.006 and
+# 26.532; without them 26.662, 26.674, 26.630 and 26.628. They are the
+# `mprotects` metric, not syscalls: an event count held by slack alone,
+# K = 2 x the largest deviation in calls a run from the ten-run median of
+# 5b53f7f's runs, over those runs and these four (3 x, the other event
+# counts' rule, would hold one more per create; one more must fail).
+HEAP_CALLS = frozenset({"mprotect"})
+# Counts that may fall when work is added: the phase a heap grows in moves.
+SIGNED_METRICS = ("mprotects",)
 
 _SYSCALL = re.compile(r"^SYSCALL\[\d+,\d+\]\(\d+\) sys_([a-z0-9_]+) ")
 _DHAT_TOTAL = re.compile(r"^==\d+== Total:\s+[\d,]+ bytes in ([\d,]+) blocks?\s*$")
@@ -168,10 +183,17 @@ def steady_instructions(text: str) -> int:
 
 
 def steady_syscalls(counts: dict[str, int], wake: int = 0) -> int:
-    """The calls but those that wait, wake or read the clock, and the
-    thread lifecycle (a metric of its own): how many of them there are
-    follows the scheduling, not the work. `wake` is wake_io's count."""
-    return sum(n for name, n in counts.items() if name not in TIMING_CALLS | THREAD_CALLS) - wake
+    """The calls but those that wait, wake or read the clock, the thread
+    lifecycle and the heap's growth (metrics of their own): how many of
+    them there are follows the scheduling, not the work. `wake` is
+    wake_io's count."""
+    left_out = TIMING_CALLS | THREAD_CALLS | HEAP_CALLS
+    return sum(n for name, n in counts.items() if name not in left_out) - wake
+
+
+def mprotects(counts: dict[str, int]) -> int:
+    """The heap's growth steps: one mprotect each (HEAP_CALLS)."""
+    return sum(counts.get(name, 0) for name in HEAP_CALLS)
 
 
 def threads(counts: dict[str, int]) -> int:
@@ -245,11 +267,12 @@ def parse_dhat_blocks(text: str) -> int:
     return int(found[0].replace(",", ""))
 
 
-def per_operation(base: int, more: int, operations: int) -> float:
-    """What each operation added: the difference over the operations."""
+def per_operation(base: int, more: int, operations: int, signed: bool = False) -> float:
+    """What each operation added: the difference over the operations. A
+    `signed` count may fall when work is added (SIGNED_METRICS)."""
     if operations <= 0:
         raise GateError(f"{operations} operations: nothing to divide by")
-    if more < base:
+    if more < base and not signed:
         raise GateError(f"a count fell from {base} to {more} when work was added: the measurement is broken")
     return round((more - base) / operations, 3)
 
@@ -267,7 +290,9 @@ def derive(totals: dict[str, dict[str, int]], operations: dict[str, int]) -> dic
             for name in (ref, op):
                 if metric not in totals[name]:
                     raise GateError(f"the {name} workload has no {metric}")
-            out[f"{op}.{metric}"] = per_operation(totals[ref][metric], totals[op][metric], operations[op])
+            out[f"{op}.{metric}"] = per_operation(
+                totals[ref][metric], totals[op][metric], operations[op], signed=metric in SIGNED_METRICS
+            )
     return out
 
 
@@ -347,6 +372,9 @@ def updated_baseline(baseline: dict, measured: dict) -> dict:
             tolerance = held[name]["tolerance"]
         elif name.endswith(".fsyncs"):
             tolerance = FSYNC_TOLERANCE
+        elif name.endswith(".mprotects"):
+            # Held by slack alone: per operation it is near 0 and may fall.
+            tolerance = 0.0
         else:
             tolerance = DEFAULT_TOLERANCE
         metrics[name] = {"value": value, "tolerance": tolerance}
@@ -446,6 +474,7 @@ def measure(run, inputs: dict, arch: str, valgrind: str) -> dict:
             "syscalls": steady_syscalls(calls, wake_io(files["log"])),
             "fsyncs": fsyncs(calls),
             "threads": threads(calls),
+            "mprotects": mprotects(calls),
         }
         traced[name] = dict(sorted(calls.items()))
         results[name] = result

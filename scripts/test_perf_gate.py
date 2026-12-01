@@ -204,6 +204,16 @@ class Syscalls(unittest.TestCase):
         counts = {"clone": 2, "clone3": 3, "set_robust_list": 5, "rseq": 5, "sigaltstack": 10, "pwrite64": 7}
         self.assertEqual(pg.steady_syscalls(counts), 7, "threads are their own metric")
 
+    def test_the_steady_calls_leave_out_mprotect(self):
+        counts = {"mprotect": 40, "pwrite64": 7, "mmap": 2}
+        self.assertEqual(pg.steady_syscalls(counts), 9, "mprotect is the mprotects metric")
+
+    def test_mprotects_are_the_mprotect_calls(self):
+        self.assertEqual(pg.mprotects({"mprotect": 5, "mmap": 3, "munmap": 2}), 5, "mprotect alone")
+
+    def test_mprotects_of_none_is_zero(self):
+        self.assertEqual(pg.mprotects({"write": 3}), 0, "no mprotect at all")
+
     def test_the_wake_writes_are_taken_off(self):
         self.assertEqual(pg.steady_syscalls({"write": 10, "read": 3}, wake=8), 5, "13 less 8 wake-ups")
 
@@ -302,10 +312,47 @@ class PerOperation(unittest.TestCase):
     def test_no_difference_is_zero(self):
         self.assertEqual(pg.per_operation(7, 7, 10), 0.0, "an operation that costs nothing more")
 
+    def test_a_signed_count_may_fall_when_work_is_added(self):
+        # 674d2be's read workload: 225 mprotects in the base, 177 with 500 reads.
+        self.assertEqual(pg.per_operation(225, 177, 500, signed=True), -0.096, "48 fewer over 500")
+
+    def test_a_signed_count_that_rises_is_the_difference(self):
+        self.assertEqual(pg.per_operation(44, 232, 500, signed=True), 0.376, "188 more over 500")
+
+    def test_a_signed_count_still_needs_operations(self):
+        with self.assertRaises(pg.GateError, msg="nothing to divide by"):
+            pg.per_operation(5, 1, 0, signed=True)
+
 
 class Derive(unittest.TestCase):
-    def totals(self, ir, calls, syncs, blocks, threads=4):
-        return {"instructions": ir, "syscalls": calls, "fsyncs": syncs, "allocations": blocks, "threads": threads}
+    def totals(self, ir, calls, syncs, blocks, threads=4, mprotects=20):
+        return {"instructions": ir, "syscalls": calls, "fsyncs": syncs, "allocations": blocks, "threads": threads,
+                "mprotects": mprotects}
+
+    def test_mprotects_are_a_metric_of_each_operation(self):
+        self.assertIn("read.mprotects", pg.metric_names(), "a metric of its own")
+        self.assertTrue("read.mprotects".endswith(pg.EVENT_METRICS), "an event count, held by slack")
+
+    def test_fewer_mprotects_when_work_is_added_is_a_measurement(self):
+        runs = {
+            "base": self.totals(1000, 100, 10, 50, mprotects=225),
+            "create": self.totals(3000, 300, 210, 250, mprotects=229),
+            "read": self.totals(1800, 180, 10, 130, mprotects=177),
+            "list": self.totals(1100, 104, 10, 52, mprotects=232),
+        }
+        got = pg.derive(runs, {"create": 200, "read": 400, "list": 2})
+        self.assertEqual(got["read.mprotects"], -0.12, "48 fewer over 400: which arena grew follows the scheduling")
+        self.assertEqual(got["list.mprotects"], 3.5, "7 more over 2 pages")
+
+    def test_fewer_syscalls_when_work_is_added_is_still_refused(self):
+        runs = {
+            "base": self.totals(1000, 100, 10, 50),
+            "create": self.totals(3000, 300, 210, 250),
+            "read": self.totals(1800, 90, 10, 130),
+            "list": self.totals(1100, 104, 10, 52),
+        }
+        with self.assertRaises(pg.GateError, msg="only mprotects may fall"):
+            pg.derive(runs, {"create": 200, "read": 400, "list": 2})
 
     def test_each_operation_is_its_workload_less_the_base(self):
         runs = {
@@ -360,6 +407,27 @@ class Compare(unittest.TestCase):
     def test_a_fall_inside_the_tolerance_passes(self):
         failures, _ = pg.compare(baseline(), measured(**{"create.allocations": 98.5}))
         self.assertEqual(failures, [], "noise")
+
+    def mprotect_band(self, value=0.045, slack=0.662):
+        b = baseline()
+        b["metrics"]["read.mprotects"] = {"value": value, "tolerance": 0.0, "slack": slack}
+        return b
+
+    def test_one_mprotect_more_per_read_fails(self):
+        failures, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": 1.045}))
+        self.assertEqual(len(failures), 1, "a heap that grows once more per read")
+        self.assertIn("read.mprotects", failures[0], "named")
+        self.assertIn("worse", failures[0], "said to be worse")
+
+    def test_mprotects_that_moved_between_phases_pass_inside_the_slack(self):
+        # 454daa5's and 674d2be's reads: 188 more and 48 fewer over 500.
+        for value in (0.376, -0.096):
+            failures, _ = pg.compare(self.mprotect_band(), measured(**{"read.mprotects": value}))
+            self.assertEqual(failures, [], f"{value}: which arena grew, inside the slack")
+
+    def test_an_mprotect_band_of_one_or_more_is_refused(self):
+        with self.assertRaises(pg.GateError, msg="one more mprotect per operation must fail"):
+            pg.compare(self.mprotect_band(slack=1.011), measured(**{"read.mprotects": 0.045}))
 
     def test_one_fsync_more_per_read_fails(self):
         failures, _ = pg.compare(baseline(**{"read.fsyncs": 0.0}), measured(**{"read.fsyncs": 1.0}))
@@ -553,6 +621,12 @@ class Update(unittest.TestCase):
         new = pg.updated_baseline(b, measured())
         self.assertEqual(new["metrics"]["read.fsyncs"]["tolerance"], pg.FSYNC_TOLERANCE, "the fsync band")
         self.assertLess(pg.FSYNC_TOLERANCE, pg.DEFAULT_TOLERANCE + 1e-9, "never wider than the default")
+
+    def test_a_new_mprotect_metric_is_held_by_slack_alone(self):
+        b = baseline()
+        del b["metrics"]["read.mprotects"]
+        new = pg.updated_baseline(b, measured())
+        self.assertEqual(new["metrics"]["read.mprotects"]["tolerance"], 0.0, "an event count: no percentage")
 
     def test_the_updated_baseline_passes_its_own_measurement(self):
         m = measured(**{"read.instructions": 333.0, "list.fsyncs": 2.0})

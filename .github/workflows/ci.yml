@@ -591,8 +591,9 @@ jobs:
   perf-gate:
     # The performance regression gate (scripts/perf_gate.py): the server,
     # built in release mode, runs under valgrind through scale-run.sh, and
-    # its instructions, syscalls, fsyncs and heap allocations per create,
-    # read and list page are held to scripts/perf-baseline.json. These
+    # its instructions, syscalls, fsyncs, threads, heap allocations and
+    # heap growth steps (mprotects) per create, read and list page are
+    # held to scripts/perf-baseline.json. These
     # counts do not depend on the runner's CPU speed or on its load, so
     # they can fail a change; wall time cannot, and the scale job above
     # reports it. A change that moves a count on purpose commits the new

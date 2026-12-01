@@ -1171,8 +1171,8 @@ of the new version: fix the code, as for any other alert.
   `.github/workflows/ci.yml` fails a change that makes a create, a read or
   a list page cost more. It holds counts that do not depend on the
   runner's CPU speed or on its load: the server's instructions, its
-  syscalls, its fsyncs, the threads it starts and its heap allocations,
-  each per operation, in
+  syscalls, its fsyncs, the threads it starts, its heap allocations and
+  its heap's growth steps (mprotect calls), each per operation, in
   `scripts/perf-baseline.json`. Wall time depends on both, so no job
   fails on it; the `scale` job reports it.
 - **How it measures.** `scripts/perf_gate.py measure` runs
@@ -1201,11 +1201,18 @@ of the new version: fix the code, as for any other alert.
   other writes were 1003 in both), and the start of a thread (clone,
   clone3, set_robust_list, rseq, sigaltstack). Threads are a count of
   their own, `threads` (clone and clone3), so a change that starts a
-  thread per request fails the gate. A count of whole events (fsyncs,
-  threads) can be one or two more in a run, so its band may carry
-  `slack`, an absolute part per operation, beside the tolerance; `compare`
-  refuses a band of either that would let one more event per operation
-  pass.
+  thread per request fails the gate. The syscalls also leave out
+  mprotect: glibc grows a malloc arena's heap with one mprotect per new
+  high-water mark, and with the server's two arenas the phase a heap
+  grows in follows which arena each thread lands on. Two runs of one
+  server binary made 44 and 225 of them in the base workload and 232 and
+  177 in the read workload. They are a count of their own, `mprotects`,
+  which may fall when work is added, so a change that grows the heap one
+  step more per operation fails the gate. A count of whole events
+  (fsyncs, threads, mprotects) can be one or two more in a run, so its
+  band may carry `slack`, an absolute part per operation, beside the
+  tolerance; `compare` refuses a band of any of them that would let one
+  more event per operation pass.
 - **Prerequisites.** valgrind, Python 3, `jq` and `openssl` (for
   scale-run.sh), and release builds of `vcon-server` and `vcon-scale`.
   The baseline holds x86_64 counts, which is what CI's runners are.
