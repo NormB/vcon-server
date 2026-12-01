@@ -1060,3 +1060,171 @@ fn two_rolled_back_tenants_are_counted() {
         "both"
     );
 }
+
+// An anchor line cut by a crash or a failed write (TLA+ finding 1): the
+// next line is written after the last whole one, never onto the cut one.
+
+/// Ticks one line into a new anchor file, appends `cut` to it as a crash
+/// part way through a line leaves it, ticks again and answers the file's
+/// text with the two ticks' lines.
+fn torn(cut: &str) -> (Fixture, std::path::PathBuf, String, String, String) {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    let anchor = f.dir.path().join("anchor.log");
+    let first = tick_to(&f, &anchor).line.expect("the first line");
+    let mut text = std::fs::read_to_string(&anchor).expect("read");
+    text.push_str(cut);
+    std::fs::write(&anchor, &text).expect("cut");
+    record(&f, id);
+    let second = tick_to(&f, &anchor).line.expect("the second line");
+    let after = std::fs::read_to_string(&anchor).expect("read");
+    (f, anchor, after, first, second)
+}
+
+#[test]
+fn a_line_cut_inside_its_n_is_dropped_before_the_next_line() {
+    for cut in [
+        "audit_checkpoint n",
+        "audit_checkpoint n=",
+        "audit_checkpoint n=2",
+    ] {
+        let (f, anchor, after, first, second) = torn(cut);
+        assert_eq!(
+            after,
+            format!("{first}\n{second}\n"),
+            "the cut {cut:?} is gone and the new line stands alone"
+        );
+        assert_eq!(
+            f.tenants.anchor_standing(&anchor),
+            Ok(Standing::Whole),
+            "a start after the cut {cut:?} is not refused"
+        );
+    }
+}
+
+#[test]
+fn a_line_cut_inside_its_prefix_is_dropped_before_the_next_line() {
+    for cut in ["a", "audit_chec", "audit_checkpoint"] {
+        let (f, anchor, after, first, second) = torn(cut);
+        assert_eq!(
+            after,
+            format!("{first}\n{second}\n"),
+            "the cut {cut:?} is gone and the new line stands alone"
+        );
+        assert_eq!(
+            f.tenants.anchor_standing(&anchor),
+            Ok(Standing::Whole),
+            "a start after the cut {cut:?} is not refused"
+        );
+    }
+}
+
+#[test]
+fn a_line_cut_after_its_number_is_dropped_before_the_next_line() {
+    // Read as one line with the next, the cut one's n would be the newest
+    // and an older server.sqlite would read as ahead of it.
+    for cut in ["audit_checkpoint n=1 ", "audit_checkpoint n=1 root=0a"] {
+        let (f, anchor, after, first, second) = torn(cut);
+        assert_eq!(
+            after,
+            format!("{first}\n{second}\n"),
+            "the cut {cut:?} is gone and the new line stands alone"
+        );
+        assert_eq!(
+            after.lines().last(),
+            Some(second.as_str()),
+            "the newest line is the second tick's"
+        );
+        assert_eq!(
+            f.tenants.anchor_standing(&anchor),
+            Ok(Standing::Whole),
+            "a start after the cut {cut:?} is not refused"
+        );
+    }
+}
+
+#[test]
+fn server_sqlite_put_back_after_a_cut_line_is_still_behind() {
+    // The model's example: line 1 cut after its number, line 2 written
+    // after it; server.sqlite put back to before tick 2 is behind.
+    let (mut f, anchor, _, _, _) = torn("audit_checkpoint n=1 ");
+    f.conn()
+        .execute_batch("DELETE FROM server_checkpoint WHERE n = 2")
+        .expect("put back");
+    f.restart();
+    assert_eq!(
+        f.tenants.anchor_standing(&anchor),
+        Ok(Standing::Behind),
+        "the start is refused"
+    );
+}
+
+#[test]
+fn an_anchor_file_of_only_a_cut_line_holds_only_the_new_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    std::fs::write(&path, "audit_checkpoint n=7 ro").expect("cut");
+    super::checkpoint::append_line(&path, "next").expect("appended");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "next\n",
+        "the cut line had no whole line before it"
+    );
+}
+
+#[test]
+fn an_empty_anchor_file_gets_the_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    std::fs::write(&path, "").expect("empty");
+    super::checkpoint::append_line(&path, "one").expect("appended");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "one\n",
+        "the line alone"
+    );
+}
+
+#[test]
+fn whole_lines_are_kept_as_they_are() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    std::fs::write(&path, "one\ntwo\n").expect("whole");
+    super::checkpoint::append_line(&path, "three").expect("appended");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "one\ntwo\nthree\n",
+        "nothing whole is cut"
+    );
+}
+
+#[test]
+fn a_cut_line_longer_than_one_read_back_is_dropped() {
+    // The file is read back from its end in blocks: a cut line, or a run
+    // of whole lines, longer than one block still finds the last newline.
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    let whole = "w".repeat(9_000);
+    let cut = "c".repeat(10_000);
+    std::fs::write(&path, format!("{whole}\n{cut}")).expect("cut");
+    super::checkpoint::append_line(&path, "next").expect("appended");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        format!("{whole}\nnext\n"),
+        "cut back to the newline 10,000 bytes from the end"
+    );
+}
+
+#[test]
+fn a_long_cut_line_with_no_newline_at_all_is_dropped() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("anchor.log");
+    std::fs::write(&path, "c".repeat(20_000)).expect("cut");
+    super::checkpoint::append_line(&path, "next").expect("appended");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "next\n",
+        "nothing whole was there"
+    );
+}

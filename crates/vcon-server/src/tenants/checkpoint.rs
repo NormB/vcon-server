@@ -3,7 +3,7 @@
 //! checkpoint (design 3.2, 3.4). Kept apart from `tenants.rs`, which only
 //! declares it.
 
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -314,12 +314,40 @@ fn note(
     }
 }
 
-/// Appends `line` to the anchor file and syncs it.
-fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+/// How many bytes `whole_len` reads at a time, back from the file's end.
+const READ_BACK: u64 = 4096;
+
+/// Appends `line` to the anchor file after its last whole line and syncs
+/// it. A line a crash or a failed write cut part way is dropped first:
+/// written onto it, the new line would read as the cut one's start.
+pub(super) fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
         .open(path)?;
+    let whole = whole_len(&mut file)?;
+    file.set_len(whole)?;
+    file.seek(SeekFrom::Start(whole))?;
     file.write_all(format!("{line}\n").as_bytes())?;
     file.sync_all()
+}
+
+/// The length of `file`'s whole lines: up to and with its last newline,
+/// 0 when it has none.
+fn whole_len(file: &mut std::fs::File) -> std::io::Result<u64> {
+    let mut end = file.metadata()?.len();
+    let mut block = [0_u8; READ_BACK as usize];
+    while end > 0 {
+        let start = end.saturating_sub(READ_BACK);
+        let part = &mut block[..usize::try_from(end - start).expect("at most one block")];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(part)?;
+        if let Some(at) = part.iter().rposition(|&b| b == b'\n') {
+            return Ok(start + at as u64 + 1);
+        }
+        end = start;
+    }
+    Ok(0)
 }
