@@ -1228,3 +1228,155 @@ fn a_long_cut_line_with_no_newline_at_all_is_dropped() {
         "nothing whole was there"
     );
 }
+
+// A tenant the start cannot read (TLA+ finding 2): refused as unchecked
+// until an open reads it, never served unchecked.
+
+/// Makes tenant `id`'s catalog unreadable, its Store forgotten; answers
+/// the catalog's files as they were, to put back.
+fn unreadable(f: &Fixture, id: TenantId) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let dir = f.tenants_dir().join(id.to_string());
+    f.tenants.forget_store(id);
+    let files = copy_catalog(&dir);
+    std::fs::write(dir.join("catalog.sqlite"), b"not a catalog").expect("broken");
+    files
+}
+
+#[test]
+fn a_tenant_the_start_cannot_read_is_refused_as_unchecked() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    unreadable(&f, id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Unchecked)],
+        "named as unchecked"
+    );
+    assert!(f.tenants.store(id).is_err(), "not served while unreadable");
+}
+
+#[test]
+fn a_tenant_put_back_and_unreadable_at_the_start_is_refused_once_read() {
+    // The model's example: the catalog put back from an older copy, and
+    // its open fails once at the start.
+    let f = fixture();
+    let id = made(&f, "acme");
+    roll_back(&f, id);
+    let older = unreadable(&f, id);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Unchecked)],
+        "unchecked at the start"
+    );
+    put_back(&f.tenants_dir().join(id.to_string()), &older);
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "the older copy is never served"
+    );
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "and stays refused"
+    );
+    // What the open found is kept: a later failed read does not turn it
+    // back into another error.
+    unreadable(&f, id);
+    assert_eq!(
+        f.tenants.store(id).err(),
+        Some(TenantError::RolledBack),
+        "still refused as behind"
+    );
+}
+
+#[test]
+fn an_unchecked_tenant_found_whole_by_an_open_is_served() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    let whole = unreadable(&f, id);
+    f.tenants.refuse_rolled_back().expect("read");
+    put_back(&f.tenants_dir().join(id.to_string()), &whole);
+    assert!(f.tenants.store(id).is_ok(), "served once read and whole");
+    assert_eq!(
+        f.tenants.audit_standing().expect("read"),
+        Vec::new(),
+        "nothing named"
+    );
+}
+
+#[test]
+fn an_unchecked_tenant_keeps_its_entry_in_the_next_server_checkpoint() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    let held = covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(a));
+    unreadable(&f, a);
+    f.tenants.refuse_rolled_back().expect("read");
+    record(&f, b);
+    let report = tick(&f);
+    assert_eq!(report.failed, 1, "the unread log is counted: {report:?}");
+    assert_eq!(
+        covered_of(servers(&f.conn()).last().expect("one"), Log::Tenant(a)),
+        held,
+        "the entry is left as it was"
+    );
+}
+
+#[test]
+fn a_start_counts_an_unreadable_tenant_as_refused() {
+    let f = fixture();
+    let (a, b) = (made(&f, "acme"), made(&f, "beta"));
+    record(&f, a);
+    record(&f, b);
+    tick(&f);
+    unreadable(&f, a);
+    assert_eq!(
+        f.tenants.audit_start(None),
+        Ok(StartCheck::Refused(1)),
+        "one refused"
+    );
+    assert!(f.tenants.store(b).is_ok(), "beta serves");
+}
+
+#[test]
+fn a_tenant_whose_checkpoints_cannot_be_read_is_unchecked() {
+    let f = fixture();
+    let id = made(&f, "acme");
+    record(&f, id);
+    tick(&f);
+    f.tenants
+        .store(id)
+        .expect("opens")
+        .conn_for_test()
+        .execute_batch("DROP TABLE audit_checkpoint")
+        .expect("dropped");
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        vec![(id, Standing::Unchecked)],
+        "the open worked, the read did not"
+    );
+    assert!(f.tenants.store(id).is_err(), "not served");
+}
+
+#[test]
+fn a_tenant_not_covered_is_whole_without_being_read() {
+    // A tenant made after the newest server checkpoint has nothing to be
+    // compared with: an unreadable one is not refused for it.
+    let f = fixture();
+    let a = made(&f, "acme");
+    record(&f, a);
+    tick(&f);
+    let late = made(&f, "late");
+    unreadable(&f, late);
+    assert_eq!(
+        f.tenants.refuse_rolled_back().expect("read"),
+        Vec::new(),
+        "nothing to compare"
+    );
+}

@@ -221,7 +221,10 @@ longer than `purge_interval` (a sweep that is not keeping up), or an audit
 log behind, or different from, what the newest server checkpoint holds of it
 (the tenant's catalog was put back from an older copy, and `serve` refuses
 the tenant's requests with
-[`audit-rolled-back`](@/problems/audit-rolled-back.md)). Leftovers and work waiting for rotation are
+[`audit-rolled-back`](@/problems/audit-rolled-back.md)), or an audit log
+that could not be read to compare it with the newest server checkpoint
+(`serve` refuses the tenant's requests until a request finds its log
+readable and whole). Leftovers and work waiting for rotation are
 reported but are not problems.
 
 Objects that cannot be read, such as files the service account may not read

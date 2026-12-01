@@ -268,6 +268,9 @@ pub enum Standing {
     /// Its newest checkpoint covers the same records as the one covered,
     /// with another payload.
     Differs,
+    /// Its Store did not open, or its newest checkpoint could not be read,
+    /// so how it stands is not known: refused until an open reads it.
+    Unchecked,
 }
 
 impl Standing {
@@ -276,6 +279,7 @@ impl Standing {
             Standing::Whole => "whole",
             Standing::Behind => "behind",
             Standing::Differs => "differs",
+            Standing::Unchecked => "unchecked",
         }
     }
 }

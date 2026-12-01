@@ -175,8 +175,8 @@ impl fmt::Display for ServeError {
 /// count, no tenant named, since the log line may leave the host.
 fn refused_warning(count: usize) -> String {
     format!(
-        "{count} tenant(s) refused: their audit log is behind, or differs from, the newest \
-         server checkpoint; vcon-server check names them"
+        "{count} tenant(s) refused: their audit log is behind, differs from, or could not be \
+         read to compare with, the newest server checkpoint; vcon-server check names them"
     )
 }
 
@@ -1123,8 +1123,8 @@ mod tests {
         fn the_refused_tenants_warning_gives_a_count_and_names_none() {
             assert_eq!(
                 refused_warning(3),
-                "3 tenant(s) refused: their audit log is behind, or differs from, the newest \
-                 server checkpoint; vcon-server check names them",
+                "3 tenant(s) refused: their audit log is behind, differs from, or could not be \
+                 read to compare with, the newest server checkpoint; vcon-server check names them",
                 "the warning"
             );
         }

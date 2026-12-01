@@ -166,36 +166,47 @@ impl Tenants {
 
     /// Each tenant whose log is not whole against the newest server
     /// checkpoint, and how it stands. A tenant whose log cannot be read
-    /// is left to its open's own failure.
+    /// is unchecked: whole is not known of it.
     pub fn audit_standing(&self) -> Result<Vec<(TenantId, Standing)>, TenantError> {
-        let Some(newest) = self
-            .registry
-            .snapshot()?
-            .newest_server_checkpoint()
-            .map_err(audit_failed)?
-        else {
+        let Some(newest) = self.newest_server()? else {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
         for id in self.ids()? {
-            let key = LogKey::from(Log::Tenant(id));
-            let covered = newest.covered.iter().find(|c| c.log == key);
-            if covered.is_none() {
-                continue;
-            }
-            // Not `store`: a tenant the start refused is still named.
-            let Ok(store) = self.store_or_why(id) else {
-                continue;
-            };
-            let Ok(mine) = store.newest_checkpoint() else {
-                continue;
-            };
-            let standing = server::standing(covered, mine);
+            let standing = self.standing_of(id, &newest).unwrap_or(Standing::Unchecked);
             if standing != Standing::Whole {
                 out.push((id, standing));
             }
         }
         Ok(out)
+    }
+
+    /// How tenant `id`'s log stands against `newest`, the newest server
+    /// checkpoint; the error when its Store does not open or its newest
+    /// checkpoint cannot be read. A log `newest` does not cover is whole
+    /// and is not read.
+    fn standing_of(
+        &self,
+        id: TenantId,
+        newest: &server::StoredServer,
+    ) -> Result<Standing, TenantError> {
+        let key = LogKey::from(Log::Tenant(id));
+        let Some(covered) = newest.covered.iter().find(|c| c.log == key) else {
+            return Ok(Standing::Whole);
+        };
+        // Not `store`: a tenant the start refused is still read.
+        let store = self.store_or_why(id).map_err(TenantError::from)?;
+        let mine = store
+            .newest_checkpoint()
+            .map_err(|_| TenantError::AuditFailed)?;
+        Ok(server::standing(Some(covered), mine))
+    }
+
+    fn newest_server(&self) -> Result<Option<server::StoredServer>, TenantError> {
+        self.registry
+            .snapshot()?
+            .newest_server_checkpoint()
+            .map_err(audit_failed)
     }
 }
 
@@ -255,11 +266,34 @@ impl Tenants {
         Ok(named)
     }
 
-    /// Whether the start refused tenant `id`.
-    pub(super) fn is_refused(&self, id: TenantId) -> bool {
-        self.refused
+    /// Whether tenant `id`'s requests are refused: a tenant the start
+    /// found not whole is. One it could not read is read now: served from
+    /// here on when whole, refused as it stands when not, and refused with
+    /// the read's own error while it still cannot be read.
+    pub(super) fn audit_refusal(&self, id: TenantId) -> Result<(), TenantError> {
+        let held = self
+            .refused
             .lock()
-            .map_or(true, |refused| refused.contains_key(&id))
+            .map_err(|_| TenantError::RolledBack)?
+            .get(&id)
+            .copied();
+        match held {
+            None => Ok(()),
+            Some(Standing::Unchecked) => {
+                let standing = match self.newest_server()? {
+                    Some(newest) => self.standing_of(id, &newest)?,
+                    None => Standing::Whole,
+                };
+                let mut refused = self.refused.lock().map_err(|_| TenantError::RolledBack)?;
+                if standing == Standing::Whole {
+                    refused.remove(&id);
+                    return Ok(());
+                }
+                refused.insert(id, standing);
+                Err(TenantError::RolledBack)
+            }
+            Some(_) => Err(TenantError::RolledBack),
+        }
     }
 
     /// How server.sqlite stands against the anchor file at `path`: behind

@@ -546,8 +546,9 @@ pub struct Tenants {
     /// Each tenant's Store, once a request has opened it.
     stores: Mutex<HashMap<TenantId, Slot>>,
     /// The tenants the start found behind, or different from, the newest
-    /// server checkpoint, and how each stands: their requests are refused
-    /// until a start finds them whole.
+    /// server checkpoint, or could not read, and how each stands: their
+    /// requests are refused until a start finds them whole, or, for one
+    /// the start could not read, until an open reads it and finds it whole.
     refused: Mutex<HashMap<TenantId, crate::audit::server::Standing>>,
     /// The recovery its Stores are opened with, and who else that
     /// recovery assumes may be writing; none for a process opened beside
@@ -1161,10 +1162,9 @@ impl Tenants {
     /// command): `check` and `serve`'s start-up check, which call
     /// `store_or_why`, print it themselves.
     pub fn store(&self, id: TenantId) -> Result<Arc<Store>, TenantError> {
-        if self.is_refused(id) {
-            return Err(TenantError::RolledBack);
-        }
-        let store = self.store_or_why(id).map_err(TenantError::from);
+        let store = self
+            .audit_refusal(id)
+            .and_then(|()| self.store_or_why(id).map_err(TenantError::from));
         if let Err(TenantError::UnknownSchema(version)) = store {
             // The version only, as the other open failures log no tenant:
             // `check` names the tenant.

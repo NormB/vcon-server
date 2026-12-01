@@ -1113,6 +1113,11 @@ pub(crate) fn audit_problem(standing: Standing) -> Option<String> {
              requests; put back the newest copy of its catalog"
                 .to_owned(),
         ),
+        Standing::Unchecked => Some(
+            "its audit log could not be read to compare it with the newest server checkpoint, \
+             and serve refuses its requests until a request finds it readable and whole"
+                .to_owned(),
+        ),
     }
 }
 
@@ -2252,6 +2257,19 @@ mod tests {
                     "its audit log differs from what the newest server checkpoint holds of it: \
                      its catalog was changed or put back from another copy, and serve refuses \
                      its requests; put back the newest copy of its catalog"
+                ),
+                "the problem"
+            );
+        }
+
+        #[test]
+        fn an_audit_log_that_could_not_be_read_says_it_is_refused_until_read() {
+            assert_eq!(
+                audit_problem(Standing::Unchecked).as_deref(),
+                Some(
+                    "its audit log could not be read to compare it with the newest server \
+                     checkpoint, and serve refuses its requests until a request finds it \
+                     readable and whole"
                 ),
                 "the problem"
             );
