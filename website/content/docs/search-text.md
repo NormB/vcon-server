@@ -83,9 +83,13 @@ answers `404` and the MCP tool `vcon_search` is not listed.
 
 ## Search
 
-1. Store a vCon whose dialog holds the word `refund`:
+1. Store a vCon whose dialog holds the word `refund`. `SINCE` is a time in
+   whole seconds, so the command waits one second before it reads the
+   clock: the window then starts after every vCon stored before it, even
+   one stored earlier in the same second:
 
    ```sh
+   sleep 1
    SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
    curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
      -H 'Content-Type: application/vcon' \
