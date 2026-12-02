@@ -128,7 +128,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"1"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-  | vcon-server mcp --config agent/mcp.toml \
+  | vcon-server mcp --client agent/mcp.toml \
   | jq -c 'if .result.tools then [.result.tools[].name] else {server: .result.serverInfo.name} end'
 ```
 
@@ -146,7 +146,7 @@ A key the server refuses stops it with exit code 1:
 ```sh
 printf 'vcs_0000000000000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' > agent/agent.token
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"1"}}}' \
-  | vcon-server mcp --config agent/mcp.toml
+  | vcon-server mcp --client agent/mcp.toml
 ```
 
 ```text
@@ -187,7 +187,7 @@ object in a JSON file. For a client that starts its servers as commands:
   "mcpServers": {
     "vcon-server": {
       "command": "vcon-server",
-      "args": ["mcp", "--config", "/home/agent/.config/vcon-server/mcp.toml"]
+      "args": ["mcp", "--client", "/home/agent/.config/vcon-server/mcp.toml"]
     }
   }
 }

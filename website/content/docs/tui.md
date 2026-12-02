@@ -146,11 +146,11 @@ shell on the same machine. For a terminal on another machine, follow
    ca = "/usr/local/share/vcon-server/ca.pem"
    ```
 
-3. Start it. `--config` has no default, so name the client file each time:
+3. Start it. `--client` has no default, so name the client file each time:
 
    <!-- docs-test: terminal UUID -->
    ```sh
-   vcon-server tui --config ~/.config/vcon-server/tui.toml
+   vcon-server tui --client ~/.config/vcon-server/tui.toml
    ```
 
    The screen shows the tenant's vCons, with the newest one selected:
@@ -277,7 +277,7 @@ Enter on a vCon for its version too, above its
 
 <!-- docs-test: terminal UUID; keys Enter q -->
 ```sh
-vcon-server tui --config ~/.config/vcon-server/tui.toml
+vcon-server tui --client ~/.config/vcon-server/tui.toml
 ```
 
 ```text
@@ -400,7 +400,7 @@ shows what the [Keys](#keys) table lists:
 
 <!-- docs-test: terminal UUID; keys ? q -->
 ```sh
-vcon-server tui --config ~/.config/vcon-server/tui.toml
+vcon-server tui --client ~/.config/vcon-server/tui.toml
 ```
 
 ```text
@@ -1050,10 +1050,13 @@ list
 ### The command
 
 ```text
-vcon-server tui --config <client file>
+vcon-server tui --client <client file>
 ```
 
-`--config` is required and names the [client file](#the-client-file). The
+`--client` is required and names the [client file](#the-client-file).
+`--config` names the server's configuration file, which `tui` does not read;
+for one release `--config` on `tui` still names the client file and prints a
+warning (see [move mcp and tui to --client](@/docs/command-line.md#move-mcp-and-tui-to-client)). The
 command reads the client file, the token and the certificate authority
 once, at start. A change to any of them takes effect at the next start.
 
@@ -1168,7 +1171,10 @@ name it.
 
 | Message | Cause | Do |
 |---|---|---|
-| `client file: <path>: No such file or directory (os error 2)` | `--config` names a file that does not exist. | Name the client file by its path. |
+| `client file: <path>: No such file or directory (os error 2)` | `--client` names a file that does not exist. | Name the client file by its path. |
+| `client file: <path> is a server configuration file (it has <keys>), not a client file (url, key_file, ca)` | `--client` names the server's configuration file. | Name the client file. |
+| `reads a client file: add --client FILE` | The command names no file, and exits 2. | Add `--client` and the client file's path. |
+| `warning: --config on tui names the client file; use --client` | The command names the client file with `--config`, as earlier releases did. It still runs. | Replace `--config` with `--client`. |
 | `client file: TOML parse error at line <line>, column <column>` | The file is not TOML, lacks `url` or `key_file`, or has a key that is not in [the table](#the-client-file). The lines after the message show the place. | Correct the file. |
 | `client file: url: <url> is not an https:// URL` | `url` starts with `http://` or with nothing. | Start `url` with `https://`. The server speaks TLS only. |
 
@@ -1277,7 +1283,7 @@ and a new start shows it at once:
 
 <!-- docs-test: terminal revoked -->
 ```sh
-vcon-server tui --config ~/.config/vcon-server/tui.toml
+vcon-server tui --client ~/.config/vcon-server/tui.toml
 ```
 
 ```text

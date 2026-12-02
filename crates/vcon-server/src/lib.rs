@@ -38,6 +38,7 @@ pub(crate) mod backend;
     reason = "the Rust style rules, met module by module"
 )]
 pub mod catalog;
+pub mod cli_files;
 pub mod clock;
 #[expect(
     missing_docs,

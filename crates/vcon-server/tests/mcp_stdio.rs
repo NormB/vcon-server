@@ -198,7 +198,7 @@ fn mcp(client_file: &Path) -> Running {
     Running(
         Command::new(env!("CARGO_BIN_EXE_vcon-server"))
             .arg("mcp")
-            .arg("--config")
+            .arg("--client")
             .arg(client_file)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -453,7 +453,7 @@ fn a_ca_file_without_a_certificate_or_a_server_not_there_stops_the_command() {
         .expect("write");
         let output = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
             .arg("mcp")
-            .arg("--config")
+            .arg("--client")
             .arg(&file)
             .stdin(Stdio::null())
             .output()
@@ -515,7 +515,7 @@ fn a_bad_client_file_is_refused_naming_its_key() {
         std::fs::write(&file, text).expect("write");
         let output = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
             .arg("mcp")
-            .arg("--config")
+            .arg("--client")
             .arg(&file)
             .stdin(Stdio::null())
             .output()

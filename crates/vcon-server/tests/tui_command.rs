@@ -27,12 +27,12 @@ fn client_file(dir: &Path, with_key: bool) -> PathBuf {
     config
 }
 
-/// `vcon-server tui --config <config>` with standard input from
+/// `vcon-server tui --client <config>` with standard input from
 /// `/dev/null` and standard output and error as pipes: no terminal.
 fn tui(config: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_vcon-server"))
         .arg("tui")
-        .arg("--config")
+        .arg("--client")
         .arg(config)
         .stdin(Stdio::null())
         .output()

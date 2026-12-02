@@ -73,6 +73,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **`--config`, the server configuration file, goes before or after a command.**
+  - Effect: `vcon-server --config f.toml --help` works; a file of the wrong
+    kind, or none, is refused with the flag to use.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
+- **`mcp` and `tui` take their client file with `--client`.**
+  - Effect: `vcon-server mcp --client mcp.toml`; `--config` on `mcp` and
+    `tui` still works in this release and prints a warning.
+  - Do: Replace `--config` with `--client` on `mcp` and `tui` command lines,
+    including an agent's MCP settings; a later release refuses it.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
 - **rmcp goes from 3.9.0 to 3.12.0, without its `chrono` feature.**
   - Effect: chrono (RUSTSEC-2026-0543, unmaintained) reaches the build only
     through parquet, which still requires it.

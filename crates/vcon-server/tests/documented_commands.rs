@@ -1,8 +1,11 @@
 //! Every `vcon-server` command the documentation shows exists in the
 //! binary: each subcommand, and each `--flag` it is shown with, is in that
 //! subcommand's `--help`. A command in a shell block is one the reader
-//! pastes, so it also carries `--config`, which every command but
-//! `--version` and `--help` requires.
+//! pastes, so it also carries the file it reads: `--client` for a command
+//! whose `--help` lists it (`mcp`, `tui`), and never `--config` there,
+//! which on those two is kept for one release only; `--config` for every
+//! other command but `--version` and `--help`. `--config` may come before
+//! the subcommand.
 //!
 //! And the other way: every command the binary has is shown on the
 //! command line page, with every flag its `--help` lists.
@@ -200,6 +203,14 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             Err(e) => return Some(e),
         };
         match words.peek() {
+            // `--config` and its file, before the subcommand.
+            Some(w) if *w == "--config" => {
+                words.next();
+                words.next();
+            }
+            Some(w) if w.starts_with("--config=") => {
+                words.next();
+            }
             Some(w) if h.subcommands.contains(w) => {
                 path.push((*w).clone());
                 words.next();
@@ -221,9 +232,21 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
         ));
     }
     let informational = shown.iter().any(|f| f == "--version" || f == "--help");
-    if command.pasted && !informational && !shown.iter().any(|f| f == "--config") {
+    if !command.pasted || informational {
+        return None;
+    }
+    let reads_client = leaf.options.iter().any(|o| o.key == "--client");
+    if reads_client && shown.iter().any(|f| f == "--config") {
         return Some(format!(
-            "`vcon-server {}` is shown without `--config`, which it requires",
+            "`vcon-server {}` is shown with `--config`, which names the server's file; \
+             its client file is named with `--client`",
+            command.words.join(" ")
+        ));
+    }
+    let file_flag = if reads_client { "--client" } else { "--config" };
+    if !shown.iter().any(|f| f == file_flag) {
+        return Some(format!(
+            "`vcon-server {}` is shown without `{file_flag}`, which it requires",
             command.words.join(" ")
         ));
     }
@@ -277,6 +300,21 @@ fn a_missing_subcommand_flag_or_config_is_found() {
         "--version is the one pasted command that needs no --config"
     );
     assert_eq!(
+        check("--config c.toml tenant list", true, &mut cache),
+        None,
+        "--config before the subcommand is a sound pasted command"
+    );
+    assert_eq!(
+        check("mcp --client c.toml", true, &mut cache),
+        None,
+        "mcp reads its client file with --client"
+    );
+    assert_eq!(
+        check("tui --client c.toml", true, &mut cache),
+        None,
+        "tui reads its client file with --client"
+    );
+    assert_eq!(
         check(
             "tenant remove <id> [--force [--override-holds]]",
             false,
@@ -299,6 +337,23 @@ fn a_missing_subcommand_flag_or_config_is_found() {
             "no flag `--scopes`",
         ),
         ("check", true, "without `--config`"),
+        (
+            "--config c.toml tenant purge x",
+            true,
+            "no subcommand `purge`",
+        ),
+        (
+            "--config=c.toml frobnicate",
+            true,
+            "no subcommand `frobnicate`",
+        ),
+        ("tui", true, "without `--client`"),
+        ("mcp --config c.toml", true, "with `--config`"),
+        (
+            "--config c.toml tui --client t.toml",
+            true,
+            "with `--config`",
+        ),
     ] {
         let fault = check(words, pasted, &mut cache).unwrap_or_else(|| panic!("{words}: no fault"));
         assert!(fault.contains(says), "{words}: {fault}");
@@ -495,9 +550,12 @@ fn undocumented(
             continue;
         };
         let h = help(&leaf, cache).unwrap_or_else(|e| panic!("{e}"));
+        // The command's own flags: a flag another flag's text names, such
+        // as `--client` in the text of `--config`, is not one of them.
         for flag in h
-            .flags
+            .options
             .iter()
+            .map(|o| &o.key)
             .filter(|f| *f != "--help" && *f != "--version")
         {
             if !flags.contains(flag) && !every.contains(flag) {

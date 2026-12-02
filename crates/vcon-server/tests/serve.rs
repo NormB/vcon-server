@@ -803,10 +803,15 @@ fn a_command_that_succeeds_with_stderr_closed_exits_0() {
 }
 
 /// Runs the binary with `args` and `s`'s configuration, its stderr closed
-/// before it starts, and asserts the refusal's own exit status, 1.
+/// before it starts, and asserts the refusal's own exit status, 1. `mcp`
+/// and `tui` are given it as their client file, with `--client`.
 fn refuses_with_stderr_closed(s: &Setup, args: &[&str]) {
+    let flag = match args.first() {
+        Some(&"mcp" | &"tui") => "--client",
+        _ => "--config",
+    };
     let mut command = Command::new(env!("CARGO_BIN_EXE_vcon-server"));
-    command.args(args).arg("--config").arg(&s.config);
+    command.args(args).arg(flag).arg(&s.config);
     let status = status_with_stderr_closed(command);
     assert_eq!(
         status.code(),

@@ -227,10 +227,10 @@ impl Session {
                 .any(|row| row.contains(text))
     }
 
-    /// `vcon-server tui --config <config>` on a terminal.
+    /// `vcon-server tui --client <config>` on a terminal.
     fn tui(config: &Path, columns: u16, lines: u16) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_vcon-server"));
-        command.arg("tui").arg("--config").arg(config);
+        command.arg("tui").arg("--client").arg(config);
         Self::start(command, columns, lines)
     }
 

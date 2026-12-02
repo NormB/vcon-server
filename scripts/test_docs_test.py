@@ -1879,7 +1879,7 @@ class LetsEncrypt(unittest.TestCase):
 
 TERMINAL_PAGE = """<!-- docs-test: terminal READY -->
 ```sh
-vcon-server tui --config tui.toml
+vcon-server tui --client tui.toml
 ```
 
 ```text
@@ -2658,7 +2658,7 @@ class TerminalRules(unittest.TestCase):
         steps = self.ui_steps()
         self.assertEqual(len(steps), 4, "the list, the detail view, help, and a revoked key")
         for step in steps:
-            self.assertIn("vcon-server tui --config", step.code)
+            self.assertIn("vcon-server tui --client", step.code)
             self.assertIn("connected", step.expect or "", "the screen the page shows")
 
     def ui_steps(self):

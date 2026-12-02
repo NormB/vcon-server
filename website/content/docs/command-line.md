@@ -7,8 +7,12 @@ weight = 56
 group = "reference"
 +++
 
-Every command but `mcp` and `tui` takes `--config <file>`, the same file `serve` reads,
-and acts on the data directory it names. Like `serve`, each turns core dumps off and
+Every command but `mcp` and `tui` takes `--config <file>`, the server
+configuration file `serve` reads, before or after the subcommand
+(`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
+are the same command), and acts on the data directory it names. `mcp` and
+`tui` read a client file instead, named with `--client <file>` (see
+[which file a command reads](#which-file-a-command-reads)). Like `serve`, each turns core dumps off and
 locks its memory before it reads a key, so it needs the same memory-lock
 allowance (see [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).
 Run each as the service account that owns the data directory, never as root.
@@ -297,7 +301,7 @@ the binary's. It is refused when the catalog is local.
 
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
-| `mcp --config <client file>` | MCP messages on standard output | yes |
+| `mcp --client <client file>` | MCP messages on standard output | yes |
 
 `mcp` is for an AI agent that starts its MCP servers as commands. It reads MCP
 messages on standard input, sends each to a running server's `/mcp` with one
@@ -329,7 +333,7 @@ it needs the same memory-lock allowance.
 
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
-| `tui --config <client file>` | a full-screen view of a tenant's vCons | yes |
+| `tui --client <client file>` | a full-screen view of a tenant's vCons | yes |
 
 `tui` shows the vCons of one key's tenant in the terminal, read from a
 running server over its HTTP API: the list, and each vCon's uuid, version,
@@ -344,6 +348,68 @@ it (the cargo feature `tui`, on by default); a build made with
 when the user quits, and code 1 when the client file or the key file cannot
 be used, or when standard input or standard output is not a terminal
 (`a terminal is required`). See [the terminal UI](@/docs/tui.md).
+
+## Which file a command reads
+
+There are two files, and each has one flag:
+
+- `--config <file>`: the server configuration file, with `listen`, `tls`,
+  `data_dir` and `master_key`. Every command but `mcp` and `tui` reads it.
+  It goes before or after the subcommand.
+- `--client <file>`: the client file, with `url`, `key_file` and `ca`. Only
+  `mcp` and `tui` read it. It goes after `mcp` or `tui`.
+
+Each command's `--help` names the file it reads. A command without its file
+exits 2 and names the flag to add:
+`` `vcon-server tenant list` reads the server configuration file: add --config FILE ``,
+or `` `vcon-server mcp` reads a client file: add --client FILE ``. A file of
+the other kind exits 1 and names both kinds, decided from the keys it has:
+
+```text
+vcon-server: configuration: mcp.toml is a client file (it has url, key_file), not the server configuration file --config names (listen, tls, data_dir, master_key); mcp and tui read a client file, with --client
+vcon-server: client file: vcon-server.toml is a server configuration file (it has listen, tls, data_dir, master_key), not a client file (url, key_file, ca); the other commands read it, with --config
+```
+
+### Move mcp and tui to --client
+
+Earlier releases took the client file of `mcp` and `tui` with `--config`.
+That form still works in this release: the command prints one line,
+`vcon-server: warning: --config on mcp names the client file; use --client`
+(or `on tui`), and runs. A later release refuses it, so change each command
+line now.
+
+Prerequisites: nothing changes on the server, and the client file and its key
+file stay where they are. A command line kept outside this host changes there
+too: an AI agent's MCP server settings (such as the `args` in a
+`.mcp.json`), a script, or a systemd unit that starts `mcp` or `tui`.
+
+1. Find every command line that runs `vcon-server mcp --config` or
+   `vcon-server tui --config`.
+2. On those lines only, replace `--config` with `--client`. Every other
+   command keeps `--config`.
+
+   ```sh
+   vcon-server mcp --client ~/.config/vcon-server/mcp.toml
+   vcon-server tui --client ~/.config/vcon-server/tui.toml
+   ```
+
+   In an agent's settings, the arguments become
+   `["mcp", "--client", "/home/agent/.config/vcon-server/mcp.toml"]`.
+
+To check it, run the command or restart the agent: standard error has no
+`warning:` line, `tui` shows its screen, and the agent lists the server's
+tools (see [connect an AI agent over MCP](@/docs/connect-mcp.md)).
+
+If it fails:
+
+- `--client goes after mcp or tui: vcon-server mcp --client FILE`: the flag
+  was put before the subcommand; move it after `mcp` or `tui`.
+- `` `vcon-server mcp` reads only the client file (--client); drop --config ``:
+  the line has both flags; remove `--config`.
+- `client file: <file> is a server configuration file`: `--client` names the
+  server's file; name the client file the agent used before.
+- `` reads the server configuration file: use --config FILE, not --client ``:
+  `--client` was put on another command; that command keeps `--config`.
 
 ## Running beside the server
 

@@ -213,14 +213,14 @@ const HOW_TO: &str = "website/content/docs/postgres-catalog.md";
 const LIMITS_HEADING: &str = "## The limits of the preview";
 const LIMITS_ANCHOR: &str = "#the-limits-of-the-preview";
 
-/// `vcon-server tui --config <file>` with no terminal: standard input,
+/// `vcon-server tui --client <file>` with no terminal: standard input,
 /// output and error are not one.
 #[cfg(feature = "tui")]
 fn tui(config: &Path) -> std::process::Output {
     use std::process::{Command, Stdio};
     Command::new(env!("CARGO_BIN_EXE_vcon-server"))
         .arg("tui")
-        .arg("--config")
+        .arg("--client")
         .arg(config)
         .stdin(Stdio::null())
         .output()

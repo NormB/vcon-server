@@ -304,6 +304,24 @@ fn start_failures() -> Vec<String> {
         client_file("url = \"http://vcon.example.com:8443\"\nkey_file = \"/k\"\n"),
         client_file("url = \"https://vcon.example.com:8443\"\nkey_file = \"/k\"\ntoken = \"t\"\n"),
         client_file("key_file = \"/k\"\n"),
+        // The server's configuration file given as the client file.
+        format!(
+            "client file: {}",
+            stdio::client_config(&file(
+                "server.toml",
+                b"listen = \"192.0.2.10:8443\"\ndata_dir = \"/d\"\n",
+                0o644
+            ))
+            .expect_err("a server configuration file")
+        ),
+        crate::cli_files::choose(&["tui"], None, None).expect_err("no file named"),
+        format!(
+            "vcon-server: warning: {}",
+            crate::cli_files::choose(&["tui"], Some("c.toml".into()), None)
+                .ok()
+                .and_then(|chosen| chosen.warning)
+                .expect("the old form warns")
+        ),
         token(&at("missing.token")),
         token(&file("open.token", b"vcs_0011223344556677_secret\n", 0o644)),
         token(&file("empty.token", b"\n", 0o600)),

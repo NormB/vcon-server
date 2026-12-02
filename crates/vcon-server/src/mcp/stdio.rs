@@ -45,16 +45,25 @@ struct Raw {
     ca: Option<PathBuf>,
 }
 
+/// Every key of the client file, in the order of `Raw`.
+/// [`crate::cli_files`] tells this file from a server configuration file by
+/// them.
+pub const CLIENT_KEYS: &[&str] = &["url", "key_file", "ca"];
+
 /// Reads the client file at `path`.
 ///
 /// # Errors
 ///
 /// [`ConfigError`] when the file cannot be read or does not parse as a
-/// client file.
+/// client file; for a server configuration file, one that says so
+/// ([`crate::cli_files::wrong_kind`]).
 pub fn client_config(path: &Path) -> Result<ClientConfig, ConfigError> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
-    parse_client(&text)
+    parse_client(&text).map_err(|e| {
+        crate::cli_files::wrong_kind(path, &text, crate::cli_files::Kind::Client)
+            .map_or(e, ConfigError)
+    })
 }
 
 /// Reads a client file from its TOML text. The URL must be `https`: the

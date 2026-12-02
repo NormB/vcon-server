@@ -2779,7 +2779,7 @@ mod site_page {
     }
 
     /// Each client configuration, a step of the connect-mcp guide, starts
-    /// `vcon-server mcp --config` with a client file, or reaches `/mcp` over
+    /// `vcon-server mcp --client` with a client file, or reaches `/mcp` over
     /// HTTPS with a bearer key.
     #[test]
     fn the_client_configurations_use_the_servers_commands() {
@@ -2803,7 +2803,7 @@ mod site_page {
                     assert_eq!(command, "vcon-server");
                     let args = server["args"].as_array().expect("args");
                     assert_eq!(args.len(), 3, "{args:?}");
-                    assert_eq!(args[..2], [json!("mcp"), json!("--config")]);
+                    assert_eq!(args[..2], [json!("mcp"), json!("--client")]);
                     let file = args[2].as_str().expect("a path");
                     assert!(file.starts_with('/') && file.ends_with(".toml"), "{file}");
                     stdio += 1;

@@ -428,16 +428,46 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Every top-level key of the configuration file, in the order of the
+/// fields of the private `Raw` it is read into.
+/// [`crate::cli_files`] tells this file from a client file by them.
+pub const SERVER_KEYS: &[&str] = &[
+    "listen",
+    "tls",
+    "data_dir",
+    "master_key",
+    "retention_default",
+    "purge_interval",
+    "rotation_warn",
+    "limits",
+    "supported_critical",
+    "mcp",
+    "storage",
+    "export",
+    "catalog",
+    "operator",
+    "public_origin",
+    "keys",
+    "key_wrap",
+];
+
+/// The top-level keys every configuration file has.
+pub const REQUIRED_SERVER_KEYS: &[&str] = &["listen", "tls", "data_dir", "master_key"];
+
 /// Reads the configuration file at `path`.
 ///
 /// # Errors
 ///
 /// A [`ConfigError`] naming the file if it cannot be read, or any error
-/// [`parse`] gives for its text.
+/// [`parse`] gives for its text; for a client file, one that says so
+/// ([`crate::cli_files::wrong_kind`]).
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
-    parse(&text)
+    parse(&text).map_err(|e| {
+        crate::cli_files::wrong_kind(path, &text, crate::cli_files::Kind::Server)
+            .map_or(e, ConfigError)
+    })
 }
 
 /// Reads a configuration from its TOML text.

@@ -19,6 +19,7 @@ crates/
     ├── console/           the console's page, script and styles, built into the binary
     └── src/
         ├── main.rs        the command line, a thin front end
+        ├── cli_files.rs   which file a command reads, --config or --client, and the refusals
         ├── lib.rs         the program itself, which main.rs runs and the tests drive
         ├── commands.rs    the commands other than serve
         ├── api.rs         HTTP routes, the request pipeline, problem documents

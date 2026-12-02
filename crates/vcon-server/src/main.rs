@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use vcon_server::cli_files::{self, Chosen};
 use vcon_server::commands::{self, Log, Owner, Place};
 use vcon_server::tenants::KeyLife;
 use vcon_server::{config, envelope, runtime, serve};
@@ -13,6 +15,11 @@ use vcon_server::{config, envelope, runtime, serve};
 #[derive(Parser)]
 #[command(name = "vcon-server", version)]
 struct Cli {
+    /// The server configuration file, before or after the subcommand. Every
+    /// command but mcp and tui reads it; mcp and tui read a client file,
+    /// named with --client.
+    #[arg(long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -20,11 +27,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Starts the server.
-    Serve {
-        /// The configuration file.
-        #[arg(long)]
-        config: PathBuf,
-    },
+    Serve,
     /// Makes, lists, changes and removes tenants.
     #[command(subcommand)]
     Tenant(TenantCommand),
@@ -46,33 +49,20 @@ enum Command {
     Rekey(RekeyCommand),
     /// Speaks MCP on stdin and stdout for an AI agent, forwarding each
     /// request to a running server with the one key its client file names.
-    Mcp {
-        /// The client file: the server's URL, the key file and the CA.
-        #[arg(long)]
-        config: PathBuf,
-    },
+    Mcp(ClientArg),
     /// Shows a running server's vCons in the terminal, read over its HTTP
     /// API with the one key its client file names. In every build but one
     /// made without the default features.
-    Tui {
-        /// The client file: the server's URL, the key file and the CA.
-        #[arg(long)]
-        config: PathBuf,
-    },
+    Tui(ClientArg),
     /// Opens every stored version and reports damage, leftover files,
     /// versions past due and work waiting for key rotation; exits 1 when
     /// anything needs attention. Runs only while no server does.
-    Check {
-        #[command(flatten)]
-        config: ConfigArg,
-    },
+    Check,
     /// Writes a consistent copy of the data directory to a new directory
     /// while the server runs: each catalog with SQLite's online backup, and
     /// every object file a copied catalog names. Restore it as a data
     /// directory, under the same master key.
     Backup {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The directory to write; it must not exist.
         dir: PathBuf,
     },
@@ -86,10 +76,16 @@ enum Command {
     /// Makes or brings up to date the schema of the PostgreSQL catalog the
     /// configuration names, as a role that may act as vcon_owner. Runs only
     /// while no server does; a server never migrates at start.
-    Migrate {
-        #[command(flatten)]
-        config: ConfigArg,
-    },
+    Migrate,
+}
+
+// The client file `mcp` and `tui` read. A plain comment: a doc comment here
+// would be their help's description.
+#[derive(Args)]
+struct ClientArg {
+    /// The client file: the server's URL, the key file and the CA.
+    #[arg(long, value_name = "FILE")]
+    client: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -98,10 +94,7 @@ enum StorageCommand {
     /// bucket the configuration's [storage] table names: each is written,
     /// read back and compared before its file is removed. Runs only while
     /// no server does; run it again to finish a run that stopped.
-    MoveObjects {
-        #[command(flatten)]
-        config: ConfigArg,
-    },
+    MoveObjects,
 }
 
 #[derive(Subcommand)]
@@ -110,8 +103,6 @@ enum ExportCommand {
     /// store date, and a manifest naming them: each version's sealed body
     /// byte for byte, and the clear columns of the tenant's metadata level.
     Parquet {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         #[arg(long)]
         tenant: String,
@@ -133,16 +124,12 @@ enum RekeyCommand {
     /// catalog re-encrypted under a new tenant key. A run that stops is
     /// finished by running it again.
     Tenant {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
     },
     /// Rotates the master key: every tenant key is rewrapped under the new
     /// one, in a copy of server.sqlite that replaces it only once complete.
     Master {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The file holding the new 32-byte master key.
         #[arg(long)]
         new_master: PathBuf,
@@ -153,20 +140,10 @@ enum RekeyCommand {
     },
 }
 
-/// The configuration file every command reads.
-#[derive(Args)]
-struct ConfigArg {
-    /// The configuration file.
-    #[arg(long)]
-    config: PathBuf,
-}
-
 #[derive(Subcommand)]
 enum TenantCommand {
     /// Makes a tenant and prints its id. Runs only while no server does.
     Create {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's name: 1 to 128 characters.
         name: String,
         /// Its retention period, such as 7y, 18m or 90d; the server
@@ -175,14 +152,9 @@ enum TenantCommand {
         retention: Option<String>,
     },
     /// Lists the tenants.
-    List {
-        #[command(flatten)]
-        config: ConfigArg,
-    },
+    List,
     /// Sets a tenant's retention period.
     SetRetention {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
         /// A period such as 7y, 18m or 90d, or `default` for the server's.
@@ -190,8 +162,6 @@ enum TenantCommand {
     },
     /// Sets which clear columns a tenant's Parquet files carry.
     SetMetadata {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
         /// none (the default), counts, or full, which holds personal data.
@@ -201,8 +171,6 @@ enum TenantCommand {
     /// flag prints them and its usage. A running server takes a change
     /// within 10 seconds.
     Limits {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
         /// Requests a second for all the tenant's keys and sessions: a
@@ -229,15 +197,11 @@ enum TenantCommand {
     /// Counts a tenant's storage again from its rows and keeps the count,
     /// for a counter `check` reports as differing from the rows.
     Recount {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
     },
     /// Sets the roles a membership in a tenant may be given: its role cap.
     SetRoleCap {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
         /// A role the cap allows: reader, producer, records, legal, auditor
@@ -250,15 +214,11 @@ enum TenantCommand {
     },
     /// Prints a tenant's role cap.
     RoleCap {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
     },
     /// Removes a tenant. Runs only while no server does.
     Remove {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant's id.
         id: String,
         /// Remove its vCons too.
@@ -274,8 +234,6 @@ enum TenantCommand {
 enum KeyCommand {
     /// Makes a key and prints its id and token, shown this once.
     Create {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant the key belongs to.
         #[arg(
             long,
@@ -304,16 +262,12 @@ enum KeyCommand {
     },
     /// Lists keys, never their tokens.
     List {
-        #[command(flatten)]
-        config: ConfigArg,
         /// Only this tenant's keys.
         #[arg(long)]
         tenant: Option<String>,
     },
     /// Revokes a key from its next request on.
     Revoke {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The key's id.
         id: String,
     },
@@ -323,8 +277,6 @@ enum KeyCommand {
 enum UserCommand {
     /// Makes a user, a person who signs in, and prints its id.
     Add {
-        #[command(flatten)]
-        config: ConfigArg,
         /// What the user is shown as.
         label: String,
         /// The issuer of the identity provider that knows the user. With
@@ -336,14 +288,9 @@ enum UserCommand {
         subject: Option<String>,
     },
     /// Lists users, each with its memberships.
-    List {
-        #[command(flatten)]
-        config: ConfigArg,
-    },
+    List,
     /// Deactivates a user and removes its memberships.
     Deactivate {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The user's id.
         id: String,
     },
@@ -368,8 +315,6 @@ enum MembershipCommand {
     /// Gives a user roles in a tenant, or the operator role, and prints
     /// the roles the membership then holds.
     Grant {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The user's id.
         user: String,
         #[command(flatten)]
@@ -386,8 +331,6 @@ enum MembershipCommand {
     /// Takes roles from a user's membership and prints the roles it still
     /// holds. With no --role, the membership is removed.
     Revoke {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The user's id.
         user: String,
         #[command(flatten)]
@@ -407,53 +350,31 @@ impl PlaceArgs {
     }
 }
 
-fn user(command: UserCommand) -> (ConfigArg, commands::Command) {
+fn user(command: UserCommand) -> commands::Command {
     match command {
         UserCommand::Add {
-            config,
             label,
             issuer,
             subject,
-        } => (
-            config,
-            commands::Command::UserAdd {
-                label,
-                identity: issuer.zip(subject),
-            },
-        ),
-        UserCommand::List { config } => (config, commands::Command::UserList),
-        UserCommand::Deactivate { config, id } => {
-            (config, commands::Command::UserDeactivate { id })
-        }
+        } => commands::Command::UserAdd {
+            label,
+            identity: issuer.zip(subject),
+        },
+        UserCommand::List => commands::Command::UserList,
+        UserCommand::Deactivate { id } => commands::Command::UserDeactivate { id },
     }
 }
 
-fn membership(command: MembershipCommand) -> (ConfigArg, commands::Command) {
+fn membership(command: MembershipCommand) -> commands::Command {
     match command {
-        MembershipCommand::Grant {
-            config,
+        MembershipCommand::Grant { user, place, roles } => commands::Command::MembershipGrant {
             user,
-            place,
-            roles,
-        } => (
-            config,
-            commands::Command::MembershipGrant {
-                user,
-                place: place.place(roles),
-            },
-        ),
-        MembershipCommand::Revoke {
-            config,
+            place: place.place(roles),
+        },
+        MembershipCommand::Revoke { user, place, roles } => commands::Command::MembershipRevoke {
             user,
-            place,
-            roles,
-        } => (
-            config,
-            commands::Command::MembershipRevoke {
-                user,
-                place: place.place(roles),
-            },
-        ),
+            place: place.place(roles),
+        },
     }
 }
 
@@ -461,8 +382,6 @@ fn membership(command: MembershipCommand) -> (ConfigArg, commands::Command) {
 enum AuditCommand {
     /// Writes an audit log as JSON lines, oldest first.
     Export {
-        #[command(flatten)]
-        config: ConfigArg,
         /// The tenant whose log to write.
         #[arg(long, required_unless_present = "admin", conflicts_with = "admin")]
         tenant: Option<String>,
@@ -481,9 +400,77 @@ fn main() -> ExitCode {
     code
 }
 
+/// The words of the subcommand `matches` holds, after `vcon-server`.
+fn subcommand_path(matches: &clap::ArgMatches) -> Vec<&str> {
+    let mut path = Vec::new();
+    let mut at = matches;
+    while let Some((name, sub)) = at.subcommand() {
+        path.push(name);
+        at = sub;
+    }
+    path
+}
+
+/// Prints `message` as clap prints a command line that does not parse,
+/// with the usage of the command `path` of `root`, and exits 2.
+fn usage_error(root: &mut clap::Command, path: &[&str], kind: ErrorKind, message: String) -> ! {
+    root.build();
+    let mut command = root.clone();
+    for word in path {
+        let sub = command.find_subcommand(word).cloned();
+        match sub {
+            Some(sub) => command = sub,
+            None => break,
+        }
+    }
+    command.error(kind, message).exit()
+}
+
+/// The command line, and the file its command reads; or, for a command
+/// line that does not parse, the exit after clap's message or the one
+/// [`cli_files`] gives.
+fn parse() -> (Command, Chosen) {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let mut root = Cli::command();
+    let matches = match root.try_get_matches_from_mut(std::env::args_os()) {
+        Ok(matches) => matches,
+        Err(e) => {
+            if e.kind() == ErrorKind::UnknownArgument
+                && let Some(why) = cli_files::misplaced_client(&root, &args)
+            {
+                usage_error(&mut root, &[], ErrorKind::UnknownArgument, why);
+            }
+            // Twice in one place is clap's refusal; the same words as twice
+            // in two places, which clap allows.
+            if e.kind() == ErrorKind::ArgumentConflict
+                && let Some(why) = cli_files::repeated_config(&args)
+            {
+                usage_error(&mut root, &[], ErrorKind::ArgumentConflict, why);
+            }
+            e.exit()
+        }
+    };
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let path = subcommand_path(&matches);
+    if let Some(why) = cli_files::repeated_config(&args) {
+        usage_error(&mut root, &path, ErrorKind::ArgumentConflict, why);
+    }
+    let client = match &cli.command {
+        Command::Mcp(c) | Command::Tui(c) => c.client.clone(),
+        _ => None,
+    };
+    match cli_files::choose(&path, cli.config, client) {
+        Ok(chosen) => (cli.command, chosen),
+        Err(why) => usage_error(&mut root, &path, ErrorKind::MissingRequiredArgument, why),
+    }
+}
+
 fn run() -> ExitCode {
     // Parsing touches no secret, and `--help` must work anywhere.
-    let cli = Cli::parse();
+    let (command, file) = parse();
     // Before any thread starts, so no thread has made an arena of its own:
     // each arena reserves 64 MiB that the memory lock below counts.
     let _ = runtime::limit_malloc_arenas_unless_set();
@@ -503,63 +490,51 @@ fn run() -> ExitCode {
     if let Err(code) = vcon_server::catalog::initialize() {
         return fail(format!("SQLite cannot be set up: error {code}"));
     }
-    let (config, command) = match cli.command {
-        Command::Serve { config } => return serve(&config),
-        Command::Migrate { config } => return migrate(&config.config),
-        Command::Mcp { config } => return mcp(&config),
-        Command::Tui { config } => return tui(&config),
+    if let Some(warning) = &file.warning {
+        vcon_server::stderr::line(&format!("vcon-server: warning: {warning}"));
+    }
+    let config = file.file;
+    let command = match command {
+        Command::Serve => return serve(&config),
+        Command::Migrate => return migrate(&config),
+        Command::Mcp(_) => return mcp(&config),
+        Command::Tui(_) => return tui(&config),
         Command::Tenant(c) => tenant(c),
         Command::Key(c) => key(c),
         Command::User(c) => user(c),
         Command::Membership(c) => membership(c),
-        Command::Rekey(RekeyCommand::Tenant { config, id }) => {
-            (config, commands::Command::RekeyTenant { id })
-        }
+        Command::Rekey(RekeyCommand::Tenant { id }) => commands::Command::RekeyTenant { id },
         Command::Rekey(RekeyCommand::Master {
-            config,
             new_master,
             to_backend,
-        }) => (
-            config,
-            commands::Command::RekeyMaster {
-                new_master,
-                to_backend,
-            },
-        ),
-        Command::Check { config } => (config, commands::Command::Check),
-        Command::Storage(StorageCommand::MoveObjects { config }) => {
-            (config, commands::Command::StorageMoveObjects)
-        }
-        Command::Backup { config, dir } => (config, commands::Command::Backup { to: dir }),
+        }) => commands::Command::RekeyMaster {
+            new_master,
+            to_backend,
+        },
+        Command::Check => commands::Command::Check,
+        Command::Storage(StorageCommand::MoveObjects) => commands::Command::StorageMoveObjects,
+        Command::Backup { dir } => commands::Command::Backup { to: dir },
         Command::Export(ExportCommand::Parquet {
-            config,
             tenant,
             to,
             since,
             until,
-        }) => (
-            config,
-            commands::Command::ExportParquet {
-                tenant,
-                to,
-                since,
-                until,
-            },
-        ),
+        }) => commands::Command::ExportParquet {
+            tenant,
+            to,
+            since,
+            until,
+        },
         Command::Audit(AuditCommand::Export {
-            config,
             tenant,
             admin: _,
             since,
-        }) => (
-            config,
-            commands::Command::AuditExport {
-                log: tenant.map_or(Log::Admin, Log::Tenant),
-                since,
-            },
-        ),
+        }) => commands::Command::AuditExport {
+            log: tenant.map_or(Log::Admin, Log::Tenant),
+            since,
+        },
     };
-    let config = match config::load(&config.config) {
+    let config = match config::load(&config) {
         Ok(config) => config,
         Err(e) => return fail(format!("configuration: {e}")),
     };
@@ -569,32 +544,19 @@ fn run() -> ExitCode {
     }
 }
 
-fn tenant(command: TenantCommand) -> (ConfigArg, commands::Command) {
+fn tenant(command: TenantCommand) -> commands::Command {
     match command {
-        TenantCommand::Create {
-            config,
-            name,
-            retention,
-        } => (config, commands::Command::TenantCreate { name, retention }),
-        TenantCommand::List { config } => (config, commands::Command::TenantList),
-        TenantCommand::SetRetention {
-            config,
-            id,
-            retention,
-        } => (
-            config,
-            commands::Command::TenantSetRetention { id, retention },
-        ),
-        TenantCommand::SetMetadata {
-            config,
-            id,
-            metadata,
-        } => (
-            config,
-            commands::Command::TenantSetMetadata { id, metadata },
-        ),
+        TenantCommand::Create { name, retention } => {
+            commands::Command::TenantCreate { name, retention }
+        }
+        TenantCommand::List => commands::Command::TenantList,
+        TenantCommand::SetRetention { id, retention } => {
+            commands::Command::TenantSetRetention { id, retention }
+        }
+        TenantCommand::SetMetadata { id, metadata } => {
+            commands::Command::TenantSetMetadata { id, metadata }
+        }
         TenantCommand::Limits {
-            config,
             id,
             rate,
             rate_burst,
@@ -614,35 +576,23 @@ fn tenant(command: TenantCommand) -> (ConfigArg, commands::Command) {
             .into_iter()
             .filter_map(|(name, text)| text.map(|text| (name.to_owned(), text)))
             .collect();
-            (config, commands::Command::TenantLimits { id, change })
+            commands::Command::TenantLimits { id, change }
         }
-        TenantCommand::Recount { config, id } => (config, commands::Command::TenantRecount { id }),
-        TenantCommand::SetRoleCap {
-            config,
+        TenantCommand::Recount { id } => commands::Command::TenantRecount { id },
+        TenantCommand::SetRoleCap { id, roles, all } => commands::Command::TenantSetRoleCap {
             id,
-            roles,
-            all,
-        } => (
-            config,
-            commands::Command::TenantSetRoleCap {
-                id,
-                roles: (!all).then_some(roles),
-            },
-        ),
-        TenantCommand::RoleCap { config, id } => (config, commands::Command::TenantRoleCap { id }),
+            roles: (!all).then_some(roles),
+        },
+        TenantCommand::RoleCap { id } => commands::Command::TenantRoleCap { id },
         TenantCommand::Remove {
-            config,
             id,
             force,
             override_holds,
-        } => (
-            config,
-            commands::Command::TenantRemove {
-                id,
-                force,
-                override_holds,
-            },
-        ),
+        } => commands::Command::TenantRemove {
+            id,
+            force,
+            override_holds,
+        },
     }
 }
 
@@ -656,10 +606,9 @@ fn key_life(expires_days: Option<u32>, no_expiry: bool) -> KeyLife {
     }
 }
 
-fn key(command: KeyCommand) -> (ConfigArg, commands::Command) {
+fn key(command: KeyCommand) -> commands::Command {
     match command {
         KeyCommand::Create {
-            config,
             tenant,
             scopes,
             operator: _,
@@ -672,10 +621,10 @@ fn key(command: KeyCommand) -> (ConfigArg, commands::Command) {
                 None => Owner::Operator,
             };
             let life = key_life(expires_days, no_expiry);
-            (config, commands::Command::KeyCreate { owner, label, life })
+            commands::Command::KeyCreate { owner, label, life }
         }
-        KeyCommand::List { config, tenant } => (config, commands::Command::KeyList { tenant }),
-        KeyCommand::Revoke { config, id } => (config, commands::Command::KeyRevoke { id }),
+        KeyCommand::List { tenant } => commands::Command::KeyList { tenant },
+        KeyCommand::Revoke { id } => commands::Command::KeyRevoke { id },
     }
 }
 

@@ -36,7 +36,7 @@ log. See [audit logs](@/docs/audit-logs.md).
 ## Connect over stdio
 
 An agent that starts its MCP servers as commands runs
-`vcon-server mcp --config <client file>`. The command reads MCP messages on
+`vcon-server mcp --client <client file>`. The command reads MCP messages on
 standard input, sends each to a running server's `/mcp` with the one key its
 client file names, and writes the answers to standard output. It opens no data
 directory and no master key, so it can run on another machine. The

@@ -3,6 +3,14 @@
     "vcon-server": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -24,6 +32,14 @@
     "vcon-server audit": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -48,9 +64,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -93,9 +109,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -114,9 +130,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -132,6 +148,14 @@
     "vcon-server export": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -148,9 +172,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -198,6 +222,14 @@
     "vcon-server key": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -214,9 +246,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--expires-days": {
@@ -283,9 +315,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -320,9 +352,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -338,12 +370,20 @@
     "vcon-server mcp": {
       "arguments": [],
       "flags": {
+        "--client": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -359,6 +399,14 @@
     "vcon-server membership": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -383,9 +431,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -436,9 +484,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -481,9 +529,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -499,6 +547,14 @@
     "vcon-server rekey": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -515,9 +571,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -560,9 +616,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -581,9 +637,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -599,6 +655,14 @@
     "vcon-server storage": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -615,9 +679,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -633,6 +697,14 @@
     "vcon-server tenant": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -657,9 +729,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -702,9 +774,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -763,9 +835,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -792,9 +864,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -821,9 +893,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--force": {
@@ -866,9 +938,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -902,9 +974,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -938,9 +1010,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -975,9 +1047,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -1001,12 +1073,20 @@
     "vcon-server tui": {
       "arguments": [],
       "flags": {
+        "--client": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -1022,6 +1102,14 @@
     "vcon-server user": {
       "arguments": [],
       "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--help": {
           "default": null,
           "repeated": false,
@@ -1046,9 +1134,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -1091,9 +1179,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
@@ -1112,9 +1200,9 @@
         "--config": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
-          "value": "<CONFIG>",
+          "value": "<FILE>",
           "values": null
         },
         "--help": {
