@@ -1021,4 +1021,81 @@ mod tests {
         s.app.reports.settled().await;
         assert_eq!(by_status(&s), [(204, 1), (204, 5)], "only reports taken");
     }
+
+    // A refusal given before the report is read whole, to a client still
+    // sending it: the rest is read and dropped, the client reads the
+    // answer, and the connection ends in order (api/listen/early_answer.rs).
+    // The API schema fuzz met the 429 of this route with an EOF instead of
+    // an answer at host load 26-28 (2026-12-01).
+
+    /// Sends a report of `size` bytes in 16 KiB writes 1 ms apart on a
+    /// connection of its own; answers the status line and whether the
+    /// answer said `Connection: close`, after an ordered end.
+    async fn report_slowly(s: &Server, size: usize) -> (String, bool) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut c = s.tls_http1().await;
+        c.write_all(
+            format!(
+                "POST {PATH} HTTP/1.1\r\nhost: localhost\r\ncontent-type: {VIOLATION}\r\ncontent-length: {size}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .expect("the head is sent");
+        let chunk = vec![b'a'; 16 * 1024];
+        let mut sent = 0;
+        while sent < size {
+            let n = chunk.len().min(size - sent);
+            c.write_all(&chunk[..n]).await.unwrap_or_else(|e| {
+                panic!("the report is taken whole, failed after {sent} bytes: {e}")
+            });
+            sent += n;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let mut answer = Vec::new();
+        let ended = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            c.read_to_end(&mut answer),
+        )
+        .await
+        .expect("the server ends the connection");
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        assert!(
+            ended.is_ok(),
+            "ended in order, with close_notify: {ended:?} after {answer}"
+        );
+        let status = answer.lines().next().unwrap_or_default().to_owned();
+        let close = answer
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .any(|line| line.eq_ignore_ascii_case("connection: close"));
+        (status, close)
+    }
+
+    #[tokio::test]
+    async fn a_report_refused_429_while_it_is_still_sent_gets_its_answer() {
+        let s = server_limiting(limits(1, 1)).await;
+        assert_eq!(statuses(&s, 1).await, [204], "the one report taken");
+        for size in [64 * 1024, 1024 * 1024] {
+            let (status, close) = report_slowly(&s, size).await;
+            assert!(
+                status.starts_with("HTTP/1.1 429 "),
+                "{size} bytes: refused for the number: {status}"
+            );
+            assert!(close, "{size} bytes: the answer says the connection ends");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_over_the_limit_while_it_is_still_sent_gets_its_answer() {
+        let s = server().await;
+        for size in [BODY_LIMIT + 1, 64 * 1024, 1024 * 1024] {
+            let (status, close) = report_slowly(&s, size).await;
+            assert!(
+                status.starts_with("HTTP/1.1 413 "),
+                "{size} bytes: refused for its size: {status}"
+            );
+            assert!(close, "{size} bytes: the answer says the connection ends");
+        }
+    }
 }

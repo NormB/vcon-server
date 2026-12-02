@@ -2497,6 +2497,33 @@ mod tests {
                 client(&self.certificate, self.addr)
             }
 
+            /// A connection of its own through the TLS handshake, speaking
+            /// HTTP/1.1, for a test that writes a request byte by byte.
+            pub(crate) async fn tls_http1(
+                &self,
+            ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+                let mut roots = rustls::RootCertStore::empty();
+                for cert in rustls::pki_types::CertificateDer::pem_slice_iter(
+                    self.certificate.pem.as_bytes(),
+                ) {
+                    roots.add(cert.expect("pem")).expect("a root");
+                }
+                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+                let mut config = rustls::ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .expect("versions")
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+                let tcp = tokio::net::TcpStream::connect(self.addr)
+                    .await
+                    .expect("connects");
+                tokio_rustls::TlsConnector::from(Arc::new(config))
+                    .connect("localhost".try_into().expect("name"), tcp)
+                    .await
+                    .expect("handshake")
+            }
+
             /// A client that shows a redirect instead of following it.
             pub(crate) fn client_not_following(&self) -> reqwest::Client {
                 let pem = self.certificate.pem.as_bytes();
