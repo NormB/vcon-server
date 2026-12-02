@@ -106,6 +106,10 @@ cp "$src/LICENSE-MIT" "$src/LICENSE-APACHE" crates/vcon-server/
 # breaking changes (contract/accepted.json), which
 # scripts/test_contract_diff.py reads.
 cp "$src/crates/vcon-server/openapi.json" crates/vcon-server/
+# The search's settings, whose CEILING scripts/test_api_fuzz.py reads for
+# the fuzz server's search rates. No module of the fixture's lib.rs names
+# it, so it is not built.
+cp "$src/crates/vcon-server/src/search.rs" crates/vcon-server/src/
 mkdir -p contract
 cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json" \
   "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" \
