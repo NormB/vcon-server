@@ -230,6 +230,72 @@ class Main(unittest.TestCase):
         self.assertTrue(written.rstrip("\n").splitlines()[-1].startswith("ci_sampler: peak: "), written)
         self.assertEqual(stdout, written, "the job log gets the same lines as the file")
 
+    # CI-SAMPLER-STOP-SPLITS-A-LINE: on 2026-12-02 the test above failed once in
+    # #325's hook, the file holding one sample line more than stdout. The SIGTERM
+    # handler raised at once, and a signal that arrived between the file's flush
+    # and the print lost the stdout copy. These tests send the signal from inside
+    # the echo, the point where it split the line, through the _echo seam: no
+    # timing is involved.
+
+    def _main_stopped_inside_the_echo(self, signum):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = pathlib.Path(tmp) / "proc"
+            fake.mkdir()
+            root = proc(fake, [(40, status("vcon-server", 1024, 2048, 4))])
+            out = pathlib.Path(tmp) / "samples.log"
+            echoed = []
+
+            def echo(text, flush=False):
+                if not echoed:
+                    os.kill(os.getpid(), signum)
+                echoed.append(text)
+
+            saved = (sampler._echo, os.environ.get("CI_SAMPLER_PROC"))
+            saved_handlers = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
+            sampler._echo = echo
+            os.environ["CI_SAMPLER_PROC"] = str(root)
+            try:
+                code = sampler.main(["ci_sampler.py", str(out), "--every", "30"])
+            finally:
+                sampler._echo = saved[0]
+                if saved[1] is None:
+                    os.environ.pop("CI_SAMPLER_PROC", None)
+                else:
+                    os.environ["CI_SAMPLER_PROC"] = saved[1]
+                signal.signal(signal.SIGTERM, saved_handlers[0])
+                signal.signal(signal.SIGINT, saved_handlers[1])
+            written = out.read_text(encoding="utf-8").splitlines()
+        return code, written, echoed
+
+    def test_success_a_sigterm_inside_the_echo_still_echoes_the_sample(self):
+        code, written, echoed = self._main_stopped_inside_the_echo(signal.SIGTERM)
+        self.assertEqual(code, 0)
+        self.assertEqual(echoed, written, "the job log gets the same lines as the file")
+
+    def test_success_a_sigint_inside_the_echo_still_echoes_the_sample(self):
+        code, written, echoed = self._main_stopped_inside_the_echo(signal.SIGINT)
+        self.assertEqual(echoed, written, "the job log gets the same lines as the file")
+
+    def test_edge_a_stop_inside_the_first_echo_ends_after_that_sample_and_the_peak(self):
+        code, written, echoed = self._main_stopped_inside_the_echo(signal.SIGTERM)
+        self.assertEqual(len(written), 2, written)
+        self.assertIn("vcon-server 1 rss 1 MiB", written[0], "the one sample")
+        self.assertTrue(written[1].startswith("ci_sampler: peak: "), written)
+
+    def test_edge_the_stop_signals_are_unblocked_after_a_line_is_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "f"
+            with open(path, "w", encoding="utf-8") as out:
+                saved = sampler._echo
+                sampler._echo = lambda text, flush=False: None
+                try:
+                    sampler.write_line(out, "x")
+                finally:
+                    sampler._echo = saved
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+        self.assertNotIn(signal.SIGTERM, blocked)
+        self.assertNotIn(signal.SIGINT, blocked)
+
     def test_failure_main_without_a_file_is_refused(self):
         run = subprocess.run([sys.executable, "-I", str(HERE / "ci_sampler.py")], capture_output=True, text=True, timeout=20)
         self.assertEqual(run.returncode, 2, run.stderr)

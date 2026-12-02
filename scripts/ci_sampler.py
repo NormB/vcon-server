@@ -174,6 +174,30 @@ class _Stop(Exception):
     pass
 
 
+# How a line reaches stdout; a test replaces it to send a signal mid-line.
+_echo = print
+
+STOP_SIGNALS = {signal.SIGTERM, signal.SIGINT}
+
+
+def write_line(out, text):
+    """Write TEXT to OUT and to stdout as one step (CI-SAMPLER-STOP-SPLITS-A-LINE).
+
+    The stop handler raises at once, so a signal that arrived between the
+    file's flush and the print lost the stdout copy: on 2026-12-02 the file
+    held one sample line more than the job log. The stop signals are held
+    while the line is written and delivered after it, so a line reaches both
+    outputs or neither.
+    """
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        out.write(text + "\n")
+        out.flush()
+        _echo(text, flush=True)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+
+
 def _stop(signum, frame):
     raise _Stop()
 
@@ -197,9 +221,7 @@ def main(argv):
     with open(args[0], "a", encoding="utf-8") as out:
 
         def write(text):
-            out.write(text + "\n")
-            out.flush()
-            print(text, flush=True)
+            write_line(out, text)
 
         try:
             while True:
