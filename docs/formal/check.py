@@ -44,8 +44,8 @@ BASE = {
     "MaxRestores": "1",
     "MaxFaults": "1",
     "Faults": ALL_FAULTS,
-    # The code as written: feat/audit-chain eef8e5c holds every fix
-    # (F1 96c59ff, F2 b5dc28a, F3 0f02fab, F4 5e5d6b2, F6 eef8e5c).
+    # The code as written: feat/audit-chain's F6 holds every fix
+    # (F1, F2, F3, F4 and F6, named as in README.md).
     "FixTornTail": "TRUE",
     "FixUnreadable": "TRUE",
     "FixIdleCover": "TRUE",
@@ -57,7 +57,7 @@ BASE = {
 TWO_RESTORES = dict(Faults='{"lost", "torn"}', MaxFaults="2", MaxRestores="2",
                     MaxCrashes="2", MaxAdmin="0", Tenants='{"t1"}')
 
-# The code of 3a (90a8b9d), before the four fixes: each finding stays a
+# The code of 3a, before the four fixes: each finding stays a
 # check, so a change that brings one back is seen.
 AS_3A = {
     "FixTornTail": "FALSE",
@@ -92,15 +92,15 @@ RUNS = [
     # Two tenants, two restores, every fault kind.
     run("code-as-written-two-restores-two-tenants", PROPERTIES, "pass",
         dict(MaxRestores="2")),
-    # Finding 6 (found on 5e5d6b2, before eef8e5c): kept as a check.
+    # Finding 6 (found on F4, before F6): kept as a check.
     run(
-        "5e5d6b2-two-restores",
+        "f4-two-restores",
         ["RolledBackNeverServed"],
         "RolledBackNeverServed",
         dict(TWO_RESTORES, FixTenantChain="FALSE"),
         note="finding 6: a tenant from another branch of its history, ahead of its entry",
     ),
-    # 3a (90a8b9d), every fault but a torn anchor line, the properties it
+    # 3a, every fault but a torn anchor line, the properties it
     # kept.
     run(
         "3a-kept",

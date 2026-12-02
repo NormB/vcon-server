@@ -1,7 +1,7 @@
 ----------------------------- MODULE AuditChain -----------------------------
 (***************************************************************************)
 (* The audit chain's checkpoint, anchor and restore protocol, as branch    *)
-(* feat/audit-chain's commit 90a8b9d ("3a") has it. README.md beside this *)
+(* feat/audit-chain's commit "3a" has it. README.md beside this            *)
 (* file traces every action and property to the code.                      *)
 (*                                                                         *)
 (* Durable state: each tenant catalog (its log and its checkpoints),       *)
@@ -12,7 +12,7 @@
 (* times never compare equal.                                              *)
 (*                                                                         *)
 (* The Fix* constants switch on the fixes README.md names: all TRUE is   *)
-(* the code as written (feat/audit-chain eef8e5c), all FALSE is 3a.       *)
+(* the code as written (feat/audit-chain's F6), all FALSE is 3a.           *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 

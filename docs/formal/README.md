@@ -3,12 +3,27 @@
 This directory holds a TLA+ model of how vcon-server detects that a tenant
 catalog or `server.sqlite` was put back from an older copy, and the checks
 TLC runs on it. It models the audit chain of branch `feat/audit-chain`:
-its third commit ("3a", `90a8b9d`), the serve-side start check of "3b"
-(`c640211`), and the fixes TLC's findings led to (`96c59ff`, `b5dc28a`,
-`0f02fab`, `5e5d6b2`, `eef8e5c`). It covers the checkpoint job's tick, log
-appends, the commits, the anchor-file append after the server checkpoint's
-commit, a crash at any step, and a restore of one tenant catalog or of
-`server.sqlite` from any older copy.
+its third commit ("3a"), the serve-side start check of "3b", and the
+fixes TLC's findings led to (F1, F2, F3, F4 and F6; F5 is outside the
+model). It covers the checkpoint job's tick, log appends, the commits,
+the anchor-file append after the server checkpoint's commit, a crash at
+any step, and a restore of one tenant catalog or of `server.sqlite` from
+any older copy.
+
+The commits are named by their place in the series, as the pull request
+names them, not by hash, since a rebase changes every hash. Each is the
+commit with this subject:
+
+| Name | Commit subject |
+| --- | --- |
+| 3a | `feat(audit): signed checkpoints of every log, the server checkpoint and the start's refusal` |
+| 3b | `feat(audit): the checkpoint job, its configuration, the start check and the checkpoint routes` |
+| F1 | `fix(audit): write each anchor line after the last whole line` |
+| F2 | `fix(audit): refuse a tenant the start cannot read until an open reads it` |
+| F3 | `fix(audit): cover every log's newest checkpoint even while the logs are idle` |
+| F4 | `fix(audit): compare the anchor line with server.sqlite's checkpoint of its n` |
+| F5 | `fix(audit): sync the anchor file's directory after each line` |
+| F6 | `fix(audit): a tenant ahead of the server checkpoint must still hold its covered checkpoint` |
 
 Files:
 
@@ -22,26 +37,25 @@ Files:
 
 ## What is modelled
 
-Line numbers are those of commit `90a8b9d` unless a line says "3b", which
-means the working tree of `feat/audit-chain` on 2026-11-30, before its
-commit. The `Fix*` constants switch on the fixes: all `TRUE` is the code
-as written at `eef8e5c`, all `FALSE` is 3a.
+Line numbers are those of commit 3a unless a line says "3b", which means
+commit 3b. The `Fix*` constants switch on the fixes: all `TRUE` is the
+code as written at F6, all `FALSE` is 3a.
 
 | Model part | Code |
 | --- | --- |
-| A tenant catalog: its log and its checkpoints, each commit durable when it returns | `backend/local.rs:107-121` (group sync), `audit/tree.rs:171-260` (`checkpoint`) |
-| `server.sqlite`: the admin log and the server checkpoints, `synchronous = FULL` | `catalog.rs:336`, `audit/server.rs:16-29` |
+| A tenant catalog: its log and its checkpoints, each commit durable when it returns | `backend/local.rs:108-122` (group sync), `audit/tree.rs:171-260` (`checkpoint`) |
+| `server.sqlite`: the admin log and the server checkpoints, `synchronous = FULL` | `catalog.rs:394`, `audit/server.rs:16-29` |
 | Tick: the previous server checkpoint is read, then each tenant's checkpoint in a transaction of its own, then the admin log's | `tenants/checkpoint.rs:54-91` |
-| A refused tenant keeps the previous server checkpoint's entry | `tenants.rs:1067-1070` (`store` answers `RolledBack`), `tenants/checkpoint.rs:256-259` (`note`) |
+| A refused tenant keeps the previous server checkpoint's entry | `tenants.rs:1163-1166` (`store` answers `RolledBack`), `tenants/checkpoint.rs:256-259` (`note`) |
 | A failed log checkpoint keeps the previous entry | `tenants/checkpoint.rs:256-259` |
 | No server checkpoint when no log made one and one exists already | `tenants/checkpoint.rs:92-97` |
 | The server checkpoint is numbered previous + 1 and committed | `tenants/checkpoint.rs:149-165`, `audit/server.rs:219-256` |
 | Its line goes to the anchor file only after the commit returned; a failed write is logged and the tick goes on | `tenants/checkpoint.rs:98-108`, `272-279` (`append_line`) |
-| Start: the anchor check first; anything but whole refuses the start | 3b `tenants/checkpoint.rs:239-246` (`audit_start`), 3b `serve.rs:294-307` |
+| Start: the anchor check first; anything but whole refuses the start | 3b `tenants/checkpoint.rs:239-246` (`audit_start`), 3b `serve.rs:305-318` |
 | Start: each tenant the newest server checkpoint covers is compared with it; a tenant whose store or newest checkpoint cannot be read is skipped | `tenants/checkpoint.rs:170-199` (`audit_standing`), `205-210` (`refuse_rolled_back`) |
 | A tenant's standing | `audit/server.rs:290-300` (`standing`) |
 | The anchor's standing: only whole lines count, a cut last line is skipped | `audit/server.rs:307-333` (`anchor_standing`) |
-| Crash: any step; the refused set and the tick's locals are lost | `tenants.rs:479` (`refused`, in memory) |
+| Crash: any step; the refused set and the tick's locals are lost | `tenants.rs:551` (`refused`, in memory) |
 | Restore: while the process is down, one tenant catalog or `server.sqlite` from any state it had | the design's rollback threat: a whole older copy of a catalog or of `server.sqlite` put back |
 
 A record, a checkpoint and a server checkpoint each get an id of their own in
@@ -56,7 +70,7 @@ times never compare equal, as their payloads hold the time (`at`).
 | `NoFalseRefusal` | Every refused tenant lacks such a checkpoint | the same |
 | `CrashNeverLooksRolledBack` | With no restore, no crash or fault at any step refuses the start or a tenant | the order of the commits and the anchor append, `anchor_standing`'s cut-line rule |
 | `AnchorCheckExact` | The anchor check answers behind exactly when the newest line written is past `server.sqlite`'s newest server checkpoint, and whole exactly when `server.sqlite` holds that line's server checkpoint | `anchor_standing` |
-| `ServerRollbackNeverServed` | With an anchor file, a `server.sqlite` that lacks the server checkpoint of the newest line written is never served | `anchor_standing`, 3b `serve.rs:294-307` |
+| `ServerRollbackNeverServed` | With an anchor file, a `server.sqlite` that lacks the server checkpoint of the newest line written is never served | `anchor_standing`, 3b `serve.rs:305-318` |
 | `CoveredAfterCleanTick` | After a tick in which no log failed, every served tenant's newest checkpoint is covered by the newest server checkpoint | `tenants/checkpoint.rs:92-97`; the design's bound of one interval uncovered |
 
 The witnesses `NeverRefusesATenant`, `NeverRefusesTheStart`,
@@ -81,7 +95,7 @@ do returns to a state already seen.
 
 ## Results (TLC 2.19 of tla2tools 1.7.4, `-workers 2`, 2026-12-01)
 
-The code as written (`eef8e5c`, every fix in) holds every property:
+The code as written (F6, every fix in) holds every property:
 
 - base bounds: 2,914,754 distinct states (4,295,926 generated), depth 74,
   33 s;
@@ -134,7 +148,7 @@ a check:
    - Fix (modelled as `FixTornTail`): before it appends, `append_line` cuts
      the file back to just after its last newline (`set_len`), then appends
      and syncs. A crash then leaves at most one cut line, the last, which the
-     reader already skips. In the code: `96c59ff` (`append_line` and
+     reader already skips. In the code: F1 (`append_line` and
      `whole_len`).
 2. **A tenant the start cannot read is served.** `audit_standing` skips a
    tenant whose store does not open or whose newest checkpoint cannot be
@@ -144,7 +158,7 @@ a check:
    example: a tenant catalog restored to an older copy, and its open fails
    once at the start. Fix (`FixUnreadable`): such a tenant is kept as not
    yet checked, refused until a later open checks it, and the tick leaves
-   its entry as it is. In the code: `b5dc28a` (`Standing::Unchecked`,
+   its entry as it is. In the code: F2 (`Standing::Unchecked`,
    `audit_refusal`, called first by `Tenants::store`).
 3. **A checkpoint the crash left uncovered stays uncovered while the logs
    are idle.** A tick makes no server checkpoint when no log made a
@@ -156,7 +170,7 @@ a check:
    tenant to the copy before it is not seen. The design bounds what goes
    unseen to one `checkpoint_interval`. Fix (`FixIdleCover`): a tick writes
    a server checkpoint when what it would cover differs from what the
-   previous one covers. In the code: `0f02fab` (`covers_the_same`).
+   previous one covers. In the code: F3 (`covers_the_same`).
 4. **The anchor check compares numbers only when `server.sqlite` is
    ahead.** When `server.sqlite`'s newest server checkpoint has a larger n
    than the anchor's newest line, it is whole (`audit/server.rs:326-328`)
@@ -168,16 +182,16 @@ a check:
    checkpoints 1 and 2. It reads as ahead and is served without the newer
    checkpoint 1. Fix (`FixAnchorChain`): look up the server checkpoint with
    the line's n in `server.sqlite` and answer "differs" when its line is not
-   the anchor's. In the code: `5e5d6b2` (`anchor_standing`'s third
+   the anchor's. In the code: F4 (`anchor_standing`'s third
    argument, `RegistryTx::server_checkpoint_at`).
 
 TLC then found a fifth fault, with two restores, on the code with the
-first four fixes (`5e5d6b2`). It is named finding 6 (F5 is the anchor
+first four fixes (F4). It is named finding 6 (F5 is the anchor
 directory's sync, which the model does not cover), and the
-`5e5d6b2-two-restores` check keeps it:
+`f4-two-restores` check keeps it:
 
 6. **A tenant's standing compares numbers only when the tenant is ahead.**
-   `server::standing` (`audit/server.rs:307-317` at `5e5d6b2`) answers
+   `server::standing` (`audit/server.rs:307-317` at F4) answers
    whole for a tenant whose newest checkpoint has a larger n than its entry
    in the newest server checkpoint, without asking whether the tenant still
    holds that entry's checkpoint. This is finding 4's fault, for a tenant
@@ -192,7 +206,7 @@ directory's sync, which the model does not cover), and the
    append between the two restores; one written there would be lost the
    same way. Fix (`FixTenantChain`): when the tenant is
    ahead, look up its checkpoint with the entry's n and answer "differs"
-   when its hash is not the entry's. In the code: `eef8e5c`
+   when its hash is not the entry's. In the code: F6
    (`standing`'s third argument, `CatalogTx::checkpoint_hash_at`, read in
    one snapshot with the newest checkpoint by
    `Store::checkpoint_and_hash_at`).
@@ -206,7 +220,7 @@ trace is not.
 | `code-as-written` | pass | 2,914,754 | 74 |
 | `code-as-written-two-restores` | pass | 84,181 | 60 |
 | `code-as-written-two-restores-two-tenants` | pass | 13,252,810 | 76 |
-| `5e5d6b2-two-restores` | `RolledBackNeverServed` violated (finding 6) | 35,305 | 35 |
+| `f4-two-restores` | `RolledBackNeverServed` violated (finding 6) | 35,305 | 35 |
 | `3a-kept` | pass | 1,873,451 | 68 |
 | `3a-torn-anchor` | `CrashNeverLooksRolledBack` violated | 106,589 | 30 |
 | `3a-torn-anchor-exact` | `AnchorCheckExact` violated | 116,138 | 30 |
@@ -232,9 +246,9 @@ state count at that point varies a little from run to run.
   the append): nothing outside holds them.
 - A restore of the anchor file itself, its loss, or its deletion: a file
   that does not exist reads as whole (`tenants/checkpoint.rs:222-226` at
-  `90a8b9d`). The model does not model directory entries. In 3a the file's
+  3a). The model does not model directory entries. In 3a the file's
   directory entry was not synced after its creation, so a power cut right
-  after the first line could lose the file; since `4b267c2` (F5)
+  after the first line could lose the file; since F5
   `append_line` syncs the file's directory after every line, and a failed
   sync is an error the tick logs and the next line tries again.
 - Bytes a crash leaves that are not a prefix of the line (garbage after a
@@ -283,7 +297,7 @@ between two events. A trace the model allows makes TLC report
 allow passes. `check.py` writes the trace into a `TraceData` module.
 
 The traces in `traces/` today were transcribed by hand from the tests of
-commit `90a8b9d`:
+commit 3a:
 
 - `tenant-behind-refused.jsonl`: `a_tenant_behind_the_server_checkpoint_is_refused`
   (`tenants/checkpoint_tests.rs:711`), with `roll_back` (`:698`).
