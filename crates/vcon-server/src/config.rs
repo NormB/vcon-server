@@ -430,6 +430,11 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     };
     let tls = (raw.tls.cert, raw.tls.key);
     let public_origin = origin("public_origin", raw.public_origin)?;
+    let body_limit = match raw.limits.body {
+        None => BODY_LIMIT,
+        Some(body) => usize::try_from(positive("limits.body", body)?)
+            .map_err(|_| ConfigError("limits.body is too large".to_owned()))?,
+    };
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -439,11 +444,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         retention_default,
         purge_interval: seconds("purge_interval", raw.purge_interval, PURGE_INTERVAL)?,
         rotation_warn: seconds("rotation_warn", raw.rotation_warn, ROTATION_WARN)?,
-        body_limit: match raw.limits.body {
-            None => BODY_LIMIT,
-            Some(body) => usize::try_from(positive("limits.body", body)?)
-                .map_err(|_| ConfigError("limits.body is too large".to_owned()))?,
-        },
+        body_limit,
         inflated_limit: match raw.limits.inflated {
             None => INFLATED_LIMIT,
             Some(inflated) => positive("limits.inflated", inflated)?,
@@ -453,7 +454,12 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             raw.limits.timeouts.read,
             READ_TIMEOUT,
         )?,
-        connection: connection_limits(&raw.limits)?,
+        // A body left unread by an early answer is read to its end up to
+        // the largest body the server takes, so the close is clean.
+        connection: ConnectionLimits {
+            drain_bytes: body_limit as u64,
+            ..connection_limits(&raw.limits)?
+        },
         threads: threads(&raw.limits)?,
         rates: rate_limits(&raw.limits.rate)?,
         quota: quota(&raw.limits.quota)?,
@@ -1108,6 +1114,9 @@ fn connection_limits(limits: &RawLimits) -> Result<ConnectionLimits, ConfigError
         goodbye: default.goodbye,
         accept_pause: default.accept_pause,
         max: connections(limits.connections, default.max)?,
+        // `parse` sets drain_bytes to limits.body.
+        drain_bytes: default.drain_bytes,
+        drain_time: default.drain_time,
     })
 }
 
@@ -1521,6 +1530,9 @@ lock_timeout = 20
                     goodbye: Duration::from_secs(5),
                     accept_pause: Duration::from_secs(1),
                     max: 64,
+                    // limits.body, the largest body the server takes.
+                    drain_bytes: 10_485_760,
+                    drain_time: Duration::from_secs(5),
                 },
                 threads: crate::runtime::Threads {
                     workers: 6.try_into().expect("above 0"),
@@ -2388,6 +2400,8 @@ lock_timeout = 20
                     goodbye: Duration::from_secs(5),
                     accept_pause: Duration::from_secs(1),
                     max: 512,
+                    drain_bytes: 16 << 20,
+                    drain_time: Duration::from_secs(5),
                 },
                 "with no [limits.timeouts] table"
             );
@@ -2961,6 +2975,11 @@ key = "/etc/vcon-server/key.pem"
                 "body = 10485760\n",
                 Config {
                     body_limit: 16 << 20,
+                    // The drain follows the largest body the server takes.
+                    connection: ConnectionLimits {
+                        drain_bytes: 16 << 20,
+                        ..base.connection
+                    },
                     ..base.clone()
                 },
             ),
@@ -2998,6 +3017,8 @@ key = "/etc/vcon-server/key.pem"
                     read_timeout: Duration::from_secs(60),
                     connection: ConnectionLimits {
                         max: base.connection.max,
+                        // limits.body, which this line does not set.
+                        drain_bytes: base.connection.drain_bytes,
                         ..ConnectionLimits::default()
                     },
                     ..base.clone()

@@ -1,10 +1,10 @@
 //! What a held connection is doing, and from that the limit it is under
 //! and what the listener does when the limit is reached.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use axum::body::Body;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -117,10 +117,10 @@ impl Doing {
 pub(super) struct Held {
     doing: Mutex<Doing>,
     changed: Notify,
-    /// Whether the HTTP/1 request being answered has body still unread.
-    /// One request at a time is answered on an HTTP/1 connection, so one
-    /// flag serves it.
-    unread: AtomicBool,
+    /// What is left of the HTTP/1 request body being answered, when its
+    /// handler let go of it before its end. One request at a time is
+    /// answered on an HTTP/1 connection, so one place serves it.
+    left: Mutex<Option<Body>>,
 }
 
 impl Held {
@@ -128,18 +128,22 @@ impl Held {
         Arc::new(Self {
             doing: Mutex::new(Doing::new(Instant::now(), h2)),
             changed: Notify::new(),
-            unread: AtomicBool::new(false),
+            left: Mutex::new(None),
         })
     }
 
-    /// Whether the request being answered has body still unread.
-    pub(super) fn body_unread(&self) -> bool {
-        self.unread.load(Ordering::Acquire)
+    /// Keeps the unread rest of the request body being answered.
+    pub(super) fn leave(&self, rest: Body) {
+        *self.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(rest);
     }
 
-    /// Sets whether the request being answered has body still unread.
-    pub(super) fn set_body_unread(&self, unread: bool) {
-        self.unread.store(unread, Ordering::Release);
+    /// The unread rest of the request body just answered, if its handler
+    /// let go of it before its end.
+    pub(super) fn take_left(&self) -> Option<Body> {
+        self.left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Doing) -> T) -> T {
@@ -231,6 +235,8 @@ mod tests {
         goodbye: Duration::from_secs(5),
         accept_pause: Duration::from_secs(1),
         max: 1,
+        drain_bytes: 1 << 20,
+        drain_time: Duration::from_secs(5),
     };
 
     fn secs(n: u64) -> Duration {

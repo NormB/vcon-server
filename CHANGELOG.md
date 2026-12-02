@@ -124,6 +124,12 @@ All notable changes to this project are recorded here. The format follows
     request on that HTTP/1.1 connection could get a disconnect error.
   - Effect: Such an answer carries `Connection: close`, so the client opens
     a new connection for its next request.
+- **A client still sending a refused body now reads the answer.**
+  - Was: A body still arriving at the answer could be cut off by a reset,
+    so the client never saw the 401, 403, 413 or 429.
+  - Effect: The server reads and drops the rest, up to `limits.body` bytes
+    and 5 seconds, then closes the connection cleanly.
+  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
 
 ## [0.4.19] - 2026-11-27
 

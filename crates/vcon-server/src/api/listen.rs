@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::Request;
-use axum::http::header::CONNECTION;
+use axum::http::header::{CONNECTION, CONTENT_LENGTH, EXPECT};
 use axum::http::{HeaderValue, Version};
 use axum::middleware::{self, Next};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -25,6 +25,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 
+mod early_answer;
 mod held;
 
 use held::{End, Held, InFlight, Sparse};
@@ -81,6 +82,12 @@ pub struct ConnectionLimits {
     /// The most connections the listener holds at once. At that number it
     /// takes no more until one ends; the system keeps those that wait.
     pub max: usize,
+    /// The most bytes of a request body read and dropped after an answer
+    /// given before the body was read, so the connection ends cleanly: the
+    /// largest body the server takes (`limits.body`).
+    pub drain_bytes: u64,
+    /// The longest such a body is read for.
+    pub drain_time: Duration,
 }
 
 impl Default for ConnectionLimits {
@@ -93,9 +100,15 @@ impl Default for ConnectionLimits {
             goodbye: Duration::from_secs(5),
             accept_pause: Duration::from_secs(1),
             max: 512,
+            drain_bytes: crate::config::BODY_LIMIT as u64,
+            drain_time: DRAIN_TIME,
         }
     }
 }
+
+/// [`ConnectionLimits::drain_time`]: as sipnab's listeners (its
+/// early_answer.rs), so both servers keep one rule.
+pub const DRAIN_TIME: Duration = Duration::from_secs(5);
 
 /// What the listener does after it could take no connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,24 +275,56 @@ async fn connection(tcp: TcpStream, acceptor: TlsAcceptor, app: Router, limits: 
                     request.extensions_mut().insert(Peer(peer));
                 }
                 let request_in_flight = seen.begin(request.version() == Version::HTTP_2);
-                // An HTTP/1 request's body is watched to its end, so an
-                // answer given before it is read says the connection ends.
-                let watched =
-                    request.version() < Version::HTTP_2 && !request.body().is_end_stream();
-                let request = if watched {
-                    seen.set_body_unread(true);
+                // An HTTP/1 request's body is watched to its end, so that
+                // an answer given before it is read ends the connection
+                // cleanly (early_answer.rs).
+                let watched = (request.version() < Version::HTTP_2
+                    && !request.body().is_end_stream())
+                .then(|| {
+                    let headers = request.headers();
+                    let expects_continue = headers
+                        .get(EXPECT)
+                        .is_some_and(|v| early_answer::is_continue(v.as_bytes()));
+                    let declared = headers
+                        .get(CONTENT_LENGTH)
+                        .and_then(|v| early_answer::content_length(v.as_bytes()));
+                    (expects_continue, declared)
+                });
+                let request = if watched.is_some() {
                     let held = seen.clone();
-                    request.map(|body| Body::new(Reading { body, held }))
+                    request.map(|body| Body::new(early_answer::Reading::new(body, held)))
                 } else {
                     request
                 };
                 let held = seen.clone();
                 async move {
                     let mut answer = next.run(request).await;
-                    if watched && held.body_unread() {
-                        answer
-                            .headers_mut()
-                            .insert(CONNECTION, HeaderValue::from_static("close"));
+                    if let Some((expects_continue, declared)) = watched {
+                        let left = held.take_left();
+                        let after = early_answer::after_answer(
+                            left.is_some(),
+                            expects_continue,
+                            declared,
+                            limits.drain_bytes,
+                        );
+                        if after != early_answer::AfterAnswer::Keep {
+                            answer
+                                .headers_mut()
+                                .insert(CONNECTION, HeaderValue::from_static("close"));
+                        }
+                        if let (early_answer::AfterAnswer::CloseAndDrain, Some(rest)) =
+                            (after, left)
+                        {
+                            // Counted as a request in flight while it is
+                            // read: the bytes that arrive are its body, not
+                            // a request head under the head limit.
+                            let reading = held.begin(false);
+                            tokio::spawn(async move {
+                                early_answer::drain(rest, limits.drain_bytes, limits.drain_time)
+                                    .await;
+                                drop(reading);
+                            });
+                        }
                     }
                     answer.map(|body| {
                         Body::new(Answering {
@@ -406,42 +451,6 @@ impl HttpBody for Answering {
     }
 }
 
-/// A request body on an HTTP/1 connection, telling the connection's
-/// [`Held`] when it has been read to its end. An answer given before then
-/// says `Connection: close`: hyper 1.12 (proto/h1/dispatch.rs poll_read,
-/// then proto/h1/conn.rs poll_drain_or_close_read) ends such a connection
-/// unless the rest of the body is already at hand, and it decides that
-/// after the answer's head is written, so the head would not say so and a
-/// client would send its next request on a connection that is gone.
-struct Reading {
-    body: Body,
-    held: Arc<Held>,
-}
-
-impl HttpBody for Reading {
-    type Data = Bytes;
-    type Error = axum::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
-        let frame = Pin::new(&mut self.body).poll_frame(cx);
-        if matches!(frame, Poll::Ready(None)) || self.body.is_end_stream() {
-            self.held.set_body_unread(false);
-        }
-        frame
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> http_body::SizeHint {
-        self.body.size_hint()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -503,6 +512,8 @@ mod tests {
         goodbye: Duration::from_secs(3600),
         accept_pause: Duration::from_secs(3600),
         max: 10_000,
+        drain_bytes: 16 << 20,
+        drain_time: Duration::from_secs(3600),
     };
 
     /// The longest a test waits for the server to do what it should.
@@ -1259,14 +1270,12 @@ mod tests {
                 says_close(&head),
                 "{status}: the answer says the connection ends, so it is not reused: {head}"
             );
-            let mut rest = Vec::new();
-            let ended = tokio::time::timeout(PATIENCE, c.read_to_end(&mut rest))
+            // The body, sent after the answer, is read and dropped; then
+            // the connection ends in order.
+            c.write_all(b"0123456789")
                 .await
-                .expect("the server ends the connection");
-            assert!(
-                ended.is_ok() && rest.is_empty(),
-                "{status}: ended in order, with TLS's close_notify: {ended:?} after {rest:?}"
-            );
+                .expect("the body is taken after the answer");
+            ends_in_order(&mut c, &format!("{status}")).await;
         }
         s.stopped().await.expect("serving ended without an error");
     }
@@ -1322,6 +1331,165 @@ mod tests {
             head.starts_with("HTTP/1.1 200 "),
             "the next request on it is answered: {head}"
         );
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    // The rest of a refused body is read and dropped, within
+    // ConnectionLimits::drain_bytes and drain_time, so a client still
+    // writing it is not cut off: the server closed with the body unread,
+    // the kernel answered the unread bytes with a reset, and the client's
+    // writes failed before it read the answer (packet capture of
+    // 2026-12-01: answer, close_notify, FIN, then RST, in 5 of 5 slow 1 MB
+    // refusals).
+
+    /// Sends `request`'s head, then `size` body bytes in 16 KiB writes with
+    /// `pause` between them. Panics naming `what` when a write fails.
+    async fn write_slowly(
+        c: &mut (impl AsyncWriteExt + Unpin),
+        head: &str,
+        size: usize,
+        pause: Duration,
+        what: &str,
+    ) {
+        c.write_all(head.as_bytes())
+            .await
+            .expect("the head is sent");
+        let chunk = vec![b'x'; 16 * 1024];
+        let mut sent = 0;
+        while sent < size {
+            let n = chunk.len().min(size - sent);
+            tokio::time::timeout(PATIENCE, c.write_all(&chunk[..n]))
+                .await
+                .unwrap_or_else(|_| panic!("{what}: a write in time after {sent} bytes"))
+                .unwrap_or_else(|e| {
+                    panic!("{what}: the body is taken whole, failed after {sent} bytes: {e}")
+                });
+            sent += n;
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    /// Reads to the end of `c` and requires an ordered end: TLS's
+    /// close_notify, then nothing more.
+    async fn ends_in_order(c: &mut (impl AsyncReadExt + Unpin), what: &str) {
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(PATIENCE, c.read_to_end(&mut rest))
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the server ends the connection"));
+        assert!(
+            ended.is_ok() && rest.is_empty(),
+            "{what}: ended in order, with close_notify: {ended:?} after {} bytes",
+            rest.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_body_written_slowly_is_read_and_the_answer_reaches_the_client() {
+        let s = running(NEVER, vec![]).await;
+        for size in [64 * 1024, 256 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
+            for status in REFUSALS {
+                let what = format!("{status} of {size} bytes");
+                let mut c = s.tls(b"http/1.1").await;
+                let head = format!(
+                    "POST /refuse/{status} HTTP/1.1\r\nhost: localhost\r\ncontent-length: {size}\r\n\r\n"
+                );
+                write_slowly(&mut c, &head, size, Duration::from_millis(1), &what).await;
+                let answer = answer_head(&mut c).await;
+                assert!(
+                    answer.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "{what}: answered: {answer}"
+                );
+                assert!(
+                    says_close(&answer),
+                    "{what}: says the connection ends: {answer}"
+                );
+                ends_in_order(&mut c, &what).await;
+            }
+        }
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_drain_outlasts_the_head_limit() {
+        // Body bytes that arrive after the answer are not a request head:
+        // the head limit does not end the connection while they are read.
+        let limits = ConnectionLimits {
+            head: SHORT,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let size = 1024 * 1024;
+        let mut c = s.tls(b"http/1.1").await;
+        let head = format!(
+            "POST /refuse/403 HTTP/1.1\r\nhost: localhost\r\ncontent-length: {size}\r\n\r\n"
+        );
+        // 64 writes 20 ms apart: longer than SHORT.
+        write_slowly(&mut c, &head, size, Duration::from_millis(20), "slow 1 MiB").await;
+        let answer = answer_head(&mut c).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "answered: {answer}");
+        ends_in_order(&mut c, "slow 1 MiB").await;
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_drain_stops_at_its_time_bound() {
+        let limits = ConnectionLimits {
+            drain_time: SHORT,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let mut c = s.tls(b"http/1.1").await;
+        // A megabyte declared, 64 KiB sent, then nothing.
+        let head =
+            "POST /refuse/403 HTTP/1.1\r\nhost: localhost\r\ncontent-length: 1048576\r\n\r\n";
+        write_slowly(&mut c, head, 64 * 1024, Duration::ZERO, "stalled").await;
+        let answer = answer_head(&mut c).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "answered: {answer}");
+        assert!(says_close(&answer), "says the connection ends: {answer}");
+        let waited = closed_after(&mut c).await;
+        assert!(
+            waited >= SHORT / 2,
+            "the rest is waited for until the drain's time bound: closed after {waited:?}"
+        );
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_body_declared_over_the_drain_bound_is_not_read() {
+        let limits = ConnectionLimits {
+            drain_bytes: 64 * 1024,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let mut c = s.tls(b"http/1.1").await;
+        // Over the bound: the connection ends after the answer, with no
+        // wait for the body (drain_time is NEVER's hour).
+        c.write_all(
+            b"POST /refuse/403 HTTP/1.1\r\nhost: localhost\r\ncontent-length: 1048576\r\n\r\n",
+        )
+        .await
+        .expect("sent");
+        let answer = answer_head(&mut c).await;
+        assert!(says_close(&answer), "says the connection ends: {answer}");
+        closed_after(&mut c).await;
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_a_request_that_waits_to_continue_is_not_drained() {
+        // A client that sent `Expect: 100-continue` sends no body until
+        // told to: waiting for it would hold the connection for nothing.
+        let s = running(NEVER, vec![]).await;
+        let mut c = s.tls(b"http/1.1").await;
+        c.write_all(
+            b"POST /refuse/401 HTTP/1.1\r\nhost: localhost\r\nexpect: 100-continue\r\ncontent-length: 1048576\r\n\r\n",
+        )
+        .await
+        .expect("sent");
+        let answer = answer_head(&mut c).await;
+        assert!(answer.starts_with("HTTP/1.1 401 "), "answered: {answer}");
+        assert!(says_close(&answer), "says the connection ends: {answer}");
+        closed_after(&mut c).await;
         s.stopped().await.expect("serving ended without an error");
     }
 
@@ -2340,6 +2508,8 @@ mod tests {
                 goodbye: Duration::from_secs(5),
                 accept_pause: Duration::from_secs(1),
                 max: 512,
+                drain_bytes: 16 << 20,
+                drain_time: Duration::from_secs(5),
             },
             "the limits serve applies"
         );
