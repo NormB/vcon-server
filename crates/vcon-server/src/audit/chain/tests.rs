@@ -6,8 +6,8 @@
 use aws_lc_rs::digest::{SHA256, digest};
 
 use super::{
-    Frontier, Hash, Log, Record, empty_root, leaf_bytes, leaf_hash, legacy_digest, node_hash,
-    tree_hash,
+    Decimal, Frontier, Hash, LEAF_FORM, Log, Record, empty_root, leaf_bytes, leaf_hash, leaf_input,
+    legacy_digest, node_hash, tree_hash,
 };
 use crate::ids::TenantId;
 
@@ -568,4 +568,196 @@ fn a_target_of_the_largest_length_is_hashed_whole() {
         &65_536_u32.to_be_bytes(),
         "the length before the target is its byte length, big-endian"
     );
+}
+
+// The leaf's input is made in one allocation: every append hashes one.
+
+/// The records the input tests run on: each pinned one, a target of 64
+/// KiB, and a record with every number at its largest.
+fn inputs(long: &str) -> Vec<(Log, u64, Record<'_>)> {
+    vec![
+        (Log::Tenant(TENANT), 5, READ),
+        (Log::Admin, 0, COUNTED),
+        (Log::Tenant(TENANT), 9, CLOSE),
+        (Log::Tenant(TENANT), 3, WIDE),
+        (
+            Log::Tenant(TENANT),
+            1,
+            Record {
+                target: Some(long),
+                ..READ
+            },
+        ),
+        (
+            Log::Admin,
+            u64::MAX,
+            Record {
+                status: Some(i64::MIN),
+                count: i64::MAX,
+                closes: Some(u64::MAX),
+                ..CLOSE
+            },
+        ),
+    ]
+}
+
+#[test]
+fn a_leafs_input_is_0x00_then_the_record_bytes() {
+    let long = "x".repeat(65_536);
+    for (log, n, record) in inputs(&long) {
+        let mut expected = vec![0x00];
+        expected.extend_from_slice(&leaf_bytes(log, n, &record));
+        assert_eq!(
+            leaf_input(&[0x00], log, n, &record),
+            expected,
+            "the input of the leaf at {n} is the prefix, then the record bytes"
+        );
+    }
+}
+
+#[test]
+fn a_leafs_input_is_one_allocation_of_its_exact_length() {
+    let long = "x".repeat(65_536);
+    for (log, n, record) in inputs(&long) {
+        let input = leaf_input(&[0x00], log, n, &record);
+        assert_eq!(
+            input.capacity(),
+            input.len(),
+            "the input of the leaf at {n} is allocated at its length, never grown"
+        );
+    }
+}
+
+#[test]
+fn the_record_bytes_are_one_allocation_of_their_exact_length() {
+    let long = "x".repeat(65_536);
+    for (log, n, record) in inputs(&long) {
+        let bytes = leaf_bytes(log, n, &record);
+        assert_eq!(
+            bytes.capacity(),
+            bytes.len(),
+            "the record bytes at {n} are allocated at their length, never grown"
+        );
+    }
+}
+
+#[test]
+fn every_leaf_is_sha_256_of_0x00_and_the_record_bytes() {
+    let long = "x".repeat(65_536);
+    for (log, n, record) in inputs(&long) {
+        let mut input = vec![0x00];
+        input.extend_from_slice(&leaf_bytes(log, n, &record));
+        assert_eq!(
+            leaf_hash(log, n, &record),
+            sha256(&input),
+            "the leaf at {n} is RFC 9162's leaf hash of its record bytes"
+        );
+    }
+}
+
+#[test]
+fn a_record_with_every_number_at_its_largest_has_its_numbers_in_decimal() {
+    let long = String::new();
+    let (log, n, record) = inputs(&long).pop().expect("the largest record");
+    let bytes = leaf_bytes(log, n, &record);
+    let text = String::from_utf8_lossy(&bytes);
+    for number in [i64::MIN.to_string(), "0".to_owned(), u64::MAX.to_string()] {
+        assert!(
+            text.contains(&number),
+            "the record bytes hold {number} in decimal: {text:?}"
+        );
+    }
+    assert_eq!(
+        &bytes[LEAF_FORM.len() + 17..LEAF_FORM.len() + 25],
+        &u64::MAX.to_be_bytes(),
+        "n is 8 bytes, big-endian, after the kind and the id"
+    );
+}
+
+#[test]
+fn a_signed_decimal_is_what_to_string_writes() {
+    for value in [
+        0,
+        1,
+        9,
+        10,
+        -1,
+        -9,
+        -10,
+        200,
+        401,
+        -401,
+        999_999_999,
+        i64::from(i32::MIN),
+        i64::MAX,
+        i64::MIN,
+        i64::MIN + 1,
+    ] {
+        assert_eq!(
+            Decimal::of_i64(value).as_bytes(),
+            value.to_string().as_bytes(),
+            "{value} in decimal"
+        );
+    }
+}
+
+#[test]
+fn an_unsigned_decimal_is_what_to_string_writes() {
+    for value in [
+        0,
+        1,
+        9,
+        10,
+        99,
+        100,
+        u64::from(u32::MAX),
+        10_000_000_000_000_000_000,
+        u64::MAX - 1,
+        u64::MAX,
+    ] {
+        assert_eq!(
+            Decimal::of_u64(value).as_bytes(),
+            value.to_string().as_bytes(),
+            "{value} in decimal"
+        );
+    }
+}
+
+#[test]
+fn every_power_of_ten_and_the_numbers_next_to_it_are_written_in_decimal() {
+    let mut power: u64 = 1;
+    loop {
+        for value in [power - 1, power, power + 1] {
+            assert_eq!(
+                Decimal::of_u64(value).as_bytes(),
+                value.to_string().as_bytes(),
+                "{value} in decimal"
+            );
+            if let Ok(signed) = i64::try_from(value) {
+                for value in [signed, -signed] {
+                    assert_eq!(
+                        Decimal::of_i64(value).as_bytes(),
+                        value.to_string().as_bytes(),
+                        "{value} in decimal"
+                    );
+                }
+            }
+        }
+        match power.checked_mul(10) {
+            Some(next) => power = next,
+            None => break,
+        }
+    }
+}
+
+#[test]
+fn an_input_with_no_prefix_is_the_record_bytes() {
+    let long = "x".repeat(65_536);
+    for (log, n, record) in inputs(&long) {
+        assert_eq!(
+            leaf_input(&[], log, n, &record),
+            leaf_bytes(log, n, &record),
+            "with no prefix the input of the leaf at {n} is its record bytes"
+        );
+    }
 }

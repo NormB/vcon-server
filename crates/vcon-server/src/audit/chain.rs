@@ -75,37 +75,104 @@ pub struct Record<'a> {
 ///
 /// When a field is 4 GiB or longer, which no request can make.
 pub fn leaf_bytes(log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(LEAF_FORM.len() + 25 + 160);
+    leaf_input(&[], log, n, record)
+}
+
+/// `prefix`, then the bytes of the record at place `n` of `log` (the form
+/// [`leaf_bytes`] states), in one allocation of their exact length: a
+/// leaf's input is 0x00 and these bytes, so the leaf is hashed without
+/// shifting them, and no number is formatted on the heap.
+///
+/// # Panics
+///
+/// When a field is 4 GiB or longer, which no request can make.
+fn leaf_input(prefix: &[u8], log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
+    let status = record.status.map(Decimal::of_i64);
+    let count = Decimal::of_i64(if record.counted { 0 } else { record.count });
+    let closes = record.closes.map(Decimal::of_u64);
+    let counted: &[u8] = if record.counted { b"1" } else { b"0" };
+    let fields = [
+        Some(record.at.as_bytes()),
+        Some(record.actor.as_bytes()),
+        Some(record.action.as_bytes()),
+        record.target.map(str::as_bytes),
+        record.version.map(str::as_bytes),
+        status.as_ref().map(Decimal::as_bytes),
+        Some(counted),
+        Some(count.as_bytes()),
+        closes.as_ref().map(Decimal::as_bytes),
+    ];
+    // The name, the kind (1), the id (16) and n (8); then each field's
+    // marker (1), and for a field that is there its length (4) and bytes.
+    let length = prefix.len()
+        + LEAF_FORM.len()
+        + 1
+        + 16
+        + 8
+        + fields
+            .iter()
+            .map(|field| field.map_or(1, |bytes| 1 + 4 + bytes.len()))
+            .sum::<usize>();
+    let mut out = Vec::with_capacity(length);
+    out.extend_from_slice(prefix);
     out.extend_from_slice(LEAF_FORM);
     out.push(log.kind());
     out.extend_from_slice(&log.id());
     out.extend_from_slice(&n.to_be_bytes());
-    let status = record.status.map(|s| s.to_string());
-    let count = if record.counted { 0 } else { record.count }.to_string();
-    let closes = record.closes.map(|c| c.to_string());
-    let fields = [
-        Some(record.at),
-        Some(record.actor),
-        Some(record.action),
-        record.target,
-        record.version,
-        status.as_deref(),
-        Some(if record.counted { "1" } else { "0" }),
-        Some(count.as_str()),
-        closes.as_deref(),
-    ];
-    for value in fields {
-        match value {
+    for field in fields {
+        match field {
             None => out.push(0),
-            Some(text) => {
+            Some(bytes) => {
                 out.push(1);
-                let len = u32::try_from(text.len()).expect("an audit field is under 4 GiB");
+                let len = u32::try_from(bytes.len()).expect("an audit field is under 4 GiB");
                 out.extend_from_slice(&len.to_be_bytes());
-                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(bytes);
             }
         }
     }
     out
+}
+
+/// A number in decimal, as `to_string` writes it, held on the stack: a
+/// leaf's numbers are written without an allocation each. Twenty bytes
+/// hold every u64 (20 digits) and every i64 (19 digits and a sign).
+#[derive(Debug, Clone, Copy)]
+struct Decimal {
+    digits: [u8; 20],
+    /// Where the number starts: it ends at the end of `digits`.
+    start: usize,
+}
+
+impl Decimal {
+    /// `value` in decimal.
+    fn of_u64(mut value: u64) -> Decimal {
+        let mut digits = [0; 20];
+        let mut start = digits.len();
+        loop {
+            start -= 1;
+            digits[start] = b'0' + u8::try_from(value % 10).expect("a remainder of 10 is a digit");
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        Decimal { digits, start }
+    }
+
+    /// `value` in decimal, with a `-` before a negative one.
+    fn of_i64(value: i64) -> Decimal {
+        let mut decimal = Decimal::of_u64(value.unsigned_abs());
+        if value < 0 {
+            decimal.start -= 1;
+            decimal.digits[decimal.start] = b'-';
+        }
+        decimal
+    }
+
+    /// The number's ASCII bytes.
+    fn as_bytes(&self) -> &[u8] {
+        &self.digits[self.start..]
+    }
 }
 
 /// `bytes` as lowercase hex digits, two to a byte: how an export writes a
@@ -122,9 +189,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// The leaf of the record at place `n` of `log`.
 pub fn leaf_hash(log: Log, n: u64, record: &Record<'_>) -> Hash {
-    let mut bytes = leaf_bytes(log, n, record);
-    bytes.insert(0, 0x00);
-    sha256(&bytes)
+    sha256(&leaf_input(&[0x00], log, n, record))
 }
 
 /// The hash of a node over two subtrees.
