@@ -20,6 +20,7 @@ Run with: python3 -I scripts/test_api_fuzz.py
 import importlib.util
 import json
 import pathlib
+import re
 import sys
 import types
 import unittest
@@ -495,7 +496,9 @@ NEGATIVE = ["400", "401", "403", "404", "405", "406", "409", "415", "422", "428"
 ADDED = {
     "412": "every operation",
     "400": {("GET", "/vcons/{uuid}"), ("GET", "/legal/vcons/{uuid}"),
-            ("GET", "/legal/vcons/{uuid}/versions/{version}")},
+            ("GET", "/legal/vcons/{uuid}/versions/{version}"),
+            # The search's own rules (search.rs Query::from_json).
+            ("POST", "/vcons/search")},
     "422": {("POST", "/vcons"), ("PUT", "/vcons/{uuid}"), ("PUT", "/tenant/settings"),
             ("POST", "/admin/tenants/{id}/keys"), ("POST", "/tenant/keys"),
             ("PUT", "/admin/tenants/{id}/limits")},
@@ -553,6 +556,17 @@ class Settings(unittest.TestCase):
             for status in added:
                 allowed = ADDED.get(status, set()) | ADDED.get(status + "*", set())
                 self.assertIn(op, allowed, f"{op} may not add {status}")
+
+    def test_a_search_the_schema_allows_may_still_be_a_bad_query(self):
+        # The text is 1 to 256 characters after trimming, a regex must
+        # compile, the window ends after it starts and spans at most
+        # search.max_window_days, scan and hits are at most the configured
+        # ceilings (search.rs Query::from_json). Fuzz run of PR #324 at
+        # 24bf362 locally: text "", parts [], since == until answered 400.
+        entry = [e for e in self.config()["operations"] if e["include-name"] == "POST /vcons/search"]
+        self.assertEqual(len(entry), 1, "one entry for POST /vcons/search")
+        got = entry[0]["checks"]["positive_data_acceptance"]["expected-statuses"]
+        self.assertIn("400", got, "bad-query is a rule of prose")
 
     def test_every_check_is_enabled_by_the_file(self):
         self.assertIs(self.config()["checks"]["enabled"], True, "every check, as --checks all did")
@@ -624,6 +638,55 @@ elif args[:1] == ["serve"]:
 
 # A stand-in for `st`: it exits with FAKE_ST_EXIT.
 FAKE_ST = '#!/usr/bin/env python3\nimport os, sys\nsys.exit(int(os.environ["FAKE_ST_EXIT"]))\n'
+
+
+class ServerConfig(unittest.TestCase):
+    """The configuration run gives the server serves every operation the
+    document lists. Search is off by default and answers 404 to every
+    request then, before any key is read, so a run with it off fuzzed
+    POST /vcons/search as a path no route serves and failed both
+    schemathesis's missing-header check and auth_held (PR #324, run
+    46805494356)."""
+
+    def config(self):
+        import tomllib
+
+        work = pathlib.Path("/work/dir")
+        return tomllib.loads(af.server_config(work))
+
+    def ceiling(self, field):
+        source = (ROOT / "crates/vcon-server/src/search.rs").read_text()
+        block = source.split("pub const CEILING: Settings = Settings {", 1)[1].split("};", 1)[0]
+        value = re.search(rf"^\s*{field}: ([0-9_]+),$", block, re.M)
+        self.assertIsNotNone(value, f"search.rs CEILING has no {field}")
+        return int(value.group(1).replace("_", ""))
+
+    def test_the_document_lists_search(self):
+        self.assertIn("/vcons/search", DOC["paths"], "the document no longer lists search")
+
+    def test_search_is_on(self):
+        self.assertIs(self.config().get("search", {}).get("enabled"), True, "search must be on")
+
+    def test_a_key_may_search_as_often_as_the_ceiling_lets_it(self):
+        search = self.config().get("search", {})
+        self.assertEqual(search.get("per_key_per_minute"), self.ceiling("per_key"), "per_key_per_minute")
+
+    def test_a_tenant_may_search_as_often_as_the_ceiling_lets_it(self):
+        search = self.config().get("search", {})
+        self.assertEqual(search.get("per_tenant_per_minute"), self.ceiling("per_tenant"), "per_tenant_per_minute")
+
+    def test_the_server_listens_on_a_free_loopback_port(self):
+        self.assertEqual(self.config()["listen"], "127.0.0.1:0", "listen")
+
+    def test_the_data_and_key_are_in_the_work_directory(self):
+        config = self.config()
+        self.assertEqual(config["data_dir"], "/work/dir/data", "data_dir")
+        self.assertEqual(config["master_key"], "/work/dir/master.key", "master_key")
+
+    def test_tls_uses_the_work_directorys_certificate(self):
+        self.assertEqual(
+            self.config()["tls"], {"cert": "/work/dir/cert.pem", "key": "/work/dir/key.pem"}, "tls"
+        )
 
 
 class ServerLog(unittest.TestCase):

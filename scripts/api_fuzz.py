@@ -324,6 +324,18 @@ def keep_server_log(log: pathlib.Path, reports: str) -> None:
     shutil.copyfile(log, os.path.join(reports, "server.log"))
 
 
+def server_config(work: pathlib.Path) -> str:
+    """The server's configuration: every operation the document lists is
+    served. Search is off by default, and then answers 404 before any key
+    is read, so it is turned on, at the ceilings of its rates
+    (search.rs CEILING) so the run reaches its rules, not its limit."""
+    return (
+        f'listen = "127.0.0.1:0"\ndata_dir = "{work / "data"}"\nmaster_key = "{work / "master.key"}"\n\n'
+        f'[tls]\ncert = "{work / "cert.pem"}"\nkey = "{work / "key.pem"}"\n\n'
+        "[search]\nenabled = true\nper_key_per_minute = 600\nper_tenant_per_minute = 6000\n"
+    )
+
+
 def run(server: str, st: str, reports: str) -> int:
     work = pathlib.Path(tempfile.mkdtemp(prefix="vcon-api-fuzz."))
     proc = None
@@ -333,10 +345,7 @@ def run(server: str, st: str, reports: str) -> int:
         (work / "master.key").chmod(0o400)
         _certificates(work)
         config = work / "vcon-server.toml"
-        config.write_text(
-            f'listen = "127.0.0.1:0"\ndata_dir = "{work / "data"}"\nmaster_key = "{work / "master.key"}"\n\n'
-            f'[tls]\ncert = "{work / "cert.pem"}"\nkey = "{work / "key.pem"}"\n'
-        )
+        config.write_text(server_config(work))
         cfg = ["--config", str(config)]
         tenant_a = json.loads(_run([server, "tenant", "create", "fuzz-a", *cfg]))["id"]
         tenant_b = json.loads(_run([server, "tenant", "create", "fuzz-b", *cfg]))["id"]

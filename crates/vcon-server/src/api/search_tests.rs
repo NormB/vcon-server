@@ -637,23 +637,31 @@ async fn the_tenants_place_is_held_until_its_scan_ends() {
     store(&s, 1, "refund", "x").await;
     let token = reader(&s);
     let key = crate::access::parse(&token).expect("a token");
-    let (app, tenant) = (s.app.clone(), s.tenant);
+    let holders = Arc::strong_count(&s.app);
+    let (app, tenant) = (Arc::downgrade(&s.app), s.tenant);
     let during = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = during.clone();
     s.tenants
         .store(s.tenant)
         .expect("its store")
         .on_scanned(Arc::new(move || {
-            let taken = app
-                .search
-                .gate
-                .take(key, tenant, &app.search.settings, Instant::now());
-            seen.lock().expect("lock").push(taken.is_ok());
+            // None: the App was gone during the scan.
+            let taken = app.upgrade().map(|app| {
+                app.search
+                    .gate
+                    .take(key, tenant, &app.search.settings, Instant::now())
+                    .is_ok()
+            });
+            seen.lock().expect("lock").push(taken);
         }));
+    // The store keeps the hook and the App keeps the store, so a hook that
+    // holds the App is a cycle nothing frees: LeakSanitizer reported the
+    // whole server leaked (CI run 46805494356, AddressSanitizer job).
+    assert_eq!(Arc::strong_count(&s.app), holders, "the hook holds no App");
     found(&s, &token, &body("refund", &json!({}))).await;
     assert_eq!(
         *during.lock().expect("lock"),
-        vec![false],
+        vec![Some(false)],
         "no second place during the scan"
     );
 }

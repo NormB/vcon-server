@@ -40,6 +40,14 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401",
 include-name = "GET /legal/vcons/{uuid}/versions/{version}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
+# 400: bad-query by the search's own rules (search.rs Query::from_json):
+# the text is 1 to 256 characters after trimming, a regex compiles, the
+# window ends after it starts and spans at most search.max_window_days,
+# and scan and hits are at most search.max_scan and search.max_hits.
+[[operations]]
+include-name = "POST /vcons/search"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
+
 # 422: a vCon body is checked by the vCon's own rules
 # (draft-ietf-vcon-vcon-core), which the vcon crate's tests hold; the
 # schema says only that it is an object.
