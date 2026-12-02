@@ -444,9 +444,10 @@ makes a checkpoint of each log that has new records every
 - A key line holds `ordinal` (0 for the log's first key), `key_id`, `alg`
   (`ed25519`) and `public` (hex).
 - On the checkpoint routes, `after` is a number of records: only
-  checkpoints that cover more are served (default `0`, every one). The
-  key routes take no parameter. A parameter a route does not take, one
-  given twice, or a bad value is
+  checkpoints that cover more are served (default `0`, every one), from
+  0 to 9223372036854775807. The key routes take no parameter. A
+  parameter a route does not take, one given twice, or a bad value
+  (a larger `after` among them) is
   [`bad-query`](@/problems/bad-query.md) (400).
 - These reads are not recorded: they serve hashes and public keys, and a
   record of each read would make the next checkpoint of a log no one

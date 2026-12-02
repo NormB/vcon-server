@@ -399,18 +399,23 @@ async fn admin_audit_read(
 
 /// `after` of a checkpoint route's query, the only parameter the
 /// checkpoint routes take (the key routes take none): the records a
-/// served checkpoint covers more than; 0 when not named.
+/// served checkpoint covers more than; 0 when not named. At most
+/// i64::MAX, the largest count a catalog holds, as GET /audit's `after`.
 fn checkpoints_after(served: Served, text: Option<&str>) -> Result<u64, BadQuery> {
     let names: &[&str] = match served {
         Served::Checkpoints => &["after"],
         Served::Keys => &[],
     };
     let read = crate::query::pairs(text, names)?;
-    Ok(read
+    let after = read
         .get("after")
         .map(|n| n.parse::<u64>().map_err(|_| BadQuery))
         .transpose()?
-        .unwrap_or(0))
+        .unwrap_or(0);
+    if i64::try_from(after).is_err() {
+        return Err(BadQuery);
+    }
+    Ok(after)
 }
 
 /// The checkpoint routes' answer: one JSON line each.
@@ -5609,6 +5614,59 @@ mod tests {
             }
         }
 
+        // An after past i64::MAX is a number no log reaches and no catalog
+        // reads (its count columns are i64): refused as bad-query, as
+        // GET /audit's after is, not answered 503 audit-failed by the read
+        // (found by the API schema fuzz on the audit-chain branch).
+        #[tokio::test]
+        async fn a_checkpoint_after_past_i64_max_is_400_on_both_routes() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            let (auditor, op) = (s.key(&[Scope::Audit]), operator(&s));
+            for (path, token) in [
+                ("/audit/checkpoints?after=9223372036854775808", &auditor),
+                ("/admin/audit/checkpoints?after=9223372036854775808", &op),
+            ] {
+                let answer = get(&s, path, Some(token)).await;
+                assert_eq!(answer.status(), 400, "{path}");
+                assert_eq!(problem(answer).await, "bad-query", "{path}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_checkpoint_after_of_u64_max_is_400() {
+            let s = server().await;
+            let auditor = s.key(&[Scope::Audit]);
+            let answer = get(
+                &s,
+                "/audit/checkpoints?after=18446744073709551615",
+                Some(&auditor),
+            )
+            .await;
+            assert_eq!(answer.status(), 400, "u64::MAX");
+            assert_eq!(problem(answer).await, "bad-query", "u64::MAX");
+        }
+
+        #[tokio::test]
+        async fn a_checkpoint_after_of_i64_max_is_served_and_covers_nothing() {
+            let s = server().await;
+            three_stored(&s).await;
+            tick(&s);
+            let (auditor, op) = (s.key(&[Scope::Audit]), operator(&s));
+            for (path, token) in [
+                ("/audit/checkpoints?after=9223372036854775807", &auditor),
+                ("/admin/audit/checkpoints?after=9223372036854775807", &op),
+            ] {
+                let answer = get(&s, path, Some(token)).await;
+                assert_eq!(answer.status(), 200, "{path}");
+                assert!(
+                    lines(&body(answer).await).is_empty(),
+                    "no checkpoint covers more: {path}"
+                );
+            }
+        }
+
         #[tokio::test]
         async fn the_tenant_signing_keys_are_served_and_sign_its_checkpoints() {
             let s = server().await;
@@ -6631,6 +6689,31 @@ mod openapi_description {
     fn matches(pattern: &str, text: &str) -> bool {
         super::description_pattern::matches(pattern, text)
             .unwrap_or_else(|| panic!("{pattern} is no pattern of the form these tests read"))
+    }
+
+    #[test]
+    fn the_checkpoint_after_bound_is_the_largest_count_the_server_reads() {
+        assert_eq!(
+            parameter("checkpointAfter")["maximum"].as_u64(),
+            Some(i64::MAX as u64),
+            "an after above i64::MAX is refused as bad-query"
+        );
+        assert_eq!(
+            super::checkpoints_after(
+                super::Served::Checkpoints,
+                Some("after=9223372036854775807")
+            ),
+            Ok(i64::MAX as u64),
+            "the maximum is read"
+        );
+        assert!(
+            super::checkpoints_after(
+                super::Served::Checkpoints,
+                Some("after=9223372036854775808")
+            )
+            .is_err(),
+            "one past it is refused"
+        );
     }
 
     #[test]
