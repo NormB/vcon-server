@@ -909,12 +909,8 @@ pub async fn every_from<F, Fut>(
     Fut: Future<Output = ()>,
 {
     tokio::pin!(shutdown);
-    if first == FirstRun::AfterInterval {
-        tokio::select! {
-            biased;
-            () = &mut shutdown => return,
-            () = tokio::time::sleep(interval) => {}
-        }
+    if first == FirstRun::AfterInterval && shut_down_within(interval, shutdown.as_mut()).await {
+        return;
     }
     loop {
         tokio::select! {
@@ -923,11 +919,26 @@ pub async fn every_from<F, Fut>(
             () = std::future::ready(()) => {}
         }
         job().await;
-        tokio::select! {
-            biased;
-            () = &mut shutdown => return,
-            () = tokio::time::sleep(interval) => {}
+        if shut_down_within(interval, shutdown.as_mut()).await {
+            return;
         }
+    }
+}
+
+/// Waits `interval`, or less when `shutdown` completes first: true when it
+/// did. A shutdown already complete wins over an interval of zero. One
+/// function for both of [`every_from`]'s waits: CodeQL's Rust extractor
+/// failed to expand a `select!` written inside its `if` (serve.rs:913,
+/// "macro expansion failed for '$crate::select_priv_declare_output_enum'"),
+/// and scripts/codeql_extraction.py holds the files it cannot read at 0.
+async fn shut_down_within(
+    interval: Duration,
+    shutdown: std::pin::Pin<&mut impl Future<Output = ()>>,
+) -> bool {
+    tokio::select! {
+        biased;
+        () = shutdown => true,
+        () = tokio::time::sleep(interval) => false,
     }
 }
 
@@ -2216,6 +2227,47 @@ mod tests {
             task.await.expect("ends on shutdown");
             tokio::time::advance(Duration::from_secs(600)).await;
             assert_eq!(runs.load(Ordering::SeqCst), 2, "none after shutdown");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_wait_with_the_shutdown_already_done_says_so_even_at_zero() {
+            for interval in [Duration::ZERO, Duration::from_secs(60)] {
+                let shutdown = std::pin::pin!(std::future::ready(()));
+                assert!(
+                    crate::serve::shut_down_within(interval, shutdown).await,
+                    "a shutdown already done ends a wait of {interval:?} as shut down"
+                );
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_wait_with_no_shutdown_ends_after_its_interval_not_before() {
+            let start = tokio::time::Instant::now();
+            let shutdown = std::pin::pin!(std::future::pending::<()>());
+            assert!(
+                !crate::serve::shut_down_within(Duration::from_secs(60), shutdown).await,
+                "a wait with no shutdown ends as not shut down"
+            );
+            assert_eq!(
+                start.elapsed(),
+                Duration::from_secs(60),
+                "it ends after its interval, not before"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_wait_ends_when_the_shutdown_comes_within_it() {
+            let start = tokio::time::Instant::now();
+            let shutdown = std::pin::pin!(tokio::time::sleep(Duration::from_secs(20)));
+            assert!(
+                crate::serve::shut_down_within(Duration::from_secs(60), shutdown).await,
+                "a shutdown within the interval ends the wait as shut down"
+            );
+            assert_eq!(
+                start.elapsed(),
+                Duration::from_secs(20),
+                "it ends when the shutdown comes"
+            );
         }
 
         #[tokio::test(start_paused = true)]
