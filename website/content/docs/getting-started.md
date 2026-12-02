@@ -308,13 +308,18 @@ sudo systemctl enable --now vcon-server
 
 The server logs structured lines to standard error, which the journal keeps.
 It logs `serving` once it listens, then the first purge sweep's line, a line
-per request, and `stopped` after SIGTERM or SIGINT. Wait for the sweep's
-line, which comes after `serving`:
+per request, and `stopped` after SIGTERM or SIGINT. The audit checkpoint
+job logs an `audit_checkpoint n=<n> root=<hex> hash=<hex>` line from
+`vcon_server::tenants::checkpoint` each time it signs a server checkpoint,
+which can be at start, before or after the sweep's line (see
+[checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)).
+Wait for the sweep's line, which comes after `serving`, and show the lines
+of `serve`:
 
 <!-- docs-test: only systemd -->
 ```sh
 timeout 30 sh -c 'until sudo journalctl -u vcon-server -o cat | grep -q "purge sweep"; do sleep 1; done'
-sudo journalctl -u vcon-server -o cat | grep vcon_server
+sudo journalctl -u vcon-server -o cat | grep vcon_server::serve
 ```
 
 ```text
@@ -338,6 +343,7 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 
 ```text
 <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
+…
 <time>  INFO vcon_server::serve: purge sweep purged=0 failed=0
 …
 <time>  INFO vcon_server::serve: stopped

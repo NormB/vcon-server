@@ -92,7 +92,9 @@ sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
 ```
 
 A whole record names the key that asked, by its id, and never holds the
-vCon's content or a token:
+vCon's content or a token. Its place `n` and its `leaf` in the log's hash
+tree, `counted` and `closes` are described in
+[audit log records](@/docs/audit-log-records.md):
 
 ```sh
 sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
@@ -100,7 +102,7 @@ sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
 ```
 
 ```text
-{"action":"create","actor":"<key id>","at":"<time>","count":1,"seq":<seq>,"status":201,"target":"<uuid>","version":"<version>"}
+{"action":"create","actor":"<key id>","at":"<time>","closes":null,"count":1,"counted":false,"leaf":"<leaf>","n":<n>,"seq":<seq>,"status":201,"target":"<uuid>","version":"<version>"}
 ```
 
 `--since <seq>` writes only the records after that one. Keep the last `seq`

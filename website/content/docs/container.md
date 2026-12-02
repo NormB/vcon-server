@@ -216,11 +216,11 @@ timeout 30 sh -c 'until docker logs vcon-server 2>&1 | grep -q "purge sweep"; do
 ```
 
 From 0.4.7 the server logs `serving` before the first purge sweep's line;
-release 0.4.6 can log the sweep's line first:
+release 0.4.6 can log the sweep's line first. The lines of `serve`:
 
 <!-- docs-test: since 0.4.7 -->
 ```sh
-docker logs vcon-server 2>&1 | grep vcon_server
+docker logs vcon-server 2>&1 | grep vcon_server::serve
 ```
 
 ```text
