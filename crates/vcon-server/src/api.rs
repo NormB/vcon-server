@@ -6351,6 +6351,121 @@ mod openapi_description {
         }
     }
 
+    fn search_request(name: &str) -> &'static serde_json::Value {
+        &document()["components"]["schemas"]["SearchRequest"]["properties"][name]
+    }
+
+    /// A search request of `extra` beside a text and a one-day window, read
+    /// at the ceilings of every bound.
+    fn search_taken(extra: &serde_json::Value) -> bool {
+        let mut body = serde_json::json!({
+            "text": "refund",
+            "since": "2026-10-01T00:00:00Z",
+            "until": "2026-10-02T00:00:00Z",
+        });
+        for (k, v) in extra.as_object().expect("an object") {
+            body[k] = v.clone();
+        }
+        crate::search::Query::from_json(
+            &body,
+            &crate::search::Settings::CEILING,
+            time::macros::datetime!(2026-10-03 00:00 UTC),
+        )
+        .is_ok()
+    }
+
+    /// The API schema fuzz found search requests the schema allowed and
+    /// the server refused (PR #324): each bound the schema can state is
+    /// stated, and is the server's.
+    #[test]
+    fn the_search_parts_are_described_as_one_at_least() {
+        assert_eq!(
+            search_request("parts")["minItems"].as_u64(),
+            Some(1),
+            "parts: minItems"
+        );
+        assert!(
+            !search_taken(&serde_json::json!({"parts": []})),
+            "no part is refused"
+        );
+        assert!(
+            search_taken(&serde_json::json!({"parts": ["subject"]})),
+            "one part is taken"
+        );
+    }
+
+    #[test]
+    fn the_search_text_is_described_as_one_character_at_least() {
+        assert_eq!(
+            search_request("text")["minLength"].as_u64(),
+            Some(1),
+            "text: minLength"
+        );
+        assert!(
+            !search_taken(&serde_json::json!({"text": ""})),
+            "no text is refused"
+        );
+        assert!(
+            search_taken(&serde_json::json!({"text": "r"})),
+            "one character is taken"
+        );
+    }
+
+    #[test]
+    fn scan_and_hits_are_described_with_the_bounds_the_server_takes() {
+        let ceiling = crate::search::Settings::CEILING;
+        for (name, most) in [("scan", ceiling.max_scan), ("hits", ceiling.max_hits)] {
+            let schema = search_request(name);
+            assert_eq!(schema["minimum"].as_u64(), Some(1), "{name}: minimum");
+            assert_eq!(
+                schema["maximum"].as_u64(),
+                Some(u64::from(most)),
+                "{name}: maximum, the ceiling no setting passes"
+            );
+            for (value, taken) in [(0, false), (1, true), (most, true), (most + 1, false)] {
+                assert_eq!(
+                    search_taken(&serde_json::json!({ name: value })),
+                    taken,
+                    "{name} = {value} at the ceiling"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_cursor_is_described_as_a_list_cursor() {
+        assert_eq!(
+            search_request("cursor")["pattern"],
+            parameter("cursor")["pattern"],
+            "one cursor, one pattern (store::Cursor)"
+        );
+        assert!(
+            !search_taken(&serde_json::json!({"cursor": "abc"})),
+            "a text no pattern takes is refused"
+        );
+    }
+
+    #[test]
+    fn the_search_window_rules_are_stated_in_prose() {
+        let description = document()["components"]["schemas"]["SearchRequest"]["description"]
+            .as_str()
+            .unwrap_or_default();
+        for rule in ["until", "after since", "search.max_window_days"] {
+            assert!(
+                description.contains(rule),
+                "SearchRequest's description states {rule:?}: {description:?}"
+            );
+        }
+        assert!(
+            !search_taken(&serde_json::json!({"until": "2026-10-01T00:00:00Z"})),
+            "until equal to since is refused"
+        );
+        assert!(
+            !search_taken(&serde_json::json!({"until": "2027-10-03T00:00:00Z"})),
+            "a window past the longest is refused"
+        );
+    }
+
     #[test]
     fn a_vcon_sent_as_json_is_described_as_one_object() {
         for (path, method) in [("/vcons", "post"), ("/vcons/{uuid}", "put")] {

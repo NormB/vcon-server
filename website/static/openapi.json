@@ -5679,6 +5679,7 @@
       "SearchRequest": {
         "type": "object",
         "additionalProperties": false,
+        "description": "A search of the key's tenant's vCon text. Rules the schema cannot state, each answered with bad-query: until must be after since, and the window from since to until spans at most search.max_window_days days; the text is 1 to 256 characters after trimming; a regex must compile; scan and hits are at most this server's search.max_scan and search.max_hits.",
         "required": [
           "text",
           "since"
@@ -5686,6 +5687,7 @@
         "properties": {
           "text": {
             "type": "string",
+            "minLength": 1,
             "description": "What to find, 1 to 256 characters after trimming"
           },
           "match": {
@@ -5715,7 +5717,8 @@
                 "analysis"
               ]
             },
-            "description": "The parts to match in; all four when left out"
+            "minItems": 1,
+            "description": "The parts to match in, one at least; all four when left out"
           },
           "since": {
             "type": "string",
@@ -5730,18 +5733,21 @@
           "scan": {
             "type": "integer",
             "minimum": 1,
-            "description": "vCons to scan in this call, at most search.max_scan (the default)"
+            "maximum": 10000,
+            "description": "vCons to scan in this call, at most search.max_scan (the default), which is at most 10000"
           },
           "hits": {
             "type": "integer",
             "minimum": 1,
-            "description": "Hits to answer in this call, at most search.max_hits (the default)"
+            "maximum": 1000,
+            "description": "Hits to answer in this call, at most search.max_hits (the default), which is at most 1000"
           },
           "cursor": {
             "type": [
               "string",
               "null"
             ],
+            "pattern": "^[A-Za-z0-9_-]{32}$",
             "description": "The next of an earlier answer, to go on in the same window"
           }
         }

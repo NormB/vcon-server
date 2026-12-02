@@ -40,10 +40,14 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401",
 include-name = "GET /legal/vcons/{uuid}/versions/{version}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
 
-# 400: bad-query by the search's own rules (search.rs Query::from_json):
-# the text is 1 to 256 characters after trimming, a regex compiles, the
-# window ends after it starts and spans at most search.max_window_days,
-# and scan and hits are at most search.max_scan and search.max_hits.
+# 400: bad-query by the search's own rules (search.rs Query::from_json)
+# that SearchRequest's description states and its schema cannot: the text
+# is 1 to 256 characters after trimming, a regex compiles, the window ends
+# after it starts and spans at most search.max_window_days, and scan and
+# hits are at most this server's search.max_scan and search.max_hits.
+# The schema states the rest (minLength, minItems, the ceilings, the cursor
+# pattern). schemathesis 4.34.3 takes statuses per operation, not per rule,
+# so the allowance cannot be narrower than the operation.
 [[operations]]
 include-name = "POST /vcons/search"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "412", "429", "5xx"]
