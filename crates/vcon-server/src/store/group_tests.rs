@@ -751,8 +751,9 @@ fn count() {
     let _ = ALLOCATED.try_with(|n| n.set(n.get() + 1));
 }
 
-/// The blocks this thread has allocated so far.
-fn allocated() -> usize {
+/// The blocks this thread has allocated so far (list.rs's tests count a
+/// page body's blocks with it too).
+pub(in crate::store) fn allocated() -> usize {
     ALLOCATED.with(Cell::get)
 }
 

@@ -319,7 +319,13 @@ async fn list(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: B
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
     // Store records its own outcomes.
     match blocking(move || store.list(&StoreCaller { key }, &query)).await {
-        Ok(listing) => json_answer(StatusCode::OK, &listing.to_json()),
+        // The page's JSON text, written with no JSON tree (Listing::to_body).
+        Ok(listing) => (
+            StatusCode::OK,
+            [(CONTENT_TYPE, "application/json")],
+            listing.to_body(),
+        )
+            .into_response(),
         Err(error) => failed(error).into_response(),
     }
 }

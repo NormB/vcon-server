@@ -72,14 +72,19 @@ used or not), and each open tenant's Store. `LimitMEMLOCK=infinity`, as
 is what this page recommends. For a number, in KiB:
 
 ```text
-40,960 + 2,048 x threads + 65,536 x arenas + 300 x open tenants
+40,960 + 1,092 + 2,048 x threads + 65,536 x arenas + 300 x open tenants
 ```
 
 - **40,960:** the program, its libraries and its first allocations, for a
   release build; a debug build of the same code maps about 22 MiB more.
+- **1,092:** the catalogs' page cache, which the server gives SQLite at
+  start: 256 pages of 4,368 bytes each. SQLite takes pages from it before
+  it asks for more memory.
 - **threads:** the server's threads (`Threads:` in
   `/proc/<pid>/status`): at most `limits.workers`, plus
-  `limits.blocking_threads` for disk and catalog work, plus 2. See
+  `limits.blocking_threads` for disk and catalog work, plus 2, plus 10
+  with S3 storage and 10 with a PostgreSQL catalog (each client's own 2
+  workers and at most 8 blocking threads). See
   [locked memory](@/docs/operations.md#locked-memory) for both keys and
   the limit they set.
 - **arenas:** the C library's arenas past the main one. The server limits
@@ -103,7 +108,7 @@ with a build from before the server limited its arenas, so the rows with
 Each open tenant added about 280 KiB: the difference between the first
 two rows, with the threads' stacks and the one arena only the first row
 had taken out. The run at a cap of 64 locked 159,708 KiB, under the
-formula's 183,040 for its 28 threads and one arena; how much of that the
+formula's 184,132 for its 28 threads and one arena; how much of that the
 closed Stores left behind was not measured, so keep the formula's arena
 term even where a run showed none.
 
@@ -195,7 +200,7 @@ and loads:
 
 ```sh
 awk '/^VmLck:/ {l = $2} /^Threads:/ {t = $2}
-  END {limit = int((40960 + 2048 * t + 65536 + 300 * 64) * 5 / 4)
+  END {limit = int((40960 + 1092 + 2048 * t + 65536 + 300 * 64) * 5 / 4)
        print (l <= limit ? "within the bound" : "over the bound: " l " KiB, more than " limit)}' \
   /proc/$(pidof vcon-server)/status
 ```

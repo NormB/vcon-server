@@ -221,18 +221,25 @@ container) must cover all of it, or the server cannot start or grow.
 server locks, as measured:
 
 - 97 MiB for the binary, its first allocations and one malloc arena;
+- 1.1 MiB for the catalogs' page cache, which the server gives SQLite at
+  start (256 pages of 4,368 bytes);
 - 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
-  and 2 more;
+  and 2 more, and 10 more with S3 storage and 10 more with a PostgreSQL
+  catalog (each client's 2 workers and at most 8 blocking threads);
 - 0.36 MiB for each tenant in the registry, since all are opened at start.
 
 ```text
-LimitMEMLOCK >= 97 MiB + (workers + blocking_threads + 2) x 2.2 MiB + tenants x 0.36 MiB
+LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 2.2 MiB + tenants x 0.36 MiB
 ```
+
+where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
+both and 0 for neither.
 
 Add 25% for other hosts and other loads: the numbers were measured with a
 release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).
-For example, with 16 workers, the default 128 blocking threads and 1,000
-tenants, the sum is 778 MiB; with 25% added, set `LimitMEMLOCK=1G`.
+For example, with 16 workers, the default 128 blocking threads, 1,000
+tenants and the local storage and catalog, the sum is 779 MiB; with 25%
+added, set `LimitMEMLOCK=1G`.
 
 The thread count is bounded: `limits.workers` (one for each CPU, at most 16)
 run the connections, and at most `limits.blocking_threads` (128) run the

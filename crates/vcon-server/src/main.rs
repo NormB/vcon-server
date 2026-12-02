@@ -497,6 +497,12 @@ fn run() -> ExitCode {
             "memory cannot be locked: {e}; allow it, for example LimitMEMLOCK=infinity"
         ));
     }
+    // SQLite's and SQLCipher's one-time set-up, still before any thread, so
+    // its tables are in the main malloc arena in every run
+    // (catalog::initialize).
+    if let Err(code) = vcon_server::catalog::initialize() {
+        return fail(format!("SQLite cannot be set up: error {code}"));
+    }
     let (config, command) = match cli.command {
         Command::Serve { config } => return serve(&config),
         Command::Migrate { config } => return migrate(&config.config),

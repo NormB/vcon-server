@@ -57,7 +57,12 @@ impl std::fmt::Display for Cursor {
         let mut bytes = [0; 24];
         bytes[..8].copy_from_slice(&self.stored_at.to_be_bytes());
         bytes[8..].copy_from_slice(self.uuid.as_bytes());
-        f.write_str(&URL_SAFE_NO_PAD.encode(bytes))
+        // Encoded straight into the formatter: a page body takes its cursor
+        // with no block of its own, and the only error is the formatter's.
+        std::fmt::Display::fmt(
+            &base64::display::Base64Display::new(&bytes, &URL_SAFE_NO_PAD),
+            f,
+        )
     }
 }
 
@@ -157,6 +162,114 @@ impl Listing {
             "vcons": vcons,
             "next": self.next.map(|c| c.to_string()),
         })
+    }
+
+    /// The page as `GET /vcons` answers it: the bytes of [`Self::to_json`]'s
+    /// text, written straight into one buffer sized for the page, with no
+    /// JSON tree. The tree took a block for every key, value and entry, and
+    /// raised the server's heap by about 0.5 MB on its first page: one
+    /// heap-growth step (mprotect) a page of 4 KiB in a secondary malloc
+    /// arena (gdb trace of the perf gate's list workload, main a910bc9).
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: writing to a `Vec` cannot fail, and every value
+    /// of a page serializes.
+    #[must_use]
+    pub fn to_body(&self) -> Vec<u8> {
+        let mut body = Vec::with_capacity(BODY_FRAME_MOST + self.vcons.len() * ENTRY_MOST);
+        serde_json::to_writer(&mut body, &PageBody(self))
+            .expect("a page body is written to memory");
+        body
+    }
+}
+
+/// The most bytes of a page body around its entries:
+/// `{"next":"<32 characters>","vcons":[]}`.
+const BODY_FRAME_MOST: usize = 54;
+/// The most bytes of one entry and the comma before it, at the longest
+/// times a catalog holds (nanoseconds in full, 30 characters each):
+/// `,{"stored_at":"…","updated_at":"…","uuid":"<36>","version":"<32>"}`.
+const ENTRY_MOST: usize = 184;
+
+/// A page in `to_json`'s shape. serde_json's maps keep their keys sorted,
+/// so the fields are written in that order: next, vcons; stored_at,
+/// updated_at, uuid, version.
+struct PageBody<'a>(&'a Listing);
+
+impl serde::Serialize for PageBody<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut page = serializer.serialize_struct("Listing", 2)?;
+        page.serialize_field("next", &self.0.next.as_ref().map(Text))?;
+        page.serialize_field("vcons", &Entries(&self.0.vcons))?;
+        page.end()
+    }
+}
+
+struct Entries<'a>(&'a [Listed]);
+
+impl serde::Serialize for Entries<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(ListedBody))
+    }
+}
+
+struct ListedBody<'a>(&'a Listed);
+
+impl serde::Serialize for ListedBody<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let listed = self.0;
+        let mut entry = serializer.serialize_struct("Listed", 4)?;
+        entry.serialize_field("stored_at", &Text(&Rfc3339Text(listed.stored_at)))?;
+        entry.serialize_field("updated_at", &Text(&Rfc3339Text(listed.updated_at)))?;
+        entry.serialize_field("uuid", &Text(&listed.uuid))?;
+        entry.serialize_field("version", &Text(&listed.version))?;
+        entry.end()
+    }
+}
+
+/// A value written as a JSON string of its Display text, with no block of
+/// its own (serde_json's collect_str writes it through the formatter).
+struct Text<'a, T: std::fmt::Display>(&'a T);
+
+impl<T: std::fmt::Display> serde::Serialize for Text<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self.0)
+    }
+}
+
+/// A time as [`rfc3339`] writes it, written from its parts into the
+/// formatter: `YYYY-MM-DDTHH:MM:SS`, a fraction with its trailing zeros
+/// dropped when there is one, then `Z`. It returns no error of its own
+/// (tests/stderr_rule.rs: a Display that fails breaks the log). A catalog's
+/// times are 1677 to 2262, four-digit years, as RFC 3339 needs.
+struct Rfc3339Text(OffsetDateTime);
+
+impl std::fmt::Display for Rfc3339Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let at = self.0.to_offset(time::UtcOffset::UTC);
+        write!(
+            f,
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            at.year(),
+            u8::from(at.month()),
+            at.day(),
+            at.hour(),
+            at.minute(),
+            at.second()
+        )?;
+        let mut fraction = at.nanosecond();
+        if fraction != 0 {
+            let mut digits = 9;
+            while fraction.is_multiple_of(10) {
+                fraction /= 10;
+                digits -= 1;
+            }
+            write!(f, ".{fraction:0digits$}")?;
+        }
+        f.write_str("Z")
     }
 }
 
@@ -677,6 +790,157 @@ mod tests {
             next: None,
         };
         assert_eq!(last.to_json(), json!({"vcons": [], "next": null}));
+    }
+
+    /// The longest time a catalog holds as RFC 3339: nanoseconds in full.
+    const LONGEST_TIME: OffsetDateTime = datetime!(2262-04-11 23:47:16.854775807 UTC);
+
+    fn listed(n: u32, stored_at: OffsetDateTime, updated_at: OffsetDateTime) -> Listed {
+        Listed {
+            uuid: found_uuid(n),
+            version: VersionId([u8::try_from(n % 256).expect("a byte"); 16]),
+            stored_at,
+            updated_at,
+        }
+    }
+
+    /// Pages of every shape a list answers: empty, one vCon, a full page
+    /// of 100 and of 1,000, with and without a next cursor, times in whole
+    /// seconds, in fractions and at the ends of what a catalog holds.
+    fn shapes() -> Vec<Listing> {
+        let cursor = Cursor {
+            stored_at: 1_766_000_000_123_456_789,
+            uuid: found_uuid(7),
+        };
+        let times = [
+            datetime!(2026-10-25 12:00 UTC),
+            datetime!(2026-10-25 12:30:00.25 UTC),
+            datetime!(2026-10-25 12:30:00.000000001 UTC),
+            datetime!(1677-09-21 00:12:43.145224192 UTC),
+            LONGEST_TIME,
+        ];
+        let full = |count: u32| -> Vec<Listed> {
+            (0..count)
+                .map(|n| {
+                    let at = times[n as usize % times.len()];
+                    listed(n, at, times[(n as usize + 1) % times.len()])
+                })
+                .collect()
+        };
+        vec![
+            Listing {
+                vcons: vec![],
+                next: None,
+            },
+            Listing {
+                vcons: vec![],
+                next: Some(cursor),
+            },
+            Listing {
+                vcons: vec![listed(1, times[0], times[1])],
+                next: None,
+            },
+            Listing {
+                vcons: vec![listed(1, times[0], times[1])],
+                next: Some(cursor),
+            },
+            Listing {
+                vcons: full(100),
+                next: Some(cursor),
+            },
+            Listing {
+                vcons: full(100),
+                next: None,
+            },
+            Listing {
+                vcons: full(1000),
+                next: Some(cursor),
+            },
+        ]
+    }
+
+    /// `GET /vcons` answers `to_body`: byte for byte the text of `to_json`,
+    /// the answer before the body was written with no JSON tree.
+    #[test]
+    fn a_page_body_is_byte_for_byte_the_json_text() {
+        for page in shapes() {
+            let body = page.to_body();
+            let text = page.to_json().to_string();
+            assert_eq!(
+                String::from_utf8(body).expect("UTF-8"),
+                text,
+                "{} vCons, next {:?}",
+                page.vcons.len(),
+                page.next
+            );
+        }
+    }
+
+    /// Every field is ASCII from a fixed alphabet (hex, digits, RFC 3339's
+    /// punctuation, base64url): no value of a page ever needs an escape,
+    /// and no byte of a page is outside ASCII.
+    #[test]
+    fn a_page_body_needs_no_escape_and_is_ascii() {
+        for page in shapes() {
+            let body = page.to_body();
+            assert!(body.is_ascii(), "{} vCons: ASCII", page.vcons.len());
+            assert!(
+                !body.contains(&b'\\'),
+                "{} vCons: no escape",
+                page.vcons.len()
+            );
+        }
+    }
+
+    /// The buffer's size bounds are exact: an entry at the longest times
+    /// takes ENTRY_MOST bytes with its comma, and a page of none with a
+    /// cursor takes BODY_FRAME_MOST.
+    #[test]
+    fn the_body_bounds_are_the_longest_entry_and_frame() {
+        let longest = |count: u32| Listing {
+            vcons: (0..count)
+                .map(|n| listed(n, LONGEST_TIME, LONGEST_TIME))
+                .collect(),
+            next: Some(Cursor {
+                stored_at: i64::MAX,
+                uuid: found_uuid(100),
+            }),
+        };
+        let (none, one, two) = (
+            longest(0).to_body(),
+            longest(1).to_body(),
+            longest(2).to_body(),
+        );
+        assert_eq!(none.len(), BODY_FRAME_MOST, "the frame");
+        assert_eq!(two.len() - one.len(), ENTRY_MOST, "an entry and its comma");
+        assert_eq!(
+            one.len() - none.len(),
+            ENTRY_MOST - 1,
+            "the first entry has no comma"
+        );
+    }
+
+    /// The body is written into one block, sized before the first byte: a
+    /// page of 100 vCons with the longest times allocates once. The JSON
+    /// tree it replaced allocated a block per key, value and entry, and
+    /// raised the server's heap by about 0.5 MB on its first page (gdb
+    /// trace of the perf gate's list workload, main a910bc9).
+    #[test]
+    fn a_full_page_body_is_one_allocation() {
+        let page = Listing {
+            vcons: (0..100)
+                .map(|n| listed(n, LONGEST_TIME, LONGEST_TIME))
+                .collect(),
+            next: Some(Cursor {
+                stored_at: i64::MAX,
+                uuid: found_uuid(100),
+            }),
+        };
+        let before = crate::store::group_tests::allocated();
+        let body = page.to_body();
+        let blocks = crate::store::group_tests::allocated() - before;
+        assert!(!body.is_empty(), "a body");
+        assert_eq!(blocks, 1, "one block for a body of {} bytes", body.len());
     }
 
     /// The columns of the vcon table, with their types, defaults and

@@ -67,6 +67,22 @@ All notable changes to this project are recorded here. The format follows
   - Limit: A crash or restart leaves up to 63 wraps per server counted and
     never made, so a tenant key reaches its rotation limit sooner.
   - Docs: [Durability](https://vcon-server.com/docs/durability/)
+- **A list page costs about 90% fewer allocations and 40% fewer instructions.**
+  - Effect: `GET /vcons` writes its page straight into one buffer; the
+    answer is the same, byte for byte.
+- **The server gives SQLite a page cache of 1.1 MiB at start.**
+  - Effect: The catalogs' pages no longer grow the memory allocator's heap
+    while requests run.
+  - Do: Add 1.1 MiB to a finite `LimitMEMLOCK`.
+  - Limit: Past 256 cached pages, SQLite takes memory from the allocator as
+    before.
+  - Docs:
+    [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
+- **The locked-memory formula counts the S3 and PostgreSQL clients' threads.**
+  - Effect: Each adds up to 10 threads, which the formula left out before.
+  - Do: Add 22 MiB for each to a finite `LimitMEMLOCK`.
+  - Docs:
+    [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
 
 ### Fixed
 

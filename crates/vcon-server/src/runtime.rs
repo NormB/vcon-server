@@ -215,4 +215,26 @@ mod tests {
             "the default on this host"
         );
     }
+
+    /// The S3 and PostgreSQL clients' runtimes are at most 10 threads each,
+    /// which the locked-memory formula counts (operations.md and
+    /// bound-open-tenants.md); before, it counted neither.
+    #[test]
+    fn each_client_runtime_is_at_most_the_10_threads_the_formula_counts() {
+        for (name, threads) in [("S3", S3_CLIENT), ("PostgreSQL", POSTGRES_CLIENT)] {
+            assert_eq!(
+                threads.workers.get() + threads.blocking.get(),
+                10,
+                "{name}: workers and blocking threads"
+            );
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website/content/docs");
+        for page in ["operations.md", "bound-open-tenants.md"] {
+            let text = std::fs::read_to_string(format!("{root}/{page}")).expect("the page");
+            assert!(
+                text.contains("at most 8 blocking threads"),
+                "{page} states the clients' bound"
+            );
+        }
+    }
 }

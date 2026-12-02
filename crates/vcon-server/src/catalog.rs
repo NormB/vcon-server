@@ -349,6 +349,84 @@ impl From<rusqlite::Error> for CatalogError {
     }
 }
 
+/// The slots of the page cache [`initialize`] gives SQLite: the most pages
+/// it holds there before it asks malloc for more. The perf gate's
+/// workloads peaked at 146 pages (1,000 stores into one tenant, its
+/// registry with it; 112 for 500 stores and 1,000 list pages), read with
+/// SQLITE_STATUS_PAGECACHE_OVERFLOW on main a910bc9; 256 is that and 75%
+/// more. Each slot is a page and SQLite's header (4,368 bytes measured),
+/// so the buffer is about 1.07 MiB of locked memory.
+pub const PAGE_CACHE_SLOTS: usize = 256;
+
+/// The catalogs' page: SQLCipher's default page size, which they keep.
+const CATALOG_PAGE: usize = 4096;
+
+/// SQLite's one-time set-up, done once per process:
+///
+/// - its page cache: a buffer of [`PAGE_CACHE_SLOTS`] pages it takes pages
+///   from before malloc. Page-cache growth then grows no malloc arena; it
+///   moved between the main arena and a secondary one between runs of one
+///   binary, about 75 heap-growth steps (mprotect) of 4 KiB each.
+/// - SQLCipher's OpenSSL provider: its tables (about 280 KiB) are made
+///   here, in the main malloc arena when the binary calls this on its main
+///   thread before any other thread starts. Made at the first tenant open,
+///   on a runtime thread, they landed in a secondary arena in some runs,
+///   about 70 more steps (gdb trace of the perf gate's workloads, main
+///   a910bc9, glibc 2.39).
+///
+/// A connection opened without it sets SQLite up itself, with no buffer.
+///
+/// # Errors
+///
+/// The code SQLite answers when it cannot take the buffer or set itself
+/// up; every later call answers the same.
+pub fn initialize() -> Result<(), i32> {
+    static DONE: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
+    *DONE.get_or_init(|| {
+        let mut header: std::ffi::c_int = 0;
+        // SAFETY: SQLITE_CONFIG_PCACHE_HDRSZ writes one int through the
+        // pointer, which is to a live int; SQLite takes it at any time.
+        let rc = unsafe {
+            rusqlite::ffi::sqlite3_config(
+                rusqlite::ffi::SQLITE_CONFIG_PCACHE_HDRSZ,
+                &raw mut header,
+            )
+        };
+        if rc != rusqlite::ffi::SQLITE_OK {
+            return Err(rc);
+        }
+        let header = usize::try_from(header).map_err(|_| rusqlite::ffi::SQLITE_ERROR)?;
+        // SQLite wants each slot 8-byte aligned; u64s are.
+        let slot = (CATALOG_PAGE + header).next_multiple_of(8);
+        // Kept until the process ends: SQLite holds it from now on.
+        let buffer: &'static mut [u64] =
+            Box::leak(vec![0_u64; slot / 8 * PAGE_CACHE_SLOTS].into_boxed_slice());
+        let (slot, slots) = (
+            std::ffi::c_int::try_from(slot).map_err(|_| rusqlite::ffi::SQLITE_ERROR)?,
+            std::ffi::c_int::try_from(PAGE_CACHE_SLOTS).map_err(|_| rusqlite::ffi::SQLITE_ERROR)?,
+        );
+        // SAFETY: the buffer lives for the rest of the process and holds
+        // `slots` slots of `slot` bytes, as SQLITE_CONFIG_PAGECACHE needs.
+        let rc = unsafe {
+            rusqlite::ffi::sqlite3_config(
+                rusqlite::ffi::SQLITE_CONFIG_PAGECACHE,
+                buffer.as_mut_ptr().cast::<std::ffi::c_void>(),
+                slot,
+                slots,
+            )
+        };
+        if rc != rusqlite::ffi::SQLITE_OK {
+            return Err(rc);
+        }
+        // SAFETY: sqlite3_initialize takes no argument and may be called
+        // from any thread.
+        match unsafe { rusqlite::ffi::sqlite3_initialize() } {
+            rusqlite::ffi::SQLITE_OK => Ok(()),
+            code => Err(code),
+        }
+    })
+}
+
 /// Opens the catalog at `path` under `key`, making it with `schema` if it
 /// is new.
 pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogError> {
