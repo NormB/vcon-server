@@ -311,7 +311,7 @@ It logs `serving` once it listens, then the first purge sweep's line, a line
 per request, and `stopped` after SIGTERM or SIGINT. The audit checkpoint
 job logs an `audit_checkpoint n=<n> root=<hex> hash=<hex>` line from
 `vcon_server::tenants::checkpoint` each time it signs a server checkpoint,
-which can be at start, before or after the sweep's line (see
+the first one `audit.checkpoint_interval` after the start (see
 [checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)).
 Wait for the sweep's line, which comes after `serving`, and show the lines
 of `serve`:

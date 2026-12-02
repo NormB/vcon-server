@@ -433,7 +433,8 @@ done
 
 Each answers `Content-Type: application/jsonl`, oldest first. The server
 makes a checkpoint of each log that has new records every
-`audit.checkpoint_interval` (see [configuration](@/docs/configuration.md)).
+`audit.checkpoint_interval` (see [configuration](@/docs/configuration.md)),
+the first one that interval after it starts.
 
 - A checkpoint line holds `n` (the records it covers), `at`, `key_id`,
   `payload` and `signature` (hex), and `frontier` (the subtree roots, hex).

@@ -361,9 +361,11 @@ async fn serve_opened(
         tracing::info!(operator_listen = %operator_bound, "the operator listener is bound");
     }
     tracing::info!(listen = %bound, "serving");
-    // The background jobs, each at start and then its interval after each
-    // run ends, until the server stops: the purge sweep, the pack run with
-    // Parquet storage, the audit checkpoint run and the rotation warning. On
+    // The background jobs, each at start (the audit checkpoint run one
+    // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after
+    // each run ends, until the server stops: the purge sweep, the pack run
+    // with Parquet storage, the audit checkpoint run and the rotation
+    // warning. On
     // a database that several servers serve, the sweep, the pack run and the
     // checkpoint run are done by the one that holds the job's lease.
     let (swept, default) = (tenants.clone(), config.retention_default);
@@ -388,8 +390,9 @@ async fn serve_opened(
     }
     let (signed, audit) = (tenants.clone(), config.audit.clone());
     let ttl = lease_for(audit.checkpoint_interval);
-    jobs.push(Background::start(
+    jobs.push(Background::start_from(
         "audit checkpoint",
+        CHECKPOINT_FIRST_RUN,
         audit.checkpoint_interval,
         move |stopping| {
             lead_checkpoint(&signed, &audit, ttl, stopping);
@@ -500,12 +503,24 @@ impl Background {
         interval: Duration,
         work: impl Fn(&dyn Fn() -> bool) + Send + Sync + 'static,
     ) -> Background {
+        Background::start_from(name, FirstRun::AtStart, interval, work)
+    }
+
+    /// [`Background::start`], with the first run at start or one interval
+    /// after it.
+    fn start_from(
+        name: &'static str,
+        first: FirstRun,
+        interval: Duration,
+        work: impl Fn(&dyn Fn() -> bool) + Send + Sync + 'static,
+    ) -> Background {
         let stopping = Arc::new(AtomicBool::new(false));
         let running = Arc::new(AtomicBool::new(false));
         let (tell, told) = tokio::sync::oneshot::channel::<()>();
         let work = Arc::new(work);
         let (asked, busy) = (stopping.clone(), running.clone());
-        let task = tokio::spawn(every(
+        let task = tokio::spawn(every_from(
+            first,
             interval,
             async {
                 let _ = told.await;
@@ -857,15 +872,50 @@ pub struct SweepReport {
     pub failed: u64,
 }
 
+/// When a background job's first run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstRun {
+    /// At once, as the server starts.
+    AtStart,
+    /// One interval after the server starts.
+    AfterInterval,
+}
+
+/// The audit checkpoint job's first run. Not at start: a run there takes
+/// a blocking thread while the first requests are answered, so how many
+/// threads a start makes would depend on timing (the perf gate counts
+/// them). The start's own audit check reads the checkpoints already made.
+pub const CHECKPOINT_FIRST_RUN: FirstRun = FirstRun::AfterInterval;
+
 /// Runs `job` at once, then again `interval` after each run ends, until
 /// `shutdown` completes. A run going when it does is awaited to its end,
 /// so whoever awaits `every` waits for the run; no run begins after it.
-pub async fn every<F, Fut>(interval: Duration, shutdown: impl Future<Output = ()>, mut job: F)
+pub async fn every<F, Fut>(interval: Duration, shutdown: impl Future<Output = ()>, job: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = ()>,
 {
+    every_from(FirstRun::AtStart, interval, shutdown, job).await;
+}
+
+/// [`every`], with the first run at start or one interval after it.
+pub async fn every_from<F, Fut>(
+    first: FirstRun,
+    interval: Duration,
+    shutdown: impl Future<Output = ()>,
+    mut job: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = ()>,
+{
     tokio::pin!(shutdown);
+    if first == FirstRun::AfterInterval {
+        tokio::select! {
+            biased;
+            () = &mut shutdown => return,
+            () = tokio::time::sleep(interval) => {}
+        }
+    }
     loop {
         tokio::select! {
             biased;
@@ -2106,6 +2156,93 @@ mod tests {
             );
             assert_eq!(kept(&f.tenants, fine), 0);
             assert_eq!(kept(&f.tenants, damaged), 1, "left for a later sweep");
+        }
+
+        // The audit checkpoint job's first run waits one interval: a run at
+        // start took a blocking thread while the first requests were
+        // answered, so how many threads a start made depended on timing,
+        // and the perf gate's thread count fell from 10 to 9 between two
+        // workloads (CI on the audit-chain pull request; locally 19 to 21
+        // threads over three runs of each workload, where main made 18 or
+        // 19 and its base always 18).
+        #[test]
+        fn the_checkpoint_job_runs_first_one_interval_after_start() {
+            assert_eq!(
+                crate::serve::CHECKPOINT_FIRST_RUN,
+                crate::serve::FirstRun::AfterInterval,
+                "not at start, with the first requests"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn every_after_runs_first_after_one_interval_then_each_interval_until_shutdown() {
+            let runs = Arc::new(AtomicUsize::new(0));
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let counted = runs.clone();
+            let task = tokio::spawn(crate::serve::every_from(
+                crate::serve::FirstRun::AfterInterval,
+                Duration::from_secs(60),
+                async move {
+                    let _ = stopped.await;
+                },
+                move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    async {}
+                },
+            ));
+            let settle = || async {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+            };
+
+            settle().await;
+            assert_eq!(runs.load(Ordering::SeqCst), 0, "none at start");
+            tokio::time::advance(Duration::from_secs(59)).await;
+            settle().await;
+            assert_eq!(runs.load(Ordering::SeqCst), 0, "none before the interval");
+            tokio::time::advance(Duration::from_secs(1)).await;
+            settle().await;
+            assert_eq!(
+                runs.load(Ordering::SeqCst),
+                1,
+                "the first after one interval"
+            );
+            tokio::time::advance(Duration::from_secs(60)).await;
+            settle().await;
+            assert_eq!(runs.load(Ordering::SeqCst), 2, "then each interval");
+
+            stop.send(()).expect("still running");
+            task.await.expect("ends on shutdown");
+            tokio::time::advance(Duration::from_secs(600)).await;
+            assert_eq!(runs.load(Ordering::SeqCst), 2, "none after shutdown");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn every_after_stopped_before_the_interval_never_runs() {
+            let runs = Arc::new(AtomicUsize::new(0));
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let counted = runs.clone();
+            let task = tokio::spawn(crate::serve::every_from(
+                crate::serve::FirstRun::AfterInterval,
+                Duration::from_secs(60),
+                async move {
+                    let _ = stopped.await;
+                },
+                move || {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    async {}
+                },
+            ));
+            tokio::time::advance(Duration::from_secs(30)).await;
+            stop.send(()).expect("still running");
+            task.await.expect("ends on shutdown");
+            tokio::time::advance(Duration::from_secs(600)).await;
+            assert_eq!(
+                runs.load(Ordering::SeqCst),
+                0,
+                "stopped before its first run"
+            );
         }
 
         #[tokio::test(start_paused = true)]
