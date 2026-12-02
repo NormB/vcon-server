@@ -127,8 +127,86 @@ class Server:
         self.httpd.server_close()
 
 
-def run(*args, timeout=60):
-    return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, timeout=timeout)
+def run(*args, timeout=60, env=None):
+    return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, timeout=timeout, env=env)
+
+
+# ---------------------------------------------------------------------------
+# The virtual clock (FETCH-PINNED-TEST-WALL-CLOCK)
+#
+# fetch-pinned.sh retries only while the time spent so far plus the next
+# delay fits the budget, and the time spent includes starting curl. On
+# 2026-12-02 test_618_for_the_whole_budget_exits_1_not_4 failed at host load
+# 32: its first attempt took 0.317 s against a 0.1 s budget of wall-clock
+# time, so no retry fitted and "attempts >= 2" failed. The count depended on
+# the host's load, not on the script.
+#
+# The script reads time only through `date` (now_ms) and waits only through
+# `sleep`. These stubs, put first on PATH, keep both on a clock in a file:
+# `sleep D` adds D and returns at once, and every `date` read adds STEP ms
+# after it answers, which stands for the cost of one attempt. A count
+# asserted on this clock is the same at any load. sipnab's test of its copy
+# of the script uses the same stubs.
+# ---------------------------------------------------------------------------
+
+REAL_DATE = shutil.which("date")
+VCLOCK_START_MS = 1_700_000_000_000
+
+DATE_STUB = f"""#!/usr/bin/env bash
+case "$*" in
+  +%s%3N | +%s) ;;
+  *) exec {REAL_DATE} "$@" ;;
+esac
+read -r t < "$VCLOCK"
+if [ "$1" = +%s ]; then echo $((t / 1000)); else echo "$t"; fi
+echo $((t + ${{VCLOCK_STEP_MS:-0}})) > "$VCLOCK"
+"""
+
+SLEEP_STUB = """#!/usr/bin/env bash
+v=$1 int=${1%%.*} frac=""
+if [ "$int" != "$v" ]; then frac=${v#*.}; fi
+while [ ${#frac} -lt 3 ]; do frac="${frac}0"; done
+read -r t < "$VCLOCK"
+echo $((t + 10#${int:-0} * 1000 + 10#${frac:0:3})) > "$VCLOCK"
+echo "$v" >> "$VCLOCK.sleeps"
+"""
+
+
+class Clock:
+    """The stubs and the clock file, in a directory of their own."""
+
+    def __init__(self, base):
+        self.dir = base / "vclock-bin"
+        self.dir.mkdir()
+        self.file = base / "vclock"
+        self.file.write_text(f"{VCLOCK_START_MS}\n")
+        for name, body in (("date", DATE_STUB), ("sleep", SLEEP_STUB)):
+            stub = self.dir / name
+            stub.write_text(body)
+            stub.chmod(0o755)
+
+    def env(self, step_ms=0, extra_path=None):
+        e = dict(os.environ)
+        path = [str(self.dir)] + ([str(extra_path)] if extra_path else [])
+        e["PATH"] = os.pathsep.join(path + [e.get("PATH", "")])
+        e["VCLOCK"] = str(self.file)
+        e["VCLOCK_STEP_MS"] = str(step_ms)
+        return e
+
+    def sleeps(self):
+        f = pathlib.Path(f"{self.file}.sleeps")
+        return f.read_text().split() if f.exists() else []
+
+
+def slow_curl(base, seconds):
+    """A curl on PATH that waits SECONDS of real time before each attempt:
+    what a process start costs on a loaded host, made certain."""
+    d = base / "slow-curl-bin"
+    d.mkdir()
+    stub = d / "curl"
+    stub.write_text(f"#!/usr/bin/env bash\n{shutil.which('sleep')} {seconds}\nexec {shutil.which('curl')} \"$@\"\n")
+    stub.chmod(0o755)
+    return d
 
 
 def free_port():
@@ -459,12 +537,50 @@ class Edge(Case):
         took = time.monotonic() - start
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertLess(took, 1.7 + 5)
-        # The delays are 0.2, 0.4, 0.4, 0.4 (1.4 s), and another 0.4 would
-        # pass 1.7, so at most 5 attempts. The budget counts the time the
-        # attempts take too, so a loaded machine fits fewer (CI's hooks job
-        # made 3 or 4 on 2026-11-09): the count is a bound, not a number.
-        self.assertGreaterEqual(self.server.hits("/a"), 2)
+        # Real time, on purpose: this test is the bound on the whole run.
+        # Load only adds time, so it can only lower the count; the bound is
+        # an upper one. The exact count is held on the virtual clock by
+        # test_the_attempts_are_the_ones_the_schedule_allows_at_any_load: a
+        # lower bound here failed whenever one attempt took 1.5 s.
         self.assertLessEqual(self.server.hits("/a"), 5)
+
+    def test_the_attempts_are_the_ones_the_schedule_allows_at_any_load(self):
+        # The delays are 0.2, 0.4, 0.4 and 0.4 (1.4 s); another 0.4 would
+        # pass 1.7, so five attempts. Every curl is 1.6 s late in real time,
+        # which on the wall clock left room for one attempt only.
+        url = self.server.plan("/a", {"status": 504})
+        clock = Clock(self.dir)
+        r = run("--url", url, "--sha256", SHA, "--dest", str(self.dest),
+                "--first-delay", "0.2", "--max-delay", "0.4", "--budget", "1.7",
+                "--attempt-timeout", "5", "--connect-timeout", "2",
+                env=clock.env(extra_path=slow_curl(self.dir, 1.6)))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 5, r.stderr)
+        self.assertEqual(clock.sleeps(), ["0.2", "0.4", "0.4", "0.4"], r.stderr)
+
+    def test_the_script_reads_its_time_through_date(self):
+        # If the script read time any other way (EPOCHREALTIME, say), the
+        # virtual clock would be bypassed and the counts above would depend
+        # on the load again. A first attempt that costs 1 s on the virtual
+        # clock leaves no room in a 0.5 s budget.
+        url = self.server.plan("/a", {"status": 503})
+        clock = Clock(self.dir)
+        r = run("--url", url, "--sha256", SHA, "--dest", str(self.dest),
+                "--first-delay", "0.05", "--budget", "0.5", env=clock.env(step_ms=1000))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 1, r.stderr)
+        self.assertIn("1 attempt ", r.stderr)
+
+    def test_the_script_waits_through_sleep(self):
+        # A 30 s first delay on the virtual clock returns at once; a script
+        # that waited any other way would pass the 10 s subprocess timeout.
+        url = self.server.plan("/a", {"status": 503}, {})
+        clock = Clock(self.dir)
+        r = run("--url", url, "--sha256", SHA, "--dest", str(self.dest),
+                "--first-delay", "30", "--max-delay", "30", "--budget", "40",
+                env=clock.env(), timeout=10)
+        self.assertPinned(r)
+        self.assertEqual(clock.sleeps(), ["30"])
 
     def test_a_destination_path_with_spaces_works(self):
         dest = self.dir / "a dir" / "the tool.tar.gz"
@@ -569,10 +685,17 @@ class UnknownStatus(Case):
         self.assertIn("(HTTP 203)", r.stdout)
 
     def test_618_for_the_whole_budget_exits_1_not_4(self):
+        # On the virtual clock, with every curl 0.317 s late in real time
+        # (the attempt that failed this test at load 32 on 2026-12-02): the
+        # delays 0.01, 0.02 and 0.04 fit the 0.1 s budget and 0.05 more does
+        # not, so exactly four attempts at any load.
         url = self.server.plan("/a", {"status": 618})
-        r = self.fetch(url, extra=[*FAST, "--budget", "0.1"])
+        clock = Clock(self.dir)
+        env = clock.env(extra_path=slow_curl(self.dir, 0.317))
+        r = run("--url", url, "--sha256", SHA, "--dest", str(self.dest), *FAST, "--budget", "0.1", env=env)
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertGreaterEqual(self.server.hits("/a"), 2, r.stderr)
+        self.assertEqual(self.server.hits("/a"), 4, r.stderr)
+        self.assertEqual(clock.sleeps(), ["0.01", "0.02", "0.04"], r.stderr)
         self.assertIn("HTTP 618", r.stderr)
         self.assertIn("re-run", r.stderr)
         self.assertFalse(self.dest.exists())
