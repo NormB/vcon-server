@@ -15,8 +15,31 @@ use crate::ids::TenantId;
 const LOG: Log = Log::Tenant(TenantId([0x44; 16]));
 const START: OffsetDateTime = datetime!(2026-10-23 12:00:00 UTC);
 
+/// `text` as a `&'static str`, which a record of the chain borrows for its
+/// fields. Each distinct text is kept once for the whole test run, in
+/// `TEXTS`, so the memory stays reachable from a static: LeakSanitizer
+/// reports only memory nothing points to, and CI's AddressSanitizer job
+/// failed on the bare `Box::leak` of every call this replaces.
 fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
+    static TEXTS: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut texts = TEXTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(kept) = texts.get(text.as_str()) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(text.into_boxed_str());
+    texts.insert(kept);
+    kept
+}
+
+#[test]
+fn a_text_kept_twice_is_the_same_text() {
+    let first = leak("urn:uuid:kept".to_owned());
+    let second = leak("urn:uuid:kept".to_owned());
+    assert_eq!(first, second, "the same text");
+    assert!(std::ptr::eq(first, second), "kept once, not a second copy");
 }
 
 /// The time `seconds` after the start, as a record holds it.
