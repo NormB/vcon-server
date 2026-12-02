@@ -38,7 +38,7 @@
     },
     "list.allocations": {
       "tolerance": 0.005,
-      "value": 2703.381
+      "value": 284.62
     },
     "list.fsyncs": {
       "slack": 0.003,
@@ -47,7 +47,7 @@
     },
     "list.instructions": {
       "tolerance": 0.01,
-      "value": 3768468.563
+      "value": 2698305.702
     },
     "list.mprotects": {
       "slack": 0.309,
