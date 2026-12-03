@@ -1889,6 +1889,10 @@ local path that does not exist or leaves the repository.
   project decides;
   [MAINTAINERS.md](https://github.com/NormB/vcon-server/blob/main/MAINTAINERS.md)
   lists the maintainers.
+- **AI coding agents:**
+  [AI_POLICY.md](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md)
+  says how they take part in the work, who is responsible for what merges,
+  and which gates every change passes.
 - **A new dependency or version:** take it as soon as it is released.
   Dependabot proposes it at once (no `cooldown` in
   `.github/dependabot.yml`; `scripts/check_dependabot.py` fails on one).

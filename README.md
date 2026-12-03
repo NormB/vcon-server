@@ -185,7 +185,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Every commit carries a DCO
 sign-off ([Signing off commits](CONTRIBUTING.md#signing-off-commits)); the
 [Contributor License Agreement](CLA.md) retired on 2026-11-18, and
 contributions made before that day were made under it. [GOVERNANCE.md](GOVERNANCE.md) says who decides and how, and
-[MAINTAINERS.md](MAINTAINERS.md) lists the maintainers.
+[MAINTAINERS.md](MAINTAINERS.md) lists the maintainers. [AI_POLICY.md](AI_POLICY.md)
+says how AI coding agents take part in the work and which gates every
+change passes.
 
 Enable the repository's git hooks once per clone:
 

@@ -1,6 +1,6 @@
 //! The governance documents: GOVERNANCE.md, MAINTAINERS.md,
-//! .github/CODEOWNERS, the starter-task issue form and the pages that link
-//! them.
+//! .github/CODEOWNERS, the starter-task issue form, AI_POLICY.md and the
+//! pages that link them.
 //!
 //! GOVERNANCE.md states facts only. Its section "If the maintainer is
 //! unavailable" names no successor and makes no promise the owner has not
@@ -782,6 +782,43 @@ fn the_development_page_links_governance() {
     assert!(
         links_to(&section(&page, "Contributing"), "GOVERNANCE.md"),
         "development.md's Contributing does not link GOVERNANCE.md"
+    );
+}
+
+/// The project's statement on AI coding agents.
+const AI_POLICY: &str = "AI_POLICY.md";
+
+/// The manifesto AI_POLICY.md says the project follows.
+const MANIFESTO: &str = "https://www.slopmanifesto.com/";
+
+#[test]
+fn every_relative_link_of_the_ai_policy_resolves() {
+    let findings = link_findings(&root(), AI_POLICY, &read(AI_POLICY));
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn the_ai_policy_links_the_manifesto() {
+    assert!(
+        links(&read(AI_POLICY)).iter().any(|t| t == MANIFESTO),
+        "{AI_POLICY} does not link {MANIFESTO}"
+    );
+}
+
+#[test]
+fn the_readme_links_the_ai_policy() {
+    assert!(
+        links_to(&read("README.md"), AI_POLICY),
+        "README.md does not link {AI_POLICY}"
+    );
+}
+
+#[test]
+fn the_development_page_links_the_ai_policy() {
+    let page = read(LINKING_PAGES[2]);
+    assert!(
+        links_to(&section(&page, "Contributing"), AI_POLICY),
+        "development.md's Contributing does not link {AI_POLICY}"
     );
 }
 
