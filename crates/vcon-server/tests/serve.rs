@@ -1494,10 +1494,13 @@ async fn serve_holds_as_many_connections_at_once_as_the_configuration_says() {
     assert!(text.contains("connections = 1"), "the key was written");
     assert!(text.contains("handshake = 2"), "the key was written");
     std::fs::write(&s.config, text).expect("write");
-    let started = start(serve(&s));
+    let mut started = start(serve(&s));
     let _silent = std::net::TcpStream::connect(started.addr).expect("connects");
-    // Time for the listener to take the silent connection.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The listener has taken the silent connection once it finds its one
+    // place held, which it logs.
+    started
+        .line_with("the listener is full", Duration::from_secs(10))
+        .expect("the silent connection holds the one place");
     let begun = Instant::now();
     let answer = started
         .client(&s)
@@ -4448,8 +4451,15 @@ mod operator_listener {
         let mut started = start(serve(&s));
         let (tenant_addr, operator_addr) = (started.addr, operator_addr(&mut started));
         let _silent = std::net::TcpStream::connect(tenant_addr).expect("connects");
-        // Time for the tenant listener to take the silent connection.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The tenant listener has taken the silent connection once it
+        // finds its one place held, which it logs with its address.
+        let line = started
+            .line_with("the listener is full", Duration::from_secs(10))
+            .expect("the silent connection holds the tenant listener's place");
+        assert!(
+            line.contains(&format!("listener={tenant_addr}")),
+            "the tenant listener is the full one: {line}"
+        );
         let begun = Instant::now();
         assert_eq!(
             get(&s.pem, operator_addr, "/key", &operator).await.0,

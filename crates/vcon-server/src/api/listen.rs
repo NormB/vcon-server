@@ -472,6 +472,11 @@ mod tests {
     struct Failing {
         socket: TcpListener,
         failures: Mutex<VecDeque<io::Error>>,
+        /// How many times the server has asked it for a connection: the
+        /// server asks only with a place in hand, so once this counts past
+        /// the connections taken and failures given, the server has dealt
+        /// with each of them and waits for the next.
+        asked: Arc<AtomicUsize>,
         /// How many connections it has handed over.
         taken: Arc<AtomicUsize>,
         /// A second descriptor of each socket it handed over, so a test
@@ -484,6 +489,7 @@ mod tests {
 
     impl Accept for Failing {
         async fn accept(&self) -> io::Result<TcpStream> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
             let failure = self.failures.lock().expect("the failures").pop_front();
             match failure {
                 Some(failure) => Err(failure),
@@ -519,14 +525,34 @@ mod tests {
     /// The longest a test waits for the server to do what it should.
     const PATIENCE: Duration = Duration::from_secs(20);
 
-    /// A short limit: long enough to be told from no wait at all.
+    /// A short limit: long enough to be told from no wait at all. Tests use
+    /// it where the time itself is what they test (a limit, a pause, a
+    /// client that is slow on purpose). Where a test needs the server to
+    /// have reached a state, it waits for that state with [`until`].
     const SHORT: Duration = Duration::from_millis(300);
+
+    /// Waits until `done` holds, checking it each millisecond, and fails
+    /// the test naming `what` when it still does not after [`PATIENCE`].
+    /// On these tests' one-thread runtime, the server's task has run to
+    /// its next wait by the time the check sees its counter move.
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !done() {
+            assert!(
+                Instant::now() < end,
+                "{what} did not happen within {PATIENCE:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
 
     struct Running {
         addr: SocketAddr,
         pem: String,
         stop: Option<tokio::sync::oneshot::Sender<()>>,
         server: tokio::task::JoinHandle<io::Result<()>>,
+        /// How many times the server asked the listener for a connection.
+        asked: Arc<AtomicUsize>,
         /// How many connections the listener has taken.
         taken: Arc<AtomicUsize>,
         /// How many times the listener found every place held.
@@ -539,6 +565,10 @@ mod tests {
     impl Running {
         fn taken(&self) -> usize {
             self.taken.load(Ordering::SeqCst)
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::SeqCst)
         }
 
         /// TCP_NODELAY on the server's side of each connection taken so
@@ -661,12 +691,14 @@ mod tests {
         let tls = crate::api::tls_config(&cert, &key).expect("loads");
         let socket = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = socket.local_addr().expect("addr");
+        let asked = Arc::new(AtomicUsize::new(0));
         let taken = Arc::new(AtomicUsize::new(0));
         let full = Arc::new(AtomicUsize::new(0));
         let kept = Arc::new(Mutex::new(Vec::new()));
         let listener = Failing {
             socket,
             failures: Mutex::new(failures.into()),
+            asked: asked.clone(),
             taken: taken.clone(),
             kept: kept.clone(),
             keep,
@@ -719,6 +751,7 @@ mod tests {
             pem,
             stop: Some(stop),
             server,
+            asked,
             taken,
             full,
             kept,
@@ -875,8 +908,11 @@ mod tests {
     #[tokio::test]
     async fn a_stop_during_the_pause_ends_serving_at_once() {
         let s = running(NEVER, vec![out_of_descriptors()]).await;
-        // Time for the failure to be met and the hour's pause to start.
-        tokio::time::sleep(SHORT).await;
+        // The first ask meets the failure, and the server goes straight on
+        // into the hour's pause, with no wait between: once the ask is
+        // counted, the pause has begun.
+        until("the failure is met", || s.asked() >= 1).await;
+        assert_eq!(s.taken(), 0, "the failure was the only answer so far");
         let started = Instant::now();
         s.stopped().await.expect("serving ended without an error");
         assert!(
@@ -892,11 +928,17 @@ mod tests {
             ..NEVER
         };
         let s = running(limits, vec![out_of_descriptors()]).await;
-        tokio::time::sleep(SHORT).await;
+        // A second ask comes only after the failure and its pause; a server
+        // that returned the failure finishes instead.
+        until("a second ask, or the server's end", || {
+            s.asked() >= 2 || s.server.is_finished()
+        })
+        .await;
         assert!(
             !s.server.is_finished(),
             "the server is still serving after the failure"
         );
+        assert_eq!(s.asked(), 2, "it asked again after the failure");
         s.stopped().await.expect("serving ended without an error");
     }
 
@@ -1692,8 +1734,10 @@ mod tests {
         let limits = ConnectionLimits { max: 1, ..NEVER };
         let s = running(limits, vec![]).await;
         let silent = s.tcp().await;
-        // Time for the listener to take the silent connection.
-        tokio::time::sleep(SHORT).await;
+        until("the listener takes the silent connection", || {
+            s.taken() == 1
+        })
+        .await;
         assert!(
             taken_within(&s, SHORT * 2).await.is_none(),
             "the one place is held"
@@ -1733,7 +1777,8 @@ mod tests {
         let s = running(limits, vec![]).await;
         let _held = s.tls(b"http/1.1").await;
         let _waiting = s.tcp().await;
-        tokio::time::sleep(SHORT).await;
+        // The stop must reach a listener that waits for a place.
+        until("the listener finds its one place held", || s.full() == 1).await;
         s.stopped().await.expect("serving ended without an error");
     }
 
@@ -2448,7 +2493,14 @@ mod tests {
         let s = running(limits, vec![]).await;
         let _first = s.tls(b"http/1.1").await;
         let _second = s.tls(b"http/1.1").await;
-        tokio::time::sleep(SHORT).await;
+        // The listener asks for a third connection only after it has
+        // looked for a free place for it: from then on, a listener that
+        // found itself full would have said so.
+        until("the listener asks for a third connection", || {
+            s.asked() == 3
+        })
+        .await;
+        assert_eq!(s.taken(), 2, "two were taken");
         assert_eq!(s.full(), 0, "two of three places are held");
         s.stopped().await.expect("serving ended without an error");
     }
@@ -2457,14 +2509,21 @@ mod tests {
     async fn a_listener_at_its_limit_is_found_full_once() {
         let limits = ConnectionLimits { max: 2, ..NEVER };
         let s = running(limits, vec![]).await;
-        let _first = s.tls(b"http/1.1").await;
+        let first = s.tls(b"http/1.1").await;
         let _second = s.tls(b"http/1.1").await;
-        tokio::time::sleep(SHORT).await;
+        until("the listener finds every place held", || s.full() >= 1).await;
         assert_eq!(s.full(), 1, "every place is held");
         // More that wait add nothing: it is the same time of being full.
+        // Freeing one place then lets exactly one of them in, and the
+        // listener is full a second time: a count past 2 is one the
+        // waiting connections added.
         let _waiting = [s.tcp().await, s.tcp().await, s.tcp().await];
-        tokio::time::sleep(SHORT).await;
-        assert_eq!(s.full(), 1, "still the one time");
+        drop(first);
+        until("a waiting connection takes the freed place", || {
+            s.taken() == 3 && s.full() >= 2
+        })
+        .await;
+        assert_eq!(s.full(), 2, "once for each time it filled");
         s.stopped().await.expect("serving ended without an error");
     }
 
@@ -2473,12 +2532,12 @@ mod tests {
         let limits = ConnectionLimits { max: 1, ..NEVER };
         let s = running(limits, vec![]).await;
         for time in 1..=3 {
+            // The handshake ends only once the listener has taken the
+            // connection, so the place freed before it is seen by then.
             let held = s.tls(b"http/1.1").await;
-            tokio::time::sleep(SHORT).await;
+            until("the listener finds its one place held", || s.full() >= time).await;
             assert_eq!(s.full(), time, "full for the {time}. time");
             drop(held);
-            // Time for the listener to see the place free.
-            tokio::time::sleep(SHORT).await;
         }
         s.stopped().await.expect("serving ended without an error");
     }
@@ -2491,7 +2550,8 @@ mod tests {
             ..NEVER
         };
         let s = running(limits, vec![out_of_descriptors(), out_of_descriptors()]).await;
-        tokio::time::sleep(SHORT).await;
+        // A third ask follows both failures, each with its place given back.
+        until("a third ask after two failures", || s.asked() == 3).await;
         assert_eq!(s.full(), 0, "no connection is held");
         s.stopped().await.expect("serving ended without an error");
     }
