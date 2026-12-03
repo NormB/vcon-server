@@ -612,6 +612,12 @@ jobs:
     name: perf gate, counts per operation
     timeout-minutes: 40
     runs-on: ubuntu-24.04
+    # DIAGNOSTIC ONLY (scratch PR, never merged): the gate's own steps on
+    # eight runners at once, for the baseline's median.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -650,7 +656,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: perf-measured
+          name: perf-measured-${{ matrix.runner }}
           path: perf-measured.json
           retention-days: 90
           if-no-files-found: ignore
