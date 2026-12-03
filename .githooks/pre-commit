@@ -96,6 +96,10 @@ isolated python3 -I scripts/test_apt_get_retry.py
 isolated python3 -I scripts/test_wait_for_s3.py
 isolated python3 -I scripts/test_fetch_pinned.py
 isolated python3 -I scripts/test_make_format_fixtures.py
+# The one list of releases (scripts/docs-test-pins.txt), and the size
+# tables and ranges the docs state from it and from the fixtures.
+isolated python3 -I scripts/test_release_list.py
+python3 -I scripts/release_list.py check
 isolated python3 -I scripts/test_check_action_pins.py
 python3 -I scripts/check_action_pins.py
 isolated scripts/test-retry.sh

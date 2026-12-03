@@ -225,7 +225,8 @@ that CI's scan job runs (`scripts/check_hook_steps.py`,
 `scripts/check_runner_images.py`, `scripts/check_changelog.py`,
 `scripts/check_test_runner.py`, `scripts/ci_success.py check`,
 `scripts/clippy_features.py check`, `scripts/check_dependabot.py --walk`,
-`scripts/check_test_names.py --walk` and `scripts/check_glibc.py --docs .`) and the
+`scripts/check_test_names.py --walk`, `scripts/check_glibc.py --docs .` and
+`scripts/release_list.py check`) and the
 how-to runner's own tests, which read the how-to pages
 (`scripts/test_docs_test.py`), and runs `scripts/rustfmt.sh --check`,
 `scripts/check_style.py --walk`, the rules of the how-to pages

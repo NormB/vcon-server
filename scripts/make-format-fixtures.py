@@ -46,6 +46,7 @@ versions and the manifest.
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -65,11 +66,17 @@ PINS = ROOT / "scripts" / "docs-test-pins.txt"
 FETCH = ROOT / "scripts" / "fetch-pinned.sh"
 OUT = ROOT / "crates" / "vcon-server" / "tests" / "data" / "formats"
 
-# Every release whose data directory this build must open. 0.3.0 and
-# earlier are not here: 0.4.0 is the first release the rule covers.
-RELEASES = ("0.4.0", "0.4.1", "0.4.2", "0.4.3", "0.4.4", "0.4.5", "0.4.6", "0.4.7", "0.4.8", "0.4.9",
-            "0.4.10", "0.4.11", "0.4.12", "0.4.13", "0.4.14", "0.4.15", "0.4.16", "0.4.17",
-            "0.4.18", "0.4.19", "0.4.20")
+# No bytecode beside the scripts for the module loaded by path
+# (scripts/test_no_bytecode.py).
+sys.dont_write_bytecode = True
+
+# Every release whose data directory this build must open: the one list,
+# scripts/release_list.py, read from the pins (0.4.0 on, the first
+# release the rule covers).
+_spec = importlib.util.spec_from_file_location("release_list", ROOT / "scripts" / "release_list.py")
+release_list = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_list)
+RELEASES = release_list.releases(PINS.read_text())
 
 # debian:trixie-slim, as pulled 2026-11-04.
 IMAGE = "debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
@@ -261,17 +268,15 @@ def has_users(help_text):
     return any(line.split()[:1] == ["user"] for line in help_text.splitlines())
 
 
-def tree_bytes(path):
-    """The total size of the regular files under `path`."""
-    return sum(p.stat().st_size for p in pathlib.Path(path).rglob("*") if p.is_file())
+# The size of a fixture: the one function for it, in scripts/release_list.py.
+tree_bytes = release_list.tree_bytes
 
 
 # ---- The PostgreSQL fixtures (--postgres). ----
 
 # The releases whose binaries have the `postgres` feature: every release
-# from 0.4.6 on (`strings` finds tokio-postgres in 0.4.6's binary and in
-# none before it), so a release added to RELEASES is added here too.
-PG_RELEASES = RELEASES[RELEASES.index("0.4.6"):]
+# from 0.4.6 on (release_list.PG_FIRST).
+PG_RELEASES = release_list.postgres_releases(RELEASES)
 
 # The images of CI's backends-postgres job: PostgreSQL 16.15, the oldest
 # major CI runs, so its pg_dump loads into each newer one; RustFS 1.0.4.

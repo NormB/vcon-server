@@ -196,7 +196,10 @@ Before you start, you need:
 
 Steps:
 
-1. Add the release to `RELEASES` in `scripts/make-format-fixtures.py`.
+1. Pin the release's archives in `scripts/docs-test-pins.txt`. That file is
+   the one list of releases: `scripts/release_list.py` reads it for the
+   fixture script, the test modules of `tests/formats.rs` and the ranges
+   of the [production checklist](@/docs/production-checklist.md).
 2. Write its data. The script downloads the pinned archive for this host's
    architecture through `scripts/fetch-pinned.sh`, which checks its
    sha256, and runs the binary in throw-away containers:
@@ -213,18 +216,23 @@ Steps:
    python3 -I scripts/make-format-fixtures.py --cache ~/.cache/vcon-format-fixtures --postgres --release 0.4.9
    ```
 
-4. Add a row for the release to the table above, and the lines
-   `release!(release_0_4_9, "0.4.9");` and
-   `pg_release!(pg_release_0_4_9, "0.4.9");` to `tests/formats.rs` (with
-   `older` when it wrote an older `catalog` version than the build).
-5. Commit the new directories with the page and the test.
+4. Add a row for the release to the table of what each release wrote, and
+   write the test modules of `tests/formats.rs` and the checklist's ranges
+   again:
+
+   ```sh
+   python3 -I scripts/release_list.py write
+   ```
+
+5. Commit the new directories with the pins, the pages and the test.
 
 Verify: `cargo test -p vcon-server --test formats` passes; with the
 servers of `scripts/pg-test-server.sh` and an S3 store named in the
 `VCON_TEST_S3_*` variables, so does
 `cargo test -p vcon-server --features postgres,backend-tests --test formats postgres::`.
-The script prints the size of each release's data; state it in the pull
-request.
+`python3 -I scripts/release_list.py check`, which the commit hook runs,
+passes. The script prints the size of each release's data; state it in
+the pull request.
 
 When it does not work:
 

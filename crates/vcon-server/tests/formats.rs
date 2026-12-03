@@ -1774,6 +1774,11 @@ macro_rules! release {
     };
 }
 
+// The test module of each release with a fixture, written by
+// `python3 -I scripts/release_list.py write` from the pinned releases
+// (scripts/docs-test-pins.txt), with `older` from the catalog versions of
+// website/content/docs/on-disk-format.md; the commit hook runs its check.
+// release_list.py: release lines
 release!(release_0_4_0, "0.4.0", older);
 release!(release_0_4_1, "0.4.1", older);
 release!(release_0_4_2, "0.4.2", older);
@@ -1795,6 +1800,7 @@ release!(release_0_4_17, "0.4.17", older);
 release!(release_0_4_18, "0.4.18", older);
 release!(release_0_4_19, "0.4.19", older);
 release!(release_0_4_20, "0.4.20");
+// release_list.py: end
 
 #[test]
 fn the_older_tests_cover_exactly_the_releases_that_wrote_an_older_version() {
@@ -4352,6 +4358,9 @@ macro_rules! pg_release {
     };
 }
 
+// The test module of each PostgreSQL deployment, written as the release
+// lines above are.
+// release_list.py: postgres release lines
 pg_release!(pg_release_0_4_6, "0.4.6");
 pg_release!(pg_release_0_4_7, "0.4.7");
 pg_release!(pg_release_0_4_8, "0.4.8");
@@ -4367,3 +4376,4 @@ pg_release!(pg_release_0_4_17, "0.4.17");
 pg_release!(pg_release_0_4_18, "0.4.18");
 pg_release!(pg_release_0_4_19, "0.4.19");
 pg_release!(pg_release_0_4_20, "0.4.20");
+// release_list.py: end

@@ -404,7 +404,10 @@ git config core.hooksPath .githooks
   Python test module defines a name twice
   (`scripts/check_test_names.py --walk`), and the
   pages state the glibc floor the release is built for
-  (`scripts/check_glibc.py --docs .`). It runs the how-to runner's own
+  (`scripts/check_glibc.py --docs .`), and the parts written from the one
+  release list, the pinned releases, are current
+  (`scripts/release_list.py check`, see
+  [On-disk formats](@/docs/on-disk-format.md)). It runs the how-to runner's own
   tests, which read the how-to pages (`scripts/test_docs_test.py`, about
   25 seconds), and
   `scripts/rustfmt.sh --check`, `scripts/check_style.py --walk`, the rules

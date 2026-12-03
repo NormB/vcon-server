@@ -684,6 +684,13 @@ jobs:
       # (tests/formats.rs opens that data in the test job).
       - name: The on-disk format fixtures' generator
         run: python3 -I scripts/test_make_format_fixtures.py
+      # The one list of releases (the pins), and the docs written from it
+      # and from the fixtures.
+      - name: The release list and the pages written from it
+        run: |
+          set -euo pipefail
+          python3 -I scripts/test_release_list.py
+          python3 -I scripts/release_list.py check
       # A second class or test method of one name replaces the first,
       # whose tests then never run.
       - name: No test module defines a name twice
