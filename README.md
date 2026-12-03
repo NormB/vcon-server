@@ -20,7 +20,7 @@ audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
 [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server).
 
-**Status: 0.4.19 released, not yet for production.** The `vcon` and
+**Status: 0.4.20 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -120,6 +120,21 @@ where each item is described in full:
 - **Catalog schema version 11:** room in `server.sqlite` for a key a key
   backend wrapped; an earlier release refuses a data directory this
   release has opened.
+- **Bounds on open tenants:** idle tenants' Stores closed, and a cap on
+  how many are open, with their keys dropped.
+- **Request rates for each key and each tenant, `[limits.rate]`:** past
+  its rate, a key or a tenant is refused 429.
+- **A storage quota for each tenant, `[limits.quota]`:** a store past a
+  tenant's bytes or vCons is refused 507.
+- **One tenant's own rates and quota:** set by an operator, read by the
+  tenant's administrator.
+- **Catalog schema version 12:** each tenant's storage counter.
+- **Text search:** a tenant's vCons whose text holds a string, in a time
+  window, with nothing indexed.
+- **The hash tree of every audit log:** each record's place and leaf; the
+  catalogs move to schema version 13, PostgreSQL to 18, and an earlier
+  release refuses a data directory this release has opened.
+- **Signed checkpoints of every audit log:** checked again at every start.
 
 ## Install
 

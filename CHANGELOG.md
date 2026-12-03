@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.20] - 2026-12-03
+
 ### Added
 
 - **Two settings close idle tenants' Stores and drop their keys.**
@@ -38,13 +40,6 @@ All notable changes to this project are recorded here. The format follows
   - Effect: A session past its tenant's rate is refused 429 `rate-limited`
     and keeps its cookie.
   - Docs: [Tenant limits](https://vcon-server.com/docs/tenant-limits/)
-- **Catalog schema version 12 and PostgreSQL schema version 17 hold a
-  storage counter.**
-  - Effect: A tenant is counted from its rows when a quota first needs it,
-    and the registry gains an empty table of tenant limits.
-  - Limit: Release 0.4.19 and earlier refuse a catalog this build opened; a
-    PostgreSQL database needs `vcon-server migrate` first.
-  - Docs: [On-disk format](https://vcon-server.com/docs/on-disk-format/)
 - **Search a tenant's vCon text in a time window, with nothing indexed.**
   - Effect: `POST /vcons/search` and the MCP tool `vcon_search` name the
     vCons whose parties, subject, dialog or analysis hold a text.
@@ -73,6 +68,18 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **Upgrading from 0.4.19: the catalogs move to schema version 13,
+  PostgreSQL to schema version 18.**
+  - Effect: Catalogs hold each tenant's storage counter and limits and each
+    new audit record's place and leaf; the next audit count starts a new
+    record.
+  - Do: Stop every server and back up the data directory, and on
+    PostgreSQL the database; there, run `vcon-server migrate` with 0.4.20
+    before any server starts.
+  - Limit: Release 0.4.19 and earlier refuse data 0.4.20 has opened; the
+    backup is the way back.
+  - Docs: [From 0.4.19 to
+    0.4.20](https://vcon-server.com/docs/upgrading/#from-0-4-19-to-0-4-20)
 - **`--config`, the server configuration file, goes before or after a command.**
   - Effect: `vcon-server --config f.toml --help` works; a file of the wrong
     kind, or none, is refused with the flag to use.
@@ -110,15 +117,6 @@ All notable changes to this project are recorded here. The format follows
   - Do: Add 22 MiB for each to a finite `LimitMEMLOCK`.
   - Docs:
     [Locked memory](https://vcon-server.com/docs/operations/#locked-memory)
-- **The catalogs move to schema version 13, PostgreSQL to schema version 18.**
-  - Effect: Every audit log keeps each new record's place and leaf; no
-    record written before the upgrade is changed.
-  - Do: On PostgreSQL, run `vcon-server migrate` with the new binary
-    before any server starts.
-  - Limit: A count after the upgrade starts a new record of its minute; the
-    record from before it keeps its count.
-  - Docs: [Schema
-    versions](https://vcon-server.com/docs/postgres-catalog/#schema-versions)
 
 ### Fixed
 
@@ -1618,7 +1616,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.19...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.20...HEAD
+[0.4.20]: https://github.com/NormB/vcon-server/releases/tag/v0.4.20
 [0.4.19]: https://github.com/NormB/vcon-server/releases/tag/v0.4.19
 [0.4.18]: https://github.com/NormB/vcon-server/releases/tag/v0.4.18
 [0.4.17]: https://github.com/NormB/vcon-server/releases/tag/v0.4.17

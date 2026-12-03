@@ -7,7 +7,7 @@ weight = 62
 group = "project"
 +++
 
-vcon-server 0.4.19 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.4.20 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -255,6 +255,47 @@ otherwise.
   each tenant, the columns of the key-encryption key a key backend wrapped
   its tenant key under, NULL for every tenant there is. Release 0.4.18 and
   earlier refuse a data directory that 0.4.19 has opened.
+- **Bounds on open tenants**, from 0.4.20: `key_wrap.idle_close_after`
+  closes a tenant's Store no request used for that long, and
+  `key_wrap.max_open_tenants` caps how many are open; a closed Store's
+  keys are dropped. In the library, `Tenants::set_cache_bounds` and
+  `Tenants::close_idle`.
+- **Request rates for each key and each tenant, `[limits.rate]`**, from
+  0.4.20: a key or a tenant past its rate is refused 429 `rate-limited`,
+  with `Retry-After`, before the request's body is read. Off unless
+  configured; each server of a database counts its own requests. See
+  [tenant limits](@/docs/tenant-limits.md).
+- **A storage quota for each tenant, `[limits.quota]`**, from 0.4.20: a
+  store or replace past a tenant's bytes or vCons is refused 507
+  `quota-exceeded` and keeps nothing, and `check` reports each tenant's
+  usage. Off unless configured; deleted vCons count until they are purged.
+- **One tenant's own rates and quota**, from 0.4.20: an operator sets them
+  with `vcon-server tenant limits` or `PUT /admin/tenants/{id}/limits`,
+  over the server's; a tenant's administrator reads its usage at
+  `GET /tenant/usage`, and `tenant recount` counts a tenant again. A
+  session's requests take from its tenant's rate. Another server takes a
+  change within about 10 seconds.
+- **Catalog schema version 12**, from 0.4.20: each tenant's
+  `catalog.sqlite` gains its storage counter, with no row until the server
+  first counts the tenant.
+- **Text search**, from 0.4.20: `POST /vcons/search` and the MCP tool
+  `vcon_search` find the vCons of a tenant's time window whose parties,
+  subject, dialog or analysis hold a text, with nothing indexed; it is off
+  until `[search]` turns it on. See
+  [search vCon text](@/docs/search-text.md).
+- **The hash tree of every audit log**, from 0.4.20: each new record has
+  its place `n` and its `leaf`, which `audit export` and `GET /audit`
+  print with `counted` and `closes`; a log's first record after the
+  upgrade, `audit_chain_start`, counts the records written before it. The
+  catalogs move to schema version 13, PostgreSQL to 18. Release 0.4.19 and
+  earlier refuse a data directory that 0.4.20 has opened.
+- **Signed checkpoints of every audit log**, from 0.4.20: a job signs a
+  checkpoint of each log with new records every
+  `audit.checkpoint_interval`, and a server checkpoint over all of them;
+  `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`, and their
+  `/admin/audit/` twins, serve them. A start refuses a tenant whose
+  catalog was put back from an older copy with `audit-rolled-back`, and
+  `vcon-server check` names it.
 
 ## The PostgreSQL catalog preview
 
@@ -335,52 +376,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.19 does not have these:
-
-- **Bounds on open tenants.** `key_wrap.idle_close_after` closes a
-  tenant's Store no request used for that long, and
-  `key_wrap.max_open_tenants` caps how many are open; a closed Store's
-  keys are dropped. In the library, `Tenants::set_cache_bounds` and
-  `Tenants::close_idle`.
-- **Request rates for each key and each tenant, `[limits.rate]`.** A key
-  or a tenant past its rate is refused 429 `rate-limited`, with
-  `Retry-After`, before the request's body is read. Off unless
-  configured; each server of a database counts its own requests. See
-  [tenant limits](@/docs/tenant-limits.md).
-- **A storage quota for each tenant, `[limits.quota]`.** A store or
-  replace past a tenant's bytes or vCons is refused 507 `quota-exceeded`
-  and keeps nothing, and `check` reports each tenant's usage. Off unless
-  configured; deleted vCons count until they are purged.
-- **One tenant's own rates and quota.** An operator sets them with
-  `vcon-server tenant limits` or `PUT /admin/tenants/{id}/limits`, over
-  the server's; a tenant's administrator reads its usage at
-  `GET /tenant/usage`, and `tenant recount` counts a tenant again. A
-  session's requests take from its tenant's rate. Another server takes a
-  change within about 10 seconds.
-- **Catalog schema version 12.** Each tenant's `catalog.sqlite` gains its
-  storage counter, with no row until the server first counts the tenant.
-  A release up to 0.4.19 refuses a data directory this build has opened,
-  and a PostgreSQL database at schema version 16 needs
-  `vcon-server migrate` before this build serves it.
-- **Text search.** `POST /vcons/search` and the MCP tool `vcon_search` find
-  the vCons of a tenant's time window whose parties, subject, dialog or
-  analysis hold a text, with nothing indexed; it is off until `[search]`
-  turns it on. See [search vCon text](@/docs/search-text.md).
-- **The hash tree of every audit log.** Each new record has its place `n`
-  and its `leaf`, which `audit export` and `GET /audit` print with
-  `counted` and `closes`; a log's first record after the upgrade,
-  `audit_chain_start`, counts the records written before it. The catalogs
-  move to schema version 13, PostgreSQL to 18.
-- **Signed checkpoints of every audit log.** A job signs a checkpoint of
-  each log with new records every `audit.checkpoint_interval`, and a
-  server checkpoint over all of them; `GET /audit/checkpoints` and
-  `GET /audit/checkpoint-keys`, and their `/admin/audit/` twins, serve
-  them. A start refuses a tenant whose catalog was put back from an older
-  copy with `audit-rolled-back`, and `vcon-server check` names it.
 
 ## Being built
 

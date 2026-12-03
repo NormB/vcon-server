@@ -24,7 +24,7 @@ measured cost. Neither key is set unless you set it, so a server without
 them keeps every Store open, as before. This how-to sets both, checks the
 server's locked memory, and sizes the memory-lock limit.
 
-The keys are new in the release after 0.4.19. CI runs every command on
+The keys are new in 0.4.20. CI runs every command on
 this page against a live server, after
 [getting started](@/docs/getting-started.md), and checks each answer.
 

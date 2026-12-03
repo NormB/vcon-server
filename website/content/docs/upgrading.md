@@ -21,6 +21,71 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.19 to 0.4.20
+
+The upgrade is not the binary alone: the catalogs move to schema version
+13, and a PostgreSQL database to schema version 18. Release 0.4.19 refuses
+data that 0.4.20 has opened, so there is no downgrade except by the backup
+taken before the upgrade. The configuration is read as it was. In this
+order:
+
+1. **Stop every server.** With `catalog.backend = "postgres"`, `migrate`
+   is refused while a server or a command holds the database's locks.
+2. **Back up.** Copy the data directory, as in
+   [copy the data directory](#copy-the-data-directory). With
+   `catalog.backend = "postgres"`, also back up the database, with the
+   bucket and the master key file, as
+   [back it up](@/docs/postgres-catalog.md#back-it-up) says. That backup
+   is the only way back.
+3. **Install 0.4.20.** It brings every catalog in the data directory from
+   schema version 11 to 13, each in one transaction: `server.sqlite` the
+   first time `serve`, `check` or any other command opens it, and each
+   tenant's catalog the first time that tenant's data is opened after it.
+   Version 12 adds a tenant catalog's storage counter, with no row until
+   the server first counts the tenant. Version 13 makes every audit log a
+   hash tree: each new record has its place and its leaf. No record
+   written before the upgrade is changed; a log's first record after it,
+   `audit_chain_start`, counts them.
+4. **On PostgreSQL, run `vcon-server migrate`** with the new binary before
+   any server starts, as
+   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5)
+   shows. Its line says `"from":16` and `"to":18`. Version 17 adds each
+   tenant's storage counter and the table of tenant limits, and version 18
+   the hash tree of every audit log and the tables of its signed
+   checkpoints (see
+   [schema versions](@/docs/postgres-catalog.md#schema-versions)). Until
+   then a 0.4.20 server stops with `the database schema is version 16,
+   older than this binary's 18: run vcon-server migrate`.
+5. **Start the server.**
+
+To go back, stop every server, restore the data directory (and, on
+PostgreSQL, the database) from the backup taken before the upgrade,
+install 0.4.19 again and start it. Everything stored since that backup is
+lost. Release 0.4.19 on a data directory that 0.4.20 has opened stops with
+`the registry cannot be opened: … schema version 13 is not one this build
+knows`, and on a database at version 18 with `the database schema is newer
+than this binary (version 18, this binary 16): upgrade this server`. It
+also refuses a configuration with a key it does not know: remove
+`[search]`, `[audit]`, `[limits.rate]`, `[limits.quota]`,
+`key_wrap.idle_close_after` and `key_wrap.max_open_tenants` before going
+back.
+
+Two other things are different in 0.4.20:
+
+- **`mcp` and `tui` take their client file with `--client`.** `--config`
+  names the server configuration file on every command, before or after
+  it. On `mcp` and `tui`, `--config` still names the client file in this
+  release and prints a warning; a later release refuses it. See
+  [move mcp and tui to --client](@/docs/command-line.md#move-mcp-and-tui-to-client).
+- **New settings are off until configured.** Request rates
+  (`[limits.rate]`), a storage quota (`[limits.quota]`), text search
+  (`[search]`) and the bounds on open tenants
+  (`key_wrap.idle_close_after`, `key_wrap.max_open_tenants`) change
+  nothing until set. The job that signs checkpoints of the audit logs
+  runs without a setting, every 60 seconds unless
+  `audit.checkpoint_interval` says otherwise; see
+  [checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys).
+
 ## From 0.4.18 to 0.4.19
 
 The upgrade is not the binary alone: the catalogs move to schema version
@@ -720,7 +785,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.19
+NEW_VERSION=0.4.20
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt
