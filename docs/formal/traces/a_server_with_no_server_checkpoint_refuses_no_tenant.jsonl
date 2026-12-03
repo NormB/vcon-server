@@ -1,0 +1,5 @@
+{"e": "start", "refused": [], "unchecked": []}
+{"e": "admin"}
+{"e": "append", "t": "t1"}
+{"e": "stop"}
+{"e": "start", "refused": [], "unchecked": []}

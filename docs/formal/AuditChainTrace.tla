@@ -12,6 +12,9 @@ EXTENDS AuditChain, TraceData
 
 VARIABLE i
 
+\* The model's ticks go through the tenants in the order the code's do.
+ASSUME TOrder = TraceOrder
+
 TraceVars == <<vars, i>>
 
 Match(e) ==
@@ -46,6 +49,7 @@ Match(e) ==
       [] e.e = "start" ->
             /\ ~serving /\ serving'
             /\ refused' = e.refused
+            /\ unchecked' = e.unchecked
       [] e.e = "start_refused" ->
             /\ up /\ ~up'
             /\ crashes' = crashes

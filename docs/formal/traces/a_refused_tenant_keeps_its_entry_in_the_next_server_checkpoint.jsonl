@@ -1,0 +1,16 @@
+{"e": "start", "refused": [], "unchecked": []}
+{"e": "admin"}
+{"e": "admin"}
+{"e": "append", "t": "t1"}
+{"e": "cp", "t": "t1"}
+{"e": "admin_cp"}
+{"e": "server_cp", "n": 1}
+{"e": "append", "t": "t1"}
+{"e": "cp", "t": "t1"}
+{"e": "server_cp", "n": 2}
+{"e": "stop"}
+{"e": "restore_tenant", "t": "t1", "log": 1, "cps": 1}
+{"e": "start", "refused": ["t1"], "unchecked": []}
+{"e": "append", "t": "t2"}
+{"e": "cp", "t": "t2"}
+{"e": "server_cp", "n": 3}

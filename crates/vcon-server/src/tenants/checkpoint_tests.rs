@@ -9,6 +9,7 @@ use time::macros::datetime;
 
 use super::checkpoint::{StartCheck, TickReport};
 use super::tests::{Fixture, fixture};
+use super::trace::{self, Event, traced};
 use super::{Actor, TenantError};
 use crate::audit::chain::{self, Log};
 use crate::audit::checkpoint::verify_signature;
@@ -18,8 +19,12 @@ use crate::ids::TenantId;
 
 const CLOSE_AFTER: Duration = Duration::from_secs(120);
 
+/// A new tenant; its making is a record in the admin log.
 fn made(f: &Fixture, name: &str) -> TenantId {
-    f.tenants.create(Actor::Cli, name, None).expect("made")
+    let id = f.tenants.create(Actor::Cli, name, None).expect("made");
+    trace::tenant(id, name);
+    trace::emit(Event::Admin);
+    id
 }
 
 /// One record in the tenant's log.
@@ -35,6 +40,28 @@ fn record(f: &Fixture, id: TenantId) {
             status: NO_ANSWER,
         })
         .expect("recorded");
+    trace::emit(Event::Append(id));
+}
+
+/// Tenant `id`'s catalog put back from `old`, the copy taken when
+/// [`trace::copied`] was told last; the process has stopped.
+fn restore_tenant(dir: &Path, id: TenantId, old: &[(std::ffi::OsString, Vec<u8>)]) {
+    put_back(dir, old);
+    trace::emit(Event::RestoreTenant(id));
+}
+
+/// The process stops, and server.sqlite is put back to its state before
+/// the server checkpoint numbered `n` and those after it.
+fn restore_server(f: &mut Fixture, n: u64) {
+    trace::emit(Event::Stop);
+    f.conn()
+        .execute(
+            "DELETE FROM server_checkpoint WHERE n >= ?1",
+            [i64::try_from(n).expect("an n SQLite holds")],
+        )
+        .expect("put back");
+    trace::emit(Event::RestoreServer { scps: n - 1 });
+    f.restart();
 }
 
 fn tick(f: &Fixture) -> TickReport {
@@ -233,6 +260,13 @@ fn the_anchor_file_gets_the_line() {
 
 #[test]
 fn the_anchor_file_keeps_each_line_in_order() {
+    traced(
+        "the_anchor_file_keeps_each_line_in_order",
+        the_anchor_file_keeps_each_line_in_order_body,
+    );
+}
+
+fn the_anchor_file_keeps_each_line_in_order_body() {
     let f = fixture();
     let id = made(&f, "acme");
     let anchor = f.dir.path().join("anchor.log");
@@ -583,6 +617,13 @@ fn a_server_with_no_records_makes_no_server_checkpoint() {
 
 #[test]
 fn a_second_tick_with_nothing_new_makes_nothing() {
+    traced(
+        "a_second_tick_with_nothing_new_makes_nothing",
+        a_second_tick_with_nothing_new_makes_nothing_body,
+    );
+}
+
+fn a_second_tick_with_nothing_new_makes_nothing_body() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
@@ -701,14 +742,23 @@ fn roll_back(f: &Fixture, id: TenantId) {
     tick(f);
     f.tenants.forget_store(id);
     let old = copy_catalog(&dir);
+    trace::copied(id);
     record(f, id);
     tick(f);
     f.tenants.forget_store(id);
-    put_back(&dir, &old);
+    trace::emit(Event::Stop);
+    restore_tenant(&dir, id, &old);
 }
 
 #[test]
 fn a_tenant_behind_the_server_checkpoint_is_refused() {
+    traced(
+        "a_tenant_behind_the_server_checkpoint_is_refused",
+        a_tenant_behind_the_server_checkpoint_is_refused_body,
+    );
+}
+
+fn a_tenant_behind_the_server_checkpoint_is_refused_body() {
     let f = fixture();
     let id = made(&f, "acme");
     roll_back(&f, id);
@@ -726,6 +776,13 @@ fn a_tenant_behind_the_server_checkpoint_is_refused() {
 
 #[test]
 fn the_other_tenants_still_serve_beside_a_refused_one() {
+    traced(
+        "the_other_tenants_still_serve_beside_a_refused_one",
+        the_other_tenants_still_serve_beside_a_refused_one_body,
+    );
+}
+
+fn the_other_tenants_still_serve_beside_a_refused_one_body() {
     let f = fixture();
     let (a, b) = (made(&f, "acme"), made(&f, "beta"));
     record(&f, b);
@@ -741,10 +798,18 @@ fn the_other_tenants_still_serve_beside_a_refused_one() {
 
 #[test]
 fn a_whole_server_refuses_no_tenant() {
+    traced(
+        "a_whole_server_refuses_no_tenant",
+        a_whole_server_refuses_no_tenant_body,
+    );
+}
+
+fn a_whole_server_refuses_no_tenant_body() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
     tick(&f);
+    trace::emit(Event::Stop);
     assert_eq!(
         f.tenants.refuse_rolled_back().expect("read"),
         Vec::new(),
@@ -793,6 +858,13 @@ fn a_refused_tenant_is_still_named_by_the_standing_check() {
 
 #[test]
 fn a_refused_tenant_keeps_its_entry_in_the_next_server_checkpoint() {
+    traced(
+        "a_refused_tenant_keeps_its_entry_in_the_next_server_checkpoint",
+        a_refused_tenant_keeps_its_entry_in_the_next_server_checkpoint_body,
+    );
+}
+
+fn a_refused_tenant_keeps_its_entry_in_the_next_server_checkpoint_body() {
     let f = fixture();
     let (a, b) = (made(&f, "acme"), made(&f, "beta"));
     roll_back(&f, a);
@@ -832,9 +904,17 @@ fn a_refused_tenant_stays_refused_on_a_second_start_check() {
 
 #[test]
 fn a_server_with_no_server_checkpoint_refuses_no_tenant() {
+    traced(
+        "a_server_with_no_server_checkpoint_refuses_no_tenant",
+        a_server_with_no_server_checkpoint_refuses_no_tenant_body,
+    );
+}
+
+fn a_server_with_no_server_checkpoint_refuses_no_tenant_body() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
+    trace::emit(Event::Stop);
     assert_eq!(
         f.tenants.refuse_rolled_back().expect("read"),
         Vec::new(),
@@ -856,6 +936,13 @@ fn an_anchor_file_that_does_not_exist_is_whole() {
 
 #[test]
 fn an_anchor_file_written_by_the_tick_is_whole() {
+    traced(
+        "an_anchor_file_written_by_the_tick_is_whole",
+        an_anchor_file_written_by_the_tick_is_whole_body,
+    );
+}
+
+fn an_anchor_file_written_by_the_tick_is_whole_body() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
@@ -872,6 +959,13 @@ fn an_anchor_file_written_by_the_tick_is_whole() {
 
 #[test]
 fn server_sqlite_put_back_behind_its_anchor_file_is_behind() {
+    traced(
+        "server_sqlite_put_back_behind_its_anchor_file_is_behind",
+        server_sqlite_put_back_behind_its_anchor_file_is_behind_body,
+    );
+}
+
+fn server_sqlite_put_back_behind_its_anchor_file_is_behind_body() {
     let mut f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
@@ -880,10 +974,7 @@ fn server_sqlite_put_back_behind_its_anchor_file_is_behind() {
     record(&f, id);
     tick_to(&f, &anchor);
     // server.sqlite as it was before the second tick, the anchor file not.
-    f.conn()
-        .execute_batch("DELETE FROM server_checkpoint WHERE n = 2")
-        .expect("put back");
-    f.restart();
+    restore_server(&mut f, 2);
     assert_eq!(
         f.tenants.anchor_standing(&anchor),
         Ok(Standing::Behind),
@@ -907,11 +998,19 @@ fn an_anchor_file_that_cannot_be_read_is_an_error() {
 
 #[test]
 fn a_whole_start_refuses_nothing() {
+    traced(
+        "a_whole_start_refuses_nothing",
+        a_whole_start_refuses_nothing_body,
+    );
+}
+
+fn a_whole_start_refuses_nothing_body() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
     let anchor = f.dir.path().join("anchor.log");
     tick_to(&f, &anchor);
+    trace::emit(Event::Stop);
     assert_eq!(
         f.tenants.audit_start(Some(&anchor)),
         Ok(StartCheck::Refused(0)),
@@ -922,6 +1021,13 @@ fn a_whole_start_refuses_nothing() {
 
 #[test]
 fn a_start_without_an_anchor_refuses_a_rolled_back_tenant() {
+    traced(
+        "a_start_without_an_anchor_refuses_a_rolled_back_tenant",
+        a_start_without_an_anchor_refuses_a_rolled_back_tenant_body,
+    );
+}
+
+fn a_start_without_an_anchor_refuses_a_rolled_back_tenant_body() {
     let f = fixture();
     let id = made(&f, "acme");
     roll_back(&f, id);
@@ -970,6 +1076,13 @@ fn a_start_with_a_missing_anchor_file_checks_the_tenants() {
 
 #[test]
 fn a_start_behind_its_anchor_file_is_refused_whole() {
+    traced(
+        "a_start_behind_its_anchor_file_is_refused_whole",
+        a_start_behind_its_anchor_file_is_refused_whole_body,
+    );
+}
+
+fn a_start_behind_its_anchor_file_is_refused_whole_body() {
     let mut f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
@@ -977,10 +1090,7 @@ fn a_start_behind_its_anchor_file_is_refused_whole() {
     tick_to(&f, &anchor);
     record(&f, id);
     tick_to(&f, &anchor);
-    f.conn()
-        .execute_batch("DELETE FROM server_checkpoint WHERE n = 2")
-        .expect("put back");
-    f.restart();
+    restore_server(&mut f, 2);
     assert_eq!(
         f.tenants.audit_start(Some(&anchor)),
         Ok(StartCheck::Anchor(Standing::Behind)),
@@ -1036,6 +1146,13 @@ fn a_start_whose_anchor_cannot_be_read_is_an_error() {
 
 #[test]
 fn two_rolled_back_tenants_are_counted() {
+    traced(
+        "two_rolled_back_tenants_are_counted",
+        two_rolled_back_tenants_are_counted_body,
+    );
+}
+
+fn two_rolled_back_tenants_are_counted_body() {
     let f = fixture();
     let (a, b) = (made(&f, "acme"), made(&f, "beta"));
     // Both put back from copies taken before the last tick; one tick
@@ -1047,13 +1164,16 @@ fn two_rolled_back_tenants_are_counted() {
     f.tenants.forget_store(a);
     f.tenants.forget_store(b);
     let old = dirs.each_ref().map(|dir| copy_catalog(dir));
+    trace::copied(a);
+    trace::copied(b);
     record(&f, a);
     record(&f, b);
     tick(&f);
     f.tenants.forget_store(a);
     f.tenants.forget_store(b);
-    put_back(&dirs[0], &old[0]);
-    put_back(&dirs[1], &old[1]);
+    trace::emit(Event::Stop);
+    restore_tenant(&dirs[0], a, &old[0]);
+    restore_tenant(&dirs[1], b, &old[1]);
     assert_eq!(
         f.tenants.audit_start(None),
         Ok(StartCheck::Refused(2)),

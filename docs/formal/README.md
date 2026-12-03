@@ -296,42 +296,55 @@ between two events. A trace the model allows makes TLC report
 `TraceNotDone` violated (it reached the trace's end); a trace it does not
 allow passes. `check.py` writes the trace into a `TraceData` module.
 
-The traces in `traces/` today were transcribed by hand from the tests of
-commit 3a:
+The tests write the traces themselves. `crates/vcon-server/src/tenants/trace.rs`
+is a recorder that `tenants.rs` declares under `#[cfg(test)]`: a normal
+build holds no recorder and no call to it, and a call outside
+`#[cfg(test)]` would not compile there.
+`trace_tests::production_code_reaches_the_recorder_only_under_cfg_test`
+also holds every call in production code to a `#[cfg(test)]` line above it.
 
-- `tenant-behind-refused.jsonl`: `a_tenant_behind_the_server_checkpoint_is_refused`
-  (`tenants/checkpoint_tests.rs:711`), with `roll_back` (`:698`).
-- `server-behind-anchor.jsonl`: `server_sqlite_put_back_behind_its_anchor_file_is_behind`
-  (`:874`).
-- `wrong-tenant-behind-served.jsonl`: the first with the tenant served
-  instead of refused. The model must not allow it, which shows the trace
-  check can fail.
+- The code reports the steps it takes, each after its commit or sync has
+  returned:
+  - in `tenants/checkpoint.rs`: a tenant's checkpoint (`cp`), the admin
+    log's (`admin_cp`), the server checkpoint (`server_cp`), the anchor
+    line (`anchor`);
+  - the start's tenant check (`start`, with the tenants it refused and those
+    it could not read), and an anchor check that refuses the start
+    (`start_refused`).
+- The tests report what the environment does (`tenants/checkpoint_tests.rs`):
+  - `made` reports a tenant's name and its admin record (`admin`), and
+    `record` a tenant record (`append`);
+  - `roll_back` and the others report a copy (`trace::copied`), a stop
+    (`stop`) and the restores (`restore_tenant`, `restore_server`).
+- A test wrapped in `trace::traced(name, body)` records its own thread
+  only. It compares its trace with `traces/<name>.jsonl` and fails on the
+  first line that differs. With `AUDIT_TLA_TRACES=1` it writes the file
+  instead; check the new trace with `check.py` before committing it.
+- `check.py` runs every file in `traces/`. Its bounds for a trace are just
+  what the trace does: its tenants, appends, admin records, stops and
+  restores, and the anchor on when the trace writes or reads one. A trace
+  named `wrong-*` is written by hand and must be refused:
+  - `wrong-tenant-behind-served.jsonl` is
+    `a_tenant_behind_the_server_checkpoint_is_refused` with the tenant
+    served instead of refused;
+  - `wrong-anchor-before-server-checkpoint.jsonl` is
+    `the_anchor_file_keeps_each_line_in_order` with the second anchor line
+    written before its server checkpoint's commit.
 
-Events, one JSON object per line: `start` (`refused`: tenant names),
-`start_refused` (`result`: `behind` or `differs`), `append` (`t`), `admin`,
-`cp` (`t`), `admin_cp`, `server_cp` (`n`), `anchor`, `stop`,
+Events, one JSON object per line: `start` (`refused`, `unchecked`: tenant
+names), `start_refused` (`result`: `behind` or `differs`), `append` (`t`),
+`admin`, `cp` (`t`), `admin_cp`, `server_cp` (`n`), `anchor`, `stop`,
 `restore_tenant` (`t`, `log`, `cps`: how many appends and checkpoints the
 copy holds), `restore_server` (`scps`). Tenants are named `t1`, `t2` in the
-order the test makes them.
+order of their names, the order `Tenants::ids()` lists them in and the
+code's ticks take them; `AuditChainTrace.tla` assumes the model's `TOrder`
+is that order.
 
-Design for traces the tests write themselves, to be built on a branch from
-`main` once the audit chain has landed:
-
-1. A test-only module, `tenants/trace.rs`, behind `#[cfg(test)]`: a
-   thread-local `Option<Vec<String>>` and `fn emit(event: Event)`. Outside
-   tests the calls compile to nothing, so production pays no cost and logs
-   nothing.
-2. Calls at the points the events name: `Store`'s append and checkpoint
-   commits, `checkpoint_admin`, `add_server_checkpoint` after its commit,
-   `append_line` after `sync_all`, `refuse_rolled_back` (as `start`), and the
-   fixture's `restart`, `forget_store`, `put_back` and row deletes (as
-   `stop` and the restores).
-3. A test helper, `fn traced(name, body)`, runs a test's body with the
-   recorder on and writes `docs/formal/traces/<name>.jsonl` when
-   `AUDIT_TLA_TRACES=1`; without it the trace is compared with the committed
-   file, so a change to a test's sequence shows in review.
-4. `check.py` then runs every file in `traces/` (a trace that should be
-   refused keeps a name starting `wrong-`).
+The traced tests are the start's checks, the refusals and the anchor tests
+whose steps are all in the model. A test is not traced when it does
+something the model has no action for: an anchor file or a checkpoint row
+edited by hand, a store that fails to open, a checkpoint made outside a
+tick (`checkpoint_alone`), or a second start check with no stop between.
 
 ## A CI job for it (proposed, not in `.github/` yet)
 

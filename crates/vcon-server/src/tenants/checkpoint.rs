@@ -80,9 +80,17 @@ impl Tenants {
                 .store(id)
                 .map_err(|_| ())
                 .and_then(|store| store.checkpoint(&job).map_err(|_| ()));
+            #[cfg(test)]
+            let made = matches!(outcome, Ok(Outcome::Made(_)));
             note(&mut report, &mut covered, log, outcome, held(log.into()));
+            #[cfg(test)]
+            super::trace::emit_when(made, super::trace::Event::Cp(id));
         }
         let admin = self.checkpoint_admin(&job);
+        #[cfg(test)]
+        let admin_made = matches!(admin, Ok(Outcome::Made(_)));
+        #[cfg(test)]
+        super::trace::emit_when(admin_made, super::trace::Event::AdminCp);
         note(
             &mut report,
             &mut covered,
@@ -104,12 +112,16 @@ impl Tenants {
         match self.add_server_checkpoint(previous.as_ref(), covered, deployment) {
             Ok(line) => {
                 tracing::info!("{line}");
-                if let Some(anchor) = anchor
-                    && append_line(anchor, &line).is_err()
-                {
-                    tracing::error!(
-                        "the audit anchor file could not be written; the next checkpoint tries again"
-                    );
+                if let Some(anchor) = anchor {
+                    match append_line(anchor, &line) {
+                        Ok(()) => {
+                            #[cfg(test)]
+                            super::trace::emit(super::trace::Event::Anchor);
+                        }
+                        Err(_) => tracing::error!(
+                            "the audit anchor file could not be written; the next checkpoint tries again"
+                        ),
+                    }
                 }
                 report.line = Some(line);
             }
@@ -165,6 +177,8 @@ impl Tenants {
             .map_err(|_| TenantError::AuditFailed)?;
         tx.add_server_checkpoint(&stored).map_err(audit_failed)?;
         super::commit(tx)?;
+        #[cfg(test)]
+        super::trace::emit(super::trace::Event::ServerCp(stored.n));
         let payload =
             ServerPayload::from_bytes(&stored.payload).map_err(|_| TenantError::AuditFailed)?;
         Ok(payload.line())
@@ -267,6 +281,8 @@ impl Tenants {
     /// checkpoint is refused from now on, and named with how it stands.
     pub fn refuse_rolled_back(&self) -> Result<Vec<(TenantId, Standing)>, TenantError> {
         let named = self.audit_standing()?;
+        #[cfg(test)]
+        super::trace::emit(super::trace::Event::start_of(&named));
         let mut refused = self.refused.lock().map_err(|_| TenantError::Io)?;
         refused.extend(named.iter().copied());
         Ok(named)
@@ -321,11 +337,12 @@ impl Tenants {
             }
             _ => None,
         };
-        Ok(server::anchor_standing(
-            &text,
-            newest.as_ref(),
-            at_n.as_ref(),
-        ))
+        let standing = server::anchor_standing(&text, newest.as_ref(), at_n.as_ref());
+        #[cfg(test)]
+        let refused = standing != Standing::Whole;
+        #[cfg(test)]
+        super::trace::emit_when(refused, super::trace::Event::StartRefused(standing));
+        Ok(standing)
     }
 }
 

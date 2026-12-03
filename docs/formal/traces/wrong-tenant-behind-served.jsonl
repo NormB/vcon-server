@@ -1,4 +1,4 @@
-{"e": "start", "refused": []}
+{"e": "start", "refused": [], "unchecked": []}
 {"e": "admin"}
 {"e": "append", "t": "t1"}
 {"e": "cp", "t": "t1"}
@@ -9,4 +9,4 @@
 {"e": "server_cp", "n": 2}
 {"e": "stop"}
 {"e": "restore_tenant", "t": "t1", "log": 1, "cps": 1}
-{"e": "start", "refused": []}
+{"e": "start", "refused": [], "unchecked": []}

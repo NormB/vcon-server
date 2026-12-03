@@ -252,25 +252,66 @@ PLANTED = [
 for name, prop, mutation in PLANTED:
     RUNS.append(run(name, [prop], prop, mutation=mutation))
 
-# Trace checks: each traces/<name>.jsonl, the code as written. A trace the
-# spec allows ends with TraceNotDone violated; one it does not, with a pass.
-TRACE_CONSTS = dict(
-    Faults="{}",
-    MaxFaults="0",
-    MaxCrashes="1",
-    MaxRestores="1",
-    MaxAppends="2",
-    MaxAdmin="1",
-    **ONE_TENANT,
+# Trace checks: each traces/<name>.jsonl, against the code as written. The
+# tests of tenants/checkpoint_tests.rs that run under trace::traced write
+# them (AUDIT_TLA_TRACES=1); a trace named wrong-* is written by hand and
+# must be refused. A trace the spec allows ends with TraceNotDone violated;
+# one it does not, with a pass.
+
+
+def read_trace(name):
+    events = []
+    with open(os.path.join(HERE, "traces", name + ".jsonl"), encoding="utf-8") as f:
+        for number, raw in enumerate(f, 1):
+            raw = raw.strip()
+            if not raw:
+                continue
+            event = json.loads(raw)
+            if not isinstance(event, dict) or "e" not in event:
+                raise SystemExit(f"traces/{name}.jsonl:{number}: not an event")
+            events.append(event)
+    return events
+
+
+def trace_tenants(events):
+    """The trace's tenant names, in their order: t1, t2, ..."""
+    names = set()
+    for event in events:
+        if "t" in event:
+            names.add(event["t"])
+        for key in ("refused", "unchecked"):
+            names.update(event.get(key, []))
+    return sorted(names, key=lambda n: int(n[1:]))
+
+
+def trace_consts(events):
+    """The model's bounds for one trace: just what the trace does."""
+    count = {}
+    for event in events:
+        count[event["e"]] = count.get(event["e"], 0) + 1
+    unchecked = sum(len(event.get("unchecked", [])) for event in events)
+    tenants = trace_tenants(events) or ["t1"]
+    anchored = count.get("anchor", 0) + count.get("start_refused", 0) > 0
+    return dict(
+        Tenants="{" + ", ".join(f'"{t}"' for t in tenants) + "}",
+        AnchorOn="TRUE" if anchored else "FALSE",
+        MaxAppends=str(count.get("append", 0)),
+        MaxAdmin=str(count.get("admin", 0)),
+        MaxCrashes=str(count.get("stop", 0)),
+        MaxRestores=str(count.get("restore_tenant", 0) + count.get("restore_server", 0)),
+        Faults='{"unreadable"}' if unchecked else "{}",
+        MaxFaults=str(unchecked),
+    )
+
+
+TRACE_NAMES = sorted(
+    f[: -len(".jsonl")]
+    for f in os.listdir(os.path.join(HERE, "traces"))
+    if f.endswith(".jsonl")
 )
-TRACES = [
-    ("tenant-behind-refused", "FALSE", "TraceNotDone"),
-    ("server-behind-anchor", "TRUE", "TraceNotDone"),
-    # A wrong trace (the rolled-back tenant served) must be refused.
-    ("wrong-tenant-behind-served", "FALSE", "pass"),
-]
-for name, anchor, expect in TRACES:
-    r = run("trace-" + name, ["TraceNotDone"], expect, dict(TRACE_CONSTS, AnchorOn=anchor))
+for name in TRACE_NAMES:
+    expect = "pass" if name.startswith("wrong-") else "TraceNotDone"
+    r = run("trace-" + name, ["TraceNotDone"], expect, trace_consts(read_trace(name)))
     r["trace"] = name
     RUNS.append(r)
 
@@ -288,23 +329,20 @@ def tla_value(value):
 
 
 def trace_module(name):
-    events = []
-    with open(os.path.join(HERE, "traces", name + ".jsonl"), encoding="utf-8") as f:
-        for number, raw in enumerate(f, 1):
-            raw = raw.strip()
-            if not raw:
-                continue
-            event = json.loads(raw)
-            if not isinstance(event, dict) or "e" not in event:
-                raise SystemExit(f"traces/{name}.jsonl:{number}: not an event")
-            fields = ", ".join(f"{k} |-> {tla_value(v)}" for k, v in event.items())
-            events.append("[" + fields + "]")
-    body = ",\n    ".join(events)
+    events = read_trace(name)
+    rows = []
+    for event in events:
+        fields = ", ".join(f"{k} |-> {tla_value(v)}" for k, v in event.items())
+        rows.append("[" + fields + "]")
+    body = ",\n    ".join(rows)
+    order = ", ".join(f'"{t}"' for t in (trace_tenants(events) or ["t1"]))
     return (
         "---- MODULE TraceData ----\n"
         f"\\* Written by check.py from traces/{name}.jsonl.\n"
         "EXTENDS Sequences\n"
         f"Trace == <<\n    {body}\n>>\n"
+        "\\* The order the code's ticks go through the tenants (by name).\n"
+        f"TraceOrder == <<{order}>>\n"
         "====\n"
     )
 

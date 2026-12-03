@@ -56,6 +56,10 @@ mod sessions;
 #[cfg(test)]
 mod statement_tests;
 mod tenant_admin;
+#[cfg(test)]
+pub(crate) mod trace;
+#[cfg(test)]
+mod trace_tests;
 mod users;
 
 pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
