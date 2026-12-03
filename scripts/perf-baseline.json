@@ -1,35 +1,37 @@
 {
   "arch": "x86_64",
   "inputs": {
+    "blocking_threads": 1,
     "concurrency": 1,
     "count": 500,
     "mix": "1:2048",
     "pages": 1000,
     "reads": 500,
-    "seed": 7
+    "seed": 7,
+    "workers": 1
   },
   "metrics": {
     "create.allocations": {
       "tolerance": 0.009,
-      "value": 320.446
+      "value": 322.634
     },
     "create.fsyncs": {
       "slack": 0.006,
       "tolerance": 0.0,
-      "value": 3.052
+      "value": 3.058
     },
     "create.instructions": {
       "tolerance": 0.011,
-      "value": 1976982.14
+      "value": 1990143.168
     },
     "create.mprotects": {
       "slack": 0.674,
       "tolerance": 0.0,
-      "value": 0.121
+      "value": 0.002
     },
     "create.syscalls": {
       "tolerance": 0.01,
-      "value": 68.656
+      "value": 69.522
     },
     "create.threads": {
       "slack": 0.006,
@@ -38,7 +40,7 @@
     },
     "list.allocations": {
       "tolerance": 0.005,
-      "value": 299.401
+      "value": 299.414
     },
     "list.fsyncs": {
       "slack": 0.003,
@@ -47,16 +49,16 @@
     },
     "list.instructions": {
       "tolerance": 0.01,
-      "value": 2880575.385
+      "value": 2896941.987
     },
     "list.mprotects": {
       "slack": 0.309,
       "tolerance": 0.0,
-      "value": 0.162
+      "value": 0.005
     },
     "list.syscalls": {
       "tolerance": 0.007,
-      "value": 22.848
+      "value": 22.85
     },
     "list.threads": {
       "slack": 0.003,
@@ -65,7 +67,7 @@
     },
     "read.allocations": {
       "tolerance": 0.005,
-      "value": 167.434
+      "value": 167.456
     },
     "read.fsyncs": {
       "slack": 0.006,
@@ -74,16 +76,16 @@
     },
     "read.instructions": {
       "tolerance": 0.008,
-      "value": 828076.294
+      "value": 822613.86
     },
     "read.mprotects": {
       "slack": 0.662,
       "tolerance": 0.0,
-      "value": 0.045
+      "value": 0.002
     },
     "read.syscalls": {
       "tolerance": 0.006,
-      "value": 30.978
+      "value": 30.964
     },
     "read.threads": {
       "slack": 0.006,
