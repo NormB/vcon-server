@@ -904,6 +904,42 @@ class Cli(unittest.TestCase):
         self.assertEqual(argv[0], "valgrind", "valgrind first")
         self.assertEqual(argv[-4:], ["/srv/vcon-server", "serve", "--config", "a b.toml"], "kept whole")
 
+    def test_the_wrapper_runs_the_server_with_the_pinned_cpu_paths_on_x86_64(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        env = dict(os.environ, PERF_GATE_TOOL="dhat", PERF_GATE_OUT=d.name, PERF_GATE_DRY="1",
+                   PERF_GATE_MACHINE="x86_64")
+        done = subprocess.run(
+            ["bash", str(HERE / "perf-serve.sh"), "/srv/vcon-server", "serve"],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)[0], "valgrind", "stdout is still the command")
+        self.assertIn(f"perf_gate: pinned OPENSSL_ia32cap={pg.PINNED_X86_64['OPENSSL_ia32cap']}", done.stderr,
+                      "the log names each pin")
+        self.assertIn(f"perf_gate: pinned GLIBC_TUNABLES={pg.PINNED_X86_64['GLIBC_TUNABLES']}", done.stderr,
+                      "the log names each pin")
+
+    def test_the_wrapper_execs_valgrind_with_the_pins_in_its_environment(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        fake = pathlib.Path(d.name) / "valgrind"
+        fake.write_text('#!/bin/sh\nprintf "%s|%s\\n" "$OPENSSL_ia32cap" "$GLIBC_TUNABLES"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        env = dict(os.environ, PERF_GATE_TOOL="dhat", PERF_GATE_OUT=d.name, PERF_GATE_MACHINE="x86_64",
+                   PATH=f"{d.name}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+        env.pop("PERF_GATE_DRY", None)
+        done = subprocess.run(
+            ["bash", str(HERE / "perf-serve.sh"), "/srv/vcon-server", "serve"],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            done.stdout.strip(),
+            f"{pg.PINNED_X86_64['OPENSSL_ia32cap']}|{pg.PINNED_X86_64['GLIBC_TUNABLES']}",
+            "valgrind, and the server under it, start with both pins",
+        )
+
     def test_the_wrapper_without_its_settings_exits_2(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PERF_GATE_")}
         done = subprocess.run(
@@ -912,6 +948,117 @@ class Cli(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 2, "no tool named")
         self.assertIn("PERF_GATE_TOOL", done.stderr, "says which setting")
+
+
+X86_CPUINFO = """processor\t: 0
+vendor_id\t: AuthenticAMD
+model name\t: AMD EPYC 7763 64-Core Processor
+flags\t\t: fpu sse2 avx2 sha_ni aes
+processor\t: 1
+vendor_id\t: AuthenticAMD
+model name\t: AMD EPYC 7763 64-Core Processor
+flags\t\t: fpu sse2 avx2 sha_ni aes
+"""
+
+ARM_CPUINFO = """processor\t: 0
+BogoMIPS\t: 2000.00
+Features\t: fp asimd sha2 aes
+CPU implementer\t: 0x41
+CPU part\t: 0xd4f
+"""
+
+
+def cap_word(text: str, index: int) -> int:
+    """The mask of the index-th `~0x...` value of an OPENSSL_ia32cap text."""
+    part = text.split(":")[index]
+    if not part.startswith("~0x"):
+        raise AssertionError(f"not an inverted hex value: {part}")
+    return int(part[3:], 16)
+
+
+class PinnedCpu(unittest.TestCase):
+    """The measured server runs the same code paths on every x86_64 host:
+    the counts of one change must not depend on which CPU CI's runner has."""
+
+    def test_success_x86_64_gets_both_pins_and_keeps_the_rest(self):
+        env = pg.pinned_env("x86_64", {"PATH": "/bin", "HOME": "/h"})
+        self.assertEqual(env["OPENSSL_ia32cap"], pg.PINNED_X86_64["OPENSSL_ia32cap"], "OpenSSL and aws-lc pin")
+        self.assertEqual(env["GLIBC_TUNABLES"], pg.PINNED_X86_64["GLIBC_TUNABLES"], "glibc pin")
+        self.assertEqual((env["PATH"], env["HOME"]), ("/bin", "/h"), "the rest kept")
+
+    def test_success_a_pin_already_set_is_replaced(self):
+        env = pg.pinned_env("x86_64", {"OPENSSL_ia32cap": "0x0", "GLIBC_TUNABLES": "glibc.malloc.arena_max=1"})
+        self.assertEqual(env["OPENSSL_ia32cap"], pg.PINNED_X86_64["OPENSSL_ia32cap"], "the pin wins")
+        self.assertEqual(env["GLIBC_TUNABLES"], pg.PINNED_X86_64["GLIBC_TUNABLES"], "the pin wins")
+
+    def test_success_the_input_is_not_changed(self):
+        given = {"PATH": "/bin"}
+        pg.pinned_env("x86_64", given)
+        self.assertEqual(given, {"PATH": "/bin"}, "a copy is returned")
+
+    def test_edge_other_arches_get_no_pin(self):
+        for machine in ("aarch64", "arm64", "riscv64", ""):
+            self.assertEqual(pg.pinned_env(machine, {"PATH": "/bin"}), {"PATH": "/bin"}, machine)
+
+    def test_success_the_openssl_pin_turns_off_every_feature_past_x86_64_v2(self):
+        text = pg.PINNED_X86_64["OPENSSL_ia32cap"]
+        word0 = cap_word(text, 0)
+        # Word 0 is CPUID.1 EDX in bits 0-31 and ECX in bits 32-63.
+        for name, ecx_bit in (("PCLMULQDQ", 1), ("FMA", 12), ("MOVBE", 22), ("AES", 25), ("XSAVE", 26),
+                              ("OSXSAVE", 27), ("AVX", 28), ("F16C", 29), ("RDRAND", 30)):
+            self.assertTrue(word0 >> (32 + ecx_bit) & 1, f"{name} is turned off")
+        self.assertEqual(cap_word(text, 1), 0xFFFFFFFFFFFFFFFF, "every CPUID.7 feature is turned off")
+
+    def test_success_the_openssl_pin_keeps_x86_64_v2(self):
+        word0 = cap_word(pg.PINNED_X86_64["OPENSSL_ia32cap"], 0)
+        for name, ecx_bit in (("SSE3", 0), ("SSSE3", 9), ("CX16", 13), ("SSE4.1", 19), ("SSE4.2", 20),
+                              ("POPCNT", 23)):
+            self.assertFalse(word0 >> (32 + ecx_bit) & 1, f"{name} stays")
+        self.assertEqual(word0 & 0xFFFFFFFF, 0, "no CPUID.1 EDX feature (SSE, SSE2) is turned off")
+
+    def test_success_the_glibc_pin_turns_off_the_wide_paths(self):
+        text = pg.PINNED_X86_64["GLIBC_TUNABLES"]
+        self.assertTrue(text.startswith("glibc.cpu.hwcaps="), text)
+        names = text.split("=", 1)[1].split(",")
+        for name in ("-AVX", "-AVX2", "-AVX512F", "-AVX512VL", "-AVX512BW", "-ERMS", "-FSRM", "-BMI2",
+                     "-MOVBE", "-XSAVEC"):
+            self.assertIn(name, names, f"{name} in the tunable")
+        self.assertTrue(all(n.startswith("-") for n in names), "only turns features off")
+        self.assertEqual(len(names), len(set(names)), "each name once")
+
+    def test_success_x86_cpu_record_names_the_model_and_flags(self):
+        got = pg.cpu_record(X86_CPUINFO)
+        self.assertEqual(got["model"], "AMD EPYC 7763 64-Core Processor", "the model")
+        self.assertEqual(got["flags"], ["aes", "avx2", "fpu", "sha_ni", "sse2"], "sorted, once each")
+        self.assertEqual(got["cpus"], 2, "processors counted")
+
+    def test_success_arm_cpu_record_names_the_part_and_features(self):
+        got = pg.cpu_record(ARM_CPUINFO)
+        self.assertEqual(got["model"], "implementer 0x41 part 0xd4f", "no model name: implementer and part")
+        self.assertEqual(got["flags"], ["aes", "asimd", "fp", "sha2"], "the Features line")
+        self.assertEqual(got["cpus"], 1, "one processor")
+
+    def test_edge_an_empty_cpuinfo_is_unknown_not_an_error(self):
+        self.assertEqual(pg.cpu_record(""), {"model": "unknown", "flags": [], "cpus": 0}, "nothing read")
+
+    def test_success_measure_keeps_the_cpu_and_the_pins(self):
+        run, _ = Measure().fake_runner({"ir": 5, "fs": 1})
+        cpu = pg.cpu_record(X86_CPUINFO)
+        got = pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0", cpu)
+        self.assertEqual(got["cpu"], cpu, "the host's CPU is in the measured file")
+        self.assertEqual(got["pinned"], pg.PINNED_X86_64, "and the pins it ran with")
+
+    def test_edge_measure_on_another_arch_records_no_pin(self):
+        run, _ = Measure().fake_runner({"ir": 5, "fs": 1})
+        got = pg.measure(run, INPUTS, "aarch64", "valgrind-3.22.0", pg.cpu_record(ARM_CPUINFO))
+        self.assertEqual(got["pinned"], {}, "nothing pinned")
+
+    def test_failure_compare_does_not_judge_the_cpu(self):
+        m = measured()
+        m["cpu"] = {"model": "other", "flags": [], "cpus": 1}
+        m["pinned"] = dict(pg.PINNED_X86_64)
+        failures, _ = pg.compare(baseline(), m)
+        self.assertEqual(failures, [], "the CPU record is a report, not a metric")
 
 
 if __name__ == "__main__":

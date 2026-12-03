@@ -1291,7 +1291,18 @@ of the new version: fix the code, as for any other alert.
   asks for the newest page again after the last). A count per operation
   is a workload's total less the base's, over the operations it added, so
   the start, the tenant's open and the shutdown cancel out. `fsyncs` counts fsync, fdatasync, syncfs and
-  sync_file_range. It is not a whole number (on 2026-11-27, 4.036 a store,
+  sync_file_range. On x86_64 the server runs with its code paths pinned
+  to x86-64-v2, because the crypto libraries and glibc pick an
+  implementation by CPUID and GitHub's runners differ in CPU model from
+  job to job (without the pins, `list.instructions` measured 1.36% apart
+  on unchanged server code): `OPENSSL_ia32cap`, which OpenSSL (inside
+  SQLCipher) and aws-lc both read, turns off AVX, AES-NI, PCLMULQDQ and
+  every CPUID leaf 7 feature, and `GLIBC_TUNABLES=glibc.cpu.hwcaps=...`
+  turns off glibc's wider string and memory routines. The wrapper logs
+  each pin, and the measured file keeps them and the host's CPU model
+  and flags (`pinned`, `cpu`), which no comparison reads. Rust code that
+  detects CPU features itself reads valgrind's CPUID and is not pinned.
+  `fsyncs` is not a whole number (on 2026-11-27, 4.036 a store,
   and 1.014 and 1.012 a read in two runs), but `compare` refuses a
   tolerance that would let one more sync per operation pass. Each count has the tolerance the baseline gives it.
   Two parts of a run follow the clock, not the work, and are left out:

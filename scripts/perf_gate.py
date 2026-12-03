@@ -393,6 +393,75 @@ def baseline_text(baseline: dict) -> str:
     return json.dumps(baseline, indent=2, sort_keys=True) + "\n"
 
 
+# The code paths the measured server runs on x86_64, pinned to x86-64-v2
+# (SSE4.2, SSSE3, POPCNT, CX16), which every GitHub x86_64 runner has: the
+# libraries pick an implementation by CPUID, valgrind passes CPUID through
+# filtered, and GitHub's runners differ in CPU model from job to job, so
+# without a pin one change measured different instruction counts on
+# different runs (LIST-IR-RUN-SPREAD: list.instructions 1.36% apart on
+# unchanged server code). This is a measurement setting, not a criterion.
+#
+# OPENSSL_ia32cap is read by OpenSSL 3 (openssl-src, inside SQLCipher;
+# crypto/cpuid.c) and by aws-lc (aws-lc-sys; crypto/fipsmodule/cpucap/
+# cpu_intel.c) in the same form: `~` before a value turns its bits off;
+# the first value is CPUID.1 EDX (bits 0-31) and ECX (bits 32-63), the
+# second CPUID.7 EBX and ECX. Off in the first: ECX bits 1 PCLMULQDQ,
+# 12 FMA, 22 MOVBE, 25 AES, 26 XSAVE, 27 OSXSAVE, 28 AVX, 29 F16C,
+# 30 RDRAND; every CPUID.7 bit in the second (AVX2, BMI1/2, ADX, SHA,
+# AVX-512, ERMS, VAES, ...). OpenSSL also reads two more values; they are
+# turned off whole.
+# GLIBC_TUNABLES glibc.cpu.hwcaps turns off, in glibc's own selection of
+# memcpy, strlen and the rest, every feature past x86-64-v2 its tunables
+# name (sysdeps/x86/cpu-tunables.c); a name glibc does not know is
+# ignored. Rust code that detects features itself (std's
+# is_x86_feature_detected) reads valgrind's CPUID and is not pinned.
+PINNED_X86_64 = {
+    "OPENSSL_ia32cap": "~0x7e40100200000000:~0xffffffffffffffff:~0xffffffffffffffff:~0xffffffffffffffff",
+    "GLIBC_TUNABLES": "glibc.cpu.hwcaps=" + ",".join(
+        f"-{name}" for name in (
+            "AVX", "AVX2", "AVX512F", "AVX512CD", "AVX512BW", "AVX512DQ", "AVX512ER", "AVX512PF",
+            "AVX512VL", "AVX_VNNI", "BMI1", "BMI2", "ERMS", "F16C", "FMA", "FMA4", "FSRM", "LZCNT",
+            "MOVBE", "RTM", "XSAVE", "XSAVEC",
+        )
+    ),
+}
+
+
+def pinned(machine: str) -> dict[str, str]:
+    """The pins the server runs with on `machine` (none but on x86_64)."""
+    return dict(PINNED_X86_64) if machine == "x86_64" else {}
+
+
+def pinned_env(machine: str, environ) -> dict[str, str]:
+    """A copy of `environ` with the pins of `machine` set over it."""
+    env = dict(environ)
+    env.update(pinned(machine))
+    return env
+
+
+def cpu_record(cpuinfo: str) -> dict:
+    """The host's CPU, from /proc/cpuinfo's text: its model, its feature
+    flags (sorted, once each) and how many processors it lists."""
+    fields: dict[str, str] = {}
+    cpus = 0
+    for line in cpuinfo.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "processor":
+            cpus += 1
+        fields.setdefault(key, value)
+    if "model name" in fields:
+        model = fields["model name"]
+    elif "CPU part" in fields:
+        model = f"implementer {fields.get('CPU implementer', '?')} part {fields['CPU part']}"
+    else:
+        model = "unknown"
+    flags = fields.get("flags", fields.get("Features", ""))
+    return {"model": model, "flags": sorted(set(flags.split())), "cpus": cpus}
+
+
 def valgrind_command(tool: str, out_dir: str, argv: list[str]) -> list[str]:
     """The valgrind command that runs `argv` under `tool`."""
     if not argv:
@@ -458,10 +527,11 @@ def operations(base_result: dict, result: dict, workload: str) -> int:
     return added
 
 
-def measure(run, inputs: dict, arch: str, valgrind: str) -> dict:
+def measure(run, inputs: dict, arch: str, valgrind: str, cpu: dict | None = None) -> dict:
     """Runs every workload under each tool with `run(name, tool, count,
     reads, pages)`, which answers (files, vcon-scale's result), and derives
-    the metrics."""
+    the metrics. The measured file also keeps the host's CPU (`cpu`) and
+    the pins the server ran with; no comparison reads them."""
     plan = workloads(inputs["count"], inputs["reads"], inputs["pages"])
     totals: dict[str, dict[str, int]] = {}
     traced: dict[str, dict[str, int]] = {}
@@ -484,7 +554,7 @@ def measure(run, inputs: dict, arch: str, valgrind: str) -> dict:
     # The calls by name are kept for the report (which call moved); no
     # comparison reads them.
     return {"arch": arch, "inputs": dict(inputs), "valgrind": valgrind, "metrics": derive(totals, ops),
-            "calls": traced}
+            "calls": traced, "cpu": cpu, "pinned": pinned(arch)}
 
 
 def _real_runner(server: str, scale: str, inputs: dict, root: pathlib.Path, work: pathlib.Path):
@@ -530,10 +600,15 @@ def _serve(argv: list[str], err) -> int:
         print("perf_gate serve: PERF_GATE_TOOL and PERF_GATE_OUT must name the tool and its directory", file=err)
         return 2
     cmd = valgrind_command(tool, out, argv)
+    # PERF_GATE_MACHINE stands for the host's arch in the wrapper's tests.
+    machine = os.environ.get("PERF_GATE_MACHINE") or platform.machine()
+    env = pinned_env(machine, os.environ)
+    for name, value in pinned(machine).items():
+        print(f"perf_gate: pinned {name}={value}", file=err)
     if os.environ.get("PERF_GATE_DRY"):
         print(json.dumps(cmd))
         return 0
-    os.execvp(cmd[0], cmd)
+    os.execvpe(cmd[0], cmd, env)
     return 2  # not reached
 
 
@@ -574,7 +649,13 @@ def main(argv: list[str], out=sys.stdout, err=sys.stderr) -> int:
             with tempfile.TemporaryDirectory(prefix="perf-gate.") as work:
                 run = _real_runner(os.path.realpath(args.server), os.path.realpath(args.scale), inputs, root,
                                    pathlib.Path(work))
-                result = measure(run, inputs, platform.machine(), version)
+                try:
+                    cpu = cpu_record(pathlib.Path("/proc/cpuinfo").read_text(encoding="utf-8"))
+                except OSError:
+                    cpu = cpu_record("")
+                print(f"perf_gate: cpu {cpu['model']} ({cpu['cpus']} processors); flags {' '.join(cpu['flags'])}",
+                      file=err)
+                result = measure(run, inputs, platform.machine(), version, cpu)
             pathlib.Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
             print(json.dumps(result, indent=2, sort_keys=True), file=out)
             return 0
