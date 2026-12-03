@@ -106,6 +106,16 @@ jobs:
           CODEQL: ${{ steps.init.outputs.codeql-path }}
           DATABASE: ${{ runner.temp }}/codeql_databases/rust
         run: python3 -I scripts/codeql_extraction.py check --codeql "$CODEQL" --database "$DATABASE"
+      # .github/codeql/rust/CleartextLoggingQuery.qll copies the flow
+      # configuration of the bundle's rust/cleartext-logging. This step fails
+      # when the pinned bundle's query differs from the one copied
+      # (.github/codeql/rust/upstream.sha256), so a new CodeQL version that
+      # changes it shows here.
+      - name: The repository's copied Rust queries match the bundle's
+        if: matrix.language == 'rust'
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+        run: python3 -I scripts/codeql_pin.py upstream --codeql "$CODEQL"
       # The cases of the repository's own Rust queries (.github/codeql/rust,
       # which the Rust analysis runs through .github/codeql/rust.yml), with
       # the pinned bundle's CLI. After the analysis, so the files the test

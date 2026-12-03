@@ -1224,6 +1224,12 @@ diff-informed and reported changed lines only.
 - The scheduled run, after its analysis, runs `scripts/codeql_pin.py
   behind`: it fails while `github/codeql-action` has released a newer
   `codeql-bundle-vX.Y.Z` and prints the values to pin.
+- The Rust analysis runs the repository's own copy of
+  `rust/cleartext-logging` (`.github/codeql/rust.yml`), whose flow
+  configuration is copied from the bundle's query into
+  `.github/codeql/rust/CleartextLoggingQuery.qll`. The Rust job runs
+  `scripts/codeql_pin.py upstream`, which fails when the pinned bundle's
+  query differs from the sha256 in `.github/codeql/rust/upstream.sha256`.
 
 Prerequisites: `gh`, signed in, to read the release's digests.
 
@@ -1249,7 +1255,12 @@ Troubleshoot: `pinned-download` exit `3` means the bytes do not match the
 sha256: the value was copied wrong, or it is another language's. `behind`
 exit `2` with `cannot be read` means `gh` could not read the release list;
 re-run the job. An alert the gate names on a version change is a finding
-of the new version: fix the code, as for any other alert.
+of the new version: fix the code, as for any other alert. `upstream` exit
+`1` on a version change means the bundle's `CleartextLogging.ql` changed:
+bring the change into `CleartextLoggingQuery.qll`, run the query's tests
+(`codeql test run --additional-packs .github/codeql
+.github/codeql/rust-tests`), and write the sha256 the step printed into
+`upstream.sha256`.
 
 ### The contract job
 

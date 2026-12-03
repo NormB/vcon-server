@@ -1,0 +1,11 @@
+# The bundle's queries this directory copies, each with the sha256 of the
+# file the copy was made from (CodeQL 2.27.6), in sha256sum form, the pack's
+# version directory as `*`, from the bundle's qlpacks/codeql. The CodeQL
+# workflow's Rust leg runs `scripts/codeql_pin.py upstream`, which fails when
+# the pinned bundle's file differs.
+#
+# CleartextLogging.ql: its flow configuration is copied into
+# CleartextLoggingQuery.qll (a .ql file cannot be imported). When the check
+# fails, bring the bundle's change into CleartextLoggingQuery.qll, then
+# write the sha256 the check prints here.
+5a7e8e1d931633244a7cf5e1bfc6a4ed8457f744a5963adc7db6813682cbde26  rust-queries/*/queries/security/CWE-312/CleartextLogging.ql

@@ -63,6 +63,7 @@ CI_ONLY = {
     "scripts/codeql_pr_gate.py check": "reads code scanning's processing status and alerts for the SARIF an Analyze job uploaded, from the GitHub API",
     "scripts/codeql_extraction.py check": "reads the CodeQL database the Analyze step of the CodeQL job made; the hook runs scripts/test_codeql_extraction.py",
     "scripts/codeql_pin.py behind": "reads github/codeql-action's releases from the GitHub API; the hook runs scripts/test_codeql_pin.py, which runs `check` on codeql.yml",
+    "scripts/codeql_pin.py upstream": "reads the queries of the CodeQL bundle the Analyze job downloads (about 1 GB), which the hook does not have; the hook runs scripts/test_codeql_pin.py, which tests the rule on bundles laid out as CodeQL's",
     "scripts/test-check-package.sh": "packages the crates in two more copies of the tree; the hook runs scripts/check_package.py once",
     "scripts/run-clients.sh": "runs each client example against a live server; needs go and node besides the build",
     "scripts/scale-run.sh": "stores 100,000 vCons in a live server built in release mode (the three phases of the pilot of 10,000 took 35 s here on 2026-11-20); crates/vcon-scale/tests, which the hook runs, test the harness's rules",

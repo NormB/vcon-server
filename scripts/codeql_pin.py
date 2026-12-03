@@ -4,6 +4,9 @@ whole tree.
 
     codeql_pin.py check     codeql.yml keeps the pin's shape (offline)
     codeql_pin.py behind    fails while a newer CodeQL bundle is released
+    codeql_pin.py upstream --codeql PATH
+                            fails while a query the repository copied from
+                            the bundle differs from the bundle's own
 
 On 2026-11-20 main's CodeQL push run on 27e541e used CodeQL CLI 2.27.5 where
 the run on 24a3cba the day before used 2.27.4, with the codeql-action pin
@@ -27,6 +30,19 @@ THE RULE, which `check` holds .github/workflows/codeql.yml to:
   scripts/check_workflow_downloads.py), with the name, version, sha256, url
   and file of PINNED_DOWNLOAD, before the init step.
 - Every codeql-action init step has `tools: ${{ steps.bundle.outputs.path }}`.
+- A step of the Rust leg runs `upstream` with the init step's CLI.
+
+`upstream` holds the repository's copies of the bundle's queries to their
+source. .github/codeql/rust/CleartextLoggingQuery.qll copies the flow
+configuration of CodeQL's rust/cleartext-logging, which a .ql file holds and
+no query can import. Its sources, sinks and barriers it imports from the
+bundle, so a new CodeQL version brings their changes in; a change of the
+configuration itself it would not. RECORD (.github/codeql/rust/upstream.sha256,
+in `sha256sum` form, the pack's version directory as `*`) holds the sha256 of
+each copied file as the copy was made. `upstream` finds each file beside the
+CLI (`<dir of codeql>/qlpacks/codeql/<pattern>`, exactly one match) and fails
+when its sha256 differs: bring the change into the copy, then record the new
+sha256 the refusal prints.
 
 A new CodeQL version is then a pull request that changes CODEQL_VERSION and
 the three sha256 values, and its own analysis, on the whole tree with the new
@@ -42,6 +58,7 @@ releases cannot be read or the arguments are wrong.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -54,6 +71,11 @@ import sys
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = HERE.parent / ".github" / "workflows" / "codeql.yml"
+RECORD = HERE.parent / ".github" / "codeql" / "rust" / "upstream.sha256"
+# The step of the Rust leg that runs `upstream`, with the init step's CLI.
+UPSTREAM_RUN = 'python3 -I scripts/codeql_pin.py upstream --codeql "$CODEQL"'
+UPSTREAM_CLI = "${{ steps.init.outputs.codeql-path }}"
+UPSTREAM_IF = "matrix.language == 'rust'"
 RELEASES = "repos/github/codeql-action/releases?per_page=50"
 GH_DEADLINE = 60
 RATE_LIMIT_WAIT = 900
@@ -149,7 +171,70 @@ def problems(workflow):
             found.append(f"codeql.yml: an init step's tools is not {TOOLS}")
         if bundle_at is not None and bundle_at > i:
             found.append("codeql.yml: the bundle step must come before the init step")
+    upstream = [s for s in steps if isinstance(s, dict) and s.get("run") == UPSTREAM_RUN]
+    if not any(
+        s.get("if") == UPSTREAM_IF and (s.get("env") or {}).get("CODEQL") == UPSTREAM_CLI for s in upstream
+    ):
+        found.append(
+            f"codeql.yml: no step runs `{UPSTREAM_RUN}` with `if: {UPSTREAM_IF}` and "
+            f"CODEQL: {UPSTREAM_CLI} (the copied Rust queries must follow the bundle's)"
+        )
     return found
+
+
+def parse_record(text):
+    """RECORD's entries as (sha256, pattern), and its bad lines as
+    (line number, reason). `#` lines and blank lines are not entries."""
+    entries, bad = [], []
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        digest, _, rest = line.partition(" ")
+        pattern = rest.strip()
+        if pattern.startswith("*"):
+            pattern = pattern[1:]
+        if not SHA256.fullmatch(digest) or not pattern:
+            bad.append((number, "is not `<sha256, 64 lowercase hex digits>  <pattern>`"))
+        elif pattern.startswith("/") or ".." in pathlib.PurePosixPath(pattern).parts:
+            bad.append((number, f"names {pattern!r}, which is not a path inside the bundle's qlpacks/codeql"))
+        else:
+            entries.append((digest, pattern))
+    return entries, bad
+
+
+def qlpacks_root(codeql):
+    """The bundle's query packs: qlpacks/codeql beside the CLI."""
+    return pathlib.Path(codeql).parent / "qlpacks" / "codeql"
+
+
+def upstream_problems(record_text, codeql):
+    """Each copied query whose bundle file differs from RECORD; empty when
+    every one is the bundle's, byte for byte."""
+    entries, bad = parse_record(record_text)
+    found = [f"{RECORD.name}: line {number} {reason}" for number, reason in bad]
+    if not entries and not bad:
+        found.append(f"{RECORD.name}: no entries, so nothing is checked")
+    root = qlpacks_root(codeql)
+    for recorded, pattern in entries:
+        matches = sorted(root.glob(pattern)) if root.is_dir() else []
+        if len(matches) != 1:
+            found.append(f"{pattern}: {len(matches)} files in {root} match it; it needs exactly one")
+            continue
+        actual = hashlib.sha256(matches[0].read_bytes()).hexdigest()
+        if actual != recorded:
+            found.append(
+                f"{matches[0]}: sha256 {actual}, recorded {recorded} in .github/codeql/rust/{RECORD.name}. "
+                "The bundle's query changed: bring the change into the repository's copy (the record's "
+                f"comment names it), then record {actual}"
+            )
+    return found
+
+
+def upstream_ok(record_text, codeql):
+    """The files `upstream` checked, for its report."""
+    entries, _ = parse_record(record_text)
+    return [str(sorted(qlpacks_root(codeql).glob(pattern))[0]) for _, pattern in entries]
 
 
 def _version(tag):
@@ -202,9 +287,31 @@ def gh_api(path, run=subprocess.run, err=sys.stderr):
         raise PinError(f"gh api {path} answered no JSON") from error
 
 
-def main(argv, read_workflow, api, out, err):
+def read_record_file():
+    return RECORD.read_text(encoding="utf-8")
+
+
+def main(argv, read_workflow, api, out, err, read_record=read_record_file):
+    usage = "usage: codeql_pin.py check | behind | upstream --codeql PATH"
+    if argv[:1] == ["upstream"]:
+        if len(argv) != 3 or argv[1] != "--codeql":
+            print(usage, file=err)
+            return 2
+        try:
+            text = read_record()
+        except OSError as error:
+            print(f"{RECORD} cannot be read: {error}", file=err)
+            return 2
+        found = upstream_problems(text, argv[2])
+        if found:
+            for line in found:
+                print(line, file=err)
+            return 1
+        for path in upstream_ok(text, argv[2]):
+            print(f"{path} is the copy's source, byte for byte", file=out)
+        return 0
     if len(argv) != 1 or argv[0] not in ("check", "behind"):
-        print("usage: codeql_pin.py check | behind", file=err)
+        print(usage, file=err)
         return 2
     workflow = read_workflow()
     found = problems(workflow)

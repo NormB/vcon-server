@@ -1,15 +1,18 @@
 """Tests scripts/codeql_pin.py: the CodeQL workflow analyzes with the one
 pinned CodeQL bundle, fetched through the pinned-download rule, on the whole
-tree; and a scheduled run fails while a newer bundle is released.
+tree; a scheduled run fails while a newer bundle is released; and the Rust
+leg fails when the bundle's copy of a query the repository copied changes.
 
 Run with: python3 -I scripts/test_codeql_pin.py
 """
 
 import copy
+import hashlib
 import importlib.util
 import io
 import pathlib
 import sys
+import tempfile
 import unittest
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
@@ -65,6 +68,12 @@ def workflow(version="2.27.5"):
                         },
                     },
                     {"uses": "github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370"},
+                    {
+                        "name": "The repository's copied Rust queries match the bundle's",
+                        "if": "matrix.language == 'rust'",
+                        "env": {"CODEQL": "${{ steps.init.outputs.codeql-path }}"},
+                        "run": 'python3 -I scripts/codeql_pin.py upstream --codeql "$CODEQL"',
+                    },
                 ],
             }
         },
@@ -86,7 +95,7 @@ def release(version, prerelease=False, draft=False, digests=True):
     return {"tag_name": f"codeql-bundle-v{version}", "prerelease": prerelease, "draft": draft, "assets": assets}
 
 
-def run(argv, w=None, releases=None):
+def run(argv, w=None, releases=None, record=None):
     out, err = io.StringIO(), io.StringIO()
     asked = []
 
@@ -96,8 +105,258 @@ def run(argv, w=None, releases=None):
             raise releases
         return releases if releases is not None else []
 
-    code = pin.main(argv, read_workflow=lambda: w if w is not None else workflow(), api=api, out=out, err=err)
+    def read_record():
+        if isinstance(record, Exception):
+            raise record
+        return record if record is not None else ""
+
+    code = pin.main(
+        argv, read_workflow=lambda: w if w is not None else workflow(), api=api, out=out, err=err,
+        read_record=read_record,
+    )
     return code, out.getvalue(), err.getvalue(), asked
+
+
+STOCK = "rust-queries/*/queries/security/CWE-312/CleartextLogging.ql"
+STOCK_TEXT = "/** @id rust/cleartext-logging */\nmodule CleartextLoggingConfig {}\n"
+
+
+class Bundle:
+    """A bundle laid out as CodeQL's: <dir>/codeql (the CLI) beside
+    <dir>/qlpacks/codeql/<pack>/<version>/..., in a temporary directory."""
+
+    def __init__(self, files=None):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = pathlib.Path(self.tmp.name) / "codeql"
+        self.dir.mkdir()
+        self.cli = self.dir / "codeql"
+        self.cli.write_text("", encoding="utf-8")
+        if files is None:
+            files = {"rust-queries/0.1.48/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT}
+        for rel, text in files.items():
+            path = self.dir / "qlpacks" / "codeql" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def close(self):
+        self.tmp.cleanup()
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def record_of(*lines):
+    return "".join(line + "\n" for line in lines)
+
+
+class Upstream(unittest.TestCase):
+    """`upstream --codeql PATH`: each query the repository copied from the
+    bundle (.github/codeql/rust/upstream.sha256) is still the bundle's,
+    byte for byte, so a new CodeQL version that changes it fails the run."""
+
+    def setUp(self):
+        self.bundle = Bundle()
+        self.addCleanup(self.bundle.close)
+
+    def upstream(self, record, cli=None):
+        return run(["upstream", "--codeql", str(cli or self.bundle.cli)], record=record)
+
+    # Success.
+    def test_the_recorded_sha256_of_the_stock_query_passes(self):
+        code, out, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("CleartextLogging.ql", out, "names the file it checked")
+
+    def test_another_pack_version_with_the_same_query_passes(self):
+        other = Bundle({"rust-queries/0.1.52/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT})
+        self.addCleanup(other.close)
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=other.cli)
+        self.assertEqual(code, 0, f"the pack's version directory is matched by `*`: {err}")
+
+    def test_comments_and_blank_lines_are_not_entries(self):
+        code, _, err, _ = self.upstream(record_of("# the copies", "", f"{sha(STOCK_TEXT)}  {STOCK}", "   "))
+        self.assertEqual(code, 0, err)
+
+    def test_every_entry_is_checked_and_each_passes(self):
+        second = "rust-queries/*/queries/security/CWE-532/Other.ql"
+        other = Bundle({
+            "rust-queries/0.1.48/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT,
+            "rust-queries/0.1.48/queries/security/CWE-532/Other.ql": "other\n",
+        })
+        self.addCleanup(other.close)
+        code, out, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}", f"{sha('other' + chr(10))}  {second}"), cli=other.cli)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Other.ql", out, "the second entry is named too")
+
+    def test_no_api_read_and_no_workflow_problem_is_needed(self):
+        code, _, err, asked = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"))
+        self.assertEqual((code, asked), (0, []), f"upstream reads only the bundle: {err}")
+
+    def test_the_real_record_names_the_stock_cleartext_logging_query(self):
+        text = pin.RECORD.read_text(encoding="utf-8")
+        entries, bad = pin.parse_record(text)
+        self.assertEqual(bad, [], "every line of the repository's record parses")
+        self.assertIn(STOCK, [pattern for _, pattern in entries], "the copy's source is recorded")
+
+    def test_the_real_record_says_which_copy_to_update(self):
+        text = pin.RECORD.read_text(encoding="utf-8")
+        self.assertIn("CleartextLoggingQuery.qll", text, "a failing run says where the copy is")
+
+    def test_the_real_workflow_runs_upstream_on_the_rust_leg(self):
+        self.assertEqual(pin.problems(pin.load_workflow(pin.WORKFLOW)), [], "codeql.yml keeps the shape")
+
+    def test_the_real_record_matches_a_bundle_of_the_pinned_queries(self):
+        # The bundle is not in the tree; CI's Rust leg runs this against it.
+        # Here: the recorded sha256 is 64 lowercase hex digits.
+        entries, _ = pin.parse_record(pin.RECORD.read_text(encoding="utf-8"))
+        for digest, _ in entries:
+            self.assertRegex(digest, r"\A[0-9a-f]{64}\Z", "a sha256")
+
+    def test_the_workflow_fixture_with_the_step_has_no_problem(self):
+        self.assertEqual(pin.problems(workflow()), [], "the fixture is shaped")
+
+    def test_a_trailing_space_after_the_pattern_is_not_part_of_it(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}  "))
+        self.assertEqual(code, 0, err)
+
+    def test_the_bundle_directory_is_the_one_holding_the_cli(self):
+        self.assertEqual(pin.qlpacks_root(self.bundle.cli), self.bundle.dir / "qlpacks" / "codeql", "beside the CLI")
+
+    # Failure.
+    def test_a_changed_stock_query_fails_and_names_both_digests(self):
+        changed = Bundle({"rust-queries/0.1.52/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT + "// new\n"})
+        self.addCleanup(changed.close)
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=changed.cli)
+        self.assertEqual(code, 1, "the copy no longer follows the bundle")
+        self.assertIn(sha(STOCK_TEXT), err, "the recorded digest")
+        self.assertIn(sha(STOCK_TEXT + "// new\n"), err, "the bundle's digest, to record after updating the copy")
+
+    def test_a_changed_query_says_to_update_the_copy(self):
+        changed = Bundle({"rust-queries/0.1.52/queries/security/CWE-312/CleartextLogging.ql": "x\n"})
+        self.addCleanup(changed.close)
+        _, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=changed.cli)
+        self.assertIn("upstream.sha256", err, "says which record to change")
+
+    def test_a_stock_query_missing_from_the_bundle_fails(self):
+        empty = Bundle({"rust-queries/0.1.48/queries/security/CWE-312/Other.ql": "x\n"})
+        self.addCleanup(empty.close)
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=empty.cli)
+        self.assertEqual(code, 1, "the query moved or was removed")
+        self.assertIn("0 files", err, "says none matched")
+
+    def test_two_pack_versions_in_one_bundle_fail(self):
+        two = Bundle({
+            "rust-queries/0.1.48/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT,
+            "rust-queries/0.1.52/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT,
+        })
+        self.addCleanup(two.close)
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=two.cli)
+        self.assertEqual(code, 1, "which one the analysis uses is not known")
+        self.assertIn("2 files", err, "says how many matched")
+
+    def test_an_empty_record_fails(self):
+        code, _, err, _ = self.upstream(record_of("# nothing"))
+        self.assertEqual(code, 1, "a record of no entries checks nothing")
+        self.assertIn("no entries", err, "says so")
+
+    def test_a_line_without_a_digest_fails(self):
+        code, _, err, _ = self.upstream(record_of(STOCK))
+        self.assertEqual(code, 1, err)
+        self.assertIn("line 1", err, "names the line")
+
+    def test_a_short_digest_fails(self):
+        code, _, _, _ = self.upstream(record_of(f"{'a' * 63}  {STOCK}"))
+        self.assertEqual(code, 1, "63 digits")
+
+    def test_one_bad_entry_among_good_ones_fails(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}", f"{'0' * 64}  {STOCK}"))
+        self.assertEqual(code, 1, "the second entry's digest differs")
+        self.assertIn("0" * 64, err, "names it")
+
+    def test_upstream_without_codeql_is_a_usage_error(self):
+        code, _, err, _ = run(["upstream"], record=record_of(f"{sha(STOCK_TEXT)}  {STOCK}"))
+        self.assertEqual(code, 2, err)
+        self.assertIn("upstream --codeql", err, "the usage names the form")
+
+    def test_an_unreadable_record_exits_2(self):
+        code, _, err, _ = run(["upstream", "--codeql", str(self.bundle.cli)], record=OSError("no such file"))
+        self.assertEqual(code, 2, "the record cannot be read")
+        self.assertIn("no such file", err, "names the failure")
+
+    def test_a_workflow_without_the_upstream_step_is_refused(self):
+        w = workflow()
+        w["jobs"]["analyze"]["steps"] = [s for s in steps(w) if "upstream" not in str(s.get("run", ""))]
+        self.assertTrue(any("upstream" in p for p in pin.problems(w)), pin.problems(w))
+
+    def test_an_upstream_step_on_every_leg_is_refused(self):
+        w = workflow()
+        for s in steps(w):
+            if "upstream" in str(s.get("run", "")):
+                del s["if"]
+        self.assertTrue(any("upstream" in p for p in pin.problems(w)), "only the Rust bundle holds the Rust queries")
+
+    def test_an_upstream_step_given_another_cli_is_refused(self):
+        w = workflow()
+        for s in steps(w):
+            if "upstream" in str(s.get("run", "")):
+                s["env"]["CODEQL"] = "/usr/bin/codeql"
+        self.assertTrue(any("upstream" in p for p in pin.problems(w)), "the pinned bundle's CLI, from the init step")
+
+    # Edge.
+    def test_an_uppercase_digest_is_refused(self):
+        code, _, _, _ = self.upstream(record_of(f"{sha(STOCK_TEXT).upper()}  {STOCK}"))
+        self.assertEqual(code, 1, "sha256sum writes lowercase")
+
+    def test_a_pattern_leaving_the_bundle_is_refused(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  ../../etc/passwd"))
+        self.assertEqual(code, 1, "a path outside qlpacks/codeql")
+        self.assertIn("line 1", err, "names the line")
+
+    def test_an_absolute_pattern_is_refused(self):
+        code, _, _, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  /etc/passwd"))
+        self.assertEqual(code, 1, "absolute")
+
+    def test_a_cli_path_with_no_bundle_beside_it_fails(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=pathlib.Path(self.bundle.tmp.name) / "nowhere" / "codeql")
+        self.assertEqual(code, 1, err)
+        self.assertIn("0 files", err, "nothing matched")
+
+    def test_a_crlf_query_differs_from_an_lf_one(self):
+        crlf = Bundle({"rust-queries/0.1.48/queries/security/CWE-312/CleartextLogging.ql": STOCK_TEXT.replace("\n", "\r\n")})
+        self.addCleanup(crlf.close)
+        code, _, _, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)}  {STOCK}"), cli=crlf.cli)
+        self.assertEqual(code, 1, "bytes, not text, are compared")
+
+    def test_a_single_space_separator_is_accepted(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)} {STOCK}"))
+        self.assertEqual(code, 0, err)
+
+    def test_a_binary_mode_star_is_accepted(self):
+        code, _, err, _ = self.upstream(record_of(f"{sha(STOCK_TEXT)} *{STOCK}"))
+        self.assertEqual(code, 0, f"sha256sum's binary marker: {err}")
+
+    def test_the_binary_mode_star_is_not_part_of_the_pattern(self):
+        entries, _ = pin.parse_record(record_of(f"{sha(STOCK_TEXT)} *{STOCK}"))
+        self.assertEqual(entries, [(sha(STOCK_TEXT), STOCK)], "the `*` marks binary mode only")
+
+    def test_upstream_with_codeql_but_no_path_is_a_usage_error(self):
+        code, _, err, _ = run(["upstream", "--codeql"], record=record_of(f"{sha(STOCK_TEXT)}  {STOCK}"))
+        self.assertEqual(code, 2, err)
+
+    def test_upstream_with_another_flag_is_a_usage_error(self):
+        code, _, err, _ = run(["upstream", "--path", str(self.bundle.cli)], record=record_of(f"{sha(STOCK_TEXT)}  {STOCK}"))
+        self.assertEqual(code, 2, err)
+
+    def test_parse_record_reports_each_bad_line_number(self):
+        _, bad = pin.parse_record(record_of("# c", "bad", f"{sha(STOCK_TEXT)}  {STOCK}", "also bad"))
+        self.assertEqual([n for n, _ in bad], [2, 4], "line numbers from 1, comments counted")
+
+    def test_parse_record_does_not_change_its_input(self):
+        text = record_of(f"{sha(STOCK_TEXT)}  {STOCK}")
+        before = str(text)
+        pin.parse_record(text)
+        self.assertEqual(text, before, "reads, never writes")
 
 
 class Check(unittest.TestCase):

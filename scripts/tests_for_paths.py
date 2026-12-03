@@ -125,7 +125,6 @@ LISTING = "ls-" + "files"
 # reads no tracked directory. --check refuses a line the census does not need.
 EXEMPT: dict[str, str] = {
     "crates/vcon-server/tests/catalog_temp.rs": "its one read_dir lists /proc/self/fd",
-    "scripts/test_codeql_pin.py": "scripts/codeql_pin.py names check_workflow_downloads.py only in its docstring",
     "scripts/test_ci_step_bounds.py": "the one iterdir it reaches, in scripts/ci_sampler.py, lists /proc (or a test's copy of it)",
 }
 
