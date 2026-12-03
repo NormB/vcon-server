@@ -175,6 +175,7 @@ fn a_renewal_keeps_the_time_taken_only_while_the_lease_has_not_ended() {
 /// Live, against the servers of scripts/pg-test-server.sh.
 #[cfg(feature = "backend-tests")]
 pub(super) mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -185,15 +186,6 @@ pub(super) mod on_a_server {
     use crate::backend::{CommitError, Job, Registry};
     use crate::envelope::Key;
     use crate::tenants::TenantError;
-
-    /// Runs `call` on a runtime of its own.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
-    }
 
     /// Two processes on one migrated database: a server, and a command
     /// beside it, each with its own connections and so its own holder,

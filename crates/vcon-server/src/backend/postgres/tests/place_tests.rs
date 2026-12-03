@@ -9,20 +9,12 @@
 mod on_a_server {
     use super::super::super::schema::SERVER_LOCK_HELD;
     use super::super::schema_tests::live::{Db, in_scope};
+    use crate::backend::postgres::tests::live::wait;
     use crate::backend::s3::claim::FILE;
     use crate::backend::s3::remote::{bucket, secret_file};
     use crate::backend::{Catalogs, ObjectPlace, catalog_for, objects_for};
     use crate::config::{CatalogStore, ObjectStore, Storage, StorageError};
     use crate::datadir::Sharing;
-
-    /// Runs `call` on a runtime of its own.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
-    }
 
     /// A database of the test's own, migrated or empty, and the
     /// configuration's catalog naming it as the application role. The

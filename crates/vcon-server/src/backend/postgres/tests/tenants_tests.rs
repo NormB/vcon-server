@@ -47,6 +47,7 @@ fn a_caller_that_does_not_report_the_open_sees_the_same_errors_as_for_files() {
 
 #[cfg(feature = "backend-tests")]
 mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -65,15 +66,6 @@ mod on_a_server {
     use crate::store::Caller;
     use crate::store::pending::Writers;
     use crate::tenants::{BackupError, RegistryError, Removal, TenantError, Tenants};
-
-    /// Runs `call` on a runtime of its own.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
-    }
 
     /// A deployment: a migrated database, a bucket, a data directory and a
     /// master key file, all the test's own.

@@ -155,6 +155,7 @@ fn a_write_that_makes_begins_as_a_write() {
 
 #[cfg(feature = "backend-tests")]
 pub(super) mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
@@ -226,15 +227,6 @@ pub(super) mod on_a_server {
         let out = f(tx.as_mut());
         tx.commit().expect("the write commits");
         out
-    }
-
-    /// Runs `call` on a runtime of its own, for a test's own connection.
-    pub(crate) fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
     }
 
     /// Runs `sql` as the schema's owner in the registry's scope, around

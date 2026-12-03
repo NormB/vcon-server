@@ -122,6 +122,7 @@ fn a_lock_that_was_not_asked_for_is_not_a_refusal() {
 
 #[cfg(feature = "backend-tests")]
 mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::sync::Arc;
 
     use super::super::super::catalog::Database;
@@ -131,15 +132,6 @@ mod on_a_server {
     use super::super::live::value;
     use super::super::schema_tests::live::Db;
     use crate::config::StorageError;
-
-    /// Runs `call` on a runtime of its own, for a test's own connections.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
-    }
 
     /// A server of release 0.4.15 to 0.4.17 on `db`, as far as the lock
     /// goes: a session that holds the servers' lock for itself, as such a

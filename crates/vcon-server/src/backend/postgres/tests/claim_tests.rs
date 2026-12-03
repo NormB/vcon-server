@@ -5,6 +5,7 @@
 
 #[cfg(feature = "backend-tests")]
 mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::sync::Arc;
 
     use super::super::super::catalog::Database;
@@ -21,15 +22,6 @@ mod on_a_server {
     /// Two claim ids.
     const A: &str = "0123456789abcdef0123456789abcdef";
     const B: &str = "fedcba9876543210fedcba9876543210";
-
-    /// Runs `call` on a runtime of its own, for a test's own connections.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
-    }
 
     /// The claims in the table, as the application role reads them in a
     /// transaction of the registry, joined by commas.

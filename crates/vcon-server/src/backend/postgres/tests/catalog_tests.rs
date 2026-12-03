@@ -357,6 +357,7 @@ fn the_smallest_pool_is_the_lock_and_one_transaction() {
 
 #[cfg(feature = "backend-tests")]
 pub(super) mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use std::sync::Arc;
 
     use time::OffsetDateTime;
@@ -622,15 +623,6 @@ pub(super) mod on_a_server {
             packed: true,
             age: aging(Arc::new(db)),
         });
-    }
-
-    /// Runs `call` on a runtime of its own, for a test's own connections.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
     }
 
     /// Runs `sql` as the schema's owner, around the application role.

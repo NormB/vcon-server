@@ -238,6 +238,18 @@ pub(super) mod live {
         port("VCON_TEST_PG_PLAIN_PORT")
     }
 
+    /// Runs `call` on a current-thread runtime of its own, for a test that
+    /// holds its own connections, or that also connects as a server does and
+    /// so must not run on a runtime's thread. The one copy of this helper for
+    /// the PostgreSQL backend's tests.
+    pub(crate) fn wait<T>(call: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(call)
+    }
+
     /// The major version the servers run, such as `16`.
     pub(crate) fn major() -> String {
         var("VCON_TEST_PG_MAJOR")

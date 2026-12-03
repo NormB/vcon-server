@@ -273,12 +273,11 @@ mod on_a_server {
     use super::super::super::catalog::Database;
     use super::super::super::registry::{PgRegistry, REMADE, Remade};
     use super::super::catalog_tests::on_a_server::{database, tenant_catalog};
-    use super::super::registry_tests::on_a_server::{
-        as_owner, exported, hex, log_keys, named, wait,
-    };
+    use super::super::registry_tests::on_a_server::{as_owner, exported, hex, log_keys, named};
     use super::super::schema_tests::live::{Db, in_scope};
     use super::{key_name, written};
     use crate::audit::{Action, Actor, Entry};
+    use crate::backend::postgres::tests::live::wait;
     use crate::backend::{
         CommitError, KeyRow, MembershipRow, Registry, RegistryTx, SessionRow, TenantRow, UserRow,
     };

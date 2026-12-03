@@ -383,6 +383,7 @@ fn the_server_reads_as_a_claim_id_what_the_table_s_check_describes() {
 
 #[cfg(feature = "backend-tests")]
 mod on_a_server {
+    use crate::backend::postgres::tests::live::wait;
     use tokio_postgres::Client;
 
     use super::super::super::super::catalog::Database;
@@ -439,16 +440,6 @@ mod on_a_server {
         let app = db.app().await;
         run(&app, REGISTRY, &claim(A)).await;
         (db, app)
-    }
-
-    /// Waits for `call` on a runtime of its own, for a test that also
-    /// connects as a server does, which must not be on a runtime's thread.
-    fn wait<T>(call: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(call)
     }
 
     // What must work.
