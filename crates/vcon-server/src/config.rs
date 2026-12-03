@@ -442,6 +442,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "limits",
     "supported_critical",
     "mcp",
+    "search",
     "storage",
     "export",
     "catalog",
@@ -449,6 +450,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "public_origin",
     "keys",
     "key_wrap",
+    "audit",
 ];
 
 /// The top-level keys every configuration file has.
