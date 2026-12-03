@@ -26,19 +26,22 @@ whoever wrote it:
   the code and seen to fail for the right reason. After the change passes, its
   code is broken on purpose, one fault at a time, and the tests must fail for
   each ([How the code is tested](https://vcon-server.com/docs/development/#how-the-code-is-tested)).
-- **The commit hooks.** `.githooks/pre-commit` refuses personal data and AI-tool
-  attribution in the staged changes, and runs the formatter check, clippy with
-  warnings denied, the documentation build and the tests. `.githooks/commit-msg`
-  runs the same scan over the message and requires a DCO sign-off
+- **The commit hooks.** `.githooks/pre-commit` runs the fast checks on the
+  staged changes: it refuses personal data and AI-tool attribution, and runs
+  the formatter check, the style check, clippy with warnings denied, the
+  documentation build, the release build and the tests of the project's
+  scripts. `.githooks/commit-msg` runs the same scan over the message and
+  requires a DCO sign-off
   ([Gates](https://vcon-server.com/docs/development/#gates)).
 - **The pre-push hook.** It refuses a commit without a good signature from an
-  allowed signer, and a commit whose author or committer is not the pusher's
-  configured name and email.
+  allowed signer, a commit whose author or committer is not the pusher's
+  configured name and email, and a commit message the scan refuses.
 - **The rules of `main`.** GitHub refuses a commit on `main` without a verified
   signature, keeps the history linear, and requires the checks `CI success`,
   `DCO`, CodeQL and the scan for AI attribution and personal data, among
   others, to pass first.
 - **CI.** Every pull request and every push to `main` runs
-  `.github/workflows/ci.yml`: format, clippy, the tests, the how-to pages,
-  fuzzing and the scan of every tracked file
+  `.github/workflows/ci.yml`: format, clippy, the test suites, the how-to
+  pages against a live server, the suites against live PostgreSQL, fuzzing
+  and the scan of every tracked file
   ([Proposing a change](CONTRIBUTING.md#proposing-a-change)).
