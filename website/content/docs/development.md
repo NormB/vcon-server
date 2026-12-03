@@ -58,7 +58,9 @@ fuzz/               cargo fuzz targets for everything the server reads from outs
 ```
 
 `crates/vcon-server/openapi.json` describes the HTTP API. It is written by
-hand; `website/static/openapi.json` must be the same bytes. The unit tests
+hand, and it is the one copy: every build of the site copies it into
+`website/static/` (`scripts/stage_site.py`), and `scripts/check-site.sh`
+checks that the built site publishes the same bytes. The unit tests
 fail when a route, a status a test produces or a problem type is missing
 from it.
 
@@ -746,7 +748,10 @@ draft's own examples, kept unchanged under
 ## This website
 
 The site is [Zola](https://www.getzola.org/) 0.23.6, in `website/`. Preview it
-with `zola serve` from that directory.
+with `zola serve` from that directory, after
+`python3 -I scripts/stage_site.py website` copies in the files the site
+publishes from elsewhere in the tree (`openapi.json`, from
+`crates/vcon-server/`). Every build of the site runs that copy first.
 
 ```sh
 scripts/check-site.sh   # builds the site and checks it, as the deploy does

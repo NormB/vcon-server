@@ -26,6 +26,7 @@ trap cleanup EXIT
 
 cp -r "$root/website" "$work/website"
 rm -rf "$work/website/public"
+python3 -I "$root/scripts/stage_site.py" "$work/website"
 if [ ! -f "$work/website/data/metrics.toml" ]; then
   mkdir -p "$work/website/data"
   printf '%s\n' 'automated_tests = 4321' 'lines_covered = 765' 'lines_counted = 987' \

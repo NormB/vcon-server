@@ -6652,16 +6652,6 @@ mod openapi_description {
     use super::*;
 
     #[test]
-    fn the_website_publishes_the_compiled_description() {
-        let published = std::fs::read_to_string(format!(
-            "{}/../../website/static/openapi.json",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("the website's copy");
-        assert!(published == OPENAPI, "website/static/openapi.json differs");
-    }
-
-    #[test]
     fn it_is_openapi_3_1_for_this_version() {
         let doc = document();
         assert!(

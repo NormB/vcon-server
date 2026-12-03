@@ -15,6 +15,9 @@ __pycache__/
 
 # Zola build output
 /website/public/
+# The files the site publishes from elsewhere in the tree, copied in before
+# each build by scripts/stage_site.py (one tracked copy of each)
+/website/static/openapi.json
 
 # Local secrets (Cloudflare token and ids); never committed
 .env

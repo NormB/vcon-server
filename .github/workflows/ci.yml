@@ -749,6 +749,8 @@ jobs:
         run: python3 -I scripts/test_crash_run.py
       - name: The site's link checker
         run: python3 -I scripts/test_check_site_links.py
+      - name: The site's staging of files from elsewhere in the tree
+        run: python3 -I scripts/test_stage_site.py
       - name: Dependabot watches every dependency file
         run: |
           set -euo pipefail

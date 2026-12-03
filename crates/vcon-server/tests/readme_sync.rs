@@ -753,7 +753,6 @@ fn the_site_and_the_openapi_description_use_us_spelling() {
     );
     pages.push(root().join("website/static/llms.txt"));
     pages.push(root().join("crates/vcon-server/openapi.json"));
-    pages.push(root().join("website/static/openapi.json"));
     let mut wrong = Vec::new();
     for path in &pages {
         let text = std::fs::read_to_string(path)
@@ -1655,18 +1654,15 @@ fn every_page_pin_names_this_release() {
 }
 
 #[test]
-fn both_openapi_descriptions_name_this_release() {
-    let version = env!("CARGO_PKG_VERSION");
-    for file in [
-        "crates/vcon-server/openapi.json",
-        "website/static/openapi.json",
-    ] {
-        assert_eq!(
-            openapi_version(&read(file)).as_deref(),
-            Some(version),
-            "{file}'s info.version is the crate's"
-        );
-    }
+fn the_openapi_description_names_this_release() {
+    // The site publishes this file, copied at build time
+    // (scripts/stage_site.py), so it is the one copy to check.
+    let file = "crates/vcon-server/openapi.json";
+    assert_eq!(
+        openapi_version(&read(file)).as_deref(),
+        Some(env!("CARGO_PKG_VERSION")),
+        "{file}'s info.version is the crate's"
+    );
 }
 
 #[test]

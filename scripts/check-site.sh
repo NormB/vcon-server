@@ -24,8 +24,14 @@ fail() {
 }
 
 [ -d "$root/website" ] || fail "no website/ directory"
+# The files the site publishes that are tracked elsewhere, copied into
+# website/static (ignored by git).
+python3 -I "$root/scripts/stage_site.py" "$root/website"
 zola --root "$root/website" build --output-dir "$out/public" >/dev/null
 site="$out/public"
+# The site publishes the description the server serves, byte for byte.
+cmp -s "$site/openapi.json" "$root/crates/vcon-server/openapi.json" \
+  || fail "the built openapi.json is not crates/vcon-server/openapi.json"
 
 home="$site/index.html"
 [ -s "$home" ] || fail "the build has no home page"

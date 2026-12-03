@@ -157,9 +157,15 @@ jobs:
       # With the data file in place, so the check holds the page to it.
       - name: Check the site
         run: scripts/check-site.sh
+      # check-site.sh above copied the files the site publishes from
+      # elsewhere in the tree (crates/vcon-server/openapi.json) into
+      # website/static (scripts/stage_site.py); the last step here checks
+      # the page uploaded holds it.
       - name: Build site
         working-directory: website
         run: zola build
+      - name: Check the published OpenAPI description is the server's
+        run: cmp website/public/openapi.json crates/vcon-server/openapi.json
       - name: Check the page to publish states the numbers derived
         run: |
           set -euo pipefail
