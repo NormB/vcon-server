@@ -303,7 +303,7 @@ fn edge_a_trailing_comma_is_refused() {
 fn success_a_uuid_is_version_4_text() {
     let mut g = SplitMix64::new(3);
     for _ in 0..200 {
-        let id = synth::random_id(&mut g);
+        let id = synth::random_uuid(&mut g);
         assert!(is_v4(&id), "a version 4 uuid in RFC 9562 text form: {id}");
     }
 }

@@ -1,0 +1,11 @@
+# The repository's own Rust queries, run by the CodeQL workflow through
+# .github/codeql/rust.yml. They resolve codeql/rust-all from the pinned
+# CodeQL bundle (codeql.yml, CODEQL_VERSION), so nothing is downloaded.
+name: vcon-server/rust-queries
+version: 0.0.1
+library: false
+dependencies:
+  codeql/rust-all: "*"
+extractor: rust
+dataExtensions:
+  - ext/*.model.yml

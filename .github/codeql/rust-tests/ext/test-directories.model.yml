@@ -1,0 +1,9 @@
+# The example places of the query tests: `codeql test run` extracts one
+# directory's files, so each place is one file (CleartextLogging/lib.rs).
+extensions:
+  - addsTo:
+      pack: vcon-server/rust-queries
+      extensible: exampleSourcePlace
+    data:
+      - ["client_example.rs"]
+      - ["scale_example.rs"]

@@ -19,10 +19,8 @@ pub struct Synthetic {
     pub body: Vec<u8>,
 }
 
-/// A random (version 4) uuid from `rng`. The name holds no "uid": CodeQL's
-/// rust/cleartext-logging reads such a name as an account id, and a vCon's
-/// id is public.
-pub fn random_id(rng: &mut SplitMix64) -> String {
+/// A random (version 4) uuid from `rng`.
+pub fn random_uuid(rng: &mut SplitMix64) -> String {
     let mut b = [0u8; 16];
     b[..8].copy_from_slice(&rng.next_u64().to_be_bytes());
     b[8..].copy_from_slice(&rng.next_u64().to_be_bytes());
@@ -77,7 +75,7 @@ fn text(id: &str, index: u64, parties: &[serde_json::Value], body: &str) -> Vec<
 /// its text: the reads name stored vCons by it.
 #[must_use]
 pub fn id(seed: u64, index: u64) -> String {
-    random_id(&mut generator(seed, index))
+    random_uuid(&mut generator(seed, index))
 }
 
 /// The index of the vCon read number `j` names, of `count` stored: even
@@ -100,7 +98,7 @@ pub fn read_index(seed: u64, j: u64, count: u64) -> u64 {
 pub fn vcon(seed: u64, index: u64, mix: &SizeMix) -> Synthetic {
     // The uuid is the generator's first draw, so id() makes the same one.
     let mut rng = generator(seed, index);
-    let id = random_id(&mut rng);
+    let id = random_uuid(&mut rng);
     let target = mix.pick(rng.below(mix.total_weight()));
     let parties = [party(&mut rng), party(&mut rng)];
     let empty = text(&id, index, &parties, "");

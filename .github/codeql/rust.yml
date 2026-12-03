@@ -1,0 +1,21 @@
+# The CodeQL configuration of the Rust analysis (codeql.yml, the `rust`
+# entry of the matrix).
+#
+# CodeQL's rust/cleartext-logging reads a name that holds "uid" as an
+# account id (its heuristic `([uU]|^|_|[a-z](?=U))([uU][iI][dD])`), so it
+# followed every vCon uuid the example clients and the scale harness print,
+# and the code was renamed (`uuid` to `id`) to quiet it. Here the query runs
+# as .github/codeql/rust/CleartextLogging.ql instead: the same flow, less a
+# vCon's uuid in clients/ and crates/vcon-scale/, which print the uuids they
+# make. The server's crates keep CodeQL's rule whole (a vCon's uuid is sealed
+# in the catalogs; scripts/check_style.py's uuid-in-message rule). The cases
+# are in .github/codeql/rust-tests, which the Rust job runs first.
+name: vcon-server Rust
+queries:
+  - uses: ./.github/codeql/rust/CleartextLogging.ql
+query-filters:
+  - exclude:
+      id: rust/cleartext-logging
+paths-ignore:
+  # The query tests' own files print a password on purpose.
+  - .github/codeql/rust-tests

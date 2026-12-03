@@ -1,0 +1,12 @@
+# The tests of the repository's own Rust queries (.github/codeql/rust),
+# run by the CodeQL workflow's Rust job with the pinned bundle's CLI:
+#   codeql test run --additional-packs .github/codeql .github/codeql/rust-tests
+name: vcon-server/rust-queries-tests
+version: 0.0.1
+dependencies:
+  vcon-server/rust-queries: "*"
+  codeql/rust-all: "*"
+extractor: rust
+tests: .
+dataExtensions:
+  - ext/*.model.yml

@@ -62,6 +62,9 @@ jobs:
           - language: rust
             bundle: rust
             bundle_sha256: f414638c092843f32185745676a9f737aa7bfbb47606f7756668e94cdad30896
+            # The repository's own rust/cleartext-logging, which leaves out a
+            # vCon's uuid in the example clients (the file says why).
+            config_file: ./.github/codeql/rust.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -84,6 +87,7 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           tools: ${{ steps.bundle.outputs.path }}
+          config-file: ${{ matrix.config_file }}
       - name: Analyze
         id: analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -102,6 +106,17 @@ jobs:
           CODEQL: ${{ steps.init.outputs.codeql-path }}
           DATABASE: ${{ runner.temp }}/codeql_databases/rust
         run: python3 -I scripts/codeql_extraction.py check --codeql "$CODEQL" --database "$DATABASE"
+      # The cases of the repository's own Rust queries (.github/codeql/rust,
+      # which the Rust analysis runs through .github/codeql/rust.yml), with
+      # the pinned bundle's CLI. After the analysis, so the files the test
+      # run writes beside its cases are not in the database.
+      - name: The repository's Rust queries pass their tests
+        if: matrix.language == 'rust'
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+        run: |
+          set -euo pipefail
+          timeout 1200 "$CODEQL" test run --additional-packs .github/codeql .github/codeql/rust-tests
       # The analyze step waits about 2.5 min for code scanning to process
       # the SARIF and then passes anyway. On #224 the processing never
       # finished, the pull request's `CodeQL` check concluded neutral and a

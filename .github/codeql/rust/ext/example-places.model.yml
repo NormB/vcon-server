@@ -1,0 +1,10 @@
+# The places, from the repository's root, whose code prints the vCon uuids
+# it makes: the example clients and the scale harness. A vCon's uuid there
+# is not followed by the repository's rust/cleartext-logging (VconUuid.qll).
+extensions:
+  - addsTo:
+      pack: vcon-server/rust-queries
+      extensible: exampleSourcePlace
+    data:
+      - ["clients"]
+      - ["crates/vcon-scale"]

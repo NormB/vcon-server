@@ -1,0 +1,7 @@
+# What `codeql test run` writes beside each test: the project it extracts
+# and its results.
+Cargo.toml
+Cargo.lock
+target/
+*.testproj/
+*.actual
