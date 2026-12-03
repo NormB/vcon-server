@@ -551,6 +551,41 @@ def same_answers(name: str, first: dict, second: dict) -> dict[str, str]:
     return one
 
 
+def default_inputs(count: int, reads: int, pages: int) -> dict:
+    """The inputs of a measure: the workloads' sizes, vcon-scale's seed, mix
+    and clients, and the measured server's threads. One worker and one
+    blocking thread: with four, which thread ran a task, and so which
+    malloc arena and tcache served it, followed the scheduling;
+    read.instructions spread 0.62% over 8 runs on 2 CPU models with the
+    inputs fixed, and 0.18% with one of each (scratch pull request #335)."""
+    return {"count": count, "reads": reads, "pages": pages, "seed": 7, "mix": "1:2048", "concurrency": 1,
+            "workers": 1, "blocking_threads": 1}
+
+
+def server_limits(inputs: dict) -> str:
+    """The configuration scale-run.sh appends to the measured server's
+    (SCALE_CATALOG): its thread counts from `inputs`."""
+    for key in ("workers", "blocking_threads"):
+        if key not in inputs:
+            raise GateError(f"the inputs name no {key}: the measured server's threads must be fixed")
+    return f"[limits]\nworkers = {inputs['workers']}\nblocking_threads = {inputs['blocking_threads']}\n"
+
+
+def run_env(environ, root: pathlib.Path, name: str, tool: str, out: pathlib.Path,
+            limits: pathlib.Path) -> dict[str, str]:
+    """The environment of one scale-run.sh: the server under valgrind
+    (`tool`, writing into `out`) with the configuration in `limits`."""
+    return dict(
+        environ,
+        SCALE_SERVE_WRAP=str(root / "scripts/perf-serve.sh"),
+        SCALE_START_SECONDS="300",
+        SCALE_LABEL=f"perf-{name}-{tool}",
+        SCALE_CATALOG=str(limits),
+        PERF_GATE_TOOL=tool,
+        PERF_GATE_OUT=str(out),
+    )
+
+
 def workloads(count: int, reads: int, pages: int) -> dict[str, tuple[int, int, int]]:
     """(stores, reads, list pages) of each workload."""
     if pages < 1:
@@ -637,17 +672,13 @@ def _real_runner(server: str, scale: str, inputs: dict, root: pathlib.Path, work
     """A runner that starts scale-run.sh. It runs valgrind and a server,
     so no unit test drives it: CI's perf-gate job does, every run."""
 
+    limits = work / "limits.toml"
+    limits.write_text(server_limits(inputs))
+
     def run(name, tool, count, reads, pages):
         out = work / f"{name}-{tool}"
         out.mkdir()
-        env = dict(
-            os.environ,
-            SCALE_SERVE_WRAP=str(root / "scripts/perf-serve.sh"),
-            SCALE_START_SECONDS="300",
-            SCALE_LABEL=f"perf-{name}-{tool}",
-            PERF_GATE_TOOL=tool,
-            PERF_GATE_OUT=str(out),
-        )
+        env = run_env(os.environ, root, name, tool, out, limits)
         result_file = out / "scale.json"
         cmd = [str(root / "scripts/scale-run.sh"), server, scale, str(count), str(result_file), str(work),
                "--", *scale_flags(inputs, reads, pages)]
@@ -725,8 +756,7 @@ def main(argv: list[str], out=sys.stdout, err=sys.stderr) -> int:
     try:
         if args.command == "measure":
             root = pathlib.Path(__file__).resolve().parent.parent
-            inputs = {"count": args.count, "reads": args.reads, "pages": args.pages, "seed": 7,
-                      "mix": "1:2048", "concurrency": 1}
+            inputs = default_inputs(args.count, args.reads, args.pages)
             version = subprocess.run(["valgrind", "--version"], capture_output=True, text=True,
                                      timeout=60, check=True).stdout.strip()
             with tempfile.TemporaryDirectory(prefix="perf-gate.") as work:

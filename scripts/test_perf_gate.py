@@ -1227,5 +1227,64 @@ class FixedInputs(unittest.TestCase):
         self.assertEqual(failures, [], "report only")
 
 
+class OneThread(unittest.TestCase):
+    """The measured server runs one worker and one blocking thread: with
+    four, which thread ran a task, and so which malloc arena and tcache
+    served it, followed the scheduling (read.instructions 0.62% apart on 8
+    runs with the inputs fixed, 0.18% with one of each; scratch PR #335)."""
+
+    def test_success_the_default_inputs_name_one_worker_and_one_blocking_thread(self):
+        inputs = pg.default_inputs(500, 500, 1000)
+        self.assertEqual((inputs["workers"], inputs["blocking_threads"]), (1, 1), "one of each")
+        self.assertEqual(
+            (inputs["count"], inputs["reads"], inputs["pages"], inputs["seed"], inputs["mix"], inputs["concurrency"]),
+            (500, 500, 1000, 7, "1:2048", 1),
+            "the rest as before",
+        )
+
+    def test_success_the_server_limits_are_the_inputs_thread_counts(self):
+        self.assertEqual(
+            pg.server_limits({"workers": 1, "blocking_threads": 1}),
+            "[limits]\nworkers = 1\nblocking_threads = 1\n",
+            "the configuration scale-run.sh appends",
+        )
+
+    def test_edge_other_thread_counts_are_written_as_given(self):
+        self.assertEqual(
+            pg.server_limits({"workers": 2, "blocking_threads": 3}),
+            "[limits]\nworkers = 2\nblocking_threads = 3\n",
+            "the values, not constants",
+        )
+
+    def test_failure_inputs_without_thread_counts_are_refused(self):
+        with self.assertRaisesRegex(pg.GateError, "workers"):
+            pg.server_limits({"blocking_threads": 1})
+        with self.assertRaisesRegex(pg.GateError, "blocking_threads"):
+            pg.server_limits({"workers": 1})
+
+    def test_success_the_runners_environment_points_scale_run_at_the_limits(self):
+        env = pg.run_env({"PATH": "/usr/bin"}, pathlib.Path("/r"), "list", "dhat", pathlib.Path("/w/o"),
+                         pathlib.Path("/w/limits.toml"))
+        self.assertEqual(env["SCALE_CATALOG"], "/w/limits.toml", "appended to the server's configuration")
+        self.assertEqual(env["SCALE_SERVE_WRAP"], "/r/scripts/perf-serve.sh", "under valgrind")
+        self.assertEqual((env["PERF_GATE_TOOL"], env["PERF_GATE_OUT"]), ("dhat", "/w/o"), "the tool")
+        self.assertEqual(env["SCALE_LABEL"], "perf-list-dhat", "the label")
+        self.assertEqual(env["PATH"], "/usr/bin", "the rest kept")
+
+    def test_edge_an_inherited_scale_catalog_is_replaced(self):
+        env = pg.run_env({"SCALE_CATALOG": "/elsewhere.toml"}, pathlib.Path("/r"), "base", "cachegrind",
+                         pathlib.Path("/w/o"), pathlib.Path("/w/limits.toml"))
+        self.assertEqual(env["SCALE_CATALOG"], "/w/limits.toml", "the gate's, not the caller's")
+
+    def test_failure_a_baseline_of_four_threads_does_not_hold_a_one_thread_measurement(self):
+        b = baseline()
+        b["inputs"] = dict(INPUTS)
+        m = measured()
+        m["inputs"] = dict(INPUTS, workers=1, blocking_threads=1)
+        failures, _ = pg.compare(b, m)
+        self.assertTrue(any("input workers" in f for f in failures), failures)
+        self.assertTrue(any("input blocking_threads" in f for f in failures), failures)
+
+
 if __name__ == "__main__":
     unittest.main()
