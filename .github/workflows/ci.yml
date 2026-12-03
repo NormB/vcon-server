@@ -641,15 +641,17 @@ jobs:
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
           mkdir -p diag
-          for v in G:none C:clock I:ids CI:clock,ids CIL:clock,ids,log; do
+          printf '[limits]\nworkers = 1\n' > one-worker.toml
+          for v in CIa:clock,ids CIWa:clock,ids CIb:clock,ids CIWb:clock,ids; do
             name="${v%%:*}"; inputs="${v#*:}"; [ "$inputs" = none ] && inputs=
             mkdir -p "diag/$name"
+            if [ "${name#CIW}" != "$name" ]; then export SCALE_CATALOG="$PWD/one-worker.toml"; else unset SCALE_CATALOG; fi
             PERF_GATE_DIAG="$inputs" PERF_GATE_KEEP="$PWD/diag/$name" python3 -I scripts/perf_gate.py measure \
               --server target/release/vcon-server --scale target/release/vcon-scale \
               --out "diag/$name/perf-measured.json" > /dev/null
             jq -c --arg v "$name" '[$v, .cpu.model, .metrics["list.instructions"], .metrics["read.instructions"], .metrics["create.instructions"]]' "diag/$name/perf-measured.json"
           done
-          cp diag/G/perf-measured.json perf-measured.json
+          cp diag/CIa/perf-measured.json perf-measured.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
