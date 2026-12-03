@@ -1263,11 +1263,16 @@ mod tests {
         );
     }
 
+    /// The key-exchange group of each connection an [`https_service`]
+    /// accepted, in order, as the server saw it once it had read the
+    /// ClientHello: recorded whether the handshake then succeeded or not.
+    type Groups = Arc<std::sync::Mutex<Vec<Option<rustls::NamedGroup>>>>;
+
     /// An HTTPS service on the loopback address with `pki`'s certificate:
     /// to every request it answers as S3 does for a bucket never
-    /// versioned. The service, which ends its threads when dropped, and how
-    /// many requests it has answered.
-    fn https_service(pki: &Pki) -> (StubServer, Arc<std::sync::atomic::AtomicUsize>) {
+    /// versioned. The service, which ends its threads when dropped, how
+    /// many requests it has answered, and each connection's group.
+    fn https_service(pki: &Pki) -> (StubServer, Arc<std::sync::atomic::AtomicUsize>, Groups) {
         use std::io::{Read, Write};
 
         use rustls::pki_types::pem::PemObject;
@@ -1286,6 +1291,8 @@ mod tests {
         let config = Arc::new(config);
         let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = answered.clone();
+        let groups: Groups = Arc::default();
+        let seen = Arc::clone(&groups);
         let service = StubServer::start(move |tcp| {
             let Ok(conn) = rustls::ServerConnection::new(Arc::clone(&config)) else {
                 return;
@@ -1293,13 +1300,23 @@ mod tests {
             let mut tls = rustls::StreamOwned::new(conn, tcp);
             let mut request = Vec::new();
             let mut buf = [0; 4096];
+            let record = |tls: &rustls::StreamOwned<rustls::ServerConnection, _>| {
+                let group = tls.conn.negotiated_key_exchange_group().map(|g| g.name());
+                if let Ok(mut seen) = seen.lock() {
+                    seen.push(group);
+                }
+            };
             // A failed handshake is an error here, as is a closed stream.
             while !request.windows(4).any(|w| w == b"\r\n\r\n") {
                 match tls.read(&mut buf) {
-                    Ok(0) | Err(_) => return,
+                    Ok(0) | Err(_) => {
+                        record(&tls);
+                        return;
+                    }
                     Ok(n) => request.extend_from_slice(&buf[..n]),
                 }
             }
+            record(&tls);
             let body = r#"<?xml version="1.0" encoding="UTF-8"?><VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>"#;
             let answer = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: application/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -1310,13 +1327,13 @@ mod tests {
             tls.conn.send_close_notify();
             let _ = tls.flush();
         });
-        (service, answered)
+        (service, answered, groups)
     }
 
     #[test]
     fn a_private_ca_is_trusted_only_when_named() {
         let made = pki();
-        let (service, answered) = https_service(&made);
+        let (service, answered, _groups) = https_service(&made);
         let address = service.address();
         let settings = S3Settings {
             endpoint: Some(format!("https://{address}")),
@@ -1357,6 +1374,67 @@ mod tests {
             Arc::strong_count(&answered),
             1,
             "every thread of the service has ended and dropped its counter"
+        );
+    }
+
+    /// The settings of a client of `service`, over TLS.
+    fn tls_settings(service: &StubServer) -> S3Settings {
+        S3Settings {
+            endpoint: Some(format!("https://{}", service.address())),
+            allow_http: false,
+            access_key_id: Some("vcon-test".to_owned()),
+            timeout: Duration::from_secs(20),
+            ..unreachable()
+        }
+    }
+
+    /// The S3 client with `storage.s3.ca_file` (the SDK's
+    /// `CryptoMode::AwsLc`, which takes no provider of ours) agrees on
+    /// X25519MLKEM768.
+    #[test]
+    fn the_client_with_a_ca_file_agrees_on_the_hybrid_group() {
+        let made = pki();
+        let (service, _answered, groups) = https_service(&made);
+        let client = S3::connect(
+            &tls_settings(&service),
+            Some("test-secret"),
+            Some(made.ca.as_bytes()),
+        )
+        .expect("a client");
+        assert_eq!(
+            client.versioning().expect("the bucket is read over TLS"),
+            Versioning::Never,
+            "the request is answered"
+        );
+        let seen = groups.lock().expect("the groups").clone();
+        assert_eq!(
+            seen,
+            vec![Some(rustls::NamedGroup::X25519MLKEM768)],
+            "the one connection's key-exchange group"
+        );
+    }
+
+    /// The S3 client with the default trust (the SDK's own HTTPS client)
+    /// offers X25519MLKEM768 first too. The service's private CA is not
+    /// trusted, so the handshake fails after the server chose the group.
+    #[test]
+    fn the_client_with_the_default_trust_offers_the_hybrid_group_first() {
+        let made = pki();
+        let (service, _answered, groups) = https_service(&made);
+        let client =
+            S3::connect(&tls_settings(&service), Some("test-secret"), None).expect("a client");
+        let refused = client
+            .versioning()
+            .expect_err("the system does not trust the CA");
+        let seen = groups.lock().expect("the groups").clone();
+        assert!(
+            !seen.is_empty(),
+            "at least one handshake reached the service: {refused}"
+        );
+        assert!(
+            seen.iter()
+                .all(|g| *g == Some(rustls::NamedGroup::X25519MLKEM768)),
+            "every attempt's key-exchange group: {seen:?}"
         );
     }
 

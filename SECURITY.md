@@ -57,6 +57,49 @@ write access to the data directory, since those already hold every vCon;
 denial of service by sending more traffic than the configured limits allow;
 reports from automated scanners without a demonstrated impact.
 
+## Post-quantum key exchange
+
+Every TLS connection that can take a crypto provider uses one, built in
+`crates/vcon-server/src/tls.rs`: AWS-LC with these key-exchange groups, in
+this order:
+
+1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
+2. X25519,
+3. secp256r1,
+4. secp384r1.
+
+The API and operator listeners, the PostgreSQL catalog client, the MCP
+stdio proxy, the TUI and `vcon-scale` use it. The S3 client cannot take a
+provider of ours, so it keeps the AWS SDK's AWS-LC setting, which lists the
+same groups in the same order.
+
+- **As a server**, vcon-server takes the first group in the client's list
+  that it supports. A client that lists X25519MLKEM768 first gets it; a
+  client without it, or one that ranks a classical group first, gets that
+  classical group.
+- **As a client**, vcon-server offers X25519MLKEM768 first and sends its key
+  share, plus an X25519 share, in the first ClientHello. A server without the
+  hybrid group (a PostgreSQL built with OpenSSL before 3.5, for example)
+  agrees on X25519.
+- **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
+  group.
+
+The hybrid group protects the confidentiality of recorded traffic against a
+future quantum computer ("harvest now, decrypt later"). The tests in
+`crates/vcon-server/src/tls/tests.rs`, `src/backend/postgres/connect.rs`
+and `src/backend/s3.rs` assert the agreed group for each connection and
+for the classical fallbacks.
+
+These parts stay classical:
+
+| Item | Why it stays classical |
+|---|---|
+| TLS certificates (RSA, ECDSA), the server's and PostgreSQL client certificates | No public CA issues ML-DSA certificates. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
+| The catalogs' at-rest encryption (SQLCipher 4, with a raw 256-bit key) | Symmetric, with a 256-bit key: a quantum computer leaves it about 128-bit strength. |
+| Envelope encryption of bodies and keys (AES-256-GCM, HKDF-SHA256) | Symmetric, with 256-bit keys, so not exposed to "harvest now, decrypt later". |
+| Audit checkpoint signatures (Ed25519) | A signature cannot be harvested now and decrypted later. A future quantum forger could rewrite an old checkpoint; an ML-DSA or hybrid signature is a separate design item. |
+| vCon JOSE (RS256, ES256, RSA-OAEP) | The vCon draft names these algorithms. An encrypted vCon wraps its content key with RSA-OAEP, so it is exposed to "harvest now, decrypt later". A change waits for a KEM-based algorithm in the vCon and JOSE standards. |
+
 ## Verifying a release
 
 From 0.3.0, each release attaches two files that prove where the release came

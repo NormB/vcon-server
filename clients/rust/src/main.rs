@@ -433,3 +433,22 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// reqwest's TLS takes rustls's AWS-LC default provider. Built on its
+    /// own (`cargo test -p vcon-client`), this example's manifest makes that
+    /// provider offer X25519MLKEM768 first, as the server prefers.
+    #[test]
+    fn the_tls_provider_offers_the_hybrid_group_first() {
+        let first = rustls::crypto::aws_lc_rs::default_provider()
+            .kx_groups
+            .first()
+            .map(|g| g.name());
+        assert_eq!(
+            first,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "the first key-exchange group"
+        );
+    }
+}

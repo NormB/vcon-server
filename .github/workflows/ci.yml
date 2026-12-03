@@ -523,6 +523,9 @@ jobs:
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-nextest
+        # For the Rust client's own test below, under the per-test deadline.
+        uses: ./.github/actions/nextest
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.3'
@@ -550,6 +553,11 @@ jobs:
           (cd clients/go && go vet ./...)
           (cd clients/typescript && ../../scripts/retry.sh npm ci --ignore-scripts --no-audit --no-fund && npx --no-install tsc --noEmit)
           python3 -m py_compile clients/python/vcon_client.py
+      - name: Test the Rust client built on its own
+        # Alone, so cargo resolves its features without the server's: its
+        # test holds that its own manifest makes TLS prefer X25519MLKEM768.
+        timeout-minutes: 15
+        run: scripts/nextest.sh run --locked -p vcon-client
       - name: Build the server and the Rust client
         run: cargo build --locked -p vcon-server -p vcon-client
       - name: Run every client against a live server

@@ -3961,6 +3961,7 @@ version = "0.0.0"
 dependencies = [
  "flate2",
  "reqwest",
+ "rustls",
  "serde_json",
 ]
 

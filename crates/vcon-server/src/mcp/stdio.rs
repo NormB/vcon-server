@@ -138,8 +138,15 @@ pub(crate) fn token(key_file: &Path) -> Result<Zeroizing<String>, StdioError> {
 }
 
 /// An HTTPS client trusting `ca`, or the system's roots without it. It
-/// connects directly, through no proxy.
+/// connects directly, through no proxy, on the shared TLS provider
+/// ([`crate::tls::provider`], X25519MLKEM768 first), which reqwest takes
+/// from the process default.
 pub(crate) fn https_client(ca: Option<&Path>) -> Result<reqwest::Client, StdioError> {
+    if !crate::tls::install_default() {
+        return Err(StdioError::Tls(
+            "the process's TLS provider does not prefer X25519MLKEM768".to_owned(),
+        ));
+    }
     let mut builder = reqwest::Client::builder().no_proxy();
     if let Some(ca) = ca {
         let pem =

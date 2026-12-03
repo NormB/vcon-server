@@ -125,6 +125,7 @@ pub(crate) mod stub_server;
     )
 )]
 pub mod tenants;
+pub mod tls;
 // Its documentation is the module's own, whose links name its parts.
 #[cfg(feature = "tui")]
 pub mod tui;

@@ -2351,8 +2351,7 @@ pub fn tls_config_named(
     }
     let bytes = crate::secret_file::read(key, named).map_err(TlsError::KeyFile)?;
     let key = PrivateKeyDer::from_pem_slice(&bytes).map_err(|_| TlsError::Key)?;
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
+    let mut config = ServerConfig::builder_with_provider(crate::tls::provider())
         .with_safe_default_protocol_versions()
         .map_err(TlsError::Refused)?
         .with_no_client_auth()
@@ -2363,7 +2362,7 @@ pub fn tls_config_named(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::SocketAddr;
     use std::path::PathBuf;
 

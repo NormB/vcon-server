@@ -4,7 +4,6 @@
 use std::error::Error as _;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::ClientConfig;
@@ -146,12 +145,12 @@ pub(crate) fn session_options(statement_timeout: Duration, lock_timeout: Duratio
     )
 }
 
-/// The TLS settings every connection uses: the AWS-LC provider, its safe
-/// protocol versions, `secrets.roots` as the only trust anchors, and the
-/// client certificate when there is one.
+/// The TLS settings every connection uses: the shared provider
+/// ([`crate::tls::provider`], X25519MLKEM768 first), its safe protocol
+/// versions, `secrets.roots` as the only trust anchors, and the client
+/// certificate when there is one.
 pub(crate) fn tls_config(secrets: &Secrets) -> Result<ClientConfig, StorageError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider)
+    let builder = ClientConfig::builder_with_provider(crate::tls::provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| StorageError(format!("catalog.postgres: TLS cannot be set up: {e}")))?
         .with_root_certificates(secrets.roots.clone());
@@ -420,4 +419,162 @@ async fn check(client: &Client, target: &Target, purpose: Purpose) -> Result<Ser
             "the server cannot be checked: pg_backend_pid() is not a number".to_owned()
         })?,
     })
+}
+
+/// The key exchange of [`tls_config`] against a stand-in PostgreSQL TLS
+/// server, in memory: X25519MLKEM768 with a server that has it (PostgreSQL
+/// built with OpenSSL 3.5 or later), a classical group otherwise.
+#[cfg(test)]
+mod key_exchange_tests {
+    use std::sync::Arc;
+
+    use rustls::crypto::aws_lc_rs::kx_group;
+    use rustls::{HandshakeKind, NamedGroup, ProtocolVersion};
+
+    use super::{Secrets, tls_config};
+    use crate::tls::testing::{
+        BOTH, HYBRID, Pki, SHORT_HYBRID, TLS12_ONLY, UNKNOWN, handshake, peer_server,
+    };
+
+    /// One handshake of [`tls_config`], trusting `pki`'s CA, with a server
+    /// accepting `groups`.
+    fn with_server(
+        pki: &Pki,
+        server: &Pki,
+        groups: &[&'static dyn rustls::crypto::SupportedKxGroup],
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Result<crate::tls::testing::Agreed, String> {
+        let secrets = Secrets {
+            password: None,
+            roots: pki.roots(),
+            client: None,
+        };
+        let client = tls_config(&secrets).map_err(|e| e.0)?;
+        handshake(peer_server(server, groups, versions), Arc::new(client))
+    }
+
+    /// Assert both ends chose `group`, by a handshake of `kind` when named.
+    fn assert_agreed(
+        agreed: &Result<crate::tls::testing::Agreed, String>,
+        group: NamedGroup,
+        kind: Option<HandshakeKind>,
+    ) {
+        let Ok(agreed) = agreed else {
+            panic!("the handshake must succeed: {agreed:?}");
+        };
+        assert_eq!(agreed.server, Some(group), "the server's group: {agreed:?}");
+        assert_eq!(agreed.client, Some(group), "the client's group: {agreed:?}");
+        if let Some(kind) = kind {
+            assert_eq!(agreed.kind, Some(kind), "the handshake's kind: {agreed:?}");
+        }
+    }
+
+    #[test]
+    fn the_catalog_client_agrees_on_the_hybrid_group() {
+        let pki = Pki::new();
+        let agreed = with_server(
+            &pki,
+            &pki,
+            &[kx_group::X25519, kx_group::X25519MLKEM768],
+            BOTH,
+        );
+        assert_agreed(&agreed, HYBRID, Some(HandshakeKind::Full));
+    }
+
+    /// The first ClientHello carries the hybrid share: a server with only
+    /// the hybrid group needs no retry.
+    #[test]
+    fn the_catalog_client_sends_a_hybrid_share_first() {
+        let pki = Pki::new();
+        let agreed = with_server(&pki, &pki, &[kx_group::X25519MLKEM768], BOTH);
+        assert_agreed(&agreed, HYBRID, Some(HandshakeKind::Full));
+    }
+
+    /// A server before OpenSSL 3.5: X25519, with no retry, because the
+    /// first ClientHello also carries an X25519 share.
+    #[test]
+    fn the_catalog_client_meets_a_classical_server_on_x25519() {
+        let pki = Pki::new();
+        let agreed = with_server(
+            &pki,
+            &pki,
+            &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+            BOTH,
+        );
+        assert_agreed(&agreed, NamedGroup::X25519, Some(HandshakeKind::Full));
+    }
+
+    #[test]
+    fn the_catalog_client_retries_for_a_secp256r1_only_server() {
+        let pki = Pki::new();
+        let agreed = with_server(&pki, &pki, &[kx_group::SECP256R1], BOTH);
+        assert_agreed(
+            &agreed,
+            NamedGroup::secp256r1,
+            Some(HandshakeKind::FullWithHelloRetryRequest),
+        );
+    }
+
+    #[test]
+    fn the_catalog_client_meets_a_secp384r1_only_server() {
+        let pki = Pki::new();
+        let agreed = with_server(&pki, &pki, &[kx_group::SECP384R1], BOTH);
+        assert_agreed(&agreed, NamedGroup::secp384r1, None);
+    }
+
+    #[test]
+    fn the_catalog_client_meets_a_tls12_server_on_x25519() {
+        let pki = Pki::new();
+        let agreed = with_server(
+            &pki,
+            &pki,
+            &[kx_group::X25519MLKEM768, kx_group::X25519],
+            TLS12_ONLY,
+        );
+        assert_agreed(&agreed, NamedGroup::X25519, None);
+        assert_eq!(
+            agreed.ok().and_then(|a| a.version),
+            Some(ProtocolVersion::TLSv1_2),
+            "the version"
+        );
+    }
+
+    #[test]
+    fn the_catalog_client_refuses_a_short_hybrid_share() {
+        let pki = Pki::new();
+        let refused = with_server(&pki, &pki, &[&SHORT_HYBRID], BOTH);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("client:")),
+            "the client must refuse a 32-byte X25519MLKEM768 share: {refused:?}"
+        );
+    }
+
+    #[test]
+    fn the_catalog_client_has_no_handshake_without_a_common_group() {
+        let pki = Pki::new();
+        let refused = with_server(&pki, &pki, &[&UNKNOWN], BOTH);
+        assert!(refused.is_err(), "no handshake is possible: {refused:?}");
+    }
+
+    #[test]
+    fn the_catalog_client_has_no_handshake_with_a_hybrid_only_tls12_server() {
+        let pki = Pki::new();
+        let refused = with_server(&pki, &pki, &[kx_group::X25519MLKEM768], TLS12_ONLY);
+        assert!(refused.is_err(), "no handshake is possible: {refused:?}");
+    }
+
+    /// The hybrid key exchange does not stand in for the server's
+    /// certificate: one from another CA is still refused.
+    #[test]
+    fn the_catalog_client_still_refuses_an_untrusted_certificate() {
+        let pki = Pki::new();
+        let other = Pki::new();
+        let refused = with_server(&pki, &other, &[kx_group::X25519MLKEM768], BOTH);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.starts_with("client: invalid peer certificate")),
+            "the client must refuse the certificate: {refused:?}"
+        );
+    }
 }

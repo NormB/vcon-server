@@ -48,6 +48,7 @@ crates/
         ├── search.rs      what a text search matches, its bounds and its gate
         ├── config.rs      the configuration file
         ├── secret_file.rs  the one rule for every secret file the configuration names
+        ├── tls.rs         the one TLS crypto provider, X25519MLKEM768 first
         ├── datadir.rs     who may use the data directory at once
         ├── serve.rs       the server and its purge sweep
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests

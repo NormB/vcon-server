@@ -198,6 +198,11 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
     let mix = SizeMix::parse(&o.mix, BODY_LIMIT)?;
     let bearers = keys::read_keys(&o.keys)?;
     let bearer = |index: u64| bearers[keys::tenant_of(index, bearers.len())].as_str();
+    // reqwest takes its TLS provider from the process default: the server's
+    // own, X25519MLKEM768 first.
+    if !vcon_server::tls::install_default() {
+        return Err("the process's TLS provider does not prefer X25519MLKEM768".into());
+    }
     let mut builder = Client::builder().timeout(Duration::from_secs(120));
     if let Some(ca) = &o.ca {
         builder =

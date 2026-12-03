@@ -10,6 +10,11 @@ publish = false
 [dependencies]
 flate2 = "1.1.10"
 reqwest = { version = "0.13.5", features = ["blocking"] }
+# Not called directly: the feature makes reqwest's TLS (rustls on AWS-LC)
+# offer the post-quantum X25519MLKEM768 key exchange first, as the server
+# prefers, when this example is built on its own. Without it the hybrid
+# group is listed last, and a server picks X25519.
+rustls = { version = "0.23.46", default-features = false, features = ["prefer-post-quantum"] }
 serde_json = "1.0.154"
 
 [lints]

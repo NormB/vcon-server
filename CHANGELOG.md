@@ -24,6 +24,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Retention and holds](https://vcon-server.com/docs/retention-and-holds/)
 
+### Security
+
+- **The Rust client example prefers the X25519MLKEM768 key exchange.**
+  - Effect: Built on its own, `clients/rust` offers X25519MLKEM768 first, as
+    the server and its other clients already did.
+  - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a
+    classical group such as X25519.
+  - Docs: [Post-quantum key
+    exchange](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)
+
 ## [0.4.20] - 2026-12-03
 
 ### Added
