@@ -89,13 +89,14 @@ sed 's/-p vcon-server /-p hook-fixture /' "$src/.github/clippy-feature-sets.txt"
 if grep -q 'vcon-server' .github/clippy-feature-sets.txt || ! grep -q -- '-p hook-fixture ' .github/clippy-feature-sets.txt; then
   echo "FAIL: the fixture's list of feature sets does not name the fixture's package in every row"; exit 1
 fi
-# The hook runs the server's tests with each feature that is off by default
-# (scripts/check_test_runner.py reads the package from
+# CI's rust job runs the server's tests with each feature that is off by
+# default (scripts/check_test_runner.py reads the package from
 # crates/vcon-server/Cargo.toml, where the fixture keeps its crate). The
-# fixture's hook runs them for the fixture's package.
-sed 's/^isolated scripts\/nextest\.sh run -p vcon-server /isolated scripts\/nextest.sh run -p hook-fixture /' "$src/.githooks/pre-commit" > .githooks/pre-commit
-if grep -q -- '-p vcon-server' .githooks/pre-commit || ! grep -q -- '^isolated scripts/nextest.sh run -p hook-fixture --locked --features postgres ' .githooks/pre-commit; then
-  echo "FAIL: the fixture's hook does not run the fixture's package with the postgres feature"; exit 1
+# fixture's workflow runs them for the fixture's package.
+pg_run='scripts/nextest.sh run -p vcon-server --locked --features postgres --no-fail-fast'
+sed "s|^\( *\)$pg_run\$|\1${pg_run/vcon-server/hook-fixture}|" "$src/.github/workflows/ci.yml" > .github/workflows/ci.yml
+if grep -qF -- "$pg_run" .github/workflows/ci.yml || ! grep -qF -- "${pg_run/vcon-server/hook-fixture}" .github/workflows/ci.yml; then
+  echo "FAIL: the fixture's rust job does not run the fixture's package with the postgres feature"; exit 1
 fi
 printf '# hook-fixture\n\nSee [the site](https://vcon-server.com/).\n' > crates/vcon-server/README.md
 cp "$src/LICENSE-MIT" "$src/LICENSE-APACHE" .
@@ -376,7 +377,9 @@ pub fn add_two(x: u32) -> u32 {
     x + 2
 }
 '"$lib_tests"
-why='tests::adds_one' expect refuse "failing test" crates/vcon-server/src/lib.rs '/// Adds one.
+# A failing test is CI's to find: its job "fmt, clippy, tests" runs the
+# suites, and this hook runs none since the gate audit of 2026-12-02.
+expect accept "failing test, which CI's rust job runs" crates/vcon-server/src/lib.rs '/// Adds one.
 pub fn add_one(x: u32) -> u32 {
     x + 2
 }
@@ -388,28 +391,6 @@ mod tests {
         assert_eq!(super::add_one(1), 2, "one more than one is two");
     }
 }'
-# A test only the postgres feature compiles, which needs no database: the
-# hook's default-feature run does not build it, its postgres run does. On
-# 2026-11-16 one such test failed only in CI.
-why='tests::adds_two_with_postgres' expect refuse "failing test only the postgres feature compiles" crates/vcon-server/src/lib.rs '/// Adds one.
-pub fn add_one(x: u32) -> u32 {
-    x + 1
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn adds_one() {
-        assert_eq!(super::add_one(1), 2, "one more than one is two");
-    }
-
-    #[cfg(feature = "postgres")]
-    #[test]
-    fn adds_two_with_postgres() {
-        assert_eq!(super::add_one(1), 3, "postgres builds only");
-    }
-}'
-
 why='crates/vcon-server/src/lib.rs: 1 assertion(s) without a message' expect refuse "assertion without a message" crates/vcon-server/src/lib.rs '/// Adds one.
 pub fn add_one(x: u32) -> u32 {
     x + 1
@@ -470,7 +451,62 @@ why='runs `scripts/check_new.py`, which no hook runs' expect refuse "workflow th
 why='jobs.extra.runs-on: `ubuntu-latest` is a floating runner image' expect refuse "workflow on a floating runner image" .github/workflows/extra.yml "$(printf '%s' "${extra_workflow}true" | sed 's/ubuntu-24.04/ubuntu-latest/')"
 why='no workflow runs the group `extra`' expect refuse "feature set no CI job lints" .github/clippy-feature-sets.txt "$(cat .github/clippy-feature-sets.txt)
 extra: -p hook-fixture --all-targets --locked --features postgres --no-default-features"
-why='ci-success must run with if: always()' expect refuse "CI success job that a failed job would skip" .github/workflows/ci.yml "$(sed 's/^    if: always()$/    if: success()/' "$src/.github/workflows/ci.yml")"
+why='ci-success must run with if: always()' expect refuse "CI success job that a failed job would skip" .github/workflows/ci.yml "$(sed 's/^    if: always()$/    if: success()/' .github/workflows/ci.yml)"
+
+# The pass stamps (scripts/hook_stamp.py). check_stamp <description> <want
+# accept|refuse> <text in the output> <calls: none|some> <command...>: runs
+# the command; it must end as wanted, print the text and run the stand-in
+# script tests (some) or none of them.
+check_stamp() {
+  local what="$1" want="$2" text="$3" calls="$4" got
+  shift 4
+  n=$((n + 1))
+  : > "$work/calls"
+  if "$@" >"$work/out" 2>&1; then got=accept; else got=refuse; fi
+  if [ "$got" = "$want" ] && grep -qF -- "$text" "$work/out" \
+    && { { [ "$calls" = some ] && [ -s "$work/calls" ]; } || { [ "$calls" = none ] && [ ! -s "$work/calls" ]; }; }; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL ($want expected, got $got; '$text' printed: $(grep -cF -- "$text" "$work/out"); stand-ins run: $(wc -l < "$work/calls"), expected $calls): $what"
+    sed 's/^/    /' "$work/out" | tail -15
+  fi
+}
+# A commit that changes no file has HEAD's tree: the merge train's
+# --allow-empty records cost 608 to 845 s each for nothing (gate audit,
+# 2026-12-02).
+check_stamp "a commit with HEAD's tree checks nothing" accept "pre-commit: the staged tree is HEAD's tree" none \
+  git commit -q --allow-empty -m "Record nothing"
+# A tree the hook passed by hand is not checked again by the commit of it.
+printf 'stamped once\n' > stamped.txt
+git add stamped.txt
+check_stamp "a hand run of the hook checks a new tree" accept "no stamp for this tree" some bash .githooks/pre-commit
+check_stamp "the commit of a tree the hook passed is not checked again" accept "passed every check" none \
+  git commit -q -m "Commit a stamped tree"
+# Any change to the tree is checked: the stamp is of the tree, not the branch.
+printf 'stamped twice\n' > stamped.txt
+git add stamped.txt
+check_stamp "a changed tree is checked again" accept "no stamp for this tree" some git commit -q -m "Change the stamped file"
+# VCON_HOOK_NO_CACHE=1 runs every check on a tree that has a stamp.
+printf 'stamped three times\n' > stamped.txt
+git add stamped.txt
+check_stamp "a hand run stamps the tree" accept "no stamp for this tree" some bash .githooks/pre-commit
+check_stamp "VCON_HOOK_NO_CACHE=1 checks a stamped tree again" accept "VCON_HOOK_NO_CACHE is set" some \
+  env VCON_HOOK_NO_CACHE=1 git commit -q -m "Check it again"
+# A refused tree gets no stamp: its next run checks it again.
+printf 'see %s.com\n' "$ai_co" > stamped.txt
+git add stamped.txt
+check_stamp "a refused tree is refused" refuse "AI company name" none bash .githooks/pre-commit
+check_stamp "a refused tree is refused again" refuse "AI company name" none bash .githooks/pre-commit
+git reset -q --hard HEAD
+# A stamp is of the hook that ran too: an edited hook checks the tree again.
+printf 'stamped four times\n' > stamped.txt
+git add stamped.txt
+check_stamp "a hand run stamps the tree for this hook" accept "no stamp for this tree" some bash .githooks/pre-commit
+printf '\n# edited\n' >> .githooks/pre-commit
+check_stamp "an edited hook checks a stamped tree again" accept "no stamp for this tree" some bash .githooks/pre-commit
+git checkout -q -- .githooks/pre-commit
+git reset -q --hard HEAD
 
 echo "test-hooks: $pass of $n passed"
 [ "$fail" -eq 0 ]

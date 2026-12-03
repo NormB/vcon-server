@@ -558,14 +558,14 @@ changed. The script exits 0 when no change is breaking,
   One of the files is not a contract/cli.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/cli.json is not what the binary's --help shows`.** The test
-  `cli_contract` (run by the commit hook and CI) found a command line that
+  `cli_contract` (run by CI's test job) found a command line that
   differs from the snapshot, and names the first line that differs. Write
   the snapshot again with the command above, read the diff, and commit it.
 - **``a configuration snapshot has no `keys` object; nothing was decided``.**
   One of the files is not a contract/config.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/config.json is not what the configuration code reads`.** The
-  lib test `config::tests::contract` (run by the commit hook and CI) found
+  lib test `config::tests::contract` (run by CI's test job) found
   a key, a type or a default that differs from the snapshot, and names the
   first line that differs. Write the snapshot again with the command
   above, read the diff, and commit it.
@@ -573,7 +573,7 @@ changed. The script exits 0 when no change is breaking,
   of the files is not a contract/mcp.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/mcp.json is not what tools/list shows`.** The lib test
-  `mcp::tests::contract` (run by the commit hook and CI) found a tool, an
+  `mcp::tests::contract` (run by CI's test job) found a tool, an
   argument schema, a hint or a scope that differs from the snapshot, and
   names the first line that differs. Write the snapshot again with the
   command above, read the diff, and commit it.
@@ -581,7 +581,7 @@ changed. The script exits 0 when no change is breaking,
   One of the files is not a contract/env.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/env.json is not what the source and this page give`.** The
-  test `env_contract` (run by the commit hook and CI) found a row of the
+  test `env_contract` (run by CI's test job) found a row of the
   table above that differs from the snapshot, and names the first line
   that differs. Write the snapshot again with the command above, read the
   diff, and commit it. The same test names each variable the code reads
@@ -591,7 +591,7 @@ changed. The script exits 0 when no change is breaking,
   One of the files is not a contract/formats.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/formats.json is not what this build and on-disk-format.md give`.**
-  The test `formats` (run by the commit hook and CI) found a format, a
+  The test `formats` (run by CI's test job) found a format, a
   version or a release that differs from the snapshot, and names the first
   line that differs. Write the snapshot again with the command above, read
   the diff, and commit it.
@@ -599,7 +599,7 @@ changed. The script exits 0 when no change is breaking,
   One of the files is not a contract/audit.json: check the tag given to
   `git show`. A release up to 0.4.10 has no such file.
 - **`contract/audit.json is not what the audit log writes and audit-log-records.md lists`.**
-  The test `audit_contract` (run by the commit hook and CI) found a member
+  The test `audit_contract` (run by CI's test job) found a member
   or an action that differs from the snapshot, and names the first line
   that differs. Write the snapshot again with the command above, read the
   diff, and commit it.

@@ -219,14 +219,14 @@ the same lint for each feature set CI lints, read from
 builds the libraries and binaries with no test target, as the release build
 makes them (`scripts/check_release_build.py`),
 builds the documentation with rustdoc's warnings denied
-(`cargo doc --workspace --no-deps --locked --quiet`), and runs the
-tests with `scripts/nextest.sh run --workspace --locked`, the server's tests with
-the `postgres` feature (`scripts/nextest.sh run -p vcon-server --locked --features postgres`),
-and the doc tests with
-`cargo test --workspace --locked --quiet --doc` (on aarch64, linked by
-`scripts/cc-lld.sh` with the toolchain's lld), the same for the fuzz package, the
-tests of the scripts, and `scripts/check_package.py`, which checks what each
-crate would publish. `.githooks/commit-msg` runs the same scan over the commit
+(`cargo doc --workspace --no-deps --locked --quiet`) (on aarch64, linked by
+`scripts/cc-lld.sh` with the toolchain's lld), lints the fuzz package, and runs the
+tests of the scripts and `scripts/check_package.py`, which checks what each
+crate would publish. The test suites (the workspace under nextest, the
+server's tests with the `postgres` feature and the doc tests) run in CI's
+"fmt, clippy, tests" job, which "CI success" needs, not in the hook. A commit
+with HEAD's tree checks nothing, and a tree the hook passed before is not
+checked again (`scripts/hook_stamp.py`). `.githooks/commit-msg` runs the same scan over the commit
 message, refuses an email address in any of its trailers, and refuses it when
 it has no DCO sign-off
 (`scripts/check_dco.py`, see
@@ -235,9 +235,10 @@ that has no good signature from an allowed signer, whose author or committer
 is not the pusher's configured name and email, or whose message
 `scripts/scan-commit-messages.sh` refuses, and any that changes the released
 sections of CHANGELOG.md against its parents
-(`scripts/check_changelog_released.py`). It also refuses a push that changes
-what the live PostgreSQL tests read, unless those tests have passed on its tip
-(`scripts/live_pg.py`). The
+(`scripts/check_changelog_released.py`). It also refuses a push to `main`
+that changes what the live PostgreSQL tests or the how-to scenarios read,
+unless they have passed on its tip (`scripts/live_pg.py`,
+`scripts/docs_test.py`); CI runs them on every other branch. The
 [development page](https://vcon-server.com/docs/development/#gates) describes
 each gate.
 

@@ -97,6 +97,7 @@ Usage:
   python3 -I scripts/docs_test.py run <scenario> [--binary <vcon-server>] [--keep <dir>]
   python3 -I scripts/docs_test.py push <sha> --since <rev>   run what a push of <rev>..<sha> needs; stamp <sha>
   python3 -I scripts/docs_test.py check [--remote <name>]    pre-push: refs on stdin; reads stamps and CI
+                                                             for the push to main only
 """
 
 from __future__ import annotations
@@ -2412,6 +2413,8 @@ def changed_since(base: str, sha: str) -> list[str]:
 
 
 ZERO_SHA = "0" * 40
+# The push that lands a branch: the fast-forward of main.
+LANDING_REF = "refs/heads/main"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2422,6 +2425,16 @@ class Ref:
     local_sha: str
     remote_ref: str
     remote_sha: str
+
+
+def landing(ref: Ref) -> bool:
+    """Whether the push of `ref` needs the local proofs before it: only the
+    push to main does (the rule of `check` here and of scripts/live_pg.py).
+    A push to any other ref is a branch CI tests on its pull request, and CI
+    success, which the landing waits for, needs every how-to and live
+    PostgreSQL job; a local run before each branch push repeated them, at
+    1086 s and 1424 s (medians, gate audit of 2026-12-02)."""
+    return ref.remote_ref == LANDING_REF
 
 
 def parse_refs(lines) -> list[Ref]:
@@ -2747,7 +2760,9 @@ def check(
     out=sys.stdout,
     stamped=stamp_shas,
 ) -> int:
-    """What .githooks/pre-push asks of each pushed ref: 0 when every
+    """What .githooks/pre-push asks of each pushed ref. A push to any ref but
+    main (`landing`) names the scenarios its commits need, which CI runs on
+    its tip, and passes. For the push to main: 0 when every
     scenario the ref's commits need (or none) has passed on its tip: on a
     stamp of the tip, on a stamp of a commit of the range or of any other
     commit with a stamp in the git dir (`stamped()`, such as the branch's
@@ -2786,6 +2801,13 @@ def check(
                 )
             continue
         names = [n for n, _ in todo]
+        if not landing(ref):
+            say(
+                f"docs scenarios: {', '.join(names)}: not required before a push to {ref.remote_ref}; CI runs them "
+                f"on {tip} (how-to <scenario> against a live server), and the push to {LANDING_REF} needs them "
+                "passed on its tip"
+            )
+            continue
         if listed is None:
             listed = list(stamped())
         try:
@@ -2795,7 +2817,7 @@ def check(
             missing = [n for n in names if n not in held]
             pull_requests_ok = (
                 bool(missing)
-                and ref.remote_ref == "refs/heads/main"
+                and landing(ref)
                 and ref.remote_sha != ZERO_SHA
                 and git.is_ancestor(ref.remote_sha, tip)
             )

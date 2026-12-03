@@ -3667,7 +3667,11 @@ class FakeGit:
 
 
 def ref_of(local, remote="m0", name="refs/heads/topic", remote_ref=None):
-    return dt.Ref(name, local, remote_ref or name, remote)
+    """A pushed ref. Unless `remote_ref` names another, it goes to
+    refs/heads/main: only that push, the landing, needs the scenarios to
+    have passed (dt.landing); a push to any other ref passes on CI's word
+    (class BranchPush)."""
+    return dt.Ref(name, local, remote_ref or dt.LANDING_REF, remote)
 
 
 def no_ci(tip, names, *, pull_requests_ok):
@@ -4132,10 +4136,10 @@ class CheckRange(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn('docs scenario one: CI\'s job "how-to one against a live server" passed on c1 (run 7)', out, out)
 
-    def test_a_push_run_on_the_tip_passes_a_topic_branch(self):
-        git = FakeGit([("c1", [PAGE_C])])
+    def test_a_push_run_on_the_tip_passes_a_push_to_main_that_is_not_a_fast_forward(self):
+        git = FakeGit([("c1", [PAGE_C])], outside={"x9"})
         api = FakeApi([ci_run(7, [ci_job("pages-only", sha="c1")], sha="c1", event="push")])
-        code, out = range_check(git, [ref_of("c1")], {}, ci=ci_from(api))
+        code, out = range_check(git, [ref_of("c1", remote="x9")], {}, ci=ci_from(api))
         self.assertEqual(code, 0, out)
 
     def test_stamps_and_ci_together_pass(self):
@@ -4159,11 +4163,11 @@ class CheckRange(unittest.TestCase):
 
     def test_ci_is_told_a_fast_forward_of_main(self):
         seen = []
-        git = FakeGit([("c1", [PAGE_C])])
+        git = FakeGit([("c1", [PAGE_C])], outside={"x9"})
         ci = lambda tip, names, *, pull_requests_ok: (seen.append(pull_requests_ok), no_ci(tip, names, pull_requests_ok=pull_requests_ok))[1]
         range_check(git, [ref_of("c1", remote_ref="refs/heads/main")], {}, ci=ci)
-        range_check(git, [ref_of("c1")], {}, ci=ci)
-        self.assertEqual(seen, [True, False], "main, then a topic branch")
+        range_check(git, [ref_of("c1", remote="x9", remote_ref="refs/heads/main")], {}, ci=ci)
+        self.assertEqual(seen, [True, False], "a fast-forward of main, then a push to main that is not one")
 
     # Failure.
     def test_a_stamp_voided_by_a_later_commit_refuses_and_names_it(self):
@@ -4187,10 +4191,10 @@ class CheckRange(unittest.TestCase):
         self.assertEqual(code, 1, "c1's job is not c2's")
         self.assertIn("pages-only have not passed on c2", out, out)
 
-    def test_a_pull_request_run_does_not_pass_a_topic_branch(self):
-        git = FakeGit([("c1", [PAGE_C])])
+    def test_a_pull_request_run_is_named_when_it_cannot_pass_a_push_to_main(self):
+        git = FakeGit([("c1", [PAGE_C])], outside={"x9"})
         api = FakeApi([ci_run(7, [ci_job("pages-only", sha="c1")], sha="c1")])
-        code, out = range_check(git, [ref_of("c1")], {}, ci=ci_from(api))
+        code, out = range_check(git, [ref_of("c1", remote="x9")], {}, ci=ci_from(api))
         self.assertEqual(code, 1, out)
         self.assertIn("only for a pull request", out, out)
 
@@ -4210,7 +4214,7 @@ class CheckRange(unittest.TestCase):
         git = FakeGit([("c1", [PAGE_C])], fail="fatal: bad revision")
         code, out = range_check(git, [ref_of("c1")], {})
         self.assertEqual(code, 1, out)
-        self.assertIn("docs scenarios: refused: cannot read the commits pushed to refs/heads/topic: fatal: bad revision", out, out)
+        self.assertIn("docs scenarios: refused: cannot read the commits pushed to refs/heads/main: fatal: bad revision", out, out)
 
     def test_one_refused_branch_refuses_the_push(self):
         git = FakeGit([("a1", [PAGE_C]), ("b1", [PAGE_C])])
@@ -4320,6 +4324,144 @@ class CheckRange(unittest.TestCase):
         code, out = range_check(git, [ref_of("c2", remote=dt.ZERO_SHA)], {"c2": {"pages-only"}})
         self.assertEqual(code, 1, "c1's server change is in the range of a new branch too")
         self.assertIn("one, two have not passed on c2", out, out)
+
+
+def stamps_must_not_be_read(sha):
+    raise AssertionError(f"the stamp of {sha} was read")
+
+
+def branch_check(git, refs, ci=ci_must_not_be_asked, env=None):
+    """check() for pushes that must ask neither the stamps nor CI."""
+    out = io.StringIO()
+    code = dt.check(
+        list(refs), remote="origin", env=env or {}, scenarios=FAKES, steps=fake_steps, read=stamps_must_not_be_read,
+        git=git, ci=ci, out=out, stamped=lambda: stamps_must_not_be_read("the git dir"),
+    )
+    return code, out.getvalue()
+
+
+def topic(local, remote="m0", remote_ref="refs/heads/topic"):
+    return dt.Ref("refs/heads/topic", local, remote_ref, remote)
+
+
+class BranchPush(unittest.TestCase):
+    """Only the push to refs/heads/main, the landing, needs the scenarios
+    to have passed before it (on a stamp or in CI on its tip). A push to any
+    other ref names what it needs and passes: CI's how-to jobs run on every
+    branch's pull request, and CI success, which the landing waits for,
+    needs them. Measured by the gate audit of 2026-12-02: a local run took
+    1086 s (median) and waited 398 s for the main slot, on every push."""
+
+    # Success.
+    def test_a_branch_push_that_needs_scenarios_passes_without_a_stamp_or_ci(self):
+        code, out = branch_check(FakeGit([("c1", [SRC])]), [topic("c1")])
+        self.assertEqual(code, 0, out)
+
+    def test_a_branch_push_names_the_scenarios_ci_runs_on_its_tip(self):
+        code, out = branch_check(FakeGit([("c1", [SRC])]), [topic("c1")])
+        self.assertIn(
+            "docs scenarios: one, two: not required before a push to refs/heads/topic; CI runs them on c1 "
+            "(how-to <scenario> against a live server), and the push to refs/heads/main needs them passed on its tip",
+            out, out,
+        )
+
+    def test_a_new_branch_passes_without_a_stamp(self):
+        code, out = branch_check(FakeGit([("c1", [SRC]), ("c2", [PAGE_C])]), [topic("c2", remote=dt.ZERO_SHA)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs scenarios: one, two, pages-only: not required", out, out)
+
+    def test_a_branch_push_still_names_the_skipped_scenarios(self):
+        code, out = branch_check(FakeGit([("c1", ["website/content/docs/e.md"])]), [topic("c1")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs scenarios: skipped long", out, out)
+
+    def test_a_branch_push_that_needs_nothing_says_so(self):
+        code, out = branch_check(FakeGit([("c1", ["README.md"])]), [topic("c1")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs scenarios: not needed for refs/heads/topic", out, out)
+
+    def test_landing_is_the_push_to_main_only(self):
+        self.assertTrue(dt.landing(topic("c1", remote_ref="refs/heads/main")), "the landing")
+        self.assertFalse(dt.landing(topic("c1")), "a branch")
+
+    # Failure.
+    def test_the_push_to_main_without_a_stamp_or_ci_is_refused(self):
+        code, out = range_check(FakeGit([("c1", [SRC])]), [topic("c1", remote_ref="refs/heads/main")], {})
+        self.assertEqual(code, 1, out)
+        self.assertIn("one, two have not passed on c1", out, out)
+
+    def test_a_branch_named_main_elsewhere_does_not_land_and_main_still_needs_its_proof(self):
+        # The local branch is "topic" and the remote ref main: what counts is
+        # where the push goes.
+        git = FakeGit([("c1", [SRC])])
+        code, out = range_check(git, [dt.Ref("refs/heads/main", "c1", "refs/heads/topic", "m0"), topic("c1", remote_ref="refs/heads/main")], {})
+        self.assertEqual(code, 1, out)
+        self.assertIn("not required before a push to refs/heads/topic", out, out)
+        self.assertIn("one, two have not passed on c1", out, "the push to main is still held")
+
+    def test_a_push_to_main_with_a_failed_ci_job_is_refused(self):
+        git = FakeGit([("c1", [PAGE_C])])
+        api = FakeApi([ci_run(7, [ci_job("pages-only", "failure", sha="c1")], sha="c1")])
+        code, out = range_check(git, [topic("c1", remote_ref="refs/heads/main")], {}, ci=ci_from(api))
+        self.assertEqual(code, 1, out)
+        self.assertIn("is failure", out, out)
+
+    def test_a_git_failure_on_a_branch_push_is_still_refused(self):
+        git = FakeGit([("c1", [PAGE_C])], fail="fatal: bad revision")
+        code, out = branch_check(git, [topic("c1")])
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot read the commits pushed to refs/heads/topic", out, out)
+
+    def test_the_refusal_names_the_landing_push_only(self):
+        git = FakeGit([("a1", [PAGE_C]), ("b1", [PAGE_C])])
+        refs = [topic("a1"), topic("b1", remote="a1", remote_ref="refs/heads/main")]
+        code, out = range_check(git, refs, {})
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("have not passed on a1", out, "the branch push is not held")
+        self.assertIn("pages-only have not passed on b1", out, out)
+
+    def test_a_landing_does_not_take_a_pull_request_run_when_it_is_no_fast_forward(self):
+        git = FakeGit([("c1", [PAGE_C])], outside={"x9"})
+        api = FakeApi([ci_run(7, [ci_job("pages-only", sha="c1")], sha="c1")])
+        code, out = range_check(git, [topic("c1", remote="x9", remote_ref="refs/heads/main")], {}, ci=ci_from(api))
+        self.assertEqual(code, 1, out)
+
+    # Edge cases.
+    def test_a_ref_that_only_ends_in_main_is_a_branch(self):
+        for name in ("refs/heads/main2", "refs/heads/x/main", "refs/tags/main", "refs/heads/Main", "main"):
+            with self.subTest(name=name):
+                code, out = branch_check(FakeGit([("c1", [SRC])]), [topic("c1", remote_ref=name)])
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"not required before a push to {name}", out, out)
+
+    def test_a_branch_push_whose_scenarios_are_all_skipped_asks_nothing(self):
+        code, out = branch_check(FakeGit([("c1", ["website/content/docs/e.md"])]), [topic("c1")])
+        self.assertNotIn("not required", out, "nothing is needed, so nothing is named as left to CI")
+
+    def test_a_token_adds_the_gh_scenario_to_what_a_branch_push_names(self):
+        code, out = branch_check(FakeGit([("c1", ["website/content/docs/d.md"])]), [topic("c1")], env={"GH_TOKEN": "x"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("docs scenarios: tokened: not required", out, out)
+
+    def test_a_branch_push_with_no_new_commit_says_nothing(self):
+        code, out = branch_check(FakeGit([("c1", [SRC])]), [topic("c1", remote="c1")])
+        self.assertEqual((code, out), (0, ""), "nothing is sent")
+
+    def test_a_branch_and_a_landing_of_the_same_tip_read_the_stamps_for_the_landing_only(self):
+        read = []
+        out = io.StringIO()
+        code = dt.check(
+            [topic("c1"), topic("c1", remote_ref="refs/heads/main")], remote="origin", env={}, scenarios=FAKES,
+            steps=fake_steps, read=lambda sha: (read.append(sha), {"one", "two"})[1], git=FakeGit([("c1", [SRC])]),
+            ci=ci_must_not_be_asked, out=out, stamped=lambda: [],
+        )
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(read, "the landing read a stamp")
+        self.assertIn("docs scenario one: passed on c1 before this push", out.getvalue(), "the landing's proof")
+
+    def test_the_pre_push_hook_still_runs_check_on_every_push(self):
+        hook = (pathlib.Path(dt.ROOT) / ".githooks" / "pre-push").read_text(encoding="utf-8")
+        self.assertIn('scripts/docs_test.py" check --remote "$remote"', hook, "the check decides; the hook does not filter refs")
 
 
 def clean_git_env():
@@ -5367,7 +5509,7 @@ class StampAfterRebase(unittest.TestCase):
         git = TreeGit(world, [R1, "lost"], [SRC])
         code, out = stamped_check(git, [ref_of(R1, remote=B1)], {"lost": {"one", "two"}}, listed=[])
         self.assertEqual(code, 1, out)
-        self.assertIn("cannot compare the commits pushed to refs/heads/topic", out, out)
+        self.assertIn("cannot compare the commits pushed to refs/heads/main", out, out)
 
     def test_a_listed_stamp_of_a_range_commit_is_compared_once(self):
         world = rebase_world([SRC], [OTHER_SCRIPT])
@@ -5685,7 +5827,7 @@ class RealRebase(unittest.TestCase):
         tip = self.sh("rev-parse", "HEAD").strip()
         out = io.StringIO()
         code = dt.check(
-            [dt.Ref("refs/heads/topic", tip, "refs/heads/topic", self.b1)], env={}, scenarios=FAKES, steps=fake_steps,
+            [dt.Ref("refs/heads/topic", tip, dt.LANDING_REF, self.b1)], env={}, scenarios=FAKES, steps=fake_steps,
             read=lambda sha: dt.read_stamp(sha, git_dir=self.stamps), git=dt.Git(cwd=self.repo, env=self.env),
             ci=no_ci, out=out, stamped=lambda: dt.stamp_shas(git_dir=self.stamps),
         )

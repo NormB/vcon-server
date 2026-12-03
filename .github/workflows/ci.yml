@@ -72,6 +72,17 @@ jobs:
           scripts/nextest.sh run --workspace --locked --no-fail-fast 2>&1 | tee test-output.txt
           cargo test --workspace --locked --no-fail-fast --doc 2>&1 | tee -a test-output.txt
           scripts/nextest.sh run --manifest-path fuzz/Cargo.toml --lib --locked --no-fail-fast 2>&1 | tee -a test-output.txt
+      - name: Tests the postgres feature compiles
+        # Every target of the server with the postgres feature (off by
+        # default), which the run above does not build; without
+        # backend-tests none needs a database (scripts/check_test_runner.py
+        # holds this job to it). The commit hook ran it until 2026-12-02.
+        # Not counted for the home page: the count is of the run above.
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          scripts/nextest.sh run -p vcon-server --locked --features postgres --no-fail-fast
       - name: Count the tests
         # The rule pages.yml publishes by; a run it cannot count fails here.
         run: python3 -I scripts/published_metrics.py --tests test-output.txt

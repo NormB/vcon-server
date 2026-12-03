@@ -83,7 +83,9 @@ after it passes.
    first" describes, run it, and read the failure: it must fail because the
    behavior is missing, not because the test is wrong.
 5. Make the change, run the test until it passes, and commit. The commit
-   hook runs the same checks as CI.
+   hook runs CI's format, lint, documentation and script checks; the test
+   suites run in CI, so run the tests your change touches before the
+   commit (`scripts/nextest.sh run -p <crate> --test <name>`).
 6. Push the branch to your fork and open a pull request against `main` that
    names the issue. Each commit carries a DCO sign-off
    ([Signing off commits](#signing-off-commits)).
@@ -123,8 +125,8 @@ is checked instead for these three things:
   crates.io lists as yanked (`yanked = "deny"` in `deny.toml`), in both
   `Cargo.lock` files. In the same job, `scripts/deny_yanked_probe.py`
   checks that a crate depending on a yanked version fails the check.
-- **Breakage.** The commit hook, the pre-push hook and CI build and test
-  the tree with the new version.
+- **Breakage.** The commit hook builds and lints the tree with the new
+  version, and CI builds and tests it.
 
 Known vulnerabilities are the OSV-Scanner job's (`osv-scanner.toml`).
 cargo-deny's advisories check reports them as well. An advisory that

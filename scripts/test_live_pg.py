@@ -117,7 +117,10 @@ class FakeGit:
         return (a, b) in self.ancestors
 
 
-def ref(local=SHA_B, remote_sha=SHA_A, remote_ref="refs/heads/fix"):
+def ref(local=SHA_B, remote_sha=SHA_A, remote_ref="refs/heads/main"):
+    """A pushed ref, to main unless `remote_ref` names another: only the
+    push to main, the landing, needs the suites to have passed (class
+    BranchPush)."""
     return live_pg.Ref("refs/heads/fix", local, remote_ref, remote_sha)
 
 
@@ -510,8 +513,125 @@ class Edge(unittest.TestCase):
         ci = lambda tip, majors, pull_requests_ok: (seen.append(pull_requests_ok) or ({}, {m: "x" for m in majors}))
         git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], files=ci_files(SHA_B), ancestors={(SHA_A, SHA_B)})
         run_check(git, {}, ci, refs=[ref(remote_ref="refs/heads/main")])
-        run_check(git, {}, ci, refs=[ref(remote_ref="refs/heads/fix")])
-        self.assertEqual(seen, [True, False], "main, fast-forward: yes; a branch: no")
+        run_check(git, {}, ci, refs=[ref(remote_sha=SHA_C, remote_ref="refs/heads/main")])
+        self.assertEqual(seen, [True, False], "main, fast-forward: yes; main from outside its line: no")
+
+
+def no_stamps(*_):
+    raise AssertionError("a stamp was read")
+
+
+def no_ci(tip, majors, pull_requests_ok):
+    raise AssertionError(f"CI was asked about {tip}")
+
+
+def branch_check(git, refs):
+    """check() for pushes that must ask neither the stamps nor CI."""
+    out = io.StringIO()
+    rc = live_pg.check(refs, git=git, read=no_stamps, stamped=no_stamps, ci=no_ci, out=out, pg_crates=lambda: PG)
+    return rc, out.getvalue()
+
+
+BACKEND = [C + "src/backend/postgres.rs"]
+
+
+class BranchPush(unittest.TestCase):
+    """Only the push to refs/heads/main, the landing, needs the live suites
+    to have passed before it (on a stamp or in CI on its tip). A push to any
+    other ref names why they are needed and passes: CI's catalog backends
+    jobs run on every branch's pull request, and CI success, which the
+    landing waits for, needs them. Measured by the gate audit of
+    2026-12-02: a local run took 1424 s (median) and waited 872 s for the
+    main slot, on every push that needed it."""
+
+    # Success.
+    def test_a_branch_push_that_needs_the_suites_passes_without_a_stamp_or_ci(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
+        self.assertEqual(rc, 0, said)
+
+    def test_a_branch_push_names_the_jobs_ci_runs_on_its_tip(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
+        self.assertIn(
+            f"live PostgreSQL suites: not required before a push to refs/heads/fix; CI runs them on {SHA_B} "
+            "(catalog backends (PostgreSQL 16), catalog backends (PostgreSQL 18)), and the push to refs/heads/main "
+            "needs them passed on its tip",
+            said, said,
+        )
+
+    def test_a_branch_push_still_says_why_they_are_needed(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
+        self.assertIn("live PostgreSQL suites: needed:", said, said)
+
+    def test_a_new_branch_passes_without_a_stamp(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = branch_check(git, [ref(remote_sha=live_pg.ZERO_SHA, remote_ref="refs/heads/fix")])
+        self.assertEqual(rc, 0, said)
+
+    def test_a_branch_push_that_needs_nothing_says_so(self):
+        git = FakeGit([SHA_B], ["README.md"], files=ci_files(SHA_B))
+        rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
+        self.assertEqual(rc, 0, said)
+        self.assertIn("not needed for refs/heads/fix", said, said)
+
+    def test_the_rule_is_docs_tests_one_rule(self):
+        self.assertIs(live_pg.landing, live_pg.docs_test.landing, "one rule for both checks")
+
+    # Failure.
+    def test_the_push_to_main_without_a_stamp_or_ci_is_refused(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = run_check(git, refs=[ref(remote_ref="refs/heads/main")])
+        self.assertEqual(rc, 1, said)
+        self.assertIn("live_pg.py push", said, said)
+
+    def test_a_branch_and_the_landing_together_are_refused_for_the_landing(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        rc, said = run_check(git, refs=[ref(remote_ref="refs/heads/fix"), ref(remote_ref="refs/heads/main")])
+        self.assertEqual(rc, 1, said)
+        self.assertIn("not required before a push to refs/heads/fix", said, said)
+        self.assertIn("not passed on", said, "the landing is held")
+
+    def test_a_branch_push_whose_ci_file_has_no_job_is_still_refused(self):
+        git = FakeGit([SHA_B], BACKEND, files={(SHA_B, ".github/workflows/ci.yml"): "jobs: {}\n"})
+        rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
+        self.assertEqual(rc, 1, said)
+        self.assertIn("refused", said, said)
+
+    def test_a_git_failure_on_a_branch_push_is_still_refused(self):
+        class Broken(FakeGit):
+            def changed(self, ref, remote):
+                raise live_pg.docs_test.PageError("fatal: bad revision")
+
+        rc, said = branch_check(Broken([SHA_B], BACKEND, files=ci_files(SHA_B)), [ref(remote_ref="refs/heads/fix")])
+        self.assertEqual(rc, 1, said)
+        self.assertIn("cannot judge the commits pushed to refs/heads/fix", said, said)
+
+    # Edge cases.
+    def test_a_ref_that_only_ends_in_main_is_a_branch(self):
+        for name in ("refs/heads/main2", "refs/heads/x/main", "refs/tags/main", "refs/heads/Main", "main"):
+            with self.subTest(name=name):
+                git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+                rc, said = branch_check(git, [ref(remote_ref=name)])
+                self.assertEqual(rc, 0, said)
+                self.assertIn(f"not required before a push to {name}", said, said)
+
+    def test_a_branch_push_with_no_commits_says_nothing(self):
+        rc, said = branch_check(FakeGit([], [], files=ci_files(SHA_B)), [ref(remote_ref="refs/heads/fix")])
+        self.assertEqual((rc, said), (0, ""), "nothing is sent")
+
+    def test_the_landing_of_a_tip_a_branch_push_just_sent_still_reads_its_stamp(self):
+        git = FakeGit([SHA_B], BACKEND, files=ci_files(SHA_B))
+        read = []
+        out = io.StringIO()
+        rc = live_pg.check(
+            [ref(remote_ref="refs/heads/fix"), ref(remote_ref="refs/heads/main")], git=git,
+            read=lambda sha: (read.append(sha), ["16", "18"])[1], stamped=lambda: [], ci=no_ci, out=out,
+            pg_crates=lambda: PG,
+        )
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(read, [SHA_B], "one stamp read, for the landing only")
 
 
 def isolated(env):
@@ -544,7 +664,7 @@ class Whole(unittest.TestCase):
             self.git(repo, env, "add", ".")
             self.git(repo, env, *ident, "commit", "-q", "-m", "tip")
             tip = self.git(repo, env, "rev-parse", "HEAD")
-            line = f"refs/heads/fix {tip} refs/heads/fix {base}\n"
+            line = f"refs/heads/fix {tip} refs/heads/main {base}\n"
             cmd = [sys.executable, "-I", str(HERE / "live_pg.py"), "check", "--repo", repo, "--offline"]
             first = subprocess.run(cmd, input=line, env=env, capture_output=True, text=True)
             live_pg.write_stamp(tip, ["16", "18"], self.git(repo, env, "rev-parse", "--absolute-git-dir"))

@@ -88,17 +88,19 @@ if [ "$bad" -eq 0 ]; then
   esac
 fi
 
-# CI's how-to jobs run the pages' commands against a live server; a push
-# that changes a page a scenario runs, a file the server is built from, or
-# the runner needs those scenarios to have passed on each pushed ref's tip
-# (scripts/docs_test.py holds the rule and names each scenario it skips).
-# They run before the push (`docs_test.py push <sha> --since origin/main`),
-# which stamps the commit: git push holds its connection to GitHub open
-# while this hook runs, and GitHub closed it during a 25-minute run on
-# 2026-11-15. Here only stamps are read, for the tip and for the range's
-# commits, and CI's how-to jobs on the tip itself (`docs_test.py check`
-# reads each ref's range, the stamps and CI). Skipped when a commit is
-# already refused.
+# CI's how-to jobs run the pages' commands against a live server; the push
+# to main (the landing) of a change to a page a scenario runs, a file the
+# server is built from, or the runner needs those scenarios to have passed
+# on its tip (scripts/docs_test.py holds the rule and names each scenario
+# it skips). A push to any other ref is told which scenarios CI runs on its
+# tip and passes: CI runs them on the pull request, and CI success, which
+# the landing waits for, needs them (a local run before every branch push
+# took 1086 s, median, gate audit of 2026-12-02). For the landing, a stamp
+# (`docs_test.py push <sha> --since origin/main`, run before the push: git
+# push holds its connection to GitHub open while this hook runs, and GitHub
+# closed it during a 25-minute run on 2026-11-15) or CI's how-to jobs on
+# the tip itself count (`docs_test.py check` reads each ref's range, the
+# stamps and CI). Skipped when a commit is already refused.
 if [ "$bad" -eq 0 ] && [ -n "$refs" ]; then
   if ! printf '%s' "$refs" | python3 -I "$root/scripts/docs_test.py" check --remote "$remote"; then
     echo "pre-push: refused: the how-to scenarios this push needs have not passed on its commit (scripts/docs_test.py check)" >&2
@@ -106,14 +108,16 @@ if [ "$bad" -eq 0 ] && [ -n "$refs" ]; then
   fi
 fi
 
-# The live PostgreSQL tests are skipped by the commit hook (they need
-# pg-test-server.sh's servers and an S3 store) and ran only in CI's
+# The live PostgreSQL tests need pg-test-server.sh's servers and an S3
+# store, and ran only in CI's
 # backends-postgres jobs, which twice on 2026-11-24 found a defect every
 # local gate had passed. A push that changes what they read (scripts/
-# live_pg.py holds the rule) needs them to have passed on its tip: on a
-# stamp `live_pg.py push <sha> --since origin/main` writes, run before the
-# push in the main slot, or on CI's job on the tip itself. Here only the
-# stamps and CI are read. Skipped when a commit is already refused.
+# live_pg.py holds the rule) to main, the landing, needs them to have
+# passed on its tip: on a stamp `live_pg.py push <sha> --since origin/main`
+# writes, run before the push in the main slot, or on CI's job on the tip
+# itself. A push to any other ref is told which CI jobs run them and passes
+# (a local run took 1424 s, median, gate audit of 2026-12-02). Here only
+# the stamps and CI are read. Skipped when a commit is already refused.
 if [ "$bad" -eq 0 ] && [ -n "$refs" ]; then
   if ! printf '%s' "$refs" | python3 -I "$root/scripts/live_pg.py" check --remote "$remote"; then
     echo "pre-push: refused: the live PostgreSQL suites this push needs have not passed on its commit (scripts/live_pg.py check)" >&2

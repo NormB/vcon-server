@@ -8,6 +8,7 @@ import importlib.util
 import io
 import contextlib
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -319,6 +320,19 @@ class Repository(unittest.TestCase):
 
     def test_this_repository_keeps_the_rule(self):
         self.assertEqual(chs.repository_problems(HERE.parent, chs.CI_ONLY), [])
+
+    def test_the_test_suites_run_only_in_ci(self):
+        # Gate audit, 2026-12-02: the hook's nextest runs (workspace 173 s,
+        # postgres feature 153 s, fuzz) and doc tests repeated CI's "fmt,
+        # clippy, tests" job, which CI success needs. Listed CI-only, so a
+        # hook that runs `scripts/nextest.sh run` again is refused.
+        self.assertIn("scripts/nextest.sh run", chs.CI_ONLY, "listed with its reason")
+        self.assertIn("fmt, clippy, tests", chs.CI_ONLY["scripts/nextest.sh run"], "names the CI job that runs them")
+
+    def test_the_commit_hook_runs_no_test_suite(self):
+        hook = (HERE.parent / ".githooks/pre-commit").read_text(encoding="utf-8")
+        code = [chs.COMMENT.sub("", l) for l in hook.splitlines()]
+        self.assertFalse([l for l in code if re.search(r"\bcargo\s+test\b|nextest\.sh\s+run\b", l)], "CI's rust job runs them")
 
     def test_every_listed_reason_is_a_sentence_of_some_length(self):
         for unit, reason in chs.CI_ONLY.items():

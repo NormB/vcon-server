@@ -12,7 +12,7 @@ wait in the build queue (sipnab, twice on 2026-11-26). This lists those gates
 too, by one rule.
 
 WHAT IS PRINTED. One job a line, a command for heavy-run, one test binary a
-job (the quick slot refuses a whole suite), run the way the hook runs it:
+job (the quick slot refuses a whole suite), run the way CI's rust job runs it:
 `scripts/nextest.sh run -p <package> --locked --test <name>` (unit tests
 `--lib --bins`), again with `--features postgres` for a vcon-server binary
 that holds postgres code, and the library's doctests as `cargo test -p
@@ -31,7 +31,7 @@ that holds postgres code, and the library's doctests as `cargo test -p
   holds one, by the script rule below; a step that runs cargo fmt for any
   changed .rs file. The hook's `--walk` is dropped (in a checkout the script
   reads the tracked files, which are what the hook's copy holds). RUNNERS
-  names the hook's commands that are no step (the test suite, clippy);
+  names the hook's commands that are no step (clippy of each feature set);
 * the how-to scenarios a push of the change needs (scripts/docs_test.py's
   `needed`, every crate source file counted as server source): one MAIN-slot
   run of `docs_test.py push`, before `git push`.
@@ -544,9 +544,10 @@ def command(target: Target) -> str:
     return f"{QUICK}{target.file}"
 
 
-# The hook runs the suite as `scripts/nextest.sh run --workspace --locked`, each
-# test in a process of its own, and vcon-server again with `--features postgres`;
-# the doctests as `cargo test --workspace --locked --quiet --doc`. A quick line
+# CI's rust job (the commit hook until 2026-12-02) runs the suite as
+# `scripts/nextest.sh run --workspace --locked`, each test in a process of its
+# own, and vcon-server again with `--features postgres`; the doctests as
+# `cargo test --workspace --locked --doc`. A quick line
 # runs one binary the same way (on 2026-11-26 a sipnab quick line under `cargo
 # test`, unit tests as threads of one process, met a race the hook cannot meet).
 POSTGRES_PACKAGE = "vcon-server"
@@ -554,7 +555,7 @@ _POSTGRES = re.compile(r'feature\s*=\s*"postgres"')
 
 
 def commands(target: Target, tree: Tree) -> list[str]:
-    """The quick lines of a Rust binary: the hook's nextest run, and its postgres run when the binary holds
+    """The quick lines of a Rust binary: CI's nextest run, and its postgres run when the binary holds
     postgres code."""
     selection = "--lib --bins" if target.lib else f"--test {target.name}"
     lines = [f"{QUICK}scripts/nextest.sh run -p {target.package} --locked {selection}"]
@@ -640,7 +641,6 @@ def select(
 # Commands of the hook that are no step of their own, by prefix, each with the reason.
 # --check refuses a line the hook no longer runs.
 RUNNERS: dict[str, str] = {
-    "scripts/nextest.sh": "runs the test suite, which this script selects one binary at a time",
     "python3 -I scripts/clippy_features.py run": "runs clippy for every feature set, a main-slot job",
 }
 # A command at the start of a line is a step; one fed by a pipe

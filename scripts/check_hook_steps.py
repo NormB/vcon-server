@@ -70,6 +70,10 @@ CI_ONLY = {
     "scripts/perf_gate.py compare": "compares the counts `measure` wrote in the same job with the baseline; the hook runs scripts/test_perf_gate.py, which tests the comparison",
     "scripts/api_fuzz.py run": "runs the pinned schemathesis against a live server for each key; the hook runs scripts/test_api_fuzz.py, which tests every rule and the hooks",
     "scripts/docs_test.py run": "runs a how-to scenario in a container, against a built server",
+    # The test suites: CI's job "fmt, clippy, tests" runs them on every pull
+    # request and CI success needs it. The hook ran them too until the gate
+    # audit of 2026-12-02 (workspace 173 s, postgres feature 153 s, fuzz).
+    "scripts/nextest.sh run": "runs the test suites (workspace, postgres feature, fuzz, sanitizers), a repeat of CI's job \"fmt, clippy, tests\", which CI success needs; scripts/check_test_runner.py holds that job to every run",
     "scripts/fuzz.sh run": "runs a fuzz target for a fixed time on the nightly toolchain",
     "scripts/fuzz.sh plant": "plants a panic and runs a fuzz target until it finds it",
     "scripts/reproducible-build.sh check": "builds the release binary twice in the release container",

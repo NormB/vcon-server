@@ -2,7 +2,8 @@
 in the workflows has the per-test deadline, because each runs through
 cargo-nextest at the pinned version with .config/nextest.toml; the only
 `cargo test` runs left are the doc tests, which nextest does not run, and
-Miri's.
+Miri's. CI's rust job runs the workspace, the doc tests and each feature
+off by default; the commit hook runs no test suite.
 
 Run with: python3 -I scripts/test_check_test_runner.py
 """
@@ -30,8 +31,8 @@ def job(*runs, install=True):
     return {"name": "a job", "runs-on": "ubuntu-latest", "steps": steps}
 
 
-def problems(config=CONFIG, hook="scripts/nextest.sh run --workspace --locked\ncargo test --workspace --doc --locked\n", cargo_toml=None, **jobs):
-    workflows = {"ci.yml": {"jobs": jobs or {"rust": job("scripts/nextest.sh run --workspace --locked\ncargo test --workspace --locked --doc")}}}
+def problems(config=CONFIG, hook="", cargo_toml=None, **jobs):
+    workflows = {"ci.yml": {"jobs": {"rust": job("scripts/nextest.sh run --workspace --locked\ncargo test --workspace --locked --doc"), **jobs}}}
     return check.problems(config, hook, workflows, cargo_toml)
 
 
@@ -128,13 +129,15 @@ class Nextest(unittest.TestCase):
         found = problems(coverage=job("cargo llvm-cov nextest --workspace"))
         self.assertTrue(any("coverage" in p and "check" in p for p in found), found)
 
-    def test_the_hook_must_run_the_workspace_under_nextest(self):
-        found = problems(hook="cargo test --doc\n")
-        self.assertTrue(any("pre-commit" in p and "nextest" in p for p in found), found)
+    def test_the_hook_need_not_run_the_workspace_or_the_doc_tests(self):
+        # CI's rust job runs both, and CI success needs it (gate audit,
+        # 2026-12-02: the hook's runs took 173 s and repeated that job).
+        self.assertEqual(problems(hook=""), [], "no test run in the hook")
+        self.assertEqual(problems(hook="cargo test --doc\n"), [], "a doc-test run alone keeps the rule")
 
-    def test_the_hook_must_run_the_doc_tests(self):
-        found = problems(hook="scripts/nextest.sh run --workspace\n")
-        self.assertTrue(any("pre-commit" in p and "--doc" in p for p in found), found)
+    def test_the_rust_job_must_run_the_workspace_under_nextest(self):
+        found = problems(rust=job("cargo test --workspace --doc"))
+        self.assertTrue(any("rust" in p and "nextest.sh run --workspace" in p for p in found), found)
 
     def test_the_rust_job_must_run_the_doc_tests(self):
         found = problems(rust=job("scripts/nextest.sh run --workspace"))
@@ -151,12 +154,14 @@ backend-tests = []
 postgres = ["s3", "dep:tokio-postgres"]
 tui = ["dep:ratatui"]
 """
-HOOK = "scripts/nextest.sh run --workspace --locked\ncargo test --workspace --doc --locked\n"
+RUST = "scripts/nextest.sh run --workspace --locked\ncargo test --workspace --doc --locked\n"
 PG = "scripts/nextest.sh run -p vcon-server --locked --features postgres\n"
 
 
-def feature_problems(hook=HOOK + PG, cargo=CARGO):
-    return problems(hook=hook, cargo_toml=cargo)
+def feature_problems(rust=RUST + PG, cargo=CARGO, hook=""):
+    """The rule's findings for ci.yml's rust job running `rust` (one step)
+    and a commit hook of `hook`."""
+    return check.problems(CONFIG, hook, {"ci.yml": {"jobs": {"rust": job(rust)}}}, cargo)
 
 
 def runs(line, feature="postgres", package="vcon-server"):
@@ -168,14 +173,19 @@ def real_package():
 
 
 class FeatureTests(unittest.TestCase):
-    """The commit hook runs the vcon-server package's tests with each cargo
+    """CI's rust job runs the vcon-server package's tests with each cargo
     feature that is not on by default (backend-tests aside, which needs
     live services): on 2026-11-16 a postgres-only test that reads a page
-    failed in CI only, after the hook had passed the commit."""
+    failed in a CI job that ran it by chance, and no job was held to run
+    them all. The commit hook ran them too until 2026-12-02 (153 s a run),
+    a repeat of this CI job the gate audit removed."""
 
     # Success.
-    def test_a_hook_that_runs_the_package_with_postgres_passes(self):
-        self.assertEqual(feature_problems(), [], "the hook runs it")
+    def test_a_rust_job_that_runs_the_package_with_postgres_passes(self):
+        self.assertEqual(feature_problems(), [], "the rust job runs it")
+
+    def test_a_hook_with_no_test_run_passes(self):
+        self.assertEqual(feature_problems(hook=""), [], "CI's rust job runs the suites")
 
     def test_the_workspace_counts_as_the_package(self):
         self.assertTrue(runs("scripts/nextest.sh run --workspace --locked --features postgres"), "every package")
@@ -201,18 +211,18 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(runs(line), "output options only")
 
     def test_a_continued_line_counts(self):
-        hook = HOOK + "scripts/nextest.sh run -p vcon-server \\\n  --features postgres\n"
-        self.assertEqual(feature_problems(hook=hook), [], "joined")
+        rust = RUST +"scripts/nextest.sh run -p vcon-server \\\n  --features postgres\n"
+        self.assertEqual(feature_problems(rust=rust), [], "joined")
 
     def test_two_features_on_one_line_count_for_both(self):
         cargo = CARGO + 'mcp = []\n'
-        hook = HOOK + "scripts/nextest.sh run -p vcon-server --features postgres,mcp\n"
-        self.assertEqual(feature_problems(hook=hook, cargo=cargo), [], "one run, both features")
+        rust = RUST +"scripts/nextest.sh run -p vcon-server --features postgres,mcp\n"
+        self.assertEqual(feature_problems(rust=rust, cargo=cargo), [], "one run, both features")
 
     def test_two_features_on_two_lines_count(self):
         cargo = CARGO + 'mcp = []\n'
-        hook = HOOK + PG + "scripts/nextest.sh run -p vcon-server --features mcp\n"
-        self.assertEqual(feature_problems(hook=hook, cargo=cargo), [], "a run each")
+        rust = RUST +PG + "scripts/nextest.sh run -p vcon-server --features mcp\n"
+        self.assertEqual(feature_problems(rust=rust, cargo=cargo), [], "a run each")
 
     def test_the_order_of_the_options_does_not_matter(self):
         self.assertTrue(runs("scripts/nextest.sh run --features postgres --locked -p vcon-server"), "any order")
@@ -227,23 +237,26 @@ class FeatureTests(unittest.TestCase):
     def test_the_default_features_beside_it_count(self):
         self.assertTrue(runs("scripts/nextest.sh run -p vcon-server --features s3,tui,postgres"), "a superset")
 
-    def test_the_real_hook_runs_it(self):
-        text = (HERE.parent / ".githooks/pre-commit").read_text(encoding="utf-8")
+    def test_the_real_rust_job_runs_it(self):
+        import yaml
+
+        workflow = yaml.safe_load((HERE.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        text = "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["rust"]["steps"])
         self.assertTrue(any(runs(l, package=real_package()) for l in check.commands(text)), "a postgres run of the package")
 
     def test_the_package_is_the_manifests(self):
         cargo = CARGO.replace('name = "vcon-server"', 'name = "hook-fixture"')
-        hook = HOOK + "scripts/nextest.sh run -p hook-fixture --features postgres\n"
-        self.assertEqual(feature_problems(hook=hook, cargo=cargo), [], "the package the manifest names")
+        rust = RUST +"scripts/nextest.sh run -p hook-fixture --features postgres\n"
+        self.assertEqual(feature_problems(rust=rust, cargo=cargo), [], "the package the manifest names")
 
     def test_the_real_manifest_names_the_server(self):
         self.assertIn(real_package(), ("vcon-server", "hook-fixture"), "the server, or the hook tests' stand-in")
 
     # Failure.
-    def test_a_hook_without_the_run_is_refused_and_told_the_command(self):
+    def test_a_rust_job_without_the_run_is_refused_and_told_the_command(self):
         self.assertEqual(
-            feature_problems(hook=HOOK),
-            [".githooks/pre-commit: does not run the tests the postgres feature compiles: add "
+            feature_problems(rust=RUST),
+            ["ci.yml job rust: does not run the tests the postgres feature compiles: add "
              "`scripts/nextest.sh run -p vcon-server --locked --features postgres` (none needs a database "
              "without backend-tests)"],
             "named, with the command",
@@ -277,8 +290,8 @@ class FeatureTests(unittest.TestCase):
         self.assertFalse(runs("scripts/nextest.sh list -p vcon-server --features postgres"), "lists, runs nothing")
 
     def test_a_commented_out_run_is_refused(self):
-        hook = HOOK + "# scripts/nextest.sh run -p vcon-server --features postgres\n"
-        self.assertEqual(len(feature_problems(hook=hook)), 1, "a comment runs nothing")
+        rust = RUST +"# scripts/nextest.sh run -p vcon-server --features postgres\n"
+        self.assertEqual(len(feature_problems(rust=rust)), 1, "a comment runs nothing")
 
     def test_a_similar_feature_name_is_refused(self):
         self.assertFalse(runs("scripts/nextest.sh run -p vcon-server --features postgresql"), "another name")
@@ -287,10 +300,23 @@ class FeatureTests(unittest.TestCase):
         found = feature_problems(cargo="[features\n")
         self.assertTrue(any("crates/vcon-server/Cargo.toml is not TOML" in p for p in found), found)
 
-    def test_a_run_in_a_workflow_does_not_count_for_the_hook(self):
-        workflows = {"ci.yml": {"jobs": {"rust": job("scripts/nextest.sh run --workspace --locked\ncargo test --workspace --locked --doc\n" + PG)}}}
-        found = check.problems(CONFIG, HOOK, workflows, CARGO)
-        self.assertEqual(len(found), 1, f"CI runs it 10 to 30 minutes later: {found}")
+    def test_a_run_in_the_hook_does_not_count_for_the_rust_job(self):
+        found = feature_problems(rust=RUST, hook=RUST + PG)
+        self.assertEqual(len(found), 1, f"CI success needs the rust job, not the hook: {found}")
+
+    def test_a_run_in_another_job_does_not_count_for_the_rust_job(self):
+        workflows = {"ci.yml": {"jobs": {"rust": job(RUST), "other": job(PG)}}}
+        found = check.problems(CONFIG, "", workflows, CARGO)
+        self.assertEqual(len(found), 1, f"only the rust job is held to it: {found}")
+
+    def test_a_run_in_another_workflows_rust_job_does_not_count(self):
+        workflows = {"ci.yml": {"jobs": {"rust": job(RUST)}}, "nightly.yml": {"jobs": {"rust": job(RUST + PG)}}}
+        found = check.problems(CONFIG, "", workflows, CARGO)
+        self.assertEqual(len(found), 1, f"ci.yml's job: {found}")
+
+    def test_a_ci_file_without_a_rust_job_is_refused(self):
+        found = check.problems(CONFIG, "", {"ci.yml": {"jobs": {"other": job(RUST + PG)}}}, CARGO)
+        self.assertTrue(any("ci.yml" in p and "rust" in p for p in found), found)
 
     def test_a_partition_is_refused(self):
         self.assertFalse(runs("scripts/nextest.sh run -p vcon-server --features postgres --partition count:1/2"), "half")
@@ -344,8 +370,8 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(check.extra_features(cargo), ["extra"], "dep: entries are not features")
 
     def test_an_indented_run_counts(self):
-        hook = HOOK + 'if true; then\n  scripts/nextest.sh run -p vcon-server --features postgres\nfi\n'
-        self.assertEqual(feature_problems(hook=hook), [], "inside a block")
+        rust = RUST +'if true; then\n  scripts/nextest.sh run -p vcon-server --features postgres\nfi\n'
+        self.assertEqual(feature_problems(rust=rust), [], "inside a block")
 
     def test_without_locked_it_still_counts(self):
         self.assertTrue(runs("scripts/nextest.sh run -p vcon-server --features postgres"), "--locked is cargo's")
@@ -366,7 +392,7 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(runs('scripts/nextest.sh run -p vcon-server --features "s3,postgres"'), "quoted")
 
     def test_no_manifest_asks_nothing(self):
-        self.assertEqual(problems(hook=HOOK), [], "the tests of other rules pass no manifest")
+        self.assertEqual(problems(hook=""), [], "the tests of other rules pass no manifest")
 
     def test_a_feature_list_ending_in_a_comma_counts(self):
         self.assertTrue(runs("scripts/nextest.sh run -p vcon-server --features postgres,"), "cargo accepts it")

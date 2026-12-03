@@ -81,7 +81,7 @@ run. `scripts/nextest.sh` pins nextest's version; `scripts/nextest.sh install`
 downloads that release for x86_64 or aarch64 Linux through
 `scripts/fetch-pinned.sh` (see [pinned tool downloads](#pinned-tool-downloads)),
 which checks it against its pinned SHA-256, and puts it in cargo's `bin`
-directory, and the commit hook refuses to run another version. nextest does not run doc tests, so
+directory, and `scripts/nextest.sh run` refuses to run another version. nextest does not run doc tests, so
 `cargo test --doc` runs those. Arguments after `run` are nextest's, which
 takes cargo's package and target options and a test-name filter, as
 `cargo test` does.
@@ -416,19 +416,22 @@ git config core.hooksPath .githooks
   target turns on the features of `[dev-dependencies]`, so code that needs
   one of them passes every other step and fails the release build),
   the documentation with rustdoc's warnings denied
-  (`cargo doc --workspace --no-deps --locked --quiet`),
-  the tests with `scripts/nextest.sh run --workspace --locked` (each test
-  under the deadline in `.config/nextest.toml`), the server's tests again
-  with the `postgres` feature, which is off by default
-  (`scripts/nextest.sh run -p vcon-server --locked --features postgres`,
-  every target; without `backend-tests` none of them needs a database, and
-  `scripts/check_test_runner.py` holds the hook to a run like it for each
-  feature that is off by default; about 50 seconds for the tests on the
-  maintainer's build host), and the doc tests with
-  `cargo test --workspace --locked --quiet --doc`, then the same for the fuzz
-  package (its format, clippy and its own tests). On aarch64 it links the
-  test builds with the staged `scripts/cc-lld.sh` (see
-  [Linking](#linking)). It also checks that every
+  (`cargo doc --workspace --no-deps --locked --quiet`), and the fuzz
+  package's format and clippy. On aarch64 it links the builds with the
+  staged `scripts/cc-lld.sh` (see [Linking](#linking)). It runs no test
+  suite: CI's job "fmt, clippy, tests", which "CI success" needs, runs the
+  workspace's tests under nextest (each test under the deadline in
+  `.config/nextest.toml`), the server's tests again with the `postgres`
+  feature, which is off by default (every target; without `backend-tests`
+  none of them needs a database, and `scripts/check_test_runner.py` holds
+  that job to a run like it for each feature that is off by default), the
+  doc tests and the fuzz package's own tests (see
+  [Continuous integration](#continuous-integration)). The hook ran those too
+  until the gate audit of 2026-12-02, which
+  measured them at 173 seconds (workspace) and 153 seconds (`postgres`) a
+  commit, a repeat of that job. Before a commit, run the tests of the files
+  it touches in heavy-run's quick slot (`scripts/tests_for_paths.py` lists
+  them). It also checks that every
   path `.bestpractices.json` links to exists
   (`scripts/test_check_repo_links.py`), and what each crate would publish to
   crates.io (`scripts/check_package.py`):
@@ -437,6 +440,24 @@ git config core.hooksPath .githooks
   licenses, and builds each crate from its `.crate` alone; a missing README or license; a dependency taken by git or by
   path, in the manifest or the lock file; a relative link in the README; and
   anything the scan above refuses.
+
+  It skips two kinds of run. A commit whose staged tree is HEAD's tree (a
+  `git commit --allow-empty` record, or a merge that brings no change)
+  prints `pre-commit: the staged tree is HEAD's tree (<tree>); nothing to
+  check` and ends at once. When every step passes, the hook writes a pass
+  stamp, `<git common dir>/vcon-hook-pass/<key>.json`; a later run whose key
+  is the same prints `pre-commit: tree <tree> passed every check <n> min ago
+  (stamp <path>); skipped` and ends after the scan, the export guards and
+  the `CHANGELOG.md` check, which run on every commit. The key
+  (`scripts/hook_stamp.py`) is a SHA-256 of the staged tree, the running
+  hook file, the stamp script, the versions rustc and cargo report, the
+  Python and PyYAML versions, the machine, and the `RUST*`, `CARGO_*`, `VCON_*` and
+  `NEXTEST_*` variables other than those that only set where or how fast
+  it builds (`CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS` and the test threads). So
+  a hand run of `bash .githooks/pre-commit` and the `git commit` of the same
+  index check the tree once. A stamp stands for 7 days; the stamps are
+  shared by the worktrees of a clone, since the key covers the tree.
+  `VCON_HOOK_NO_CACHE=1 git commit ...` checks a stamped tree again.
 - **commit-msg** refuses the same in the message, every line of it,
   including lines that start with `#`, which `git commit -m` keeps. It
   also refuses any email address in a trailer, a line that
@@ -498,9 +519,16 @@ needs one real test of `scripts/test_docs_test.py` runs only that test
 scratch hook; that check stays in CI only. Every commit on `main` is
 signed and shows as verified on GitHub.
 
-**pre-push** also refuses a push whose how-to scenarios have not passed on
-the pushed commit, so a change to what a page's command prints fails before
-CI. The scenarios run before the push, from a checkout of the commit:
+**pre-push** also refuses the push to `main` (the landing) whose how-to
+scenarios have not passed on the pushed commit. A push to any other branch
+names the scenarios it needs (`docs scenarios: <names>: not required before
+a push to refs/heads/<branch>; CI runs them on <commit> ...`) and passes:
+CI's how-to jobs run on the branch's pull request, and "CI success", which
+the landing waits for, needs them. Until the gate audit of 2026-12-02 every
+branch push needed them too, a repeat of those jobs that took 1086 seconds
+(median) and waited 398 seconds for the build slot. A landing of a head CI
+ran green needs no local run (CI's job on the tip counts, below). To run
+the scenarios before a push to `main`, from a checkout of the commit:
 
 ```sh
 python3 -I scripts/docs_test.py push "$(git rev-parse HEAD)" --since origin/main
@@ -511,8 +539,8 @@ directory, one scenario a line) when each ran as its pages say. The hook
 runs nothing (`scripts/docs_test.py check`): `git push` holds its
 connection to GitHub open while the hook runs, and GitHub closed it during
 a 25-minute run on 2026-11-15. For each pushed branch it takes the
-commits the push sends, works out the scenarios they need (the list
-below), and accepts each scenario on one of these:
+commits the push sends and works out the scenarios they need (the list
+below); for the push to `main` it accepts each scenario on one of these:
 
 - a stamp of the branch's newest commit (its tip) that names it;
 - a stamp of an earlier commit of the push that names it, when what differs
@@ -599,12 +627,14 @@ could run took about 25 minutes: `foreground` 62 s, `foreground-fedora`
 `container` 91 s, after the builds. A change to the server's source needs
 all of those but `container`, and `upgrade` when `GH_TOKEN` is set.
 
-**pre-push** also refuses a push whose live PostgreSQL tests have not
-passed on its tip. The commit hook skips those tests, since they need the
-servers that the pg-test-server.sh script starts and an S3 store, so only CI's
-"catalog backends (PostgreSQL 16/18)" jobs ran them. `scripts/live_pg.py`
-holds the rule for which pushes need them. A push needs them when its
-commits change any of these:
+**pre-push** also refuses the push to `main` whose live PostgreSQL tests
+have not passed on its tip. Those tests need the servers that the
+pg-test-server.sh script starts and an S3 store, so only CI's "catalog
+backends (PostgreSQL 16/18)" jobs ran them. A push to any other branch
+names why it needs them and the CI jobs that run them on its tip, and
+passes (a local run took 1424 seconds, median, gate audit of 2026-12-02).
+`scripts/live_pg.py` holds the rule for which pushes need them. A push
+needs them when its commits change any of these:
 
 - the PostgreSQL backend (`src/backend/postgres.rs` and
   `src/backend/postgres/`, with its migrations and tests);
@@ -615,8 +645,9 @@ commits change any of these:
 - CI's `backends-postgres` job;
 - in `Cargo.lock`, a crate only the PostgreSQL backend links.
 
-Before such a push, run the suites on the commit, from a checkout of it,
-as a main-slot job; the command refuses heavy-run's quick slot:
+Before such a push to `main` that CI has not run green on its tip, run the
+suites on the commit, from a checkout of it, as a main-slot job; the
+command refuses heavy-run's quick slot:
 
 ```sh
 heavy-run -- python3 -I scripts/live_pg.py push "$(git rev-parse HEAD)" --since origin/main
@@ -991,7 +1022,9 @@ it as `out/systemd.txt`.
 ## Continuous integration
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
-format, clippy and the tests as the commit hook runs them (on a push to
+format and clippy as the commit hook runs them, and the tests, which the
+commit hook leaves to this job: the workspace, the server with the
+`postgres` feature, the doc tests and the fuzz package (on a push to
 `main` it keeps the test output and the coverage summary for the deploy,
 and fails if the test output cannot be counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
@@ -1432,9 +1465,10 @@ To add a script step to a workflow:
    whole line, `python3 -I scripts/test_<name>.py` or
    `scripts/test-<name>.sh`, which `scripts/hook_fixture.py` requires.
 3. If the hook cannot run it (it needs a service, a tool the hook does not
-   install, or the results of a CI run), add a line to `CI_ONLY` in
-   `scripts/check_hook_steps.py`: the script, with its subcommand, and the
-   reason.
+   install, or the results of a CI run), or running it would repeat a CI
+   job that "CI success" needs (the test suites, `scripts/nextest.sh run`),
+   add a line to `CI_ONLY` in `scripts/check_hook_steps.py`: the script,
+   with its subcommand, and the reason.
 4. If the check reads files that `scripts/test-hooks.sh` does not copy into
    its throwaway repository, copy them there, and add a case that commits a
    change the check refuses.

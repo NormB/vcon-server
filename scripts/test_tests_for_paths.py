@@ -56,6 +56,15 @@ def tree_package(root=REPO):
     return package_of((root / SERVER / "Cargo.toml").read_text(encoding="utf-8"))
 
 
+def rust_job(root=REPO):
+    """The run text of ci.yml's job "fmt, clippy, tests", which runs the test
+    suites (the commit hook runs none since 2026-12-02)."""
+    import yaml
+
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    return "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["rust"]["steps"])
+
+
 def is_server_tree(package):
     """True for the server's tree, False for the hook tests' fixture; any other
     name is an error, so a renamed crate cannot turn RealTree off unseen."""
@@ -331,25 +340,22 @@ class Lib(unittest.TestCase):
             [("heavy-run --quick -- scripts/nextest.sh run -p vcon --locked --lib --bins", ["compiles crates/vcon/src/cli.rs"])],
         )
 
-    def test_success_a_quick_line_runs_a_binary_under_the_hooks_own_runner(self):
-        # The hook runs the suite through scripts/nextest.sh: each test in a process of its own.
-        hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-        self.assertIn("scripts/nextest.sh run --workspace --locked", hook)
+    def test_success_a_quick_line_runs_a_binary_under_cis_own_runner(self):
+        # CI's rust job runs the suite through scripts/nextest.sh: each test in a process of its own.
+        self.assertIn("scripts/nextest.sh run --workspace --locked", rust_job())
         target = tfp.Target(SERVER + "tests/a.rs", "a", "vcon-server", SERVER)
         self.assertEqual(tfp.commands(target, tree({})), ["heavy-run --quick -- scripts/nextest.sh run -p vcon-server --locked --test a"])
 
     def test_success_a_binary_with_postgres_code_also_runs_with_the_postgres_feature(self):
-        hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-        self.assertIn(f"scripts/nextest.sh run -p {tree_package()} --locked --features postgres", hook)
+        self.assertIn(f"scripts/nextest.sh run -p {tree_package()} --locked --features postgres", rust_job())
         t, target = t_of({SERVER + "tests/a.rs": '#[cfg(feature = "postgres")]\nmod pg;\n'}, SERVER + "tests/a.rs")
         self.assertEqual(tfp.commands(target, t), [
             "heavy-run --quick -- scripts/nextest.sh run -p vcon-server --locked --test a",
             "heavy-run --quick -- scripts/nextest.sh run -p vcon-server --locked --features postgres --test a",
         ])
 
-    def test_success_a_change_the_lib_compiles_also_runs_its_doctests_as_the_hook_does(self):
-        hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-        self.assertIn("cargo test --workspace --locked --quiet --doc", hook)
+    def test_success_a_change_the_lib_compiles_also_runs_its_doctests_as_ci_does(self):
+        self.assertIn("cargo test --workspace --locked --no-fail-fast --doc", rust_job())
         files = {"crates/vcon/src/lib.rs": "pub mod cli;\n", "crates/vcon/src/cli.rs": "pub fn f() {}\n"}
         jobs = select(files, ["crates/vcon/src/cli.rs"])
         self.assertEqual([j.command for j in jobs if j.name == "vcon doctests"],
@@ -643,7 +649,6 @@ python3 -I scripts/check_style.py --walk
 python3 -I scripts/clippy_features.py check
 python3 -I scripts/clippy_features.py run --quiet
 scripts/rustfmt.sh --check
-scripts/nextest.sh run --workspace --locked
 python3 -I scripts/check_plain.py
 """
 STYLE = 'import tree_files\nroot, paths = tree_files.listed(walk)\nrs = [p for p in paths if p.endswith(".rs")]\n'
@@ -682,7 +687,13 @@ class HookSteps(unittest.TestCase):
 
     def test_failure_check_refuses_a_runner_entry_the_hook_no_longer_runs(self):
         problems = tfp.check(step_tree({".githooks/pre-commit": "python3 -I scripts/check_plain.py\n"}), exempt={})
-        self.assertTrue(any("RUNNERS names scripts/nextest.sh" in p for p in problems), problems)
+        self.assertTrue(any("RUNNERS names python3 -I scripts/clippy_features.py run" in p for p in problems), problems)
+
+    def test_failure_the_test_suite_is_no_runner_of_the_hook(self):
+        # The hook runs no test suite since 2026-12-02 (CI's rust job does).
+        self.assertNotIn("scripts/nextest.sh", tfp.RUNNERS, "the hook does not run it")
+        self.assertEqual(tfp.check(tree({".githooks/pre-commit": "python3 -I scripts/clippy_features.py run\n"}), exempt={}), [],
+                         "a hook without the suite keeps the rule")
 
     def test_failure_a_step_with_no_walk_does_not_run_for_an_unrelated_change(self):
         self.assertNotIn("scripts/check_plain.py", {j.name for j in step_jobs([SERVER + "src/cli.rs"])})

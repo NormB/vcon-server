@@ -5,8 +5,9 @@ pre-push to their result.
     python3 -I scripts/live_pg.py check [--remote origin]   (refs on stdin)
     python3 -I scripts/live_pg.py needed <base> <sha>
 
-WHY. The commit hook runs `nextest -p vcon-server --features postgres`, in
-which every live PostgreSQL test is skipped: they need the servers
+WHY. The run of `nextest -p vcon-server --features postgres` (CI's
+"fmt, clippy, tests" job; the commit hook ran it until 2026-12-02) skips
+every live PostgreSQL test: they need the servers
 scripts/pg-test-server.sh starts and an S3 store. Only CI's "catalog
 backends (PostgreSQL 16/18)" jobs ran them, so a change to the PostgreSQL
 backend passed every local gate and failed there (2026-11-24, twice; on
@@ -41,8 +42,12 @@ threads, checks that no test left a database, and removes all of it, the
 removal also after a failure. When every version passes it writes
 <git dir>/live-pg-<sha>.pass, one line per version.
 
-`check` (.githooks/pre-push) accepts a pushed ref that needs the suites
-when one of these holds for its tip: a stamp of the tip; a stamp of
+`check` (.githooks/pre-push) holds only the push to main, the landing
+(docs_test.landing): a push to any other ref names why the suites are
+needed and the CI jobs that run them on its tip, and passes; CI success,
+which the landing waits for, needs those jobs. It accepts the push to main
+when it needs the suites and one of these holds for its tip: a stamp of the
+tip; a stamp of
 another commit (of the range, or any in the git dir) whose difference to
 the tip needs no live run by the rule above, so a rebase onto unrelated
 changes needs no new run; or CI's "catalog backends (PostgreSQL N)" job
@@ -79,6 +84,8 @@ _spec.loader.exec_module(docs_test)
 
 Ref = docs_test.Ref
 ZERO_SHA = docs_test.ZERO_SHA
+# Which push needs the suites passed before it: the one rule of docs_test.
+landing = docs_test.landing
 
 CRATE = "crates/vcon-server/"
 CI_FILE = ".github/workflows/ci.yml"
@@ -391,6 +398,13 @@ def check(refs, *, git, read, stamped, ci, out, pg_crates, remote: str = "origin
             say(f"live PostgreSQL suites: refused: {e}")
             refused = True
             continue
+        if not landing(r):
+            jobs = ", ".join(ci_job_name(m) for m in majors)
+            say(
+                f"live PostgreSQL suites: not required before a push to {r.remote_ref}; CI runs them on {tip} "
+                f"({jobs}), and the push to {docs_test.LANDING_REF} needs them passed on its tip"
+            )
+            continue
         if listed is None:
             listed = list(stamped())
         held, notes = None, []
@@ -424,7 +438,7 @@ def check(refs, *, git, read, stamped, ci, out, pg_crates, remote: str = "origin
         for n in notes:
             say(f"live PostgreSQL suites: {n}")
         try:
-            fast_forward = r.remote_ref == "refs/heads/main" and r.remote_sha != ZERO_SHA and git.is_ancestor(r.remote_sha, tip)
+            fast_forward = landing(r) and r.remote_sha != ZERO_SHA and git.is_ancestor(r.remote_sha, tip)
         except docs_test.PageError:
             fast_forward = False
         passed, problems = ci(tip, majors, pull_requests_ok=fast_forward)

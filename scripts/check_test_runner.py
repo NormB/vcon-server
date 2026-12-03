@@ -20,18 +20,23 @@ deadline in .config/nextest.toml and fails it by name. The rule:
   cargo llvm-cov         only as `llvm-cov nextest` (or `report`), after
                          `scripts/nextest.sh check` in the same job, since
                          llvm-cov starts cargo nextest itself
-  the commit hook and    run the workspace with `scripts/nextest.sh run
-  ci.yml's rust job      --workspace` and the doc tests with `cargo test
-                         --workspace --doc`
-  the commit hook        also runs the vcon-server package's tests with each
-                         cargo feature of crates/vcon-server/Cargo.toml that
-                         is off by default (postgres), backend-tests aside:
+  ci.yml's rust job      runs the workspace with `scripts/nextest.sh run
+                         --workspace` and the doc tests with `cargo test
+                         --workspace --doc`, and the vcon-server package's
+                         tests with each cargo feature of
+                         crates/vcon-server/Cargo.toml that is off by
+                         default (postgres), backend-tests aside:
                          `scripts/nextest.sh run -p vcon-server --features
                          postgres`, every target, no filter. Without
                          backend-tests none of those tests needs a database.
                          On 2026-11-16 a postgres-only test that reads a
-                         how-to page failed only in CI, after the version
-                         bump of 0.4.7 had passed this hook.
+                         how-to page failed in CI only.
+  the commit hook        runs no test suite: until 2026-12-02 it ran the
+                         three runs above, each a repeat of the rust job,
+                         which CI success needs (gate audit: 173 s and
+                         153 s a commit). scripts/check_hook_steps.py lists
+                         `scripts/nextest.sh run` as CI-only, so a hook that
+                         runs it again is refused.
 
 Run with: python3 -I scripts/check_test_runner.py
 (from anywhere in the repository; needs PyYAML). Exits 1 naming each place
@@ -113,6 +118,8 @@ def runs_workspace_and_doc_tests(where, text):
 # without the services the suite fails, so CI runs them beside the services.
 SERVICE_FEATURES = {"backend-tests"}
 MANIFEST = "crates/vcon-server/Cargo.toml"
+# ci.yml's job "fmt, clippy, tests", which CI success needs.
+RUST_JOB = "rust"
 RUN_FLAGS = {"--locked", "--no-fail-fast", "--cargo-quiet", "--workspace", "--no-default-features", "${nextest_quiet[@]}"}
 RUN_OPTIONS = {"--status-level", "--final-status-level", "-p", "--package", "--features"}
 
@@ -182,13 +189,17 @@ def problems(config_text, hook_text, workflows, cargo_toml=None):
     parsed YAML; `cargo_toml` is the server's manifest (None: its features
     are not asked of the hook)."""
     found = []
+    rust = ((workflows.get("ci.yml") or {}).get("jobs") or {}).get(RUST_JOB)
+    rust_text = "\n".join(str(s.get("run", "")) for s in ((rust or {}).get("steps") or []))
+    if rust is None:
+        found.append(f"ci.yml has no {RUST_JOB} job, which runs the workspace's tests")
     if cargo_toml is not None:
         try:
             package = package_name(cargo_toml)
             if package is None:
                 found.append(f"{MANIFEST} names no [package] name")
-            else:
-                found += feature_run_problems(".githooks/pre-commit", hook_text, extra_features(cargo_toml), package)
+            elif rust is not None:
+                found += feature_run_problems(f"ci.yml job {RUST_JOB}", rust_text, extra_features(cargo_toml), package)
         except tomllib.TOMLDecodeError as e:
             found.append(f"{MANIFEST} is not TOML: {e}")
     try:
@@ -201,7 +212,7 @@ def problems(config_text, hook_text, workflows, cargo_toml=None):
         found.append(f".config/nextest.toml: [profile.default] slow-timeout must be {DEADLINE}, not {slow}")
 
     hook_found, _, _ = command_problems(".githooks/pre-commit", hook_text)
-    found += hook_found + runs_workspace_and_doc_tests(".githooks/pre-commit", hook_text)
+    found += hook_found
 
     for file, workflow in sorted(workflows.items()):
         for job_id, job in ((workflow or {}).get("jobs") or {}).items():
@@ -222,8 +233,8 @@ def problems(config_text, hook_text, workflows, cargo_toml=None):
                     for m in SCRIPT.finditer(line):
                         installed |= m.group(1) == "install"
                         checked |= m.group(1) in ("check", "run", "list")
-            if file == "ci.yml" and job_id == "rust":
-                found += runs_workspace_and_doc_tests(where, "\n".join(str(s.get("run", "")) for s in job.get("steps") or []))
+            if file == "ci.yml" and job_id == RUST_JOB:
+                found += runs_workspace_and_doc_tests(where, rust_text)
     return found
 
 
