@@ -455,7 +455,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let chain = vec![cert.cert.der().clone()];
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let provider = crate::tls::provider();
         let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("versions")

@@ -16,7 +16,6 @@
 //! includes at its root.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -115,7 +114,7 @@ impl Server {
                         .add(certificate.map_err(|e| format!("the test CA: {e}"))?)
                         .map_err(|e| format!("the test CA: {e}"))?;
                 }
-                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+                let provider = vcon_server::tls::provider();
                 let tls = rustls::ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
                     .map_err(|e| e.to_string())?

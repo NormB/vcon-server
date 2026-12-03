@@ -26,6 +26,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
+- **The log names each key-exchange group the listeners agree on.**
+  - Effect: The first TLS connection to agree on each group since the start
+    is logged once at info, so a classical connection shows.
+  - Docs: [Post-quantum key
+    exchange](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)
 - **The Rust client example prefers the X25519MLKEM768 key exchange.**
   - Effect: Built on its own, `clients/rust` offers X25519MLKEM768 first, as
     the server and its other clients already did.

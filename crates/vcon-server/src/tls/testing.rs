@@ -174,7 +174,7 @@ pub(crate) fn handshake(
 pub(crate) fn peer_provider(groups: &[&'static dyn SupportedKxGroup]) -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         kx_groups: groups.to_vec(),
-        ..rustls::crypto::aws_lc_rs::default_provider()
+        ..Arc::unwrap_or_clone(crate::tls::provider())
     })
 }
 

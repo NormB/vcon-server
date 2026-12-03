@@ -59,30 +59,44 @@ reports from automated scanners without a demonstrated impact.
 
 ## Post-quantum key exchange
 
-Every TLS connection that can take a crypto provider uses one, built in
-`crates/vcon-server/src/tls.rs`: AWS-LC with these key-exchange groups, in
-this order:
+Every TLS connection vcon-server makes or accepts that can take a crypto
+provider uses one, `tls::provider()` in `crates/vcon-server/src/tls.rs`:
+aws-lc-rs, with its key-exchange groups named in that function. In order,
+they are:
 
 1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
 2. X25519,
 3. secp256r1,
 4. secp384r1.
 
-The API and operator listeners, the PostgreSQL catalog client, the MCP
-stdio proxy, the TUI and `vcon-scale` use it. The S3 client cannot take a
-provider of ours, so it keeps the AWS SDK's AWS-LC setting, which lists the
-same groups in the same order.
+That covers every listener (the API listener and the operator listener) and
+every client (the PostgreSQL catalog client, the MCP stdio proxy, the TUI
+and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
+client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
+setting, which lists the same groups in the same order. The Rust client
+example (`clients/rust`) builds rustls with `prefer-post-quantum`, which
+gives the same order.
 
-- **As a server**, vcon-server takes the first group in the client's list
-  that it supports. A client that lists X25519MLKEM768 first gets it; a
-  client without it, or one that ranks a classical group first, gets that
-  classical group.
 - **As a client**, vcon-server offers X25519MLKEM768 first and sends its key
-  share, plus an X25519 share, in the first ClientHello. A server without the
-  hybrid group (a PostgreSQL built with OpenSSL before 3.5, for example)
-  agrees on X25519.
+  share, plus an X25519 share, in the first ClientHello. A server with the
+  hybrid group agrees on it; a server without it (a PostgreSQL built with
+  OpenSSL before 3.5, for example) agrees on X25519 with no extra round trip.
+- **As a server**, vcon-server takes the first group in the client's list
+  that it supports. A client that lists X25519MLKEM768 first gets it. A
+  client that ranks a classical group first, or has no hybrid group, gets
+  that classical group.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
+
+**sipnab to vcon-server.** sipnab releases after 0.5.282 (`--vcon-forward`,
+and its other clients of this API) use the same groups in the same order, so a
+link between them agrees on X25519MLKEM768 every time over TLS 1.3. A
+classical group there means one side is an older build. To check it, read
+the server's log: the first connection to agree on each group since the
+server started is logged once at info, as `the first TLS connection since
+the start to agree on this key-exchange group` with `group=X25519MLKEM768`
+(or `group=X25519`, and so on). A server that logs only `X25519MLKEM768`
+has had no classical connection since it started.
 
 The hybrid group protects the confidentiality of recorded traffic against a
 future quantum computer ("harvest now, decrypt later"). The tests in

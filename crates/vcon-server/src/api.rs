@@ -2754,13 +2754,21 @@ pub(crate) mod tests {
             pub(crate) async fn tls_http1(
                 &self,
             ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+                self.tls_http1_on(crate::tls::provider()).await
+            }
+
+            /// [`Self::tls_http1`] on `provider`: a test client offering
+            /// other key-exchange groups.
+            pub(crate) async fn tls_http1_on(
+                &self,
+                provider: Arc<rustls::crypto::CryptoProvider>,
+            ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
                 let mut roots = rustls::RootCertStore::empty();
                 for cert in rustls::pki_types::CertificateDer::pem_slice_iter(
                     self.certificate.pem.as_bytes(),
                 ) {
                     roots.add(cert.expect("pem")).expect("a root");
                 }
-                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
                 let mut config = rustls::ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
                     .expect("versions")
@@ -2838,7 +2846,7 @@ pub(crate) mod tests {
                 for cert in CertificateDer::pem_slice_iter(self.certificate.pem.as_bytes()) {
                     roots.add(cert.expect("pem")).expect("a root");
                 }
-                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+                let provider = crate::tls::provider();
                 let mut config = rustls::ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
                     .expect("versions")

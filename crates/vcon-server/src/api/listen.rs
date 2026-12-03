@@ -261,6 +261,13 @@ async fn connection(tcp: TcpStream, acceptor: TlsAcceptor, app: Router, limits: 
     let Ok(Ok(stream)) = tokio::time::timeout(limits.handshake, acceptor.accept(tcp)).await else {
         return;
     };
+    crate::tls::count_agreed(
+        stream
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name()),
+    );
     // What the connection is doing: told of the bytes that arrive, of
     // each request and of the end of each answer.
     let held = Held::new(stream.get_ref().1.alpn_protocol() == Some(b"h2"));
@@ -647,7 +654,7 @@ mod tests {
             for cert in CertificateDer::pem_slice_iter(self.pem.as_bytes()) {
                 roots.add(cert.expect("pem")).expect("a root");
             }
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let provider = crate::tls::provider();
             let mut config = rustls::ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .expect("versions")

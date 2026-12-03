@@ -96,6 +96,99 @@ fn the_installed_default_prefers_the_hybrid_group() {
     assert_eq!(first, Some(HYBRID), "the process default's first group");
 }
 
+// ---- One provider, by gate ----
+
+/// What builds a crypto provider, or a configuration on the process
+/// default, other than through [`super::provider`].
+const OTHER_PROVIDERS: &[&str] = &[
+    "default_provider()",
+    "CryptoProvider {",
+    "ClientConfig::builder()",
+    "ServerConfig::builder()",
+];
+
+/// Every `.rs` file under `dir`, skipping build output.
+fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == "target") {
+                continue;
+            }
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// The lines of `crates/` that name another provider, outside the `tls`
+/// module (`src/tls.rs` and `src/tls/`), which is the one source.
+fn other_providers(crates: &std::path::Path) -> Vec<String> {
+    let tls = crates.join("vcon-server/src/tls");
+    let tls_rs = crates.join("vcon-server/src/tls.rs");
+    let mut files = Vec::new();
+    rust_files(crates, &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        if file == tls_rs || file.starts_with(&tls) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for (n, line) in text.lines().enumerate() {
+            if OTHER_PROVIDERS.iter().any(|p| line.contains(p)) {
+                found.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+            }
+        }
+    }
+    found
+}
+
+/// Every TLS configuration in `crates/` takes [`super::provider`]: no other
+/// file builds a provider or a configuration on the process default.
+#[test]
+fn no_file_outside_the_tls_module_builds_its_own_provider() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let found = other_providers(&crates);
+    assert!(
+        found.is_empty(),
+        "use crate::tls::provider() instead:\n{}",
+        found.join("\n")
+    );
+}
+
+/// The gate sees a constructor it must refuse, and passes over the `tls`
+/// module's own.
+#[test]
+fn the_provider_gate_finds_a_constructor_outside_the_tls_module() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let crates = dir.path();
+    let tls = crates.join("vcon-server/src/tls");
+    std::fs::create_dir_all(&tls).expect("the tree");
+    std::fs::write(
+        crates.join("vcon-server/src/tls.rs"),
+        "..aws_lc_rs::default_provider()\n",
+    )
+    .expect("tls.rs");
+    std::fs::write(tls.join("testing.rs"), "CryptoProvider {\n").expect("testing.rs");
+    std::fs::write(
+        crates.join("vcon-server/src/api.rs"),
+        "fn f() {}\nlet p = rustls::crypto::aws_lc_rs::default_provider();\n",
+    )
+    .expect("api.rs");
+    let found = other_providers(crates);
+    assert_eq!(found.len(), 1, "only api.rs is refused: {found:?}");
+    assert!(
+        found[0].contains("api.rs:2:"),
+        "the refusal names the file and line: {found:?}"
+    );
+}
+
 // ---- The API and operator listeners, in memory ----
 
 /// One handshake of the listener with a peer client offering `groups`.
@@ -302,6 +395,88 @@ async fn the_running_operator_listener_agrees_on_the_hybrid_group() {
         .negotiated_key_exchange_group()
         .map(|g| g.name());
     assert_eq!(group, Some(HYBRID), "the agreed key-exchange group");
+}
+
+/// A client with sipnab's provider settings (rustls on aws-lc-rs with
+/// `prefer-post-quantum`: X25519MLKEM768, X25519, secp256r1, secp384r1, as
+/// sipnab's `--vcon-forward` has them after 0.5.282) agrees on the hybrid
+/// group with the running listener, and the listener counts it.
+#[tokio::test]
+async fn a_client_with_sipnabs_settings_agrees_on_the_hybrid_group_and_is_counted() {
+    let server = crate::api::tests::pipeline::server().await;
+    let before = super::agreed_counts().x25519mlkem768;
+    let sipnab = super::testing::peer_provider(&[
+        kx_group::X25519MLKEM768,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ]);
+    let stream = server.tls_http1_on(sipnab).await;
+    let group = stream
+        .get_ref()
+        .1
+        .negotiated_key_exchange_group()
+        .map(|g| g.name());
+    assert_eq!(group, Some(HYBRID), "the agreed key-exchange group");
+    // The listener counts after its side of the handshake; give it a turn.
+    let mut counted = super::agreed_counts().x25519mlkem768;
+    for _ in 0..100 {
+        if counted > before {
+            break;
+        }
+        tokio::task::yield_now().await;
+        counted = super::agreed_counts().x25519mlkem768;
+    }
+    assert!(counted > before, "the hybrid count rose from {before}");
+}
+
+/// A client from before the hybrid group (an older sipnab built on ring)
+/// agrees on X25519, and the listener counts it as X25519.
+#[tokio::test]
+async fn a_classical_client_is_counted_as_x25519() {
+    let server = crate::api::tests::pipeline::server().await;
+    let before = super::agreed_counts().x25519;
+    let classical = super::testing::peer_provider(&[
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ]);
+    let stream = server.tls_http1_on(classical).await;
+    let group = stream
+        .get_ref()
+        .1
+        .negotiated_key_exchange_group()
+        .map(|g| g.name());
+    assert_eq!(
+        group,
+        Some(NamedGroup::X25519),
+        "the agreed key-exchange group"
+    );
+    let mut counted = super::agreed_counts().x25519;
+    for _ in 0..100 {
+        if counted > before {
+            break;
+        }
+        tokio::task::yield_now().await;
+        counted = super::agreed_counts().x25519;
+    }
+    assert!(counted > before, "the X25519 count rose from {before}");
+}
+
+#[test]
+fn each_group_is_counted_in_its_own_place() {
+    let before = super::agreed_counts();
+    super::count_agreed(Some(NamedGroup::secp384r1));
+    super::count_agreed(None);
+    let after = super::agreed_counts();
+    assert!(
+        after.secp384r1 > before.secp384r1,
+        "secp384r1 counted: {before:?} -> {after:?}"
+    );
+    assert!(
+        after.other > before.other,
+        "no group counted as other: {before:?} -> {after:?}"
+    );
 }
 
 // ---- The reqwest clients (MCP stdio proxy, TUI) ----
