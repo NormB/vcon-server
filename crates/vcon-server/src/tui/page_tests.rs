@@ -1038,13 +1038,147 @@ fn the_page_says_that_an_empty_no_color_does_not_count() {
 
 #[test]
 fn the_page_says_that_no_proxy_setting_is_used() {
-    assert!(
-        include_str!("../mcp/stdio.rs").contains("reqwest::Client::builder().no_proxy()"),
-        "the client connects directly"
+    let reached = through_proxy_settings();
+    assert_eq!(
+        reached,
+        ProxyRun {
+            server_requests: 1,
+            proxy_requests: 0,
+            status: 204
+        },
+        "the client connects directly, though every proxy variable names a proxy"
     );
     assert!(
         section(&page(), "### Environment").contains("`HTTPS_PROXY`"),
         "and the page names the variable a reader would try"
+    );
+}
+
+/// The libtest name of [`child_requests_with_proxy_settings`], which
+/// [`through_proxy_settings`] runs in a process of its own.
+const PROXY_CHILD: &str = "tui::page_tests::child_requests_with_proxy_settings";
+/// The variable that tells that child to run; unset, it does nothing.
+const PROXY_CHILD_RUNS: &str = "VCON_TEST_TUI_PROXY_CHILD";
+/// Each variable a proxy can be named in, as reqwest reads them.
+const PROXY_VARIABLES: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
+/// What the child saw: requests that reached the server, requests that
+/// reached the proxy, and the status the client got.
+#[derive(Debug, PartialEq, Eq)]
+struct ProxyRun {
+    server_requests: usize,
+    proxy_requests: usize,
+    status: u16,
+}
+
+/// Starts a proxy stub that answers 502 and counts its requests, then runs
+/// [`child_requests_with_proxy_settings`] in a process of its own with
+/// every proxy variable naming that stub, and reads what the child saw.
+/// The variables are set only in the child's environment: setting them in
+/// this process would race the other tests' threads.
+fn through_proxy_settings() -> ProxyRun {
+    let (proxy, proxied) = counting_stub(
+        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    let mut command =
+        std::process::Command::new(std::env::current_exe().expect("this test's own path"));
+    command
+        .args([PROXY_CHILD, "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROXY_CHILD_RUNS, "1")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
+    for name in PROXY_VARIABLES {
+        command.env(name, format!("http://{proxy}"));
+    }
+    let out = command.output().expect("the child runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "the child failed: {:?}; stdout {said:?}; stderr {:?}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = said
+        .lines()
+        .find_map(|l| l.find("proxy-run ").map(|at| &l[at + "proxy-run ".len()..]))
+        .unwrap_or_else(|| panic!("the child said no proxy-run line: {said:?}"));
+    let field = |name: &str| -> usize {
+        line.split(' ')
+            .find_map(|f| f.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {name} in {line:?}"))
+            .parse()
+            .unwrap_or_else(|e| panic!("{name} in {line:?}: {e}"))
+    };
+    ProxyRun {
+        server_requests: field("server"),
+        proxy_requests: proxied.load(std::sync::atomic::Ordering::SeqCst),
+        status: u16::try_from(field("status")).expect("a status"),
+    }
+}
+
+/// A listener on the loopback address that answers each request with
+/// `answer` and counts the requests. It is held, not released, for the
+/// whole run, so no other process can take its port.
+fn counting_stub(answer: &'static [u8]) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("its address").to_string();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&count);
+    // It blocks in accept until the process, a short child or the test
+    // binary, ends; nothing joins it.
+    // thread-detached: a stub listener held for the process's whole run.
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && socket.read(&mut byte).is_ok_and(|n| n == 1) {
+                head.push(byte[0]);
+            }
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _sent = socket.write_all(answer);
+        }
+    });
+    (addr, count)
+}
+
+/// The child of [`through_proxy_settings`]: with every proxy variable
+/// naming the parent's proxy stub, the TUI's client (`stdio::https_client`,
+/// which `tui::client` builds) asks a server stub for a page, and the child
+/// prints how many requests the server saw and the status it got. A client
+/// that used the proxy would get the proxy's 502 and leave the server
+/// untouched. Without [`PROXY_CHILD_RUNS`] it does nothing.
+#[test]
+fn child_requests_with_proxy_settings() {
+    if std::env::var_os(PROXY_CHILD_RUNS).is_none() {
+        return;
+    }
+    let (server, served) = counting_stub(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    let client = stdio::https_client(None).expect("a client");
+    let status = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(async {
+            client
+                .get(format!("http://{server}/"))
+                .timeout(std::time::Duration::from_secs(30))
+                .send()
+                .await
+                .expect("an answer")
+                .status()
+                .as_u16()
+        });
+    println!(
+        "proxy-run server={} status={status}",
+        served.load(std::sync::atomic::Ordering::SeqCst)
     );
 }
 

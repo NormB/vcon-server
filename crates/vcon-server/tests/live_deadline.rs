@@ -677,25 +677,12 @@ mod edge {
                 relative.display()
             );
         }
-        let postgres = source("src/backend/postgres.rs");
-        assert!(
-            postgres.contains("#[cfg(test)]\nmod tests;"),
-            "the directory's modules are test modules: backend/postgres.rs declares tests under \
-             #[cfg(test)]"
-        );
-        let s3 = source("src/backend/s3.rs");
-        let tests_start = s3
-            .find("#[cfg(test)]\nmod tests {")
-            .expect("s3.rs has its tests");
-        let first = s3.find("live_deadline").expect("s3.rs's tests use it");
-        assert!(
-            first > tests_start,
-            "s3.rs names the live deadline only after its test module starts"
-        );
-        assert!(
-            source("src/api.rs").contains("#[cfg(test)]\nmod removal_tests;"),
-            "api.rs declares removal_tests under #[cfg(test)]"
-        );
+        // That each of these files names it only from code under
+        // #[cfg(test)] is not read from their text: src/lib.rs includes the
+        // module only in the test build (the test above), so a use of it
+        // from code a release build compiles is a compile error, which the
+        // release build of the commit hook and of CI reports
+        // (scripts/check_release_build.py).
     }
 
     #[test]
