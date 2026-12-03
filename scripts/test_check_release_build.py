@@ -314,6 +314,14 @@ class Process(unittest.TestCase):
                 if proc.poll() is None:
                     os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
+                    # The command runs in a session of its own, out of reach of
+                    # the killpg above: end that session too, or a failed wait
+                    # leaves it running.
+                    if pid_file.exists() and pid_file.read_text():
+                        try:
+                            os.killpg(os.getpgid(int(pid_file.read_text())), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
             gone = False
             for _ in range(100):
                 try:
@@ -340,6 +348,93 @@ class Process(unittest.TestCase):
         status, gone = self.ended_by(signal.SIGINT)
         self.assertTrue(gone, "Ctrl-C ends the build too")
         self.assertNotEqual(status, 0, "a check ended by a signal is no pass")
+
+    # CHECK-RELEASE-BUILD-HANDLER-DEADLOCK: on 2026-12-02 #325's "git hooks" job
+    # timed out in ended_by. The handler ran child.wait() while the main thread
+    # was inside child.wait(timeout=...), whose poll holds Popen's non-reentrant
+    # _waitpid_lock: a signal in that window deadlocked the handler. These tests
+    # send the signal from inside that poll, with the lock held, through
+    # execute's `popen` seam: no timing. The driver runs under a 30 s bound that
+    # ends it with SIGKILL, so the old code fails the test instead of hanging it.
+
+    def signalled_inside_the_wait(self, number):
+        """Runs execute in a process of its own whose Popen sends `number` to
+        that process from inside the first timed poll; returns (its status,
+        whether the command's grandchild is gone)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            pid_file = tmp / "grandchild"
+            grandchild = (
+                "import subprocess, sys, pathlib\n"
+                f"g = subprocess.Popen({GRANDCHILD}, stdin=subprocess.DEVNULL)\n"
+                f"pathlib.Path({str(pid_file)!r}).write_text(str(g.pid))\n"
+                "g.wait()\n"
+            )
+            driver = tmp / "driver.py"
+            driver.write_text(
+                "import importlib.util, os, pathlib, subprocess, sys, time\n"
+                "sys.dont_write_bytecode = True\n"
+                f"spec = importlib.util.spec_from_file_location('c', {str(HERE / 'check_release_build.py')!r})\n"
+                "c = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(c)\n"
+                f"pid_file = pathlib.Path({str(pid_file)!r})\n"
+                "class Signalled(subprocess.Popen):\n"
+                "    sent = False\n"
+                "    def _try_wait(self, options):\n"
+                "        # Called with _waitpid_lock held. Wait for the grandchild\n"
+                "        # first, so the test can check that the group ends.\n"
+                "        if options == os.WNOHANG and not Signalled.sent:\n"
+                "            for _ in range(400):\n"
+                "                if pid_file.exists() and pid_file.read_text():\n"
+                "                    break\n"
+                "                time.sleep(0.05)\n"
+                "            Signalled.sent = True\n"
+                f"            os.kill(os.getpid(), {int(number)})\n"
+                "        return super()._try_wait(options)\n"
+                f"c.execute([sys.executable, '-I', '-S', '-c', {grandchild!r}], '.', 60, popen=Signalled)\n",
+                encoding="utf-8",
+            )
+            try:
+                # No pipes: the command's group inherits the driver's output, and
+                # a pipe it holds open would keep run() waiting after the bound.
+                run = subprocess.run([sys.executable, "-I", str(driver)], cwd=tmp, timeout=30,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                status = run.returncode
+            except subprocess.TimeoutExpired:
+                status = "hung"
+            pid = int(pid_file.read_text()) if pid_file.exists() and pid_file.read_text() else None
+            gone = pid is None
+            for _ in range(100):
+                if pid is None:
+                    break
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    gone = True
+                    break
+                time.sleep(0.05)
+            if not gone:
+                # The command's session is the grandchild's group: end all of it.
+                try:
+                    os.killpg(os.getpgid(pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            return status, gone
+
+    def test_a_sigterm_inside_the_timed_wait_ends_the_check_and_its_command(self):
+        status, gone = self.signalled_inside_the_wait(signal.SIGTERM)
+        self.assertEqual(status, 128 + signal.SIGTERM, "the check ends with the signal's status, not a hang")
+        self.assertTrue(gone, "the command's whole group is ended")
+
+    def test_a_hangup_inside_the_timed_wait_ends_the_check_and_its_command(self):
+        status, gone = self.signalled_inside_the_wait(signal.SIGHUP)
+        self.assertEqual(status, 128 + signal.SIGHUP, "the check ends with the signal's status, not a hang")
+        self.assertTrue(gone, "the command's whole group is ended")
+
+    def test_an_interrupt_inside_the_timed_wait_ends_the_check_and_its_command(self):
+        status, gone = self.signalled_inside_the_wait(signal.SIGINT)
+        self.assertEqual(status, 128 + signal.SIGINT, "the check ends with the signal's status, not a hang")
+        self.assertTrue(gone, "the command's whole group is ended")
 
     def test_the_signal_handlers_are_put_back_after_the_command(self):
         before = signal.getsignal(signal.SIGTERM)

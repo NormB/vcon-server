@@ -107,7 +107,7 @@ def hook_problems(text):
 ENDING_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
-def execute(command, cwd, deadline):
+def execute(command, cwd, deadline, popen=subprocess.Popen):
     """Runs a command in a session of its own. Returns its status, or None
     when the deadline passed, after ending its whole process group. A
     SIGTERM, SIGHUP or SIGINT to this process while the command runs ends
@@ -115,32 +115,47 @@ def execute(command, cwd, deadline):
     out of reach of a signal sent to the caller's group (heavy-run's or
     timeout's)."""
     try:
-        child = subprocess.Popen(command, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL)
+        child = popen(command, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL)
     except OSError as error:
         print(f"check_release_build: cannot start `{shown(command)}`: {error}", file=sys.stderr)
         return 127
 
-    def end_group():
-        # The child is not reaped yet, so its group id names only the
-        # processes this command started.
-        os.killpg(child.pid, signal.SIGKILL)
-        child.wait()
+    def kill_group():
+        # Only while the child is not reaped: then its group id names only
+        # the processes this command started, and no reused pid.
+        if child.returncode is None:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    stopped = []
 
     def on_signal(number, _frame):
-        end_group()
-        raise SystemExit(128 + number)
+        # The handler only kills the group and records the signal; the main
+        # thread's wait reaps the child (CHECK-RELEASE-BUILD-HANDLER-DEADLOCK).
+        # It ran child.wait() itself before 2026-12-02, and a signal that came
+        # while the main thread's timed wait held Popen's non-reentrant
+        # _waitpid_lock deadlocked it.
+        stopped.append(number)
+        kill_group()
 
     previous = {}
     if threading.current_thread() is threading.main_thread():
         previous = {number: signal.signal(number, on_signal) for number in ENDING_SIGNALS}
     try:
-        return child.wait(timeout=deadline)
-    except subprocess.TimeoutExpired:
-        end_group()
-        return None
+        try:
+            status = child.wait(timeout=deadline)
+        except subprocess.TimeoutExpired:
+            kill_group()
+            child.wait()
+            status = None
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
+    if stopped:
+        raise SystemExit(128 + stopped[0])
+    return status
 
 
 def run(command_list, root, runner=execute, deadline=DEADLINE):
