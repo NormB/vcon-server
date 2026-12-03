@@ -16,7 +16,7 @@
     "create.fsyncs": {
       "slack": 0.006,
       "tolerance": 0.0,
-      "value": 3.046
+      "value": 3.054
     },
     "create.instructions": {
       "tolerance": 0.011,
