@@ -103,14 +103,37 @@ default retention period and one with `0d`, ten vCons each; replaced vCons
 the request under `0d`), legal holds on a live, a deleted and a replaced
 vCon, a restart whose sweep purges what is due, and the audit records of
 every step. From 0.4.4, which added users, it also makes two users with
-memberships. The sizes measured on 2026-11-17: 246,084 bytes for each of
-0.4.0 to 0.4.3, and 299,479 bytes for each of 0.4.4 to 0.4.9; on
-2026-11-18, 299,480 bytes for 0.4.10; on 2026-11-19, 299,480 bytes for
-0.4.11; on 2026-11-21, 299,480 bytes for each of 0.4.12 and 0.4.13; on
-2026-11-24, 299,480 bytes for each of 0.4.14 and 0.4.15; on 2026-11-25,
-299,480 bytes for each of 0.4.16 and 0.4.17; on 2026-11-26, 299,480 bytes
-for 0.4.18; on 2026-11-27, 299,480 bytes for 0.4.19; on 2026-12-03,
-405,976 bytes for 0.4.20.
+memberships. The size of each release's data, the bytes of every file
+under its directory (written by `scripts/release_list.py` from the
+directories themselves):
+
+<!-- release_list.py: data sizes -->
+
+| Release | Bytes |
+|---|---|
+| 0.4.0 | 246,084 |
+| 0.4.1 | 246,084 |
+| 0.4.2 | 246,084 |
+| 0.4.3 | 246,084 |
+| 0.4.4 | 299,479 |
+| 0.4.5 | 299,479 |
+| 0.4.6 | 299,479 |
+| 0.4.7 | 299,479 |
+| 0.4.8 | 299,479 |
+| 0.4.9 | 299,479 |
+| 0.4.10 | 299,480 |
+| 0.4.11 | 299,480 |
+| 0.4.12 | 299,480 |
+| 0.4.13 | 299,480 |
+| 0.4.14 | 299,480 |
+| 0.4.15 | 299,480 |
+| 0.4.16 | 299,480 |
+| 0.4.17 | 299,480 |
+| 0.4.18 | 299,480 |
+| 0.4.19 | 299,480 |
+| 0.4.20 | 405,976 |
+
+<!-- release_list.py: end -->
 
 The test
 [formats.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/formats.rs)
@@ -153,14 +176,30 @@ The release's own binary wrote it against PostgreSQL 16.15 and RustFS
 
 The workload is the one above, then a restart with Parquet storage on,
 whose pack run packs every object, then two more vCons in each tenant,
-stored as objects. The sizes measured on 2026-11-17: 159,490 to 159,500
-bytes for each of 0.4.6 to 0.4.9; on 2026-11-18, 159,657 bytes for 0.4.10;
-on 2026-11-19, 159,497 bytes for 0.4.11; on 2026-11-21, 159,489 bytes for
-0.4.12 and 159,494 bytes for 0.4.13; on 2026-11-24, 159,494 bytes for
-0.4.14 and 160,747 bytes for 0.4.15; on 2026-11-25, 160,906 bytes for
-0.4.16 and 160,751 bytes for 0.4.17; on 2026-11-26, 163,649 bytes for
-0.4.18; on 2026-11-27, 164,626 bytes for 0.4.19; on 2026-12-03, 195,405
-bytes for 0.4.20.
+stored as objects. The size of each release's deployment, the bytes of
+every file under its directory (written by `scripts/release_list.py`):
+
+<!-- release_list.py: postgres data sizes -->
+
+| Release | Bytes |
+|---|---|
+| 0.4.6 | 159,496 |
+| 0.4.7 | 159,500 |
+| 0.4.8 | 159,490 |
+| 0.4.9 | 159,493 |
+| 0.4.10 | 159,657 |
+| 0.4.11 | 159,497 |
+| 0.4.12 | 159,489 |
+| 0.4.13 | 159,494 |
+| 0.4.14 | 159,494 |
+| 0.4.15 | 160,747 |
+| 0.4.16 | 160,906 |
+| 0.4.17 | 160,751 |
+| 0.4.18 | 163,649 |
+| 0.4.19 | 164,626 |
+| 0.4.20 | 195,405 |
+
+<!-- release_list.py: end -->
 
 On every change, the same test checks each release's files without a
 database: the dump has no psql meta-command, every object starts with the
@@ -198,8 +237,9 @@ Steps:
 
 1. Pin the release's archives in `scripts/docs-test-pins.txt`. That file is
    the one list of releases: `scripts/release_list.py` reads it for the
-   fixture script, the test modules of `tests/formats.rs` and the ranges
-   of the [production checklist](@/docs/production-checklist.md).
+   fixture script, the test modules of `tests/formats.rs`, the size tables
+   above and the ranges of the
+   [production checklist](@/docs/production-checklist.md).
 2. Write its data. The script downloads the pinned archive for this host's
    architecture through `scripts/fetch-pinned.sh`, which checks its
    sha256, and runs the binary in throw-away containers:
@@ -217,8 +257,8 @@ Steps:
    ```
 
 4. Add a row for the release to the table of what each release wrote, and
-   write the test modules of `tests/formats.rs` and the checklist's ranges
-   again:
+   write the test modules of `tests/formats.rs`, the size tables and the
+   checklist's ranges again:
 
    ```sh
    python3 -I scripts/release_list.py write
@@ -231,10 +271,13 @@ servers of `scripts/pg-test-server.sh` and an S3 store named in the
 `VCON_TEST_S3_*` variables, so does
 `cargo test -p vcon-server --features postgres,backend-tests --test formats postgres::`.
 `python3 -I scripts/release_list.py check`, which the commit hook runs,
-passes. The script prints the size of each release's data; state it in
-the pull request.
+passes.
 
 When it does not work:
+
+- `release_list: 0.4.9 is pinned, and .../formats/0.4.9 does not exist`:
+  the release's archives are pinned and its data is not written yet. Run
+  steps 2 and 3.
 
 - `0 pins name /v0.4.9/vcon-server-0.4.9-...`: the release's archives are
   not in `scripts/docs-test-pins.txt` yet. Add them first.

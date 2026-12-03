@@ -8,6 +8,11 @@ of adding it, since nothing can be made from an archive not pinned. Read
 from this one list:
 
 - scripts/make-format-fixtures.py's RELEASES and PG_RELEASES;
+- the size tables of website/content/docs/on-disk-format.md (the bytes of
+  every file under each release's fixture directory, between the markers
+  `<!-- release_list.py: data sizes -->` or
+  `<!-- release_list.py: postgres data sizes -->` and
+  `<!-- release_list.py: end -->`);
 - the release ranges of website/content/docs/production-checklist.md;
 - the `release!` and `pg_release!` lines of
   crates/vcon-server/tests/formats.rs, one test module a release (with
@@ -39,6 +44,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS = "scripts/docs-test-pins.txt"
+FORMATS = "crates/vcon-server/tests/data/formats"
+PG_FORMATS = "crates/vcon-server/tests/data/formats-postgres"
 PAGE = "website/content/docs/on-disk-format.md"
 CHECKLIST = "website/content/docs/production-checklist.md"
 FORMATS_RS = "crates/vcon-server/tests/formats.rs"
@@ -53,6 +60,11 @@ ARCHIVE = re.compile(
     r"^[0-9a-f]{64}  https://github\.com/NormB/vcon-server/releases/download/"
     r"v(?P<release>\d+\.\d+\.\d+)/vcon-server-(?P=release)-x86_64-unknown-linux-gnu\.tar\.gz$"
 )
+END = "<!-- release_list.py: end -->"
+BLOCKS = {
+    "data sizes": FORMATS,
+    "postgres data sizes": PG_FORMATS,
+}
 # The checklist's sentences: (pattern, which list's range).
 RANGES = (
     (re.compile(r"released binary from \d+\.\d+\.\d+ to \d+\.\d+\.\d+;"), "released binary from {first} to {last};", False),
@@ -86,6 +98,33 @@ def postgres_releases(listed):
 def tree_bytes(path):
     """The total size of the regular files under `path`."""
     return sum(p.stat().st_size for p in pathlib.Path(path).rglob("*") if p.is_file())
+
+
+def size_table(directory, listed):
+    """A table of each release of `listed` and the bytes of its fixture."""
+    rows = ["| Release | Bytes |", "|---|---|"]
+    for release in listed:
+        fixture = pathlib.Path(directory) / release
+        if not fixture.is_dir():
+            raise ReleaseListError(
+                f"{release} is pinned, and {fixture} does not exist: write it with "
+                "scripts/make-format-fixtures.py (website/content/docs/on-disk-format.md, "
+                "\"Adding a release\")"
+            )
+        rows.append(f"| {release} | {tree_bytes(fixture):,} |")
+    return "\n".join(rows) + "\n"
+
+
+def fill_block(text, name, body, where):
+    begin = f"<!-- release_list.py: {name} -->"
+    if text.count(begin) != 1:
+        raise ReleaseListError(f"{where}: {text.count(begin)} markers {begin!r}, not one ({name})")
+    head, rest = text.split(begin, 1)
+    if END not in rest:
+        raise ReleaseListError(f"{where}: no {END!r} after {begin!r} ({name})")
+    _, tail = rest.split(END, 1)
+    # Blank lines around the table, so Markdown ends it before the marker.
+    return f"{head}{begin}\n\n{body}\n{END}{tail}"
 
 
 def fill_ranges(text, listed, where):
@@ -176,11 +215,14 @@ def render(root):
     if not listed:
         raise ReleaseListError(f"{PINS} pins no vcon-server x86_64 archive from 0.4.0 on")
     page = (root / PAGE).read_text()
+    for name, directory in BLOCKS.items():
+        chosen = postgres_releases(listed) if directory == PG_FORMATS else listed
+        page = fill_block(page, name, size_table(root / directory, chosen), PAGE)
     checklist = fill_ranges((root / CHECKLIST).read_text(), listed, CHECKLIST)
     current, wrote = catalog_versions(page)
     tests = fill_lines((root / FORMATS_RS).read_text(), "release lines", module_lines(listed, wrote, current))
     tests = fill_lines(tests, "postgres release lines", pg_module_lines(listed))
-    return {CHECKLIST: checklist, FORMATS_RS: tests}
+    return {PAGE: page, CHECKLIST: checklist, FORMATS_RS: tests}
 
 
 def main(argv):

@@ -147,6 +147,24 @@ class Success(Tree):
             "the release binaries with the postgres feature",
         )
 
+    def test_a_size_table_states_each_release_with_thousands_separated(self):
+        table = rl.size_table(self.root / rl.FORMATS, ("0.4.0", "0.4.10"))
+        self.assertEqual(
+            table,
+            "| Release | Bytes |\n|---|---|\n| 0.4.0 | 1,000 |\n| 0.4.10 | 1,234,567 |\n",
+            "one row per release, the bytes of every file under its directory",
+        )
+
+    def test_write_fills_both_size_tables(self):
+        self.assertEqual(rl.main(["write", "--root", str(self.root)]), 0, "write passes")
+        page = self.page()
+        self.assertIn(f"{SIZES_BEGIN}\n\n| Release | Bytes |\n|---|---|\n| 0.4.0 | 1,000 |\n| 0.4.6 | 2,500 |\n"
+                      f"| 0.4.10 | 1,234,567 |\n\n{SIZES_END}", page, "the data sizes, a blank line around")
+        self.assertIn(f"{PG_BEGIN}\n\n| Release | Bytes |\n|---|---|\n| 0.4.6 | 300 |\n| 0.4.10 | 4,000 |\n\n{SIZES_END}",
+                      page, "the PostgreSQL data sizes, a blank line around")
+        self.assertTrue(page.startswith("intro\n") and page.endswith("outro\n"), "the rest is kept")
+        self.assertIn("middle", page, "the text between the tables is kept")
+
     def test_write_fills_the_checklist_ranges(self):
         self.assertEqual(rl.main(["write", "--root", str(self.root)]), 0, "write passes")
         checklist = self.checklist()
@@ -195,6 +213,15 @@ class Success(Tree):
         self.assertIn('release!(release_0_4_11, "0.4.11");', self.formats_rs(), "its test module")
         self.assertIn('pg_release!(pg_release_0_4_11, "0.4.11");', self.formats_rs(), "its PostgreSQL test module")
 
+    def test_a_new_release_gets_its_rows_in_both_size_tables(self):
+        self.write_pins("0.4.0", "0.4.6", "0.4.10", "0.4.11")
+        self.fixture("formats", "0.4.11", 7)
+        self.fixture("formats-postgres", "0.4.11", 8)
+        (self.root / rl.PAGE).write_text(self.page().replace("| 0.4.10 | 9 | 13 |\n", "| 0.4.10 | 9 | 13 |\n| 0.4.11 | 9 | 13 |\n"))
+        rl.main(["write", "--root", str(self.root)])
+        self.assertIn("| 0.4.11 | 7 |", self.page(), "its data size")
+        self.assertIn("| 0.4.11 | 8 |", self.page(), "its PostgreSQL data size")
+
     def test_the_repository_pages_are_current(self):
         # The gate itself: the committed pages are what the pins and the
         # committed fixtures give.
@@ -212,6 +239,20 @@ class Failure(Tree):
         self.assertIn(rl.FORMATS_RS, done.stderr, "the test file is named")
         self.assertIn("release_list.py write", done.stderr, "the command that writes them is named")
         self.assertEqual(self.checklist(), CHECKLIST, "check writes nothing")
+
+    def test_check_names_the_size_page_when_it_is_behind(self):
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), "check", "--root", str(self.root)],
+                              capture_output=True, text=True, timeout=120, check=False)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(rl.PAGE, done.stderr, "the page is named")
+        self.assertEqual(self.page(), PAGE, "check writes nothing")
+
+    def test_a_pinned_release_without_its_fixture_is_refused_by_name(self):
+        self.write_pins("0.4.0", "0.4.6", "0.4.10", "0.4.11")
+        with self.assertRaises(rl.ReleaseListError) as caught:
+            rl.render(self.root)
+        self.assertIn("0.4.11", str(caught.exception), "the release is named")
+        self.assertIn("make-format-fixtures.py", str(caught.exception), "the way to make it is named")
 
     def test_a_pinned_release_without_its_row_is_refused_by_name(self):
         self.write_pins("0.4.0", "0.4.6", "0.4.10", "0.4.11")
@@ -242,6 +283,18 @@ class Failure(Tree):
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn(rl.FORMATS_RS, done.stderr, "the test file is named")
 
+    def test_a_postgres_release_without_its_fixture_is_refused_by_name(self):
+        shutil.rmtree(self.root / rl.PG_FORMATS / "0.4.10")
+        with self.assertRaises(rl.ReleaseListError) as caught:
+            rl.render(self.root)
+        self.assertIn("0.4.10", str(caught.exception), "the release is named")
+
+    def test_a_page_without_its_markers_is_refused(self):
+        (self.root / rl.PAGE).write_text(PAGE.replace(PG_BEGIN, "<!-- something else -->"))
+        with self.assertRaises(rl.ReleaseListError) as caught:
+            rl.render(self.root)
+        self.assertIn("postgres data sizes", str(caught.exception), "the missing marker is named")
+
     def test_a_checklist_without_its_sentence_is_refused(self):
         (self.root / rl.CHECKLIST).write_text("The ranges were reworded.\n")
         with self.assertRaises(rl.ReleaseListError) as caught:
@@ -259,6 +312,11 @@ class Failure(Tree):
                 done = subprocess.run([sys.executable, "-I", str(SCRIPT), *argv], cwd=self.root,
                                       capture_output=True, text=True, timeout=120, check=False)
                 self.assertEqual(done.returncode, 2, done.stderr)
+
+    def test_a_marker_given_twice_is_refused(self):
+        (self.root / rl.PAGE).write_text(PAGE + f"\n{SIZES_BEGIN}\nagain\n{SIZES_END}\n")
+        with self.assertRaises(rl.ReleaseListError, msg="one block per marker"):
+            rl.render(self.root)
 
 
 class Edge(Tree):
@@ -283,6 +341,12 @@ class Edge(Tree):
     def test_a_release_of_another_minor_is_ordered_by_number(self):
         self.assertEqual(rl.releases(pins("0.10.0", "0.5.0", "0.4.20", "1.0.0")),
                          ("0.4.20", "0.5.0", "0.10.0", "1.0.0"), "ordered as numbers, not text")
+
+    def test_an_empty_fixture_counts_zero_bytes(self):
+        empty = self.root / rl.FORMATS / "0.4.0"
+        shutil.rmtree(empty)
+        empty.mkdir()
+        self.assertIn("| 0.4.0 | 0 |", rl.size_table(self.root / rl.FORMATS, ("0.4.0",)), "an empty directory")
 
     def test_the_real_pins_list_0_4_0_first(self):
         listed = rl.releases((ROOT / rl.PINS).read_text())
