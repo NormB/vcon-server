@@ -1000,31 +1000,49 @@ class PinnedCpu(unittest.TestCase):
         for machine in ("aarch64", "arm64", "riscv64", ""):
             self.assertEqual(pg.pinned_env(machine, {"PATH": "/bin"}), {"PATH": "/bin"}, machine)
 
-    def test_success_the_openssl_pin_turns_off_every_feature_past_x86_64_v2(self):
+    def test_success_the_openssl_pin_turns_off_what_the_runners_do_not_share(self):
         text = pg.PINNED_X86_64["OPENSSL_ia32cap"]
-        word0 = cap_word(text, 0)
-        # Word 0 is CPUID.1 EDX in bits 0-31 and ECX in bits 32-63.
-        for name, ecx_bit in (("PCLMULQDQ", 1), ("FMA", 12), ("MOVBE", 22), ("AES", 25), ("XSAVE", 26),
-                              ("OSXSAVE", 27), ("AVX", 28), ("F16C", 29), ("RDRAND", 30)):
-            self.assertTrue(word0 >> (32 + ecx_bit) & 1, f"{name} is turned off")
-        self.assertEqual(cap_word(text, 1), 0xFFFFFFFFFFFFFFFF, "every CPUID.7 feature is turned off")
+        word0, word1 = cap_word(text, 0), cap_word(text, 1)
+        # Word 0 is CPUID.1 EDX in bits 0-31 and ECX in bits 32-63; word 1
+        # CPUID.7 EBX in bits 0-31 and ECX in bits 32-63.
+        self.assertTrue(word0 >> (32 + 30) & 1, "RDRAND is turned off")
+        for name, bit in (("HLE", 4), ("RTM", 11), ("AVX512F", 16), ("AVX512DQ", 17), ("RDSEED", 18),
+                          ("AVX512_IFMA", 21), ("AVX512PF", 26), ("AVX512ER", 27), ("AVX512CD", 28),
+                          ("SHA", 29), ("AVX512BW", 30), ("AVX512VL", 31), ("AVX512_VBMI", 33),
+                          ("AVX512_VBMI2", 38), ("GFNI", 40), ("VAES", 41), ("VPCLMULQDQ", 42),
+                          ("AVX512_VNNI", 43), ("AVX512_BITALG", 44), ("AVX512_VPOPCNTDQ", 46)):
+            self.assertTrue(word1 >> bit & 1, f"{name} is turned off")
+        for index in (2, 3):
+            self.assertEqual(cap_word(text, index), 0xFFFFFFFFFFFFFFFF, f"OpenSSL's value {index} is off whole")
 
-    def test_success_the_openssl_pin_keeps_x86_64_v2(self):
-        word0 = cap_word(pg.PINNED_X86_64["OPENSSL_ia32cap"], 0)
-        for name, ecx_bit in (("SSE3", 0), ("SSSE3", 9), ("CX16", 13), ("SSE4.1", 19), ("SSE4.2", 20),
-                              ("POPCNT", 23)):
+    def test_success_the_openssl_pin_keeps_what_every_runner_has(self):
+        text = pg.PINNED_X86_64["OPENSSL_ia32cap"]
+        word0, word1 = cap_word(text, 0), cap_word(text, 1)
+        for name, ecx_bit in (("SSE3", 0), ("PCLMULQDQ", 1), ("SSSE3", 9), ("FMA", 12), ("CX16", 13),
+                              ("SSE4.1", 19), ("SSE4.2", 20), ("MOVBE", 22), ("POPCNT", 23), ("AES", 25),
+                              ("XSAVE", 26), ("OSXSAVE", 27), ("AVX", 28), ("F16C", 29)):
             self.assertFalse(word0 >> (32 + ecx_bit) & 1, f"{name} stays")
         self.assertEqual(word0 & 0xFFFFFFFF, 0, "no CPUID.1 EDX feature (SSE, SSE2) is turned off")
+        for name, bit in (("BMI1", 3), ("AVX2", 5), ("BMI2", 8), ("ERMS", 9), ("ADX", 19)):
+            self.assertFalse(word1 >> bit & 1, f"{name} stays")
 
-    def test_success_the_glibc_pin_turns_off_the_wide_paths(self):
+    def test_success_the_glibc_pin_turns_off_what_the_runners_do_not_share(self):
         text = pg.PINNED_X86_64["GLIBC_TUNABLES"]
-        self.assertTrue(text.startswith("glibc.cpu.hwcaps="), text)
-        names = text.split("=", 1)[1].split(",")
-        for name in ("-AVX", "-AVX2", "-AVX512F", "-AVX512VL", "-AVX512BW", "-ERMS", "-FSRM", "-BMI2",
-                     "-MOVBE", "-XSAVEC"):
+        tunables = dict(part.split("=", 1) for part in text.split(":"))
+        names = tunables["glibc.cpu.hwcaps"].split(",")
+        for name in ("-AVX512F", "-AVX512CD", "-AVX512BW", "-AVX512DQ", "-AVX512VL", "-FSRM", "-RTM"):
             self.assertIn(name, names, f"{name} in the tunable")
+        for name in ("-AVX", "-AVX2", "-ERMS", "-BMI2"):
+            self.assertNotIn(name, names, f"{name} stays: every runner has it")
         self.assertTrue(all(n.startswith("-") for n in names), "only turns features off")
         self.assertEqual(len(names), len(set(names)), "each name once")
+
+    def test_success_the_glibc_pin_fixes_the_cache_sizes_its_thresholds_come_from(self):
+        tunables = dict(part.split("=", 1) for part in pg.PINNED_X86_64["GLIBC_TUNABLES"].split(":"))
+        for name in ("glibc.cpu.x86_data_cache_size", "glibc.cpu.x86_shared_cache_size",
+                     "glibc.cpu.x86_non_temporal_threshold", "glibc.cpu.x86_rep_movsb_threshold",
+                     "glibc.cpu.x86_rep_stosb_threshold"):
+            self.assertTrue(tunables.get(name, "").isdigit(), f"{name} is a fixed number")
 
     def test_success_x86_cpu_record_names_the_model_and_flags(self):
         got = pg.cpu_record(X86_CPUINFO)

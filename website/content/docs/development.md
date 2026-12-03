@@ -1292,13 +1292,16 @@ of the new version: fix the code, as for any other alert.
   is a workload's total less the base's, over the operations it added, so
   the start, the tenant's open and the shutdown cancel out. `fsyncs` counts fsync, fdatasync, syncfs and
   sync_file_range. On x86_64 the server runs with its code paths pinned
-  to x86-64-v2, because the crypto libraries and glibc pick an
-  implementation by CPUID and GitHub's runners differ in CPU model from
-  job to job (without the pins, `list.instructions` measured 1.36% apart
-  on unchanged server code): `OPENSSL_ia32cap`, which OpenSSL (inside
-  SQLCipher) and aws-lc both read, turns off AVX, AES-NI, PCLMULQDQ and
-  every CPUID leaf 7 feature, and `GLIBC_TUNABLES=glibc.cpu.hwcaps=...`
-  turns off glibc's wider string and memory routines. The wrapper logs
+  to the CPU features every runner the gate has met shares, because the
+  crypto libraries and glibc pick an implementation by CPUID and
+  GitHub's runners differ in CPU model from job to job (without the
+  pins, `list.instructions` measured 1.36% apart on unchanged server
+  code). AVX2, AES-NI and PCLMULQDQ stay on, as in production.
+  `OPENSSL_ia32cap`, which OpenSSL (inside SQLCipher) and aws-lc both
+  read, turns off AVX-512, SHA-NI, VAES, VPCLMULQDQ, RDRAND and RDSEED;
+  `GLIBC_TUNABLES` turns off glibc's AVX-512 routines, FSRM and RTM and
+  fixes the cache sizes and copy thresholds glibc would read from the
+  CPU. The wrapper logs
   each pin, and the measured file keeps them and the host's CPU model
   and flags (`pinned`, `cpu`), which no comparison reads. Rust code that
   detects CPU features itself reads valgrind's CPUID and is not pinned.

@@ -393,37 +393,52 @@ def baseline_text(baseline: dict) -> str:
     return json.dumps(baseline, indent=2, sort_keys=True) + "\n"
 
 
-# The code paths the measured server runs on x86_64, pinned to x86-64-v2
-# (SSE4.2, SSSE3, POPCNT, CX16), which every GitHub x86_64 runner has: the
+# The code paths the measured server runs on x86_64, pinned to the
+# features every GitHub x86_64 runner the gate has met shares: the
 # libraries pick an implementation by CPUID, valgrind passes CPUID through
 # filtered, and GitHub's runners differ in CPU model from job to job, so
 # without a pin one change measured different instruction counts on
 # different runs (LIST-IR-RUN-SPREAD: list.instructions 1.36% apart on
 # unchanged server code). This is a measurement setting, not a criterion.
+# Kept: AVX, AVX2, AES-NI, PCLMULQDQ, FMA, F16C, MOVBE, BMI1/2, ADX, ERMS
+# (what production runs). Turned off: what some runners lack. Each
+# measured file records the host's flags (`cpu`); a runner without a kept
+# feature means that feature is turned off here too.
 #
 # OPENSSL_ia32cap is read by OpenSSL 3 (openssl-src, inside SQLCipher;
 # crypto/cpuid.c) and by aws-lc (aws-lc-sys; crypto/fipsmodule/cpucap/
 # cpu_intel.c) in the same form: `~` before a value turns its bits off;
 # the first value is CPUID.1 EDX (bits 0-31) and ECX (bits 32-63), the
-# second CPUID.7 EBX and ECX. Off in the first: ECX bits 1 PCLMULQDQ,
-# 12 FMA, 22 MOVBE, 25 AES, 26 XSAVE, 27 OSXSAVE, 28 AVX, 29 F16C,
-# 30 RDRAND; every CPUID.7 bit in the second (AVX2, BMI1/2, ADX, SHA,
-# AVX-512, ERMS, VAES, ...). OpenSSL also reads two more values; they are
-# turned off whole.
-# GLIBC_TUNABLES glibc.cpu.hwcaps turns off, in glibc's own selection of
-# memcpy, strlen and the rest, every feature past x86-64-v2 its tunables
-# name (sysdeps/x86/cpu-tunables.c); a name glibc does not know is
-# ignored. Rust code that detects features itself (std's
-# is_x86_feature_detected) reads valgrind's CPUID and is not pinned.
+# second CPUID.7 EBX (bits 0-31) and ECX (bits 32-63). Off in the first:
+# ECX bit 30 RDRAND. Off in the second: EBX bits 4 HLE, 11 RTM,
+# 16 AVX512F, 17 AVX512DQ, 18 RDSEED, 21 AVX512_IFMA, 26 AVX512PF,
+# 27 AVX512ER, 28 AVX512CD, 29 SHA, 30 AVX512BW, 31 AVX512VL; ECX bits
+# 1 AVX512_VBMI, 6 AVX512_VBMI2, 8 GFNI, 9 VAES, 10 VPCLMULQDQ,
+# 11 AVX512_VNNI, 12 AVX512_BITALG, 14 AVX512_VPOPCNTDQ. OpenSSL also
+# reads two more values (later leaves: AVX-VNNI, AVX10, SHA512); they are
+# turned off whole, and aws-lc does not read them.
+# GLIBC_TUNABLES: glibc.cpu.hwcaps turns off, in glibc's own choice of
+# memcpy, strlen and the rest, the AVX-512 forms, FSRM and RTM
+# (sysdeps/x86/cpu-tunables.c; a name glibc does not know is ignored),
+# and the cache sizes and copy thresholds glibc otherwise reads from the
+# CPU are fixed, so the same copy takes the same path on every model.
+# Rust code that detects features itself (std's is_x86_feature_detected)
+# reads valgrind's CPUID and is not pinned.
 PINNED_X86_64 = {
-    "OPENSSL_ia32cap": "~0x7e40100200000000:~0xffffffffffffffff:~0xffffffffffffffff:~0xffffffffffffffff",
-    "GLIBC_TUNABLES": "glibc.cpu.hwcaps=" + ",".join(
-        f"-{name}" for name in (
-            "AVX", "AVX2", "AVX512F", "AVX512CD", "AVX512BW", "AVX512DQ", "AVX512ER", "AVX512PF",
-            "AVX512VL", "AVX_VNNI", "BMI1", "BMI2", "ERMS", "F16C", "FMA", "FMA4", "FSRM", "LZCNT",
-            "MOVBE", "RTM", "XSAVE", "XSAVEC",
-        )
-    ),
+    "OPENSSL_ia32cap": "~0x4000000000000000:~0x5f42fc270810:~0xffffffffffffffff:~0xffffffffffffffff",
+    "GLIBC_TUNABLES": ":".join((
+        "glibc.cpu.hwcaps=" + ",".join(
+            f"-{name}" for name in (
+                "AVX512F", "AVX512CD", "AVX512BW", "AVX512DQ", "AVX512ER", "AVX512PF", "AVX512VL",
+                "AVX_VNNI", "FSRM", "RTM",
+            )
+        ),
+        "glibc.cpu.x86_data_cache_size=32768",
+        "glibc.cpu.x86_shared_cache_size=1048576",
+        "glibc.cpu.x86_non_temporal_threshold=786432",
+        "glibc.cpu.x86_rep_movsb_threshold=2048",
+        "glibc.cpu.x86_rep_stosb_threshold=2048",
+    )),
 }
 
 
