@@ -610,8 +610,12 @@ jobs:
     # reports it. A change that moves a count on purpose commits the new
     # baseline, which this job prints and keeps as an artifact.
     name: perf gate, counts per operation
-    timeout-minutes: 40
+    timeout-minutes: 120
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -637,8 +641,26 @@ jobs:
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
-          python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
-            --scale target/release/vcon-scale --out perf-measured.json
+          # DIAGNOSTIC ONLY (scratch PR, never merged): five variants of the
+          # measurement build's threads and allocator, each a measured file.
+          printf '[limits]\nworkers = 1\nblocking_threads = 1\n' > one-thread.toml
+          mkdir -p diag
+          for v in F: A:glibc.malloc.arena_max=1 AT:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=0 WB: WBAT:glibc.malloc.arena_max=1:glibc.malloc.tcache_count=0; do
+            name="${v%%:*}"; tun="${v#*:}"
+            if [ "${name#WB}" != "$name" ]; then export SCALE_CATALOG="$PWD/one-thread.toml"; else unset SCALE_CATALOG; fi
+            PERF_GATE_EXTRA_TUNABLES="$tun" python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
+              --scale target/release/vcon-scale --out "diag/$name.json" > /dev/null \
+              || echo "variant $name failed"
+            [ -f "diag/$name.json" ] && jq -c --arg v "$name" '{v: $v, cpu: .cpu.model, m: .metrics}' "diag/$name.json"
+          done
+          cp diag/F.json perf-measured.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-diag-${{ matrix.runner }}
+          path: diag
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Compare them with the baseline
         run: python3 -I scripts/perf_gate.py compare scripts/perf-baseline.json perf-measured.json
       - name: Show the result
@@ -650,7 +672,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: perf-measured
+          name: perf-measured-${{ matrix.runner }}
           path: perf-measured.json
           retention-days: 90
           if-no-files-found: ignore

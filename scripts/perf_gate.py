@@ -679,6 +679,10 @@ def _serve(argv: list[str], err) -> int:
     # PERF_GATE_MACHINE stands for the host's arch in the wrapper's tests.
     machine = os.environ.get("PERF_GATE_MACHINE") or platform.machine()
     env = pinned_env(machine, os.environ)
+    # DIAGNOSTIC ONLY (scratch PR, never merged): more glibc tunables.
+    extra = os.environ.get("PERF_GATE_EXTRA_TUNABLES")
+    if extra:
+        env["GLIBC_TUNABLES"] = f"{env['GLIBC_TUNABLES']}:{extra}" if env.get("GLIBC_TUNABLES") else extra
     for name, value in pinned(machine).items():
         print(f"perf_gate: pinned {name}={value}", file=err)
     if os.environ.get("PERF_GATE_DRY"):
