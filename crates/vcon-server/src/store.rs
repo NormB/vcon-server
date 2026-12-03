@@ -64,6 +64,8 @@ mod stop_within_tests;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
+mod wal_checkpoint_tests;
+#[cfg(test)]
 mod window_tests;
 #[cfg(test)]
 mod wrap_reserve_tests;
@@ -222,6 +224,12 @@ pub struct Store {
     /// The wraps of the tenant key reserved by a synced commit and not
     /// yet taken (WRAP_RESERVE), and the key they are of.
     reserve: Mutex<Option<(KeyId, u64)>>,
+    /// Whether a checkpoint after a purge is owed: one that a reader or a
+    /// stop cut short, which the next purge makes.
+    checkpoint: purge::Owed,
+    /// How long the checkpoint after a purge waits for a reader to let the
+    /// WAL go: [`purge::CHECKPOINT_PATIENCE`], shorter in tests.
+    checkpoint_patience: std::time::Duration,
     /// The local objects directory, for tests that look at its files.
     #[cfg(test)]
     objects_dir: PathBuf,
@@ -354,6 +362,8 @@ impl Store {
             clock,
             group: group::Group::default(),
             reserve: Mutex::new(None),
+            checkpoint: purge::Owed::default(),
+            checkpoint_patience: purge::CHECKPOINT_PATIENCE,
             #[cfg(test)]
             objects_dir: PathBuf::new(),
             #[cfg(test)]

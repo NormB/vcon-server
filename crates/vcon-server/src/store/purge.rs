@@ -1,13 +1,15 @@
 //! When a kept version is erased: the purge rule, apart from the files and
 //! rows it touches, so its boundaries can be tested directly.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::between::{self, Between};
 use super::{Store, StoreError, commit, io};
 use crate::audit::{Action, Actor, Entry};
-use crate::backend::{ObjectError, UsageChange};
+use crate::backend::{Checkpointed, ObjectError, UsageChange};
 use crate::clock::{from_nanos, nanos};
 use crate::ids::VersionId;
 use crate::retention::Retention;
@@ -37,6 +39,40 @@ pub fn due(version: &Kept, retention: Retention, now: OffsetDateTime) -> bool {
             .is_some_and(|end| now >= end)
 }
 
+/// How long the checkpoint after a purge waits for a reader to let the WAL
+/// go before it leaves the checkpoint to the next purge: the catalog's
+/// busy timeout, the wait every other catalog call allows a lock.
+pub(crate) const CHECKPOINT_PATIENCE: std::time::Duration = crate::catalog::BUSY_TIMEOUT;
+
+/// Whether a checkpoint after a purge is owed. Each checkpoint takes a
+/// number before its first try ([`Owed::want`]); one that is made marks
+/// its number paid ([`Owed::paid`]). A checkpoint is owed while a number
+/// taken is not paid: a later number taken by a purge that committed
+/// after an earlier checkpoint's tries began is not covered by it.
+#[derive(Debug, Default)]
+pub(crate) struct Owed {
+    wanted: AtomicU64,
+    paid: AtomicU64,
+}
+
+impl Owed {
+    /// Takes the number of a checkpoint about to be tried: one more than
+    /// the last taken, so the first is 1.
+    pub(crate) fn want(&self) -> u64 {
+        self.wanted.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Marks the checkpoint numbered `wanted` made, and every one before.
+    pub(crate) fn paid(&self, wanted: u64) {
+        self.paid.fetch_max(wanted, Ordering::SeqCst);
+    }
+
+    /// Whether a checkpoint taken is not yet made.
+    pub(crate) fn owed(&self) -> bool {
+        self.paid.load(Ordering::SeqCst) < self.wanted.load(Ordering::SeqCst)
+    }
+}
+
 /// What a purge did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PurgeReport {
@@ -53,7 +89,9 @@ impl Store {
     /// its row for a tombstone. The object file is removed after the
     /// commit. Last, the WAL is checkpointed with truncation, tried again
     /// while readers finish, so no page that held a purged key is left in
-    /// it.
+    /// it. A reader that holds the WAL for 5 seconds (the catalog's busy
+    /// timeout), or a stop, ends that wait: the checkpoint is then owed, logged, and made
+    /// by the next purge, or by start-up recovery.
     pub fn purge_due(&self, retention: Retention) -> Result<PurgeReport, StoreError> {
         self.purge_hidden(Actor::Sweep, retention, None)
     }
@@ -108,10 +146,33 @@ impl Store {
         // is rewritten and the old file deleted and confirmed gone, before
         // the sweep returns, unless the step is stopped first.
         self.finish_purges_until(between)?;
-        if report.purged > 0 {
-            self.catalog.after_purge()?;
+        if report.purged > 0 || self.checkpoint.owed() {
+            self.checkpoint_after_purge(between)?;
         }
         Ok(report)
+    }
+
+    /// The checkpoint after a purge (`Catalog::after_purge`), asking
+    /// `between` while a reader holds the WAL and waiting at most
+    /// `checkpoint_patience`. One it does not make is owed, logged with
+    /// counts only, and made by the next purge, purged or not.
+    fn checkpoint_after_purge(&self, between: &Between<'_>) -> Result<(), StoreError> {
+        let wanted = self.checkpoint.want();
+        let outcome = self
+            .catalog
+            .after_purge(&|| between.now(), self.checkpoint_patience)?;
+        match outcome {
+            Checkpointed::Done => self.checkpoint.paid(wanted),
+            Checkpointed::Stopped => tracing::info!(
+                "the WAL checkpoint after a purge was left for the next purge: a reader held the WAL when the server began to stop"
+            ),
+            Checkpointed::Busy => tracing::warn!(
+                patience_ms =
+                    u64::try_from(self.checkpoint_patience.as_millis()).unwrap_or(u64::MAX),
+                "the WAL checkpoint after a purge was left for the next purge: a reader held the WAL for the whole wait, so pages of purged rows stay in the WAL until then"
+            ),
+        }
+        Ok(())
     }
 
     /// Purges `version` if it is due; false if it is not, or is gone.
@@ -806,7 +867,11 @@ mod purge_tests {
 
     #[test]
     fn the_checkpoint_waits_for_a_reader_without_holding_the_catalog() {
-        let f = fixture();
+        let mut f = fixture();
+        // Longer than any wait below, so the checkpoint is made once the
+        // reader goes however slow the host; the bound has its own tests
+        // (store/wal_checkpoint_tests.rs).
+        f.store.checkpoint_patience = Wait::from_secs(120);
         let (uuid, _) = stored(&f, "first");
         f.store
             .delete(&f.caller, uuid, Retention::Years(7))

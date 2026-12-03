@@ -215,6 +215,17 @@ impl std::fmt::Display for CommitError {
 
 impl std::error::Error for CommitError {}
 
+/// What the checkpoint after a purge ([`Catalog::after_purge`]) came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checkpointed {
+    /// Made: the WAL holds no page written before it.
+    Done,
+    /// Not made: a reader held the WAL and the caller is stopping.
+    Stopped,
+    /// Not made: a reader held the WAL for the whole of the patience.
+    Busy,
+}
+
 /// One tenant's catalog.
 pub trait Catalog: Send + Sync {
     /// A transaction that writes: one at a time per tenant, so a tenant's
@@ -229,8 +240,17 @@ pub trait Catalog: Send + Sync {
     /// checkpointed with truncation).
     fn recover(&self) -> Result<(), StoreError>;
     /// What follows purges (local: the WAL is checkpointed with truncation,
-    /// asking without waiting and waiting between tries).
-    fn after_purge(&self) -> Result<(), StoreError>;
+    /// asking without waiting and waiting between tries). While a reader
+    /// holds the WAL, `stopping` is asked between tries, and the wait ends
+    /// once it answers true or once it has lasted `patience`: the answer
+    /// then says which, and the checkpoint is owed to a later purge. The
+    /// first try is made whatever `stopping` answers. A catalog with no
+    /// such checkpoint (PostgreSQL) answers `Done` without asking.
+    fn after_purge(
+        &self,
+        stopping: &dyn Fn() -> bool,
+        patience: std::time::Duration,
+    ) -> Result<Checkpointed, StoreError>;
     /// Waits until every commit made so far is durable and answers whether
     /// it is: Io when a sync failed, so a commit may be lost. A caller
     /// closing an idle store calls it before dropping the store, and

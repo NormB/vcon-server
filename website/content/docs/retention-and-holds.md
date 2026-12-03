@@ -82,6 +82,15 @@ key, readable with the tenant key and master key of that time.
 [Key rotation](@/docs/operations.md#key-rotation) closes that: after a rotation, the keys that
 could open those copies are destroyed.
 
+After a sweep or delete that purged a version, the server checkpoints the
+tenant catalog's write-ahead log, `catalog.sqlite-wal`, and truncates it, so
+no page that held a purged key stays in it. A reader that holds the log open,
+such as a long read, a backup or a client that does not finish, holds up the
+checkpoint. The server waits up to 5 seconds for it, or less if the server is
+stopping. It then leaves the checkpoint to the next purge or the next start,
+and logs `the WAL checkpoint after a purge was left for the next purge`. Until
+then, purged keys can stay in that file.
+
 ### On an S3 bucket
 
 With the objects in an S3 bucket (see

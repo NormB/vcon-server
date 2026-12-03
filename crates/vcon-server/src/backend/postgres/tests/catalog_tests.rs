@@ -1315,9 +1315,19 @@ pub(super) mod on_a_server {
         let mut tx = catalog.immediate().expect("begins");
         tx.delete_version(version).expect("deletes");
         tx.commit().expect("commits");
-        catalog
-            .after_purge()
-            .expect("VACUUM is no error on any version");
+        // A stop already asked for and no patience at all: the database
+        // has no WAL checkpoint a reader holds off, so neither is used.
+        let asked = std::cell::Cell::new(0);
+        let stopping = || {
+            asked.set(asked.get() + 1);
+            true
+        };
+        assert_eq!(
+            catalog.after_purge(&stopping, std::time::Duration::ZERO),
+            Ok(crate::backend::Checkpointed::Done),
+            "VACUUM is no error on any version"
+        );
+        assert_eq!(asked.get(), 0, "the stop test is not asked");
         let may = wait(async {
             let admin = db.admin().await;
             value(

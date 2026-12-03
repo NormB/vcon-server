@@ -12,10 +12,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    Catalog, CatalogTx, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job, KeptRow, KeyRow,
-    ListedRow, MembershipRow, NewPackFile, NewVersion, ObjectError, ObjectPlace, Objects,
-    PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow, TenantRow, TenantSpace,
-    Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
+    Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job,
+    KeptRow, KeyRow, ListedRow, MembershipRow, NewPackFile, NewVersion, ObjectError, ObjectPlace,
+    Objects, PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow, TenantRow,
+    TenantSpace, Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow, WrappedKek,
+    WrappedRow, kek_of,
 };
 use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
@@ -103,6 +104,29 @@ CREATE TEMP TABLE pending_tenant (
 /// How long a checkpoint waits before it tries again while a reader still
 /// holds the WAL.
 const CHECKPOINT_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// What the checkpoint after a purge does after a try, `waited` after its
+/// first: `Done` when the WAL let it through; when a reader held the WAL
+/// (`busy`), `Stopped` once `stopping` answers true, else `Busy` once
+/// `waited` reaches `patience`, else None, to try again. `stopping` is
+/// asked only after a busy try, so the first try is always made and a
+/// checkpoint made is never reported stopped.
+pub(crate) fn after_try(
+    busy: bool,
+    stopping: &dyn Fn() -> bool,
+    waited: std::time::Duration,
+    patience: std::time::Duration,
+) -> Option<Checkpointed> {
+    if !busy {
+        Some(Checkpointed::Done)
+    } else if stopping() {
+        Some(Checkpointed::Stopped)
+    } else if waited >= patience {
+        Some(Checkpointed::Busy)
+    } else {
+        None
+    }
+}
 
 /// How a tenant catalog's commits are made durable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,8 +282,16 @@ impl Catalog for LocalCatalog {
     /// Checkpoints the WAL with truncation, trying again while a reader
     /// holds it. Each try asks without waiting, so the wait for a reader
     /// happens here, between tries, with the catalog free to other callers,
-    /// not inside SQLite with the catalog locked.
-    fn after_purge(&self) -> Result<(), StoreError> {
+    /// not inside SQLite with the catalog locked. After each busy try the
+    /// wait ends as `after_try` says: on a stop, or once it has lasted
+    /// `patience`, so a reader that never lets go (a long read, a backup,
+    /// a stuck client) holds up neither the purge nor a shutdown.
+    fn after_purge(
+        &self,
+        stopping: &dyn Fn() -> bool,
+        patience: std::time::Duration,
+    ) -> Result<Checkpointed, StoreError> {
+        let began = std::time::Instant::now();
         loop {
             let busy: i64 = {
                 let conn = self.conn().map_err(io)?;
@@ -268,8 +300,8 @@ impl Catalog for LocalCatalog {
                 conn.busy_timeout(catalog::BUSY_TIMEOUT).map_err(io)?;
                 busy.map_err(io)?
             };
-            if busy == 0 {
-                return Ok(());
+            if let Some(outcome) = after_try(busy != 0, stopping, began.elapsed(), patience) {
+                return Ok(outcome);
             }
             #[cfg(test)]
             if let Some(busy) = &*self.checkpoint_wait.lock().expect("hook") {

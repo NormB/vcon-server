@@ -289,7 +289,11 @@ date's merge of small pack files. Each leaves nothing half done: a
 version not yet purged waits whole for the next sweep, a pack file whose
 objects were not all read is not written, and an object or a rewrite left
 over is finished by start-up recovery or the next run. After the stop the
-pack run still writes the manifest of the files it recorded.
+pack run still writes the manifest of the files it recorded. A purge
+sweep's last step, the checkpoint of the tenant's write-ahead log, is tried
+once; if a reader holds the log, the stop ends the wait and the checkpoint
+is left for the next purge or start
+([what erasure means on disk](@/docs/retention-and-holds.md#what-erasure-means-on-disk)).
 
 So a stop waits for one item and not for a tenant's whole backlog.
 Measured on 2026-11-26 with 5,000 deleted vCons in one tenant, on the

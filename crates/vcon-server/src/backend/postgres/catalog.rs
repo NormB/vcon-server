@@ -48,9 +48,9 @@ use super::secrets::Secrets;
 use crate::audit::{self, Action, AuditError, Entry};
 use crate::backend::pack::Place;
 use crate::backend::{
-    Catalog, CatalogTx, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow, ListedRow,
-    NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow, UsageChange, VconRow,
-    VersionRow, WrappedRow,
+    Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow,
+    ListedRow, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow, UsageChange,
+    VconRow, VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
 use crate::envelope::{self as column, ColumnContext, ColumnKeys, Key, REGISTRY};
@@ -1213,15 +1213,21 @@ impl Catalog for PgCatalog {
     /// deleted rows leave the table files sooner. The server skips a
     /// table the role may not vacuum (before PostgreSQL 17 only the owner
     /// may) and says so in a warning, not an error; autovacuum then does
-    /// the same work later.
-    fn after_purge(&self) -> Result<(), StoreError> {
+    /// the same work later. The database has no WAL checkpoint for a
+    /// reader to hold off, so `stopping` is not asked, `patience` is not
+    /// used, and a VACUUM that succeeds answers `Done`.
+    fn after_purge(
+        &self,
+        _stopping: &dyn Fn() -> bool,
+        _patience: std::time::Duration,
+    ) -> Result<Checkpointed, StoreError> {
         let mut lease = self.database.lease()?;
         let done = self.database.wait(
             lease
                 .client()
                 .batch_execute(&format!("VACUUM {PURGED_TABLES}")),
         );
-        done.map_err(|e| {
+        done.map(|()| Checkpointed::Done).map_err(|e| {
             lease.failed(&e);
             StoreError::Io
         })

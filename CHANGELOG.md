@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A reader holding a tenant's catalog no longer holds up a purge or a stop.**
+  - Was: After a purge the server waited, with no limit, for every reader
+    of the catalog's write-ahead log to finish, and a stop waited too.
+  - Effect: The wait ends after 5 seconds or at a stop; the log's
+    checkpoint is then left to the next purge or start, with a warning.
+  - Docs:
+    [Retention and holds](https://vcon-server.com/docs/retention-and-holds/)
+
 ## [0.4.20] - 2026-12-03
 
 ### Added

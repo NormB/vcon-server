@@ -36,6 +36,16 @@ impl<'a> Between<'a> {
         if !self.begun.replace(true) {
             return false;
         }
+        self.now()
+    }
+
+    /// Whether the step ends now, whether or not an item has begun: what
+    /// the stop test answers, until it answers true. For a wait inside the
+    /// step that is not an item, such as the checkpoint after a purge.
+    pub(crate) fn now(&self) -> bool {
+        if self.stopped.get() {
+            return true;
+        }
         let stop = (self.stopping)();
         self.stopped.set(stop);
         stop
