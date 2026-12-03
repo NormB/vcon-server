@@ -90,6 +90,8 @@ CI_ONLY = {
     "scripts/apt-get-retry.sh": "is installed as apt-get in the release smoke job's container; the hook runs its tests, scripts/test_apt_get_retry.py",
     "scripts/dnf_install.py": "installs packages in the release build container",
     "scripts/release-build-env.sh": "prepares the release build container",
+    "scripts/ci_images.py matrix": "lists the build jobs of the CI images; the hook runs its tests, scripts/test_ci_images.py",
+    "scripts/ci_images.py recipe": "prints the label a CI image is built with; the hook runs its tests",
     "scripts/reproducible-build.sh build": "builds the release binary",
     "scripts/release_notes.py": "writes the text of a GitHub release",
     "scripts/published_metrics.py": "derives the home page's numbers from the output of a CI run",

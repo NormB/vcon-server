@@ -1,0 +1,147 @@
+name: CI images
+
+# Builds the CI images of .github/images/images.txt, each for linux/amd64
+# and linux/arm64 on a runner of that architecture, so the jobs that run
+# them install no package from a distribution's mirror. On a push to a
+# branch of this repository it publishes each image to
+# ghcr.io/normb/vcon-server/<name>, tagged with the first 16 characters of
+# its recipe (scripts/ci_images.py), and attests the build provenance of the
+# manifest list. A pull request builds the images and publishes nothing.
+# The workflows and scripts/docs_test.py then name each image by the
+# manifest list's digest; ci.yml's `ci images` job checks that each pinned
+# image carries the recipe of this tree's Dockerfile and target.
+#
+# A new digest: change a Dockerfile, push the branch, read the digest from
+# this run's summary, and replace the old digest everywhere it appears
+# (`python3 -I scripts/ci_images.py check-refs` names each place).
+on:
+  push:
+    paths:
+      - '.github/images/**'
+      - '.github/workflows/ci-images.yml'
+      - 'scripts/ci_images.py'
+  pull_request:
+    paths:
+      - '.github/images/**'
+      - '.github/workflows/ci-images.yml'
+      - 'scripts/ci_images.py'
+  workflow_dispatch:
+
+# Read by default; the jobs that publish and attest declare what they need.
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: the images to build
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      names: ${{ steps.plan.outputs.names }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the table
+        id: plan
+        run: |
+          set -euo pipefail
+          builds="$(python3 -I scripts/ci_images.py matrix)"
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+          echo "names=$(jq -c '[.[].name] | unique' <<< "$builds")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.name }} ${{ matrix.arch }}
+    needs: plan
+    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build
+        # The packages come from the distribution's mirrors, once, here.
+        timeout-minutes: 20
+        env:
+          NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          recipe="$(python3 -I scripts/ci_images.py recipe "$NAME")"
+          target=()
+          if [ -n "$TARGET" ]; then target=(--target "$TARGET"); fi
+          docker build --pull --platform "$PLATFORM" -f "$DOCKERFILE" "${target[@]}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "vcon-server.ci.recipe=$recipe" \
+            -t "ghcr.io/normb/vcon-server/$NAME:build-$ARCH-$GITHUB_SHA" .github/images
+      - name: Publish
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 10
+        env:
+          NAME: ${{ matrix.name }}
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q "ghcr.io/normb/vcon-server/$NAME:build-$ARCH-$GITHUB_SHA"
+          docker logout ghcr.io
+
+  publish:
+    name: publish ${{ matrix.name }}
+    needs: [plan, build]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      # Sigstore signs with a short-lived certificate from the workflow's
+      # OIDC identity; the attestation is pushed beside the image.
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.plan.outputs.names) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Join the two platforms in one manifest list
+        id: list
+        env:
+          NAME: ${{ matrix.name }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/normb/vcon-server/$NAME"
+          recipe="$(python3 -I scripts/ci_images.py recipe "$NAME")"
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image:${recipe:0:16}" \
+            "$image:build-amd64-$GITHUB_SHA" "$image:build-arm64-$GITHUB_SHA"
+          digest="$(docker buildx imagetools inspect "$image:${recipe:0:16}" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
+      # The attestation is pushed to the registry with the login above.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.list.outputs.image }}
+          subject-digest: ${{ steps.list.outputs.digest }}
+          push-to-registry: true
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io

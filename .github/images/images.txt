@@ -1,0 +1,16 @@
+# The CI images: each is built once by .github/workflows/ci-images.yml, for
+# linux/amd64 and linux/arm64, published to ghcr.io/normb/vcon-server/<name>
+# and referenced by digest where a job runs it (scripts/ci_images.py checks
+# each reference). Each holds the packages its jobs used to install from the
+# distribution's mirrors on every run.
+#
+# <name> <Dockerfile under .github/images/> <build target, or - for the last stage>
+ci-docs-debian    docs-debian.Dockerfile    foreground
+ci-docs-systemd   docs-debian.Dockerfile    systemd
+ci-docs-acme      docs-debian.Dockerfile    acme
+ci-docs-postgres  docs-debian.Dockerfile    postgres
+ci-docs-fedora    docs-fedora.Dockerfile    -
+ci-release-build  release-build.Dockerfile  -
+ci-smoke-debian12     smoke-debian12.Dockerfile     -
+ci-smoke-ubuntu2204   smoke-ubuntu2204.Dockerfile   -
+ci-smoke-almalinux9   smoke-almalinux9.Dockerfile   -

@@ -733,6 +733,10 @@ jobs:
           python3 -I scripts/test_apt_get_retry.py
           python3 -I scripts/test_wait_for_s3.py
           python3 -I scripts/test_fetch_pinned.py
+      # The CI images' table, build matrix, recipe label and the rules for
+      # the references to them (scripts/ci_images.py).
+      - name: The CI images
+        run: python3 -I scripts/test_ci_images.py
       # A tag or a branch can be moved to other code; a commit id cannot
       # (scripts/check_action_pins.py).
       - name: Every action is pinned by commit
