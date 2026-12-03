@@ -761,7 +761,9 @@ class Measure(unittest.TestCase):
     """The measure step, through a runner that answers what valgrind and
     vcon-scale would have written."""
 
-    def fake_runner(self, per_op):
+    def fake_runner(self, per_op, differ=None):
+        """`differ` = (workload, phase): that phase's answers differ
+        between the workload's two runs."""
         calls = []
 
         def run(name, tool, count, reads, pages):
@@ -784,8 +786,15 @@ class Measure(unittest.TestCase):
                 files = {"cachegrind": text, "log": calls_text}
             else:
                 files = {"log": f"==1== Total: 9 bytes in {10 + count + reads + pages} blocks\n"}
-            phase = lambda n: {"requests": n, "errors": 0}  # noqa: E731
-            return files, {"phases": {"ingest": phase(count), "reads": phase(reads), "lists": phase(pages)}}
+            def phase(key, n):
+                digest = f"{n * 7919 + len(name):016x}"
+                if differ == (name, key) and tool == "dhat":
+                    digest = "ffffffffffffffff"
+                return {"requests": n, "errors": 0, "answers": digest}
+
+            phases = {"ingest": phase("ingest", count), "reads": phase("reads", reads),
+                      "lists": phase("lists", pages)}
+            return files, {"phases": phases}
 
         return run, calls
 
@@ -1077,6 +1086,145 @@ class PinnedCpu(unittest.TestCase):
         m["pinned"] = dict(pg.PINNED_X86_64)
         failures, _ = pg.compare(baseline(), m)
         self.assertEqual(failures, [], "the CPU record is a report, not a metric")
+
+
+REPO = HERE.parent
+CFG = "vcon_perf_inputs"
+
+
+class FixedInputs(unittest.TestCase):
+    """The measured server's inputs are fixed (LIST-IR-RUN-SPREAD): the
+    harness builds it with `--cfg vcon_perf_inputs`, and each workload's
+    two runs must have received the same answers."""
+
+    def runner(self, differ=None):
+        return Measure.fake_runner(self, {"ir": 5, "fs": 1}, differ)
+
+    # The build.
+
+    def test_success_the_build_makes_the_server_and_the_harness_in_release(self):
+        cmd = pg.build_command()
+        self.assertEqual(cmd[:2], ["cargo", "build"], "cargo build")
+        for flag in ("--locked", "--release"):
+            self.assertIn(flag, cmd, flag)
+        self.assertEqual(
+            [cmd[i + 1] for i, a in enumerate(cmd) if a == "-p"], ["vcon-server", "vcon-scale"], "both packages"
+        )
+
+    def test_success_the_build_passes_the_cfg(self):
+        env = pg.build_env({"PATH": "/usr/bin"})
+        self.assertEqual(env["RUSTFLAGS"], f"--cfg {CFG}", "the measurement build's flag")
+        self.assertEqual(env["PATH"], "/usr/bin", "the rest of the environment kept")
+
+    def test_edge_the_build_keeps_rustflags_already_set(self):
+        env = pg.build_env({"RUSTFLAGS": "-C debuginfo=1"})
+        self.assertEqual(env["RUSTFLAGS"], f"-C debuginfo=1 --cfg {CFG}", "added after the caller's")
+
+    def test_edge_the_build_does_not_change_the_environment_it_was_given(self):
+        given = {"RUSTFLAGS": "-C x"}
+        pg.build_env(given)
+        self.assertEqual(given, {"RUSTFLAGS": "-C x"}, "a copy is changed")
+
+    def test_success_the_build_command_line_runs_cargo_with_the_flag(self):
+        out, err = io.StringIO(), io.StringIO()
+        old = os.environ.get("PERF_GATE_DRY")
+        os.environ["PERF_GATE_DRY"] = "1"
+        try:
+            code = pg.main(["build"], out, err)
+        finally:
+            if old is None:
+                os.environ.pop("PERF_GATE_DRY")
+            else:
+                os.environ["PERF_GATE_DRY"] = old
+        self.assertEqual(code, 0, err.getvalue())
+        shown = json.loads(out.getvalue())
+        self.assertEqual(shown["command"], pg.build_command(), "the command")
+        self.assertIn(f"--cfg {CFG}", shown["RUSTFLAGS"], "the flag")
+
+    def test_success_ci_builds_the_measured_server_with_the_harness(self):
+        ci = (REPO / ".github/workflows/ci.yml").read_text()
+        job = ci.split("\n  perf-gate:\n", 1)[1].split("\n  scan:\n", 1)[0]
+        self.assertIn("python3 -I scripts/perf_gate.py build", job, "the perf job builds through the harness")
+        self.assertNotIn("cargo build", job, "and in no other way")
+
+    def test_failure_no_other_file_names_the_measurement_builds_flag(self):
+        allowed = {
+            "Cargo.toml",
+            "crates/vcon-server/src/perf_inputs.rs",
+            "crates/vcon-server/src/perf_inputs/tests.rs",
+            "scripts/perf_gate.py",
+            "scripts/test_perf_gate.py",
+        }
+        named = set()
+        for path in REPO.rglob("*"):
+            rel = path.relative_to(REPO).as_posix()
+            if rel.split("/")[0] in {".git", "target", "node_modules"} or not path.is_file():
+                continue
+            try:
+                if CFG in path.read_text(encoding="utf-8"):
+                    named.add(rel)
+            except (UnicodeDecodeError, OSError):
+                continue
+        self.assertEqual(named - allowed, set(), "only the harness and the build's own files name it")
+        self.assertIn("scripts/perf_gate.py", named, "the harness passes it")
+
+    def test_failure_the_release_build_never_has_the_flag(self):
+        for rel in (".github/workflows/release.yml", "scripts/reproducible-build.sh"):
+            path = REPO / rel
+            if path.exists():
+                self.assertNotIn(CFG, path.read_text(), rel)
+
+    # The answers.
+
+    def test_success_equal_answers_pass_and_are_kept(self):
+        run, _ = self.runner()
+        got = pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0")
+        self.assertEqual(sorted(got["answers"]), ["base", "create", "list", "read"], "each workload")
+        self.assertEqual(sorted(got["answers"]["list"]), ["ingest", "lists", "reads"], "each phase")
+
+    def test_failure_list_pages_answered_differently_fail(self):
+        run, _ = self.runner(differ=("list", "lists"))
+        with self.assertRaises(pg.GateError) as e:
+            pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0")
+        self.assertIn("list", str(e.exception), "the workload named")
+        self.assertIn("lists", str(e.exception), "the phase named")
+        self.assertIn("not fixed", str(e.exception), "what it means")
+
+    def test_failure_stores_answered_differently_fail(self):
+        run, _ = self.runner(differ=("base", "ingest"))
+        with self.assertRaisesRegex(pg.GateError, "base"):
+            pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0")
+
+    def test_failure_reads_answered_differently_fail(self):
+        run, _ = self.runner(differ=("read", "reads"))
+        with self.assertRaisesRegex(pg.GateError, "read"):
+            pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0")
+
+    def test_failure_a_result_without_answers_fails(self):
+        run, _ = self.runner()
+
+        def old(name, tool, count, reads, pages):
+            files, result = run(name, tool, count, reads, pages)
+            for phase in result["phases"].values():
+                phase.pop("answers")
+            return files, result
+
+        with self.assertRaisesRegex(pg.GateError, "answers"):
+            pg.measure(old, INPUTS, "x86_64", "valgrind-3.22.0")
+
+    def test_edge_answers_compare_per_workload_not_across(self):
+        run, _ = self.runner()
+        got = pg.measure(run, INPUTS, "x86_64", "valgrind-3.22.0")
+        self.assertNotEqual(
+            got["answers"]["create"]["ingest"], got["answers"]["base"]["ingest"],
+            "create stores twice as many: its answers differ from the base's, and that passes",
+        )
+
+    def test_edge_the_answers_are_no_metric_the_comparison_holds(self):
+        m = measured()
+        m["answers"] = {"base": {"ingest": "0"}}
+        failures, _ = pg.compare(baseline(), m)
+        self.assertEqual(failures, [], "report only")
 
 
 if __name__ == "__main__":

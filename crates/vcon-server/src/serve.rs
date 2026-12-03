@@ -361,6 +361,9 @@ async fn serve_opened(
         tracing::info!(operator_listen = %operator_bound, "the operator listener is bound");
     }
     tracing::info!(listen = %bound, "serving");
+    if let Some(warning) = crate::perf_inputs::notice(crate::perf_inputs::BUILT) {
+        tracing::warn!("{warning}");
+    }
     // The background jobs, each at start (the audit checkpoint run one
     // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after
     // each run ends, until the server stops: the purge sweep, the pack run

@@ -33,9 +33,18 @@ cancel out. The metrics, for each of create, read and list:
 The measured file also keeps each workload's calls by name (`calls`), to
 show which call moved; no comparison reads them.
 
+The measured server is the measurement build (`build`, MEASUREMENT_CFG):
+its clock reads one fixed time and its ids are fixed sequences, so a
+workload costs the same on every run and at every time of day. Each
+workload's two runs (cachegrind, DHAT) must then receive the same answers
+(vcon-scale's digest of each phase, kept as `answers`); measure stops when
+they do not.
+
 Wall time is not held here: it depends on the runner's CPU and on the
 other tenants of its host. CI's "scale" job reports it.
 
+  build     builds the measured server and vcon-scale in release mode with
+            the measurement build's cfg (PERF_GATE_DRY prints it instead).
   measure --server S --scale B --out FILE [--count N --reads R --pages P]
             runs the eight servers and writes the measured file.
   compare BASELINE MEASURED [--other-arch-report-only]
@@ -492,6 +501,56 @@ def valgrind_command(tool: str, out_dir: str, argv: list[str]) -> list[str]:
     raise GateError(f"the tool {tool!r} is not one of {', '.join(TOOLS)}")
 
 
+# The measured server's inputs are fixed (LIST-IR-RUN-SPREAD; measured on
+# CI, scratch pull request #334). Its clock and its random ids changed the
+# counts from run to run: a list page writes 200 times, and a field of a
+# time under 10 is padded one character at a time through serde_json's
+# escaping (list.instructions about 0.9% higher before 10:00 UTC than
+# after), and a random version id moves its row in SQLite's b-trees (the
+# pages written differed on every runner). Built with this cfg, the server
+# reads one fixed time and draws each kind of id from a fixed sequence
+# (crates/vcon-server/src/perf_inputs.rs); no other build can. Keys,
+# secrets, nonces and IVs stay random: they change no count.
+MEASUREMENT_CFG = "vcon_perf_inputs"
+
+
+def build_command() -> list[str]:
+    """The build of the measured server and of the harness's client."""
+    return ["cargo", "build", "--locked", "--release", "-p", "vcon-server", "-p", "vcon-scale"]
+
+
+def build_env(environ) -> dict[str, str]:
+    """A copy of `environ` whose RUSTFLAGS add the measurement build's cfg
+    after any the caller set."""
+    env = dict(environ)
+    flags = f"--cfg {MEASUREMENT_CFG}"
+    env["RUSTFLAGS"] = f"{env['RUSTFLAGS']} {flags}" if env.get("RUSTFLAGS") else flags
+    return env
+
+
+def answers(result: dict, what: str) -> dict[str, str]:
+    """The digest of each phase's answers in vcon-scale's result."""
+    try:
+        return {phase: result["phases"][phase]["answers"] for phase in _PHASE.values()}
+    except (KeyError, TypeError) as e:
+        raise GateError(f"{what}: vcon-scale's result has no answers digest ({e}): rebuild it") from e
+
+
+def same_answers(name: str, first: dict, second: dict) -> dict[str, str]:
+    """The answers of the workload `name`'s two runs, which must be equal:
+    with the server's inputs fixed, a workload's answers are the same
+    bytes every time it runs."""
+    one, two = answers(first, f"{name} under cachegrind"), answers(second, f"{name} under dhat")
+    moved = [phase for phase in one if one[phase] != two[phase]]
+    if moved:
+        raise GateError(
+            f"the {name} workload's {', '.join(moved)} answers differ between its two runs: the server's "
+            f"inputs are not fixed (was it built with `perf_gate.py build`?), so its counts would follow "
+            "the run"
+        )
+    return one
+
+
 def workloads(count: int, reads: int, pages: int) -> dict[str, tuple[int, int, int]]:
     """(stores, reads, list pages) of each workload."""
     if pages < 1:
@@ -551,6 +610,7 @@ def measure(run, inputs: dict, arch: str, valgrind: str, cpu: dict | None = None
     totals: dict[str, dict[str, int]] = {}
     traced: dict[str, dict[str, int]] = {}
     results = {}
+    answered = {}
     for name, (count, reads, pages) in plan.items():
         files, result = run(name, "cachegrind", count, reads, pages)
         calls = parse_syscalls(files["log"])
@@ -563,13 +623,14 @@ def measure(run, inputs: dict, arch: str, valgrind: str, cpu: dict | None = None
         }
         traced[name] = dict(sorted(calls.items()))
         results[name] = result
-        files, _ = run(name, "dhat", count, reads, pages)
+        files, again = run(name, "dhat", count, reads, pages)
         totals[name]["allocations"] = parse_dhat_blocks(files["log"])
+        answered[name] = same_answers(name, result, again)
     ops = {op: operations(results[REFERENCE[op]], results[op], op) for op in OPERATIONS}
     # The calls by name are kept for the report (which call moved); no
     # comparison reads them.
     return {"arch": arch, "inputs": dict(inputs), "valgrind": valgrind, "metrics": derive(totals, ops),
-            "calls": traced, "cpu": cpu, "pinned": pinned(arch)}
+            "calls": traced, "cpu": cpu, "pinned": pinned(arch), "answers": answered}
 
 
 def _real_runner(server: str, scale: str, inputs: dict, root: pathlib.Path, work: pathlib.Path):
@@ -633,6 +694,13 @@ def main(argv: list[str], out=sys.stdout, err=sys.stderr) -> int:
         if rest[:1] == ["--"]:
             rest = rest[1:]
         return _serve(rest, err)
+    if argv == ["build"]:
+        cmd, env = build_command(), build_env(os.environ)
+        if os.environ.get("PERF_GATE_DRY"):
+            print(json.dumps({"command": cmd, "RUSTFLAGS": env["RUSTFLAGS"]}), file=out)
+            return 0
+        print(f"perf_gate: RUSTFLAGS={env['RUSTFLAGS']} {' '.join(cmd)}", file=err)
+        return subprocess.run(cmd, env=env, check=False).returncode
     parser = argparse.ArgumentParser(prog="perf_gate.py")
     sub = parser.add_subparsers(dest="command", required=True)
     m = sub.add_parser("measure")

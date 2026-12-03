@@ -627,7 +627,10 @@ jobs:
           sudo timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends valgrind
           valgrind --version
       - name: Build the server and the harness
-        run: cargo build --locked --release -p vcon-server -p vcon-scale
+        # The measurement build: its clock and ids are fixed, so a
+        # workload's counts do not follow the time of day or the run
+        # (perf_gate.py, MEASUREMENT_CFG).
+        run: python3 -I scripts/perf_gate.py build
       - name: Measure the counts per operation
         # The server locks all of its memory; the runner's default lock limit
         # is too small.

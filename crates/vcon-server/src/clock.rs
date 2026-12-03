@@ -24,8 +24,10 @@ pub(crate) fn from_nanos(at: i64) -> Option<OffsetDateTime> {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    /// The system's time; in the performance gate's measurement build
+    /// only, one fixed time (crate::perf_inputs).
     fn now(&self) -> OffsetDateTime {
-        OffsetDateTime::now_utc()
+        crate::perf_inputs::reading(crate::perf_inputs::BUILT)
     }
 }
 

@@ -16,7 +16,7 @@ cargo-fuzz = true
 # cargo fuzz sets `--cfg fuzzing`; a plain check or clippy of this package
 # does not, so the name is declared.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(fuzzing)"] }
 
 # The workspace's style lints (../Cargo.toml) that apply to code nobody
 # links against: the documentation lints are left out. Assertion messages

@@ -52,6 +52,7 @@ crates/
         ├── serve.rs       the server and its purge sweep
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
+        ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         └── query.rs       query strings, read by one rule for every route
 fuzz/               cargo fuzz targets for everything the server reads from outside
 ```

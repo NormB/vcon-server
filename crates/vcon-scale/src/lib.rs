@@ -8,6 +8,7 @@
     reason = "an internal crate (publish = false): no semver promise"
 )]
 
+pub mod answers;
 pub mod args;
 pub mod guard;
 pub mod host;

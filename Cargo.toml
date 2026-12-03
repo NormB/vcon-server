@@ -21,6 +21,9 @@ homepage = "https://vcon-server.com"
 [workspace.lints.rust]
 missing_docs = "deny"
 missing_debug_implementations = "deny"
+# The performance gate's measurement build: only `scripts/perf_gate.py
+# build` passes it (crates/vcon-server/src/perf_inputs.rs).
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(vcon_perf_inputs)"] }
 
 [workspace.lints.clippy]
 borrowed_box = "deny"

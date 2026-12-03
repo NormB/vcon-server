@@ -170,6 +170,7 @@ async fn log_request(matched: Option<MatchedPath>, request: Request, next: Next)
     // AWS-LC's RAND_bytes aborts the process when it cannot get enough
     // randomness, so `fill` never returns its error.
     aws_lc_rs::rand::fill(&mut id).expect("AWS-LC aborts instead of failing");
+    crate::perf_inputs::fix_if_built(crate::perf_inputs::Stream::Request, &mut id);
     tracing::info!(
         request_id = %u64::from_be_bytes(id),
         %method,

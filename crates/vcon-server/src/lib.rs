@@ -73,6 +73,7 @@ pub mod limits;
 pub(crate) mod live_deadline;
 pub mod masked;
 pub mod mcp;
+pub(crate) mod perf_inputs;
 pub mod query;
 pub mod retention;
 pub mod reveal;

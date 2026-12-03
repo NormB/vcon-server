@@ -40,6 +40,7 @@ proptest = "1.12.0"
 unsafe_code = "forbid"
 missing_docs = "deny"
 missing_debug_implementations = "deny"
+unexpected_cfgs = "deny"
 
 [lints.clippy]
 borrowed_box = "deny"

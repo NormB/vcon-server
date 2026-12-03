@@ -24,6 +24,9 @@ pub struct Phase {
     pub micros: u64,
     /// The latencies, when any request was sent.
     pub latency: Option<Summary>,
+    /// The digest of the answers (crate::answers): two runs that received
+    /// the same answers have the same digest.
+    pub answers: u64,
 }
 
 /// The machine a run was on.
@@ -95,6 +98,7 @@ fn phase_json(phase: &Phase) -> Value {
         "errors": phase.errors,
         "micros": phase.micros,
         "per_second": stats::per_second(phase.requests, phase.micros),
+        "answers": format!("{:016x}", phase.answers),
         "latency_us": phase.latency.map(|s| json!({
             "count": s.count,
             "min": s.min,

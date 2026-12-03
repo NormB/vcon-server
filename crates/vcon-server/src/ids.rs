@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::perf_inputs::Stream;
+
 /// Names a key without revealing it: an encryption key by the start of
 /// its SHA-256 (`Key::id`), an access key by 64 random bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,7 +14,7 @@ impl KeyId {
     /// A new random key id.
     #[must_use]
     pub fn generate() -> KeyId {
-        KeyId(random())
+        KeyId(random(Stream::Key))
     }
 
     /// Reads a key id written by `Display`: exactly 16 lowercase hex
@@ -35,7 +37,7 @@ impl TenantId {
     /// A new random tenant id.
     #[must_use]
     pub fn generate() -> TenantId {
-        TenantId(random())
+        TenantId(random(Stream::Tenant))
     }
 
     /// Reads a tenant id written by `Display`: exactly 32 lowercase hex
@@ -53,7 +55,7 @@ impl UserId {
     /// A new random user id.
     #[must_use]
     pub fn generate() -> UserId {
-        UserId(random())
+        UserId(random(Stream::User))
     }
 
     /// Reads a user id written by `Display`: exactly 32 lowercase hex
@@ -77,7 +79,7 @@ impl VersionId {
     /// A new random version id.
     #[must_use]
     pub fn generate() -> VersionId {
-        VersionId(random())
+        VersionId(random(Stream::Version))
     }
 }
 
@@ -97,7 +99,7 @@ impl FileId {
     /// A new random file id.
     #[must_use]
     pub fn generate() -> FileId {
-        FileId(random())
+        FileId(random(Stream::File))
     }
 
     /// Reads a file id written by `Display`: exactly 32 lowercase hex
@@ -107,11 +109,16 @@ impl FileId {
     }
 }
 
-fn random<const N: usize>() -> [u8; N] {
+/// N random bytes for an id of kind `stream`. In the performance gate's
+/// measurement build only, they are then replaced by the next of that
+/// kind's fixed sequence (crate::perf_inputs); the draw is made first in
+/// every build, so the measured work is production's.
+fn random<const N: usize>(stream: Stream) -> [u8; N] {
     let mut bytes = [0; N];
     // AWS-LC's RAND_bytes aborts the process when it cannot get enough
     // randomness, so `fill` never returns its error.
     aws_lc_rs::rand::fill(&mut bytes).expect("AWS-LC aborts instead of failing");
+    crate::perf_inputs::fix_if_built(stream, &mut bytes);
     bytes
 }
 

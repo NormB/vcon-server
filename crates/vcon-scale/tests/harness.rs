@@ -79,18 +79,21 @@ fn run() -> Run {
             errors: 0,
             micros: 12_500_000,
             latency: Some(summary(10_000)),
+            answers: 0x0123_4567_89ab_cdef,
         },
         reads: Phase {
             requests: 2_000,
             errors: 0,
             micros: 1_000_000,
             latency: Some(summary(2_000)),
+            answers: 7,
         },
         lists: Phase {
             requests: 10,
             errors: 0,
             micros: 50_000,
             latency: Some(summary(10)),
+            answers: u64::MAX,
         },
         data_bytes: Some(204_800_000),
         peak_rss_kib: Some(524_288),
@@ -1115,6 +1118,23 @@ fn success_the_result_file_holds_every_measure() {
     assert_eq!(j["disk"]["bytes_per_vcon"], 20_480, "bytes per vCon");
     assert_eq!(j["server"]["peak_rss_kib"], 524_288, "peak memory");
     assert_eq!(j["hardware"]["cpus"], 14, "cpus");
+}
+
+#[test]
+fn success_the_result_file_holds_each_phases_answers_digest() {
+    let j = report::to_json(&run());
+    assert_eq!(
+        j["phases"]["ingest"]["answers"], "0123456789abcdef",
+        "16 hex digits"
+    );
+    assert_eq!(
+        j["phases"]["reads"]["answers"], "0000000000000007",
+        "padded to 16"
+    );
+    assert_eq!(
+        j["phases"]["lists"]["answers"], "ffffffffffffffff",
+        "the largest"
+    );
 }
 
 #[test]
