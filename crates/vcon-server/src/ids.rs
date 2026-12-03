@@ -112,6 +112,9 @@ fn random<const N: usize>() -> [u8; N] {
     // AWS-LC's RAND_bytes aborts the process when it cannot get enough
     // randomness, so `fill` never returns its error.
     aws_lc_rs::rand::fill(&mut bytes).expect("AWS-LC aborts instead of failing");
+    if crate::clock::diag::ids() {
+        crate::clock::diag::fill(&mut bytes);
+    }
     bytes
 }
 

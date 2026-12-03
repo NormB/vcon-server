@@ -587,12 +587,22 @@ def _real_runner(server: str, scale: str, inputs: dict, root: pathlib.Path, work
             PERF_GATE_TOOL=tool,
             PERF_GATE_OUT=str(out),
         )
+        # DIAGNOSTIC ONLY (LIST-IR-RUN-SPREAD scratch PR, never merged):
+        # PERF_GATE_DIAG names the inputs fixed (clock, ids, log), for the
+        # server and the commands that make its tenant and key.
+        for part in filter(None, os.environ.get("PERF_GATE_DIAG", "").split(",")):
+            env[f"VCON_DIAG_{part.upper()}"] = "1"
         result_file = out / "scale.json"
         cmd = [str(root / "scripts/scale-run.sh"), server, scale, str(count), str(result_file), str(work),
                "--", *scale_flags(inputs, reads, pages)]
         done = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800, check=False)
         if done.returncode != 0:
             raise GateError(f"{name} under {tool}: scale-run.sh exited {done.returncode}: {done.stderr[-2000:]}")
+        # DIAGNOSTIC ONLY: keep each cachegrind output for the per-function diff.
+        if os.environ.get("PERF_GATE_KEEP") and tool == "cachegrind":
+            keep = pathlib.Path(os.environ["PERF_GATE_KEEP"]) / out.name
+            keep.mkdir(parents=True)
+            (keep / "cachegrind.out").write_bytes((out / "cachegrind.out").read_bytes())
         files = {"log": (out / "valgrind.log").read_text()}
         if tool == "cachegrind":
             files["cachegrind"] = (out / "cachegrind.out").read_text()

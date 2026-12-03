@@ -659,10 +659,18 @@ fn run_serve(config: &Path) -> Result<(), ExitCode> {
     // request that logged it; a line that cannot be written is dropped
     // (crate::stderr says why). The builder's fallback for a failed write,
     // `eprintln!`, would panic in the request that logged it.
-    tracing_subscriber::fmt()
-        .with_writer(vcon_server::stderr::stderr)
-        .log_internal_errors(false)
-        .init();
+    if vcon_server::clock::diag::log() {
+        tracing_subscriber::fmt()
+            .with_writer(vcon_server::stderr::stderr)
+            .log_internal_errors(false)
+            .without_time()
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_writer(vcon_server::stderr::stderr)
+            .log_internal_errors(false)
+            .init();
+    }
     let config = config::load(config).map_err(|e| fail(format!("configuration: {e}")))?;
     runtime(config.threads)?.block_on(async {
         // Taken before the server starts, so a signal that arrives at any
