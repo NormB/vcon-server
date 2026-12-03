@@ -20,7 +20,7 @@
     },
     "create.instructions": {
       "tolerance": 0.011,
-      "value": 1819836.43
+      "value": 1819346.104
     },
     "create.mprotects": {
       "slack": 0.674,
@@ -47,7 +47,7 @@
     },
     "list.instructions": {
       "tolerance": 0.01,
-      "value": 2698305.702
+      "value": 2717309.264
     },
     "list.mprotects": {
       "slack": 0.309,
@@ -74,7 +74,7 @@
     },
     "read.instructions": {
       "tolerance": 0.008,
-      "value": 673879.786
+      "value": 673573.38
     },
     "read.mprotects": {
       "slack": 0.662,
