@@ -5,8 +5,8 @@
 //! thread's stack counts against the lock limit for as long as the thread
 //! lives. Tokio's defaults are one worker for each CPU and up to 512 threads
 //! for blocking work, and `serve` runs every catalog and file call on those
-//! blocking threads: a burst of slow calls grew a server to 249 threads on
-//! 2026-11-27. Every runtime here is built by [`build`], with the bound its
+//! blocking threads: a burst of slow calls grew a server to 249 threads
+//! (measured 2026-11-27, not re-measured). Every runtime here is built by [`build`], with the bound its
 //! caller gives.
 
 use std::io;
@@ -25,13 +25,14 @@ pub struct Threads {
 
 /// The most async workers `serve` starts unless `limits.workers` says: one
 /// for each CPU up to this many. At 256 clients, 4 workers stored as many
-/// vCons a second as 14 did on 2026-11-27 (website/content/docs/scale.md).
+/// vCons a second as 14 did (measured 2026-11-27, not re-measured;
+/// website/content/docs/scale.md).
 pub const WORKERS_DEFAULT_MOST: NonZeroUsize = NonZeroUsize::new(16).expect("above 0");
 
 /// `serve`'s blocking threads unless `limits.blocking_threads` says: the
 /// smallest bound whose stores a second at 256 clients stayed within the
-/// spread of two unbounded runs, in a sweep of 32, 64, 128 and 512 on
-/// 2026-11-27 (website/content/docs/scale.md).
+/// spread of two unbounded runs, in a sweep of 32, 64, 128 and 512
+/// (measured 2026-11-27, not re-measured; website/content/docs/scale.md).
 pub const BLOCKING_DEFAULT: NonZeroUsize = NonZeroUsize::new(128).expect("above 0");
 
 /// The most `limits.workers` and `limits.blocking_threads` may each be set
@@ -78,7 +79,8 @@ pub fn serve_default() -> Threads {
 /// unless the operator set `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max`.
 /// glibc's own limit is 8 for each CPU, and each arena past the main one
 /// reserves 64 MiB, which the memory lock counts: 2.21 GB of a server's
-/// 2.34 GB locked at 8 clients on 2026-11-27, and 7.2 of 7.8 GB at 256.
+/// 2.34 GB locked at 8 clients, and 7.2 of 7.8 GB at 256 (measured
+/// 2026-11-27, not re-measured).
 pub const MALLOC_ARENAS: i32 = 2;
 
 /// Whether the operator chose the arena limit, from `MALLOC_ARENA_MAX` and

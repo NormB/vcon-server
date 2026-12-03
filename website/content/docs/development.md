@@ -622,8 +622,8 @@ verify`, `gh api` or `gh release` (the `release-*` scenarios and `upgrade`);
 CI runs those. Each scenario runs in a fresh container, as in CI, so the
 host needs Docker; `container` runs on the host's own Docker.
 
-On the maintainer's build host on 2026-11-15 one run of every scenario it
-could run took about 25 minutes: `foreground` 62 s, `foreground-fedora`
+Measured 2026-11-15 on the maintainer's build host, and not re-measured
+since: one run of every scenario it could run took about 25 minutes: `foreground` 62 s, `foreground-fedora`
 57 s, `systemd` 67 s, `s3` 97 s, `s3-minio` 75 s, `postgres` 84 s,
 `parquet` 32 s, `lets-encrypt-http` 296 s, `lets-encrypt-dns` 507 s and
 `container` 91 s, after the builds. A change to the server's source needs
@@ -678,7 +678,8 @@ this push needs have not passed on its commit`, naming why no stamp holds
 and the command above. `python3 -I scripts/live_pg.py needed <base>
 <sha>` prints why a change needs the suites, or `not needed`.
 
-On the maintainer's build host on 2026-11-27 the first run took 1409 s.
+Measured 2026-11-27 on the maintainer's build host, and not re-measured
+since: the first run took 1409 s.
 PostgreSQL 16 took 723 s: 106 s of builds, the 1573 library tests in
 239 s and the 273 integration tests in 349 s. PostgreSQL 18 took 686 s:
 the same tests in 241 s and 411 s.
@@ -700,8 +701,8 @@ every row (`run --quiet`). A CI job runs the rows of the group it names
 (`run backend`, `run postgres`), in the job whose tests build the same
 features. Both read the one list, so a lint that fails in CI for a listed
 feature set fails in the commit hook first. Each row is one more clippy
-run over the server crate: measured on 2026-11-13 on a 14-core host under
-load, the four rows took 90 seconds of a hook run with the dependencies
+run over the server crate: measured 2026-11-13 on a 14-core host under
+load, and not re-measured since, the four rows took 90 seconds of a hook run with the dependencies
 built, and 114 seconds the first time.
 
 To lint another feature set:
