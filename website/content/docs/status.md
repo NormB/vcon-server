@@ -15,6 +15,36 @@ release 1.0, the first for production, needs. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
 
+## Feature status
+
+Each cargo feature and each client below has one of two statuses:
+
+- **supported**: maintained, and new features may be added.
+- **frozen**: maintained for security and correctness, no new features until a user asks.
+
+A feature is frozen when no user has asked for it or is known to use it.
+A frozen feature is still built, tested, documented and released. To ask
+for new work on one, open an
+[issue](https://github.com/NormB/vcon-server/issues) that says how you use
+it. A test holds this table to the code: each cargo feature and each
+directory under `clients/` needs a row.
+
+| Feature | Status | Code |
+|---|---|---|
+| Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
+| The store's conformance suite against real services | supported | `backend-tests` |
+| The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
+| The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
+| The MCP server | frozen | `crates/vcon-server/src/mcp` |
+| The console | frozen | `crates/vcon-server/console` |
+| Parquet export | frozen | `crates/vcon-server/src/export` |
+| The scale harness | frozen | `crates/vcon-scale` |
+| The curl client example | frozen | `clients/curl` |
+| The Go client example | frozen | `clients/go` |
+| The Python client example | frozen | `clients/python` |
+| The Rust client example | frozen | `clients/rust` |
+| The TypeScript client example | frozen | `clients/typescript` |
+
 ## Built and tested
 
 - **Input checks.** The three vCon forms (unsigned, signed, encrypted), plain
@@ -379,7 +409,8 @@ once, for every entry here:
 
 ## Being built
 
-- **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature:
+- **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
+  [frozen](#feature-status) until a user asks:
   `[catalog.postgres]` is read and checked, and a start reads its secret
   files once, connects over TLS with the certificate and host name
   verified, logs in by SCRAM-SHA-256 with channel binding or a client

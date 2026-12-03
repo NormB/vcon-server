@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Seven features with no known user are frozen: fixes only, no new work.**
+  - Effect: The PostgreSQL preview, terminal UI, MCP server, console,
+    Parquet export, scale harness and client examples get fixes only.
+  - Do: To ask for new work on one, open an issue that says how you use it.
+  - Docs: [Feature status](https://vcon-server.com/docs/status/#feature-status)
+
 ### Fixed
 
 - **A reader holding a tenant's catalog no longer holds up a purge or a stop.**

@@ -10,7 +10,9 @@ group = "project"
 The plan on this page runs through December 2027. It lists the milestones
 by target month, the work that has no month yet, and what the project
 does not plan to do. Each month is a target, not a promise: work can move,
-and this page changes when it does.
+and this page changes when it does. Work on a feature that is
+[frozen](@/docs/status.md#feature-status), such as the scale harness or
+the PostgreSQL catalog preview, waits until a user asks for it.
 [What is built](@/docs/status.md) says what works today, and
 [the 1.0 checklist](@/docs/production-checklist.md) what release 1.0, the
 first for production, needs.

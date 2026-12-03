@@ -31,7 +31,10 @@ The documentation is at [vcon-server.com](https://vcon-server.com/docs/).
 ## What is built
 
 The same list as [what is built](https://vcon-server.com/docs/status/),
-where each item is described in full:
+where each item is described in full. Features no user has asked for are
+frozen: maintained for security and correctness, no new features until a user asks.
+[Feature status](https://vcon-server.com/docs/status/#feature-status)
+says which they are.
 
 - **Input checks:** the three vCon forms, plain or gzipped, checked by the
   `vcon` library crate.
