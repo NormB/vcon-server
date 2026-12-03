@@ -593,6 +593,11 @@ def _real_runner(server: str, scale: str, inputs: dict, root: pathlib.Path, work
         done = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800, check=False)
         if done.returncode != 0:
             raise GateError(f"{name} under {tool}: scale-run.sh exited {done.returncode}: {done.stderr[-2000:]}")
+        # DIAGNOSTIC ONLY (LIST-IR-RUN-SPREAD scratch PR, never merged):
+        # keep each run's valgrind outputs for the per-function diff.
+        if os.environ.get("PERF_GATE_KEEP"):
+            import shutil
+            shutil.copytree(out, pathlib.Path(os.environ["PERF_GATE_KEEP"]) / out.name)
         files = {"log": (out / "valgrind.log").read_text()}
         if tool == "cachegrind":
             files["cachegrind"] = (out / "cachegrind.out").read_text()

@@ -610,7 +610,7 @@ jobs:
     # reports it. A change that moves a count on purpose commits the new
     # baseline, which this job prints and keeps as an artifact.
     name: perf gate, counts per operation
-    timeout-minutes: 40
+    timeout-minutes: 100
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -638,6 +638,30 @@ jobs:
             --scale target/release/vcon-scale --out perf-measured.json
       - name: Compare them with the baseline
         run: python3 -I scripts/perf_gate.py compare scripts/perf-baseline.json perf-measured.json
+      - name: DIAGNOSTIC LIST-IR-RUN-SPREAD, four more measures on one runner
+        # Scratch PR only, never merged: m1 and m2 as the gate runs them,
+        # w1 and w2 with limits.workers = 1; every valgrind output kept.
+        if: always()
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          mkdir -p diag
+          printf '[limits]\nworkers = 1\n' > diag/one-worker.toml
+          for m in m1 m2 w1 w2; do
+            mkdir -p "diag/$m"
+            if [ "${m#w}" != "$m" ]; then export SCALE_CATALOG="$PWD/diag/one-worker.toml"; else unset SCALE_CATALOG; fi
+            PERF_GATE_KEEP="$PWD/diag/$m" python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
+              --scale target/release/vcon-scale --out "diag/$m/perf-measured.json" > /dev/null
+            jq -c '[.cpu.model, .metrics["list.instructions"], .metrics["read.instructions"], .metrics["create.instructions"]]' "diag/$m/perf-measured.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-diag
+          path: diag
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Show the result
         if: always()
         run: |
