@@ -60,9 +60,9 @@ It applies from release 0.4.21.
   based on different mathematical foundations". A hybrid group keeps the
   connection as strong as X25519 even if ML-KEM were weakened.
 
-A classical TLS connection is not known to be broken today: no quantum
-computer that can break X25519 is known to exist. The hybrid group is
-about traffic recorded now and kept.
+None of this shows that anyone can break classical TLS today. The hybrid
+group is about traffic recorded now and kept until a quantum computer that
+can break X25519 exists.
 
 ## Certificates and compatible peers
 
@@ -130,8 +130,7 @@ Two options are recorded and not approved to build:
   that TLS runs in AWS-LC's FIPS module. The NIST CMVP
   [certificate #5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595),
   "AWS-LC 4 Cryptographic Module (dynamic)" (FIPS 140-3, validated
-  2026-11-19), lists ML-KEM among its approved algorithms. Formal CNSA use
-  in national security systems usually also needs a validated module. It
+  2026-11-19), lists ML-KEM among its approved algorithms. It
   costs build tooling, build time and binary size, and would be built only
   if regulated deployments are expected. Today's releases are not built in
   FIPS mode.
