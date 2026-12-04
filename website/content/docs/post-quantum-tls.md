@@ -25,8 +25,9 @@ It applies from release 0.4.21.
   It protects the confidentiality of what the connection carries: tokens,
   vCons, and the PostgreSQL catalog's queries.
 - **What stays classical.** The certificates (RSA or ECDSA) and their
-  signatures. A signature is checked during the handshake, so a recording
-  gives an attacker nothing to forge later. See
+  signatures. Certificates and signatures authenticate the handshake as it
+  happens. Breaking the signature algorithm later does not decrypt recorded
+  traffic ([RFC 8446, section 4.4.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3)). See
   [certificates and compatible peers](#certificates-and-compatible-peers). TLS 1.2 has no hybrid group, so
   a TLS 1.2 connection uses a classical group.
 - **The fallback.** A peer without the hybrid group, such as a client built
@@ -131,10 +132,10 @@ Two options are recorded and not approved to build:
   that TLS runs in AWS-LC's FIPS module. The NIST CMVP
   [certificate #5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595),
   "AWS-LC 4 Cryptographic Module (dynamic)" (FIPS 140-3, validated
-  2026-11-19), lists ML-KEM among its approved algorithms. It
-  costs build tooling, build time and binary size, and would be built only
-  if regulated deployments are expected. Today's releases are not built in
-  FIPS mode.
+  2026-11-19), lists ML-KEM among its approved algorithms. The project's
+  recommendation is to build it only if regulated deployments need it. It
+  would add build tooling, build time and binary size. Today's releases are
+  not built in FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
   ML-KEM-1024. rustls 0.23.46, which the server uses, does not have it.
   When rustls has it, whether to offer it by default will be measured and
