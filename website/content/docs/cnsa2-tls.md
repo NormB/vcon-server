@@ -18,7 +18,7 @@ Internet-Draft
 [draft-becker-cnsa2-tls-profile-06](https://datatracker.ietf.org/doc/html/draft-becker-cnsa2-tls-profile-06)
 (30 October 2026) profiles them:
 
-| | `hybrid` (the default) | `cnsa2` |
+| What | `hybrid` (the default) | `cnsa2` |
 |---|---|---|
 | Protocol | TLS 1.3, TLS 1.2 | TLS 1.3 only |
 | Cipher suites | TLS 1.3: AES-256-GCM, AES-128-GCM, ChaCha20-Poly1305; TLS 1.2 ECDHE suites | TLS_AES_256_GCM_SHA384 (0x1302) only |
