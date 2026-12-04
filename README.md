@@ -20,7 +20,7 @@ audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
 [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server).
 
-**Status: 0.4.21 released, not yet for production.** The `vcon` and
+**Status: 0.4.22 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -151,6 +151,10 @@ says which they are.
   catalogs move to schema version 13, PostgreSQL to 18, and an earlier
   release refuses a data directory this release has opened.
 - **Signed checkpoints of every audit log:** checked again at every start.
+- **A guide to the post-quantum key exchange:** each TLS connection's key
+  exchange, and how to check the agreed group.
+- **The CNSA 2.0 TLS profile:** `tls.profile = "cnsa2"` holds every
+  connection to TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87.
 
 ## Install
 

@@ -21,6 +21,21 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.21 to 0.4.22
+
+The upgrade is the binary alone. The catalogs stay at schema version 13,
+a PostgreSQL database at schema version 18, and the configuration is read
+as it was, so `vcon-server migrate` has nothing to do. Back up as
+[copy the data directory](#copy-the-data-directory) says, install 0.4.22
+and start it. To go back, install 0.4.21 again: it opens the same data.
+Release 0.4.21 refuses a configuration with `profile` in `[tls]`, so take
+that line out before you go back.
+
+Two things are different in 0.4.22: `tls.profile = "cnsa2"` holds every
+connection to the [CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md), and the
+default stays `hybrid`; a tenant whose catalog was put back from an older
+copy is answered 503 `audit-rolled-back`, not `unavailable`.
+
 ## From 0.4.20 to 0.4.21
 
 The upgrade is the binary alone. The catalogs stay at schema version 13,
@@ -798,7 +813,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.21
+NEW_VERSION=0.4.22
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

@@ -144,7 +144,7 @@ for the highest security level each application can support, which
 ML-KEM-1024 is, and for hybrids, which X25519MLKEM768 is, at the middle
 level.
 
-**On `main`, in no release yet:** the opt-in profile `tls.profile =
+**From 0.4.22:** the opt-in profile `tls.profile =
 "cnsa2"`, which holds every connection to TLS 1.3, TLS_AES_256_GCM_SHA384,
 ML-KEM-1024 and ML-DSA-87 and refuses S3 and a catalog in PostgreSQL at
 start; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). It needs

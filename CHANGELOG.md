@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.22] - 2026-12-04
+
 ### Added
 
 - **A guide to the post-quantum key exchange and how to check it.**
@@ -22,6 +24,14 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Refuses S3 and therefore a PostgreSQL catalog; no OCSP or
     revocation checks; the default stays `hybrid`.
   - Docs: [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/)
+
+### Changed
+
+- **Upgrading from 0.4.21 is the binary alone.**
+  - Effect: No catalog or database change; 0.4.21 opens the same data if
+    you go back, once `tls.profile` is out of the configuration.
+  - Docs: [From 0.4.21 to
+    0.4.22](https://vcon-server.com/docs/upgrading/#from-0-4-21-to-0-4-22)
 
 ### Fixed
 
@@ -1692,7 +1702,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.21...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.22...HEAD
+[0.4.22]: https://github.com/NormB/vcon-server/releases/tag/v0.4.22
 [0.4.21]: https://github.com/NormB/vcon-server/releases/tag/v0.4.21
 [0.4.20]: https://github.com/NormB/vcon-server/releases/tag/v0.4.20
 [0.4.19]: https://github.com/NormB/vcon-server/releases/tag/v0.4.19

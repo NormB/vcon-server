@@ -7,7 +7,7 @@ weight = 63
 group = "project"
 +++
 
-vcon-server 0.4.21 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.4.22 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -326,6 +326,15 @@ directory under `clients/` needs a row.
   `/admin/audit/` twins, serve them. A start refuses a tenant whose
   catalog was put back from an older copy with `audit-rolled-back`, and
   `vcon-server check` names it.
+- **A guide to the post-quantum key exchange**, from 0.4.22:
+  [Post-quantum TLS](@/docs/post-quantum-tls.md) lists the key exchange of
+  each TLS connection, what stays classical and where CNSA 2.0 differs, and
+  checks the agreed group.
+- **The CNSA 2.0 TLS profile**, from 0.4.22: `tls.profile = "cnsa2"` holds
+  every connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and
+  ML-DSA-87; the client file's `tls_profile` and `vcon-scale
+  --tls-profile` do the same for the clients. See
+  [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
 
 ## The PostgreSQL catalog preview
 
@@ -406,22 +415,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.21 does not have these:
-
-- **A guide to the post-quantum key exchange.**
-  [Post-quantum TLS](@/docs/post-quantum-tls.md) lists the key exchange of
-  each TLS connection, what stays classical and where CNSA 2.0 differs, and
-  checks the agreed group. It describes what 0.4.21 does; only the page is
-  new.
-- **The CNSA 2.0 TLS profile.** `tls.profile = "cnsa2"` holds every
-  connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and
-  ML-DSA-87; the client file's `tls_profile` and `vcon-scale
-  --tls-profile` do the same for the clients. See
-  [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
 
 ## Being built
 
