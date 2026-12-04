@@ -1089,6 +1089,73 @@ fn ok_hybrid_allows_s3() {
     );
 }
 
+/// The AWS SDK's credential requests (STS, SSO and the rest of its default
+/// chain) run on the same TLS settings as the S3 client, and are made only
+/// for it (`backend/s3.rs`, `shared_config`): the refusal says so.
+#[test]
+fn refuses_s3_naming_the_aws_credential_requests() {
+    let why = Profile::Cnsa2.refuse_s3("export.s3").expect_err("refused");
+    assert!(
+        why.contains("credential requests (STS, SSO"),
+        "the refusal names the credential requests: {why}"
+    );
+}
+
+/// An export to S3 has a way out of its own: a directory.
+#[test]
+fn refuses_an_s3_export_and_points_at_a_directory() {
+    let why = Profile::Cnsa2.refuse_s3("export.s3").expect_err("refused");
+    assert!(
+        why.contains("export to a directory") && !why.contains("data directory"),
+        "the export's way out: {why}"
+    );
+    let why = Profile::Cnsa2.refuse_s3("storage.s3").expect_err("refused");
+    assert!(
+        why.contains("keep the objects in the data directory"),
+        "the storage's way out: {why}"
+    );
+}
+
+/// What the S3 client and aws-config's default HTTPS client are built on
+/// (aws-smithy-runtime's `default_https_client` and aws-smithy-http-client's
+/// `CryptoMode::AwsLc` both take rustls's AWS-LC default) cannot meet the
+/// profile: it has no ML-KEM-1024. That is why both are refused, not held.
+#[test]
+fn edge_the_aws_sdk_provider_cannot_meet_cnsa2() {
+    let sdk = aws_lc_rs::default_provider();
+    assert!(
+        !sdk.kx_groups
+            .iter()
+            .any(|g| g.name() == NamedGroup::MLKEM1024),
+        "the AWS SDK's provider offers no ML-KEM-1024"
+    );
+    assert_ne!(
+        Profile::of(&sdk),
+        Some(Profile::Cnsa2),
+        "the AWS SDK's provider is not the cnsa2 provider"
+    );
+}
+
+#[test]
+fn refuses_a_postgres_catalog_under_cnsa2_and_says_why() {
+    let why = Profile::Cnsa2
+        .refuse_postgres_catalog()
+        .expect_err("refused");
+    assert!(
+        why.contains("catalog.backend = \"postgres\"") && why.contains("storage.objects = \"s3\""),
+        "names the catalog and the S3 objects it needs: {why}"
+    );
+}
+
+#[test]
+fn ok_hybrid_allows_a_postgres_catalog() {
+    assert_eq!(
+        Profile::Hybrid.refuse_postgres_catalog(),
+        Ok(()),
+        "hybrid allows a PostgreSQL catalog"
+    );
+}
+
 // ---- The configuration ----
 
 /// The least configuration, with `extra` added.
@@ -1188,10 +1255,11 @@ fn ok_hybrid_keeps_s3_storage() {
     assert!(parsed.is_ok(), "{parsed:?}");
 }
 
-/// A PostgreSQL catalog needs its objects in S3, which `cnsa2` refuses
-/// first: the refusal names the S3 table, the cause.
+/// A PostgreSQL catalog needs its objects in S3, which `cnsa2` refuses:
+/// the refusal names the catalog, so the operator is not sent from the S3
+/// refusal to the catalog's need for S3 and back.
 #[test]
-fn refuses_cnsa2_with_a_postgres_catalog_for_its_s3_objects() {
+fn refuses_cnsa2_with_a_postgres_catalog_by_the_catalog() {
     let refused = config(&format!(
         "{TLS_TABLE}profile = \"cnsa2\"\n\n[storage]\nobjects = \"s3\"\n\n[storage.s3]\n\
          bucket = \"b\"\nregion = \"us-east-1\"\n\n[catalog]\nbackend = \"postgres\"\n\n\
@@ -1200,8 +1268,23 @@ fn refuses_cnsa2_with_a_postgres_catalog_for_its_s3_objects() {
     ))
     .expect_err("refused");
     assert!(
-        refused.0.contains("storage.s3") && refused.0.contains("cnsa2"),
-        "{refused}"
+        refused.0.contains("catalog.backend = \"postgres\"") && refused.0.contains("cnsa2"),
+        "the refusal names the catalog and the profile: {refused}"
+    );
+}
+
+/// Without S3 a PostgreSQL catalog is refused for that too; under `cnsa2`
+/// the profile's refusal comes first, since adding S3 would not help.
+#[test]
+fn edge_a_postgres_catalog_without_s3_under_cnsa2_is_refused_by_the_profile() {
+    let refused = config(&format!(
+        "{TLS_TABLE}profile = \"cnsa2\"\n\n[catalog]\nbackend = \"postgres\"\n\n\
+         [catalog.postgres]\nhosts = [\"db.example.com\"]\ndbname = \"vcon\"\nuser = \"vcon_app\"\n"
+    ))
+    .expect_err("refused");
+    assert!(
+        refused.0.contains("tls.profile = \"cnsa2\""),
+        "the refusal names the profile: {refused}"
     );
 }
 
@@ -1853,9 +1936,9 @@ fn edge_each_tools_ca_certificate_says_ca_true() {
 fn edge_every_committed_certificate_is_ml_dsa_87_throughout() {
     use rustls::pki_types::pem::PemObject;
     for tool in ["openssl", "wolfclu"] {
-        for (cert, key) in [("server.pem", "server.key"), ("client.pem", "client.key")] {
+        for (pem_name, key_name) in [("server.pem", "server.key"), ("client.pem", "client.key")] {
             let mut chain: Vec<_> =
-                rustls::pki_types::CertificateDer::pem_slice_iter(&fixture(tool, cert))
+                rustls::pki_types::CertificateDer::pem_slice_iter(&fixture(tool, pem_name))
                     .collect::<Result<_, _>>()
                     .expect("the chain");
             chain.extend(
@@ -1863,11 +1946,10 @@ fn edge_every_committed_certificate_is_ml_dsa_87_throughout() {
                     .collect::<Result<Vec<_>, _>>()
                     .expect("the CA"),
             );
-            let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&fixture(tool, key))
+            let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&fixture(tool, key_name))
                 .expect("the key");
-            Profile::Cnsa2
-                .check_identity(&chain, &key)
-                .unwrap_or_else(|why| panic!("{tool} {cert}: {why}"));
+            let held = Profile::Cnsa2.check_identity(&chain, &key);
+            assert!(held.is_ok(), "{tool} {pem_name} is ML-DSA-87 throughout");
         }
     }
 }

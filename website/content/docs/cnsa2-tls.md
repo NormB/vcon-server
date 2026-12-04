@@ -7,10 +7,11 @@ weight = 43
 group = "how-to"
 +++
 
-By default (`tls.profile = "hybrid"`) the server and its clients agree the
-hybrid key exchange X25519MLKEM768 with any peer that has it, and fall back
-to X25519, secp256r1 or secp384r1 with one that does not. Certificates are
-ECDSA, RSA or Ed25519, and TLS 1.2 is still allowed.
+By default (`tls.profile = "hybrid"`) every TLS connection the server and
+its clients make offers the hybrid key exchange X25519MLKEM768 first, and
+the server's listeners agree on it with a client that lists it first; a
+peer without it agrees on X25519, secp256r1 or secp384r1. Certificates are
+ECDSA, RSA, Ed25519 or ML-DSA, and TLS 1.2 is still allowed.
 
 `tls.profile = "cnsa2"` holds every connection to the algorithms of the
 NSA's Commercial National Security Algorithm Suite 2.0 for TLS, as the
@@ -23,9 +24,10 @@ Internet-Draft
 | Protocol | TLS 1.3, TLS 1.2 | TLS 1.3 only |
 | Cipher suites | TLS 1.3: AES-256-GCM, AES-128-GCM, ChaCha20-Poly1305; TLS 1.2 ECDHE suites | TLS_AES_256_GCM_SHA384 (0x1302) only |
 | Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1 | ML-KEM-1024 (0x0202) only |
-| Signatures, certificates and keys | ECDSA, RSA, Ed25519 | ML-DSA-87 (0x0906) only, at both ends and in every certificate of the chain |
+| Signatures, certificates and keys | ECDSA, RSA, Ed25519, ML-DSA-44, ML-DSA-65, ML-DSA-87 | ML-DSA-87 (0x0906) only, at both ends and in every certificate of the chain |
 | Early data (0-RTT) | none | none |
 | S3 storage and export | yes | refused at start |
+| A catalog in PostgreSQL | yes | refused at start |
 
 Each list under `cnsa2` holds one item, so there is nothing to fall back to:
 a peer that lacks one of them gets no connection, and the refusal names the
@@ -43,10 +45,10 @@ with OpenSSL 3.5.9 and curl 8.14.1, the versions in Debian 13 (trixie) on
 
 Use `cnsa2` when a policy requires CNSA 2.0 algorithms on every connection,
 and every peer can meet them: every client of the API, the MCP proxy and
-the TUI, and every load generator. A peer with `cnsa2` of its own, such as
-another vcon-server, a vcon-scale run with `--tls-profile cnsa2`, or
-sipnab's `cnsa2` TLS profile, meets it; so do OpenSSL 3.5 or later and
-wolfSSL 5.9.4, configured as [check it](#check-it) shows.
+the TUI, and every load generator. A client with `cnsa2` of its own, such
+as `vcon-server mcp` or `tui` with `tls_profile = "cnsa2"`, or a vcon-scale
+run with `--tls-profile cnsa2`, meets it; so do OpenSSL 3.5 and wolfSSL
+5.9.4, configured as [check it](#check-it) shows.
 
 The draft's section 5 lets a CNSA 2.0 end also serve peers that are not
 compliant; it requires the session to fail "if interoperability with
@@ -63,31 +65,24 @@ Keep `hybrid` when:
 - **You want a classical algorithm beside the post-quantum one.** `cnsa2`
   is ML-KEM and ML-DSA alone. If a flaw in ML-KEM or ML-DSA were found, its
   traffic would have nothing else protecting it, while `hybrid`'s
-  X25519MLKEM768 keeps X25519 beside ML-KEM-768. The Cryptographic
-  Interoperability Research Group's
+  X25519MLKEM768 keeps X25519 beside ML-KEM-768. The Cryptography
+  Incident Review Group's
   [first statement, an initial assessment of findings on lattice cryptography](https://cirg.org/statements/1/)
-  (dated November 30, 2026, on findings shared with several of its authors
+  (dated November 30, 2026, on findings shared with several of its members
   on November 16, 2026), weighs both ways. It recommends "that those
   adopting the current NIST standards choose the highest security level
   each application can support": ML-KEM-1024 and ML-DSA-87 are the highest
   levels of ML-KEM and ML-DSA, which `cnsa2` takes. It also encourages
   "hybrids that combine schemes based on different mathematical
   foundations": `cnsa2` gives up the X25519 hedge that `hybrid` keeps.
-- **The objects are in S3, or you export to S3.** The S3 client runs on the
-  AWS SDK's own TLS settings, which cannot be held to the profile, so the
-  server refuses to start with `tls.profile = "cnsa2"` and a `[storage.s3]`
-  or `[export.s3]` table. The AWS SDK's credential requests (STS, SSO and
-  the others of its default chain) are made only for S3, so under `cnsa2`
-  none is made. A
-  PostgreSQL catalog needs its objects in S3, so it cannot be used under
-  `cnsa2` either: the server refuses to start with one. The PostgreSQL
-  client itself is held to the profile. A PostgreSQL server for it would
-  need ML-KEM-1024 as a group: PostgreSQL 18 with OpenSSL 3.5 agrees it
-  with `ssl_groups = 'MLKEM1024'` (measured with PostgreSQL 18.7 and
-  OpenSSL 3.5.9, an ML-DSA-87 certificate and TLS_AES_256_GCM_SHA384),
-  while PostgreSQL 17 refuses to start with `ssl_ecdh_curve = 'MLKEM1024'`
-  (`FATAL:  ECDH: unrecognized curve name: MLKEM1024`, measured with
-  17.12).
+- **The objects are in S3, you export to S3, or the catalog is in
+  PostgreSQL.** The S3 client runs on the AWS SDK's own TLS settings, which
+  cannot be held to the profile, and so do the AWS SDK's credential requests
+  (STS, SSO and the others of its default chain), which are made only for
+  S3. The server refuses to start with `tls.profile = "cnsa2"` and a
+  `[storage.s3]` or `[export.s3]` table, or with
+  `catalog.backend = "postgres"`, since a catalog in PostgreSQL needs its
+  objects in S3.
 - **You need a publicly trusted certificate.** See
   [Let's Encrypt](#let-s-encrypt).
 
@@ -165,13 +160,13 @@ offline, or delete it once the certificates are made.
    openssl x509 -req -in cnsa2.csr -CA cnsa2-ca.pem -CAkey cnsa2-ca.key -days 825 \
      -copy_extensions copyall -out cnsa2-cert.pem 2>/dev/null
    openssl verify -CAfile cnsa2-ca.pem cnsa2-cert.pem
-   openssl x509 -in cnsa2-cert.pem -noout -text | grep -E "Signature Algorithm|Public Key Algorithm" | sort -u
+   openssl x509 -in cnsa2-cert.pem -noout -text | grep -oE "(Signature|Public Key) Algorithm: .*" | LC_ALL=C sort -u
    ```
 
    ```text
    cnsa2-cert.pem: OK
-       Signature Algorithm: ML-DSA-87
-               Public Key Algorithm: ML-DSA-87
+   Public Key Algorithm: ML-DSA-87
+   Signature Algorithm: ML-DSA-87
    ```
 
 4. Install the certificate and key for the server, readable by `vcon` only,
@@ -188,9 +183,6 @@ offline, or delete it once the certificates are made.
    With an intermediate CA, put the server's certificate first in
    `cnsa2-cert.pem` and the intermediate after it. Every certificate of
    that chain must be ML-DSA-87.
-
-A client certificate, for the PostgreSQL client's `client_cert_file`, is
-made the same way, with `extendedKeyUsage=clientAuth` and the client's name.
 
 ### With wolfCLU
 
@@ -398,7 +390,7 @@ with the requirement the client failed:
 
 <!-- docs-test: only systemd -->
 ```sh
-sudo journalctl -u vcon-server -o cat | grep -o 'requirement=.*' | sort -u
+sudo journalctl -u vcon-server -o cat | grep -o 'requirement=.*' | LC_ALL=C sort -u
 ```
 
 ```text
@@ -409,8 +401,9 @@ requirement="CNSA 2.0 requires the key-exchange group ML-KEM-1024 (0x0202)"
 ### On the wire, with tshark
 
 To see the group and the cipher suite in the packets, capture the
-handshake on the server's host for 30 seconds while a client connects,
-and read the ServerHello (one line for each connection). The group's number is 514 (0x0202, ML-KEM-1024) and the cipher
+handshake on the server's host for 30 seconds while a client connects, and
+read each ServerHello: one line for each connection made in those 30
+seconds. The group's number is 514 (0x0202, ML-KEM-1024) and the cipher
 suite's 0x1302 (TLS_AES_256_GCM_SHA384):
 
 <!-- docs-test: skip a capture needs tshark and the right to capture, which the scenarios do not have -->
@@ -451,8 +444,8 @@ printf '%s\n' \
 vcon-server
 ```
 
-Without `tls_profile`, the client offers the hybrid groups and ECDSA, RSA
-and Ed25519 signatures, and the server refuses it:
+Without `tls_profile`, the client offers the hybrid groups, none of which
+is ML-KEM-1024, and the server refuses it:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -578,7 +571,8 @@ TLS_AES_256_GCM_SHA384 (0x1302), ML-KEM-1024 (0x0202) or ML-DSA-87
 |---|---|---|
 | The server does not start: `the TLS certificate or key (tls.cert, tls.key) cannot be used with tls.profile: CNSA 2.0 requires ML-DSA-87 (0x0906) for every certificate, key and handshake signature; certificate 1 of the chain (the leaf) is signed with ECDSA with SHA-256` | `tls.cert` is still the ECDSA certificate, or one certificate of the chain is not ML-DSA-87. The number counts from the leaf | Install an ML-DSA-87 chain, as in [make ML-DSA-87 certificates](#make-ml-dsa-87-certificates-with-openssl) |
 | The server does not start: `… the private key is ECDSA P-256` | `tls.key` is not the certificate's ML-DSA-87 key | Point `tls.key` at the ML-DSA-87 key |
-| The server does not start: `tls.profile = "cnsa2" cannot be used with [storage.s3]` (or `[export.s3]`) | The S3 client cannot be held to the profile | Keep the objects in the data directory, or stay on `hybrid` |
+| The server does not start: `tls.profile = "cnsa2" cannot be used with [storage.s3]` (or `[export.s3]`) | The S3 client, and the AWS SDK's credential requests made for it, cannot be held to the profile | Keep the objects in the data directory (for `[export.s3]`, export to a directory), or stay on `hybrid` |
+| The server does not start: `tls.profile = "cnsa2" cannot be used with catalog.backend = "postgres"` | A catalog in PostgreSQL needs its objects in S3 | Keep the catalog in the data directory (`catalog.backend = "local"`), or stay on `hybrid` |
 | The server does not start: `tls.profile: "…" is not "hybrid" or "cnsa2"` | A misspelled profile | Write `"hybrid"` or `"cnsa2"` |
 | `curl: (35) TLS connect error: … alert handshake failure` | The client offers no ML-KEM-1024, no TLS_AES_256_GCM_SHA384, or no ML-DSA-87 signature. curl with OpenSSL 3.5 offers X25519MLKEM768 and not ML-KEM-1024 by default | `--curves MLKEM1024` with a curl built with OpenSSL 3.5 or later |
 | `curl: (35) TLS connect error: … alert protocol version` | The client asks for TLS 1.2 | Allow TLS 1.3 |

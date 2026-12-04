@@ -491,6 +491,11 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         Some(text) => crate::tls::Profile::parse(text)
             .map_err(|why| ConfigError(format!("tls.profile: {why}")))?,
     };
+    // A catalog in PostgreSQL needs S3, which not every profile allows: its
+    // refusal comes first, naming the catalog (crate::tls).
+    if raw.catalog.backend.as_deref() == Some("postgres") {
+        tls_profile.refuse_postgres_catalog().map_err(ConfigError)?;
+    }
     let storage = storage(raw.storage)?;
     // The S3 client cannot be held to every profile (crate::tls).
     if matches!(storage.objects, ObjectStore::S3(_)) {

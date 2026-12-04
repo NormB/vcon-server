@@ -52,7 +52,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `master_key` | File holding the 32-byte master key | required |
 | `tls.cert` | PEM certificate chain | required |
 | `tls.key` | PEM private key | required |
-| `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`, or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
+| `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`, or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3 and a catalog in PostgreSQL; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
 | `operator.listen` | Address and port of the operator listener, such as `127.0.0.1:8444`. With it, this address serves operator keys only and `listen` serves tenant keys only (see [the operator listener](@/docs/operator-listener.md)) | none: `listen` serves both |
 | `operator.tls.cert` | PEM certificate chain the operator listener presents; set together with `operator.tls.key` | `tls.cert` |
 | `operator.tls.key` | PEM private key of the operator listener; set together with `operator.tls.cert` | `tls.key` |

@@ -55,7 +55,8 @@ first, and its listeners agree on it with a client that lists it first; a
 peer without it gets a classical group: see
 [post-quantum TLS](@/docs/post-quantum-tls.md). With `tls.profile =
 "cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
-ML-KEM-1024 and ML-DSA-87 only, and S3 is refused
+ML-KEM-1024 and ML-DSA-87 only, and S3 and a catalog in PostgreSQL are
+refused
 ([the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)). Tokens are compared by their SHA-256; the server
 never stores a token. With its objects in an
 [S3 bucket](@/docs/s3-storage.md), the server reaches the bucket over TLS
