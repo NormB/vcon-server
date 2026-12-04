@@ -32,8 +32,8 @@ Every TLS connection the server accepts or makes offers the hybrid key
 exchange X25519MLKEM768 first: X25519 combined with ML-KEM-768, the
 NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for
 TLS 1.3. A peer without it agrees on a classical group, X25519 or an ECDHE
-curve, and the connection goes ahead. The hybrid group keeps recorded
-traffic from being decrypted later by a quantum computer; the certificates
+curve, and the connection goes ahead. The hybrid group protects recorded
+traffic against decryption later by a quantum computer; the certificates
 and their signatures stay classical.
 [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/) lists each connection and
 how to check the group a connection agreed.

@@ -18,14 +18,16 @@ It applies from release 0.4.21.
   attacker has to break both to learn the keys. ML-KEM-768 is the key
   encapsulation that NIST standardized in FIPS 203; RFC 10024 defines the
   hybrid for TLS 1.3, with the code point 4588 (`0x11EC`).
-- **What it protects.** Someone who records the traffic today cannot
-  decrypt it later with a quantum computer, as they could with a key agreed
-  by X25519 or another elliptic curve alone ("harvest now, decrypt later").
+- **What it protects.** Traffic recorded today, against decryption later
+  with a quantum computer ("harvest now, decrypt later"). A key agreed by
+  X25519 or another elliptic curve alone is exposed to that; to learn a key
+  agreed by the hybrid group, an attacker also has to break ML-KEM-768.
   It protects the confidentiality of what the connection carries: tokens,
   vCons, and the PostgreSQL catalog's queries.
 - **What stays classical.** The certificates (RSA or ECDSA) and their
   signatures. A signature is checked during the handshake, so a recording
-  gives an attacker nothing to forge later. TLS 1.2 has no hybrid group, so
+  gives an attacker nothing to forge later. See
+  [certificates and compatible peers](#certificates-and-compatible-peers). TLS 1.2 has no hybrid group, so
   a TLS 1.2 connection uses a classical group.
 - **The fallback.** A peer without the hybrid group, such as a client built
   on OpenSSL before 3.5, agrees on X25519, secp256r1 or secp384r1, and the
@@ -41,7 +43,7 @@ It applies from release 0.4.21.
   "At present, ML-KEM is believed to be secure, even against adversaries
   who possess a quantum computer."
 - The IETF published
-  [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024), the hybrid key
+  [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html), the hybrid key
   agreements for TLS 1.3 that include X25519MLKEM768, as a Proposed
   Standard in August 2026.
 - NIST published the final
@@ -61,6 +63,35 @@ It applies from release 0.4.21.
 A classical TLS connection is not known to be broken today: no quantum
 computer that can break X25519 is known to exist. The hybrid group is
 about traffic recorded now and kept.
+
+## Certificates and compatible peers
+
+The key exchange does not depend on the certificate's type: the steps
+below agree on X25519MLKEM768 with the ECDSA certificate of
+[getting started](@/docs/getting-started.md).
+
+- **Let's Encrypt.** Its
+  [plans of 2026-12-03](https://letsencrypt.org/2026/12/03/crypto-algorithms)
+  say it issues ECDSA (P-256, P-384) and RSA certificates, and recommend
+  that ACME clients ask for P-384 when they ask for ECDSA. Those
+  certificates work with the hybrid group
+  ([get a Let's Encrypt certificate](@/docs/lets-encrypt.md)). It does not
+  issue ML-DSA certificates yet, and aims to make ML-DSA Merkle Tree
+  Certificates generally available in early February 2027.
+- **OpenSSL.** OpenSSL 3.5.0 (2025-04-08) added ML-KEM, ML-DSA and
+  SLH-DSA. Its [release notes](https://www.openssl-library.org/news/openssl-3.5-notes/)
+  say its default TLS groups "include and prefer hybrid PQC KEM groups" and
+  its default key shares are X25519MLKEM768 and X25519. So a client on
+  OpenSSL 3.5 or later with its defaults agrees on X25519MLKEM768 with the
+  server; one on OpenSSL 3.4 or earlier agrees on X25519.
+- **wolfSSL.** wolfSSL 5.9.4 (2026-09-27) names the TLS groups
+  X25519MLKEM768 (4588), SecP384r1MLKEM1024 (4589) and ML-KEM-1024 (514)
+  in its `wolfssl/ssl.h`, and its `configure` builds ML-KEM by default
+  unless SHA-3 or SHAKE is turned off.
+  wolfCLU 0.2.0 (2026-05-28) makes certificates that carry a conventional
+  and a post-quantum signature, and signs and verifies with ML-DSA.
+  wolfSSL is licensed GPL-3.0; vcon-server does not link it, and talks to a
+  wolfSSL peer over TLS only.
 
 ## CNSA 2.0
 
@@ -87,7 +118,11 @@ a hybrid group keeps, so the connection rests on ML-KEM alone. The
 encourages "hybrids that combine schemes based on different mathematical
 foundations".
 
-**Planned:** an opt-in `cnsa2` TLS profile. No release has it yet.
+**Planned:** an opt-in `cnsa2` TLS profile. No release has it yet. A
+`cnsa2` deployment needs ML-DSA-87 certificates from a private CA:
+OpenSSL 3.5 and later make them (`openssl req -x509 -newkey ML-DSA-87`).
+Let's Encrypt does not issue ML-DSA certificates yet (see
+[certificates and compatible peers](#certificates-and-compatible-peers)).
 
 Two options are recorded and not approved to build:
 
