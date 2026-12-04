@@ -14,7 +14,7 @@ CI_ONLY that a hook runs, or that no workflow runs any more, is refused, so
 the list holds no stale line.
 
 A script is compared with its subcommand, when the first argument is one
-(a word of lower-case letters): `scripts/clippy_features.py run`, which the
+(words of lower-case letters joined by hyphens, as `check-refs`): `scripts/clippy_features.py run`, which the
 hook runs, does not cover `scripts/clippy_features.py check`. Options are
 not compared: `scripts/check_style.py --walk` in the hook covers
 `scripts/check_style.py` in CI. What follows a script in WRAPPERS is the
@@ -36,12 +36,12 @@ WORKFLOWS = ".github/workflows"
 ACTIONS = ".github/actions"
 
 # Scripts whose first argument is no subcommand: another command
-# (retry.sh), the names of packages (dnf_install.py).
-WRAPPERS = ("scripts/retry.sh", "scripts/dnf_install.py")
+# (retry.sh).
+WRAPPERS = ("scripts/retry.sh",)
 
 # A script of scripts/ in a shell text, and the argument after it.
 COMMAND = re.compile(r"(?<![A-Za-z0-9_.-])scripts/([A-Za-z0-9_-]+\.(?:py|sh))(?![A-Za-z0-9_.-])[\"']?(?:[ \t]+([^\s;|&<>()\"']+))?")
-SUBCOMMAND = re.compile(r"[a-z]+")
+SUBCOMMAND = re.compile(r"[a-z]+(?:-[a-z]+)*")
 COMMENT = re.compile(r"(?:^|\s)#.*$")
 # A git hook's file name: words of lower-case letters joined by hyphens.
 HOOK_NAME = re.compile(r"[a-z]+(?:-[a-z]+)*")
@@ -87,12 +87,11 @@ CI_ONLY = {
     # Steps that prepare or describe a CI job and check nothing of a commit.
     "scripts/retry.sh": "repeats a download of a CI job; the hook downloads nothing",
     "scripts/fetch-pinned.sh": "downloads a pinned file for a CI job",
-    "scripts/apt-mirror-setup.sh": "configures apt on the runner or in a container",
-    "scripts/apt-get-retry.sh": "is installed as apt-get in the release smoke job's container; the hook runs its tests, scripts/test_apt_get_retry.py",
-    "scripts/dnf_install.py": "installs packages in the release build container",
     "scripts/release-build-env.sh": "prepares the release build container",
     "scripts/ci_images.py matrix": "lists the build jobs of the CI images; the hook runs its tests, scripts/test_ci_images.py",
     "scripts/ci_images.py recipe": "prints the label a CI image is built with; the hook runs its tests",
+    "scripts/ci_images.py check-refs": "checks the references to the CI images; the hook runs the same rule on the tree through scripts/test_ci_images.py",
+    "scripts/ci_images.py check-labels": "reads each pinned CI image's label from the registry",
     "scripts/reproducible-build.sh build": "builds the release binary",
     "scripts/release_notes.py": "writes the text of a GitHub release",
     "scripts/published_metrics.py": "derives the home page's numbers from the output of a CI run",

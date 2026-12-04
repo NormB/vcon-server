@@ -736,15 +736,15 @@ jobs:
           set -euo pipefail
           scripts/test-retry.sh
           python3 -I scripts/test_workflow_downloads.py
-          python3 -I scripts/test_dnf_install.py
-          python3 -I scripts/test_apt_mirror_setup.py
-          python3 -I scripts/test_apt_get_retry.py
           python3 -I scripts/test_wait_for_s3.py
           python3 -I scripts/test_fetch_pinned.py
       # The CI images' table, build matrix, recipe label and the rules for
       # the references to them (scripts/ci_images.py).
       - name: The CI images
-        run: python3 -I scripts/test_ci_images.py
+        run: |
+          set -euo pipefail
+          python3 -I scripts/test_ci_images.py
+          python3 -I scripts/ci_images.py check-refs
       # A tag or a branch can be moved to other code; a commit id cannot
       # (scripts/check_action_pins.py).
       - name: Every action is pinned by commit
@@ -860,6 +860,21 @@ jobs:
       # Which pushes run the hook tests in the push hook (scripts/hook_tests.py).
       - name: A push that changes what the hook tests read runs them
         run: python3 -I scripts/test_hook_tests.py
+
+  # Each CI image the workflows and the how-to runner pin carries the
+  # recipe label of this tree's Dockerfile and target, on both platforms:
+  # a Dockerfile change without a new build and digest fails here
+  # (scripts/ci_images.py; the images are public, so nothing logs in).
+  ci-images:
+    name: ci images
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Each pinned image was built from this tree
+        run: python3 -I scripts/ci_images.py check-labels
 
   hooks:
     name: git hooks
@@ -1288,7 +1303,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz]
+    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

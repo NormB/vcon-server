@@ -99,135 +99,36 @@ class Playwright(unittest.TestCase):
 
 
 class Dnf(unittest.TestCase):
+    """No job installs a package with dnf: the CI images hold them
+    (.github/images/), so no run reads a distribution's mirror."""
+
+    SAID = "dnf install in a job: its packages belong in a CI image (.github/images/)"
+
     def test_a_bare_dnf_install_is_found(self):
-        self.assertEqual(
-            found("        run: dnf install -y git-core\n"),
-            [".github/workflows/x.yml:1: dnf install outside scripts/dnf_install.py, which tries a second source"],
-        )
+        self.assertEqual(found("        run: dnf install -y git-core\n"), [f".github/workflows/x.yml:1: {self.SAID}"])
+
+    def test_yum_and_microdnf_are_found_too(self):
         self.assertEqual(len(found("            yum install -y jq\n            microdnf install -y jq\n")), 2)
 
-    def test_dnf_through_the_rule_passes(self):
-        self.assertEqual(found("        run: python3 -I scripts/dnf_install.py git-core\n"), [])
-        self.assertEqual(found("python3 -I scripts/dnf_install.py gcc make perl-core >&2\n", "scripts/x.sh"), [])
-
-    def test_dnf_through_the_retry_script_cleaning_metadata_is_found(self):
-        # The rule until 2026-11-11, when five such tries read the same
-        # mirror's bad repomd.xml: cleaning does not change the mirror.
-        self.assertEqual(len(found("          RETRY_BETWEEN='dnf clean metadata' scripts/retry.sh dnf install -y jq\n")), 1)
-        self.assertEqual(len(found("RETRY_BETWEEN='dnf clean metadata' scripts/retry.sh \\\n  dnf install -y jq\n", "scripts/x.sh")), 1)
-
-    def test_dnf_through_the_retry_script_without_cleaning_is_found(self):
+    def test_dnf_through_the_retry_script_is_found(self):
         self.assertEqual(len(found("          scripts/retry.sh dnf install -y jq\n")), 1)
-
-    def test_cleaning_once_without_a_retry_is_found(self):
-        self.assertEqual(len(found("          dnf clean metadata && dnf install -y jq\n")), 1)
-
-    def test_an_inline_loop_that_cleans_metadata_is_found(self):
-        # The step that failed: before the checkout, where no script exists.
-        line = "        run: for i in 1 2 3 4 5; do dnf install -y git-core && break; [ \"$i\" = 5 ] && exit 1; dnf clean metadata; sleep $((i * 10)); done\n"
-        self.assertEqual(len(found(line)), 1)
 
     def test_an_install_with_options_before_the_word_is_found(self):
         self.assertEqual(len(found("          dnf -y --setopt=install_weak_deps=False install jq\n")), 1)
 
+    def test_a_shell_script_s_dnf_install_is_found(self):
+        self.assertEqual(found("dnf install -y gcc\n", "scripts/x.sh"), [f"scripts/x.sh:1: {self.SAID}"])
+
     def test_dnf_commands_that_install_nothing_pass(self):
         self.assertEqual(found("          dnf clean metadata\n          dnf --version\n          rpm -q dnf\n"), [])
 
-    def test_a_step_that_names_the_rule_and_also_runs_dnf_is_found(self):
-        self.assertEqual(len(found("          python3 -I scripts/dnf_install.py jq || dnf install -y jq\n")), 1)
+    def test_a_comment_naming_a_dnf_install_passes(self):
+        self.assertEqual(found("          # dnf install -y jq\n"), [])
 
-    def test_the_rule_is_counted_where_it_is_called(self):
-        text = "      - run: python3 -I scripts/dnf_install.py git-core\n      # python3 -I scripts/dnf_install.py git-core\n      - name: python3 -I scripts/dnf_install.py jq\n"
-        self.assertEqual(check.dnf_rule_calls(text), 1)
-        self.assertEqual(check.dnf_rule_calls("      - run: echo dnf_install\n"), 0)
-
-    def test_a_tree_with_fewer_calls_of_the_rule_than_the_floor_fails(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / "scripts").mkdir()
-            (root / ".github/workflows/release.yml").write_text("    steps:\n      - run: python3 -I scripts/dnf_install.py git-core\n", encoding="utf-8")
-            problems = check.check(root)
-            (root / "scripts/x.sh").write_text("python3 -I scripts/dnf_install.py gcc\n", encoding="utf-8")
-            enough = check.check(root)
-        self.assertTrue(any("found 1 installs through scripts/dnf_install.py; expected at least 2" in p for p in problems), problems)
-        self.assertFalse(any("scripts/dnf_install.py" in p for p in enough), enough)
-
-    def test_the_real_tree_calls_the_rule_at_each_known_place(self):
+    def test_the_real_tree_installs_nothing_with_dnf(self):
         root = HERE.parent
-        calls = {p.relative_to(root).as_posix(): check.dnf_rule_calls(p.read_text(encoding="utf-8")) for p in check.files(root)}
-        self.assertEqual(
-            {k: v for k, v in calls.items() if v},
-            {".github/workflows/release.yml": 1, "scripts/release-build-env.sh": 1},
-        )
-        # Both build jobs prepare their container with that script.
-        for name in ("release.yml", "reproducible.yml"):
-            self.assertIn("run: bash scripts/release-build-env.sh\n", (root / ".github/workflows" / name).read_text(encoding="utf-8"), name)
-        self.assertTrue((root / "scripts/dnf_install.py").is_file())
-
-    def test_the_whole_check_reports_a_run_step_before_a_container_job_s_checkout(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / ".github/workflows").mkdir(parents=True)
-            text = "jobs:\n  build:\n" + self.IN_CONTAINER + "    steps:\n      - run: echo hello\n" + self.CHECKOUT
-            (root / ".github/workflows/release.yml").write_text(text, encoding="utf-8")
-            problems = check.check(root)
-        self.assertIn(".github/workflows/release.yml:6: a run step before the job's checkout: no repository script exists there", problems)
-
-    def test_no_job_runs_a_command_before_its_checkout_in_an_almalinux_container(self):
-        # A step before the checkout cannot use a repository script, so it
-        # could only install from one source.
-        root = HERE.parent
-        for name in ("release.yml", "reproducible.yml"):
-            text = (root / ".github/workflows" / name).read_text(encoding="utf-8")
-            self.assertEqual(check.runs_before_checkout(name, text), [])
-
-    CHECKOUT = "      - uses: actions/checkout@0000000000000000000000000000000000000000 # v7\n"
-    IN_CONTAINER = "    container:\n      image: almalinux:9\n"
-
-    def test_a_run_step_before_the_checkout_is_found(self):
-        text = "jobs:\n  build:\n" + self.IN_CONTAINER + "    steps:\n      - name: Install git\n        run: echo hello\n" + self.CHECKOUT + "      - run: echo after\n"
-        self.assertEqual(check.runs_before_checkout("x.yml", text), ["x.yml:6: a run step before the job's checkout: no repository script exists there"])
-
-    def test_a_container_named_on_one_line_or_below_the_steps_counts(self):
-        early = "    steps:\n      - run: echo hello\n" + self.CHECKOUT
-        self.assertEqual(len(check.runs_before_checkout("x.yml", "jobs:\n  build:\n    container: almalinux:9\n" + early)), 1)
-        self.assertEqual(len(check.runs_before_checkout("x.yml", "jobs:\n  build:\n" + early + self.IN_CONTAINER)), 1)
-        # A comment at the margin between the two keys ends nothing.
-        self.assertEqual(len(check.runs_before_checkout("x.yml", "jobs:\n  build:\n    container: almalinux:9\n# why\n" + early)), 1)
-
-    def test_a_job_on_the_runner_s_own_system_may_run_commands_first(self):
-        text = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello\n" + self.CHECKOUT
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_another_job_s_container_does_not_count(self):
-        text = "jobs:\n  a:\n" + self.IN_CONTAINER + "    steps:\n" + self.CHECKOUT + "  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo b\n" + self.CHECKOUT
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_a_container_named_in_a_comment_or_under_services_does_not_count(self):
-        text = "jobs:\n  b:\n    # container: almalinux:9\n    services:\n      db:\n        container: x\n    steps:\n      - run: echo b\n" + self.CHECKOUT
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_a_job_with_no_checkout_may_run_commands(self):
-        text = "jobs:\n  build:\n" + self.IN_CONTAINER + "    steps:\n      - run: echo hello\n"
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_a_uses_step_before_the_checkout_passes(self):
-        text = "jobs:\n  build:\n" + self.IN_CONTAINER + "    steps:\n      - uses: actions/setup-node@0000000000000000000000000000000000000000 # v6\n" + self.CHECKOUT + "      - run: echo after\n"
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_a_run_step_between_two_checkouts_passes(self):
-        # The build jobs: files first, then git through the rule, then the
-        # checkout that keeps .git.
-        text = "jobs:\n  build:\n" + self.IN_CONTAINER + "    steps:\n" + self.CHECKOUT + "      - run: python3 -I scripts/dnf_install.py git-core\n" + self.CHECKOUT
-        self.assertEqual(check.runs_before_checkout("x.yml", text), [])
-
-    def test_each_job_s_steps_are_judged_on_their_own(self):
-        text = (
-            "jobs:\n  a:\n" + self.IN_CONTAINER + "    steps:\n" + self.CHECKOUT + "      - run: echo a\n"
-            "  b:\n" + self.IN_CONTAINER + "    steps:\n      - run: echo b\n      - run: echo c\n" + self.CHECKOUT
-        )
-        self.assertEqual([p.split(":")[1] for p in check.runs_before_checkout("x.yml", text)], ["12", "13"])
+        found_any = [p for path in check.files(root) for p in check.unretried(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")) if "dnf install" in p]
+        self.assertEqual(found_any, [])
 
 
 class Apt(unittest.TestCase):
@@ -238,188 +139,85 @@ class Apt(unittest.TestCase):
         self.assertEqual(found("            apt-get -o Acquire::Retries=5 update -qq\n"), [])
 
 
-class AptMirrors(unittest.TestCase):
-    """apt's retries ask the same host again. A container's image names one
-    host for each source, so an apt-get there comes after
-    scripts/apt-mirror-setup.sh, which gives apt a list of hosts: release.yml's
-    smoke job ran apt-get in debian:12 and ubuntu:22.04 against one host until
-    2026-11-11, the failure the how-to runner had on 2026-11-10."""
+class ContainerApt(unittest.TestCase):
+    """A job that runs in a container runs a CI image that holds its
+    packages (.github/images/): an apt-get update or install there would
+    read a distribution's mirror on every run. A job on a runner's own
+    system keeps the runner image's packages and sources."""
 
-    JOB = "jobs:\n  smoke:\n    container:\n      image: debian:12\n    steps:\n"
-    ON_A_RUNNER = "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n"
-    SETUP = "          bash scripts/apt-mirror-setup.sh\n"
-    UPDATE = "          apt-get -o Acquire::Retries=3 update -qq\n"
-    INSTALL = "          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq curl >/dev/null\n"
-    SAID = "apt-get before scripts/apt-mirror-setup.sh: its apt reads each source from one host"
+    SAID = "apt-get in a job that runs in a container: its packages belong in its CI image (.github/images/)"
+    IN_CONTAINER = "    container:\n      image: x@sha256:00\n"
+    UPDATE = "          timeout 60 apt-get -o Acquire::Retries=3 update\n"
+    INSTALL = "          timeout 60 apt-get -o Acquire::Retries=3 install -y curl\n"
+
+    def job(self, *lines, container=True, name="build"):
+        return f"  {name}:\n" + (self.IN_CONTAINER if container else "    runs-on: ubuntu-24.04\n") + "    steps:\n      - run: |\n" + "".join(lines)
 
     def problems(self, text, path=".github/workflows/x.yml"):
-        return check.apt_outside_rule(path, text)
+        return check.apt_in_container(path, text)
 
-    def step(self, *lines):
-        return "      - name: Install\n        run: |\n" + "".join(lines)
-
-    # Success.
-
-    def test_an_apt_get_after_the_setup_in_its_step_passes(self):
-        self.assertEqual(self.problems(self.JOB + self.step(self.SETUP, self.UPDATE, self.INSTALL)), [], "setup, update, install")
-
-    def test_an_apt_get_after_the_setup_in_an_earlier_step_of_its_job_passes(self):
-        text = self.JOB + "      - run: bash scripts/apt-mirror-setup.sh\n" + self.step(self.UPDATE, self.INSTALL)
-        self.assertEqual(self.problems(text), [], "the setup in a step of its own")
-
-    def test_an_apt_get_on_a_runner_s_own_system_passes(self):
-        self.assertEqual(self.problems(self.ON_A_RUNNER + self.step(self.UPDATE, self.INSTALL)), [], "a job with no container")
-
-    def test_the_setup_with_options_counts(self):
-        text = self.JOB + self.step("          bash scripts/apt-mirror-setup.sh --timeout 10\n", self.UPDATE)
-        self.assertEqual(self.problems(text), [], "the setup with a time limit")
-        self.assertEqual(check.apt_rule_calls(text), 1, "calls of the rule")
-
-    def test_the_setup_inside_a_branch_counts(self):
-        text = self.JOB + self.step("          if command -v apt-get >/dev/null; then\n", "  " + self.SETUP, "  " + self.UPDATE, "          fi\n")
-        self.assertEqual(self.problems(text), [], "the smoke job's own shape")
-
-    def test_an_apt_command_that_fetches_nothing_passes(self):
-        text = self.JOB + self.step("          apt-get clean\n", "          apt-cache policy curl\n", "          command -v apt-get\n")
-        self.assertEqual(self.problems(text), [], "clean, apt-cache and command -v")
-
-    def test_a_shell_script_that_sets_up_first_passes(self):
-        text = '"$root/scripts/apt-mirror-setup.sh"\napt-get -o Acquire::Retries=3 update\n'
-        self.assertEqual(self.problems('bash ' + text, "scripts/x.sh"), [], "a script that runs the setup by its path")
-
-    def test_a_call_of_the_rule_is_counted_once_a_line(self):
-        self.assertEqual(check.apt_rule_calls(self.JOB + self.step(self.SETUP, self.UPDATE)), 1, "one call")
-        self.assertEqual(check.apt_rule_calls(self.JOB + self.step(self.SETUP) + self.step(self.SETUP)), 2, "two calls")
-
-    def test_the_real_tree_has_no_apt_get_before_the_setup(self):
-        root = HERE.parent
-        for p in check.files(root):
-            rel = p.relative_to(root).as_posix()
-            self.assertEqual(check.apt_outside_rule(rel, p.read_text(encoding="utf-8")), [], rel)
-
-    def test_the_real_tree_calls_the_rule_in_the_release_s_smoke_job(self):
-        root = HERE.parent
-        calls = {p.relative_to(root).as_posix(): check.apt_rule_calls(p.read_text(encoding="utf-8")) for p in check.files(root)}
-        self.assertEqual({k: v for k, v in calls.items() if v}, {".github/workflows/release.yml": 1}, "where the rule is called")
-        text = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertLess(text.index("bash scripts/apt-mirror-setup.sh\n"), text.index("apt-get -o Acquire::Retries="), "the setup comes first")
-        self.assertTrue((root / "scripts/apt-mirror-setup.sh").is_file(), "the script")
-        self.assertTrue((root / "scripts/apt-mirrors.txt").is_file(), "its table")
-
-    def test_the_real_smoke_job_is_in_a_container_and_would_be_found_without_the_setup(self):
-        text = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        without = text.replace("            bash scripts/apt-mirror-setup.sh\n", "")
-        self.assertNotEqual(without, text, "the setup line as the test expects it")
-        self.assertEqual(len(self.problems(without, ".github/workflows/release.yml")), 2, "update and install")
-
-    def test_a_tree_that_calls_the_rule_meets_the_floor(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / ".github/workflows/release.yml").write_text(self.JOB + self.step(self.SETUP, self.UPDATE), encoding="utf-8")
-            problems = check.check(root)
-        self.assertFalse(any("apt-mirror-setup.sh" in p for p in problems), problems)
-
-    # Failure.
-
-    def test_an_apt_get_update_in_a_container_without_the_setup_is_found(self):
-        self.assertEqual(self.problems(self.JOB + self.step(self.UPDATE)), [f".github/workflows/x.yml:8: {self.SAID}"], "update alone")
+    def test_an_update_in_a_container_job_is_found(self):
+        self.assertEqual(self.problems("jobs:\n" + self.job(self.UPDATE)), [f".github/workflows/x.yml:7: {self.SAID}"])
 
     def test_update_and_install_are_each_found(self):
-        self.assertEqual(
-            self.problems(self.JOB + self.step(self.UPDATE, self.INSTALL)),
-            [f".github/workflows/x.yml:8: {self.SAID}", f".github/workflows/x.yml:9: {self.SAID}"],
-            "update and install",
-        )
+        self.assertEqual(len(self.problems("jobs:\n" + self.job(self.UPDATE, self.INSTALL))), 2)
 
-    def test_the_setup_after_the_apt_get_does_not_count(self):
-        self.assertEqual(self.problems(self.JOB + self.step(self.UPDATE, self.SETUP, self.INSTALL)), [f".github/workflows/x.yml:8: {self.SAID}"], "update, setup, install")
+    def test_a_job_on_the_runner_s_own_system_passes(self):
+        self.assertEqual(self.problems("jobs:\n" + self.job(self.UPDATE, self.INSTALL, container=False)), [])
 
-    def test_the_setup_of_another_job_does_not_count(self):
-        text = self.JOB + self.step(self.SETUP) + "  other:\n    container: ubuntu:22.04\n    steps:\n" + self.step(self.UPDATE)
-        self.assertEqual(self.problems(text), [f".github/workflows/x.yml:14: {self.SAID}"], "the second job")
+    def test_another_job_s_container_does_not_count(self):
+        text = "jobs:\n" + self.job("          echo a\n", name="a") + self.job(self.UPDATE, container=False, name="b")
+        self.assertEqual(self.problems(text), [])
 
-    def test_the_setup_in_a_comment_does_not_count(self):
-        text = self.JOB + self.step("          # bash scripts/apt-mirror-setup.sh\n", self.UPDATE)
-        self.assertEqual(len(self.problems(text)), 1, "a comment that names the setup")
-        self.assertEqual(check.apt_rule_calls(text), 0, "calls of the rule")
-
-    def test_the_setup_in_a_step_s_name_does_not_count(self):
-        text = self.JOB + "      - name: bash scripts/apt-mirror-setup.sh\n        run: |\n" + self.UPDATE
-        self.assertEqual(len(self.problems(text)), 1, "a name that names the setup")
-        self.assertEqual(check.apt_rule_calls(text), 0, "calls of the rule")
-
-    def test_the_script_only_named_does_not_count(self):
-        text = self.JOB + self.step("          ls scripts/apt-mirror-setup.sh\n", "          cat scripts/apt-mirrors.txt\n", self.UPDATE)
-        self.assertEqual(len(self.problems(text)), 1, "the script listed, not run")
-        self.assertEqual(check.apt_rule_calls(text), 0, "calls of the rule")
-
-    def test_a_shell_script_with_an_apt_get_and_no_setup_is_found(self):
-        self.assertEqual(self.problems("set -eu\napt-get -o Acquire::Retries=3 install -y jq\n", "scripts/x.sh"), [f"scripts/x.sh:2: {self.SAID}"], "a script")
-
-    def test_a_composite_action_with_an_apt_get_and_no_setup_is_found(self):
-        text = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: apt-get -o Acquire::Retries=3 update\n"
-        self.assertEqual(self.problems(text, ".github/actions/x/action.yml"), [f".github/actions/x/action.yml:5: {self.SAID}"], "an action")
-
-    def test_the_whole_check_reports_an_apt_get_before_the_setup(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / ".github/workflows/release.yml").write_text(self.JOB + self.step(self.UPDATE, self.SETUP), encoding="utf-8")
-            problems = check.check(root)
-        self.assertIn(f".github/workflows/release.yml:8: {self.SAID}", problems, "the whole check")
-
-    def test_a_tree_that_never_calls_the_rule_fails_the_floor(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / ".github/workflows/release.yml").write_text(self.ON_A_RUNNER + self.step("          echo hello\n"), encoding="utf-8")
-            problems = check.check(root)
-        self.assertTrue(any("found 0 runs of scripts/apt-mirror-setup.sh; expected at least 1" in p for p in problems), problems)
-
-    def test_an_apt_get_with_a_variable_before_it_and_options_is_found(self):
-        self.assertEqual(len(self.problems(self.JOB + self.step(self.INSTALL))), 1, "DEBIAN_FRONTEND=... apt-get -o ... install")
-
-    def test_sh_does_not_run_the_setup(self):
-        text = self.JOB + self.step("          sh scripts/apt-mirror-setup.sh\n", self.UPDATE)
-        self.assertEqual(len(self.problems(text)), 1, "the script needs bash")
-
-    # Edge.
-
-    def test_a_continued_apt_get_is_reported_at_its_first_line(self):
-        text = self.JOB + self.step("          apt-get -o Acquire::Retries=3 \\\n", "            install -y curl\n")
-        self.assertEqual(self.problems(text), [f".github/workflows/x.yml:8: {self.SAID}"], "a command over two lines")
-
-    def test_a_container_named_on_one_line_counts(self):
-        text = "jobs:\n  smoke:\n    container: debian:12\n    steps:\n" + self.step(self.UPDATE)
-        self.assertEqual(self.problems(text), [f".github/workflows/x.yml:7: {self.SAID}"], "container: on one line")
+    def test_of_two_jobs_only_the_container_one_is_found(self):
+        text = "jobs:\n" + self.job(self.UPDATE, container=False, name="a") + self.job(self.UPDATE, name="b")
+        self.assertEqual([p.split(":")[1] for p in self.problems(text)], ["12"])
 
     def test_a_container_under_services_is_not_the_job_s_container(self):
-        text = "jobs:\n  db:\n    runs-on: ubuntu-latest\n    services:\n      pg:\n        container: postgres:17\n    steps:\n" + self.step(self.UPDATE)
-        self.assertEqual(self.problems(text), [], "a service's container")
+        text = "jobs:\n  b:\n    services:\n      db:\n        container: x\n    steps:\n      - run: |\n" + self.UPDATE
+        self.assertEqual(self.problems(text), [])
 
-    def test_of_two_container_jobs_only_the_one_without_the_setup_is_found(self):
-        text = self.JOB + self.step(self.SETUP, self.UPDATE) + "  other:\n    container: ubuntu:22.04\n    steps:\n" + self.step(self.INSTALL)
-        self.assertEqual(self.problems(text), [f".github/workflows/x.yml:15: {self.SAID}"], "the second job")
+    def test_a_container_named_on_one_line_counts(self):
+        text = "jobs:\n  b:\n    container: x@sha256:00\n    steps:\n      - run: |\n" + self.UPDATE
+        self.assertEqual(len(self.problems(text)), 1)
 
-    def test_two_apt_gets_on_one_line_are_each_found(self):
-        text = self.JOB + "      - run: apt-get -o Acquire::Retries=3 update && apt-get -o Acquire::Retries=3 install -y jq\n"
-        self.assertEqual(len(self.problems(text)), 2, "update && install")
+    def test_a_comment_naming_apt_get_passes(self):
+        self.assertEqual(self.problems("jobs:\n" + self.job("          # apt-get update\n")), [])
 
-    def test_the_setup_and_the_apt_get_on_one_line_pass_in_that_order_only(self):
-        ok = self.JOB + "      - run: bash scripts/apt-mirror-setup.sh && apt-get -o Acquire::Retries=3 update\n"
-        late = self.JOB + "      - run: apt-get -o Acquire::Retries=3 update && bash scripts/apt-mirror-setup.sh\n"
-        self.assertEqual(self.problems(ok), [], "setup && update")
-        self.assertEqual(len(self.problems(late)), 1, "update && setup")
+    def test_an_apt_command_that_fetches_nothing_passes(self):
+        self.assertEqual(self.problems("jobs:\n" + self.job("          apt-get clean\n          apt-cache policy curl\n")), [])
 
-    def test_a_workflow_with_no_steps_has_no_problem(self):
-        self.assertEqual(self.problems("on: push\n"), [], "no job")
-        self.assertEqual(self.problems(""), [], "an empty file")
+    def test_a_shell_script_and_an_action_are_not_read(self):
+        # Where they run is not theirs to say; the workflow that runs them is read.
+        self.assertEqual(self.problems(self.UPDATE, "scripts/x.sh"), [])
+        self.assertEqual(self.problems("runs:\n  using: composite\n  steps:\n    - run: |\n" + self.UPDATE, ".github/actions/a/action.yml"), [])
 
-    def test_a_script_named_like_the_setup_is_not_the_setup(self):
-        text = self.JOB + self.step("          bash scripts/apt-mirror-setup.sh.old\n", "          bash scripts/my-apt-mirror-setup.sh\n", self.UPDATE)
-        self.assertEqual(len(self.problems(text)), 1, "other scripts")
-        self.assertEqual(check.apt_rule_calls(text), 0, "calls of the rule")
+    def test_a_continued_apt_get_is_reported_at_its_first_line(self):
+        text = "jobs:\n" + self.job("          timeout 60 apt-get -o Acquire::Retries=3 \\\n            update\n")
+        self.assertEqual([p.split(":")[1] for p in self.problems(text)], ["7"])
+
+    def test_the_whole_check_reports_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/release.yml").write_text("jobs:\n" + self.job(self.UPDATE), encoding="utf-8")
+            problems = check.check(root)
+        self.assertIn(f".github/workflows/release.yml:7: {self.SAID}", problems)
+
+    def test_the_real_tree_has_no_apt_get_in_a_container_job(self):
+        root = HERE.parent
+        found_any = [p for path in check.files(root) for p in self.problems(path.read_text(encoding="utf-8"), path.relative_to(root).as_posix())]
+        self.assertEqual(found_any, [])
+
+    def test_the_release_smoke_job_on_main_before_the_images_would_be_found(self):
+        # Its install step, as it was before the CI images, cut short.
+        text = (
+            "jobs:\n  smoke:\n    container:\n      image: ${{ matrix.image }}\n    steps:\n"
+            "      - name: Install what the curl client needs\n        timeout-minutes: 14\n        run: |\n"
+            "          if command -v apt-get >/dev/null; then\n"
+            "            timeout 480 apt-get -o Acquire::Retries=3 update\n"
+        )
+        self.assertEqual(len(self.problems(text)), 1)
 
 
 class Curl(unittest.TestCase):
@@ -687,7 +485,7 @@ class ReleaseDownloadFloor(unittest.TestCase):
 
 class AptTimeBound(unittest.TestCase):
     """Every apt-get update or install runs under timeout(1). apt's own
-    Acquire::http::Timeout (scripts/apt-mirror-setup.sh writes it) bounds a
+    Acquire::http::Timeout bounds a
     read from one host, not a name lookup, the mirror method's walk through
     its hosts or dpkg; on 2026-11-23 the release smoke job's apt step in
     ubuntu:22.04 printed nothing for 20 minutes, twice, until the job's
@@ -770,7 +568,6 @@ class AptTimeBound(unittest.TestCase):
 
     def test_the_main_tree_before_this_rule_had_two_unbounded_calls(self):
         text = (
-            "            bash scripts/apt-mirror-setup.sh\n"
             "            apt-get -o Acquire::Retries=3 update -qq\n"
             "            DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends curl jq openssl python3 ca-certificates >/dev/null\n"
         )
@@ -816,7 +613,6 @@ class InstallStepTimeout(unittest.TestCase):
 
     def test_each_installer_with_its_own_limit_passes(self):
         for line in (
-            "python3 -I scripts/dnf_install.py jq",
             "dnf install -y jq",
             "python3 -m pip install -r requirements.txt",
             "pip install ruff",
@@ -856,7 +652,7 @@ class InstallStepTimeout(unittest.TestCase):
 
     def test_each_installer_without_a_limit_is_found(self):
         for line in (
-            "python3 -I scripts/dnf_install.py jq",
+            "dnf -y install jq",
             "microdnf install -y jq",
             "python3 -m pip install -r requirements.txt",
             "pip3 install ruff",
@@ -884,10 +680,9 @@ class InstallStepTimeout(unittest.TestCase):
         text = self.JOB + self.step(
             "set -eu",
             "if command -v apt-get >/dev/null; then",
-            "  bash scripts/apt-mirror-setup.sh",
             "  apt-get -o Acquire::Retries=3 update -qq",
             "else",
-            "  python3 -I scripts/dnf_install.py jq openssl python3 >/dev/null",
+            "  dnf install -y jq openssl python3 >/dev/null",
             "fi",
         )
         self.assertEqual(len(self.problems(text, ".github/workflows/release.yml")), 1, "one step, reported once")

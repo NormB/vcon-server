@@ -600,8 +600,8 @@ A push needs:
   does not. The package check (`scripts/check_package.py`) still reads
   every readme;
 - every scenario when the push changes the runner: `scripts/docs_test.py`
-  or one of the files it reads, its pinned downloads, the script that
-  fetches them and its list of apt mirrors.
+  or one of the files it reads: its pinned downloads and the script that
+  fetches them. A new CI image digest changes `scripts/docs_test.py`.
 
 The run builds the server from the checkout with cargo, once for the
 default features and once more for each feature set a scenario names, so
@@ -986,23 +986,14 @@ right:
 - In a container with apt, the runner sets `Acquire::Retries "3"` and
   `Acquire::http::Timeout "10"` before the first page, so apt retries each
   download and gives up one that stalls.
-- A container with apt reads its packages from a list of mirrors, not from
-  one host. Before the scenario starts, the runner asks each mirror in
-  `scripts/apt-mirrors.txt` (a source a line: the address the image names,
-  then its mirrors in the order apt tries them) for its index, with a time limit
-  of 5 seconds, and writes those that answer, in order, to a list that
-  apt's `mirror+file:` method reads. The log names them in a line that
-  starts `docs-test: packages from`. Signatures are checked as before. The
-  page's own `apt-get` commands run as typed, through
-  `scripts/apt-get-retry.sh`, which the runner installs as
-  `/usr/local/sbin/apt-get`: an `apt-get update` that fails because a
-  mirror is in the middle of a sync (`Mirror sync in progress` or `Hash Sum
-  mismatch`) runs again after 15, 30 and 60 seconds, and each wait is
-  logged. On 2026-11-26 the one mirror left for a source was in the middle
-  of a sync, and apt had no other host to ask. If no mirror of a source
-  answers, the run ends at once with exit code 3 and the message `the
-  package mirrors are unreachable from this machine; this is not a failure
-  of the pages`, with each address it tried.
+- The scenarios whose subject is the server run in a CI image
+  (`Scenario.image`; see [the CI images](#the-ci-images)) that holds the
+  packages their pages install and has no package source. A page's
+  `apt-get` or `dnf` command runs as typed, finds each package installed
+  and reads no mirror; a package the image lacks fails that step. The
+  install paths (`install.md`, in the release, cargo, source and upgrade
+  scenarios) run on the distribution's own image and its mirrors, because
+  their package commands are what they test.
 
 `lint` also fails on a page that downloads a release asset no line of
 `scripts/docs-test-pins.txt` matches, and on a sha256 written on such a page
@@ -1073,86 +1064,25 @@ upload was not processed, the pull request's `CodeQL` check concluded
 neutral, which a required check accepts, and alert 77 opened on `main`
 after the merge. `scripts/test_codeql_pr_gate.py` tests the step without
 the GitHub API.
+### The CI images
 
-The release build and the reproducible-build check run in an AlmaLinux 9
-container, which has neither git nor a C compiler. Every `dnf install`
-there goes through `scripts/dnf_install.py <package>...`. dnf asks the next
-mirror of its list when a download fails, but it stops at a mirror whose
-`repomd.xml` arrives and does not parse, and a second try of the same
-command reads the same mirror. The script follows a failed try with one
-that reads each enabled repository from the address its file names in a
-commented `baseurl` line (the distribution's own server), and takes turns
-between the two sources for at most five tries, with the metadata cleaned
-and a wait of 5 to 40 seconds between them. It never changes `gpgcheck`.
-Because the script is in the repository, those jobs check out before they
-install anything: the build jobs fetch the files, run
-`scripts/release-build-env.sh` (which installs git too), and check out
-again to have `.git`. `scripts/check_workflow_downloads.py` fails a
-`dnf install` anywhere else in a workflow, an action or a shell script,
-and a `run:` step before the checkout of a job that runs in a container.
-`scripts/test_dnf_install.py` tests the rule without a mirror.
+The release build, the release smoke job and the how-to scenarios whose
+subject is the server run in images that hold their packages, so these
+jobs install no package from a live mirror. `.github/images/images.txt`
+names each image and its Dockerfile. `.github/workflows/ci-images.yml`
+builds each for linux/amd64 and linux/arm64 and, on a push, publishes it
+to `ghcr.io/normb/vcon-server/<name>` with an attestation of its build
+provenance. Jobs name each image by digest. To change an image, edit its
+Dockerfile, push the branch, take the new digest from that run's summary,
+and replace the old digest wherever
+`python3 -I scripts/ci_images.py check-refs` finds it. CI's `ci images`
+job fails while a pinned image's label is not the sha256 of this tree's
+Dockerfile and target.
 
-The release's smoke job runs the built binary in debian:12 and
-ubuntu:22.04 containers, where it installs curl and jq with `apt-get`.
-Each image names one host for each package source, and apt's retries ask
-that host again. So the job runs `bash scripts/apt-mirror-setup.sh` before
-its first `apt-get`. The script needs bash and coreutils only, because the
-images have no curl and no python3 yet. It reads `scripts/apt-mirrors.txt`,
-the table the how-to runner reads. For each source the system's files
-name, it asks the source's own host and each of its mirrors, all at once
-and each with a time limit of 5 seconds, for the release file
-(`<host>/dists/<suite>/InRelease`) of each suite the system reads from it.
-It keeps a mirror only when each of those files is byte for byte the one
-the source's own host serves, and names each mirror it leaves out in the
-log: on 2026-11-23 a mirror in the middle of a sync answered, and apt
-stopped at "File has unexpected size ... Mirror sync in progress?". For a
-source with a `-security` suite, the source's own host comes first. When
-the source's own host does not answer, the log says so, a mirror whose
-copy has an older `Date:` than another mirror's is left out, and of the
-others the largest group whose files agree is kept; when no two agree,
-only the first is kept, and the log says so. The script writes the kept
-mirrors, in the table's order, to the list apt's `mirror+file:` method
-reads: the files the how-to runner writes. The how-to runner runs the
-same script with `--dry-run` (it asks and writes nothing) to choose its
-mirrors, so both choose by one rule. The script ends with exit code 3
-when no mirror of a source answers or none holds the newest release file
-of every suite, and with 4 when no source of the system is in the table,
-and changes nothing in either case. The job then installs
-`scripts/apt-get-retry.sh` as `/usr/local/sbin/apt-get`, as the how-to
-runner does, so its `apt-get update` runs again when a mirror is in the
-middle of a sync. `scripts/test_apt_get_retry.py` tests that rule with a
-fake `apt-get`.
-
-The rule keeps no mirror that is one release behind the source's own
-host. From outside, such a mirror looks the same as one in the middle of
-a sync, and the 2026-11-23 failure was a file of the wrong size at a path
-the current release file names. Between two syncs of its mirrors, the
-Ubuntu archive is then often read from archive.ubuntu.com alone: in a dry
-run from this project's host at 16:08 EST on 2026-11-23, its
-`jammy-updates` release file was dated 20:26:43 UTC, the copies on
-azure.archive.ubuntu.com and mirror.math.princeton.edu 18:26:36 UTC, and
-the copy on mirrors.edge.kernel.org 12:50:35 UTC on 2026-11-22. The log
-then names each mirror left out as out of sync, and says that only the
-source's own host remains, so a failure of that host fails the install.
-Under the time limits above, that failure comes within minutes and names
-the host.
-`scripts/check_workflow_downloads.py` fails an `apt-get update` or
-`install` that comes before a run of the script: in a workflow, within a
-job that runs in a container, and in a composite action or a shell script,
-within the file. `scripts/test_apt_mirror_setup.py` tests the script
-against a server on the same machine.
-
-The script also sets apt's `Acquire::http::Timeout`, which bounds a read
-from one host. It does not bound a name lookup, the mirror method's walk
-through its hosts, or dpkg: on 2026-11-23 the ubuntu:22.04 smoke job's
-install step printed nothing for 20 minutes, twice, until the job's limit
-canceled it with no error text. So each `apt-get update` and `install`
-runs under `timeout` and without `-qq`, so that each `Get:` line names its
-host, and each workflow step that installs packages over the network
-(`apt-get`, `dnf`, `pip`, `npm`, Playwright) has a `timeout-minutes` of its
-own. `scripts/check_workflow_downloads.py` fails an `apt-get update` or
-`install` without `timeout` before it, and such a step without its own
-`timeout-minutes`.
+Each `apt-get update` and `install` left in a workflow runs under
+`timeout`, and each workflow step that installs packages over the network
+(`apt-get`, `pip`, `npm`, Playwright) has a `timeout-minutes` of its own;
+`scripts/check_workflow_downloads.py` fails one without.
 
 ### The GitHub API budget
 

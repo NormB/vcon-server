@@ -181,6 +181,10 @@ class Refs(unittest.TestCase):
         texts = {f"{n}.yml": ref("ci-one") for n in range(5)}
         self.assertEqual(ci.ref_findings(texts, ["ci-one"]), [])
 
+    def test_the_real_tree_holds_every_rule(self):
+        names = [image.name for image in ci.load_table((ROOT / ci.TABLE).read_text(encoding="utf-8"))]
+        self.assertEqual(ci.ref_findings(ci.reference_texts(ROOT), names), [])
+
     def test_the_reference_files_are_the_workflows_and_the_runner(self):
         paths = set(ci.reference_texts(ROOT))
         self.assertIn(".github/workflows/release.yml", paths)

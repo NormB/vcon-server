@@ -3,9 +3,8 @@
 # RETRY_ATTEMPTS times (default 5), waiting RETRY_DELAY seconds (default
 # 10) after the first failure and twice as long after each later one. The
 # last exit code is kept. For a download a runner's network can drop;
-# scripts/check_workflow_downloads.py requires it there. Not for dnf: a
-# second try of the same command reads the same mirror, so a dnf install
-# goes through scripts/dnf_install.py, which changes the source.
+# scripts/check_workflow_downloads.py requires it there. No job installs a
+# package with dnf: the CI images hold them (.github/images/).
 #
 # A failed `gh` reads the API budget (scripts/gh_rate_limit.py wait): when
 # none is left and the reset is at most RETRY_RATE_LIMIT_MAX seconds away

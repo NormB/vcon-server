@@ -110,6 +110,18 @@ class Units(unittest.TestCase):
     def test_a_file_that_is_no_script_is_not_a_unit(self):
         self.assertEqual(chs.units("pip install -r scripts/icons-requirements.txt; cat scripts/docs-test-pins.txt"), [])
 
+    def test_a_hyphenated_subcommand_is_part_of_the_unit(self):
+        # ci.yml runs `scripts/ci_images.py check-refs` and `check-labels`;
+        # read as the bare script, both matched no CI_ONLY entry.
+        self.assertEqual(chs.units("python3 -I scripts/ci_images.py check-refs"), ["scripts/ci_images.py check-refs"])
+
+    def test_two_hyphenated_subcommands_are_two_units(self):
+        text = "python3 -I scripts/ci_images.py check-refs\npython3 -I scripts/ci_images.py check-labels\n"
+        self.assertEqual(chs.units(text), ["scripts/ci_images.py check-refs", "scripts/ci_images.py check-labels"])
+
+    def test_a_leading_or_trailing_hyphen_is_no_subcommand(self):
+        self.assertEqual(chs.units("scripts/tool.sh check- ; scripts/tool.sh -x"), ["scripts/tool.sh"])
+
     def test_a_capitalized_argument_is_not_a_subcommand(self):
         self.assertEqual(chs.units("scripts/wait-for-s3.sh RustFS"), ["scripts/wait-for-s3.sh"])
 

@@ -90,9 +90,6 @@ isolated python3 -I scripts/test_scan_forbidden.py
 isolated python3 -I scripts/test_check_dco.py
 isolated python3 -I scripts/test_contract_diff.py
 isolated python3 -I scripts/test_workflow_downloads.py
-isolated python3 -I scripts/test_dnf_install.py
-isolated python3 -I scripts/test_apt_mirror_setup.py
-isolated python3 -I scripts/test_apt_get_retry.py
 isolated python3 -I scripts/test_ci_images.py
 isolated python3 -I scripts/test_wait_for_s3.py
 isolated python3 -I scripts/test_fetch_pinned.py

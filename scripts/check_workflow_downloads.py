@@ -12,7 +12,7 @@ workflow, composite action and shell script:
   apt-get update / install                                  with -o Acquire::Retries=N
   curl (as a command) fetching from another host            with --retry
 
-  dnf / yum / microdnf install                             through scripts/dnf_install.py, and nowhere else
+  dnf / yum / microdnf install                             nowhere: the CI images hold the packages
 
 A release asset (a github.com/<owner>/<repo>/releases/download/ URL) is
 more than a download: it is a pinned tool. Each one goes through ONE rule,
@@ -30,34 +30,21 @@ the action keeps its one-rule shape. Fewer
 than MIN_RELEASE_DOWNLOADS release downloads through the rule fails too, so
 a reading that lost the steps cannot pass.
 
-dnf's own retries cover a failed download, not a mirror that serves a
-repomd.xml it cannot parse (seen on 2026-10-28 in Release's almalinux:9
-job). A retry from fresh metadata was the rule until 2026-11-11, when five
-such tries in that job each read the same mirror and failed the same way.
-scripts/dnf_install.py follows a failed try with one from another source,
-so no other form of `dnf install` passes, and fewer than
-MIN_DNF_RULE_CALLS installs through it fails. A job in a container has no
-`run:` step before its checkout: no repository script exists there, so
-such a step could install only with the package manager's own command.
-actions/setup-* download through the actions toolkit, which retries.
+A job that runs in a container runs a CI image that holds its packages
+(.github/images/, built by .github/workflows/ci-images.yml), so it reads no
+distribution mirror on each run. So no workflow or shell script runs
+`dnf install`, and no `apt-get update` or `install` runs in a workflow job
+that has a `container:`. A job on a runner's own system keeps its runner
+image's packages and sources. actions/setup-* download through the
+actions toolkit, which retries.
 
-apt's retries ask the same host again, and a container's image names one
-host for each package source: on 2026-11-10 archive.ubuntu.com did not
-answer on port 80 and an `apt-get update` in an ubuntu container did not
-end. scripts/apt-mirror-setup.sh gives apt a list of hosts that answer,
-from the table in scripts/apt-mirrors.txt. So an apt-get update or install
-in a job that runs in a container comes after a run of that script in the
-same job, and one in a composite action or a shell script after a run of it
-in the same file; fewer than MIN_APT_RULE_CALLS runs of it fails.
-
-apt's Acquire::http::Timeout, which that script writes, bounds a read from
-one host, not a name lookup, the mirror method's walk through its hosts or
-dpkg. On 2026-11-23 the release smoke job's apt step in ubuntu:22.04
-printed nothing for 20 minutes, twice, until the job's limit canceled it
-with no error text. So every apt-get update or install runs under
-timeout(1), and a workflow step that installs packages over the network
-(apt-get, dnf, pip, npm, Playwright) has a timeout-minutes of its own;
-fewer than MIN_INSTALL_STEPS such steps fails.
+apt's Acquire::http::Timeout bounds a read from one host, not a name
+lookup or dpkg: on 2026-11-23 the release smoke job's apt step printed
+nothing for 20 minutes, twice, until the job's limit canceled it with no
+error text. So every apt-get update or install runs under timeout(1), and
+a workflow step that installs packages over the network (apt-get, dnf,
+pip, npm, Playwright) has a timeout-minutes of its own; fewer than
+MIN_INSTALL_STEPS such steps fails.
 
 Run with: python3 -I scripts/check_workflow_downloads.py
 (from anywhere in the repository). Exits 1 naming each step that does not
@@ -123,9 +110,7 @@ def unretried(path, text):
             if m and "retry.sh" not in code[: m.start()]:
                 problems.append(f"{path}:{n}: {label} without scripts/retry.sh")
         for _ in DNF.finditer(code):
-            # No form of it passes: a retry of the same command reads the
-            # same mirror, whatever is cleaned in between.
-            problems.append(f"{path}:{n}: dnf install outside scripts/dnf_install.py, which tries a second source")
+            problems.append(f"{path}:{n}: dnf install in a job: its packages belong in a CI image (.github/images/)")
         for m in APT.finditer(code):
             if "Acquire::Retries" not in m.group(0):
                 problems.append(f"{path}:{n}: apt-get without -o Acquire::Retries")
@@ -134,62 +119,24 @@ def unretried(path, text):
     return problems
 
 
-DNF_RULE = re.compile(r"\bpython3\s+-I\s+(?:\S*/)?scripts/dnf_install\.py\s+\S")
-# release.yml's smoke job, and scripts/release-build-env.sh, which
-# release.yml's build job and reproducible.yml's job run.
-MIN_DNF_RULE_CALLS = 2
-
-
-def dnf_rule_calls(text):
-    """How many command lines in `text` install through scripts/dnf_install.py."""
-    return sum(1 for _, line in logical_lines(text) if _code(line) and DNF_RULE.search(line))
-
-
-# scripts/apt-mirror-setup.sh run as a command, by bash: the script needs it.
-APT_RULE = re.compile(r"""\bbash\s+["']?(?:[^\s"']*/)?scripts/apt-mirror-setup\.sh(?=["'\s]|$)""")
-# release.yml's smoke job.
-MIN_APT_RULE_CALLS = 1
-
-
-def apt_rule_calls(text):
-    """How many command lines in `text` run scripts/apt-mirror-setup.sh."""
-    return sum(1 for _, line in logical_lines(text) if _code(line) and APT_RULE.search(line))
-
-
-def _apt_before_rule(path, numbered):
-    """One line per apt-get update or install in the (line number, text)
-    pairs `numbered` that no run of scripts/apt-mirror-setup.sh comes
-    before."""
-    problems = []
-    ready = False
-    for n, line in numbered:
-        if not _code(line):
-            continue
-        events = [(m.start(), True) for m in APT_RULE.finditer(line)] + [(m.start(), False) for m in APT.finditer(line)]
-        for _, is_rule in sorted(events):
-            if is_rule:
-                ready = True
-            elif not ready:
-                problems.append(f"{path}:{n}: apt-get before scripts/apt-mirror-setup.sh: its apt reads each source from one host")
-    return problems
-
-
-def apt_outside_rule(path, text):
-    """One line per apt-get update or install that reads each source from
-    the one host its system names: in a workflow, one in a job that runs in
-    a container, before any run of scripts/apt-mirror-setup.sh in that job;
-    in a composite action or a shell script, whose system this check cannot
-    see, one before any run of it in that file. A job on a runner's own
-    system keeps the sources its runner image has."""
+def apt_in_container(path, text):
+    """One line per apt-get update or install in a workflow job that runs in
+    a container: that job's image holds its packages. A composite action
+    and a shell script are not read; the job that runs one is."""
     if "/workflows/" not in f"/{path}":
-        return _apt_before_rule(path, logical_lines(text))
+        return []
     problems = []
     lines = text.splitlines()
     for found in step_lists(text):
         if not found or not _in_container(lines, found[0][0]):
             continue
-        numbered = [(first + n - 1, line) for first, body in found for n, line in logical_lines("\n".join(body))]
-        problems += _apt_before_rule(path, numbered)
+        for first, body in found:
+            for n, line in logical_lines("\n".join(body)):
+                if _code(line):
+                    problems += [
+                        f"{path}:{first + n - 1}: apt-get in a job that runs in a container: its packages belong in its CI image (.github/images/)"
+                        for _ in APT.finditer(line)
+                    ]
     return problems
 
 
@@ -203,11 +150,10 @@ TIME_BOUND = re.compile(
 
 def apt_without_time_bound(path, text):
     """One line per apt-get update or install that does not run under
-    timeout(1). apt's Acquire::http::Timeout, which
-    scripts/apt-mirror-setup.sh writes, bounds a read from one host; it
-    does not bound a name lookup, the mirror method's walk through its
-    hosts, or dpkg. Without timeout(1) a stall there ends only at the
-    job's limit, and that cancel names no command."""
+    timeout(1). apt's Acquire::http::Timeout bounds a read from one host;
+    it does not bound a name lookup or dpkg. Without timeout(1) a stall
+    there ends only at the job's limit, and that cancel names no
+    command."""
     problems = []
     for n, line in logical_lines(text):
         if not _code(line):
@@ -222,17 +168,16 @@ def apt_without_time_bound(path, text):
 INSTALL = (
     APT,
     DNF,
-    DNF_RULE,
     re.compile(r"\bpip3?\s+(?:-\S+\s+)*install\b"),
     re.compile(r"\bpython3?\s+(?:-\S+\s+)*-m\s+pip\s+(?:-\S+\s+)*install\b"),
     NPM,
     PLAYWRIGHT,
 )
 STEP_TIMEOUT = re.compile(r"^(?P<indent>\s*)(?P<dash>-\s+)?timeout-minutes\s*:\s*\S")
-# The workflows' install steps when this rule was written (release.yml's
-# smoke install; ci.yml's client check and its two Playwright installs); a
+# The workflows' install steps since the release smoke job's moved into its
+# CI image (ci.yml's client check and its two Playwright installs); a
 # reading that finds fewer lost the steps.
-MIN_INSTALL_STEPS = 4
+MIN_INSTALL_STEPS = 3
 
 
 def _installs(lines):
@@ -340,8 +285,6 @@ def step_lists(text):
     return lists
 
 
-CHECKOUT = re.compile(r"^\s*(?:-\s+)?uses:\s*actions/checkout@")
-RUN_KEY = re.compile(r"^\s*(?:-\s+)?run\s*:")
 
 
 def _in_container(lines, first_step):
@@ -366,29 +309,6 @@ def _in_container(lines, first_step):
                     return True
             j += step
     return False
-
-
-def runs_before_checkout(path, text):
-    """One line per `run:` step that comes before the checkout of its own
-    job, in a job that runs in a container. No repository script exists there, so such a step can only install
-    a package with the package manager's own command, from one source: the
-    "Install git" step that failed on 2026-11-11 was one."""
-    problems = []
-    lines = text.splitlines()
-    for found in step_lists(text):
-        if not found or not _in_container(lines, found[0][0]):
-            # A runner's own system has git and the other tools.
-            continue
-        early = []
-        for n, body in found:
-            code = [l for l in body if _code(l)]
-            if any(CHECKOUT.match(l) for l in code):
-                # Only a job that checks out has scripts to wait for.
-                problems += early
-                break
-            if any(RUN_KEY.match(l) for l in code):
-                early.append(f"{path}:{n}: a run step before the job's checkout: no repository script exists there")
-    return problems
 
 
 def release_problems(path, text):
@@ -505,7 +425,7 @@ def check(root):
     for path in files(root):
         rel, text = path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")
         problems += unretried(rel, text)
-        problems += apt_outside_rule(rel, text)
+        problems += apt_in_container(rel, text)
         problems += apt_without_time_bound(rel, text)
         problems += install_steps_without_timeout(rel, text)
         if path.suffix == ".sh":
@@ -516,7 +436,6 @@ def check(root):
         else:
             problems += release_problems(rel, text)[0]
             problems += cache_problems(rel, text)
-            problems += runs_before_checkout(rel, text)
     action = root / ".github/actions/pinned-download/action.yml"
     if action.is_file():
         problems += [f"{action.relative_to(root).as_posix()}: {p}" for p in pinned_action_problems(action.read_text(encoding="utf-8"))]
@@ -525,12 +444,6 @@ def check(root):
     count = release_downloads(root)
     if count < MIN_RELEASE_DOWNLOADS:
         problems.append(f"found {count} release downloads through the one rule; expected at least {MIN_RELEASE_DOWNLOADS}. A reading that lost the steps cannot pass")
-    calls = sum(dnf_rule_calls(p.read_text(encoding="utf-8")) for p in files(root))
-    if calls < MIN_DNF_RULE_CALLS:
-        problems.append(f"found {calls} installs through scripts/dnf_install.py; expected at least {MIN_DNF_RULE_CALLS}. A reading that lost the steps cannot pass")
-    calls = sum(apt_rule_calls(p.read_text(encoding="utf-8")) for p in files(root))
-    if calls < MIN_APT_RULE_CALLS:
-        problems.append(f"found {calls} runs of scripts/apt-mirror-setup.sh; expected at least {MIN_APT_RULE_CALLS}. A reading that lost the steps cannot pass")
     count = sum(install_steps(p.relative_to(root).as_posix(), p.read_text(encoding="utf-8")) for p in files(root))
     if count < MIN_INSTALL_STEPS:
         problems.append(f"found {count} workflow steps that install packages; expected at least {MIN_INSTALL_STEPS}. A reading that lost the steps cannot pass")

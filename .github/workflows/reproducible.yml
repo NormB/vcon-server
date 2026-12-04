@@ -61,20 +61,14 @@ jobs:
       contents: read
     # The container release.yml builds in, digest for digest.
     container:
-      image: almalinux:9@sha256:1dc2f882fd8c5c1eb4747953cf8516e0f36d4d4aeba6a17f97e7b12d495e8547
+      image: ghcr.io/normb/vcon-server/ci-release-build@sha256:1e4b920d890dde79f036388ac9bef8fccd40f345af15bd072f0ba231c24e7e36
     steps:
-      # Two checkouts, as in release.yml's build job: the files first, for
-      # the script that installs git and the build tools; then, with git
-      # there, the checkout that keeps .git.
-      - name: Fetch the files (no git yet)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # One checkout, as in release.yml's build job: the image has git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Prepare the build container
         run: bash scripts/release-build-env.sh
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
       # No build cache: the point is two builds from nothing. The inputs
       # reach the script through the environment, never a command line.
       - name: Build twice and compare

@@ -16,6 +16,7 @@ import time
 import subprocess
 import sys
 import contextlib
+import dataclasses
 import io
 import unittest
 import unittest.mock
@@ -1786,11 +1787,8 @@ class Images(unittest.TestCase):
 
     def test_every_scenario_image_is_pinned(self):
         for s in dt.SCENARIOS:
-            if s.where not in ("host", "systemd"):
-                dt.pinned_image(s.where)
-
-    def test_the_systemd_image_builds_from_a_pinned_digest(self):
-        self.assertIn(f"FROM {dt.pinned_image('debian:trixie-slim')}\n", dt.systemd_dockerfile({}))
+            if s.where != "host":
+                dt.pinned_image(dt.scenario_image(s))
 
     def test_the_images_a_page_builds_from_are_named(self):
         blocks = dt.parse("Save it:\n\n<!-- docs-test: file Dockerfile -->\n```dockerfile\nFROM debian:trixie-slim AS download\nRUN x\nFROM download AS check\nFROM debian:trixie-slim\n```\n", "p.md")
@@ -2705,499 +2703,130 @@ class TerminalRules(unittest.TestCase):
         steps = dt.parse(TERMINAL_PAGE, "p.md")
         self.assertEqual(
             dt.runner_prelude(self.scenario("debian:trixie-slim", {"apt"}), steps),
-            dt.APT_RETRIES + dt.apt_get_retry_install() + "\n",
+            dt.APT_RETRIES,
         )
 
     def test_a_host_scenario_with_a_terminal_step_installs_nothing(self):
         steps = dt.parse(TERMINAL_PAGE, "p.md")
         self.assertEqual(dt.runner_prelude(self.scenario("host", {"dnf"}), steps), "")
 
+    def test_a_dnf_scenario_on_its_ci_image_installs_nothing_for_a_terminal_step(self):
+        # The image holds script(1) (.github/images/docs-fedora.Dockerfile)
+        # and has no repository to install it from.
+        steps = dt.parse(TERMINAL_PAGE, "p.md")
+        scenario = dataclasses.replace(self.scenario("fedora:44", {"dnf"}), image=dt.DOCS_FEDORA)
+        self.assertEqual(dt.runner_prelude(scenario, steps), "")
 
 
-UBUNTU = "http://archive.ubuntu.com/ubuntu/"
-UBUNTU_SECURITY = "http://security.ubuntu.com/ubuntu/"
-UBUNTU_PORTS = "http://ports.ubuntu.com/ubuntu-ports/"
-DEBIAN = "http://deb.debian.org/debian"
-DEBIAN_SECURITY = "http://deb.debian.org/debian-security"
+class CiImages(unittest.TestCase):
+    """The scenarios whose subject is the server run in CI images with the
+    packages their pages install (.github/images/); the install paths run on
+    their distribution's own image. No scenario chooses package mirrors."""
+
+    def named(self, name):
+        (found,) = [s for s in dt.SCENARIOS if s.name == name]
+        return found
+
+    def test_each_server_scenario_runs_its_ci_image(self):
+        want = {
+            "foreground": dt.DOCS_DEBIAN,
+            "foreground-fedora": dt.DOCS_FEDORA,
+            "systemd": dt.DOCS_SYSTEMD,
+            "s3": dt.DOCS_SYSTEMD,
+            "s3-minio": dt.DOCS_SYSTEMD,
+            "parquet": dt.DOCS_SYSTEMD,
+            "postgres": dt.DOCS_POSTGRES,
+            "lets-encrypt-http": dt.DOCS_ACME,
+            "lets-encrypt-dns": dt.DOCS_ACME,
+        }
+        self.assertEqual({name: self.named(name).image for name in want}, want)
+
+    def test_each_install_path_runs_its_distribution_s_image(self):
+        for name in ("release-debian", "release-ubuntu", "release-fedora", "cargo-debian", "cargo-fedora", "source-debian", "source-fedora", "upgrade"):
+            s = self.named(name)
+            self.assertEqual(s.image, "", f"{name}: its subject is the package commands of an install")
+            self.assertEqual(dt.scenario_image(s), s.where, name)
+
+    def test_the_ci_images_are_pinned_by_digest(self):
+        for image in (dt.DOCS_DEBIAN, dt.DOCS_FEDORA, dt.DOCS_SYSTEMD, dt.DOCS_ACME, dt.DOCS_POSTGRES):
+            self.assertRegex(dt.pinned_image(image), r"^ghcr\.io/normb/vcon-server/ci-[a-z-]+@sha256:[0-9a-f]{64}$")
+
+    def test_the_real_scenarios_have_no_image_problem(self):
+        self.assertEqual(dt.scenario_image_problems(dt.SCENARIOS), [])
+
+    def test_a_systemd_scenario_without_an_image_is_refused(self):
+        s = dt.Scenario("x", "systemd", frozenset({"apt", "systemd"}), ("a.md",))
+        self.assertEqual(dt.scenario_image_problems([s]), ["x: a systemd scenario needs a CI image with systemd as its init (Scenario.image)"])
+        with self.assertRaises(dt.PageError):
+            dt.scenario_image(s)
+
+    def test_an_image_without_a_pin_is_refused(self):
+        s = dt.Scenario("x", "systemd", frozenset({"apt", "systemd"}), ("a.md",), image="ghcr.io/normb/vcon-server/ci-gone")
+        self.assertEqual(dt.scenario_image_problems([s]), ["x: ghcr.io/normb/vcon-server/ci-gone is not pinned in IMAGES"])
+
+    def test_an_install_path_on_a_ci_image_is_refused(self):
+        s = dt.Scenario("x", "debian:trixie-slim", frozenset({"apt", "release"}), ("install.md",), image=dt.DOCS_DEBIAN)
+        self.assertEqual(len(dt.scenario_image_problems([s])), 1)
+        self.assertIn("runs install.md", dt.scenario_image_problems([s])[0])
+
+    def test_a_distribution_image_without_a_pin_is_refused(self):
+        s = dt.Scenario("x", "alpine:3", frozenset({"apk"}), ("a.md",))
+        self.assertEqual(dt.scenario_image_problems([s]), ["x: alpine:3 is not pinned in IMAGES"])
+
+    def test_a_host_scenario_needs_no_image(self):
+        s = dt.Scenario("x", "host", frozenset({"docker"}), ("container.md",), binary=False)
+        self.assertEqual(dt.scenario_image_problems([s]), [])
+
+    def test_a_systemd_container_starts_its_image_with_init(self):
+        s = dt.Scenario("x", "systemd", frozenset({"apt", "systemd"}), ("a.md",), image=dt.DOCS_SYSTEMD)
+        start = dt.container_start(s, "c", "img@sha256:1")
+        self.assertEqual(start, ["run", "-d", "--name", "c", *dt.SYSTEMD_RUN, "img@sha256:1"], "the image's own command, /sbin/init")
+
+    def test_another_container_idles_until_the_runner_s_commands(self):
+        s = dt.Scenario("x", "debian:trixie-slim", frozenset({"apt"}), ("a.md",), docker=("--cap-add", "X"), image=dt.DOCS_DEBIAN)
+        self.assertEqual(dt.container_start(s, "c", "img@sha256:1"), ["run", "-d", "--name", "c", "--cap-add", "X", "img@sha256:1", "sleep", "infinity"])
+
+    def test_a_systemd_run_pulls_its_ci_image_and_builds_nothing(self):
+        calls = []
+
+        def docker(*args, **options):
+            calls.append(args)
+            raise Stop
+
+        pulled = []
+        s = dt.Scenario("x", "systemd", frozenset({"apt", "systemd"}), (), image=dt.DOCS_ACME)
+        with unittest.mock.patch.object(dt, "_docker", docker), unittest.mock.patch.object(dt, "pull_with_retry", lambda name: pulled.append(name) or dt.pinned_image(name)):
+            with self.assertRaises(Stop):
+                dt._run_in_container(s, None, "/nonexistent", "/nonexistent")
+        self.assertEqual(pulled, [dt.DOCS_ACME])
+        self.assertEqual(calls[0][0], "run", "no image is built")
+        self.assertIn(dt.pinned_image(dt.DOCS_ACME), calls[0])
+
+    def test_apt_gives_up_a_download_that_stalls(self):
+        # Without a timeout apt waits on a host that accepts a connection and
+        # sends nothing, and its retries never start.
+        prelude = dt.runner_prelude(dt.Scenario("x", "ubuntu:24.04", frozenset({"apt"}), ("install.md",), binary=False))
+        self.assertIn('Acquire::http::Timeout "10";', prelude)
+        self.assertIn('Acquire::https::Timeout "10";', prelude)
+        self.assertIn('Acquire::Retries "3";', prelude)
+
+    def test_no_prelude_installs_a_package(self):
+        # The acme image holds Pebble and BIND; the prelude only sets them up.
+        for s in dt.SCENARIOS:
+            prelude = dt.runner_prelude(s, ())
+            self.assertNotIn("apt-get install", prelude, s.name)
+            self.assertNotIn("apt-get update", prelude, s.name)
+
+    def test_the_runner_names_no_mirror_script(self):
+        text = open(os.path.join(dt.ROOT, "scripts", "docs_test.py"), encoding="utf-8").read()
+        for name in ("apt-mirror-setup", "apt-get-retry", "apt-mirrors.txt", "dnf_install"):
+            self.assertNotIn(name, text, f"scripts/docs_test.py still names {name}")
 
 
 class Stop(Exception):
     """Raised by a test's stand-in to end a run at the point under test."""
 
 
-class MirrorTable(unittest.TestCase):
-    """The table of mirrors is one file, scripts/apt-mirrors.txt, read here
-    and by scripts/apt-mirror-setup.sh, which the release's smoke containers
-    run: two tables would name different hosts one day."""
-
-    A = "http://a.example.com/debian"
-    B = "http://b.example.com/debian"
-
-    def refused(self, text, said):
-        with self.assertRaises(dt.PageError) as caught:
-            dt.load_apt_mirrors(text, "scripts/apt-mirrors.txt")
-        self.assertIn(said, str(caught.exception), "what the refusal says")
-
-    def test_a_line_is_an_origin_and_its_mirrors_in_their_order(self):
-        self.assertEqual(dt.load_apt_mirrors(f"{self.A} {self.B} {self.A}\n", "t"), {self.A: (self.B, self.A)}, "one line")
-
-    def test_the_origins_keep_the_order_of_the_lines(self):
-        table = dt.load_apt_mirrors(f"{self.B} {self.B} {self.A}\n{self.A} {self.A} {self.B}\n", "t")
-        self.assertEqual(list(table), [self.B, self.A], "the order of the origins")
-
-    def test_comments_empty_lines_and_runs_of_spaces_are_passed_over(self):
-        table = dt.load_apt_mirrors(f"# why\n\n  # indented\n{self.A}   {self.A}\t{self.B}  \n", "t")
-        self.assertEqual(table, {self.A: (self.A, self.B)}, "the table")
-
-    def test_the_real_file_is_the_runner_s_table(self):
-        with open(os.path.join(dt.ROOT, dt.APT_MIRRORS_NAME), encoding="utf-8") as f:
-            table = dt.load_apt_mirrors(f.read(), dt.APT_MIRRORS_NAME)
-        self.assertEqual(dt.APT_MIRRORS_NAME, "scripts/apt-mirrors.txt", "the file's name")
-        self.assertEqual(table, dt.APT_MIRRORS, "the file and APT_MIRRORS")
-        self.assertEqual(list(table), [UBUNTU, UBUNTU_SECURITY, UBUNTU_PORTS, DEBIAN, DEBIAN_SECURITY], "the origins")
-
-    def test_the_runner_holds_no_second_table(self):
-        with open(dt.__file__, encoding="utf-8") as f:
-            source = f.read()
-        for host in ("azure.archive.ubuntu.com", "ftp.us.debian.org", "mirrors.edge.kernel.org", "security.debian.org"):
-            self.assertNotIn(host, source, f"{host} is written in docs_test.py and in the table")
-
-    def test_an_origin_with_no_mirror_is_refused_with_its_line(self):
-        self.refused(f"# one\n{self.A}\n", f"scripts/apt-mirrors.txt:2: {self.A} has no mirror")
-
-    def test_an_origin_written_twice_is_refused(self):
-        self.refused(f"{self.A} {self.A} {self.B}\n{self.A} {self.B} {self.A}\n", f"scripts/apt-mirrors.txt:2: {self.A} is written twice")
-
-    def test_an_origin_that_is_not_one_of_its_mirrors_is_refused(self):
-        self.refused(f"{self.A} {self.B} http://c.example.com/debian\n", f"scripts/apt-mirrors.txt:1: {self.A} is not among its own mirrors")
-
-    def test_an_origin_on_one_host_is_refused(self):
-        self.refused(f"{self.A} {self.A} {self.A}\n", f"scripts/apt-mirrors.txt:1: {self.A} has one host")
-
-    def test_a_mirror_that_is_not_an_http_address_is_refused(self):
-        self.refused(f"{self.A} {self.A} https://b.example.com/debian\n", "scripts/apt-mirrors.txt:1: https://b.example.com/debian is not an http:// address")
-
-    def test_a_table_with_no_origin_is_refused(self):
-        self.refused("# nothing yet\n", "scripts/apt-mirrors.txt: no origin")
-
-
-class PackageMirrors(unittest.TestCase):
-    """A scenario's container must not depend on one outside host for its
-    packages: the runner gives apt a list of mirrors that answer now, and
-    says so when none does. On 2026-11-10 archive.ubuntu.com and
-    security.ubuntu.com did not answer on port 80, `apt-get update` in the
-    release-ubuntu scenario hung for the scenario's 900 s, twice, and the
-    failure read as the install page's."""
-
-    def scenario(self, where, tags=("apt",)):
-        return dt.Scenario("x", where, frozenset(tags), ("install.md",), binary=False)
-
-    # Success.
-
-    def test_ubuntu_on_x86_64_reads_the_archive_and_the_security_hosts(self):
-        self.assertEqual(dt.apt_origins("ubuntu:24.04", "x86_64"), (UBUNTU, UBUNTU_SECURITY))
-
-    def test_debian_and_the_systemd_image_read_debian_and_its_security_archive(self):
-        self.assertEqual(dt.apt_origins("debian:trixie-slim", "x86_64"), (DEBIAN, DEBIAN_SECURITY))
-        self.assertEqual(dt.apt_origins("systemd", "aarch64"), (DEBIAN, DEBIAN_SECURITY))
-
-    def test_the_mirror_githubs_runners_use_is_asked_first_for_the_ubuntu_archive(self):
-        self.assertEqual(dt.APT_MIRRORS[UBUNTU][:2], ("http://azure.archive.ubuntu.com/ubuntu/", UBUNTU))
-
-    def test_ubuntu_on_x86_64_reads_its_suites_from_the_archive_and_the_security_hosts(self):
-        self.assertEqual(
-            dt.apt_suites("ubuntu:24.04", "x86_64"),
-            {UBUNTU: ("noble", "noble-updates", "noble-backports"), UBUNTU_SECURITY: ("noble-security",)},
-        )
-
-    def test_ubuntu_on_arm_reads_every_suite_from_the_ports_host(self):
-        self.assertEqual(dt.apt_suites("ubuntu:24.04", "aarch64"), {UBUNTU_PORTS: ("noble", "noble-updates", "noble-backports", "noble-security")})
-
-    def test_debian_and_the_systemd_image_read_the_trixie_suites(self):
-        expected = {DEBIAN: ("trixie", "trixie-updates"), DEBIAN_SECURITY: ("trixie-security",)}
-        self.assertEqual(dt.apt_suites("debian:trixie-slim", "x86_64"), expected)
-        self.assertEqual(dt.apt_suites("systemd", "aarch64"), expected)
-
-    def test_the_origins_are_those_of_the_suites(self):
-        for where in ("ubuntu:24.04", "debian:trixie-slim", "systemd", "fedora:44", "host"):
-            for machine in ("x86_64", "aarch64"):
-                self.assertEqual(dt.apt_origins(where, machine), tuple(dt.apt_suites(where, machine)), (where, machine))
-
-    def said(self, chosen, notes=()):
-        """What scripts/apt-mirror-setup.sh prints for `chosen`, after the
-        lines `notes`."""
-        return "".join(f"apt-mirror-setup: {n}\n" for n in notes) + "".join(
-            f"apt-mirror-setup: packages from {o} come from {', then '.join(m)}\n" for o, m in chosen.items()
-        )
-
-    def test_the_mirrors_the_script_keeps_are_kept_in_its_order(self):
-        chosen = {UBUNTU: ["http://b.example.com/ubuntu/", UBUNTU], UBUNTU_SECURITY: [UBUNTU_SECURITY]}
-        got = dt.choose_mirrors({UBUNTU: ("noble",), UBUNTU_SECURITY: ("noble-security",)}, ask=lambda s: (0, self.said(chosen), ""))
-        self.assertEqual(got, (chosen, []))
-
-    def test_the_script_s_other_lines_are_the_run_s_notes(self):
-        chosen = {DEBIAN: [DEBIAN]}
-        out = self.said(chosen, ["left out http://b.example.com/debian: its InRelease for trixie is not the one http://deb.debian.org/debian serves (a mirror in the middle of a sync)"])
-        _, notes = dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (0, out, ""))
-        self.assertEqual(notes, ["docs-test: left out http://b.example.com/debian: its InRelease for trixie is not the one http://deb.debian.org/debian serves (a mirror in the middle of a sync)"])
-
-    def test_the_script_is_asked_about_the_suites_of_the_run(self):
-        asked = []
-        suites = {DEBIAN: ("trixie", "trixie-updates")}
-        dt.choose_mirrors(suites, ask=lambda s: asked.append(s) or (0, self.said({DEBIAN: [DEBIAN]}), ""))
-        self.assertEqual(asked, [suites])
-
-    def test_the_question_is_a_dry_run_of_the_script_on_a_system_of_those_suites(self):
-        seen = {}
-
-        def run(command, **options):
-            root = command[command.index("--root") + 1]
-            with open(os.path.join(root, "etc/apt/sources.list"), encoding="utf-8") as f:
-                seen["sources"] = f.read()
-            seen["command"] = command
-            return subprocess.CompletedProcess(command, 0, "", "")
-
-        with unittest.mock.patch.object(dt.subprocess, "run", run):
-            dt.ask_mirrors({DEBIAN: ("trixie", "trixie-updates"), DEBIAN_SECURITY: ("trixie-security",)}, timeout=7)
-        self.assertEqual(
-            seen["sources"],
-            f"deb {DEBIAN} trixie main\ndeb {DEBIAN} trixie-updates main\ndeb {DEBIAN_SECURITY} trixie-security main\n",
-        )
-        command = seen["command"]
-        self.assertEqual(command[:2], ["bash", os.path.join(dt.ROOT, "scripts/apt-mirror-setup.sh")])
-        self.assertIn("--dry-run", command)
-        self.assertEqual(command[command.index("--timeout") + 1], "7")
-
-    def test_the_setup_writes_one_list_of_mirrors_for_each_origin(self):
-        setup = dt.apt_mirror_setup({DEBIAN: ["http://a.example.com/debian"], DEBIAN_SECURITY: ["http://b.example.com/debian-security"]})
-        written = [c.rsplit(" > ", 1) for c in setup if c.startswith("printf ")]
-        self.assertEqual([where for _, where in written], ["/etc/apt/docs-test-mirrors-0.list", "/etc/apt/docs-test-mirrors-1.list"])
-        self.assertIn("'http://a.example.com/debian'", written[0][0])
-        self.assertIn("'http://b.example.com/debian-security'", written[1][0])
-
-    def rewritten(self, chosen, name, text):
-        """The file `name` under /etc/apt after the setup ran on a copy of it."""
-        root = tempfile.mkdtemp()
-        try:
-            path = os.path.join(root, "etc/apt", name)
-            os.makedirs(os.path.dirname(path))
-            os.makedirs(os.path.join(root, "etc/apt/sources.list.d"), exist_ok=True)
-            os.makedirs(os.path.join(root, "etc/apt/apt.conf.d"), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            script = "set -e\n" + "\n".join(dt.apt_mirror_setup(chosen, root=root)) + "\n"
-            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            with open(path, encoding="utf-8") as f:
-                return f.read()
-        finally:
-            shutil.rmtree(root)
-
-    def listed(self, mirrors):
-        """The list of mirrors the setup writes for one origin, as apt reads it."""
-        root = tempfile.mkdtemp()
-        try:
-            os.makedirs(os.path.join(root, "etc/apt/sources.list.d"))
-            script = "set -e\n" + "\n".join(dt.apt_mirror_setup({DEBIAN: mirrors}, root=root)) + "\n"
-            # sh, not bash: the same commands are a Dockerfile's RUN.
-            done = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            with open(os.path.join(root, "etc/apt/docs-test-mirrors-0.list"), encoding="utf-8") as f:
-                return f.read()
-        finally:
-            shutil.rmtree(root)
-
-    def test_the_list_gives_each_mirror_its_place_as_a_priority(self):
-        # apt's mirror method does not read a list in the order written: of
-        # two mirrors with no priority it asked the second for every file
-        # (measured on 2026-11-10 with the second one unreachable; the
-        # update did not end in 80 s). A lower priority is asked first.
-        self.assertEqual(
-            self.listed(["http://a.example.com/debian", "http://b.example.com/debian"]),
-            "http://a.example.com/debian\tpriority:1\nhttp://b.example.com/debian\tpriority:2\n",
-        )
-
-    def test_a_deb822_source_is_pointed_at_the_list_of_mirrors(self):
-        after = self.rewritten(
-            {UBUNTU_PORTS: ["http://a.example.com/ubuntu-ports/"]},
-            "sources.list.d/ubuntu.sources",
-            "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: noble\n",
-        )
-        self.assertIn("URIs: mirror+file:", after)
-        self.assertIn("/etc/apt/docs-test-mirrors-0.list\nSuites: noble\n", after)
-
-    def test_the_run_says_which_mirror_each_origin_gets(self):
-        notes = dt.mirror_notes({UBUNTU: ["http://a.example.com/ubuntu/", "http://b.example.com/ubuntu/"]})
-        self.assertEqual(
-            notes,
-            ["docs-test: packages from " + UBUNTU + " come from http://a.example.com/ubuntu/, then http://b.example.com/ubuntu/"],
-        )
-
-    def test_a_run_names_the_mirrors_it_chose_before_it_reads_a_page(self):
-        (scenario,) = [s for s in dt.SCENARIOS if s.name == "release-ubuntu"]
-        azure, kernel, princeton = dt.APT_MIRRORS[UBUNTU_SECURITY][1:]
-        chosen = {UBUNTU: [azure, kernel], UBUNTU_SECURITY: [azure, kernel]}
-        note = f"left out {princeton}: its InRelease for noble-security is older than another mirror's"
-        asked = []
-        said = io.StringIO()
-        with unittest.mock.patch.object(dt, "ask_mirrors", lambda suites: asked.append(suites) or (0, self.said(chosen, [note]), "")), \
-                unittest.mock.patch.object(dt.platform, "machine", lambda: "x86_64"), \
-                unittest.mock.patch.object(dt, "page_blocks", side_effect=Stop), \
-                contextlib.redirect_stdout(said), self.assertRaises(Stop):
-            dt.run(scenario, None, None)
-        self.assertEqual(asked, [dt.apt_suites("ubuntu:24.04", "x86_64")], "the suites asked about")
-        self.assertEqual(
-            said.getvalue().splitlines(),
-            [
-                f"docs-test: {note}",
-                f"docs-test: packages from {UBUNTU} come from {azure}, then {kernel}",
-                f"docs-test: packages from {UBUNTU_SECURITY} come from {azure}, then {kernel}",
-            ],
-            "the script's notes, then the mirrors of each origin",
-        )
-
-    def started(self, where, **patches):
-        """What a run of an apt scenario with no steps says, up to the
-        point where a patched function raises Stop. The script keeps every
-        Debian mirror but the origin itself."""
-        scenario = dt.Scenario("x", where, frozenset({"apt"}), (), binary=False)
-        chosen = {DEBIAN: list(dt.APT_MIRRORS[DEBIAN][1:]), DEBIAN_SECURITY: list(dt.APT_MIRRORS[DEBIAN_SECURITY])}
-        said = io.StringIO()
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(unittest.mock.patch.object(dt, "ask_mirrors", lambda suites: (0, self.said(chosen), "")))
-            for name, replacement in patches.items():
-                stack.enter_context(unittest.mock.patch.object(dt, name, replacement))
-            stack.enter_context(contextlib.redirect_stdout(said))
-            stack.enter_context(self.assertRaises(Stop))
-            dt.run(scenario, None, None)
-        return said.getvalue()
-
-    def test_a_run_gives_the_chosen_mirrors_to_the_containers_setup(self):
-        preludes = []
-
-        def script(steps, prelude, sets=None, units=()):
-            preludes.append(prelude)
-            raise Stop
-
-        self.started("debian:trixie-slim", script=script)
-        (prelude,) = preludes
-        self.assertIn("printf '%s\\tpriority:%s\\n' 'http://ftp.us.debian.org/debian' 1 'http://ftp.debian.org/debian' 2 > /etc/apt/docs-test-mirrors-0.list\n", prelude)
-
-    def test_a_systemd_run_builds_its_image_through_the_chosen_mirrors(self):
-        dockerfiles = []
-
-        def docker(*args, **options):
-            if args[0] == "build":
-                dockerfiles.append(options["input"].decode())
-                raise Stop
-            raise AssertionError(f"docker {args[0]} before the image is built")
-
-        self.started("systemd", _docker=docker, pull_with_retry=lambda name: name)
-        (dockerfile,) = dockerfiles
-        self.assertIn(f"RUN {dt.apt_get_retry_install()} \\\n && ", dockerfile, "apt-get runs an update again first")
-        self.assertIn(" && printf '%s\\tpriority:%s\\n' 'http://ftp.us.debian.org/debian' 1 'http://ftp.debian.org/debian' 2 > /etc/apt/docs-test-mirrors-0.list", dockerfile)
-
-    def test_an_apt_container_gets_the_mirror_setup_before_the_pages(self):
-        prelude = dt.runner_prelude(self.scenario("debian:trixie-slim"), (), {DEBIAN: ["http://a.example.com/debian"]})
-        self.assertIn("docs-test-mirrors-0.list", prelude)
-        self.assertIn('Acquire::Retries "3";', prelude)
-
-    def test_the_systemd_image_is_built_through_the_mirrors_too(self):
-        dockerfile = dt.systemd_dockerfile({DEBIAN: ["http://a.example.com/debian"]})
-        self.assertLess(
-            dockerfile.index("docs-test-mirrors-0.list"),
-            dockerfile.index("apt-get update"),
-            "the mirrors are set before the image's first download",
-        )
-
-    # Failure. How the script tells mirrors apart is tested in
-    # scripts/test_apt_mirror_setup.py, against a server that stands for them.
-
-    def unreachable(self, origin):
-        return (3, "", f"apt-mirror-setup: no package mirror answered for {origin} (tried {', '.join(dt.APT_MIRRORS[origin])}): "
-                "the package mirrors are unreachable from this machine\n")
-
-    def test_no_mirror_for_an_origin_is_an_unreachable_mirror_not_a_page_failure(self):
-        with self.assertRaises(dt.MirrorError) as raised:
-            dt.choose_mirrors({UBUNTU: ("noble",), UBUNTU_SECURITY: ("noble-security",)}, ask=lambda s: self.unreachable(UBUNTU))
-        said = str(raised.exception)
-        self.assertIn("no package mirror answered for " + UBUNTU, said)
-        self.assertIn("the package mirrors are unreachable from this machine", said)
-        self.assertIn("not a failure of the pages", said)
-        self.assertNotIn("apt-mirror-setup:", said, "the runner's words, without the script's name")
-        for mirror in dt.APT_MIRRORS[UBUNTU]:
-            self.assertIn(mirror, said, "each mirror tried is named")
-
-    def test_no_mirror_with_the_newest_copy_is_an_unreachable_mirror_too(self):
-        err = f"apt-mirror-setup: no mirror of {DEBIAN} holds the newest InRelease of every suite (tried {DEBIAN}): apt would read some of its files from an older copy\n"
-        with self.assertRaisesRegex(dt.MirrorError, "holds the newest InRelease of every suite .*; this is not a failure of the pages"):
-            dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (3, "", err))
-
-    def test_a_table_the_script_refuses_is_a_page_error_that_names_its_exit_code(self):
-        err = "apt-mirror-setup: scripts/apt-mirrors.txt:3: http://x is not among its own mirrors\n"
-        with self.assertRaises(dt.PageError) as raised:
-            dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (2, "", err))
-        self.assertNotIsInstance(raised.exception, dt.MirrorError, "a wrong table is not an outage")
-        self.assertIn("scripts/apt-mirror-setup.sh exited 2", str(raised.exception))
-        self.assertIn("is not among its own mirrors", str(raised.exception))
-
-    def test_a_system_the_table_does_not_know_is_a_page_error(self):
-        with self.assertRaisesRegex(dt.PageError, "exited 4"):
-            dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (4, "", "apt-mirror-setup: no package source of this system is in the table\n"))
-
-    def test_an_origin_the_script_names_no_mirror_for_is_a_page_error(self):
-        # Exit 0 with an origin missing from the log would leave that
-        # origin's source on one host.
-        with self.assertRaisesRegex(dt.PageError, f"named no mirror for {re.escape(UBUNTU_SECURITY)}"):
-            dt.choose_mirrors({UBUNTU: ("noble",), UBUNTU_SECURITY: ("noble-security",)}, ask=lambda s: (0, self.said({UBUNTU: [UBUNTU]}), ""))
-
-    def test_a_script_that_does_not_end_in_time_is_a_mirror_error(self):
-        def run(command, **options):
-            raise subprocess.TimeoutExpired(command, options.get("timeout"))
-
-        with unittest.mock.patch.object(dt.subprocess, "run", run), self.assertRaisesRegex(dt.MirrorError, "did not end within"):
-            dt.choose_mirrors({DEBIAN: ("trixie",)})
-
-    def test_an_image_without_a_known_release_name_is_a_page_error(self):
-        with self.assertRaisesRegex(dt.PageError, "ubuntu:20.04"):
-            dt.apt_suites("ubuntu:20.04", "x86_64")
-        with self.assertRaisesRegex(dt.PageError, "debian:12"):
-            dt.apt_suites("debian:12", "x86_64")
-
-    def test_a_run_with_no_mirror_ends_at_once_and_says_the_mirrors_are_unreachable(self):
-        (scenario,) = [s for s in dt.SCENARIOS if s.name == "release-ubuntu"]
-        said = io.StringIO()
-        with unittest.mock.patch.object(dt, "ask_mirrors", lambda suites: self.unreachable(UBUNTU)), \
-                unittest.mock.patch.object(dt, "_docker", side_effect=AssertionError("no container is started")), \
-                unittest.mock.patch.object(dt, "released", side_effect=AssertionError("nothing else is asked")), \
-                contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
-            code = dt.run(scenario, None, None)
-        self.assertEqual(code, 3, "its own exit code")
-        self.assertIn("docs-test: release-ubuntu: no package mirror answered", said.getvalue())
-
-    def test_apt_gives_up_a_download_that_stalls(self):
-        # Without a timeout apt waits on a mirror that accepts a connection
-        # and sends nothing, and its retries never start. Both numbers are
-        # small because apt spends them on every file before it asks the
-        # next mirror.
-        prelude = dt.runner_prelude(self.scenario("ubuntu:24.04"), (), {})
-        self.assertIn('Acquire::http::Timeout "10";', prelude)
-        self.assertIn('Acquire::https::Timeout "10";', prelude)
-        self.assertIn('Acquire::Retries "3";', prelude)
-
-    def test_the_systemd_image_is_built_with_the_same_two_limits(self):
-        dockerfile = dt.systemd_dockerfile({})
-        for command in ("apt-get update", "apt-get install"):
-            self.assertIn(f"{command} -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=10 ", dockerfile.replace("install -y", "install"))
-
-    # Edge.
-
-    def test_ubuntu_on_arm_reads_the_ports_host(self):
-        self.assertEqual(dt.apt_origins("ubuntu:24.04", "aarch64"), (UBUNTU_PORTS,))
-
-    def test_fedora_and_the_host_have_no_apt_origin(self):
-        self.assertEqual(dt.apt_origins("fedora:44", "x86_64"), ())
-        self.assertEqual(dt.apt_origins("host", "x86_64"), ())
-
-    def test_every_origin_is_one_of_its_own_mirrors_and_has_another(self):
-        for origin, mirrors in dt.APT_MIRRORS.items():
-            self.assertIn(origin, mirrors, origin)
-            self.assertGreaterEqual(len(set(mirrors)), 2, f"{origin} depends on one host")
-
-    def test_the_debian_origin_does_not_take_the_security_archives_line(self):
-        after = self.rewritten(
-            {DEBIAN: ["http://a.example.com/debian"]},
-            "sources.list.d/debian.sources",
-            "URIs: http://deb.debian.org/debian\nSuites: trixie\n\nURIs: http://deb.debian.org/debian-security\nSuites: trixie-security\n",
-        )
-        self.assertIn("URIs: http://deb.debian.org/debian-security\n", after, "one origin is a prefix of the other")
-        self.assertEqual(after.count("mirror+file:"), 1)
-
-    def test_the_setup_ends_0_as_the_runner_runs_it_on_an_image_with_no_sources_list(self):
-        # debian:trixie-slim has /etc/apt/sources.list.d/debian.sources and
-        # no /etc/apt/sources.list. The runner's setup runs under
-        # `set -eo pipefail` (see script), where one failing command ends
-        # the run before the first page.
-        root = tempfile.mkdtemp()
-        try:
-            source = os.path.join(root, "etc/apt/sources.list.d/debian.sources")
-            os.makedirs(os.path.dirname(source))
-            with open(source, "w", encoding="utf-8") as f:
-                f.write("URIs: http://deb.debian.org/debian\nSuites: trixie\n")
-            setup = "".join(c + "\n" for c in dt.apt_mirror_setup({DEBIAN: ["http://a.example.com/debian"]}, root=root))
-            done = subprocess.run(["bash", "-c", "set -eo pipefail\n" + setup + "echo reached\n"], capture_output=True, text=True, timeout=30)
-            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "reached\n", ""))
-            with open(source, encoding="utf-8") as f:
-                self.assertEqual(f.read(), f"URIs: mirror+file:{root}/etc/apt/docs-test-mirrors-0.list\nSuites: trixie\n")
-        finally:
-            shutil.rmtree(root)
-
-    def test_the_setup_does_not_rewrite_its_own_list_of_mirrors(self):
-        # The origin is one of its own mirrors, so its address is in the list.
-        self.assertEqual(self.listed(["http://deb.debian.org/debian"]), "http://deb.debian.org/debian\tpriority:1\n")
-
-    def test_the_security_archive_is_pointed_at_its_own_list(self):
-        after = self.rewritten(
-            {DEBIAN: ["http://a.example.com/debian"], DEBIAN_SECURITY: ["http://b.example.com/debian-security"]},
-            "sources.list.d/debian.sources",
-            "URIs: http://deb.debian.org/debian\nSuites: trixie\n\nURIs: http://deb.debian.org/debian-security\nSuites: trixie-security\n",
-        )
-        self.assertRegex(after, r"^URIs: mirror\+file:\S+-0\.list\nSuites: trixie\n\nURIs: mirror\+file:\S+-1\.list\nSuites: trixie-security\n$")
-
-    def test_a_one_line_source_is_pointed_at_the_list_of_mirrors(self):
-        after = self.rewritten(
-            {UBUNTU: ["http://a.example.com/ubuntu/"]},
-            "sources.list",
-            "deb http://archive.ubuntu.com/ubuntu/ jammy main restricted\n",
-        )
-        self.assertRegex(after, r"^deb mirror\+file:\S+/etc/apt/docs-test-mirrors-0\.list jammy main restricted\n$")
-
-    def test_a_source_on_another_host_is_left_as_it_is(self):
-        text = "deb [signed-by=/usr/share/keyrings/x.gpg] https://cli.github.com/packages stable main\n"
-        self.assertEqual(self.rewritten({UBUNTU: ["http://a.example.com/ubuntu/"]}, "sources.list.d/github-cli.list", text), text)
-
-    def test_an_origin_written_without_its_last_slash_is_found(self):
-        after = self.rewritten(
-            {UBUNTU: ["http://a.example.com/ubuntu/"]},
-            "sources.list",
-            "deb http://archive.ubuntu.com/ubuntu jammy main\n",
-        )
-        self.assertIn("mirror+file:", after)
-
-    def test_a_host_scenario_gets_no_mirror_setup(self):
-        self.assertEqual(dt.runner_prelude(self.scenario("host", ("docker",)), (), {DEBIAN: ["http://a.example.com/debian"]}), "")
-
-    def test_a_run_on_a_system_without_apt_asks_no_mirror(self):
-        for where, tags in (("fedora:44", {"dnf"}), ("host", {"docker"})):
-            scenario = dt.Scenario("x", where, frozenset(tags), (), binary=False)
-            asked = []
-            said = io.StringIO()
-            with unittest.mock.patch.object(dt, "ask_mirrors", lambda suites: asked.append(suites)), \
-                    unittest.mock.patch.object(dt, "script", side_effect=Stop), \
-                    contextlib.redirect_stdout(said), self.assertRaises(Stop):
-                dt.run(scenario, None, None)
-            self.assertEqual((asked, said.getvalue()), ([], ""), where)
-
-    def test_a_dnf_scenario_gets_no_apt_setup(self):
-        self.assertEqual(dt.runner_prelude(self.scenario("fedora:44", ("dnf",)), (), {}), "")
-
-    def test_a_system_without_apt_has_no_suite(self):
-        self.assertEqual(dt.apt_suites("fedora:44", "x86_64"), {})
-        self.assertEqual(dt.apt_suites("host", "aarch64"), {})
-
-    def test_no_suite_asks_the_script_nothing(self):
-        asked = []
-        self.assertEqual(dt.choose_mirrors({}, ask=lambda s: asked.append(s)), ({}, []))
-        self.assertEqual(asked, [], "a system without apt runs no script")
-
-    def test_a_mirror_address_with_a_comma_in_its_path_is_read_whole(self):
-        odd = "http://a.example.com/x,y/debian"
-        chosen, _ = dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (0, self.said({DEBIAN: [odd, DEBIAN]}), ""))
-        self.assertEqual(chosen, {DEBIAN: [odd, DEBIAN]})
-
-    def test_the_script_s_stderr_on_success_is_passed_on_as_notes(self):
-        _, notes = dt.choose_mirrors({DEBIAN: ("trixie",)}, ask=lambda s: (0, self.said({DEBIAN: [DEBIAN]}), "apt-mirror-setup: a warning\n"))
-        self.assertEqual(notes, ["docs-test: a warning"])
 
 
 # ---------------------------------------------------------------------------
@@ -3258,7 +2887,7 @@ class Needed(unittest.TestCase):
         self.assertEqual(needed_of(["crates/vcon-server/console/console.js"])[0], ["one", "two"], "embedded")
 
     def test_a_runner_change_runs_every_scenario_it_can(self):
-        for path in ("scripts/docs_test.py", "scripts/docs-test-pins.txt", "scripts/fetch-pinned.sh", "scripts/apt-mirrors.txt"):
+        for path in ("scripts/docs_test.py", "scripts/docs-test-pins.txt", "scripts/fetch-pinned.sh"):
             with self.subTest(path=path):
                 self.assertEqual(needed_of([path]), (["one", "two", "pages-only"], ["tokened", "long"]), path)
 

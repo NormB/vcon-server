@@ -61,34 +61,17 @@ fail a page whose commands are right:
 - Each image is pinned by digest (IMAGES) and pulled with retries; an image
   a page builds FROM is pulled the same way, then tagged with the name the
   page uses.
+- A scenario whose subject is the server, not its install, runs in a CI
+  image (Scenario.image; .github/images/) that holds the packages its pages
+  install and has no package source. A page's apt-get or dnf command runs
+  as a reader types it and finds each package already installed, with no
+  network; a package the image lacks fails that step. The install paths
+  (install.md, in the release, cargo, source and upgrade scenarios) run on
+  the distribution's own image and read its mirrors, as a reader's system
+  does: their subject is those package commands.
 - In a container with apt, apt retries each download 3 times
   (Acquire::Retries) and gives up one that stalls for 10 s
   (Acquire::http::Timeout).
-- A container with apt reads its packages from a list of mirrors, not from
-  one host. Before anything else the runner runs scripts/apt-mirror-setup.sh
-  --dry-run on this host for the suites the image's apt reads (apt_suites):
-  the script asks each mirror of each source (APT_MIRRORS) for the release
-  file of each suite within 5 s, keeps those whose files are the origin's
-  own (or, when the origin does not answer, the newest copy the mirrors
-  agree on), and the runner says in the log which they are and points apt
-  at them with its `mirror+file:` method. The container's release smoke job
-  runs the same script, so both choose by one rule. The list gives each mirror its place as its
-  priority, so apt asks the first one that answered and goes on to the next
-  only when a download fails. Signatures are checked as before: only the
-  host a file comes from changes. The page's own apt-get commands run as a
-  reader types them, through scripts/apt-get-retry.sh, installed as
-  /usr/local/sbin/apt-get: an update that meets a mirror in the middle of a
-  sync runs again after a wait (on 2026-11-26 the one mirror left for
-  security.ubuntu.com was mid-sync, and apt had no other host). If no mirror of a source answers, the run ends at once
-  with exit code 3 and says that the package mirrors are unreachable, so an
-  outage is not read as a page's failure. On 2026-11-10 archive.ubuntu.com
-  and security.ubuntu.com did not answer on port 80; `apt-get update` in
-  the release-ubuntu scenario waited out the scenario's 900 s, and the run
-  reported docs/install.md:84 as failed. A mirror that stops answering
-  after it was chosen still costs apt its time limit and its retries for
-  every file, which is why a mirror that does not answer is left out of the
-  list and not only placed last. Fedora's dnf picks among mirrors itself
-  and is left alone.
 
 Usage:
   python3 -I scripts/docs_test.py list               the scenario names, as JSON
@@ -102,7 +85,6 @@ Usage:
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import ipaddress
 import json
@@ -345,17 +327,46 @@ class Scenario:
     # The cargo features its pages need beyond the default build's. CI builds
     # a server with them and gives it to the scenario (`artifact`).
     features: tuple = ()
+    # The CI image it runs in, by its name in IMAGES, when its subject is the
+    # server and not the install: the packages its pages install are in it
+    # (.github/images/). Empty: `where`'s own image. A systemd scenario
+    # needs one, with systemd as its init.
+    image: str = ""
 
 
 # Each image a scenario runs in, or a page builds FROM, by the digest of its
 # multi-platform index (amd64 and arm64 both), read with
 # `docker buildx imagetools inspect <image>` on 2026-11-09. A tag is a name
 # its owner moves; a digest is not. The development page says how to bump one.
-IMAGES = {
-    "debian:trixie-slim": "sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2",
-    "fedora:44": "sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e",
-    "ubuntu:24.04": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
-}
+# The ghcr.io images are the CI images (.github/images/images.txt), built by
+# .github/workflows/ci-images.yml; scripts/ci_images.py holds each of their
+# digests equal to the workflows'.
+PINNED_IMAGES = (
+    "debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2",
+    "fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e",
+    "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
+    "ghcr.io/normb/vcon-server/ci-docs-debian@sha256:025bd69984f3dabe27c63434b21fe44243b24c4bf81a4ac35a6f75141c891d86",
+    "ghcr.io/normb/vcon-server/ci-docs-fedora@sha256:641aaa5cd858196d1716598de60fd0b406c00a63a5be33d71347f42d5270b742",
+    "ghcr.io/normb/vcon-server/ci-docs-systemd@sha256:5ba7fa0d70096acab5f665a37dcba7d1eb5ecc4d8df311e149591dd5a83ff808",
+    "ghcr.io/normb/vcon-server/ci-docs-acme@sha256:34a7d2c7739144b70168ebbd4716442733ba819727cbe4aa6a2146ac32784abf",
+    "ghcr.io/normb/vcon-server/ci-docs-postgres@sha256:8fcb9e087c86f282a1864310484a4f85f2525773a969a897c03317d9ed6f3bc8",
+)
+IMAGES = dict(ref.split("@", 1) for ref in PINNED_IMAGES)
+
+
+def _ci_image(short: str) -> str:
+    """The name of the CI image `short` as PINNED_IMAGES spells it. The
+    full name is written once, there, beside its digest:
+    scripts/ci_images.py refuses a CI image named without one."""
+    (name,) = [n for n in IMAGES if n.rsplit("/", 1)[-1] == short]
+    return name
+
+
+DOCS_DEBIAN = _ci_image("ci-docs-debian")
+DOCS_FEDORA = _ci_image("ci-docs-fedora")
+DOCS_SYSTEMD = _ci_image("ci-docs-systemd")
+DOCS_ACME = _ci_image("ci-docs-acme")
+DOCS_POSTGRES = _ci_image("ci-docs-postgres")
 
 
 def pinned_image(name: str) -> str:
@@ -363,25 +374,6 @@ def pinned_image(name: str) -> str:
     if name not in IMAGES:
         raise PageError(f"no digest pinned for {name} in IMAGES (scripts/docs_test.py)")
     return f"{name}@{IMAGES[name]}"
-
-
-# The image of the systemd scenario: Debian with systemd as its init, and
-# nothing else the pages would install.
-SYSTEMD_IMAGE = "docs-test-systemd:trixie"
-
-
-def systemd_dockerfile(mirrors: dict) -> str:
-    """The systemd image's Dockerfile, its packages read through `mirrors`
-    (see apt_mirror_setup)."""
-    setup = "".join(f"{c} \\\n && " for c in [apt_get_retry_install(), *apt_mirror_setup(mirrors)])
-    limits = f"-o Acquire::Retries={APT_TRIES} -o Acquire::http::Timeout={APT_TIMEOUT}"
-    return f"""FROM {pinned_image("debian:trixie-slim")}
-RUN {setup}apt-get update -qq {limits} \\
- && apt-get install -y -qq {limits} --no-install-recommends systemd systemd-sysv dbus >/dev/null \\
- && rm -rf /var/lib/apt/lists/*
-STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
-"""
 
 
 SYSTEMD_RUN = (
@@ -428,11 +420,11 @@ PREVIOUS = "0.4.19"
 SCENARIOS = [
     # The how-tos, on a Debian and a Fedora with no systemd: the server runs
     # in the foreground.
-    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST),
-    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST),
+    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_DEBIAN),
+    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_FEDORA),
     # The same, under systemd. No memory-lock option: the unit and the
     # limits file are what allow it, as on a host.
-    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd"}), HOWTO, UNDER_TEST),
+    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd"}), HOWTO, UNDER_TEST, image=DOCS_SYSTEMD),
     # An upgrade from the previous release, installed as the install page
     # says, to the server under test, and back.
     Scenario(
@@ -448,8 +440,8 @@ SCENARIOS = [
     # systemd, in one container, after the server is set up. The RustFS run
     # also exports to a bucket of its own (export-parquet.md), then turns
     # Parquet storage on over the server's bucket (parquet-storage.md).
-    Scenario("s3", "systemd", frozenset({"debian", "apt", "systemd", "rustfs"}), ("getting-started.md", "s3-storage.md", "export-parquet.md", "parquet-storage.md")),
-    Scenario("s3-minio", "systemd", frozenset({"debian", "apt", "systemd", "minio"}), ("getting-started.md", "s3-storage.md")),
+    Scenario("s3", "systemd", frozenset({"debian", "apt", "systemd", "rustfs"}), ("getting-started.md", "s3-storage.md", "export-parquet.md", "parquet-storage.md"), image=DOCS_SYSTEMD),
+    Scenario("s3-minio", "systemd", frozenset({"debian", "apt", "systemd", "minio"}), ("getting-started.md", "s3-storage.md"), image=DOCS_SYSTEMD),
     # The PostgreSQL catalog preview: a PostgreSQL server from Debian's own
     # packages beside the server and RustFS, each under systemd, in one
     # container. The page needs the objects in a bucket and a server built
@@ -461,15 +453,16 @@ SCENARIOS = [
         frozenset({"debian", "apt", "systemd", "rustfs", "postgres"}),
         ("getting-started.md", "s3-storage.md", "postgres-catalog.md"),
         features=("postgres",),
+        image=DOCS_POSTGRES,
     ),
     # The Parquet export to a directory, read with DuckDB, after the server
     # is set up with its objects in the data directory.
-    Scenario("parquet", "systemd", frozenset({"debian", "apt", "systemd"}), ("getting-started.md", "export-parquet.md")),
+    Scenario("parquet", "systemd", frozenset({"debian", "apt", "systemd"}), ("getting-started.md", "export-parquet.md"), image=DOCS_SYSTEMD),
     # A Let's Encrypt certificate in place of the self-signed one, once by
     # HTTP-01 and once by DNS-01, from Pebble (ACME_SETUP), under systemd,
     # whose unit the page's deploy hook restarts.
-    Scenario("lets-encrypt-http", "systemd", frozenset({"debian", "apt", "systemd", "acme", "http-01"}), ("getting-started.md", "lets-encrypt.md")),
-    Scenario("lets-encrypt-dns", "systemd", frozenset({"debian", "apt", "systemd", "acme", "dns-01"}), ("getting-started.md", "lets-encrypt.md")),
+    Scenario("lets-encrypt-http", "systemd", frozenset({"debian", "apt", "systemd", "acme", "http-01"}), ("getting-started.md", "lets-encrypt.md"), image=DOCS_ACME),
+    Scenario("lets-encrypt-dns", "systemd", frozenset({"debian", "apt", "systemd", "acme", "dns-01"}), ("getting-started.md", "lets-encrypt.md"), image=DOCS_ACME),
     # The container how-to, with this host's Docker: it builds an image from
     # the release the page names, and removes what it made at the end.
     Scenario("container", "host", frozenset({"docker"}), ("container.md",), binary=False),
@@ -1137,184 +1130,6 @@ Acquire::https::Timeout "{APT_TIMEOUT}";
 DOCS_TEST_EOF
 """
 
-# An `apt-get update` that meets a mirror in the middle of a sync is run
-# again after a wait (scripts/apt-get-retry.sh says when and why). The
-# script is installed as apt-get where root's PATH finds it before
-# /usr/bin/apt-get, so a page's own `apt-get update` runs as typed.
-APT_GET_RETRY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "apt-get-retry.sh")
-APT_GET_RETRY_PATH = "/usr/local/sbin/apt-get"
-
-
-def apt_get_retry_install() -> str:
-    """One shell command that writes scripts/apt-get-retry.sh as
-    APT_GET_RETRY_PATH, made executable. The text goes as base64, so the
-    command is one line in the runner's setup and in a Dockerfile's RUN,
-    whatever the script holds."""
-    with open(APT_GET_RETRY, "rb") as f:
-        text = base64.b64encode(f.read()).decode()
-    return f"printf %s {text} | base64 -d > {APT_GET_RETRY_PATH} && chmod 0755 {APT_GET_RETRY_PATH}"
-
-# Each package source an image's apt reads (an origin), and the hosts that
-# hold the same files: the origin itself and at least one other, in the
-# order apt tries them. The table is a file of its own because
-# scripts/apt-mirror-setup.sh reads it too, in a container that has no
-# python3 yet (the release's smoke job).
-APT_MIRRORS_NAME = "scripts/apt-mirrors.txt"
-
-
-def load_apt_mirrors(text: str, where: str = APT_MIRRORS_NAME) -> dict:
-    """The table of mirrors in `text`: {origin: (mirror, ...)}, a line an
-    origin, in the order of the lines. A table that would leave an origin
-    on one host is refused."""
-    table = {}
-    for n, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.strip().startswith("#"):
-            continue
-        origin, *mirrors = line.split()
-        if not mirrors:
-            raise PageError(f"{where}:{n}: {origin} has no mirror")
-        if origin in table:
-            raise PageError(f"{where}:{n}: {origin} is written twice")
-        for m in mirrors:
-            # A container has no certificates before its first install, and
-            # apt-mirror-setup.sh asks over bash's /dev/tcp.
-            if not m.startswith("http://"):
-                raise PageError(f"{where}:{n}: {m} is not an http:// address")
-        if origin not in mirrors:
-            raise PageError(f"{where}:{n}: {origin} is not among its own mirrors")
-        if len(set(mirrors)) < 2:
-            raise PageError(f"{where}:{n}: {origin} has one host; an origin needs itself and at least one other")
-        table[origin] = tuple(mirrors)
-    if not table:
-        raise PageError(f"{where}: no origin")
-    return table
-
-
-with open(os.path.join(ROOT, APT_MIRRORS_NAME), encoding="utf-8") as _f:
-    APT_MIRRORS = load_apt_mirrors(_f.read())
-
-
-class MirrorError(PageError):
-    """No package mirror answered: an outage outside the pages."""
-
-
-# The release name of each image whose apt the runner points at mirrors:
-# the suites its sources read are named after it. The systemd image is
-# built from debian:trixie-slim.
-APT_RELEASES = {"debian:trixie-slim": "trixie", "systemd": "trixie", "ubuntu:24.04": "noble"}
-
-
-def apt_suites(where: str, machine: str) -> dict:
-    """The suites the apt of a scenario's system reads from each origin, as
-    its image's sources name them: by its image, and for Ubuntu by the
-    CPU. Nothing for a system without apt, and for this host, whose sources
-    the runner does not touch."""
-    debian = where == "systemd" or where.startswith("debian:")
-    if not debian and not where.startswith("ubuntu:"):
-        return {}
-    name = APT_RELEASES.get(where)
-    if name is None:
-        raise PageError(f"{where}: no release name in APT_RELEASES, so the runner cannot name the suites its apt reads")
-    if debian:
-        return {"http://deb.debian.org/debian": (name, f"{name}-updates"), "http://deb.debian.org/debian-security": (f"{name}-security",)}
-    suites = (name, f"{name}-updates", f"{name}-backports")
-    if machine == "x86_64":
-        return {"http://archive.ubuntu.com/ubuntu/": suites, "http://security.ubuntu.com/ubuntu/": (f"{name}-security",)}
-    return {"http://ports.ubuntu.com/ubuntu-ports/": suites + (f"{name}-security",)}
-
-
-def apt_origins(where: str, machine: str) -> tuple:
-    """The origins the apt of a scenario's system reads (see apt_suites)."""
-    return tuple(apt_suites(where, machine))
-
-
-APT_MIRROR_SETUP = os.path.join(ROOT, "scripts/apt-mirror-setup.sh")
-
-
-def ask_mirrors(suites: dict, table: str | None = None, timeout: int = 5) -> tuple:
-    """scripts/apt-mirror-setup.sh's (exit code, stdout, stderr), run with
-    --dry-run on this host for a system whose sources read `suites`
-    ({origin: (suite, ...)}): it asks the mirrors and writes nothing. The
-    system is a directory of its own, removed after."""
-    with tempfile.TemporaryDirectory(prefix="docs-test-apt-") as root:
-        os.makedirs(os.path.join(root, "etc/apt/sources.list.d"))
-        with open(os.path.join(root, "etc/apt/sources.list"), "w", encoding="utf-8") as f:
-            f.write("".join(f"deb {origin} {suite} main\n" for origin, names in suites.items() for suite in names))
-        command = ["bash", APT_MIRROR_SETUP, "--dry-run", "--root", root, "--timeout", str(timeout)]
-        if table is not None:
-            command += ["--table", table]
-        # The script asks every host at once, each within `timeout`.
-        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout * 4 + 60, stdin=subprocess.DEVNULL, check=False)
-        return done.returncode, done.stdout, done.stderr
-
-
-def choose_mirrors(suites: dict, ask=None) -> tuple:
-    """For each origin of `suites`, the mirrors scripts/apt-mirror-setup.sh
-    keeps, in its order, and the script's other lines as notes for the run's
-    log: (chosen, notes). The rule is the script's alone. An origin with no
-    mirror to read stops the run with a MirrorError: no step could install
-    a package, and a run that went on would hang in the first one and read
-    as that page's failure."""
-    if not suites:
-        return {}, []
-    ask = ask or ask_mirrors
-    prefix = "apt-mirror-setup: "
-    try:
-        rc, out, err = ask(suites)
-    except subprocess.TimeoutExpired as e:
-        raise MirrorError(f"scripts/apt-mirror-setup.sh did not end within {e.timeout} s; this is not a failure of the pages") from None
-    said = [line.removeprefix(prefix) for line in err.splitlines() if line.strip()]
-    if rc == 3:
-        raise MirrorError("; ".join(said) + "; this is not a failure of the pages")
-    if rc != 0:
-        raise PageError(f"scripts/apt-mirror-setup.sh exited {rc}: {'; '.join(said)}")
-    chosen, notes = {}, []
-    for line in out.splitlines():
-        found = re.fullmatch(r"packages from (\S+) come from (.+)", line.removeprefix(prefix))
-        if found:
-            chosen[found[1]] = found[2].split(", then ")
-        elif line.strip():
-            notes.append("docs-test: " + line.removeprefix(prefix))
-    notes += ["docs-test: " + line for line in said]
-    for origin in suites:
-        if origin not in chosen:
-            raise PageError(f"scripts/apt-mirror-setup.sh named no mirror for {origin}: {out.strip()}")
-    return chosen, notes
-
-
-def mirror_notes(chosen: dict) -> list[str]:
-    """What the run's log says about the mirrors: one line an origin."""
-    return [f"docs-test: packages from {origin} come from {', then '.join(mirrors)}" for origin, mirrors in chosen.items()]
-
-
-def apt_mirror_setup(chosen: dict, root: str = "") -> list[str]:
-    """The shell commands that point apt at the chosen mirrors: for each
-    origin, a file listing them, and the origin's address in every source
-    file replaced by apt's `mirror+file:` method on that file, which asks
-    the mirror of the lowest priority first and the next when it fails. A
-    page's own `apt-get` commands then run as a
-    reader types them. `root` is where /etc is, for tests. Each command is
-    one line, so they also join into a Dockerfile's RUN."""
-    commands = []
-    for n, (origin, mirrors) in enumerate(chosen.items()):
-        listing = f"{root}/etc/apt/docs-test-mirrors-{n}.list"
-        # Each with its place as its priority: among mirrors without one
-        # apt's mirror method chooses for itself, not in the order written.
-        places = " ".join(f"{_quote(m)} {place}" for place, m in enumerate(mirrors, 1))
-        commands.append(f"printf '%s\\tpriority:%s\\n' {places} > {listing}")
-        # The origin with or without its last slash, as a whole word: one
-        # origin (.../debian) is the start of another (.../debian-security).
-        found = re.sub(r"[.\[\]*^$\\#]", r"\\\g<0>", origin.rstrip("/"))
-        # Each source file there is: an image has sources.list, files in
-        # sources.list.d, or both, and the runner's setup stops at a
-        # command that fails.
-        commands.append(
-            f"for f in {root}/etc/apt/sources.list {root}/etc/apt/sources.list.d/*; do "
-            f"if [ -f \"$f\" ]; then sed -i 's#{found}/\\?\\([[:space:]]\\|$\\)#mirror+file:{listing}\\1#' \"$f\"; fi; done"
-        )
-    return commands
-
-
 # script(1), which runs a terminal step, where the image lacks it: Fedora's
 # has no util-linux at all. On Debian and Ubuntu it is in bsdutils, which
 # every image has.
@@ -1336,8 +1151,6 @@ ACME_TSIG_SECRET = "ZXhhbXBsZS10c2lnLXNlY3JldC1yZXBsYWNlLXdpdGgtdGhlLW9uZS15b3Vy
 # listener and its roots are made trusted the way a public CA's are, so
 # clients that pass no CA file trust the certificate certbot gets.
 ACME_SETUP = f"""\
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq pebble bind9 openssl curl ca-certificates >/dev/null
 cat > /etc/bind/docs-test-certbot.key <<'DOCS_TEST_EOF'
 key "certbot." {{ algorithm hmac-sha512; secret "{ACME_TSIG_SECRET}"; }};
 DOCS_TEST_EOF
@@ -1387,22 +1200,17 @@ echo 'server = https://localhost:14000/dir' > /root/.config/letsencrypt/cli.ini
 """
 
 
-def runner_prelude(scenario: Scenario, steps: list[Block] | tuple = (), mirrors: dict | None = None) -> str:
+def runner_prelude(scenario: Scenario, steps: list[Block] | tuple = ()) -> str:
     """The runner's own setup inside a scenario's container: apt retries each
-    download, with apt's own growing delay between tries, gives up one that
-    stalls, and reads the mirrors chosen for this run; a dnf system whose
-    steps hold a terminal step gets script(1). Nothing on a host."""
+    download, with apt's own growing delay between tries, and gives up one
+    that stalls; an acme scenario gets its stand-in for Let's Encrypt (its
+    image holds the packages); a dnf system with no CI image whose steps
+    hold a terminal step gets script(1). Nothing on a host."""
     if scenario.where == "host":
         return ""
     if "apt" in scenario.tags:
-        apt = (
-            APT_RETRIES
-            + apt_get_retry_install()
-            + "\n"
-            + "".join(c + "\n" for c in apt_mirror_setup(mirrors or {}))
-        )
-        return apt + ACME_SETUP if "acme" in scenario.tags else apt
-    if "dnf" in scenario.tags and any(b.terminal is not None for b in steps):
+        return APT_RETRIES + ACME_SETUP if "acme" in scenario.tags else APT_RETRIES
+    if "dnf" in scenario.tags and not scenario.image and any(b.terminal is not None for b in steps):
         return DNF_SCRIPT
     return ""
 
@@ -1751,6 +1559,33 @@ def lint() -> list[str]:
             _apply_sets(select([b for p in s.pages for b in page_blocks(p)], s), s.sets)
         except (OSError, PageError) as e:
             problems.append(f"{s.name}: {e}")
+    problems += scenario_image_problems(SCENARIOS)
+    return problems
+
+
+# The page of the install paths. A scenario that runs it shows a reader the
+# package commands of an install, so it runs on the distribution's own image
+# and its mirrors, never on a CI image whose packages are already installed.
+INSTALL_PAGE = "install.md"
+
+
+def scenario_image_problems(scenarios) -> list[str]:
+    """Each container scenario runs an image IMAGES pins; a systemd scenario
+    runs a CI image; a scenario of the install paths runs none."""
+    problems = []
+    for s in scenarios:
+        if s.where == "host":
+            continue
+        if s.image and INSTALL_PAGE in s.pages:
+            problems.append(f"{s.name}: runs {INSTALL_PAGE}, whose subject is the package commands, so it runs on its distribution's image, not on {s.image}")
+            continue
+        try:
+            image = scenario_image(s)
+        except PageError as e:
+            problems.append(str(e))
+            continue
+        if image not in IMAGES:
+            problems.append(f"{s.name}: {image} is not pinned in IMAGES")
     return problems
 
 
@@ -1998,16 +1833,6 @@ def report(steps: list[Block], outdir: str) -> int:
 
 
 def run(scenario: Scenario, binary: str | None, keep: str | None) -> int:
-    # First, before anything is fetched or started: with no package mirror
-    # the run could only hang in its first step. A system without apt has no
-    # origin (apt_origins), so nothing is asked for it.
-    try:
-        mirrors, notes = choose_mirrors(apt_suites(scenario.where, platform.machine()))
-    except MirrorError as e:
-        print(f"docs-test: {scenario.name}: {e}", file=sys.stderr)
-        return 3
-    for note in notes + mirror_notes(mirrors):
-        print(note, flush=True)
     blocks: list[Block] = []
     for p in scenario.pages:
         blocks += page_blocks(p)
@@ -2020,7 +1845,7 @@ def run(scenario: Scenario, binary: str | None, keep: str | None) -> int:
     missing = release_pin_problems(release_versions(steps, sets), pins)
     if missing:
         raise PageError("; ".join(missing))
-    prelude = runner_prelude(scenario, steps, mirrors)
+    prelude = runner_prelude(scenario, steps)
     if scenario.binary:
         if not binary:
             print(f"docs-test: {scenario.name} needs --binary", file=sys.stderr)
@@ -2058,7 +1883,7 @@ def run(scenario: Scenario, binary: str | None, keep: str | None) -> int:
             except subprocess.TimeoutExpired:
                 print(f"docs-test: {scenario.name} ran past {scenario.timeout} s")
         else:
-            _run_in_container(scenario, binary, work, outdir, mirrors)
+            _run_in_container(scenario, binary, work, outdir)
         passed = report(steps, outdir)
         if keep:
             shutil.copytree(work, keep, dirs_exist_ok=True)
@@ -2070,14 +1895,28 @@ def run(scenario: Scenario, binary: str | None, keep: str | None) -> int:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _run_in_container(scenario: Scenario, binary: str | None, work: str, outdir: str, mirrors: dict | None = None) -> None:
-    name = f"docs-test-{scenario.name}-{os.getpid()}"
+def container_start(scenario: Scenario, name: str, image: str) -> list[str]:
+    """The `docker run` arguments that start a scenario's container `name`
+    from `image` (pulled, name@digest): under systemd as its init for a
+    systemd scenario, else idle until the runner's commands come."""
     if scenario.where == "systemd":
-        pull_with_retry("debian:trixie-slim")
-        _docker("build", "-q", "-t", SYSTEMD_IMAGE, "-", input=systemd_dockerfile(mirrors or {}).encode(), stdout=subprocess.DEVNULL)
-        start = ["run", "-d", "--name", name, *SYSTEMD_RUN, *scenario.docker, SYSTEMD_IMAGE]
-    else:
-        start = ["run", "-d", "--name", name, *scenario.docker, pull_with_retry(scenario.where), "sleep", "infinity"]
+        return ["run", "-d", "--name", name, *SYSTEMD_RUN, *scenario.docker, image]
+    return ["run", "-d", "--name", name, *scenario.docker, image, "sleep", "infinity"]
+
+
+def scenario_image(scenario: Scenario) -> str:
+    """The image a scenario's container runs, by its name in IMAGES: its CI
+    image, else its own. A systemd scenario has no image of its own."""
+    if scenario.image:
+        return scenario.image
+    if scenario.where == "systemd":
+        raise PageError(f"{scenario.name}: a systemd scenario needs a CI image with systemd as its init (Scenario.image)")
+    return scenario.where
+
+
+def _run_in_container(scenario: Scenario, binary: str | None, work: str, outdir: str) -> None:
+    name = f"docs-test-{scenario.name}-{os.getpid()}"
+    start = container_start(scenario, name, pull_with_retry(scenario_image(scenario)))
     _docker(*start, stdout=subprocess.DEVNULL)
     try:
         if scenario.where == "systemd":
@@ -2118,7 +1957,7 @@ def _run_in_container(scenario: Scenario, binary: str | None, work: str, outdir:
 # for something that needs a token.
 SERVER_SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 SERVER_SOURCE_DIRS = ("crates/", ".cargo/")
-RUNNER_FILES = ("scripts/docs_test.py", PINS_NAME, "scripts/fetch-pinned.sh", APT_MIRRORS_NAME)
+RUNNER_FILES = ("scripts/docs_test.py", PINS_NAME, "scripts/fetch-pinned.sh")
 # The longest a scenario may take to run from a push (a scenario's timeout).
 PUSH_SCENARIO_SECONDS = 900
 # gh calls that read GitHub's API, and so need a token; --help and

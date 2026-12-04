@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Prepares the release build container (AlmaLinux 9, glibc 2.34, the floor
-# the release binaries are held to) for scripts/reproducible-build.sh: the
-# C toolchain and Perl the vendored OpenSSL and SQLCipher build with,
-# binutils and Python for scripts/check_glibc.py, diffutils for the
-# reproducible check's cmp and diff, and rustup, pinned by
-# sha256, with the toolchain rust-toolchain.toml names. release.yml and
+# Prepares the release build container for scripts/reproducible-build.sh:
+# rustup, pinned by sha256, with the toolchain rust-toolchain.toml names.
+# The container is the CI image ci-release-build (AlmaLinux 9, glibc 2.34,
+# the floor the release binaries are held to), which holds git, the C
+# toolchain and the other build tools
+# (.github/images/release-build.Dockerfile). release.yml and
 # reproducible.yml both run it, so both build in the same environment.
-# It installs git too: the image has none, so the workflows fetch the files
-# without it, run this, and check out again to have .git.
 #
 # Usage, as root in the container, from the repository's files:
 #   scripts/release-build-env.sh
@@ -20,10 +18,6 @@ case "$(uname -m)" in
   *) echo "release-build-env: no rustup pin for $(uname -m)" >&2; exit 1 ;;
 esac
 
-# perl-core: OpenSSL's Configure needs modules the minimal perl leaves out.
-# One install, through the rule that tries a second source when a mirror
-# serves a repomd.xml dnf cannot parse (scripts/dnf_install.py).
-python3 -I scripts/dnf_install.py git-core gcc make perl-core binutils diffutils python3 xz >&2
 ldd --version | sed -n 1p >&2
 
 # The checkout belongs to the runner's user, not root, and git refuses
