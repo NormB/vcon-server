@@ -545,7 +545,10 @@ changed. The script exits 0 when no change is breaking,
   the status and problem type the server refuses it with. A test of the
   server sends every proof. The script then prints the change as
   `accepted`. An entry against an older tag than the newest release, or
-  one that matches no change, fails the check: delete it.
+  one that matches no change, fails the check: delete it. When a release
+  holds the change, move the entry's proof to
+  `contract/refusal-proofs.json`, which the same test sends on every run,
+  so the server's refusal stays tested.
 - **`'v9' names no commit; nothing was decided`.** The clone has no such
   tag: run `git fetch --tags`, and check the name with `git tag`.
 - **`is not local to the document; nothing was decided`.** A `$ref` names

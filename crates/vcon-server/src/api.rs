@@ -7043,17 +7043,28 @@ mod openapi_description {
     /// document that the server already refused: its proof, a request the
     /// document at that tag allowed, is sent here and answered with the
     /// status and problem type the entry gives (scripts/contract_diff.py,
-    /// ACCEPTED_PATH).
+    /// ACCEPTED_PATH). A release that holds the change empties that file,
+    /// so the proofs of released changes stay in
+    /// contract/refusal-proofs.json and are sent on every run too.
     #[tokio::test]
     async fn accepted_contract_changes_are_refusals() {
         use crate::access::{Scope, Scopes};
-        let text = std::fs::read_to_string(format!(
-            "{}/../../contract/accepted.json",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .expect("contract/accepted.json");
-        let accepted: serde_json::Value = serde_json::from_str(&text).expect("JSON");
-        let entries = accepted["entries"].as_array().expect("entries");
+        let read = |name: &str, key: &str| -> Vec<serde_json::Value> {
+            let text = std::fs::read_to_string(format!(
+                "{}/../../contract/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap_or_else(|e| panic!("contract/{name}: {e}"));
+            let file: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("contract/{name}: {e}"));
+            file[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("contract/{name} has the list {key}"))
+                .clone()
+        };
+        let mut entries = read("accepted.json", "entries");
+        entries.extend(read("refusal-proofs.json", "proofs"));
+        let entries = &entries;
         let s = server().await;
         let operator = s
             .tenants
@@ -7095,7 +7106,10 @@ mod openapi_description {
                 .replace("{uuid}", &uuid)
                 .replace("{etag}", &etag)
         };
-        assert!(!entries.is_empty(), "the file holds entries");
+        assert!(
+            !entries.is_empty(),
+            "accepted.json and refusal-proofs.json hold proofs"
+        );
         for entry in entries {
             let proof = &entry["proof"];
             let token = match proof["key"].as_str().expect("a key") {
