@@ -1424,6 +1424,10 @@ mod tests {
         let refused = client
             .versioning()
             .expect_err("the system does not trust the CA");
+        // The service records a connection's group when its read fails,
+        // which can come after the client has given up: dropping it joins
+        // every connection's thread, so every record is in.
+        drop(service);
         let seen = groups.lock().expect("the groups").clone();
         assert!(
             !seen.is_empty(),
@@ -1458,6 +1462,8 @@ mod tests {
         })
         .expect("the call runs")
         .expect_err("the system does not trust the CA");
+        // As above: join the service's threads before reading the records.
+        drop(service);
         let seen = groups.lock().expect("the groups").clone();
         assert!(
             !seen.is_empty(),
