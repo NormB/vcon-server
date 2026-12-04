@@ -1437,12 +1437,15 @@ mod tests {
     }
 
     /// The credential chain's own HTTPS client (aws-config's
-    /// `default-https-client`, used for STS, SSO and the instance metadata
-    /// service) is not the S3 client above: no provider of ours reaches it.
-    /// Driven here through the metadata client with its endpoint on the
-    /// stub service, it offers X25519MLKEM768 first too.
+    /// `default-https-client`, which the chain uses for STS) is not the S3
+    /// client above: no provider of ours reaches it. By default the chain
+    /// reaches the instance metadata service and the ECS credential endpoint
+    /// over plain HTTP, and this build has no SSO provider. The metadata
+    /// client is used here only as a way to drive that HTTPS client: with
+    /// its endpoint moved to the stub service over HTTPS, it offers
+    /// X25519MLKEM768 first.
     #[test]
-    fn the_credential_chain_client_offers_the_hybrid_group_first() {
+    fn the_credential_chains_https_client_offers_the_hybrid_group_first() {
         let made = pki();
         let (service, _answered, groups) = https_service(&made);
         let runtime = client_runtime().expect("a runtime");

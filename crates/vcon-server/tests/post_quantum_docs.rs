@@ -8,7 +8,10 @@
 //!   that exists and the way that file gets its key exchange. A row that says
 //!   `tls::provider()` names a file whose code outside its test module calls
 //!   `tls::provider()` or `tls::install_default()`; a row that says the AWS
-//!   SDK names the manifest that turns on the SDK's AWS-LC client;
+//!   SDK names the manifest that turns on the SDK's AWS-LC client; a row that
+//!   says aws-config's default HTTPS client names the manifest whose
+//!   aws-config line turns that client on, and names SSO only when that line
+//!   also turns on aws-config's `sso` feature;
 //! - every source file outside `src/tls` whose code outside its test module
 //!   calls either function is named by a `tls::provider()` row, so a new
 //!   connection cannot be left off the page, and a row cannot claim the
@@ -46,6 +49,10 @@ const SDK_FEATURE: &str = "features = [\"rustls-aws-lc\"]";
 /// be true: aws-config's default HTTPS client is AWS-LC through rustls.
 const CREDENTIALS_MARK: &str = "aws-config's default HTTPS client";
 const CREDENTIALS_FEATURE: &str = "\"default-https-client\"";
+
+/// The aws-config feature that builds its SSO credential provider. Without
+/// it a profile that uses SSO fails, so the credentials row cannot name SSO.
+const SSO_FEATURE: &str = "\"sso\"";
 
 /// The text under the `## {heading}` line, up to the next `## ` heading.
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
@@ -230,12 +237,20 @@ fn table_findings(
                 ));
             }
         } else if row.key_exchange.contains(CREDENTIALS_MARK) {
-            let on = text.lines().any(|line| {
-                line.trim_start().starts_with("aws-config ") && line.contains(CREDENTIALS_FEATURE)
-            });
-            if !on {
+            let aws_config = text
+                .lines()
+                .find(|line| line.trim_start().starts_with("aws-config "));
+            if !aws_config.is_some_and(|line| line.contains(CREDENTIALS_FEATURE)) {
                 found.push(format!(
                     "{}: {} has no aws-config line with {CREDENTIALS_FEATURE}",
+                    row.connection, row.file
+                ));
+            }
+            if row.connection.contains("SSO")
+                && !aws_config.is_some_and(|line| line.contains(SSO_FEATURE))
+            {
+                found.push(format!(
+                    "{}: {} has no aws-config line with {SSO_FEATURE}, so the row cannot name SSO",
                     row.connection, row.file
                 ));
             }
@@ -496,6 +511,20 @@ fn a_credentials_row_needs_the_feature_on_the_aws_config_line() {
             "{manifest}: the feature on another crate's line does not count"
         );
     }
+}
+
+#[test]
+fn a_credentials_row_naming_sso_needs_the_sso_feature() {
+    let text = page(&[
+        "| Credentials (STS, SSO) | client | `Cargo.toml` | aws-config's default HTTPS client |",
+    ]);
+    assert_eq!(
+        table_findings(&text, &files, &set(&[])),
+        [
+            "Credentials (STS, SSO): Cargo.toml has no aws-config line with \"sso\", so the row cannot name SSO"
+        ],
+        "aws-config without its sso feature has no SSO provider"
+    );
 }
 
 #[test]

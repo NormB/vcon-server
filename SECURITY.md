@@ -75,9 +75,10 @@ and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
 client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
 setting, which lists the same groups in the same order. So does the AWS
 credential chain's own HTTPS client (aws-config's default HTTPS client,
-for STS, SSO and the instance metadata service); a test in
-`crates/vcon-server/src/backend/s3.rs` finds that it offers
-X25519MLKEM768 first. The Rust client
+for STS; the chain reaches the instance metadata service and the ECS
+credential endpoint over plain HTTP by default, and this build has no SSO
+provider); a test in `crates/vcon-server/src/backend/s3.rs` finds that it
+offers X25519MLKEM768 first. The Rust client
 example (`clients/rust`) builds rustls with `prefer-post-quantum`, which
 gives the same order.
 
