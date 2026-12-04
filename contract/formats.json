@@ -147,6 +147,15 @@
       "parquet-storage": "vcon-server.parquet-storage/1",
       "postgres": "none"
     },
+    "0.4.20": {
+      "catalog": "13",
+      "envelope": "1",
+      "export-columns": "1",
+      "export-manifest": "1",
+      "key-wrap": "1",
+      "parquet-storage": "vcon-server.parquet-storage/1",
+      "postgres": "18"
+    },
     "0.4.3": {
       "catalog": "4",
       "envelope": "1",
