@@ -627,25 +627,28 @@ jobs:
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install valgrind
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          sudo timeout 240 apt-get -o Acquire::Retries=3 update
-          sudo timeout 300 env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends valgrind
-          valgrind --version
       - name: Build the server and the harness
         # The measurement build: its clock and ids are fixed, so a
         # workload's counts do not follow the time of day or the run
         # (perf_gate.py, MEASUREMENT_CFG).
         run: python3 -I scripts/perf_gate.py build
       - name: Measure the counts per operation
-        # The server locks all of its memory; the runner's default lock limit
-        # is too small.
+        # In the pinned ci-perf image (.github/images/perf.Dockerfile):
+        # valgrind and the C library the counts depend on are fixed there,
+        # not installed from a mirror on every run (main's run 47272398410
+        # failed so). The server locks all of its memory, so the container
+        # has no lock limit. It writes as the runner's user.
+        timeout-minutes: 25
+        env:
+          IMAGE: ghcr.io/normb/vcon-server/ci-perf@sha256:1b4c37f8f9d98e2ade3853161779ea96d4ee06e7482b4dee3aa2db4158ea758c
         run: |
           set -euo pipefail
-          sudo prlimit --pid $$ --memlock=unlimited:unlimited
-          python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
+          scripts/retry.sh docker pull --quiet "$IMAGE"
+          # The versions the counts depend on, in the log.
+          docker run --rm "$IMAGE" valgrind --version
+          docker run --rm "$IMAGE" ldd --version
+          docker run --rm --ulimit memlock=-1:-1 --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w "$IMAGE" \
+            python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
             --scale target/release/vcon-scale --out perf-measured.json
       - name: Compare them with the baseline
         run: python3 -I scripts/perf_gate.py compare scripts/perf-baseline.json perf-measured.json

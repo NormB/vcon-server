@@ -1147,6 +1147,38 @@ class FixedInputs(unittest.TestCase):
         self.assertIn("python3 -I scripts/perf_gate.py build", job, "the perf job builds through the harness")
         self.assertNotIn("cargo build", job, "and in no other way")
 
+    # The measurement runs in the pinned ci-perf image (PERF-GATE-VALGRIND-
+    # FROM-LIVE-MIRROR): valgrind and the C library are fixed there, not
+    # installed from a mirror on every run (main's run 47272398410 failed so).
+    def _perf_job(self):
+        ci = (REPO / ".github/workflows/ci.yml").read_text()
+        return ci.split("\n  perf-gate:\n", 1)[1].split("\n  scan:\n", 1)[0]
+
+    def test_success_ci_measures_in_the_pinned_perf_image(self):
+        job = self._perf_job()
+        self.assertRegex(job, r"ghcr\.io/normb/vcon-server/ci-perf@sha256:[0-9a-f]{64}", "the image, by digest")
+        self.assertRegex(job, r"docker run [^\n]*\"\$IMAGE\"[^\n]*\\\n[^\n]*python3 -I scripts/perf_gate\.py measure",
+                         "measure runs in that image")
+
+    def test_success_ci_pulls_the_image_through_retry(self):
+        self.assertIn('scripts/retry.sh docker pull --quiet "$IMAGE"', self._perf_job(), "a registry transfer retries")
+
+    def test_success_the_container_may_lock_its_memory(self):
+        self.assertIn("--ulimit memlock=-1:-1", self._perf_job(), "the server locks all of its memory")
+
+    def test_failure_the_perf_job_installs_no_package(self):
+        job = self._perf_job()
+        for word in ("apt-get", "dnf ", "Install valgrind"):
+            self.assertNotIn(word, job, f"no {word!r}: valgrind comes from the image")
+
+    def test_failure_the_container_writes_as_the_runner_user(self):
+        self.assertIn('--user "$(id -u):$(id -g)"', self._perf_job(), "no root-owned file in the workspace")
+
+    def test_edge_the_compare_step_reads_the_file_the_container_wrote(self):
+        job = self._perf_job()
+        self.assertIn("--out perf-measured.json", job, "measure writes it in the workspace")
+        self.assertIn("compare scripts/perf-baseline.json perf-measured.json", job, "compare reads it")
+
     def test_failure_no_other_file_names_the_measurement_builds_flag(self):
         allowed = {
             "Cargo.toml",

@@ -1296,7 +1296,13 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   more event per operation pass.
 - **Prerequisites.** valgrind, Python 3, `jq` and `openssl` (for
   scale-run.sh), and release builds of `vcon-server` and `vcon-scale`.
-  The baseline holds x86_64 counts, which is what CI's runners are.
+  The baseline holds x86_64 counts, which is what CI's runners are. CI
+  runs `measure` in the pinned `ci-perf` image
+  (`.github/images/perf.Dockerfile`: valgrind 3.22.0, glibc 2.39), since
+  the counts depend on valgrind's and the C library's versions; to measure
+  as CI does, run the same `measure` command with
+  `docker run --rm --ulimit memlock=-1:-1 --user "$(id -u):$(id -g)" -v
+  "$PWD:/w" -w /w <the image ci.yml names>` in front of it.
 - **Steps.** From the top of the clone:
 
   ```sh
