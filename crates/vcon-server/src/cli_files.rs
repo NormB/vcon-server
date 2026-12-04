@@ -18,7 +18,8 @@ pub enum Kind {
     /// The server configuration file: `listen`, `tls`, `data_dir`,
     /// `master_key` and the rest (website/content/docs/configuration.md).
     Server,
-    /// The client file of `mcp` and `tui`: `url`, `key_file`, `ca`.
+    /// The client file of `mcp` and `tui`: `url`, `key_file`, `ca`,
+    /// `tls_profile`.
     Client,
 }
 

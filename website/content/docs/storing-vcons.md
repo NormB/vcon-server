@@ -1,7 +1,7 @@
 +++
 title = "Storing vCons"
 description = "What vcon-server accepts, what it checks, how versions, deletes and replaces work, and what it never does to a vCon."
-weight = 44
+weight = 45
 
 [extra]
 group = "concepts"

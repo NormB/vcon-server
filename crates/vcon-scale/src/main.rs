@@ -24,7 +24,7 @@ type Failure = Box<dyn std::error::Error>;
 const BODY_LIMIT: usize = 16 << 20;
 
 const USAGE: &str = "usage: vcon-scale run --url https://HOST:PORT (--key-file FILE | --key-dir DIR) --count N \
---out FILE [--ca PEM] [--concurrency C] [--reads R] [--list-pages P] [--seed S] [--mix SPEC] \
+--out FILE [--ca PEM] [--tls-profile hybrid|cnsa2] [--concurrency C] [--reads R] [--list-pages P] [--seed S] [--mix SPEC] \
 [--max-load L] [--data-dir DIR] [--server-pid PID] [--commit SHA] [--disk TEXT] [--label NAME]";
 
 /// Runs `call(i)` for every `i` in `0..total` on `clients` threads; `call`
@@ -199,9 +199,13 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
     let bearers = keys::read_keys(&o.keys)?;
     let bearer = |index: u64| bearers[keys::tenant_of(index, bearers.len())].as_str();
     // reqwest takes its TLS provider from the process default: the server's
-    // own, X25519MLKEM768 first.
-    if !vcon_server::tls::install_default() {
-        return Err("the process's TLS provider does not prefer X25519MLKEM768".into());
+    // own, of the profile --tls-profile names (hybrid: X25519MLKEM768 first).
+    if !vcon_server::tls::install_default(o.tls_profile) {
+        return Err(format!(
+            "the process's TLS provider is not the {} profile's",
+            o.tls_profile.name()
+        )
+        .into());
     }
     let mut builder = Client::builder().timeout(Duration::from_secs(120));
     if let Some(ca) = &o.ca {

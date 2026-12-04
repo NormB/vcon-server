@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 64
+weight = 65
 
 [extra]
 group = "project"

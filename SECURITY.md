@@ -60,9 +60,10 @@ reports from automated scanners without a demonstrated impact.
 ## Post-quantum key exchange
 
 Every TLS connection vcon-server makes or accepts that can take a crypto
-provider uses one, `tls::provider()` in `crates/vcon-server/src/tls.rs`:
-aws-lc-rs, with its key-exchange groups named in that function. In order,
-they are:
+provider uses the one of its TLS profile, `Profile::provider()` in
+`crates/vcon-server/src/tls.rs`: aws-lc-rs, with its key-exchange groups
+named in that function. Under the default profile, `tls.profile =
+"hybrid"`, they are, in order:
 
 1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
 2. X25519,
@@ -118,11 +119,30 @@ future quantum computer ("harvest now, decrypt later"). The tests in
 and `src/backend/s3.rs` assert the agreed group for each connection and
 for the classical fallbacks.
 
-These parts stay classical:
+### The CNSA 2.0 profile
+
+`tls.profile = "cnsa2"` (the client file's `tls_profile`, and
+`vcon-scale --tls-profile`) replaces that provider with one of TLS 1.3,
+TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 alone, after
+draft-becker-cnsa2-tls-profile-06. There is no classical group and no
+fallback: the profile is for the case of the draft's section 5 where
+interoperability with peers that are not compliant is not intended, so a
+peer without those algorithms gets no connection, and the refusal names
+the requirement it failed. The server refuses to start with a
+certificate, chain or key that is not ML-DSA-87, and with S3 storage or
+an S3 export, whose client (its credential requests included) cannot take
+the profile; a PostgreSQL catalog needs S3 objects, so it is refused too.
+The server then makes no outbound TLS connection. The certificate status
+the draft's section 11 asks for (CRL distribution points or OCSP) is not
+provided. The tests are in `crates/vcon-server/src/tls/cnsa2_tests.rs`;
+the steps, the checks and the reasons not to use it are on
+[the CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/).
+
+These parts stay classical under `hybrid`:
 
 | Item | Why it stays classical |
 |---|---|
-| TLS certificates (RSA, ECDSA), the server's and PostgreSQL client certificates | No public CA issues ML-DSA certificates. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
+| TLS certificates (RSA, ECDSA), the server's and PostgreSQL client certificates | Let's Encrypt does not issue ML-DSA certificates yet. `cnsa2` takes ML-DSA-87 certificates from a private CA. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
 | The catalogs' at-rest encryption (SQLCipher 4, with a raw 256-bit key) | Symmetric, with a 256-bit key: a quantum computer leaves it about 128-bit strength. |
 | Envelope encryption of bodies and keys (AES-256-GCM, HKDF-SHA256) | Symmetric, with 256-bit keys, so not exposed to "harvest now, decrypt later". |
 | Audit checkpoint signatures (Ed25519) | A signature cannot be harvested now and decrypted later. A future quantum forger could rewrite an old checkpoint; an ML-DSA or hybrid signature is a separate design item. |

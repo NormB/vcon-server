@@ -138,11 +138,21 @@ impl fmt::Display for ServeError {
             ServeError::Tls(crate::api::TlsError::KeyFile(why)) => {
                 write!(f, "the TLS certificate or key cannot be used: {why}")
             }
+            ServeError::Tls(crate::api::TlsError::Profile(why)) => write!(
+                f,
+                "the TLS certificate or key (tls.cert, tls.key) cannot be used with \
+                 tls.profile: {why}"
+            ),
             ServeError::Tls(e) => write!(f, "the TLS certificate or key cannot be used: {e:?}"),
             ServeError::Listen(e) => write!(f, "the listening address cannot be bound: {e}"),
             ServeError::OperatorTls(crate::api::TlsError::KeyFile(why)) => write!(
                 f,
                 "the operator listener's TLS certificate or key cannot be used: {why}"
+            ),
+            ServeError::OperatorTls(crate::api::TlsError::Profile(why)) => write!(
+                f,
+                "the operator listener's TLS certificate or key cannot be used with \
+                 tls.profile: {why}"
             ),
             ServeError::OperatorTls(e) => write!(
                 f,
@@ -326,7 +336,13 @@ async fn serve_opened(
     tenants: Tenants,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError> {
-    let tls = api::tls_config(&config.tls_cert, &config.tls_key).map_err(ServeError::Tls)?;
+    let tls = api::tls_config_named(
+        &config.tls_cert,
+        &config.tls_key,
+        "tls.key",
+        config.tls_profile,
+    )
+    .map_err(ServeError::Tls)?;
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(ServeError::Listen)?;
@@ -341,6 +357,7 @@ async fn serve_opened(
                 &operator.tls_cert,
                 &operator.tls_key,
                 operator_key_name(config, operator),
+                config.tls_profile,
             )
             .map_err(ServeError::OperatorTls)?;
             let listener = TcpListener::bind(operator.listen)
@@ -1370,6 +1387,7 @@ mod tests {
             listen: "127.0.0.1:8443".parse().expect("address"),
             tls_cert: "cert.pem".into(),
             tls_key: "key.pem".into(),
+            tls_profile: crate::tls::Profile::default(),
             data_dir: dir.path().to_owned(),
             master_key: "master.key".into(),
             retention_default: Retention::Months(18),

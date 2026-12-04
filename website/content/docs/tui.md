@@ -1074,6 +1074,7 @@ A TOML file with these keys and no others.
 | `url` | yes | none | The server's address: `https://`, the name and the port, with no path. A path, such as the `/mcp` of an MCP client file, goes in front of every request, and the server answers 404. | `"https://vcon.example.com:8443"` |
 | `key_file` | yes | none | The file that holds the token and nothing else, by its full path. `~` is not expanded. Its mode must keep other users out: 600, or 640 for a group that only reads it. | `"/home/you/.config/vcon-server/tui.token"` |
 | `ca` | no | the system's trusted roots | A PEM file of the certificates to trust for the server, in place of the system's. | `"/usr/local/share/vcon-server/ca.pem"` |
+| `tls_profile` | no | `"hybrid"` | The algorithms the connection may use: `"hybrid"`, or `"cnsa2"` for a server whose `tls.profile` is `"cnsa2"`. See [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). | `"cnsa2"` |
 
 ### Keys
 
@@ -1172,7 +1173,7 @@ name it.
 | Message | Cause | Do |
 |---|---|---|
 | `client file: <path>: No such file or directory (os error 2)` | `--client` names a file that does not exist. | Name the client file by its path. |
-| `client file: <path> is a server configuration file (it has <keys>), not a client file (url, key_file, ca)` | `--client` names the server's configuration file. | Name the client file. |
+| `client file: <path> is a server configuration file (it has <keys>), not a client file (url, key_file, ca, tls_profile)` | `--client` names the server's configuration file. | Name the client file. |
 | `reads a client file: add --client FILE` | The command names no file, and exits 2. | Add `--client` and the client file's path. |
 | `warning: --config on tui names the client file; use --client` | The command names the client file with `--config`, as earlier releases did. It still runs. | Replace `--config` with `--client`. |
 | `client file: TOML parse error at line <line>, column <column>` | The file is not TOML, lacks `url` or `key_file`, or has a key that is not in [the table](#the-client-file). The lines after the message show the place. | Correct the file. |

@@ -1547,3 +1547,56 @@ fn edge_a_report_without_a_server_pid_has_no_locked_memory() {
     let j = report::to_json(&r);
     assert!(j["server"]["locked_kib"].is_null(), "not measured: {j}");
 }
+
+// ---- The TLS profile ----
+
+#[test]
+fn success_tls_profile_cnsa2_is_read() {
+    let o = args::parse(&with(&["--tls-profile", "cnsa2"])).expect("parses");
+    assert_eq!(
+        o.tls_profile,
+        vcon_server::tls::Profile::Cnsa2,
+        "--tls-profile cnsa2 gives the cnsa2 profile"
+    );
+}
+
+#[test]
+fn success_tls_profile_hybrid_is_read() {
+    let o = args::parse(&with(&["--tls-profile", "hybrid"])).expect("parses");
+    assert_eq!(
+        o.tls_profile,
+        vcon_server::tls::Profile::Hybrid,
+        "--tls-profile hybrid gives the hybrid profile"
+    );
+}
+
+#[test]
+fn edge_without_tls_profile_it_is_hybrid() {
+    let o = args::parse(&with(&[])).expect("parses");
+    assert_eq!(
+        o.tls_profile,
+        vcon_server::tls::Profile::Hybrid,
+        "without --tls-profile the profile is hybrid"
+    );
+}
+
+#[test]
+fn failure_an_unknown_tls_profile_is_refused_by_its_flag() {
+    assert_eq!(
+        refused(&["--tls-profile", "cnsa"]),
+        ArgError::Bad {
+            flag: "--tls-profile".to_owned(),
+            value: "cnsa".to_owned(),
+        },
+        "an unknown profile is refused by its flag and value"
+    );
+}
+
+#[test]
+fn failure_tls_profile_given_twice_is_refused() {
+    assert_eq!(
+        refused(&["--tls-profile", "cnsa2", "--tls-profile", "hybrid"]),
+        ArgError::Twice("--tls-profile".to_owned()),
+        "a second --tls-profile is refused"
+    );
+}

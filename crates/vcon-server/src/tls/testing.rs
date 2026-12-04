@@ -29,48 +29,101 @@ pub(crate) const BOTH: &[&SupportedProtocolVersion] =
 pub(crate) const TLS12_ONLY: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
 
 /// A private CA and a leaf it issued for `localhost` and `127.0.0.1`, as
-/// PEM files in a temporary directory (the key with mode 0600).
+/// PEM files in a temporary directory (the key with mode 0600). The
+/// certificate file holds the leaf and any intermediate CAs, leaf first.
 pub(crate) struct Pki {
     /// Holds the files.
     _dir: tempfile::TempDir,
     /// The CA certificate's file.
     pub(crate) ca_file: PathBuf,
-    /// The leaf's file.
+    /// The leaf's file: the leaf, then the intermediates.
     pub(crate) cert_file: PathBuf,
     /// The leaf key's file.
     pub(crate) key_file: PathBuf,
     /// The CA certificate.
     ca_pem: String,
-    /// The leaf.
+    /// The leaf, then the intermediates.
     cert_pem: String,
     /// The leaf's key.
     key_pem: String,
 }
 
+/// ECDSA P-256 with SHA-256: rcgen's default, and the classical PKI the
+/// hybrid profile's tests use.
+pub(crate) const ECDSA_P256: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ECDSA_P256_SHA256;
+/// ECDSA P-384 with SHA-384.
+pub(crate) const ECDSA_P384: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ECDSA_P384_SHA384;
+/// RSA (2048-bit) with PKCS#1 v1.5 and SHA-256.
+pub(crate) const RSA: &rcgen::SignatureAlgorithm = &rcgen::PKCS_RSA_SHA256;
+/// Ed25519.
+pub(crate) const ED25519: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ED25519;
+/// ML-DSA-65.
+pub(crate) const ML_DSA_65: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ML_DSA_65;
+/// ML-DSA-87: the only algorithm the cnsa2 profile takes.
+pub(crate) const ML_DSA_87: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ML_DSA_87;
+
+/// A new CA's certificate parameters.
+fn ca_params() -> rcgen::CertificateParams {
+    let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    params.key_usages = vec![
+        rcgen::KeyUsagePurpose::KeyCertSign,
+        rcgen::KeyUsagePurpose::DigitalSignature,
+    ];
+    params
+}
+
 impl Pki {
-    /// A new CA and leaf.
+    /// A new CA and leaf, both ECDSA P-256.
     pub(crate) fn new() -> Self {
+        Self::of(&[ECDSA_P256, ECDSA_P256])
+    }
+
+    /// A new chain whose keys are of `algs`: the root CA's first, then each
+    /// intermediate CA's, the leaf's last. Each certificate is signed by the
+    /// one before it, so its signature is of the issuer's algorithm.
+    pub(crate) fn of(algs: &[&'static rcgen::SignatureAlgorithm]) -> Self {
+        Self::of_leaf(algs, false)
+    }
+
+    /// [`Pki::of`], with a leaf for client authentication when `client`.
+    pub(crate) fn of_leaf(algs: &[&'static rcgen::SignatureAlgorithm], client: bool) -> Self {
         use std::os::unix::fs::PermissionsExt;
-        let ca_key = rcgen::KeyPair::generate().expect("a CA key");
-        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
-        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        ca_params.key_usages = vec![
-            rcgen::KeyUsagePurpose::KeyCertSign,
-            rcgen::KeyUsagePurpose::DigitalSignature,
-        ];
-        let ca = ca_params.self_signed(&ca_key).expect("the CA");
-        let issuer = rcgen::Issuer::new(ca_params, ca_key);
-        let key = rcgen::KeyPair::generate().expect("a key");
-        let cert =
+        let (root_alg, rest) = algs.split_first().expect("a root algorithm");
+        let (leaf_alg, intermediates) = rest.split_last().expect("a leaf algorithm");
+        let root_key = rcgen::KeyPair::generate_for(root_alg).expect("a CA key");
+        let root_params = ca_params();
+        let root = root_params.self_signed(&root_key).expect("the CA");
+        let mut issuer = rcgen::Issuer::new(root_params, root_key);
+        let mut middle = Vec::new();
+        for alg in intermediates {
+            let key = rcgen::KeyPair::generate_for(alg).expect("an intermediate key");
+            let params = ca_params();
+            middle.push(
+                params
+                    .signed_by(&key, &issuer)
+                    .expect("an intermediate")
+                    .pem(),
+            );
+            issuer = rcgen::Issuer::new(params, key);
+        }
+        let key = rcgen::KeyPair::generate_for(leaf_alg).expect("a key");
+        let mut params =
             rcgen::CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])
-                .expect("params")
-                .signed_by(&key, &issuer)
-                .expect("the certificate");
+                .expect("params");
+        if client {
+            params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+        }
+        let cert = params.signed_by(&key, &issuer).expect("the certificate");
         let dir = tempfile::tempdir().expect("a directory");
         let ca_file = dir.path().join("ca.pem");
         let cert_file = dir.path().join("cert.pem");
         let key_file = dir.path().join("key.pem");
-        let (ca_pem, cert_pem, key_pem) = (ca.pem(), cert.pem(), key.serialize_pem());
+        let mut cert_pem = cert.pem();
+        for pem in middle.iter().rev() {
+            cert_pem.push_str(pem);
+        }
+        let (ca_pem, key_pem) = (root.pem(), key.serialize_pem());
         std::fs::write(&ca_file, &ca_pem).expect("the CA file");
         std::fs::write(&cert_file, &cert_pem).expect("the certificate file");
         std::fs::write(&key_file, &key_pem).expect("the key file");
@@ -96,9 +149,11 @@ impl Pki {
         roots
     }
 
-    /// The leaf, as a one-certificate chain.
+    /// The leaf, then the intermediates.
     pub(crate) fn chain(&self) -> Vec<CertificateDer<'static>> {
-        vec![CertificateDer::from_pem_slice(self.cert_pem.as_bytes()).expect("the leaf")]
+        CertificateDer::pem_slice_iter(self.cert_pem.as_bytes())
+            .collect::<Result<_, _>>()
+            .expect("the chain")
     }
 
     /// The leaf's key.
@@ -118,24 +173,51 @@ pub(crate) struct Agreed {
     pub(crate) version: Option<ProtocolVersion>,
     /// Full, full after a HelloRetryRequest, or resumed.
     pub(crate) kind: Option<HandshakeKind>,
+    /// The cipher suite, as the client saw it.
+    pub(crate) suite: Option<rustls::CipherSuite>,
 }
 
 /// Move every record `from` wants to write into `to`, and let `to` process
 /// them. `who` names `to` in an error. Whether anything moved.
-fn deliver(from: &mut Connection, to: &mut Connection, who: &str) -> Result<bool, String> {
+fn deliver(from: &mut Connection, to: &mut Connection, who: &'static str) -> Result<bool, Refused> {
     let mut wire = Vec::new();
     while from.wants_write() {
         from.write_tls(&mut wire)
-            .map_err(|e| format!("{who}'s peer, writing: {e}"))?;
+            .map_err(|e| Refused::text(format!("{who}'s peer, writing: {e}")))?;
     }
     let mut rest = &wire[..];
     while !rest.is_empty() {
         to.read_tls(&mut rest)
-            .map_err(|e| format!("{who}, reading: {e}"))?;
-        to.process_new_packets()
-            .map_err(|e| format!("{who}: {e}"))?;
+            .map_err(|e| Refused::text(format!("{who}, reading: {e}")))?;
+        to.process_new_packets().map_err(|e| Refused {
+            who,
+            text: format!("{who}: {e}"),
+            error: Some(e),
+        })?;
     }
     Ok(!wire.is_empty())
+}
+
+/// Why a handshake in memory failed.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    /// The end that refused: `server` or `client`, or `` for neither.
+    pub(crate) who: &'static str,
+    /// The refusal, as [`handshake`] gives it.
+    pub(crate) text: String,
+    /// The TLS error of the end that refused, when one did.
+    pub(crate) error: Option<rustls::Error>,
+}
+
+impl Refused {
+    /// A failure that is no end's TLS error.
+    fn text(text: String) -> Self {
+        Self {
+            who: "",
+            text,
+            error: None,
+        }
+    }
 }
 
 /// One handshake between `server` and `client` (for `localhost`), in
@@ -145,13 +227,27 @@ pub(crate) fn handshake(
     server: Arc<ServerConfig>,
     client: Arc<ClientConfig>,
 ) -> Result<Agreed, String> {
+    handshake_or_refused(server, client).map_err(|r| r.text)
+}
+
+/// [`handshake`], keeping the refusing end's TLS error.
+pub(crate) fn handshake_or_refused(
+    server: Arc<ServerConfig>,
+    client: Arc<ClientConfig>,
+) -> Result<Agreed, Refused> {
     let name = rustls::pki_types::ServerName::try_from("localhost")
-        .map_err(|e| format!("server name: {e}"))?;
-    let mut client = Connection::Client(
-        ClientConnection::new(client, name).map_err(|e| format!("client: {e}"))?,
-    );
-    let mut server =
-        Connection::Server(ServerConnection::new(server).map_err(|e| format!("server: {e}"))?);
+        .map_err(|e| Refused::text(format!("server name: {e}")))?;
+    let mut client =
+        Connection::Client(ClientConnection::new(client, name).map_err(|e| Refused {
+            who: "client",
+            text: format!("client: {e}"),
+            error: Some(e),
+        })?);
+    let mut server = Connection::Server(ServerConnection::new(server).map_err(|e| Refused {
+        who: "server",
+        text: format!("server: {e}"),
+        error: Some(e),
+    })?);
     for _ in 0..16 {
         let sent = deliver(&mut client, &mut server, "server")?;
         let answered = deliver(&mut server, &mut client, "client")?;
@@ -161,13 +257,18 @@ pub(crate) fn handshake(
                 client: client.negotiated_key_exchange_group().map(|g| g.name()),
                 version: client.protocol_version(),
                 kind: client.handshake_kind(),
+                suite: client.negotiated_cipher_suite().map(|s| s.suite()),
             });
         }
         if !sent && !answered {
-            return Err("the handshake stalled with nothing to send".to_owned());
+            return Err(Refused::text(
+                "the handshake stalled with nothing to send".to_owned(),
+            ));
         }
     }
-    Err("the handshake did not finish in 16 rounds".to_owned())
+    Err(Refused::text(
+        "the handshake did not finish in 16 rounds".to_owned(),
+    ))
 }
 
 /// The AWS-LC provider, limited to `groups` in that order.
@@ -280,4 +381,10 @@ pub(crate) static SHORT_HYBRID: FakeGroup = FakeGroup {
 pub(crate) static SHORT_X25519: FakeGroup = FakeGroup {
     name: NamedGroup::X25519,
     share: &[0x42; 31],
+};
+/// ML-KEM-1024 by name, with a 32-byte share (a real encapsulation key is
+/// 1568 bytes).
+pub(crate) static SHORT_MLKEM1024: FakeGroup = FakeGroup {
+    name: NamedGroup::MLKEM1024,
+    share: &[0x42; 32],
 };

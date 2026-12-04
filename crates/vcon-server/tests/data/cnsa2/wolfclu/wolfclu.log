@@ -1,0 +1,68 @@
+You are using version 0.2.0 of the wolfssl Command Line Utility.
+Linked to wolfSSL version 5.9.4
+OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)
++ wolfssl genkey ml-dsa -level 5 -out k -output keypair -outform PEM
+OUTPUT A PEM FILE
+Generate ML-DSA Key
+Private key file = k.priv
+Public key file = k.pub
+Error returned: -1.
+LIMIT a: wolfCLU genkey key: req failed, rc=255
+Enter '.' will result in the field being skipped.
+Examples of inputs are provided as [*]
+keytype needs added to wolfCLU_CertSignSetCA
+Could not find certificate file from leaf.pem
+2030A288FFFF0000:error:1608010C:STORE routines:ossl_store_handle_load_result:unsupported:../crypto/store/store_result.c:160:provider=default
+LIMIT b: wolfssl ca (rc=0) wrote no certificate that verifies
+    0:d=0  hl=4 l=7297 cons: SEQUENCE          
+    4:d=1  hl=4 l=2648 cons:  SEQUENCE          
+    8:d=2  hl=2 l=   1 prim:   INTEGER           :00
+   11:d=2  hl=2 l=  27 cons:   SEQUENCE          
+Unable to set output certificate location (null)
+LIMIT c: wolfssl ca -config without [CA_default]: rc=139
+Enter '.' will result in the field being skipped.
+Examples of inputs are provided as [*]
+LIMIT e: CA:TRUE,pathlen:0 gives: X509v3 Basic Constraints: critical     CA:FALSE 
+key type not yet supported
+error hashing public key
+Enter '.' will result in the field being skipped.
+Examples of inputs are provided as [*]
+LIMIT f: subjectKeyIdentifier = hash: rc=0, gives: No extensions in certificate 
++ openssl genpkey -algorithm ML-DSA-87 -out ca.key
++ wolfssl req -new -x509 -key ca.key -days 36500 -subj O=vcon-server test/CN=vcon-server cnsa2 wolfCLU test CA -config /in/wolfclu-req.conf -extensions v3_ca -out ca.pem
+Enter '.' will result in the field being skipped.
+Examples of inputs are provided as [*]
+X509v3 Basic Constraints: critical
+    CA:TRUE
+X509v3 Key Usage: critical
+    Certificate Sign, CRL Sign
++ openssl genpkey -algorithm ML-DSA-87 -out server.key
++ wolfssl req -new -key server.key -subj O=vcon-server test/CN=localhost -out server.csr
++ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -days 36500 -extfile /in/wolfclu-req.conf -extensions v3_server -out server.pem
+Certificate request self-signature ok
+subject=O=vcon-server test, CN=localhost
++ openssl genpkey -algorithm ML-DSA-87 -out client.key
++ wolfssl req -new -key client.key -subj O=vcon-server test/CN=client.example.com -out client.csr
++ openssl x509 -req -in client.csr -CA ca.pem -CAkey ca.key -days 36500 -extfile /in/wolfclu-req.conf -extensions v3_client -out client.pem
+Certificate request self-signature ok
+subject=O=vcon-server test, CN=client.example.com
+verifying certificate file server.pem
+using CA file ca.pem
+OK
+wolfssl verify server.pem: OK
+verifying certificate file client.pem
+using CA file ca.pem
+OK
+wolfssl verify client.pem: OK
++ openssl verify -CAfile ca.pem server.pem client.pem
+server.pem: OK
+client.pem: OK
+            Public Key Algorithm: ML-DSA-87
+        Signature Algorithm: ML-DSA-87
+    Signature Algorithm: ML-DSA-87
+            Public Key Algorithm: ML-DSA-87
+        Signature Algorithm: ML-DSA-87
+    Signature Algorithm: ML-DSA-87
+            Public Key Algorithm: ML-DSA-87
+        Signature Algorithm: ML-DSA-87
+    Signature Algorithm: ML-DSA-87

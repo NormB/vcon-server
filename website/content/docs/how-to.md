@@ -31,6 +31,11 @@ shows. `scripts/docs_test.py` runs them. See
   its listeners agree on with a client that lists it first, the classical
   fallback, each connection's status and CNSA 2.0, then a check of the
   group a connection agreed with `openssl s_client` and the server's log.
+- [Use the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md): every connection
+  held to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 with
+  `tls.profile = "cnsa2"`; when not to use it, ML-DSA-87 certificates from
+  OpenSSL or wolfCLU, the checks with curl, OpenSSL and wolfSSL, and the
+  way back to `hybrid`.
 
 - [Keep vCons in an S3 bucket](@/docs/s3-storage.md): RustFS, MinIO or AWS
   S3 for the sealed objects, the bucket and its key on the storage side, a

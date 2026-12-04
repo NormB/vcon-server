@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 62
+weight = 63
 
 [extra]
 group = "project"
@@ -417,6 +417,11 @@ release holds yet. Release 0.4.21 does not have these:
   each TLS connection, what stays classical and where CNSA 2.0 differs, and
   checks the agreed group. It describes what 0.4.21 does; only the page is
   new.
+- **The CNSA 2.0 TLS profile.** `tls.profile = "cnsa2"` holds every
+  connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and
+  ML-DSA-87; the client file's `tls_profile` and `vcon-scale
+  --tls-profile` do the same for the clients. See
+  [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
 
 ## Being built
 

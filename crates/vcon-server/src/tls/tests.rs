@@ -88,7 +88,7 @@ fn the_provider_keeps_the_aws_lc_cipher_suites() {
 #[test]
 fn the_installed_default_prefers_the_hybrid_group() {
     assert!(
-        super::install_default(),
+        super::install_default(super::Profile::Hybrid),
         "the process default must list X25519MLKEM768 first"
     );
     let first = rustls::crypto::CryptoProvider::get_default()
@@ -521,7 +521,8 @@ async fn recording_server(
 
 /// `GET /` from the MCP stdio proxy's client, trusting only `pki`'s CA.
 async fn get(pki: &Pki, addr: std::net::SocketAddr) -> Result<u16, String> {
-    let client = crate::mcp::stdio::https_client(Some(&pki.ca_file)).map_err(|e| e.to_string())?;
+    let client = crate::mcp::stdio::https_client(Some(&pki.ca_file), super::Profile::Hybrid)
+        .map_err(|e| e.to_string())?;
     client
         .get(format!("https://localhost:{}/", addr.port()))
         .send()

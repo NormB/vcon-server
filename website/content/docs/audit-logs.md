@@ -1,7 +1,7 @@
 +++
 title = "Audit logs"
 description = "What vcon-server records about each request, where, and what it never records."
-weight = 46
+weight = 47
 
 [extra]
 group = "concepts"

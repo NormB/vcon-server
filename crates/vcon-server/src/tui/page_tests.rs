@@ -284,7 +284,7 @@ fn start_failures() -> Vec<String> {
             .to_string()
     };
     let ca = |path: &Path| {
-        stdio::https_client(Some(path))
+        stdio::https_client(Some(path), crate::tls::Profile::default())
             .expect_err("a CA file that is refused")
             .to_string()
     };
@@ -799,7 +799,11 @@ fn the_client_file_table_names_the_keys_the_file_takes() {
                 .to_owned()
         })
         .collect();
-    assert_eq!(keys, ["url", "key_file", "ca"], "the three keys, in order");
+    assert_eq!(
+        keys,
+        ["url", "key_file", "ca", "tls_profile"],
+        "the four keys, in order"
+    );
 }
 
 #[test]
@@ -1161,7 +1165,7 @@ fn child_requests_with_proxy_settings() {
         return;
     }
     let (server, served) = counting_stub(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
-    let client = stdio::https_client(None).expect("a client");
+    let client = stdio::https_client(None, crate::tls::Profile::default()).expect("a client");
     let status = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

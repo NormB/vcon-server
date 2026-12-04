@@ -106,6 +106,7 @@ pub(super) fn settings(
         connect_timeout: crate::config::POSTGRES_CONNECT_TIMEOUT,
         statement_timeout: crate::config::POSTGRES_STATEMENT_TIMEOUT,
         lock_timeout: crate::config::POSTGRES_LOCK_TIMEOUT,
+        tls_profile: crate::tls::Profile::default(),
     }
 }
 

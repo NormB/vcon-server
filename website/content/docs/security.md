@@ -1,7 +1,7 @@
 +++
 title = "Security"
 description = "The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal."
-weight = 47
+weight = 48
 
 [extra]
 group = "concepts"
@@ -49,10 +49,14 @@ master key (32-byte file, never stored by the server)
 ## On the wire
 
 TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
-1.3), HTTP/2 and HTTP/1.1. Every TLS connection the server makes offers
-the hybrid key exchange X25519MLKEM768 first, and its listeners agree on
-it with a client that lists it first; a peer without it gets a classical
-group: see [post-quantum TLS](@/docs/post-quantum-tls.md). Tokens are compared by their SHA-256; the server
+1.3), HTTP/2 and HTTP/1.1. By default (`tls.profile = "hybrid"`), every TLS
+connection the server makes offers the hybrid key exchange X25519MLKEM768
+first, and its listeners agree on it with a client that lists it first; a
+peer without it gets a classical group: see
+[post-quantum TLS](@/docs/post-quantum-tls.md). With `tls.profile =
+"cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
+ML-KEM-1024 and ML-DSA-87 only, and S3 is refused
+([the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)). Tokens are compared by their SHA-256; the server
 never stores a token. With its objects in an
 [S3 bucket](@/docs/s3-storage.md), the server reaches the bucket over TLS
 too, with the certificate checked against the system's authorities or

@@ -13,6 +13,16 @@ All notable changes to this project are recorded here. The format follows
     classical and where CNSA 2.0 differs, and checks the agreed group.
   - Docs: [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)
 
+- **An opt-in CNSA 2.0 TLS profile: `tls.profile = "cnsa2"`.**
+  - Effect: Every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
+    ML-KEM-1024 and ML-DSA-87 only, with no fallback; a refusal names the
+    requirement.
+  - Do: Install ML-DSA-87 certificates first; give clients `tls_profile`
+    or `--tls-profile`.
+  - Limit: Refuses S3 and therefore a PostgreSQL catalog; no OCSP or
+    revocation checks; the default stays `hybrid`.
+  - Docs: [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/)
+
 ## [0.4.21] - 2026-12-04
 
 ### Changed

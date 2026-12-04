@@ -434,7 +434,7 @@ const CLIENT_GIVEN_TO_CONFIG: &[&str] = &[
 /// says.
 const SERVER_GIVEN_AS_CLIENT: &[&str] = &[
     "vcon-server: client file: server.toml is a server configuration file (it has listen, tls, data_dir, master_key)",
-    "not a client file (url, key_file, ca)",
+    "not a client file (url, key_file, ca, tls_profile)",
     "the other commands read it, with --config",
 ];
 

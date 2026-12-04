@@ -173,6 +173,9 @@ pub async fn serve_observed(
     limits: ConnectionLimits,
     full: impl Fn(),
 ) -> io::Result<()> {
+    // The profile the configuration was made for, so a refused handshake
+    // can be logged by the requirement it failed.
+    let profile = crate::tls::Profile::of(tls.crypto_provider()).unwrap_or_default();
     let acceptor = TlsAcceptor::from(tls);
     let mut shutdown = std::pin::pin!(shutdown);
     // One place for each connection held. The listener takes a place
@@ -222,7 +225,7 @@ pub async fn serve_observed(
         };
         let (acceptor, app) = (acceptor.clone(), app.clone());
         tokio::spawn(async move {
-            connection(tcp, acceptor, app, limits).await;
+            connection(tcp, acceptor, app, limits, profile).await;
             // The connection has ended: its place is free.
             drop(place);
         });
@@ -249,7 +252,13 @@ async fn next_place(
     place.ok()
 }
 
-async fn connection(tcp: TcpStream, acceptor: TlsAcceptor, app: Router, limits: ConnectionLimits) {
+async fn connection(
+    tcp: TcpStream,
+    acceptor: TlsAcceptor,
+    app: Router,
+    limits: ConnectionLimits,
+    profile: crate::tls::Profile,
+) {
     let peer = tcp.peer_addr().ok().map(|peer| peer.ip());
     // Handshake records and answers are written in more than one part.
     // With Nagle's algorithm on, a later part waits for the client to
@@ -258,8 +267,13 @@ async fn connection(tcp: TcpStream, acceptor: TlsAcceptor, app: Router, limits: 
     // the option and p95 4.2 ms with it. The option fails only on a socket
     // already gone, which the handshake then finds.
     let _ = tcp.set_nodelay(true);
-    let Ok(Ok(stream)) = tokio::time::timeout(limits.handshake, acceptor.accept(tcp)).await else {
-        return;
+    let stream = match tokio::time::timeout(limits.handshake, acceptor.accept(tcp)).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(refused)) => {
+            crate::tls::count_refused(profile, &refused);
+            return;
+        }
+        Err(_) => return,
     };
     crate::tls::count_agreed(
         stream

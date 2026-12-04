@@ -121,7 +121,7 @@ fn a_server_file_wanted_as_client_file_names_both_kinds() {
         wrong_kind(Path::new("server.toml"), SERVER, Kind::Client).as_deref(),
         Some(
             "server.toml is a server configuration file (it has listen, tls, data_dir, \
-             master_key), not a client file (url, key_file, ca); the other commands \
+             master_key), not a client file (url, key_file, ca, tls_profile); the other commands \
              read it, with --config"
         ),
         "the kind it is, by its keys, and the kind wanted"

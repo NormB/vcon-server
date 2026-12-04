@@ -1317,6 +1317,7 @@ mod catalog_tests {
             connect_timeout: std::time::Duration::from_secs(1),
             statement_timeout: std::time::Duration::from_secs(1),
             lock_timeout: std::time::Duration::from_secs(1),
+            tls_profile: crate::tls::Profile::default(),
         }
     }
 
@@ -1372,6 +1373,7 @@ mod catalog_tests {
             connect_timeout: std::time::Duration::from_secs(1),
             statement_timeout: std::time::Duration::from_secs(1),
             lock_timeout: std::time::Duration::from_secs(1),
+            tls_profile: crate::tls::Profile::default(),
         };
         let crate::config::StorageError(message) =
             migrate_for_command(&CatalogStore::Postgres(Box::new(settings))).expect_err("refused");
@@ -1397,6 +1399,7 @@ mod catalog_tests {
             connect_timeout: std::time::Duration::from_secs(1),
             statement_timeout: std::time::Duration::from_secs(1),
             lock_timeout: std::time::Duration::from_secs(1),
+            tls_profile: crate::tls::Profile::default(),
         };
         let crate::config::StorageError(message) =
             catalog_for(&CatalogStore::Postgres(Box::new(settings)), Sharing::Serve)

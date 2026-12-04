@@ -444,6 +444,11 @@
       "default": null,
       "required": "always",
       "type": "string"
+    },
+    "tls.profile": {
+      "default": "`hybrid`",
+      "required": "no",
+      "type": "string"
     }
   }
 }

@@ -35,6 +35,9 @@ pub struct ClientConfig {
     /// PEM certificates to trust for the server; the system's roots when
     /// absent.
     pub ca: Option<PathBuf>,
+    /// The algorithms the connection may use (`tls_profile`): `hybrid`
+    /// unless the file says otherwise.
+    pub tls_profile: crate::tls::Profile,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,12 +46,13 @@ struct Raw {
     url: String,
     key_file: PathBuf,
     ca: Option<PathBuf>,
+    tls_profile: Option<String>,
 }
 
 /// Every key of the client file, in the order of `Raw`.
 /// [`crate::cli_files`] tells this file from a server configuration file by
 /// them.
-pub const CLIENT_KEYS: &[&str] = &["url", "key_file", "ca"];
+pub const CLIENT_KEYS: &[&str] = &["url", "key_file", "ca", "tls_profile"];
 
 /// Reads the client file at `path`.
 ///
@@ -85,6 +89,11 @@ pub fn parse_client(text: &str) -> Result<ClientConfig, ConfigError> {
         url: raw.url,
         key_file: raw.key_file,
         ca: raw.ca,
+        tls_profile: match raw.tls_profile.as_deref() {
+            None => crate::tls::Profile::default(),
+            Some(text) => crate::tls::Profile::parse(text)
+                .map_err(|why| ConfigError(format!("tls_profile: {why}")))?,
+        },
     })
 }
 
@@ -138,14 +147,18 @@ pub(crate) fn token(key_file: &Path) -> Result<Zeroizing<String>, StdioError> {
 }
 
 /// An HTTPS client trusting `ca`, or the system's roots without it. It
-/// connects directly, through no proxy, on the shared TLS provider
-/// ([`crate::tls::provider`], X25519MLKEM768 first), which reqwest takes
-/// from the process default.
-pub(crate) fn https_client(ca: Option<&Path>) -> Result<reqwest::Client, StdioError> {
-    if !crate::tls::install_default() {
-        return Err(StdioError::Tls(
-            "the process's TLS provider does not prefer X25519MLKEM768".to_owned(),
-        ));
+/// connects directly, through no proxy, on the provider of the TLS profile
+/// `profile` ([`crate::tls::Profile::provider`]; `hybrid`: X25519MLKEM768
+/// first), which reqwest takes from the process default.
+pub(crate) fn https_client(
+    ca: Option<&Path>,
+    profile: crate::tls::Profile,
+) -> Result<reqwest::Client, StdioError> {
+    if !crate::tls::install_default(profile) {
+        return Err(StdioError::Tls(format!(
+            "the process's TLS provider is not the {} profile's",
+            profile.name()
+        )));
     }
     let mut builder = reqwest::Client::builder().no_proxy();
     if let Some(ca) = ca {
@@ -174,7 +187,13 @@ fn refusal(error: &ClientInitializeError) -> StdioError {
     {
         return StdioError::Refused(401);
     }
-    StdioError::Server(error.to_string())
+    match crate::tls::installed()
+        .zip(crate::tls::rustls_cause(error))
+        .and_then(|(profile, tls)| profile.requirement(tls))
+    {
+        Some(needs) => StdioError::Server(format!("{error}: {needs}")),
+        None => StdioError::Server(error.to_string()),
+    }
 }
 
 /// The handshake the stdio side answers: the server's own name,
@@ -198,7 +217,7 @@ fn identity(peer: &rmcp::model::ServerPeerInfo) -> Result<ServerConfig, StdioErr
 /// fails.
 pub async fn stdio(config: &ClientConfig) -> Result<(), StdioError> {
     let token = token(&config.key_file)?;
-    let client = https_client(config.ca.as_deref())?;
+    let client = https_client(config.ca.as_deref(), config.tls_profile)?;
     let transport = StreamableHttpClientTransport::with_client(
         client,
         StreamableHttpClientTransportConfig::with_uri(config.url.as_str())
@@ -289,6 +308,7 @@ mod tests {
                 url: "https://vcon.example.com:8443/mcp".to_owned(),
                 key_file: PathBuf::from("/etc/agent.token"),
                 ca: Some(PathBuf::from("/etc/ca.pem")),
+                tls_profile: crate::tls::Profile::Hybrid,
             })
         );
         let without_ca =

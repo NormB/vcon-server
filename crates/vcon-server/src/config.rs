@@ -25,6 +25,9 @@ pub struct Config {
     pub tls_cert: PathBuf,
     /// The file holding the server's PEM private key (`tls.key`).
     pub tls_key: PathBuf,
+    /// The algorithms every TLS connection may use (`tls.profile`):
+    /// `hybrid` unless configured.
+    pub tls_profile: crate::tls::Profile,
     /// The data directory (`data_dir`).
     pub data_dir: PathBuf,
     /// The file holding the 32-byte master key (`master_key`).
@@ -236,6 +239,8 @@ pub struct PostgresSettings {
     pub statement_timeout: Duration,
     /// The longest a statement may wait for a lock (`lock_timeout`).
     pub lock_timeout: Duration,
+    /// The TLS profile of every connection: the server's `tls.profile`.
+    pub tls_profile: crate::tls::Profile,
 }
 
 /// The `[export]` table.
@@ -481,8 +486,23 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 /// not more than zero.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let tls_profile = match raw.tls.profile.as_deref() {
+        None => crate::tls::Profile::default(),
+        Some(text) => crate::tls::Profile::parse(text)
+            .map_err(|why| ConfigError(format!("tls.profile: {why}")))?,
+    };
     let storage = storage(raw.storage)?;
-    let catalog = catalog(raw.catalog, &storage)?;
+    // The S3 client cannot be held to every profile (crate::tls).
+    if matches!(storage.objects, ObjectStore::S3(_)) {
+        tls_profile.refuse_s3("storage.s3").map_err(ConfigError)?;
+    }
+    if raw.export.s3.is_some() {
+        tls_profile.refuse_s3("export.s3").map_err(ConfigError)?;
+    }
+    let mut catalog = catalog(raw.catalog, &storage)?;
+    if let CatalogStore::Postgres(postgres) = &mut catalog {
+        postgres.tls_profile = tls_profile;
+    }
     let retention_default = match raw.retention_default {
         None => Retention::Years(7),
         Some(text) => Retention::parse(&text).ok_or_else(|| {
@@ -511,6 +531,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
         tls_key: tls.1.clone(),
+        tls_profile,
         data_dir: raw.data_dir,
         master_key: raw.master_key,
         retention_default,
@@ -1020,6 +1041,8 @@ fn postgres_settings(raw: RawPostgres) -> Result<PostgresSettings, ConfigError> 
             POSTGRES_STATEMENT_TIMEOUT,
         )?,
         lock_timeout: limited("lock_timeout", raw.lock_timeout, POSTGRES_LOCK_TIMEOUT)?,
+        // `parse` sets the server's own, which is outside this table.
+        tls_profile: crate::tls::Profile::default(),
     })
 }
 
@@ -1418,8 +1441,17 @@ struct RawKeys {
 #[serde(deny_unknown_fields)]
 struct RawOperator {
     listen: SocketAddr,
-    tls: Option<RawTls>,
+    tls: Option<RawOperatorTls>,
     public_origin: Option<String>,
+}
+
+/// `[operator.tls]`: a certificate and key of the operator listener's own.
+/// The TLS profile is the server's, `tls.profile`, for every connection.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOperatorTls {
+    cert: PathBuf,
+    key: PathBuf,
 }
 
 #[derive(Default, Deserialize)]
@@ -1531,6 +1563,7 @@ struct RawSearch {
 struct RawTls {
     cert: PathBuf,
     key: PathBuf,
+    profile: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1662,6 +1695,7 @@ public_origin = "https://vcon.example.com"
 [tls]
 cert = "/etc/vcon-server/cert.pem"
 key = "/etc/vcon-server/key.pem"
+profile = "hybrid"
 
 [operator]
 listen = "127.0.0.1:8444"
@@ -1787,6 +1821,7 @@ lock_timeout = 20
                 listen: "127.0.0.1:8443".parse().expect("address"),
                 tls_cert: "/etc/vcon-server/cert.pem".into(),
                 tls_key: "/etc/vcon-server/key.pem".into(),
+                tls_profile: crate::tls::Profile::Hybrid,
                 data_dir: "/var/lib/vcon-server".into(),
                 master_key: "/etc/vcon-server/master.key".into(),
                 retention_default: Retention::Months(18),
@@ -1894,6 +1929,7 @@ lock_timeout = 20
                     connect_timeout: Duration::from_secs(10),
                     statement_timeout: Duration::from_secs(60),
                     lock_timeout: Duration::from_secs(20),
+                    tls_profile: crate::tls::Profile::Hybrid,
                 })),
                 operator: Some(Operator {
                     listen: "127.0.0.1:8444".parse().expect("address"),
@@ -4677,7 +4713,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 89, "{all:?}");
+            assert_eq!(all.len(), 90, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4709,6 +4745,7 @@ key = "/etc/vcon-server/key.pem"
                 "operator.listen" => "none: `listen` serves both".to_owned(),
                 "operator.tls.cert" => "`tls.cert`".to_owned(),
                 "operator.tls.key" => "`tls.key`".to_owned(),
+                "tls.profile" => format!("`{}`", defaults.tls_profile.name()),
                 "public_origin" | "operator.public_origin" => {
                     assert_eq!(defaults.public_origin, None, "the page says none");
                     "none: the listener serves no session".to_owned()
@@ -4944,6 +4981,7 @@ key = "/etc/vcon-server/key.pem"
                         connect_timeout: Duration::from_secs(5),
                         statement_timeout: Duration::from_secs(30),
                         lock_timeout: Duration::from_secs(10),
+                        tls_profile: crate::tls::Profile::Hybrid,
                     },
                     "only hosts, dbname, user and a way to log in are required"
                 );
@@ -5680,7 +5718,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 89, "FULL sets 89 keys: {keys:?}");
+            assert_eq!(keys.len(), 90, "FULL sets 90 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

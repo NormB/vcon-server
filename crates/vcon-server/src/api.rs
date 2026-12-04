@@ -2327,20 +2327,26 @@ pub enum TlsError {
     /// rustls refused the pair, for instance a key that is not the
     /// certificate's.
     Refused(rustls::Error),
+    /// The TLS profile (`tls.profile`) does not allow the certificate or
+    /// key; the text names the requirement it fails.
+    Profile(String),
 }
 
-/// The server's TLS configuration from a PEM certificate chain and a PEM
-/// private key, the files `tls.cert` and `tls.key` name.
+/// The server's TLS configuration, of the default profile, from a PEM
+/// certificate chain and a PEM private key, the files `tls.cert` and
+/// `tls.key` name.
 pub fn tls_config(certificate: &Path, key: &Path) -> Result<Arc<ServerConfig>, TlsError> {
-    tls_config_named(certificate, key, "tls.key")
+    tls_config_named(certificate, key, "tls.key", crate::tls::Profile::default())
 }
 
-/// [`tls_config`], for a key file that the configuration key `named`
-/// names, so a refusal of the file says which key to look at.
+/// [`tls_config`], of the TLS profile `profile`, for a key file that the
+/// configuration key `named` names, so a refusal of the file says which key
+/// to look at.
 pub fn tls_config_named(
     certificate: &Path,
     key: &Path,
     named: &str,
+    profile: crate::tls::Profile,
 ) -> Result<Arc<ServerConfig>, TlsError> {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(certificate)
         .map_err(|_| TlsError::Certificate)?
@@ -2351,12 +2357,10 @@ pub fn tls_config_named(
     }
     let bytes = crate::secret_file::read(key, named).map_err(TlsError::KeyFile)?;
     let key = PrivateKeyDer::from_pem_slice(&bytes).map_err(|_| TlsError::Key)?;
-    let mut config = ServerConfig::builder_with_provider(crate::tls::provider())
-        .with_safe_default_protocol_versions()
-        .map_err(TlsError::Refused)?
-        .with_no_client_auth()
-        .with_single_cert(chain, key)
-        .map_err(TlsError::Refused)?;
+    let mut config = profile.server_config(chain, key).map_err(|e| match e {
+        crate::tls::Refusal::Profile(why) => TlsError::Profile(why),
+        crate::tls::Refusal::Rustls(e) => TlsError::Refused(e),
+    })?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }

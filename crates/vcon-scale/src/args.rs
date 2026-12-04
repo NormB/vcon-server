@@ -15,9 +15,10 @@ pub const MAX_CONCURRENCY: usize = 256;
 pub const DEFAULT_MAX_LOAD: f64 = 28.0;
 
 /// The flags that take a value; every flag does.
-const FLAGS: [&str; 17] = [
+const FLAGS: [&str; 18] = [
     "--url",
     "--ca",
+    "--tls-profile",
     "--key-file",
     "--key-dir",
     "--count",
@@ -42,6 +43,9 @@ pub struct Options {
     pub url: String,
     /// A PEM file of the CA that signed the server's certificate.
     pub ca: Option<PathBuf>,
+    /// The TLS profile of every connection (`--tls-profile`): `hybrid`
+    /// unless given.
+    pub tls_profile: vcon_server::tls::Profile,
     /// The API keys (write and read scopes): `--key-file`, one tenant, or
     /// `--key-dir`, one tenant a key file.
     pub keys: Keys,
@@ -193,6 +197,13 @@ pub fn parse(args: &[String]) -> Result<Options, ArgError> {
     Ok(Options {
         url,
         ca: given.text("--ca").map(PathBuf::from),
+        tls_profile: match given.text("--tls-profile") {
+            None => vcon_server::tls::Profile::default(),
+            Some(value) => vcon_server::tls::Profile::parse(&value).map_err(|_| ArgError::Bad {
+                flag: "--tls-profile".to_owned(),
+                value,
+            })?,
+        },
         keys: match (given.text("--key-file"), given.text("--key-dir")) {
             (Some(_), Some(_)) => return Err(ArgError::KeysTwice),
             (None, Some(dir)) => Keys::Dir(PathBuf::from(dir)),

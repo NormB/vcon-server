@@ -1,7 +1,7 @@
 +++
 title = "Command line"
 description = "Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server."
-weight = 56
+weight = 57
 
 [extra]
 group = "reference"
@@ -322,6 +322,9 @@ ca = "/home/agent/.config/vcon-server/ca.pem"
   never on the command line or in the environment.
 - `ca`: optional. PEM certificates to trust for the server, such as a private
   CA's; without it, the system's trusted roots are used.
+- `tls_profile`: optional. `"hybrid"` (the default) or `"cnsa2"`, the
+  algorithms the connection may use, as the server's `tls.profile`; see
+  [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
 
 The command connects directly, through no proxy. It exits with code 1 when the
 client file or the key file cannot be read, when the server cannot be reached,
@@ -339,7 +342,7 @@ it needs the same memory-lock allowance.
 running server over its HTTP API: the list, and each vCon's uuid, version,
 times and masked view, with no content until a reveal key shows one part,
 which the audit log records. Like `mcp` it reads a client file (`url`, the
-server's address; `key_file`; and the optional `ca`) instead of the server's
+server's address; `key_file`; and the optional `ca` and `tls_profile`) instead of the server's
 configuration, opens no data directory and no master key, and locks its
 memory. The release binaries, `cargo install` and a build from source carry
 it (the cargo feature `tui`, on by default); a build made with
@@ -356,7 +359,8 @@ There are two files, and each has one flag:
 - `--config <file>`: the server configuration file, with `listen`, `tls`,
   `data_dir` and `master_key`. Every command but `mcp` and `tui` reads it.
   It goes before or after the subcommand.
-- `--client <file>`: the client file, with `url`, `key_file` and `ca`. Only
+- `--client <file>`: the client file, with `url`, `key_file`, `ca` and
+  `tls_profile`. Only
   `mcp` and `tui` read it. It goes after `mcp` or `tui`.
 
 Each command's `--help` names the file it reads. A command without its file
@@ -367,7 +371,7 @@ the other kind exits 1 and names both kinds, decided from the keys it has:
 
 ```text
 vcon-server: configuration: mcp.toml is a client file (it has url, key_file), not the server configuration file --config names (listen, tls, data_dir, master_key); mcp and tui read a client file, with --client
-vcon-server: client file: vcon-server.toml is a server configuration file (it has listen, tls, data_dir, master_key), not a client file (url, key_file, ca); the other commands read it, with --config
+vcon-server: client file: vcon-server.toml is a server configuration file (it has listen, tls, data_dir, master_key), not a client file (url, key_file, ca, tls_profile); the other commands read it, with --config
 ```
 
 ### Move mcp and tui to --client

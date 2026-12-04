@@ -324,7 +324,8 @@ impl HttpApi {
     /// could not be used. It never holds the token.
     pub fn new(config: &ClientConfig) -> Result<Self, String> {
         let token = stdio::token(&config.key_file).map_err(|e| e.to_string())?;
-        let client = stdio::https_client(config.ca.as_deref()).map_err(|e| e.to_string())?;
+        let client = stdio::https_client(config.ca.as_deref(), config.tls_profile)
+            .map_err(|e| e.to_string())?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -484,6 +485,13 @@ fn unreachable(error: &reqwest::Error) -> ApiError {
         why.push_str(": ");
         why.push_str(&inner.to_string());
         cause = inner.source();
+    }
+    if let Some(needs) = crate::tls::installed()
+        .zip(crate::tls::rustls_cause(error))
+        .and_then(|(profile, tls)| profile.requirement(tls))
+    {
+        why.push_str(": ");
+        why.push_str(needs);
     }
     ApiError::Unreachable(why)
 }
@@ -1028,6 +1036,7 @@ mod tests {
             url: format!("https://localhost:{port}/"),
             key_file,
             ca: Some(ca_file),
+            tls_profile: crate::tls::Profile::default(),
         }
     }
 

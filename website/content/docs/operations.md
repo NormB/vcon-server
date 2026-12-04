@@ -1,7 +1,7 @@
 +++
 title = "Operations"
 description = "Running vcon-server day to day: the data directory, what may run beside the server, the purge sweep, logs, health checks and backups."
-weight = 50
+weight = 51
 
 [extra]
 group = "concepts"
