@@ -49,7 +49,9 @@ master key (32-byte file, never stored by the server)
 ## On the wire
 
 TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
-1.3), HTTP/2 and HTTP/1.1. Tokens are compared by their SHA-256; the server
+1.3), HTTP/2 and HTTP/1.1. Every TLS connection offers the hybrid key
+exchange X25519MLKEM768 first and falls back to a classical group for a
+peer without it: see [post-quantum TLS](@/docs/post-quantum-tls.md). Tokens are compared by their SHA-256; the server
 never stores a token. With its objects in an
 [S3 bucket](@/docs/s3-storage.md), the server reaches the bucket over TLS
 too, with the certificate checked against the system's authorities or

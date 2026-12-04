@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A guide to the post-quantum key exchange and how to check it.**
+  - Effect: It lists each TLS connection's key exchange, what stays
+    classical and where CNSA 2.0 differs, and checks the agreed group.
+  - Docs: [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)
+
 ## [0.4.21] - 2026-12-04
 
 ### Changed

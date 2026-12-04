@@ -410,6 +410,7 @@ HOWTO = (
     "session-origin.md",
     "bound-open-tenants.md",
     "tenant-limits.md",
+    "post-quantum-tls.md",
     "upgrading.md",
 )
 # docs/upgrading.md installs the binary it names as NEW: the one under test.

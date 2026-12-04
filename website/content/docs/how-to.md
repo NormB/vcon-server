@@ -1,7 +1,7 @@
 +++
 title = "How-to guides"
 description = "Step-by-step guides for installing and running vcon-server. Each shows every command and its output, and CI runs each against a live server."
-weight = 20
+weight = 19
 
 [extra]
 group = "how-to"
@@ -26,6 +26,10 @@ shows. `scripts/docs_test.py` runs them. See
   or DNS-01 with certbot, and its renewal with a hook that installs it and
   restarts the server. Clients then need no CA file. CI runs it with
   Pebble, Let's Encrypt's test server, in Let's Encrypt's place.
+- [Post-quantum TLS](@/docs/post-quantum-tls.md): the hybrid key exchange
+  X25519MLKEM768 that every TLS connection offers first, the classical
+  fallback, each connection's status and CNSA 2.0, then a check of the
+  group a connection agreed with `openssl s_client` and the server's log.
 
 - [Keep vCons in an S3 bucket](@/docs/s3-storage.md): RustFS, MinIO or AWS
   S3 for the sealed objects, the bucket and its key on the storage side, a
