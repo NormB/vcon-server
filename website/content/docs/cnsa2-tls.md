@@ -11,7 +11,8 @@ By default (`tls.profile = "hybrid"`) every TLS connection the server and
 its clients make offers the hybrid key exchange X25519MLKEM768 first, and
 the server's listeners agree on it with a client that lists it first; a
 peer without it agrees on X25519, secp256r1 or secp384r1. Certificates are
-ECDSA, RSA, Ed25519 or ML-DSA, and TLS 1.2 is still allowed.
+ECDSA, RSA, Ed25519 or ML-DSA, and TLS 1.2 is still allowed with an ECDSA,
+RSA or Ed25519 certificate (TLS 1.2 has no ML-DSA signature).
 
 `tls.profile = "cnsa2"` holds every connection to the algorithms of the
 NSA's Commercial National Security Algorithm Suite 2.0 for TLS, as the
@@ -87,8 +88,10 @@ Keep `hybrid` when:
   [Let's Encrypt](#let-s-encrypt).
 
 The profile does not provide certificate status: the draft's section 11
-asks each end to provide it (CRL distribution points or OCSP), and the
-server neither staples OCSP nor checks a peer certificate's revocation.
+requires a server, and a client when client authentication is required,
+to provide certificate status (CRL distribution points, or OCSP with or
+without stapling), and the server neither staples OCSP nor checks a peer
+certificate's revocation.
 
 The server's TLS log lines count only the connections its listeners
 accept, not those it makes. Under `cnsa2` it makes none: its only outbound
@@ -402,9 +405,11 @@ requirement="CNSA 2.0 requires the key-exchange group ML-KEM-1024 (0x0202)"
 
 To see the group and the cipher suite in the packets, capture the
 handshake on the server's host for 30 seconds while a client connects, and
-read each ServerHello: one line for each connection made in those 30
-seconds. The group's number is 514 (0x0202, ML-KEM-1024) and the cipher
-suite's 0x1302 (TLS_AES_256_GCM_SHA384):
+read each ServerHello: one line for each. A client that lists ML-KEM-1024
+after another group adds a line with no group for the HelloRetryRequest,
+and a client refused after the ServerHello (for its signature algorithms)
+adds one too. The group's number is 514 (0x0202, ML-KEM-1024) and the
+cipher suite's 0x1302 (TLS_AES_256_GCM_SHA384):
 
 <!-- docs-test: skip a capture needs tshark and the right to capture, which the scenarios do not have -->
 ```sh
@@ -563,9 +568,10 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/health"; echo
 
 ## When it does not work
 
-Every refusal names the requirement that failed: TLS 1.3,
+The server's log names the requirement that failed: TLS 1.3,
 TLS_AES_256_GCM_SHA384 (0x1302), ML-KEM-1024 (0x0202) or ML-DSA-87
-(0x0906).
+(0x0906). A client with `tls_profile = "cnsa2"` names it too, or all
+four when the server only ends the handshake.
 
 | What you see | Cause | What to do |
 |---|---|---|
@@ -577,5 +583,6 @@ TLS_AES_256_GCM_SHA384 (0x1302), ML-KEM-1024 (0x0202) or ML-DSA-87
 | `curl: (35) TLS connect error: … alert handshake failure` | The client offers no ML-KEM-1024, no TLS_AES_256_GCM_SHA384, or no ML-DSA-87 signature. curl with OpenSSL 3.5 offers X25519MLKEM768 and not ML-KEM-1024 by default | `--curves MLKEM1024` with a curl built with OpenSSL 3.5 or later |
 | `curl: (35) TLS connect error: … alert protocol version` | The client asks for TLS 1.2 | Allow TLS 1.3 |
 | `curl: (60) SSL certificate problem` | curl does not trust the ML-DSA-87 CA | `--cacert /usr/local/share/vcon-server/cnsa2-ca.pem` |
-| `vcon-server mcp` or `tui` stops with `… CNSA 2.0 requires …` | The client file has `tls_profile = "cnsa2"` and the server is on `hybrid`, or the other way round | Give both the same profile |
+| `vcon-server mcp` or `tui` stops with `… CNSA 2.0 requires TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, and the peer refused the handshake` | The client file has `tls_profile = "cnsa2"` and the server is on `hybrid` | Give both the same profile |
+| `vcon-server mcp` stops with `the server: … error sending request for url (…)` (`tui` with a connection error), and the server's log names a requirement | The server is on `cnsa2` and the client file has no `tls_profile = "cnsa2"` | Add `tls_profile = "cnsa2"` to the client file |
 | The server's log: `the first TLS handshake since the start that tls.profile = "cnsa2" refused for this requirement requirement=…` | A client connected without the profile; the line names what it lacked, once for each requirement since the start | Switch that client to the profile |

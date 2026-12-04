@@ -178,17 +178,26 @@ pub(crate) fn https_client(
 }
 
 /// Why the handshake with the server failed: the 401 when the server
-/// refused the key, else the error's text.
+/// refused the key, else the error's text, with the TLS profile's
+/// requirement the server failed when it shows one.
 fn refusal(error: &ClientInitializeError) -> StdioError {
-    if let ClientInitializeError::TransportError { error, .. } = error
-        && let Some(StreamableHttpError::AuthRequired(_)) = error
+    // rmcp's transport errors do not give reqwest's error as their source,
+    // so the rustls error behind a refused handshake is reached by hand.
+    let http = match error {
+        ClientInitializeError::TransportError { error, .. } => error
             .error
-            .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-    {
+            .downcast_ref::<StreamableHttpError<reqwest::Error>>(),
+        _ => None,
+    };
+    if let Some(StreamableHttpError::AuthRequired(_)) = http {
         return StdioError::Refused(401);
     }
+    let cause: &(dyn std::error::Error + 'static) = match http {
+        Some(StreamableHttpError::Client(client)) => client,
+        _ => error,
+    };
     match crate::tls::installed()
-        .zip(crate::tls::rustls_cause(error))
+        .zip(crate::tls::rustls_cause(cause))
         .and_then(|(profile, tls)| profile.requirement(tls))
     {
         Some(needs) => StdioError::Server(format!("{error}: {needs}")),

@@ -24,7 +24,9 @@
 //! Who uses it:
 //!
 //! - the API and operator listeners ([`crate::api::tls_config_named`]);
-//! - the PostgreSQL catalog client (`backend::postgres::connect`);
+//! - the PostgreSQL catalog client (`backend::postgres::connect`) under
+//!   `hybrid` only, through [`provider`]: under `cnsa2` the catalog is
+//!   refused ([`Profile::refuse_postgres_catalog`]);
 //! - the reqwest clients (the MCP stdio proxy, the TUI, `vcon-scale`),
 //!   through the process default that [`install_default`] sets: reqwest 0.13
 //!   takes its provider from there.

@@ -1288,28 +1288,6 @@ fn edge_a_postgres_catalog_without_s3_under_cnsa2_is_refused_by_the_profile() {
     );
 }
 
-/// The PostgreSQL client takes the server's profile from `[tls]`.
-#[test]
-fn edge_a_postgres_catalog_gets_the_servers_profile() {
-    let parsed = config(&format!(
-        "{TLS_TABLE}profile = \"hybrid\"\n\n[storage]\nobjects = \"s3\"\n\n[storage.s3]\n\
-         bucket = \"b\"\nregion = \"us-east-1\"\n\n[catalog]\nbackend = \"postgres\"\n\n\
-         [catalog.postgres]\nhosts = [\"db.example.com\"]\ndbname = \"vcon\"\nuser = \"vcon_app\"\n\
-         password_file = \"/etc/vcon-server/pg.password\"\n"
-    ))
-    .expect("parses");
-    match parsed.catalog {
-        crate::config::CatalogStore::Postgres(settings) => {
-            assert_eq!(
-                settings.tls_profile,
-                Profile::Hybrid,
-                "a PostgreSQL catalog under hybrid gets hybrid"
-            );
-        }
-        other => panic!("a PostgreSQL catalog: {other:?}"),
-    }
-}
-
 #[test]
 fn ok_the_client_file_takes_tls_profile() {
     let parsed = crate::mcp::stdio::parse_client(
@@ -1651,10 +1629,23 @@ fn ok_the_reqwest_clients_under_cnsa2_meet_a_cnsa2_listener_and_refuse_a_hybrid_
     );
 }
 
+#[test]
+fn refuses_a_hybrid_server_from_the_mcp_proxy_naming_the_requirement() {
+    // `vcon-server mcp` reaches the server through rmcp, whose errors do
+    // not carry reqwest's as their source: the refusal must still name
+    // what the server lacked.
+    let line = reqwest_under_cnsa2();
+    assert!(
+        line.contains(&format!("mcp_requirement={NEEDS_ALL}")),
+        "the mcp refusal names the requirement: {line}"
+    );
+}
+
 /// The child of [`reqwest_under_cnsa2`]: the client `vcon-server mcp` and
 /// `vcon-server tui` build (`stdio::https_client`) under `cnsa2` asks a
-/// `cnsa2` listener and a `hybrid` one, and prints what each did. Without
-/// [`CNSA2_CHILD_RUNS`] it does nothing.
+/// `cnsa2` listener and a `hybrid` one, `vcon-server mcp` itself asks the
+/// `hybrid` one, and it prints what each did. Without [`CNSA2_CHILD_RUNS`]
+/// it does nothing.
 #[test]
 fn child_reqwest_under_cnsa2() {
     if std::env::var_os(CNSA2_CHILD_RUNS).is_none() {
@@ -1687,8 +1678,36 @@ fn child_reqwest_under_cnsa2() {
         let requirement = super::rustls_cause(&refused)
             .and_then(|e| Profile::Cnsa2.requirement(e))
             .unwrap_or("none");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let token_file = dir.path().join("agent.token");
+        std::fs::write(&token_file, "vcon_test_token\n").expect("the key file");
+        std::fs::set_permissions(
+            &token_file,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+        )
+        .expect("mode 0600");
+        let mcp = crate::mcp::stdio::stdio(&crate::mcp::stdio::ClientConfig {
+            url: format!("https://localhost:{hybrid_port}/mcp"),
+            key_file: token_file,
+            ca: Some(hybrid.ca_file.clone()),
+            tls_profile: Profile::Cnsa2,
+        })
+        .await
+        .expect_err("no handshake with a hybrid listener")
+        .to_string();
+        let mcp_requirement = [
+            NEEDS_GROUP,
+            NEEDS_SUITE,
+            NEEDS_TLS13,
+            NEEDS_SIGNATURE,
+            NEEDS_ALL,
+        ]
+        .into_iter()
+        .find(|needs| mcp.ends_with(needs))
+        .unwrap_or("none");
         println!(
-            "cnsa2-run status={status} installed={:?} hybrid=refused requirement={requirement}",
+            "cnsa2-run status={status} installed={:?} hybrid=refused requirement={requirement} \
+             mcp_requirement={mcp_requirement}",
             super::installed()
         );
     });

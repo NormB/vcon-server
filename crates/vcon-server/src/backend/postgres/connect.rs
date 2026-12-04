@@ -120,8 +120,6 @@ pub(crate) struct Connector {
     user: String,
     password: Option<Zeroizing<String>>,
     tls: MakeRustlsConnect,
-    /// The profile `tls` was made for, so a refusal names its requirement.
-    profile: crate::tls::Profile,
     connect_timeout: Duration,
     options: String,
     purpose: Purpose,
@@ -147,35 +145,19 @@ pub(crate) fn session_options(statement_timeout: Duration, lock_timeout: Duratio
     )
 }
 
-/// The TLS settings every connection uses: the provider and protocol
-/// versions of the TLS profile `profile` ([`crate::tls::Profile`];
-/// `hybrid`: X25519MLKEM768 first, TLS 1.3 and 1.2), `secrets.roots` as the
-/// only trust anchors, and the client certificate when there is one, which
-/// the profile must allow.
-pub(crate) fn tls_config(
-    secrets: &Secrets,
-    profile: crate::tls::Profile,
-) -> Result<ClientConfig, StorageError> {
-    let builder = profile
-        .client_builder()
+/// The TLS settings every connection uses: the shared provider
+/// ([`crate::tls::provider`], X25519MLKEM768 first), its safe protocol
+/// versions, `secrets.roots` as the only trust anchors, and the client
+/// certificate when there is one.
+pub(crate) fn tls_config(secrets: &Secrets) -> Result<ClientConfig, StorageError> {
+    let builder = ClientConfig::builder_with_provider(crate::tls::provider())
+        .with_safe_default_protocol_versions()
         .map_err(|e| StorageError(format!("catalog.postgres: TLS cannot be set up: {e}")))?
         .with_root_certificates(secrets.roots.clone());
     match &secrets.client {
         None => Ok(builder.with_no_client_auth()),
         Some((chain, key)) => builder
-            .with_client_auth_cert(
-                {
-                    profile.check_identity(chain, key).map_err(|why| {
-                        StorageError(format!(
-                            "catalog.postgres.client_cert_file and client_key_file cannot be \
-                             used with tls.profile = \"{}\": {why}",
-                            profile.name()
-                        ))
-                    })?;
-                    chain.clone()
-                },
-                key.clone_key(),
-            )
+            .with_client_auth_cert(chain.clone(), key.clone_key())
             .map_err(|e| {
                 StorageError(format!(
                     "catalog.postgres.client_key_file: the key cannot be used with \
@@ -211,15 +193,13 @@ impl Connector {
         secrets: Secrets,
         purpose: Purpose,
     ) -> Result<Connector, StorageError> {
-        let profile = settings.tls_profile;
-        let tls = MakeRustlsConnect::new(tls_config(&secrets, profile)?);
+        let tls = MakeRustlsConnect::new(tls_config(&secrets)?);
         Ok(Connector {
             targets,
             dbname: settings.dbname.clone(),
             user: settings.user.clone(),
             password: secrets.password,
             tls,
-            profile,
             connect_timeout: settings.connect_timeout,
             options: session_options(settings.statement_timeout, settings.lock_timeout),
             purpose,
@@ -277,7 +257,7 @@ impl Connector {
         let (client, connection) = config
             .connect(self.tls.clone())
             .await
-            .map_err(|e| why(&e, self.profile))?;
+            .map_err(|e| why(&e))?;
         drop(config);
         tokio::spawn(async move {
             // An error here closes the client, which its next call reports.
@@ -288,13 +268,9 @@ impl Connector {
     }
 }
 
-/// Why `e` refused a connection, with what to change where that is known:
-/// first the requirement of the TLS profile `profile` the server failed.
-fn why(e: &tokio_postgres::Error, profile: crate::tls::Profile) -> String {
+/// Why `e` refused a connection, with what to change where that is known.
+fn why(e: &tokio_postgres::Error) -> String {
     let text = with_causes(e);
-    if let Some(needs) = crate::tls::rustls_cause(e).and_then(|tls| profile.requirement(tls)) {
-        return format!("{text}: {needs}");
-    }
     if let Some(db) = e.as_db_error() {
         return format!(
             "the server refused: {} (SQLSTATE {})",
@@ -473,7 +449,7 @@ mod key_exchange_tests {
             roots: pki.roots(),
             client: None,
         };
-        let client = tls_config(&secrets, crate::tls::Profile::default()).map_err(|e| e.0)?;
+        let client = tls_config(&secrets).map_err(|e| e.0)?;
         handshake(peer_server(server, groups, versions), Arc::new(client))
     }
 
@@ -599,131 +575,6 @@ mod key_exchange_tests {
                 .as_ref()
                 .is_err_and(|e| e.starts_with("client: invalid peer certificate")),
             "the client must refuse the certificate: {refused:?}"
-        );
-    }
-
-    // ---- The cnsa2 profile ----
-
-    use crate::tls::Profile;
-    use crate::tls::testing::{ECDSA_P384, ML_DSA_87};
-
-    /// The catalog client's settings under `profile`, trusting `pki`'s CA,
-    /// with `client`'s certificate when given.
-    fn cnsa2_settings(pki: &Pki, client: Option<&Pki>) -> Result<rustls::ClientConfig, String> {
-        let secrets = Secrets {
-            password: None,
-            roots: pki.roots(),
-            client: client.map(|c| (c.chain(), c.key())),
-        };
-        tls_config(&secrets, Profile::Cnsa2).map_err(|e| e.0)
-    }
-
-    /// A stand-in server with ML-KEM-1024 and AES-256 and `pki`'s identity,
-    /// asking for a client certificate from `clients`' CA when given.
-    fn cnsa2_server(pki: &Pki, clients: Option<&Pki>) -> Arc<rustls::ServerConfig> {
-        let provider = Profile::Cnsa2.provider();
-        let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
-            .with_protocol_versions(Profile::Cnsa2.versions())
-            .expect("versions");
-        let builder = match clients {
-            None => builder.with_no_client_auth(),
-            Some(clients) => builder.with_client_cert_verifier(
-                rustls::server::WebPkiClientVerifier::builder_with_provider(
-                    Arc::new(clients.roots()),
-                    provider,
-                )
-                .build()
-                .expect("the client verifier"),
-            ),
-        };
-        Arc::new(
-            builder
-                .with_single_cert(pki.chain(), pki.key())
-                .expect("the server's identity"),
-        )
-    }
-
-    #[test]
-    fn success_the_catalog_client_under_cnsa2_agrees_ml_kem_1024() {
-        let pki = Pki::of(&[ML_DSA_87, ML_DSA_87]);
-        let client = cnsa2_settings(&pki, None).expect("the settings");
-        let agreed = handshake(cnsa2_server(&pki, None), Arc::new(client)).expect("a handshake");
-        assert_eq!(
-            agreed.client,
-            Some(NamedGroup::MLKEM1024),
-            "the catalog client agreed ML-KEM-1024"
-        );
-        assert_eq!(
-            agreed.suite,
-            Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384),
-            "the catalog client agreed TLS_AES_256_GCM_SHA384"
-        );
-    }
-
-    #[test]
-    fn success_the_catalog_client_presents_an_ml_dsa_87_certificate() {
-        let server = Pki::of(&[ML_DSA_87, ML_DSA_87]);
-        let client_pki = Pki::of_leaf(&[ML_DSA_87, ML_DSA_87], true);
-        let client = cnsa2_settings(&server, Some(&client_pki)).expect("the settings");
-        let agreed = handshake(cnsa2_server(&server, Some(&client_pki)), Arc::new(client));
-        assert!(agreed.is_ok(), "mutual ML-DSA-87: {agreed:?}");
-    }
-
-    #[test]
-    fn failure_an_ecdsa_client_certificate_is_refused_under_cnsa2() {
-        let server = Pki::of(&[ML_DSA_87, ML_DSA_87]);
-        let client_pki = Pki::of_leaf(&[ECDSA_P384, ECDSA_P384], true);
-        let refused = cnsa2_settings(&server, Some(&client_pki)).expect_err("refused");
-        assert!(
-            refused.contains("catalog.postgres.client_cert_file")
-                && refused.contains(crate::tls::NEEDS_SIGNATURE),
-            "names the keys and the requirement: {refused}"
-        );
-    }
-
-    #[test]
-    fn failure_the_catalog_client_under_cnsa2_refuses_a_hybrid_server() {
-        let pki = Pki::new();
-        let client = cnsa2_settings(&pki, None).expect("the settings");
-        let refused = handshake(
-            peer_server(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH),
-            Arc::new(client),
-        );
-        assert!(
-            refused.is_err(),
-            "no fallback to the hybrid group: {refused:?}"
-        );
-    }
-
-    #[test]
-    fn failure_the_catalog_client_under_cnsa2_refuses_a_mixed_chain() {
-        let pki = Pki::of(&[ECDSA_P384, ML_DSA_87]);
-        let client = cnsa2_settings(&pki, None).expect("the settings");
-        let refused = handshake(cnsa2_peer(&pki), Arc::new(client));
-        assert!(
-            refused.as_ref().is_err_and(|e| e.starts_with("client:")),
-            "the client's verifier refuses the ECDSA signature: {refused:?}"
-        );
-    }
-
-    /// A stand-in server with ML-KEM-1024, AES-256 and `pki`'s identity on
-    /// AWS-LC's own key provider, so any key serves.
-    fn cnsa2_peer(pki: &Pki) -> Arc<rustls::ServerConfig> {
-        crate::tls::testing::peer_server(pki, &[kx_group::MLKEM1024], &[&rustls::version::TLS13])
-    }
-
-    #[test]
-    fn edge_a_hybrid_catalog_client_ignores_the_profiles_identity_rule() {
-        let server = Pki::new();
-        let client_pki = Pki::of_leaf(&[ECDSA_P384, ECDSA_P384], true);
-        let secrets = Secrets {
-            password: None,
-            roots: server.roots(),
-            client: Some((client_pki.chain(), client_pki.key())),
-        };
-        assert!(
-            tls_config(&secrets, Profile::Hybrid).is_ok(),
-            "hybrid takes ECDSA"
         );
     }
 }

@@ -239,8 +239,6 @@ pub struct PostgresSettings {
     pub statement_timeout: Duration,
     /// The longest a statement may wait for a lock (`lock_timeout`).
     pub lock_timeout: Duration,
-    /// The TLS profile of every connection: the server's `tls.profile`.
-    pub tls_profile: crate::tls::Profile,
 }
 
 /// The `[export]` table.
@@ -504,10 +502,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if raw.export.s3.is_some() {
         tls_profile.refuse_s3("export.s3").map_err(ConfigError)?;
     }
-    let mut catalog = catalog(raw.catalog, &storage)?;
-    if let CatalogStore::Postgres(postgres) = &mut catalog {
-        postgres.tls_profile = tls_profile;
-    }
+    let catalog = catalog(raw.catalog, &storage)?;
     let retention_default = match raw.retention_default {
         None => Retention::Years(7),
         Some(text) => Retention::parse(&text).ok_or_else(|| {
@@ -1046,8 +1041,6 @@ fn postgres_settings(raw: RawPostgres) -> Result<PostgresSettings, ConfigError> 
             POSTGRES_STATEMENT_TIMEOUT,
         )?,
         lock_timeout: limited("lock_timeout", raw.lock_timeout, POSTGRES_LOCK_TIMEOUT)?,
-        // `parse` sets the server's own, which is outside this table.
-        tls_profile: crate::tls::Profile::default(),
     })
 }
 
@@ -1934,7 +1927,6 @@ lock_timeout = 20
                     connect_timeout: Duration::from_secs(10),
                     statement_timeout: Duration::from_secs(60),
                     lock_timeout: Duration::from_secs(20),
-                    tls_profile: crate::tls::Profile::Hybrid,
                 })),
                 operator: Some(Operator {
                     listen: "127.0.0.1:8444".parse().expect("address"),
@@ -4986,7 +4978,6 @@ key = "/etc/vcon-server/key.pem"
                         connect_timeout: Duration::from_secs(5),
                         statement_timeout: Duration::from_secs(30),
                         lock_timeout: Duration::from_secs(10),
-                        tls_profile: crate::tls::Profile::Hybrid,
                     },
                     "only hosts, dbname, user and a way to log in are required"
                 );

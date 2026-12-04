@@ -137,9 +137,7 @@ fn a_client_key_that_does_not_belong_to_its_certificate_is_refused() {
     s.client_cert_file = Some(file(dir.path(), "c.pem", one.cert.as_bytes(), 0o644));
     s.client_key_file = Some(file(dir.path(), "c.key", other.key.as_bytes(), 0o600));
     let secrets = Secrets::read(&s).expect("both files read");
-    let message = tls_config(&secrets, crate::tls::Profile::default())
-        .expect_err("refused")
-        .0;
+    let message = tls_config(&secrets).expect_err("refused").0;
     assert!(
         message.contains("catalog.postgres.client_key_file")
             && message.contains("catalog.postgres.client_cert_file"),

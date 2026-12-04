@@ -133,8 +133,9 @@ certificate, chain or key that is not ML-DSA-87, and with S3 storage or
 an S3 export, whose client (its credential requests included) cannot take
 the profile; a PostgreSQL catalog needs S3 objects, so it is refused too.
 The server then makes no outbound TLS connection. The certificate status
-the draft's section 11 asks for (CRL distribution points or OCSP) is not
-provided. The tests are in `crates/vcon-server/src/tls/cnsa2_tests.rs`;
+the draft's section 11 requires of a server (CRL distribution points, or
+OCSP with or without stapling) is not provided. The tests are in
+`crates/vcon-server/src/tls/cnsa2_tests.rs`;
 the steps, the checks and the reasons not to use it are on
 [the CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/).
 
