@@ -464,7 +464,9 @@ A client, such as the [console](@/docs/console.md), uses it to learn what its
 key may do. Each request is recorded as `key_info`, in the key's tenant log,
 or the admin log for an operator key. A key whose tenant is being removed,
 or whose tenant's log cannot be opened, gets
-[`unavailable`](@/problems/unavailable.md) (503).
+[`unavailable`](@/problems/unavailable.md) (503), or
+[`audit-rolled-back`](@/problems/audit-rolled-back.md) (503) when its
+catalog was put back from an older copy.
 
 ```sh
 curl https://vcon.example.com/key -H "Authorization: Bearer $KEY"
