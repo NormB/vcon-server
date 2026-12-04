@@ -313,6 +313,13 @@ runs.
   the restored files are not owned by `vcon`. Give them back with
   `sudo chown -R vcon:vcon /var/lib/vcon-server`, as in
   [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory).
+- **The restored server does not start, with `the audit anchor file <file> holds a server checkpoint newer than any the registry holds`:**
+  the configuration sets `audit.anchor.file`, and that file holds server
+  checkpoints made after the backup was taken, so the start takes the
+  restore for audit logs put back from an older copy (see
+  [the hash tree and signed checkpoints](@/docs/audit-logs.md#the-hash-tree-and-signed-checkpoints)).
+  Put back the newest copy of the data directory, as the message says,
+  then start the server again.
 - **A key revoked after the backup works again:** the restore brought it
   back. Revoke it again, as in
   [what the restore brings back](#what-the-restore-brings-back).

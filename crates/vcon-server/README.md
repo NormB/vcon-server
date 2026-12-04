@@ -6,7 +6,8 @@ authorized readers. It serves an HTTP API over TLS and keeps each tenant's
 vCons under that tenant's own keys. A deleted or replaced version is kept,
 hidden, until its tenant's retention period has passed since it was stored,
 and then erased, unless a legal hold keeps it. Every request is recorded in
-an audit log.
+an audit log, whose records are the leaves of a hash tree that the server
+signs checkpoints of.
 
 This vcon-server, an encrypted vCon store with retention, legal holds and an
 audit log, is not the vCon Conserver. The Conserver, a pipeline that runs

@@ -606,8 +606,9 @@ way to one row for the new key, the id in `registry_key` is moved, and
 the rotation is recorded in `admin_audit`. The transaction changes all
 of them or none, and no record of the log is changed. A registry that is
 under the new key already is left as it is, so a rotation can be asked
-for again; a registry under neither key is refused. No command runs
-those statements yet: `rekey master` works on the local registry.
+for again; a registry under neither key is refused. `vcon-server rekey
+master` runs those statements, with every server stopped (see
+[rotate the keys](#rotate-the-keys)).
 
 Version 13 makes the table `storage_claim`, whose one row holds the
 claim of the bucket prefix: the random id that binds a prefix to one set
@@ -762,16 +763,16 @@ same audit key under the new catalog key and changes no audit record.
 The statements of that rotation move a tenant's catalog to the new key
 in one transaction: the sealed columns and the lookup values of its
 vCons, versions and purge records are made again under the new key, and
-the transaction changes either all of them or none. No server runs
-those statements yet. Giving a log a new audit key is not written: the
+the transaction changes either all of them or none. `vcon-server rekey
+tenant` runs those statements. Giving a log a new audit key is not written: the
 column `key_id` is there so that the records before such a change stay
 readable under the key they name.
 
 A tenant's audit records are never deleted: the statements that remove a
 tenant delete its rows from every table but `audit`, `audit_key`,
 `audit_chain`, `audit_checkpoint` and `audit_signing_key`, and
-the database refuses a `DELETE` of a record from every role. No server
-runs those statements yet. A kept record shows its time, actor, action,
+the database refuses a `DELETE` of a record from every role. A tenant's
+removal runs those statements. A kept record shows its time, actor, action,
 status and count to a transaction that sets `vcon.tenant` to the removed
 tenant's id. Its target is sealed under the log's audit key, the audit
 key is sealed under a key made from the tenant's key, and a removal

@@ -192,6 +192,19 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/
 403
 ```
 
+The same `audit` key reads the log's signed checkpoints at
+`GET /audit/checkpoints` and the public keys that sign them at
+`GET /audit/checkpoint-keys`; an operator key reads the admin log's at
+`GET /admin/audit/checkpoints` and `GET /admin/audit/checkpoint-keys`. The
+server signs a checkpoint of each log that has new records every
+`audit.checkpoint_interval` (60 seconds unless configured), the first one
+that long after it starts. Keep a copy of the checkpoints outside the
+server: a record they cover that is changed or removed later no longer
+matches them. A counted record's `count` is not part of its leaf; the
+record that closes it, `count_closed`, holds the final count.
+[Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)
+describes each line.
+
 ## See who revealed what
 
 A client that shows a vCon masked, as the [console](@/docs/console.md)
