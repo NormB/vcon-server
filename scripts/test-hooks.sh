@@ -77,6 +77,9 @@ readme = "README.md"
 keywords = ["fixture"]
 categories = ["development-tools::testing"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# tests/formats.rs is copied below for scripts/release_list.py to read; it
+# is the real crate's test and does not build against this one.
+autotests = false
 
 [features]
 backend-tests = []
@@ -117,6 +120,26 @@ cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json"
   "$src/contract/accepted.json" contract/
 mkdir -p website/content/problems
 cp -R "$src/website/content/problems/." website/content/problems/
+# What `scripts/release_list.py check` (the hook, and its test
+# test_release_list.py) reads besides the pages and the pins: the release
+# lines of tests/formats.rs and a data directory for each kept release,
+# whose sizes it sums into on-disk-format.md. Without them the fixture's
+# first commit failed that check (the train after 0.4.20, its first push).
+# The kept directories themselves are not copied: they are binary, and the
+# first commit's scan reads every byte of every file it adds. Each release
+# gets a directory of one small text file, and release_list.py writes the
+# fixture's pages from them, so the check runs on a tree that agrees.
+mkdir -p crates/vcon-server/tests
+cp "$src/crates/vcon-server/tests/formats.rs" crates/vcon-server/tests/
+for kind in formats formats-postgres; do
+  for kept in "$src/crates/vcon-server/tests/data/$kind"/*/; do
+    release="$(basename -- "$kept")"
+    mkdir -p "crates/vcon-server/tests/data/$kind/$release"
+    printf 'The hook tests stand-in for the %s data directory of %s.\n' "$kind" "$release" \
+      > "crates/vcon-server/tests/data/$kind/$release/stand-in.txt"
+  done
+done
+python3 -I scripts/release_list.py write --root .
 # cargo-deny's rules and the OSV ignores, which scripts/test_deny_config.py
 # reads.
 cp "$src/deny.toml" "$src/osv-scanner.toml" .
