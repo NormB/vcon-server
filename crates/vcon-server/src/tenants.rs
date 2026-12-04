@@ -1638,6 +1638,15 @@ mod tests {
             self.stores().remove(&id);
         }
 
+        /// Refuses tenant `id`'s requests from now on, as a start that
+        /// found its catalog put back from an older copy does.
+        pub(crate) fn refuse_as_rolled_back(&self, id: TenantId) {
+            self.refused
+                .lock()
+                .expect("not poisoned")
+                .insert(id, crate::audit::server::Standing::Behind);
+        }
+
         /// Makes the registry's `nth` commit from now (1: the next) fail as
         /// `how`.
         pub(crate) fn fail_registry_commit(&self, nth: usize, how: CommitError) {

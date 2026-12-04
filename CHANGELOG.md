@@ -23,6 +23,17 @@ All notable changes to this project are recorded here. The format follows
     revocation checks; the default stays `hybrid`.
   - Docs: [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/)
 
+### Fixed
+
+- **A tenant restored from an older copy is now answered `audit-rolled-back`.**
+  - Was: Requests to a tenant whose catalog was put back from an older copy
+    got 503 `unavailable`, as when a tenant cannot be opened.
+  - Effect: The vCon routes, `GET /key`, `GET /openapi.json` and `/mcp`
+    answer 503 `audit-rolled-back`, so a client knows the operator must put
+    back the newest copy.
+  - Docs:
+    [audit-rolled-back](https://vcon-server.com/problems/audit-rolled-back/)
+
 ## [0.4.21] - 2026-12-04
 
 ### Changed

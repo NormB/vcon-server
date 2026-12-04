@@ -638,6 +638,56 @@ mod gate {
         );
     }
 
+    /// Refuses the caller's tenant as a start that found its catalog put
+    /// back from an older copy does, then opens its Store as every vCon
+    /// tool does. Over the wire `/mcp`'s admission refuses such a tenant
+    /// before any tool runs, so the tool's own open is reached here.
+    fn open_refused<'a>(
+        server: &'a mcp::Server,
+        caller: crate::access::Caller,
+        args: JsonObject,
+    ) -> mcp::Running<'a> {
+        Box::pin(async move {
+            let _: NoArgs = mcp::arguments(args)?;
+            let tenant = caller.tenant.expect("a tenant key");
+            server.app.tenants.refuse_as_rolled_back(tenant);
+            mcp::opened(server, caller, Scope::Read).await?;
+            Ok(json!({"opened": true}))
+        })
+    }
+
+    #[tokio::test]
+    async fn a_tool_whose_tenant_was_put_back_is_refused_as_audit_rolled_back() {
+        let s = serving(
+            |app| {
+                let read = Hints {
+                    read_only: true,
+                    ..Hints::NONE
+                };
+                mcp::router_with(
+                    app,
+                    vec![spec("vcon_open", Some(read), Action::Read, open_refused)],
+                )
+            },
+            mcp::Limits::DEFAULT,
+        )
+        .await;
+        let token = s.key(&[Scope::Read]);
+        let a = s
+            .post(Some(&token), &call("vcon_open", json!({})), &[])
+            .await;
+        assert_eq!(a.body["result"]["isError"], true, "{:?}", a.body);
+        let document = &a.body["result"]["structuredContent"];
+        assert_eq!(document["type"], problem("audit-rolled-back"), "{document}");
+        assert_eq!(document["status"], 503, "{document}");
+        let recorded: Vec<Value> = s
+            .admin_log("read")
+            .into_iter()
+            .filter(|r| r["status"] == 503)
+            .collect();
+        assert_eq!(recorded.len(), 1, "recorded in the admin log: {recorded:?}");
+    }
+
     #[tokio::test]
     async fn past_the_rate_a_call_is_refused_and_counted() {
         let s = gate_server(mcp::Limits {

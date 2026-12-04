@@ -224,7 +224,7 @@ from the rows, a version that has waited
 longer than `purge_interval` (a sweep that is not keeping up), or an audit
 log behind, or different from, what the newest server checkpoint holds of it
 (the tenant's catalog was put back from an older copy, and `serve` refuses
-the tenant's requests with
+the tenant's requests, all but `GET /health`, with
 [`audit-rolled-back`](@/problems/audit-rolled-back.md)), or an audit log
 that could not be read to compare it with the newest server checkpoint
 (`serve` refuses the tenant's requests until a request finds its log

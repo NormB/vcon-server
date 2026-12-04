@@ -16,7 +16,7 @@ use joined::Joined;
 use time::OffsetDateTime;
 
 use vcon_server::access::{Scope, Scopes};
-use vcon_server::audit::Actor;
+use vcon_server::audit::{Action, Actor, Entry, NO_ANSWER};
 use vcon_server::clock::{Clock, SystemClock};
 use vcon_server::envelope::Key;
 use vcon_server::fs::OsFs;
@@ -2019,6 +2019,141 @@ fn registry_on(s: &Setup, clock: Arc<dyn Clock>) -> Tenants {
         clock,
     )
     .expect("opens")
+}
+
+/// Puts `s`'s tenant's catalog back from a copy taken before one more
+/// record and server checkpoint, as an operator who restores that catalog
+/// alone from an older backup does: its audit log is then behind the
+/// newest server checkpoint.
+fn put_the_catalog_back(s: &Setup) {
+    let record = |tenants: &Tenants| {
+        tenants
+            .store(s.tenant)
+            .expect("opens")
+            .log(&Entry {
+                actor: Actor::Cli,
+                action: Action::Retention,
+                target: None,
+                version: None,
+                status: NO_ANSWER,
+            })
+            .expect("recorded");
+        let tick = tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+        assert!(tick.line.is_some(), "a server checkpoint is made");
+    };
+    let dir = s.data.join("tenants").join(s.tenant.to_string());
+    let catalog = || {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .expect("list")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.to_string_lossy().contains("catalog.sqlite"))
+            .collect();
+        files.sort();
+        files
+    };
+    record(&registry(s));
+    let old: Vec<(PathBuf, Vec<u8>)> = catalog()
+        .into_iter()
+        .map(|p| {
+            let bytes = std::fs::read(&p).expect("read");
+            (p, bytes)
+        })
+        .collect();
+    record(&registry(s));
+    for path in catalog() {
+        std::fs::remove_file(path).expect("removed");
+    }
+    for (path, bytes) in &old {
+        std::fs::write(path, bytes).expect("put back");
+    }
+}
+
+/// A tenant whose catalog was put back from an older copy is refused by
+/// the start, and its requests, a write, a read, `GET /key`, the API
+/// description and `/mcp`, are answered with the problem that says so,
+/// `audit-rolled-back` (503), not `unavailable`; `GET /health` still
+/// answers 200. Each refusal is recorded in the admin log, as the tenant's
+/// own log is the one put back.
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_answers_audit_rolled_back_to_a_tenant_put_back_from_an_older_copy() {
+    let s = setup();
+    put_the_catalog_back(&s);
+    let mut started = start(serve(&s));
+    assert!(
+        started
+            .line_with("1 tenant(s) refused", Duration::from_secs(10))
+            .is_some(),
+        "the start refuses the tenant"
+    );
+    let client = started.client(&s);
+    let body = std::fs::read(format!(
+        "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("A.4");
+    let tools_list = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let requests = [
+        (
+            "create",
+            client
+                .post(started.url("/vcons"))
+                .header("content-type", "application/vcon")
+                .body(body),
+        ),
+        ("read", client.get(started.url(&format!("/vcons/{UUID}")))),
+        ("key_info", client.get(started.url("/key"))),
+        ("openapi", client.get(started.url("/openapi.json"))),
+        (
+            "mcp",
+            client
+                .post(started.url("/mcp"))
+                .header("content-type", "application/json")
+                .header("accept", "application/json, text/event-stream")
+                .body(tools_list.to_string()),
+        ),
+    ];
+    for (action, request) in requests {
+        let answer = request
+            .bearer_auth(&s.token)
+            .send()
+            .await
+            .expect("an answer");
+        let status = answer.status().as_u16();
+        let text = answer.text().await.expect("a body");
+        let problem: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("{action}: {e}: a problem document: {text}"));
+        assert_eq!(
+            (status, problem["type"].as_str(), problem["status"].as_u64()),
+            (
+                503,
+                Some("https://vcon-server.com/problems/audit-rolled-back"),
+                Some(503)
+            ),
+            "{action}: {text}"
+        );
+    }
+    // `GET /health` reports the server, which serves: the problem page
+    // names it as the one request the refusal leaves alone.
+    let health = client
+        .get(started.url("/health"))
+        .bearer_auth(&s.token)
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(health.status().as_u16(), 200, "the server is healthy");
+    let admin = String::from_utf8(beside(&s, &["audit", "export", "--admin"])).expect("text");
+    let refused: Vec<String> = admin
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+        .filter(|record| record["status"] == 503)
+        .filter_map(|record| record["action"].as_str().map(str::to_owned))
+        .collect();
+    for action in ["create", "read", "key_info", "openapi", "mcp"] {
+        assert!(
+            refused.iter().any(|a| a == action),
+            "{action} refused and recorded in the admin log: {refused:?}"
+        );
+    }
 }
 
 /// The objects a crash leaves (a temporary file, and an object no row

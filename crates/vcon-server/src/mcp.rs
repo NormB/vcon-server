@@ -198,7 +198,7 @@ pub(crate) async fn opened(
     let tenants = server.app.tenants.clone();
     let store = api::blocking(move || tenants.store(tenant))
         .await
-        .map_err(|_| Outcome::Refused(Problem::Unavailable))?;
+        .map_err(|error| Outcome::Refused(api::unopened(error)))?;
     // One read of the tenant's limits for the tool call; the request's
     // rate was taken in `admit`, from the table as it was then.
     let quota = server
@@ -466,14 +466,16 @@ async fn admit(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
         Ok(caller) => caller,
         Err(refused) => return refused.into_response(),
     };
-    // A tenant being removed answers 503, as on every route, and is counted
-    // in the admin log, since its own may already be gone.
+    // A tenant being removed, or refused by the start, answers 503 as on
+    // every route ([`api::unopened`]), and is counted in the admin log,
+    // since its own may already be gone.
     let tenants = app.tenants.clone();
-    let closing = caller
+    let unopened = caller
         .tenant
-        .is_some_and(|tenant| tenants.store(tenant).is_err());
-    let answer = if closing {
-        Problem::Unavailable.into_response()
+        .and_then(|tenant| tenants.store(tenant).err())
+        .map(api::unopened);
+    let answer = if let Some(refused) = unopened {
+        refused.into_response()
     } else {
         match api::read_body(body, &parts.headers, &app.limits).await {
             Ok(body) => {

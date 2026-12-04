@@ -213,10 +213,15 @@ async fn openapi(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
             Some(Ok(store)) => logged(store.log(&entry(200)).is_ok(), Ok(())),
             // A tenant being removed, or whose log cannot be opened, answers
             // 503 here too, recorded in the admin log.
-            Some(Err(_)) => logged(
-                tenants.record_alone(&entry(503)).is_ok(),
-                Err(Problem::Unavailable),
-            ),
+            Some(Err(error)) => {
+                let refused = unopened(error);
+                logged(
+                    tenants
+                        .record_alone(&entry(refused.status().as_u16()))
+                        .is_ok(),
+                    Err(refused),
+                )
+            }
             None => logged(tenants.record_alone(&entry(200)).is_ok(), Ok(())),
         }
     })
@@ -1569,8 +1574,8 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
 ///
 /// The read is recorded before the answer, in the key's tenant log, or the
 /// admin log for an operator key. A key whose tenant is being removed, or
-/// whose tenant's log cannot be opened, is refused with 503, recorded in
-/// the admin log.
+/// whose tenant's log cannot be opened, is refused with 503 ([`unopened`]),
+/// recorded in the admin log.
 async fn key_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let caller = match authenticated(&app, &headers).await {
         Ok(caller) => caller,
@@ -1588,8 +1593,8 @@ async fn key_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
             let tenants = app.tenants.clone();
             match blocking(move || tenants.store(t)).await {
                 Ok(store) => Some(store),
-                Err(_) => {
-                    let refused = Problem::Unavailable;
+                Err(error) => {
+                    let refused = unopened(error);
                     let entry = entry(refused.status().as_u16());
                     return app.refuse(None, entry, refused).await.into_response();
                 }
@@ -1617,6 +1622,17 @@ async fn key_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     answer
+}
+
+/// The refusal of a request whose tenant's Store did not open:
+/// `audit-rolled-back` for a tenant the start refused because its catalog
+/// was put back from an older copy, and `unavailable` for any other
+/// reason, such as a tenant being removed. Both are 503.
+pub(crate) fn unopened(error: TenantError) -> Problem {
+    match error {
+        TenantError::RolledBack => Problem::Tenant(error),
+        _ => Problem::Unavailable,
+    }
 }
 
 /// The audit record of a request refused before Store saw it.
@@ -1678,9 +1694,12 @@ async fn admit(
         return Err(app.refuse(caller.tenant, entry(refused), refused).await);
     };
     let tenants = app.tenants.clone();
-    let Ok(store) = blocking(move || tenants.store(tenant)).await else {
-        let refused = Problem::Unavailable;
-        return Err(app.refuse(None, entry(refused), refused).await);
+    let store = match blocking(move || tenants.store(tenant)).await {
+        Ok(store) => store,
+        Err(error) => {
+            let refused = unopened(error);
+            return Err(app.refuse(None, entry(refused), refused).await);
+        }
     };
     match read_body(body, headers, &app.limits).await {
         Ok(body) => Ok(Admitted {
