@@ -7,8 +7,9 @@ weight = 20
 group = "how-to"
 +++
 
-Every TLS connection vcon-server makes offers one hybrid key exchange
-first, X25519MLKEM768, and its listeners agree on it with a client that
+By default (`tls.profile = "hybrid"`), every TLS connection vcon-server
+makes offers one hybrid key exchange first, X25519MLKEM768, and its
+listeners agree on it with a client that
 lists it first. A peer without it gets a classical group. This page says
 what that protects, which connections it covers, and how to check which
 group a connection agreed. Release 0.4.21 names this order in the code and
@@ -140,14 +141,14 @@ for the highest security level each application can support, which
 ML-KEM-1024 is, and for hybrids, which X25519MLKEM768 is, at the middle
 level.
 
-**Planned:** an opt-in `cnsa2` TLS profile. No release has it yet. A
-`cnsa2` deployment needs ML-DSA-87 certificates from a private CA:
-OpenSSL 3.5 and later make them (`openssl req -x509 -newkey ML-DSA-87`).
-Let's Encrypt does not issue ML-DSA certificates yet (see
+**On `main`, in no release yet:** the opt-in profile `tls.profile =
+"cnsa2"`, which holds every connection to TLS 1.3, TLS_AES_256_GCM_SHA384,
+ML-KEM-1024 and ML-DSA-87 and refuses S3 and a catalog in PostgreSQL at
+start; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). It needs
+ML-DSA-87 certificates from a private CA: OpenSSL 3.5 and later make them
+(`openssl req -x509 -newkey ML-DSA-87`). Let's Encrypt does not issue
+ML-DSA certificates yet (see
 [certificates and compatible peers](#certificates-and-compatible-peers)).
-rustls 0.23.46, which the server uses, already has ML-KEM-1024 alone as a
-key exchange, the TLS_AES_256_GCM_SHA384 suite, and ML-DSA-87 signing and
-verification.
 
 Two options are recorded and not approved to build:
 
@@ -172,12 +173,18 @@ Two options are recorded and not approved to build:
 
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
-| The API listener (`listen`) and the operator listener (`operator.listen`) | server | `crates/vcon-server/src/api.rs` | `tls::provider()`: takes the first group in the client's list that it has, so a client that lists X25519MLKEM768 first gets it |
+| The API listener (`listen`) and the operator listener (`operator.listen`) | server | `crates/vcon-server/src/api.rs` | `tls::provider()` under the default profile, through `Profile::server_config` of `tls.profile`: takes the first group in the client's list that it has, so a client that lists X25519MLKEM768 first gets it |
 | The PostgreSQL catalog (`catalog.postgres`, with TLS) | client | `crates/vcon-server/src/backend/postgres/connect.rs` | `tls::provider()`: offers X25519MLKEM768 first, with shares for it and X25519; the PostgreSQL server picks the group |
-| `vcon-server mcp` (the MCP stdio proxy) and `vcon-server tui` | client | `crates/vcon-server/src/mcp/stdio.rs` | `tls::provider()`, made the process default for reqwest: offers X25519MLKEM768 first |
-| `vcon-scale` | client | `crates/vcon-scale/src/main.rs` | `tls::provider()`, made the process default for reqwest: offers X25519MLKEM768 first |
+| `vcon-server mcp` (the MCP stdio proxy) and `vcon-server tui` | client | `crates/vcon-server/src/mcp/stdio.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with the client file's `tls_profile`: offers X25519MLKEM768 first |
+| `vcon-scale` | client | `crates/vcon-scale/src/main.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with `--tls-profile`: offers X25519MLKEM768 first |
 | An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/Cargo.toml` | The AWS SDK's own AWS-LC client, which takes no provider of ours; its tests in `src/backend/s3.rs` find that it agrees on X25519MLKEM768 with a server that has it |
 | AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/Cargo.toml` | aws-config's default HTTPS client, AWS-LC through rustls, which takes no provider of ours; a test in `src/backend/s3.rs` finds that it offers X25519MLKEM768 first. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
+
+Under `tls.profile = "cnsa2"` (the client file's `tls_profile = "cnsa2"`,
+`vcon-scale --tls-profile cnsa2`) the listeners and those clients take
+that profile's provider instead, with ML-KEM-1024 alone, and the server
+refuses to start with S3 or a catalog in PostgreSQL, so the PostgreSQL,
+S3 and AWS credentials rows do not apply.
 
 `tls::provider()` is in `crates/vcon-server/src/tls.rs`. It names the
 groups in this order: X25519MLKEM768, X25519, secp256r1, secp384r1. A test

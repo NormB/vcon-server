@@ -79,7 +79,7 @@ Keep `hybrid` when:
 - **The objects are in S3, you export to S3, or the catalog is in
   PostgreSQL.** The S3 client runs on the AWS SDK's own TLS settings, which
   cannot be held to the profile, and so do the AWS SDK's credential requests
-  (STS, SSO and the others of its default chain), which are made only for
+  over HTTPS (STS), which are made only for
   S3. The server refuses to start with `tls.profile = "cnsa2"` and a
   `[storage.s3]` or `[export.s3]` table, or with
   `catalog.backend = "postgres"`, since a catalog in PostgreSQL needs its

@@ -34,7 +34,8 @@
 //! The S3 client cannot take one: the AWS SDK's `CryptoMode::Custom` needs
 //! the `aws_sdk_unstable` cfg. It keeps `CryptoMode::AwsLc`, whose provider
 //! is rustls's AWS-LC default; a test holds that it prefers the hybrid group.
-//! aws-config's credential requests (STS, SSO), made only for the S3
+//! aws-config's HTTPS credential requests (STS; this build has no SSO
+//! provider), made only for the S3
 //! client, run on that provider too. So the `cnsa2` profile refuses a
 //! configuration that reaches S3 ([`Profile::refuse_s3`]), and a catalog in
 //! PostgreSQL, which needs S3 ([`Profile::refuse_postgres_catalog`]),
@@ -209,7 +210,7 @@ impl Profile {
             Profile::Hybrid => Ok(()),
             Profile::Cnsa2 => Err(format!(
                 "tls.profile = \"cnsa2\" cannot be used with [{table}]: the S3 client, and the \
-                 AWS SDK's credential requests (STS, SSO and the rest of its default chain) \
+                 AWS SDK's HTTPS credential requests (STS) \
                  made for it, run on the AWS SDK's own TLS settings, which cannot be held to \
                  TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87; {instead}, or \
                  use tls.profile = \"hybrid\""

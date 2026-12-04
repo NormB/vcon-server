@@ -1089,16 +1089,19 @@ fn ok_hybrid_allows_s3() {
     );
 }
 
-/// The AWS SDK's credential requests (STS, SSO and the rest of its default
-/// chain) run on the same TLS settings as the S3 client, and are made only
-/// for it (`backend/s3.rs`, `shared_config`): the refusal says so.
+/// The AWS SDK's HTTPS credential requests (STS) run on the same TLS
+/// settings as the S3 client, and are made only for it (`backend/s3.rs`,
+/// `shared_config`): the refusal says so. This build has no SSO credential
+/// provider (aws-config's `sso` feature is off), so the refusal does not
+/// name SSO.
 #[test]
 fn refuses_s3_naming_the_aws_credential_requests() {
     let why = Profile::Cnsa2.refuse_s3("export.s3").expect_err("refused");
     assert!(
-        why.contains("credential requests (STS, SSO"),
+        why.contains("HTTPS credential requests (STS)"),
         "the refusal names the credential requests: {why}"
     );
+    assert!(!why.contains("SSO"), "the build has no SSO provider: {why}");
 }
 
 /// An export to S3 has a way out of its own: a directory.

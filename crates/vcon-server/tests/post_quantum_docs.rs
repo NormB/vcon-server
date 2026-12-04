@@ -7,13 +7,14 @@
 //! - each row of the page's table "What each connection uses" names a file
 //!   that exists and the way that file gets its key exchange. A row that says
 //!   `tls::provider()` names a file whose code outside its test module calls
-//!   `tls::provider()` or `tls::install_default()`; a row that says the AWS
+//!   `tls::provider()`, `tls::install_default(` (with a TLS profile) or a
+//!   profile's `.server_config(`; a row that says the AWS
 //!   SDK names the manifest that turns on the SDK's AWS-LC client; a row that
 //!   says aws-config's default HTTPS client names the manifest whose
 //!   aws-config line turns that client on, and names SSO only when that line
 //!   also turns on aws-config's `sso` feature;
 //! - every source file outside `src/tls` whose code outside its test module
-//!   calls either function is named by a `tls::provider()` row, so a new
+//!   makes one of those calls is named by a `tls::provider()` row, so a new
 //!   connection cannot be left off the page, and a row cannot claim the
 //!   provider for a file that does not use it.
 
@@ -36,8 +37,13 @@ const HOME_HEADING: &str = "Post-quantum key exchange first";
 const PAGE: &str = "website/content/docs/post-quantum-tls.md";
 /// The section of that page that holds the table.
 const TABLE_HEADING: &str = "What each connection uses";
-/// The calls that give a connection the hybrid-first provider.
-const PROVIDER_CALLS: [&str; 2] = ["tls::provider()", "tls::install_default()"];
+/// The calls that give a connection the provider of its TLS profile, which
+/// is the hybrid-first `tls::provider()` under the default profile.
+const PROVIDER_CALLS: [&str; 3] = [
+    "tls::provider()",
+    "tls::install_default(",
+    ".server_config(",
+];
 /// What a row's last cell says for a connection built on the provider.
 const PROVIDER_MARK: &str = "`tls::provider()`";
 /// What a row's last cell says for the S3 client, and what its manifest
