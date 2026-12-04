@@ -35,7 +35,8 @@ X25519MLKEM768 with a client that lists it first.
   server resumes a session only with a new key exchange (`psk_dhe_ke`)
   ([RFC 8446, sections 1.2](https://www.rfc-editor.org/rfc/rfc8446.html#section-1.2)
   and [4.2.9](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9)).
-  It would let an attacker impersonate the server in new connections. See
+  Breaking it would let an attacker impersonate the server in new
+  connections. See
   [certificates and compatible peers](#certificates-and-compatible-peers).
   TLS 1.2 has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
@@ -297,11 +298,13 @@ minute and read the group of each ServerHello with Wireshark's `tshark`:
 
 <!-- docs-test: skip it needs a capture of the server's port, which the guide's container cannot take -->
 ```sh
-sudo tshark -i any -f 'tcp port 8443' -a duration:60 -Y 'tls.handshake.type == 2' -T fields -e ip.dst -e tls.handshake.extensions_key_share_group
+sudo tshark -i any -f 'tcp port 8443' -a duration:60 -Y 'tls.handshake.type == 2' -T fields -e ip.dst -e ipv6.dst -e tls.handshake.extensions_key_share_group
 ```
 
 It prints the client's address and `4588` for X25519MLKEM768 or `29` for
-X25519, one line for each connection captured in that time.
+X25519, one line for each connection captured in that time; a connection
+that needed a second ClientHello (a HelloRetryRequest) prints one more
+line, with no group.
 
 The catalog's PostgreSQL connections are not in the log, and PostgreSQL's
 `pg_stat_ssl` view has no column for the group. To see the group the
