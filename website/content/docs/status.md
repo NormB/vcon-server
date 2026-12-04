@@ -407,6 +407,17 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.21 does not have these:
+
+- **A guide to the post-quantum key exchange.**
+  [Post-quantum TLS](@/docs/post-quantum-tls.md) lists the key exchange of
+  each TLS connection, what stays classical and where CNSA 2.0 differs, and
+  checks the agreed group. It describes what 0.4.21 does; only the page is
+  new.
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
