@@ -1,6 +1,6 @@
 +++
 title = "Post-quantum TLS"
-description = "Which key exchange each TLS connection of the server uses: the hybrid X25519MLKEM768 first, a classical group for a peer without it. What that protects and what stays classical, how to check the group a connection agreed, and what to do when it is classical."
+description = "Which key exchange each TLS connection of the server uses: by default the hybrid X25519MLKEM768 first, a classical group for a peer without it. What that protects and what stays classical, how to check the group a connection agreed, and what to do when it is classical."
 weight = 20
 
 [extra]
@@ -29,7 +29,9 @@ X25519MLKEM768 with a client that lists it first.
   It protects the confidentiality of what the connection carries: tokens,
   vCons, and, when the PostgreSQL server agrees on the hybrid group, the
   catalog's queries.
-- **What stays classical.** The certificates (RSA or ECDSA) and their
+- **What stays classical.** The certificates of a `hybrid` server (RSA or
+  ECDSA, as [getting started](@/docs/getting-started.md) makes; `hybrid`
+  also takes ML-DSA certificates, and `cnsa2` requires ML-DSA-87) and their
   signatures. Certificates and signatures authenticate the handshake as it
   happens. Breaking the signature algorithm later does not decrypt recorded
   traffic: every public-key key exchange in TLS 1.3 is ephemeral, and the
@@ -41,9 +43,10 @@ X25519MLKEM768 with a client that lists it first.
   [certificates and compatible peers](#certificates-and-compatible-peers).
   TLS 1.2 has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
-- **The fallback.** A peer without the hybrid group, such as a client built
-  on OpenSSL before 3.5, agrees on a classical group (X25519, secp256r1 or
-  secp384r1), and the connection goes ahead.
+- **The fallback.** Under `hybrid`, a peer without the hybrid group, such
+  as a client built on OpenSSL before 3.5, agrees on a classical group
+  (X25519, secp256r1 or secp384r1), and the connection goes ahead. `cnsa2`
+  has no fallback.
 - **The implementation.** The ML-KEM and X25519 code is AWS-LC's, through
   rustls and its aws-lc-rs provider. vcon-server does not build AWS-LC in
   its FIPS mode, and is not a FIPS 140-3 validated module.
@@ -214,8 +217,8 @@ lists each and why.
 - **Changes on other systems:**
   - A client gets the hybrid group only if its TLS library has it. sipnab
     0.5.283 and later (`--vcon-forward` and its other clients of the API)
-    offer X25519MLKEM768 first. Other clients need a library with ML-KEM
-    hybrids, such as OpenSSL 3.5 or rustls with aws-lc-rs.
+    offer X25519MLKEM768 first by default. Other clients need a library
+    with ML-KEM hybrids, such as OpenSSL 3.5 or rustls with aws-lc-rs.
   - A reverse proxy that ends TLS in front of the server agrees its own key
     exchange with the client. The hybrid group protects that hop only if
     the proxy has it, and the hop from the proxy to the server only if the

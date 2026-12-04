@@ -83,26 +83,29 @@ offers X25519MLKEM768 first. The Rust client
 example (`clients/rust`) builds rustls with `prefer-post-quantum`, which
 gives the same order.
 
-- **As a client**, vcon-server offers X25519MLKEM768 first and sends its key
-  share, plus an X25519 share, in the first ClientHello. A server with the
-  hybrid group agrees on it; a server without it agrees on a classical group,
+- **As a client**, under `hybrid`, vcon-server offers X25519MLKEM768 first
+  and sends its key share, plus an X25519 share, in the first ClientHello. A
+  server with the hybrid group agrees on it; a server without it agrees on a
+  classical group,
   with no extra round trip when that group is X25519. PostgreSQL is such a
   server unless it is configured for the hybrid: PostgreSQL 18 agrees on it
   only when built with OpenSSL 3.5 or later and `ssl_groups` lists
   X25519MLKEM768 (its default, `X25519:prime256v1`, gives X25519).
   PostgreSQL 17 and earlier take one curve in `ssl_ecdh_curve` (default
   `prime256v1`, so secp256r1) and refuse the hybrid group's name.
-- **As a server**, vcon-server takes the first group in the client's list
-  that it supports. A client that lists X25519MLKEM768 first gets it. A
+- **As a server**, under `hybrid`, vcon-server takes the first group in the
+  client's list that it supports. A client that lists X25519MLKEM768 first
+  gets it. A
   client that ranks a classical group first, or has no hybrid group, gets
   that classical group.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
 
 **sipnab to vcon-server.** sipnab releases after 0.5.282 (`--vcon-forward`,
-and its other clients of this API) use the same groups in the same order, so a
-link between them agrees on X25519MLKEM768 every time over TLS 1.3. A
-classical group there means sipnab is 0.5.282 or older (its TLS used ring,
+and its other clients of this API) use the same groups in the same order by
+default, so when both ends are on `hybrid` a link between them agrees on
+X25519MLKEM768 every time over TLS 1.3. A classical group there means
+sipnab is 0.5.282 or older (its TLS used ring,
 which has no ML-KEM), or a proxy between them lacks the hybrid group. To
 check it, read
 the server's log: the first connection to agree on each group since the
