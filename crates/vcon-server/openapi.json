@@ -4325,7 +4325,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4455,7 +4455,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4605,7 +4605,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4738,7 +4738,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4858,7 +4858,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4983,7 +4983,7 @@
             }
           },
           "503": {
-            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "content": {
               "application/problem+json": {
                 "schema": {
