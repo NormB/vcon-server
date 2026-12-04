@@ -1800,6 +1800,7 @@ release!(release_0_4_17, "0.4.17", older);
 release!(release_0_4_18, "0.4.18", older);
 release!(release_0_4_19, "0.4.19", older);
 release!(release_0_4_20, "0.4.20");
+release!(release_0_4_21, "0.4.21");
 // release_list.py: end
 
 #[test]
@@ -4376,4 +4377,5 @@ pg_release!(pg_release_0_4_17, "0.4.17");
 pg_release!(pg_release_0_4_18, "0.4.18");
 pg_release!(pg_release_0_4_19, "0.4.19");
 pg_release!(pg_release_0_4_20, "0.4.20");
+pg_release!(pg_release_0_4_21, "0.4.21");
 // release_list.py: end

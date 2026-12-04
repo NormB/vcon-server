@@ -76,6 +76,7 @@ describes the key hierarchy.
 | 0.4.18 | 10 | 15 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
 | 0.4.19 | 11 | 16 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
 | 0.4.20 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
+| 0.4.21 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
 
 `none` under `key-wrap`: the release has no such format. `none` under
 `postgres`: the release binary has no PostgreSQL catalog. The `postgres`
@@ -132,6 +133,7 @@ directories themselves):
 | 0.4.18 | 299,480 |
 | 0.4.19 | 299,480 |
 | 0.4.20 | 405,976 |
+| 0.4.21 | 405,976 |
 
 <!-- release_list.py: end -->
 
@@ -198,6 +200,7 @@ every file under its directory (written by `scripts/release_list.py`):
 | 0.4.18 | 163,649 |
 | 0.4.19 | 164,626 |
 | 0.4.20 | 195,405 |
+| 0.4.21 | 195,399 |
 
 <!-- release_list.py: end -->
 
