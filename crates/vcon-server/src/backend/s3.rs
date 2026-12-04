@@ -1436,6 +1436,37 @@ mod tests {
         );
     }
 
+    /// The credential chain's own HTTPS client (aws-config's
+    /// `default-https-client`, used for STS, SSO and the instance metadata
+    /// service) is not the S3 client above: no provider of ours reaches it.
+    /// Driven here through the metadata client with its endpoint on the
+    /// stub service, it offers X25519MLKEM768 first too.
+    #[test]
+    fn the_credential_chain_client_offers_the_hybrid_group_first() {
+        let made = pki();
+        let (service, _answered, groups) = https_service(&made);
+        let runtime = client_runtime().expect("a runtime");
+        let metadata = aws_config::imds::client::Client::builder()
+            .endpoint(format!("https://{}", service.address()))
+            .expect("an endpoint")
+            .build();
+        let refused = run_on(&runtime, async move {
+            metadata.get("/latest/meta-data/iam/info").await
+        })
+        .expect("the call runs")
+        .expect_err("the system does not trust the CA");
+        let seen = groups.lock().expect("the groups").clone();
+        assert!(
+            !seen.is_empty(),
+            "at least one handshake reached the service: {refused}"
+        );
+        assert!(
+            seen.iter()
+                .all(|g| *g == Some(rustls::NamedGroup::X25519MLKEM768)),
+            "every attempt's key-exchange group: {seen:?}"
+        );
+    }
+
     #[test]
     fn an_unreachable_service_is_named_in_the_error() {
         let settings = S3Settings {

@@ -73,14 +73,23 @@ That covers every listener (the API listener and the operator listener) and
 every client (the PostgreSQL catalog client, the MCP stdio proxy, the TUI
 and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
 client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
-setting, which lists the same groups in the same order. The Rust client
+setting, which lists the same groups in the same order. So does the AWS
+credential chain's own HTTPS client (aws-config's default HTTPS client,
+for STS, SSO and the instance metadata service); a test in
+`crates/vcon-server/src/backend/s3.rs` finds that it offers
+X25519MLKEM768 first. The Rust client
 example (`clients/rust`) builds rustls with `prefer-post-quantum`, which
 gives the same order.
 
 - **As a client**, vcon-server offers X25519MLKEM768 first and sends its key
   share, plus an X25519 share, in the first ClientHello. A server with the
-  hybrid group agrees on it; a server without it (a PostgreSQL built with
-  OpenSSL before 3.5, for example) agrees on X25519 with no extra round trip.
+  hybrid group agrees on it; a server without it agrees on a classical group,
+  with no extra round trip when that group is X25519. PostgreSQL is such a
+  server unless it is configured for the hybrid: PostgreSQL 18 agrees on it
+  only when built with OpenSSL 3.5 or later and `ssl_groups` lists
+  X25519MLKEM768 (its default, `X25519:prime256v1`, gives X25519).
+  PostgreSQL 17 and earlier take one curve in `ssl_ecdh_curve` (default
+  `prime256v1`, so secp256r1) and refuse the hybrid group's name.
 - **As a server**, vcon-server takes the first group in the client's list
   that it supports. A client that lists X25519MLKEM768 first gets it. A
   client that ranks a classical group first, or has no hybrid group, gets
@@ -91,12 +100,16 @@ gives the same order.
 **sipnab to vcon-server.** sipnab releases after 0.5.282 (`--vcon-forward`,
 and its other clients of this API) use the same groups in the same order, so a
 link between them agrees on X25519MLKEM768 every time over TLS 1.3. A
-classical group there means one side is an older build. To check it, read
+classical group there means sipnab is 0.5.282 or older (its TLS used ring,
+which has no ML-KEM), or a proxy between them lacks the hybrid group. To
+check it, read
 the server's log: the first connection to agree on each group since the
 server started is logged once at info, as `the first TLS connection since
 the start to agree on this key-exchange group` with `group=X25519MLKEM768`
 (or `group=X25519`, and so on). A server that logs only `X25519MLKEM768`
-has had no classical connection since it started.
+has had no classical connection to its listeners since it started. The log
+covers the connections its listeners accept, not the ones it makes to
+PostgreSQL or S3.
 
 The hybrid group protects the confidentiality of recorded traffic against a
 future quantum computer ("harvest now, decrypt later"). The tests in

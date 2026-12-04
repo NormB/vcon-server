@@ -187,13 +187,14 @@ summary = "Every how-to guide, with the install and getting-started pages."
 
 ## Post-quantum key exchange first
 
-Every TLS connection the server accepts or makes offers the hybrid key
-exchange X25519MLKEM768 first: X25519 combined with ML-KEM-768, the
-NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for
-TLS 1.3. A peer without it agrees on a classical group, X25519 or an ECDHE
-curve, and the connection goes ahead. The hybrid group protects recorded
-traffic against decryption later by a quantum computer; the certificates
-and their signatures stay classical.
+Every TLS connection the server makes offers the hybrid key exchange
+X25519MLKEM768 first, and its listeners agree on it with a client that
+lists it first: X25519 combined with ML-KEM-768, the NIST-standard key
+encapsulation of FIPS 203, as RFC 10024 defines it for TLS 1.3. A peer
+without it agrees on a classical group (X25519, secp256r1 or secp384r1),
+and the connection goes ahead. A connection that agrees on the hybrid
+group is protected against decryption later by a quantum computer; the
+certificates and their signatures stay classical.
 [Post-quantum TLS](@/docs/post-quantum-tls.md) lists each connection and
 how to check the group a connection agreed.
 

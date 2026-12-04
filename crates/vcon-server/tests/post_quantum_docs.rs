@@ -41,6 +41,11 @@ const PROVIDER_MARK: &str = "`tls::provider()`";
 /// must hold for that to be true.
 const SDK_MARK: &str = "AWS SDK";
 const SDK_FEATURE: &str = "features = [\"rustls-aws-lc\"]";
+/// What a row's last cell says for the AWS credential chain's own HTTPS
+/// client, and what the manifest's `aws-config` line must hold for that to
+/// be true: aws-config's default HTTPS client is AWS-LC through rustls.
+const CREDENTIALS_MARK: &str = "aws-config's default HTTPS client";
+const CREDENTIALS_FEATURE: &str = "\"default-https-client\"";
 
 /// The text under the `## {heading}` line, up to the next `## ` heading.
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
@@ -224,6 +229,16 @@ fn table_findings(
                     row.connection, row.file
                 ));
             }
+        } else if row.key_exchange.contains(CREDENTIALS_MARK) {
+            let on = text.lines().any(|line| {
+                line.trim_start().starts_with("aws-config ") && line.contains(CREDENTIALS_FEATURE)
+            });
+            if !on {
+                found.push(format!(
+                    "{}: {} has no aws-config line with {CREDENTIALS_FEATURE}",
+                    row.connection, row.file
+                ));
+            }
         } else if row.key_exchange.contains(SDK_MARK) {
             if !text.contains(SDK_FEATURE) {
                 found.push(format!(
@@ -385,7 +400,10 @@ fn files(path: &str) -> Option<String> {
     match path {
         "a.rs" => Some(USES.to_owned()),
         "t.rs" => Some(TEST_ONLY.to_owned()),
-        "Cargo.toml" => Some(format!("x = {{ {SDK_FEATURE} }}\n")),
+        "Cargo.toml" => Some(format!(
+            "x = {{ {SDK_FEATURE} }}\naws-config = {{ features = [{CREDENTIALS_FEATURE}] }}\n"
+        )),
+        "Other.toml" => Some(format!("x = {{ features = [{CREDENTIALS_FEATURE}] }}\n")),
         "Plain.toml" => Some("x = 1\n".to_owned()),
         _ => None,
     }
@@ -450,6 +468,34 @@ fn an_sdk_row_needs_the_sdk_feature() {
         ],
         "the manifest lacks the feature"
     );
+}
+
+#[test]
+fn a_credentials_row_passes_when_aws_config_has_the_default_client() {
+    let text = page(&[
+        "| Credentials | client | `Cargo.toml` | aws-config's default HTTPS client: X25519MLKEM768 first |",
+    ]);
+    assert_eq!(
+        table_findings(&text, &files, &set(&[])),
+        Vec::<String>::new(),
+        "the aws-config line turns the default client on"
+    );
+}
+
+#[test]
+fn a_credentials_row_needs_the_feature_on_the_aws_config_line() {
+    for manifest in ["Plain.toml", "Other.toml"] {
+        let text = page(&[&format!(
+            "| Credentials | client | `{manifest}` | aws-config's default HTTPS client |"
+        )]);
+        assert_eq!(
+            table_findings(&text, &files, &set(&[])),
+            [format!(
+                "Credentials: {manifest} has no aws-config line with \"default-https-client\""
+            )],
+            "{manifest}: the feature on another crate's line does not count"
+        );
+    }
 }
 
 #[test]

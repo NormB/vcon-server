@@ -27,7 +27,8 @@ shows. `scripts/docs_test.py` runs them. See
   restarts the server. Clients then need no CA file. CI runs it with
   Pebble, Let's Encrypt's test server, in Let's Encrypt's place.
 - [Post-quantum TLS](@/docs/post-quantum-tls.md): the hybrid key exchange
-  X25519MLKEM768 that every TLS connection offers first, the classical
+  X25519MLKEM768 that every connection the server makes offers first, and
+  its listeners agree on with a client that lists it first, the classical
   fallback, each connection's status and CNSA 2.0, then a check of the
   group a connection agreed with `openssl s_client` and the server's log.
 
