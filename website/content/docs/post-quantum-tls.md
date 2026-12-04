@@ -95,11 +95,12 @@ below agree on X25519MLKEM768 with the ECDSA certificate of
 
 ## CNSA 2.0
 
-The NSA's Commercial National Security Algorithm Suite 2.0 sets a stricter
-profile for TLS. Its profile for TLS 1.3,
+The Commercial National Security Algorithm (CNSA) Suite 2.0 is the US
+Government's algorithm policy for national security systems. A profile of
+TLS 1.3 for it,
 [draft-becker-cnsa2-tls-profile-06](https://www.ietf.org/archive/id/draft-becker-cnsa2-tls-profile-06.txt)
-(an Informational Internet-Draft of 2026-10-30 by two NSA authors, not an
-IETF standard), requires:
+(an Informational Internet-Draft of 2026-10-30, not an IETF standard, with
+one of its two authors at the NSA), requires:
 
 - TLS 1.3 only;
 - the cipher suite TLS_AES_256_GCM_SHA384 only;
