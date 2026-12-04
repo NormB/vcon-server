@@ -21,6 +21,19 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.20 to 0.4.21
+
+The upgrade is the binary alone. The catalogs stay at schema version 13,
+a PostgreSQL database at schema version 18, and the configuration is read
+as it was, so `vcon-server migrate` has nothing to do. Back up as
+[copy the data directory](#copy-the-data-directory) says, install 0.4.21
+and start it. To go back, install 0.4.20 again: it opens the same data.
+
+One thing is different in 0.4.21: the log names each TLS key-exchange
+group the listeners agree on, once per group since the start, so a client
+that does not offer X25519MLKEM768 shows (see
+[post-quantum key exchange](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)).
+
 ## From 0.4.19 to 0.4.20
 
 The upgrade is not the binary alone: the catalogs move to schema version
@@ -785,7 +798,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.20
+NEW_VERSION=0.4.21
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

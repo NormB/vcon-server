@@ -6,7 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.21] - 2026-12-04
+
 ### Changed
+
+- **Upgrading from 0.4.20 is the binary alone.**
+  - Effect: No catalog, database or configuration change; 0.4.20 opens
+    the same data if you go back.
+  - Docs: [From 0.4.20 to
+    0.4.21](https://vcon-server.com/docs/upgrading/#from-0-4-20-to-0-4-21)
 
 - **Seven features with no known user are frozen: fixes only, no new work.**
   - Effect: The PostgreSQL preview, terminal UI, MCP server, console,
@@ -1649,7 +1657,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.20...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.21...HEAD
+[0.4.21]: https://github.com/NormB/vcon-server/releases/tag/v0.4.21
 [0.4.20]: https://github.com/NormB/vcon-server/releases/tag/v0.4.20
 [0.4.19]: https://github.com/NormB/vcon-server/releases/tag/v0.4.19
 [0.4.18]: https://github.com/NormB/vcon-server/releases/tag/v0.4.18
