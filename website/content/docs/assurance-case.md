@@ -43,7 +43,7 @@ each stolen part gives.
 
 | Boundary | What crosses it | What guards it |
 |---|---|---|
-| Network to server | every HTTP request | TLS only (rustls, TLS 1.2 and 1.3, the key-exchange groups X25519MLKEM768, X25519, secp256r1 and secp384r1 in that order; see [post-quantum key exchange](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)); a bearer key on every request, checked against its scopes and its expiry |
+| Network to server | every HTTP request | TLS only (rustls; under the default `tls.profile = "hybrid"`, TLS 1.2 and 1.3 and the key-exchange groups X25519MLKEM768, X25519, secp256r1 and secp384r1 in that order, see [post-quantum TLS](@/docs/post-quantum-tls.md); under `"cnsa2"`, TLS 1.3 with TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)); a bearer key on every request, checked against its scopes and its expiry |
 | Tenant to tenant | nothing | each key belongs to one tenant; each tenant has its own tenant key and catalog |
 | Operator key to vCons | nothing | an operator key holds only `admin` and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
