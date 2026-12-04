@@ -82,25 +82,38 @@ Evidence:
 
 ## Keys kept in a KMS or an HSM
 
-**State:** Not started.
+**State:** Partly done.
 
 The master key is a file the server reads at start and keeps in locked
-memory. The key of the registry is derived from the master key's bytes,
-which a key kept in a KMS or an HSM cannot give, so the registry needs a
-key of its own first: a change of the on-disk format.
+memory. Since 0.4.18 the registry reaches the root of the key hierarchy
+through one interface for wrapping keys, `KeyWrap`, whose one backend,
+`FileWrap`, is the master key file. Since 0.4.19 the library also has
+`BackendWrap`, which puts a key backend (a KMS or an HSM, whose key never
+leaves it) at the root: the registry gets a random root key of its own,
+which the backend wraps and the on-disk format `key-wrap` keeps, and each
+tenant key is wrapped under a key-encryption key of its own that the
+backend wraps. No key backend ships yet: `key_wrap.backend` takes only
+`file`, and a start refuses a registry whose root a key backend wraps.
 
-Left: one interface for wrapping keys, with the key file as one backend;
-backends for HashiCorp Vault Transit, OpenBao, PKCS#11 (for HSMs), AWS
-KMS, Azure Key Vault and Google Cloud KMS; and a key rotation drill for
-each. CI tests the first five against a local service. Google Cloud KMS
-has no local service: CI tests its backend against recorded responses,
-and a maintainer runs its drill by hand.
+Left: backends for HashiCorp Vault Transit, OpenBao, PKCS#11 (for HSMs),
+AWS KMS, Azure Key Vault and Google Cloud KMS; a server and commands that
+open a registry under one; and a key rotation drill for each. CI tests the
+first five against a local service. Google Cloud KMS has no local service:
+CI tests its backend against recorded responses, and a maintainer runs
+its drill by hand.
 
 Evidence:
 
 - [keys](@/docs/security.md#keys)
 - the key file and the derivation, in
   [envelope.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/envelope.rs)
+- `KeyWrap`, `FileWrap`, `Backend` and `BackendWrap`, in
+  [key_wrap.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/key_wrap.rs)
+- test `a_root_made_then_opened_is_the_same_key` in
+  [backend_tests.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/key_wrap/backend_tests.rs)
+- [the formats](@/docs/on-disk-format.md#the-formats), with `key-wrap`
+- [key rotation](@/docs/command-line.md#key-rotation), with
+  `rekey master --to-backend file`
 
 ## An outside review of the cryptography
 

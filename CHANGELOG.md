@@ -34,6 +34,13 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [audit-rolled-back](https://vcon-server.com/problems/audit-rolled-back/)
 
+- **Security pages now state the cryptography, audit logs and keys as built.**
+  - Was: They named AWS-LC as the only cryptography, left out the signed
+    audit checkpoints, and called keys in a KMS not started.
+  - Effect: They name the catalogs' SQLCipher cipher, the signed
+    checkpoints, key expiry and rates, and the key-wrapping interface.
+  - Docs: [Security](https://vcon-server.com/docs/security/)
+
 ## [0.4.21] - 2026-12-04
 
 ### Changed

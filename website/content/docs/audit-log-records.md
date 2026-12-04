@@ -25,7 +25,7 @@ shows how to read them.
 | `status` | the HTTP status answered, or `null` for a record that answers no request (`listener_full`) |
 | `count` | how many requests the record stands for; for `listener_full`, how many times the listener became full, not how many connections waited; for `audit_chain_start`, how many records the log held before its hash tree |
 | `n` | the record's place in its log's hash tree, from 0 with no gap; `null` for a record written before the tree, by release 0.4.19 or earlier |
-| `leaf` | the record's leaf in the hash tree, 64 hex digits: the SHA-256 of its place, its log, and the members above as this line holds them; `null` with `n` |
+| `leaf` | the record's leaf in the hash tree, 64 hex digits: the SHA-256 of its place, its log, and every member but `seq`, `n` and `leaf` as this line holds them, with a counted record's `count` taken as 0; `null` with `n` |
 | `counted` | `true` for a [counted](@/docs/audit-logs.md#counted-records) record, whose `count` grows during its minute and is not part of its leaf; `false` otherwise |
 | `closes` | the place `n` of the counted record this record closes; `null` for every other record |
 

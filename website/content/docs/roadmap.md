@@ -42,8 +42,10 @@ first for production, needs.
     key rotation drill. CI tests the first five against a local service,
     and Google Cloud KMS, which has no local service, against recorded
     responses.
-  - Status: [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
-    an item of the 1.0 checklist.
+  - Status: the interface for wrapping keys is built, with the key file as
+    its one backend, and the library can put a key backend at the root;
+    no key backend ships yet. [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
+    an item of the 1.0 checklist, tracks the rest.
 - **April 2027: a conformance suite for the vCon core draft.**
   - Work: a test for each MUST and SHOULD of the core draft, published for
     other implementations to run, and a public pass and fail matrix of runs

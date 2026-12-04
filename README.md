@@ -114,7 +114,9 @@ says which they are.
   together.
 - **The operator guide:** how-to guides that CI runs on each change.
 - **Fuzzing:** every parser of outside input.
-- **Releases:** signed Linux binaries, an SBOM and build provenance.
+- **Releases:** Linux binaries, an SBOM, checksums with a Sigstore
+  signature, and signed build provenance for each archive, the SBOM and
+  the checksums.
 - **The stability page and its script:** which changes break a client,
   and a comparison of two releases.
 - **The scale harness and its numbers:** measured ingest rates and read

@@ -58,7 +58,7 @@ link_text = "Retention and legal holds"
 [[extra.features]]
 title = "Every request recorded"
 icon = "log"
-body = "Each tenant has an append-only audit log, and the server keeps one for its own administration. No log holds vCon content or a token."
+body = "Each tenant has an append-only audit log, and the server keeps one for its own administration. Each record is a leaf of its log's hash tree, and the server signs checkpoints of every log. No log holds vCon content or a token."
 link = "@/docs/audit-logs.md"
 link_text = "Audit logs"
 

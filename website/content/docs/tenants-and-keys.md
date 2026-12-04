@@ -46,10 +46,10 @@ A **tenant key** belongs to one tenant and holds any of six scopes:
 | Scope | Allows |
 |---|---|
 | `write` | `POST /vcons` and `PUT /vcons/{uuid}` |
-| `read` | `GET /vcons` and `GET /vcons/{uuid}` |
+| `read` | `GET /vcons` and `GET /vcons/{uuid}`, and `POST /vcons/search` when [search](@/docs/search-text.md) is on |
 | `delete` | `DELETE /vcons/{uuid}` |
 | `legal` | the `/legal/` routes: reads of deleted vCons and old versions, restore, legal holds |
-| `audit` | `GET /audit`: the tenant's own [audit log](@/docs/audit-logs.md) |
+| `audit` | `GET /audit`: the tenant's own [audit log](@/docs/audit-logs.md), and `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`: its signed checkpoints and their keys |
 | `tenant_admin` | the `/tenant/` routes: a tenant's settings, its keys and its memberships, for the tenant's administrator; the role `tenant-admin` gives it; see [administer a tenant with a key](@/docs/tenant-administration.md) |
 
 An **operator key** belongs to no tenant and holds only `admin`, which allows
@@ -69,11 +69,22 @@ is refused with [`forbidden`](@/problems/forbidden.md) and recorded.
   `vcon-server key create --operator`, never over HTTP. A leaked operator key
   cannot be used to make another. See the [command line](@/docs/command-line.md).
 - **Tenant keys** are made with `POST /admin/tenants/{id}/keys` (or
-  `vcon-server key create --tenant`). The answer carries the token once, with
+  `vcon-server key create --tenant`), or by the tenant's administrator with
+  `POST /tenant/keys`. The answer carries the token once, with
   `Cache-Control: no-store`.
-- **Revoking** a key (`DELETE /admin/keys/{id}`) refuses its next request; a
-  request already under way finishes.
+- **Expiry:** a new key expires 90 days after it is made, unless its maker
+  names 1 to 365 days or no expiry; `keys.no_expiry = false` refuses a key
+  with no expiry. A key past its expiry is refused with
+  [`key-expired`](@/problems/key-expired.md). A key made before release
+  0.4.4 has no expiry.
+- **Revoking** a key (`DELETE /admin/keys/{id}`, or `DELETE /tenant/keys/{id}`
+  by the tenant's administrator) refuses its next request; a request
+  already under way finishes.
 - **Removing a tenant** revokes its keys in the same step.
+- **Rates:** with [`[limits.rate]`](@/docs/tenant-limits.md) configured, a
+  key or a tenant past its rate is refused with
+  [`rate-limited`](@/problems/rate-limited.md) (429) before the request's
+  body is read.
 
 ## Removing a tenant
 

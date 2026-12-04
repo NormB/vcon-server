@@ -43,11 +43,12 @@ each stolen part gives.
 
 | Boundary | What crosses it | What guards it |
 |---|---|---|
-| Network to server | every HTTP request | TLS only (rustls, TLS 1.2 and 1.3); a bearer key on every request, checked against its scopes |
+| Network to server | every HTTP request | TLS only (rustls, TLS 1.2 and 1.3, the key-exchange groups X25519MLKEM768, X25519, secp256r1 and secp384r1 in that order; see [post-quantum key exchange](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)); a bearer key on every request, checked against its scopes and its expiry |
 | Tenant to tenant | nothing | each key belongs to one tenant; each tenant has its own tenant key and catalog |
 | Operator key to vCons | nothing | an operator key holds only `admin` and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
 | Server to an S3 bucket | sealed bodies only, named by random ids; no key and no uuid | TLS, with the certificate checked against the system's authorities or `storage.s3.ca_file`; the same AES-256-GCM sealing; a claim that keeps each bucket prefix to one data directory |
+| Server to a [PostgreSQL catalog](@/docs/postgres-catalog.md) (preview) | catalog rows: sealed columns and HMACs of uuids; times, holds, counts and random ids in the clear, and each audit record's time, actor, action, version and status | TLS, with the certificate checked against `catalog.postgres.ca_file` or the system's authorities; with a password, SCRAM-SHA-256 with channel binding only; row-level security that gives a transaction only the rows of the tenant it names in `vcon.tenant` |
 | Server to swap and core dumps | nothing | all memory locked (`mlockall`), core dumps off, each key in its own locked page |
 | Server to browser | the console's pages and the data it shows | a content-security policy allowing only the console's own script; data shown as text |
 | Host operator to data | commands run as the service account | the master key file (mode 0400) and the data directory (mode 0700), owned by that account, as [Getting started](@/docs/getting-started.md) sets them up |
@@ -64,14 +65,22 @@ each stolen part gives.
 - **Separation:** each tenant's data is sealed under its own keys, and a
   sealed body moved to another tenant, uuid or version does not open.
 - **Economy of mechanism:** one cryptographic library (AWS-LC, through
-  `aws-lc-rs`) and one construction for every encryption (AES-256-GCM with a
-  random nonce and the context bound in).
+  `aws-lc-rs`) for the server's own cryptography and for TLS, and one
+  construction for every encryption the server does itself (AES-256-GCM
+  with a random nonce and the context bound in). The exceptions are
+  SQLCipher, which encrypts the catalogs with the OpenSSL the build
+  compiles in, and the PostgreSQL login (SCRAM-SHA-256) and the S3 request
+  signatures (SigV4), which the `sha2` and `hmac` crates compute
+  ([Security](@/docs/security.md#keys)).
 - **Fail safe:** the server refuses to start if it cannot lock its memory,
   and refuses writes once a wrapping key nears the NIST nonce limit, until
   the key is rotated.
 - **Accountability:** every request is recorded in the audit log
-  ([Audit logs](@/docs/audit-logs.md)); the request log holds only method,
-  route template, status and timing.
+  ([Audit logs](@/docs/audit-logs.md)); each record is a leaf of its log's
+  hash tree, and the server signs checkpoints of every log, so a change to
+  a record shows against a copy of the checkpoints kept outside the
+  server. The request log holds only method, route template, status and
+  timing.
 
 ## Common weaknesses countered
 
@@ -80,12 +89,12 @@ each stolen part gives.
 | Missing or broken authentication (CWE-287, CWE-306) | a bearer key on every request; tokens stored only as SHA-256 and compared by it |
 | Missing authorization (CWE-862, CWE-863) | scopes checked on every route; tenant keys cannot hold `admin`; operator keys cannot reach vCons |
 | Cleartext storage or transmission (CWE-312, CWE-319) | sealed bodies and encrypted catalogs on disk; TLS only on the wire |
-| Weak or misused cryptography (CWE-327, CWE-330) | AES-256-GCM, HKDF-SHA256 and SHA-256 from AWS-LC; keys and nonces from its random generator; no MD5, SHA-1, RC4 or DES |
+| Weak or misused cryptography (CWE-327, CWE-330) | AES-256-GCM, HKDF-SHA256, HMAC-SHA256, SHA-256 and Ed25519 from AWS-LC; keys and nonces from its random generator; the catalogs' AES-256-CBC with HMAC-SHA512 from SQLCipher 4; none of these is MD5, SHA-1, RC4 or DES |
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
-| SQL injection (CWE-89) | catalog statements bind their values as parameters; the one statement built as text is a PRAGMA given a version number the catalog holds |
+| SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to system calls (memory locking, core-dump limits, file locking, an access check) and SQLCipher's key calls, and the tests run under AddressSanitizer, the locked-memory code under Miri |
-| Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, an atomic rename, an access check, the user id and the host name) and SQLite's (its page cache at start and SQLCipher's key calls); the tests run under AddressSanitizer, the locked-memory code under Miri |
+| Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
 ## Evidence

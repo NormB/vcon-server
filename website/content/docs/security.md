@@ -19,9 +19,9 @@ master key (32-byte file, never stored by the server)
 ```
 
 - Every key is 256 bits from the system's random source.
-- Every encryption uses AES-256-GCM with a random 96-bit nonce, and binds its
-  context in the associated data: a sealed body moved to another tenant,
-  uuid or version does not open.
+- Every encryption the server does itself uses AES-256-GCM with a random
+  96-bit nonce, and binds its context in the associated data: a sealed
+  body moved to another tenant, uuid or version does not open.
 - A wrapping key is retired before it can wrap 2^32 keys, the limit NIST SP
   800-38D sets for random nonces: writes are refused with
   [`limit-reached`](@/problems/limit-reached.md) (or
@@ -35,7 +35,22 @@ master key (32-byte file, never stored by the server)
   block is counted past 2^32.
 - Catalogs are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
   key (no salt, info `vcon-server/v1 catalog`), with `secure_delete` on.
-- The cryptography is AWS-LC, through `aws-lc-rs`.
+  SQLCipher encrypts each page with AES-256-CBC and an HMAC-SHA512, through
+  the OpenSSL that the build compiles in. With the
+  [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
+  rows of the database instead, whose sensitive columns are sealed or kept
+  as an HMAC.
+- The server's own encryption, key derivation, HMACs, token hashes and
+  checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
+  rustls with AWS-LC as its provider. Three parts use other code:
+  SQLCipher (above); the PostgreSQL client's SCRAM-SHA-256 login, which
+  `postgres-protocol` computes; and the S3 client's request signatures
+  (SigV4), which `aws-sigv4` computes. Those two use the `sha2` and
+  `hmac` crates.
+- The root of the hierarchy is held by a key-wrapping backend,
+  `key_wrap.backend`. This release has one, `file`: the master key file. A
+  KMS or HSM backend is planned (see
+  [the 1.0 checklist](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
 
 ## In memory
 
@@ -70,6 +85,19 @@ memory only, shows everything the server sends as text, and is served with a
 content-security policy that allows only its own script, no inline code and
 no framing.
 
+## In the audit logs
+
+Each audit record is a leaf of its log's hash tree, and the server signs
+checkpoints of every log with Ed25519. A record that a checkpoint covers
+cannot be changed or removed without the change showing against a copy of
+the checkpoints kept outside the server. A start refuses a tenant whose
+catalog alone was put back from an older copy, and, with
+`audit.anchor.file` set, refuses to start on a data directory put back
+from before the file's newest line. The signing keys are kept in the
+encrypted catalogs, so someone who holds both the master key and the data
+could sign new checkpoints. See
+[the hash tree and signed checkpoints](@/docs/audit-logs.md#the-hash-tree-and-signed-checkpoints).
+
 ## What each theft gives
 
 | Stolen | Gives |
@@ -78,8 +106,8 @@ no framing.
 | A backup of the data directory | the same, until someone also has the master key of that time |
 | The master key alone | nothing without the data |
 | Both | everything they cover, as of when they were taken |
-| A tenant key | its scopes, for its tenant, until revoked |
-| An operator key | tenant and key management over HTTP; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
+| A tenant key | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise) |
+| An operator key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
 | The request log | method, route template, status and timing only |
 | The bucket of [S3 storage](@/docs/s3-storage.md) | sealed objects only, named by random ids: no vCon, no uuid, and no key that opens one |
 | The S3 secret key | the same objects, and the power to delete them: no vCon, but a deleted object is a version lost, so keep the key as a secret and give it access to one bucket |

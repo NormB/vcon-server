@@ -62,7 +62,7 @@ below open each page's source in the repository.
 
 ## Security
 
-- [Security policy](../SECURITY.md): reporting a vulnerability, the response, supported versions, scope, verifying a release, and disclosure.
+- [Security policy](../SECURITY.md): reporting a vulnerability, the response, supported versions, scope, the post-quantum key exchange, verifying a release, and disclosure.
 - [Security](../website/content/docs/security.md): The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal.
 - [Use keys and scopes](../website/content/docs/keys-and-scopes.md): Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown.
 - [Assurance case](../website/content/docs/assurance-case.md): Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered.

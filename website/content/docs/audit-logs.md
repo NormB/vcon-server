@@ -30,12 +30,46 @@ No route changes them.
 
 ## A record
 
-A record is one JSON object with eight members: its number in the log,
+A record is one JSON object with twelve members: its number in the log,
 when, who asked, what was asked, on what, which version, the status
-answered, and how many requests it stands for. It holds no vCon content, no
-token and no client address.
+answered, how many requests it stands for, and four that place it in the
+log's [hash tree](#the-hash-tree-and-signed-checkpoints). It holds no vCon
+content, no token and no client address.
 [Audit log records](@/docs/audit-log-records.md#a-record) describes each
 member.
+
+## The hash tree and signed checkpoints
+
+From 0.4.20 each new record is a leaf of its log's hash tree, at a place
+`n` that counts from 0 with no gap. The leaf is the SHA-256 of the
+record's place, its log and every member but `seq`, `n` and `leaf`, and
+the tree is built as RFC 9162 builds one. Every
+`audit.checkpoint_interval` (60 seconds unless configured) the server
+signs a checkpoint, with Ed25519, of each log that
+has new records: the root of the tree over its first `n` records. It then
+signs a server checkpoint over the newest checkpoint of every log, and
+appends it to `audit.anchor.file` when that is set, a file outside the data
+directory.
+
+- A record a checkpoint covers that is changed or removed later no longer
+  matches it. A counted record's `count` is not part of its leaf; the
+  `count_closed` record that closes it holds the final count.
+- Each start checks the anchor file against the newest server checkpoint,
+  and refuses to start when the file is ahead of it or differs from it.
+  It checks each tenant's log against the newest server checkpoint too: a
+  tenant whose catalog was put back from an older copy is refused with
+  [`audit-rolled-back`](@/problems/audit-rolled-back.md), the start logs a
+  warning, and `vcon-server check` names it.
+- The keys that sign are kept in the catalogs, encrypted as the logs are.
+  A copy of the checkpoints kept outside the server, such as the anchor
+  file or an auditor's copy of `GET /audit/checkpoints`, shows a change;
+  someone who holds both the master key and the data could sign new
+  checkpoints.
+- Records written before the upgrade to 0.4.20 have no place: the first
+  record after it, `audit_chain_start`, counts them.
+
+[Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)
+gives the routes that serve the checkpoints and the public keys.
 
 ## Every action
 
