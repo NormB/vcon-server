@@ -30,8 +30,12 @@ for script in "$@"; do
   [ -f "$src/$script" ] || { echo "test-hook-isolation: no $script" >&2; exit 2; }
   case_dir="$work/$(basename "$script" .sh)"
   mkdir -p "$case_dir/repo" "$case_dir/hooks"
-  # The tracked tree, as the test sees it in a checkout.
-  (cd "$src" && git ls-files -z | xargs -0 tar cf - --no-recursion) | tar xf - -C "$case_dir/repo"
+  # The tracked tree, as the test sees it in a checkout. One tar reads
+  # every name from stdin: through xargs, a list longer than its 128 KiB
+  # buffer started a second tar, whose archive the reader never took
+  # (SIGPIPE, xargs exit 123), when the 0.4.21 fixtures took the list past
+  # it.
+  (cd "$src" && git ls-files -z | tar cf - --no-recursion --null -T -) | tar xf - -C "$case_dir/repo"
   cp "$src/$script" "$case_dir/repo/$script"
   cd "$case_dir/repo"
   git init -q -b main
