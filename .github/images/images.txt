@@ -5,6 +5,7 @@
 # distribution's mirrors on every run.
 #
 # <name> <Dockerfile under .github/images/> <build target, or - for the last stage>
+# [unpublished: a new image until the push that publishes it; CI refuses it at the landing]
 ci-docs-debian    docs-debian.Dockerfile    foreground
 ci-docs-systemd   docs-debian.Dockerfile    systemd
 ci-docs-acme      docs-debian.Dockerfile    acme
@@ -14,3 +15,4 @@ ci-release-build  release-build.Dockerfile  -
 ci-smoke-debian12     smoke-debian12.Dockerfile     -
 ci-smoke-ubuntu2204   smoke-ubuntu2204.Dockerfile   -
 ci-smoke-almalinux9   smoke-almalinux9.Dockerfile   -
+ci-perf               perf.Dockerfile               -  unpublished

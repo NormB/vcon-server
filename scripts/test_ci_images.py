@@ -5,10 +5,13 @@ workflows and the how-to runner make to each image.
 Run with: python3 -I scripts/test_ci_images.py
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
@@ -59,9 +62,28 @@ class Table(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, ":1: .*three fields"):
             ci.load_table("ci-a a.Dockerfile\n")
 
-    def test_a_line_of_four_fields_is_refused(self):
+    def test_a_fourth_field_other_than_the_mark_is_refused(self):
         with self.assertRaisesRegex(ValueError, "three fields"):
             ci.load_table("ci-a a.Dockerfile - extra\n")
+
+    def test_a_line_of_five_fields_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "three fields"):
+            ci.load_table("ci-a a.Dockerfile - unpublished extra\n")
+
+    def test_the_unpublished_mark_is_read(self):
+        images = ci.load_table("ci-a a.Dockerfile - unpublished\nci-b b.Dockerfile -\n")
+        self.assertEqual([(i.name, i.published) for i in images], [("ci-a", False), ("ci-b", True)], "the mark, per image")
+
+    def test_an_image_is_published_without_the_mark(self):
+        self.assertTrue(all(i.published for i in ci.load_table(TABLE)), "three fields: published")
+
+    def test_an_unpublished_image_is_still_built(self):
+        jobs = ci.matrix(ci.load_table("ci-a a.Dockerfile - unpublished\n"))
+        self.assertEqual(len(jobs), 2, "both platforms: the push publishes it")
+
+    def test_the_mark_in_capitals_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "three fields"):
+            ci.load_table("ci-a a.Dockerfile - UNPUBLISHED\n")
 
     def test_a_name_without_the_prefix_is_refused(self):
         with self.assertRaisesRegex(ValueError, "docs-a"):
@@ -182,8 +204,98 @@ class Refs(unittest.TestCase):
         self.assertEqual(ci.ref_findings(texts, ["ci-one"]), [])
 
     def test_the_real_tree_holds_every_rule(self):
-        names = [image.name for image in ci.load_table((ROOT / ci.TABLE).read_text(encoding="utf-8"))]
-        self.assertEqual(ci.ref_findings(ci.reference_texts(ROOT), names), [])
+        images = ci.load_table((ROOT / ci.TABLE).read_text(encoding="utf-8"))
+        names = [image.name for image in images]
+        unpublished = {image.name for image in images if not image.published}
+        self.assertEqual(ci.ref_findings(ci.reference_texts(ROOT), names, unpublished), [])
+
+    # A new image: its first push publishes it, so no file can name its
+    # digest before then. The mark lets the table hold it until then.
+    def test_an_unpublished_image_nothing_runs_passes(self):
+        texts = {"a.yml": ref("ci-one")}
+        self.assertEqual(ci.ref_findings(texts, ["ci-one", "ci-new"], {"ci-new"}), [])
+
+    def test_an_unpublished_image_named_by_digest_is_refused(self):
+        texts = {"a.yml": ref("ci-one") + " " + ref("ci-new", DIGEST_B)}
+        self.assertEqual(
+            ci.ref_findings(texts, ["ci-one", "ci-new"], {"ci-new"}),
+            [f"a.yml: ci-new is marked unpublished in {ci.TABLE}; remove the mark now that its digest is pinned"],
+        )
+
+    def test_an_unpublished_image_named_without_a_digest_is_refused(self):
+        texts = {"a.yml": ref("ci-one") + f" {NS}/ci-new:latest"}
+        found = ci.ref_findings(texts, ["ci-one", "ci-new"], {"ci-new"})
+        self.assertEqual(found, ["a.yml: ci-new is not named by its digest"], "a tag is no pin, marked or not")
+
+    def test_the_mark_does_not_excuse_another_image(self):
+        texts = {"a.yml": ref("ci-one")}
+        self.assertEqual(ci.ref_findings(texts, ["ci-one", "ci-two", "ci-new"], {"ci-new"}), ["ci-two: no workflow or script runs it"])
+
+    def test_an_unpublished_name_the_table_lacks_changes_nothing(self):
+        texts = {"a.yml": ref("ci-one")}
+        self.assertEqual(ci.ref_findings(texts, ["ci-one"], {"ci-gone"}), [])
+
+    def test_the_real_table_marks_only_images_no_file_names(self):
+        images = ci.load_table((ROOT / ci.TABLE).read_text(encoding="utf-8"))
+        named = {n for text in ci.reference_texts(ROOT).values() for n, _ in ci.refs(text)}
+        self.assertEqual({i.name for i in images if not i.published} & named, set(), "a pinned image carries no mark")
+
+    # The landing: CI's check-refs runs with landing=True, so a mark cannot
+    # reach main and stay there with nothing running its image.
+    def test_a_mark_is_refused_at_the_landing(self):
+        texts = {"a.yml": ref("ci-one")}
+        self.assertEqual(
+            ci.ref_findings(texts, ["ci-one", "ci-new"], {"ci-new"}, landing=True),
+            [f"ci-new is marked unpublished in {ci.TABLE}: publish it and pin its digest before the landing"],
+        )
+
+    def test_no_mark_passes_at_the_landing(self):
+        texts = {"a.yml": ref("ci-one")}
+        self.assertEqual(ci.ref_findings(texts, ["ci-one"], set(), landing=True), [])
+
+    def test_the_landing_keeps_every_other_rule(self):
+        self.assertEqual(ci.ref_findings({}, ["ci-a"], set(), landing=True), ["ci-a: no workflow or script runs it"])
+
+    def test_ci_runs_check_refs_for_the_landing(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("python3 -I scripts/ci_images.py check-refs --landing", text, "CI holds the PR head to the landing rule")
+
+    def _tree(self, table):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / ".github/images").mkdir(parents=True)
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / "scripts").mkdir()
+        (root / ci.TABLE).write_text(table, encoding="utf-8")
+        (root / ".github/workflows/x.yml").write_text(f"image: {ref('ci-one')}\n", encoding="utf-8")
+        (root / "scripts/docs_test.py").write_text("", encoding="utf-8")
+        return root
+
+    def test_the_command_refuses_a_mark_with_landing(self):
+        root = self._tree("ci-one one.Dockerfile -\nci-new new.Dockerfile - unpublished\n")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(ci.main(["check-refs", "--landing"], root=root), 1, "the mark fails the landing")
+        self.assertIn("ci-new is marked unpublished", err.getvalue(), "names the image")
+
+    def test_the_command_accepts_a_mark_without_landing(self):
+        root = self._tree("ci-one one.Dockerfile -\nci-new new.Dockerfile - unpublished\n")
+        self.assertEqual(ci.main(["check-refs"], root=root), 0, "the commit that adds the image")
+
+    def test_the_command_passes_a_tree_without_a_mark_at_the_landing(self):
+        root = self._tree("ci-one one.Dockerfile -\n")
+        self.assertEqual(ci.main(["check-refs", "--landing"], root=root), 0, "published and pinned")
+
+    def test_check_refs_takes_only_the_landing_flag(self):
+        self.assertEqual(ci.main(["check-refs", "--other"]), 2, "an unknown flag is a usage error")
+
+    def test_labels_skip_an_unpublished_image(self):
+        images = ci.load_table("ci-a a.Dockerfile - unpublished\n")
+        self.assertEqual(ci.labels_to_check(images, {}), [], "nothing to read from the registry yet")
+
+    def test_labels_check_a_published_image_that_is_not_pinned(self):
+        images = ci.load_table("ci-a a.Dockerfile -\n")
+        self.assertEqual(ci.labels_to_check(images, {}), [("ci-a", None)], "a published image is checked, pinned or not")
 
     def test_the_reference_files_are_the_workflows_and_the_runner(self):
         paths = set(ci.reference_texts(ROOT))

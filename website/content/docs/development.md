@@ -1079,6 +1079,15 @@ and replace the old digest wherever
 job fails while a pinned image's label is not the sha256 of this tree's
 Dockerfile and target.
 
+A new image has no digest until its first push publishes it, and
+`check-refs` refuses an image that no file names. So its line in
+`images.txt` carries a fourth field, `unpublished`, in the commit that
+adds it: `check-refs` then accepts it with no reference and refuses a
+reference to it. Push the branch, take the digest from the `CI images`
+run's summary, and in the next commit remove the mark and name the image
+by that digest. CI runs `check-refs --landing`, which refuses any mark,
+so a pull request lands only once the image is published and pinned.
+
 Each `apt-get update` and `install` left in a workflow runs under
 `timeout`, and each workflow step that installs packages over the network
 (`apt-get`, `pip`, `npm`, Playwright) has a `timeout-minutes` of its own;

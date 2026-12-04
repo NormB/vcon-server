@@ -744,7 +744,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I scripts/test_ci_images.py
-          python3 -I scripts/ci_images.py check-refs
+          python3 -I scripts/ci_images.py check-refs --landing
       # A tag or a branch can be moved to other code; a commit id cannot
       # (scripts/check_action_pins.py).
       - name: Every action is pinned by commit
