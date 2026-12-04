@@ -95,7 +95,11 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push -q "ghcr.io/normb/vcon-server/$NAME:build-$ARCH-$GITHUB_SHA"
+          # Through retry.sh (scripts/check_workflow_downloads.py): GHCR
+          # answered one push with `unknown blob` on 2026-12-04, and the
+          # same push passed on a re-run. Not quiet, so a failure names
+          # the layer.
+          scripts/retry.sh docker push "ghcr.io/normb/vcon-server/$NAME:build-$ARCH-$GITHUB_SHA"
           docker logout ghcr.io
 
   publish:
@@ -129,7 +133,7 @@ jobs:
           image="ghcr.io/normb/vcon-server/$NAME"
           recipe="$(python3 -I scripts/ci_images.py recipe "$NAME")"
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create -t "$image:${recipe:0:16}" \
+          scripts/retry.sh docker buildx imagetools create -t "$image:${recipe:0:16}" \
             "$image:build-amd64-$GITHUB_SHA" "$image:build-arm64-$GITHUB_SHA"
           digest="$(docker buildx imagetools inspect "$image:${recipe:0:16}" --format '{{json .Manifest}}' | jq -r .digest)"
           echo "image=$image" >> "$GITHUB_OUTPUT"

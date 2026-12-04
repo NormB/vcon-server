@@ -8,6 +8,7 @@ workflow, composite action and shell script:
   rustup toolchain install / component add / target add   through scripts/retry.sh
   npm ci / npm install                                      through scripts/retry.sh
   npx playwright install (browsers and their packages)      through scripts/retry.sh
+  docker push / pull / buildx imagetools create             through scripts/retry.sh
   apt-get update / install                                  with -o Acquire::Retries=N
   curl (as a command) fetching from another host            with --retry
 
@@ -70,6 +71,11 @@ import sys
 RUSTUP = re.compile(r"\brustup\s+(toolchain\s+install|component\s+add|target\s+add)\b")
 NPM = re.compile(r"\bnpm\s+(ci|install)\b")
 PLAYWRIGHT = re.compile(r"\bplaywright\s+install\b")
+# A transfer to or from a container registry: GHCR answered a push with
+# `unknown blob` on 2026-12-04, and the same push passed on a re-run.
+DOCKER_PUSH = re.compile(r"\bdocker\s+push\b")
+DOCKER_PULL = re.compile(r"\bdocker\s+pull\b")
+IMAGETOOLS = re.compile(r"\bdocker\s+buildx\s+imagetools\s+create\b")
 DNF = re.compile(r"\b(?:dnf|yum|microdnf)\s+(?:-\S+\s+)*install\b")
 APT = re.compile(r"\bapt-get\s+(?:-\S+\s+(?:\S+\s+)?)*(update|install)\b")
 # curl as a command: at the start of a command, after a separator, or
@@ -108,7 +114,11 @@ def unretried(path, text):
         # A YAML key that only names a step is prose, not a command.
         if re.match(r"-?\s*name:", code):
             continue
-        for rule, label in ((RUSTUP, "rustup"), (NPM, "npm"), (PLAYWRIGHT, "playwright install")):
+        for rule, label in (
+            (RUSTUP, "rustup"), (NPM, "npm"), (PLAYWRIGHT, "playwright install"),
+            (DOCKER_PUSH, "docker push"), (DOCKER_PULL, "docker pull"),
+            (IMAGETOOLS, "docker buildx imagetools create"),
+        ):
             m = rule.search(code)
             if m and "retry.sh" not in code[: m.start()]:
                 problems.append(f"{path}:{n}: {label} without scripts/retry.sh")

@@ -48,6 +48,48 @@ class Npm(unittest.TestCase):
         self.assertEqual(found("          (cd a && ../scripts/retry.sh npm ci --ignore-scripts)\n"), [])
 
 
+class Registry(unittest.TestCase):
+    """A transfer to or from a container registry retries: on 2026-12-04
+    02:49Z ci-images.yml's `docker push` of ci-release-build arm64 ended
+    with GHCR's `unknown blob`, and the same push passed on a re-run."""
+
+    # Success.
+    def test_a_push_through_the_retry_script_passes(self):
+        self.assertEqual(found('          scripts/retry.sh docker push "ghcr.io/o/r/x:tag"\n'), [])
+
+    def test_a_pull_through_the_retry_script_passes(self):
+        self.assertEqual(found('          scripts/retry.sh docker pull --quiet "$IMAGE"\n'), [])
+
+    def test_a_manifest_list_through_the_retry_script_passes(self):
+        self.assertEqual(found('          scripts/retry.sh docker buildx imagetools create -t "$i:t" "$i:a" "$i:b"\n'), [])
+
+    def test_a_local_docker_command_is_not_a_transfer(self):
+        self.assertEqual(found("          docker run --rm x true\n          docker image inspect x\n"), [])
+
+    # Failure.
+    def test_a_push_without_retry_is_found(self):
+        self.assertEqual(found('          docker push -q "ghcr.io/o/r/x:tag"\n'), [".github/workflows/x.yml:1: docker push without scripts/retry.sh"])
+
+    def test_a_pull_without_retry_is_found(self):
+        self.assertEqual(found('          docker pull "$IMAGE"\n'), [".github/workflows/x.yml:1: docker pull without scripts/retry.sh"])
+
+    def test_a_manifest_list_without_retry_is_found(self):
+        self.assertEqual(
+            found('          docker buildx imagetools create -t "$i:t" \\\n            "$i:a" "$i:b"\n'),
+            [".github/workflows/x.yml:1: docker buildx imagetools create without scripts/retry.sh"],
+        )
+
+    def test_retry_named_after_the_command_does_not_count(self):
+        self.assertEqual(found('          docker push x # scripts/retry.sh\n'), [".github/workflows/x.yml:1: docker push without scripts/retry.sh"])
+
+    # Edge.
+    def test_a_step_name_that_says_docker_push_is_prose(self):
+        self.assertEqual(found("      - name: docker push the image\n"), [])
+
+    def test_a_comment_is_prose(self):
+        self.assertEqual(found("          # docker push x\n"), [])
+
+
 class Playwright(unittest.TestCase):
     def test_a_browser_install_without_retry_is_found(self):
         self.assertEqual(found("          npx playwright install --with-deps --only-shell chromium\n"), [".github/workflows/x.yml:1: playwright install without scripts/retry.sh"])
