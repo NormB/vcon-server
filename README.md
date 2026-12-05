@@ -20,9 +20,9 @@ audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
 [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server).
 
-Post-quantum hybrid key exchange (X25519MLKEM768) offered first by default,
-with an opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/):
-see [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
+Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
+opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
+ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
 **Status: 0.4.22 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and

@@ -11,7 +11,7 @@ notice = "This vcon-server, an encrypted vCon store with retention, legal holds 
 # Under the notice, inline markdown, one line: the post-quantum key
 # exchange. README.md carries the same line
 # (crates/vcon-server/tests/post_quantum_docs.rs).
-pq_line = "Post-quantum hybrid key exchange (X25519MLKEM768) offered first by default, with an opt-in [CNSA 2.0 profile](@/docs/cnsa2-tls.md): see [post-quantum TLS](@/docs/post-quantum-tls.md)."
+pq_line = "Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an opt-in [CNSA 2.0 profile](@/docs/cnsa2-tls.md) that uses ML-KEM-1024 alone. See [post-quantum TLS](@/docs/post-quantum-tls.md)."
 # The target of the hero's primary button.
 install_link = "@/docs/install.md"
 

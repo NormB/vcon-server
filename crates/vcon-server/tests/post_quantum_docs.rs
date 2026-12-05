@@ -155,9 +155,11 @@ fn pq_line(home: &str) -> Option<&str> {
 
 /// What is wrong with the hero's post-quantum line (`[extra] pq_line`), the
 /// template that shows it, and its copy in the README. It names the hybrid
-/// group, holds it to the default profile, names the opt-in CNSA 2.0
-/// profile, links the post-quantum TLS page, is rendered in the first
-/// section before the buttons, and stands in the README with its links as
+/// group and says it is on by default, names the CNSA 2.0 profile and its
+/// ML-KEM-1024, links the post-quantum TLS page, does not say "offered
+/// first" (true of the connections the server makes, not of its listeners,
+/// which follow the client's order), is rendered in the first section
+/// before the buttons, and stands in the README with its links as
 /// vcon-server.com addresses.
 fn headline_findings(home: &str, template: &str, readme: &str) -> Vec<String> {
     let Some(line) = pq_line(home).map(str::trim).filter(|l| !l.is_empty()) else {
@@ -167,14 +169,20 @@ fn headline_findings(home: &str, template: &str, readme: &str) -> Vec<String> {
     if !line.contains("X25519MLKEM768") {
         found.push("pq_line does not name X25519MLKEM768".to_owned());
     }
-    if !line.contains("by default") {
-        found.push("pq_line does not scope the hybrid to the default (\"by default\")".to_owned());
+    if !line.contains("on by default") {
+        found.push("pq_line does not say the hybrid is \"on by default\"".to_owned());
     }
-    if !line.contains("opt-in") || !line.contains("CNSA 2.0") {
-        found.push("pq_line does not name the opt-in CNSA 2.0 profile".to_owned());
+    if !line.contains("CNSA 2.0") {
+        found.push("pq_line does not name the CNSA 2.0 profile".to_owned());
+    }
+    if !line.contains("ML-KEM-1024") {
+        found.push("pq_line does not name the CNSA 2.0 profile's ML-KEM-1024".to_owned());
     }
     if !line.contains("(@/docs/post-quantum-tls.md") {
         found.push("pq_line does not link the post-quantum TLS page".to_owned());
+    }
+    if line.contains("offered first") {
+        found.push("pq_line says \"offered first\", which the listeners do not do".to_owned());
     }
     let hero = template.split("</section>").next().unwrap_or("");
     let shown = hero.find("{{ x.pq_line | markdown(inline=true) | safe }}");
@@ -470,8 +478,8 @@ fn a_section_that_does_not_scope_the_hybrid_to_the_default_is_named() {
 
 // ---- The hero's post-quantum line ----
 
-const LINE: &str = "Hybrid X25519MLKEM768 first by default; opt-in [CNSA 2.0](@/docs/cnsa2-tls.md). [Post-quantum TLS](@/docs/post-quantum-tls.md)";
-const LINE_README: &str = "Hybrid X25519MLKEM768 first by default; opt-in [CNSA 2.0](https://vcon-server.com/docs/cnsa2-tls/).\n[Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)";
+const LINE: &str = "Hybrid X25519MLKEM768 on by default; [CNSA 2.0](@/docs/cnsa2-tls.md) uses ML-KEM-1024. [Post-quantum TLS](@/docs/post-quantum-tls.md)";
+const LINE_README: &str = "Hybrid X25519MLKEM768 on by default; [CNSA 2.0](https://vcon-server.com/docs/cnsa2-tls/) uses ML-KEM-1024.\n[Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)";
 const HERO: &str = "<section class=\"hero\">\n  <h1>{{ x.headline }}</h1>\n  <p class=\"lead\">{{ section.description }}</p>\n  <p class=\"notice\">{{ x.notice | markdown(inline=true) | safe }}</p>\n  <p class=\"notice\">{{ x.pq_line | markdown(inline=true) | safe }}</p>\n  <p class=\"cta\">\n  </p>\n</section>\n<section>\n";
 
 fn home_with_line(line: &str) -> String {
@@ -517,11 +525,23 @@ fn a_line_missing_its_parts_is_named() {
         headline_findings(&home_with_line(line), HERO, line),
         [
             "pq_line does not name X25519MLKEM768",
-            "pq_line does not scope the hybrid to the default (\"by default\")",
-            "pq_line does not name the opt-in CNSA 2.0 profile",
+            "pq_line does not say the hybrid is \"on by default\"",
+            "pq_line does not name the CNSA 2.0 profile",
+            "pq_line does not name the CNSA 2.0 profile's ML-KEM-1024",
             "pq_line does not link the post-quantum TLS page",
         ],
         "every part missing"
+    );
+}
+
+#[test]
+fn a_line_that_says_offered_first_is_named() {
+    let line = LINE.replace("on by default", "on by default, offered first");
+    let readme = LINE_README.replace("on by default", "on by default, offered first");
+    assert_eq!(
+        headline_findings(&home_with_line(&line), HERO, &readme),
+        ["pq_line says \"offered first\", which the listeners do not do"],
+        "the listeners follow the client's order"
     );
 }
 
