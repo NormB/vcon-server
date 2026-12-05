@@ -124,8 +124,66 @@ fn home_findings(home: &str, readme: &str) -> Vec<String> {
     if !body.contains("(@/docs/post-quantum-tls.md") {
         found.push("the home page's section does not link the post-quantum TLS page".to_owned());
     }
+    if !body.contains("By default") {
+        found.push(
+            "the home page's section does not scope the hybrid to the default (\"By default\")"
+                .to_owned(),
+        );
+    }
+    if !body.contains("ML-KEM-1024") {
+        found.push(
+            "the home page's section does not name the cnsa2 profile's ML-KEM-1024".to_owned(),
+        );
+    }
+    if !body.contains("(@/docs/cnsa2-tls.md") {
+        found.push("the home page's section does not link the CNSA 2.0 page".to_owned());
+    }
     if !squeeze(readme).contains(&squeeze(&site_links_as_urls(body))) {
         found.push("README.md does not carry the home page's section word for word".to_owned());
+    }
+    found
+}
+
+/// The home page's front-matter value `pq_line`: the hero's post-quantum
+/// line, one TOML basic string on one line.
+fn pq_line(home: &str) -> Option<&str> {
+    let front = home.strip_prefix("+++\n")?.split("\n+++").next()?;
+    front
+        .lines()
+        .find_map(|line| line.strip_prefix("pq_line = \"")?.strip_suffix('"'))
+}
+
+/// What is wrong with the hero's post-quantum line (`[extra] pq_line`), the
+/// template that shows it, and its copy in the README. It names the hybrid
+/// group, holds it to the default profile, names the opt-in CNSA 2.0
+/// profile, links the post-quantum TLS page, is rendered in the first
+/// section before the buttons, and stands in the README with its links as
+/// vcon-server.com addresses.
+fn headline_findings(home: &str, template: &str, readme: &str) -> Vec<String> {
+    let Some(line) = pq_line(home).map(str::trim).filter(|l| !l.is_empty()) else {
+        return vec!["the home page has no pq_line".to_owned()];
+    };
+    let mut found = Vec::new();
+    if !line.contains("X25519MLKEM768") {
+        found.push("pq_line does not name X25519MLKEM768".to_owned());
+    }
+    if !line.contains("by default") {
+        found.push("pq_line does not scope the hybrid to the default (\"by default\")".to_owned());
+    }
+    if !line.contains("opt-in") || !line.contains("CNSA 2.0") {
+        found.push("pq_line does not name the opt-in CNSA 2.0 profile".to_owned());
+    }
+    if !line.contains("(@/docs/post-quantum-tls.md") {
+        found.push("pq_line does not link the post-quantum TLS page".to_owned());
+    }
+    let hero = template.split("</section>").next().unwrap_or("");
+    let shown = hero.find("{{ x.pq_line | markdown(inline=true) | safe }}");
+    let cta = hero.find("class=\"cta\"");
+    if shown.is_none() || cta.is_some_and(|cta| Some(cta) < shown) {
+        found.push("the home page's hero does not render x.pq_line before its buttons".to_owned());
+    }
+    if !squeeze(readme).contains(&squeeze(&site_links_as_urls(line))) {
+        found.push("README.md does not carry pq_line word for word".to_owned());
     }
     found
 }
@@ -348,11 +406,11 @@ fn the_page_names_every_connection_and_how_it_gets_its_key_exchange() {
 
 // ---- The checks themselves, on made-up pages ----
 
-const HOME: &str = "+++\n+++\n\n## Post-quantum key exchange first\n\nX25519MLKEM768 first.\n[Post-quantum TLS](@/docs/post-quantum-tls.md#steps) says how.\n\n## Next\n";
+const HOME: &str = "+++\n+++\n\n## Post-quantum key exchange first\n\nBy default X25519MLKEM768 first; cnsa2 ML-KEM-1024 [c](@/docs/cnsa2-tls.md).\n[Post-quantum TLS](@/docs/post-quantum-tls.md#steps) says how.\n\n## Next\n";
 
 #[test]
 fn a_readme_with_the_section_and_its_links_as_urls_passes() {
-    let readme = "# x\n\nX25519MLKEM768 first. [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/#steps)\nsays how.\n";
+    let readme = "# x\n\nBy default X25519MLKEM768 first; cnsa2\nML-KEM-1024 [c](https://vcon-server.com/docs/cnsa2-tls/). [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/#steps)\nsays how.\n";
     assert_eq!(
         home_findings(HOME, readme),
         Vec::<String>::new(),
@@ -363,7 +421,7 @@ fn a_readme_with_the_section_and_its_links_as_urls_passes() {
 #[test]
 fn a_readme_without_the_section_is_named() {
     assert_eq!(
-        home_findings(HOME, "# x\n\nX25519MLKEM768 first.\n"),
+        home_findings(HOME, "# x\n\nBy default X25519MLKEM768 first.\n"),
         ["README.md does not carry the home page's section word for word"],
         "the README lacks the link sentence"
     );
@@ -380,14 +438,112 @@ fn a_home_page_without_the_section_is_named() {
 
 #[test]
 fn a_section_without_the_group_or_the_page_link_is_named() {
-    let home = "## Post-quantum key exchange first\n\nHybrid first.\n";
+    let home =
+        "## Post-quantum key exchange first\n\nBy default, ML-KEM-1024 [c](@/docs/cnsa2-tls.md).\n";
     assert_eq!(
-        home_findings(home, "Hybrid first."),
+        home_findings(
+            home,
+            "By default, ML-KEM-1024 [c](https://vcon-server.com/docs/cnsa2-tls/)."
+        ),
         [
             "the home page's section does not name X25519MLKEM768",
             "the home page's section does not link the post-quantum TLS page",
         ],
         "both parts missing"
+    );
+}
+
+#[test]
+fn a_section_that_does_not_scope_the_hybrid_to_the_default_is_named() {
+    let home = "## Post-quantum key exchange first\n\nX25519MLKEM768 first. [p](@/docs/post-quantum-tls.md)\n";
+    let readme = "X25519MLKEM768 first. [p](https://vcon-server.com/docs/post-quantum-tls/)";
+    assert_eq!(
+        home_findings(home, readme),
+        [
+            "the home page's section does not scope the hybrid to the default (\"By default\")",
+            "the home page's section does not name the cnsa2 profile's ML-KEM-1024",
+            "the home page's section does not link the CNSA 2.0 page",
+        ],
+        "an unconditional claim, silent on cnsa2"
+    );
+}
+
+// ---- The hero's post-quantum line ----
+
+const LINE: &str = "Hybrid X25519MLKEM768 first by default; opt-in [CNSA 2.0](@/docs/cnsa2-tls.md). [Post-quantum TLS](@/docs/post-quantum-tls.md)";
+const LINE_README: &str = "Hybrid X25519MLKEM768 first by default; opt-in [CNSA 2.0](https://vcon-server.com/docs/cnsa2-tls/).\n[Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)";
+const HERO: &str = "<section class=\"hero\">\n  <h1>{{ x.headline }}</h1>\n  <p class=\"lead\">{{ section.description }}</p>\n  <p class=\"notice\">{{ x.notice | markdown(inline=true) | safe }}</p>\n  <p class=\"notice\">{{ x.pq_line | markdown(inline=true) | safe }}</p>\n  <p class=\"cta\">\n  </p>\n</section>\n<section>\n";
+
+fn home_with_line(line: &str) -> String {
+    format!("+++\ntitle = \"t\"\n[extra]\npq_line = \"{line}\"\n+++\n\nBody.\n")
+}
+
+#[test]
+fn the_hero_shows_the_post_quantum_line_and_the_readme_carries_it() {
+    let found = headline_findings(
+        &read("website/content/_index.md"),
+        &read("website/templates/index.html"),
+        &read("README.md"),
+    );
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_line_in_the_hero_and_the_readme_passes() {
+    assert_eq!(
+        headline_findings(
+            &home_with_line(LINE),
+            HERO,
+            &format!("# x\n\n{LINE_README}\n")
+        ),
+        Vec::<String>::new(),
+        "the line, rendered in the hero, carried with URLs"
+    );
+}
+
+#[test]
+fn a_home_page_without_the_line_is_named() {
+    assert_eq!(
+        headline_findings("+++\n[extra]\n+++\n", HERO, "x"),
+        ["the home page has no pq_line"],
+        "no line"
+    );
+}
+
+#[test]
+fn a_line_missing_its_parts_is_named() {
+    let line = "Post-quantum always.";
+    assert_eq!(
+        headline_findings(&home_with_line(line), HERO, line),
+        [
+            "pq_line does not name X25519MLKEM768",
+            "pq_line does not scope the hybrid to the default (\"by default\")",
+            "pq_line does not name the opt-in CNSA 2.0 profile",
+            "pq_line does not link the post-quantum TLS page",
+        ],
+        "every part missing"
+    );
+}
+
+#[test]
+fn a_template_that_does_not_render_the_line_in_the_hero_is_named() {
+    let below = HERO.replace(
+        "  <p class=\"notice\">{{ x.pq_line | markdown(inline=true) | safe }}</p>\n",
+        "",
+    ) + "<p>{{ x.pq_line | markdown(inline=true) | safe }}</p>\n";
+    assert_eq!(
+        headline_findings(&home_with_line(LINE), &below, LINE_README),
+        ["the home page's hero does not render x.pq_line before its buttons"],
+        "rendered below the hero"
+    );
+}
+
+#[test]
+fn a_readme_without_the_line_is_named() {
+    assert_eq!(
+        headline_findings(&home_with_line(LINE), HERO, "# x\n"),
+        ["README.md does not carry pq_line word for word"],
+        "missing from the README"
     );
 }
 

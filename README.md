@@ -20,6 +20,10 @@ audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
 [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server).
 
+Post-quantum hybrid key exchange (X25519MLKEM768) offered first by default,
+with an opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/):
+see [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
+
 **Status: 0.4.22 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
@@ -28,14 +32,16 @@ and [the 1.0 checklist](https://vcon-server.com/docs/production-checklist/)
 what production needs.
 The documentation is at [vcon-server.com](https://vcon-server.com/docs/).
 
-Every TLS connection the server makes offers the hybrid key exchange
-X25519MLKEM768 first, and its listeners agree on it with a client that
-lists it first: X25519 combined with ML-KEM-768, the NIST-standard key
-encapsulation of FIPS 203, as RFC 10024 defines it for TLS 1.3. A peer
-without it agrees on a classical group (X25519, secp256r1 or secp384r1),
-and the connection goes ahead. A connection that agrees on the hybrid
-group is protected against decryption later by a quantum computer; the
-certificates and their signatures stay classical.
+By default (the `hybrid` TLS profile), every TLS connection the server makes
+offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
+on it with a client that lists it first: X25519 combined with ML-KEM-768, the
+NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
+1.3. A peer without it agrees on a classical group (X25519, secp256r1 or
+secp384r1), and the connection goes ahead. A connection that agrees on the
+hybrid group is protected against decryption later by a quantum computer;
+the certificates and their signatures stay classical. The opt-in
+[CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) (`tls.profile = "cnsa2"`) uses
+ML-KEM-1024 alone.
 [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/) lists each connection and
 how to check the group a connection agreed.
 

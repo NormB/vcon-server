@@ -8,6 +8,10 @@ headline = "Encrypted, multi-tenant, audited storage for vCons"
 # the vCon Conserver for a reader who came for it. README.md carries the
 # same sentence (crates/vcon-server/tests/readme_sync.rs).
 notice = "This vcon-server, an encrypted vCon store with retention, legal holds and an audit log, is not the vCon Conserver. The Conserver, a pipeline that runs vCons through chains of processing steps, is at [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server)."
+# Under the notice, inline markdown, one line: the post-quantum key
+# exchange. README.md carries the same line
+# (crates/vcon-server/tests/post_quantum_docs.rs).
+pq_line = "Post-quantum hybrid key exchange (X25519MLKEM768) offered first by default, with an opt-in [CNSA 2.0 profile](@/docs/cnsa2-tls.md): see [post-quantum TLS](@/docs/post-quantum-tls.md)."
 # The target of the hero's primary button.
 install_link = "@/docs/install.md"
 
@@ -187,14 +191,16 @@ summary = "Every how-to guide, with the install and getting-started pages."
 
 ## Post-quantum key exchange first
 
-Every TLS connection the server makes offers the hybrid key exchange
-X25519MLKEM768 first, and its listeners agree on it with a client that
-lists it first: X25519 combined with ML-KEM-768, the NIST-standard key
-encapsulation of FIPS 203, as RFC 10024 defines it for TLS 1.3. A peer
-without it agrees on a classical group (X25519, secp256r1 or secp384r1),
-and the connection goes ahead. A connection that agrees on the hybrid
-group is protected against decryption later by a quantum computer; the
-certificates and their signatures stay classical.
+By default (the `hybrid` TLS profile), every TLS connection the server makes
+offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
+on it with a client that lists it first: X25519 combined with ML-KEM-768, the
+NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
+1.3. A peer without it agrees on a classical group (X25519, secp256r1 or
+secp384r1), and the connection goes ahead. A connection that agrees on the
+hybrid group is protected against decryption later by a quantum computer;
+the certificates and their signatures stay classical. The opt-in
+[CNSA 2.0 profile](@/docs/cnsa2-tls.md) (`tls.profile = "cnsa2"`) uses
+ML-KEM-1024 alone.
 [Post-quantum TLS](@/docs/post-quantum-tls.md) lists each connection and
 how to check the group a connection agreed.
 
