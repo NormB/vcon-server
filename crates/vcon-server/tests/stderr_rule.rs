@@ -359,7 +359,7 @@ fn tracing_users(text: &str) -> Vec<String> {
 }
 
 /// The packages whose spans were read, each with what was found.
-const READ_TRACING_USERS: [(&str, &str); 18] = [
+const READ_TRACING_USERS: [(&str, &str); 19] = [
     ("aws-config", "no span at INFO or above"),
     ("aws-runtime", "no span at INFO or above"),
     ("aws-sdk-s3", "no span at INFO or above"),
@@ -368,6 +368,10 @@ const READ_TRACING_USERS: [(&str, &str); 18] = [
     ("aws-smithy-checksums", "no span at INFO or above"),
     ("aws-smithy-http", "no span at INFO or above"),
     ("aws-smithy-http-client", "no span at INFO or above"),
+    (
+        "aws-smithy-observability",
+        "no span at INFO or above: one `warn!` event, no fields",
+    ),
     ("aws-smithy-runtime", "no span at INFO or above"),
     ("aws-smithy-runtime-api", "no span at INFO or above"),
     ("aws-types", "no span at INFO or above"),
