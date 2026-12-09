@@ -1,7 +1,7 @@
 +++
 title = "Scale numbers"
 description = "Measured ingest rates, read latencies and disk use, each with the machine, the commit and the vCon count, and how to run the harness that measures them."
-weight = 67
+weight = 68
 
 [extra]
 group = "project"

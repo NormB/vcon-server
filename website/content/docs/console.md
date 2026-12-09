@@ -1,7 +1,7 @@
 +++
 title = "Console"
 description = "Open the web console the server serves, sign in with an API key, and what the console does and does not keep."
-weight = 56
+weight = 57
 
 [extra]
 group = "reference"
