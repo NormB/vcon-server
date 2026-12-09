@@ -5968,6 +5968,7 @@
               "https://vcon-server.com/problems/bad-scopes",
               "https://vcon-server.com/problems/bad-expiry",
               "https://vcon-server.com/problems/bad-setting",
+              "https://vcon-server.com/problems/bad-signature",
               "https://vcon-server.com/problems/bad-uuid",
               "https://vcon-server.com/problems/conflict",
               "https://vcon-server.com/problems/damaged",

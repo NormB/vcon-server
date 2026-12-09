@@ -8,6 +8,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **An opt-in check of signed vCons: `signatures.require = true`.**
+  - Effect: A signed vCon that no key in `signatures.trusted_keys` signed is
+    refused with `bad-signature` (422); unsigned vCons are not affected.
+  - Do: Put the public keys in a JWK Set file and name it in `[signatures]`;
+    the key set is read at start.
+  - Limit: Off by default; `ES256`, `ES384` and `EdDSA` only; the outermost
+    signature layer; a vCon already stored is read as before.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+
 - **A page on which guardrails of the vCon Foundation paper the server meets.**
   - Effect: It maps the paper's guardrails to the masked view, the audit
     log and retention, and lists what the server does not do yet.

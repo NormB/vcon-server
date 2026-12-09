@@ -7,7 +7,7 @@ template = "page.html"
 | Specification | Where it applies |
 |---|---|
 | [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) | The vCon format: the three forms, `uuid`, `created_at`, `critical`. The draft's own examples are the `vcon` crate's test fixtures. `must_support`, `critical`'s name before syntax 0.4.0, is read too. |
-| [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) JWS | Signed vCons, in general JSON serialization: the payload is read for the vCon's uuid; signatures are not verified. |
+| [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) JWS | Signed vCons, in general JSON serialization: the payload is read for the vCon's uuid. A signature is verified only when `signatures.require` is set: `ES256`, `ES384` and `EdDSA` against the keys of `signatures.trusted_keys` (JWK Set, RFC 7517; `EC` on `P-256` and `P-384`, `OKP` on `Ed25519`, RFC 7518 and RFC 8037). |
 | [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) JWE | Encrypted vCons, in general JSON serialization: stored as received; the uuid is read from the unprotected header. |
 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) gzip | Gzipped bodies, inflated within `limits.inflated` for checking only; stored as received. |
 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) JSON | Bodies; an object that repeats a member name is refused, since section 4 leaves its meaning to each parser. |

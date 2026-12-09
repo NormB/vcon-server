@@ -89,6 +89,7 @@ pub(crate) mod secret_file;
 pub mod serve;
 pub mod session;
 pub mod settings;
+pub mod signature;
 pub mod stderr;
 #[expect(
     missing_docs,

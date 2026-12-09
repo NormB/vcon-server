@@ -63,6 +63,9 @@ pub struct App {
     pub limits: Limits,
     /// The must_support extensions this server supports.
     pub supported: BTreeSet<String>,
+    /// What the server requires of the signature of a signed vCon it is
+    /// asked to store (`[signatures]`).
+    pub signatures: crate::signature::Policy,
     /// The retention period of a tenant that sets none.
     pub retention_default: Retention,
     /// The MCP server's limits.
@@ -282,8 +285,15 @@ pub(crate) async fn read_vcon(
     let worker = app.clone();
     blocking(move || {
         let limits = vcon::read::Limits::new(worker.limits.inflated);
-        vcon::read::inspect(&body, content_type.as_deref(), &limits, &worker.supported)
-            .map_err(|r| rejected(&r))
+        let found = vcon::read::inspect(&body, content_type.as_deref(), &limits, &worker.supported)
+            .map_err(|r| rejected(&r))?;
+        if found.form == vcon::Form::Signed && worker.signatures.require {
+            worker
+                .signatures
+                .check(&body, found.gzip, worker.limits.inflated)
+                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?;
+        }
+        Ok(found)
     })
     .await
 }
@@ -2037,6 +2047,9 @@ pub(crate) enum Invalid {
     BadCritical,
     UnsupportedExtension,
     TooDeep,
+    /// No signature of a signed vCon verifies with a trusted key, and the
+    /// server is set to require one (`signatures.require`).
+    BadSignature,
     /// A refusal from the vcon crate that this server does not name.
     Other,
 }
@@ -2200,6 +2213,7 @@ impl Problem {
                     "An extension the vCon needs is not supported",
                 ),
                 Invalid::TooDeep => ("too-deep", "The body nests too deeply"),
+                Invalid::BadSignature => ("bad-signature", "No signature is by a trusted key"),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
             Problem::Store(error) => match error {
@@ -2608,6 +2622,21 @@ pub(crate) mod tests {
             server_rated(&[], Retention::Years(7), Plane::Both, reports, true, rates).await
         }
 
+        /// A server under the signature policy `signatures`.
+        pub(crate) async fn server_signing(signatures: crate::signature::Policy) -> Server {
+            server_rated_searching(
+                &[],
+                Retention::Years(7),
+                Plane::Both,
+                ReportLimits::DEFAULT,
+                true,
+                crate::config::RateLimits::default(),
+                searching(),
+                signatures,
+            )
+            .await
+        }
+
         /// A server under the storage quota `quota`.
         pub(crate) async fn server_quota(quota: crate::limits::Quota) -> Server {
             let s = server_made(
@@ -2644,6 +2673,7 @@ pub(crate) mod tests {
                 true,
                 rates,
                 search,
+                Default::default(),
             )
             .await
         }
@@ -2689,11 +2719,17 @@ pub(crate) mod tests {
                 origin,
                 rates,
                 search,
+                Default::default(),
             )
             .await
         }
 
-        /// The server every maker here makes, under `rates` and `search`.
+        /// The server every maker here makes, under `rates`, `search` and
+        /// `signatures`.
+        #[expect(
+            clippy::too_many_arguments,
+            reason = "a test server's settings, each one value"
+        )]
         async fn server_rated_searching(
             supported: &[&str],
             retention_default: Retention,
@@ -2702,6 +2738,7 @@ pub(crate) mod tests {
             origin: bool,
             rates: crate::config::RateLimits,
             search: crate::search::Settings,
+            signatures: crate::signature::Policy,
         ) -> Server {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let addr = listener.local_addr().expect("addr");
@@ -2729,6 +2766,7 @@ pub(crate) mod tests {
                     body_timeout: Duration::from_millis(300),
                 },
                 supported: supported.iter().map(|s| (*s).to_owned()).collect(),
+                signatures,
                 retention_default,
                 mcp: crate::mcp::Limits::DEFAULT,
                 plane,
@@ -4709,6 +4747,172 @@ pub(crate) mod tests {
         }
     }
 
+    /// `signatures.require`: a signed vCon is stored only when a trusted
+    /// key signed it.
+    mod required_signatures {
+        use super::pipeline::{Server, problem, server, server_signing};
+        use crate::access::{Scope, Scopes};
+        use crate::audit::Actor;
+        use crate::signature::{Policy, TrustedKeys};
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use serde_json::json;
+
+        const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+        const VCON: &str = r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z"}"#;
+
+        fn b64(bytes: &[u8]) -> String {
+            URL_SAFE_NO_PAD.encode(bytes)
+        }
+
+        /// A signing key, and the policy that trusts it as `kid`.
+        fn signer(kid: &str) -> (Ed25519KeyPair, Policy) {
+            let pair = Ed25519KeyPair::generate().expect("generate");
+            let set = json!({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": kid,
+                "x": b64(pair.public_key().as_ref())}]});
+            let keys = TrustedKeys::from_jwks(&set.to_string()).expect("a key set");
+            (
+                pair,
+                Policy {
+                    require: true,
+                    keys,
+                },
+            )
+        }
+
+        /// `VCON` signed by `pair` under `kid`, as a JWS in general JSON.
+        fn signed(pair: &Ed25519KeyPair, kid: &str) -> Vec<u8> {
+            let protected = b64(json!({"alg": "EdDSA", "kid": kid}).to_string().as_bytes());
+            let payload = b64(VCON.as_bytes());
+            let proof = pair.sign(format!("{protected}.{payload}").as_bytes());
+            json!({"payload": payload, "signatures": [
+                {"protected": protected, "signature": b64(proof.as_ref())}]})
+            .to_string()
+            .into_bytes()
+        }
+
+        fn key(s: &Server) -> String {
+            s.tenants
+                .create_key(
+                    Actor::Cli,
+                    Some(s.tenant),
+                    Scopes::of(&[Scope::Write]),
+                    "test",
+                )
+                .expect("a key")
+                .token
+        }
+
+        async fn post(
+            s: &Server,
+            token: &str,
+            content_type: &str,
+            body: Vec<u8>,
+        ) -> reqwest::Response {
+            s.client()
+                .post(s.url("/vcons"))
+                .bearer_auth(token)
+                .header("content-type", content_type)
+                .body(body)
+                .send()
+                .await
+                .expect("an answer")
+        }
+
+        #[tokio::test]
+        async fn a_vcon_a_trusted_key_signed_is_stored() {
+            let (pair, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            let answer = post(&s, &key(&s), "application/vcon", signed(&pair, "k1")).await;
+            assert_eq!(answer.status(), 201, "signed by the trusted key");
+            assert_eq!(
+                s.tenant_log("create")[0]["status"],
+                201,
+                "the store is in the audit log"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_vcon_another_key_signed_is_refused_and_recorded() {
+            let (_, policy) = signer("k1");
+            let (stranger, _) = signer("k1");
+            let s = server_signing(policy).await;
+            let answer = post(&s, &key(&s), "application/vcon", signed(&stranger, "k1")).await;
+            assert_eq!(answer.status(), 422, "a signature by another key");
+            assert_eq!(problem(answer).await, "bad-signature", "the problem type");
+            assert_eq!(
+                s.tenant_log("create")[0]["status"],
+                422,
+                "the refusal is in the audit log"
+            );
+            let read = s
+                .client()
+                .get(s.url(&format!("/vcons/{UUID}")))
+                .bearer_auth(
+                    s.tenants
+                        .create_key(Actor::Cli, Some(s.tenant), Scopes::of(&[Scope::Read]), "r")
+                        .expect("a key")
+                        .token,
+                )
+                .send()
+                .await
+                .expect("an answer");
+            assert_eq!(read.status(), 404, "nothing was stored");
+        }
+
+        #[tokio::test]
+        async fn a_gzipped_signed_vcon_is_checked_inflated() {
+            use std::io::Write;
+            let (pair, policy) = signer("k1");
+            let (stranger, _) = signer("k1");
+            let s = server_signing(policy).await;
+            let gzip = |body: Vec<u8>| {
+                let mut z =
+                    flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                z.write_all(&body).expect("gzip");
+                z.finish().expect("gzip")
+            };
+            let token = key(&s);
+            let good = post(
+                &s,
+                &token,
+                "application/vcon+gzip",
+                gzip(signed(&pair, "k1")),
+            )
+            .await;
+            assert_eq!(good.status(), 201, "signed by the trusted key");
+            let bad = post(
+                &s,
+                &token,
+                "application/vcon+gzip",
+                gzip(signed(&stranger, "k1")),
+            )
+            .await;
+            assert_eq!(problem(bad).await, "bad-signature", "signed by another");
+        }
+
+        #[tokio::test]
+        async fn an_unsigned_vcon_needs_no_signature() {
+            let (_, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            let answer = post(&s, &key(&s), "application/vcon", VCON.as_bytes().to_vec()).await;
+            assert_eq!(answer.status(), 201, "there is no signature to check");
+        }
+
+        #[tokio::test]
+        async fn a_server_that_does_not_require_signatures_stores_any_signed_vcon() {
+            let (stranger, _) = signer("k1");
+            let s = server().await;
+            let answer = post(&s, &key(&s), "application/vcon", signed(&stranger, "k1")).await;
+            assert_eq!(
+                answer.status(),
+                201,
+                "a signed vCon is taken without the check"
+            );
+        }
+    }
+
     mod by_uuid {
         use super::pipeline::{START, Server, problem, server, server_keeping};
         use crate::access::{Scope, Scopes};
@@ -6390,6 +6594,7 @@ mod site_pages {
             Invalid::BadCritical,
             Invalid::UnsupportedExtension,
             Invalid::TooDeep,
+            Invalid::BadSignature,
             Invalid::Other,
         ];
         for kind in invalid {
@@ -6407,6 +6612,7 @@ mod site_pages {
                 | Invalid::BadCritical
                 | Invalid::UnsupportedExtension
                 | Invalid::TooDeep
+                | Invalid::BadSignature
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }
         }

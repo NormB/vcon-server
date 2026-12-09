@@ -54,9 +54,12 @@ it. In order:
    ([`unsupported-extension`](@/problems/unsupported-extension.md)). An
    encrypted vCon's list cannot be read, so it is not checked.
 
-vcon-server does not verify signatures and cannot decrypt an encrypted vCon:
-it holds no producer's keys. It stores them as received, so whoever does hold
-the keys can verify or decrypt them later.
+By default vcon-server does not verify signatures, and it cannot decrypt an
+encrypted vCon: it holds no producer's keys. With `signatures.require` it
+refuses a signed vCon that no trusted key signed
+([`bad-signature`](@/problems/bad-signature.md); see
+[signed vCons](@/docs/configuration.md#signed-vcons)). It stores both as
+received, so whoever does hold the keys can verify or decrypt them later.
 
 ## Stored exactly as received
 

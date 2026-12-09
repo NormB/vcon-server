@@ -94,6 +94,7 @@ pub(super) async fn serving_searching(
             body_timeout: Duration::from_millis(300),
         },
         supported: Default::default(),
+        signatures: Default::default(),
         retention_default: Retention::Years(7),
         mcp: limits,
         plane,

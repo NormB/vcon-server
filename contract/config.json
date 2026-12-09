@@ -355,6 +355,16 @@
       "required": "no",
       "type": "integer"
     },
+    "signatures.require": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "signatures.trusted_keys": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
     "storage.objects": {
       "default": "`local`",
       "required": "no",
