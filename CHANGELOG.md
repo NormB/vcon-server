@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A page on which guardrails of the vCon Foundation paper the server meets.**
+  - Effect: It maps the paper's guardrails to the masked view, the audit
+    log and retention, and lists what the server does not do yet.
+  - Docs: [Governed memory](https://vcon-server.com/docs/governed-memory/)
+
 ## [0.4.22] - 2026-12-04
 
 ### Added

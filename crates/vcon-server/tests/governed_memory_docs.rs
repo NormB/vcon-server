@@ -1,0 +1,174 @@
+//! The page `website/content/docs/governed-memory.md` says which of the
+//! guardrails of "When Voice Becomes Memory" the server meets. Its claims are
+//! held to the repository:
+//!
+//! - each row of its table "What the server does today" links pages that
+//!   exist and names, in backticks in the column "Audit actions", only
+//!   actions that `contract/audit.json` lists, so a renamed action cannot
+//!   leave the page naming one that no record carries;
+//! - each topic of its section "What the server does not do yet" is still
+//!   absent from the server's code: a change that adds consent handling or a
+//!   SCITT or JLINC integration fails here until the page says so.
+
+use std::path::{Path, PathBuf};
+
+const PAGE: &str = "website/content/docs/governed-memory.md";
+const TABLE_HEADING: &str = "What the server does today";
+const GAPS_HEADING: &str = "What the server does not do yet";
+/// Topics the page lists as not built, with the word that code for each
+/// would have to contain.
+const ABSENT: [&str; 3] = ["consent", "scitt", "jlinc"];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The lines of the section that starts at heading `title`, up to the next
+/// heading of any level.
+fn section(text: &str, title: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    let found = lines
+        .by_ref()
+        .any(|l| l.starts_with('#') && l.trim_start_matches('#').trim() == title);
+    assert!(found, "{PAGE} has no heading {title:?}");
+    lines
+        .take_while(|l| !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The cells of one row of a Markdown table, without the outer bars.
+fn cells(row: &str) -> Vec<&str> {
+    row.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect()
+}
+
+/// Every `text` between backticks in `cell`.
+fn code_spans(cell: &str) -> Vec<&str> {
+    cell.split('`').skip(1).step_by(2).collect()
+}
+
+fn rows(page: &str) -> Vec<Vec<String>> {
+    let body = section(page, TABLE_HEADING);
+    let mut table = body.iter().filter(|l| l.trim_start().starts_with('|'));
+    let header = cells(
+        table
+            .next()
+            .unwrap_or_else(|| panic!("{TABLE_HEADING:?} holds no table")),
+    );
+    assert_eq!(
+        header,
+        ["Guardrail", "Feature", "Audit actions", "Page"],
+        "the table's columns"
+    );
+    table.next(); // the |---| line
+    table
+        .map(|l| cells(l).into_iter().map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn every_audit_action_the_table_names_exists() {
+    let page = read(&root().join(PAGE));
+    let contract: serde_json::Value =
+        serde_json::from_str(&read(&root().join("contract/audit.json")))
+            .expect("contract/audit.json is JSON");
+    let actions: Vec<&str> = contract["actions"]
+        .as_array()
+        .expect("contract/audit.json: actions")
+        .iter()
+        .filter_map(|a| a.as_str())
+        .collect();
+    let rows = rows(&page);
+    assert!(
+        rows.len() >= 6,
+        "the table lists the features the server has: {} rows",
+        rows.len()
+    );
+    for row in &rows {
+        assert_eq!(row.len(), 4, "a row has four cells: {row:?}");
+        for name in code_spans(&row[2]) {
+            assert!(
+                actions.contains(&name),
+                "row {:?} names the action `{name}`, which contract/audit.json lacks",
+                row[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn every_page_the_table_links_exists() {
+    let page = read(&root().join(PAGE));
+    let mut linked = 0;
+    for row in rows(&page) {
+        for target in row[3].split("(@/").skip(1) {
+            let path = target
+                .split(')')
+                .next()
+                .and_then(|t| t.split('#').next())
+                .expect("split yields a first part");
+            assert!(
+                root().join("website/content").join(path).is_file(),
+                "row {:?} links {path}, which is not a page",
+                row[0]
+            );
+            linked += 1;
+        }
+    }
+    assert!(
+        linked >= 6,
+        "the table links the pages that describe each feature: {linked} links"
+    );
+}
+
+#[test]
+fn the_gaps_the_page_lists_are_still_gaps() {
+    let page = read(&root().join(PAGE));
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    for word in ABSENT {
+        assert!(
+            gaps.contains(word),
+            "{GAPS_HEADING:?} no longer names {word}"
+        );
+    }
+    let mut sources = Vec::new();
+    collect(&root().join("crates"), &mut sources);
+    for file in sources {
+        let text = read(&file).to_lowercase();
+        for word in ABSENT {
+            assert!(
+                !text.contains(word),
+                "{} mentions {word}: if the server now does it, move it from {GAPS_HEADING:?} to {TABLE_HEADING:?} in {PAGE}",
+                file.display()
+            );
+        }
+    }
+}
+
+/// The Rust files of every `src` directory under `dir`.
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir)
+        .expect("read a crates directory")
+        .flatten()
+    {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != "tests" {
+                collect(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && path.components().any(|c| c.as_os_str() == "src")
+        {
+            out.push(path);
+        }
+    }
+}
