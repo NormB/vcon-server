@@ -27,7 +27,7 @@ table below to the audit actions and pages it names.
 | Kept private at rest | Every version's body is sealed with AES-256-GCM under its own key, wrapped by a key of its tenant. A tenant cannot open another's data. | | [Security](@/docs/security.md), [Tenants and keys](@/docs/tenants-and-keys.md) |
 | Auditable use (9.3) | Each tenant has an audit log of every request made with its keys, refused ones included. Each record is a leaf of a hash tree, and the server signs checkpoints of the tree. A record holds no vCon content. | `read`, `list`, `search`, `search_hit`, `legal_read` | [Audit logs](@/docs/audit-logs.md), [Audit log records](@/docs/audit-log-records.md) |
 | Limited retention (9.1) | Each tenant has a retention period. A sweep erases hidden versions whose period has passed, and a legal hold stops it for one uuid. | `purge`, `hold`, `delete` | [Retention and holds](@/docs/retention-and-holds.md) |
-| Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
+| Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. With `signatures.require`, a signed vCon that no trusted key signed is refused. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Signed vCons](@/docs/configuration.md#signed-vcons), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
 | An agent recalls only what its key allows | An AI agent reads through MCP with a key whose scopes limit it, and each read is recorded under its HTTP route's action. | `read`, `mcp` | [Connect MCP](@/docs/connect-mcp.md), [Keys and scopes](@/docs/keys-and-scopes.md) |
 
 ## What the server does not do yet
@@ -37,12 +37,14 @@ table below to the audit actions and pages it names.
   not state a purpose. An audit record names the action and the key, not the
   reason. The roadmap plans a lawful basis stored with each vCon and checked
   at each read.
-- **Who signed what (9.5).** The server stores a signed vCon but does not
-  verify its signature, so the `kid` and `x5t` the masked view shows are
-  what the vCon claims, not what was proved. It shows the first signature
-  only, and the audit log does not record a signer. A SCITT receipt at
-  ingest is on the roadmap; today nothing issues one. Whoever holds the keys
-  can verify a stored vCon later, outside the server.
+- **Who signed what (9.5).** Signature checking is off unless the operator
+  turns it on, and only at storing. With `signatures.require` and a set of
+  trusted keys, the server refuses a signed vCon that no trusted key signed
+  ([signed vCons](@/docs/configuration.md#signed-vcons)). Without it, the
+  `kid` and `x5t` the masked view shows are what the vCon claims, not what
+  was proved. The server does not record the signer in the audit log, and the
+  masked view shows the first signature only. A SCITT receipt at ingest is on
+  the roadmap; today nothing issues one.
 - **Expiry of a live vCon (9.1).** A live version is never purged, however
   old. Retention applies only to versions that were deleted or replaced, so a
   vCon does not expire by default and has no renewal.
