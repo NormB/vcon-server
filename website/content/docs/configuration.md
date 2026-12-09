@@ -69,6 +69,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
+| `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
+| `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
 | `limits.connections` | Most connections a listener holds at once, from 1 to 65536. At that number the listener takes no more until one ends | `512` |
@@ -547,3 +549,25 @@ a reader must understand. vcon-server refuses such a vCon with
 [`unsupported-extension`](@/problems/unsupported-extension.md) unless every
 name is in `supported_critical`. Name an extension there only if storing it
 unread is right for you: the server never interprets vCon content.
+
+## Signed vCons
+
+By default the server stores a signed vCon without checking its signature.
+With `signatures.require = true`, it checks the signatures of each signed
+vCon it is asked to store, over HTTP or MCP, and refuses one that no trusted
+key signed with [`bad-signature`](@/problems/bad-signature.md) (422).
+
+`signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `EC`
+keys on `P-256` or `P-384`, and `OKP` keys on `Ed25519`, used with `ES256`,
+`ES384` and `EdDSA`. A vCon verifies when one of its signatures names an
+algorithm and a `kid` that a trusted key has, or no `kid` and an algorithm
+that a trusted key has, and the signature is that key's own. The algorithm
+and `kid` are read from the protected header, which the signature covers.
+A signature that names another algorithm, `none` included, never verifies.
+Only the outermost signature layer of a vCon signed more than once is
+checked, and the stored body stays exactly as received. A start refuses a
+key file that cannot be read or holds an unusable key.
+
+The check is on storing only: a signed vCon stored before it was turned on is
+read as before, and the key set is read at start, so changing it takes a
+restart.

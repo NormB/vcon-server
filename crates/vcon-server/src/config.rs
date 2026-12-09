@@ -89,6 +89,45 @@ pub struct Config {
     pub key_wrap: KeyWrapSettings,
     /// The `[audit]` table: the audit checkpoint job and the anchor file.
     pub audit: AuditSettings,
+    /// The `[signatures]` table: the keys whose signatures count, and
+    /// whether a signed vCon needs one.
+    pub signatures: SignatureSettings,
+}
+
+/// The `[signatures]` table: a JWK Set of public keys
+/// (`signatures.trusted_keys`), and whether a signed vCon is refused unless
+/// one of them signed it (`signatures.require`, false unless configured).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SignatureSettings {
+    /// The file of public keys; none unless configured.
+    pub trusted_keys: Option<PathBuf>,
+    /// Whether a signed vCon must verify with one of those keys.
+    pub require: bool,
+}
+
+/// The `[signatures]` table, checked. The key file is an absolute path, and
+/// `require` needs keys to check against.
+fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
+    if let Some(file) = &raw.trusted_keys
+        && !file.is_absolute()
+    {
+        return Err(ConfigError(
+            "signatures.trusted_keys must be an absolute path".to_owned(),
+        ));
+    }
+    let require = raw.require.unwrap_or(false);
+    if require && raw.trusted_keys.is_none() {
+        return Err(ConfigError(
+            "signatures.require needs signatures.trusted_keys: with no key, every signed vCon \
+             would be refused"
+                .to_owned(),
+        ));
+    }
+    Ok(SignatureSettings {
+        trusted_keys: raw.trusted_keys,
+        require,
+    })
 }
 
 /// The `[audit]` table: how often the checkpoint job signs each audit log,
@@ -454,6 +493,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "keys",
     "key_wrap",
     "audit",
+    "signatures",
 ];
 
 /// The top-level keys every configuration file has.
@@ -527,6 +567,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mcp = mcp_limits(&raw.mcp)?;
     answers_fit(&search, &mcp)?;
     let audit = audit(raw.audit, &raw.data_dir)?;
+    let signatures = signatures(raw.signatures)?;
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -567,6 +608,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         keys_no_expiry: raw.keys.no_expiry.unwrap_or(true),
         key_wrap: key_wrap(raw.key_wrap)?,
         audit,
+        signatures,
     })
 }
 
@@ -1401,6 +1443,16 @@ struct Raw {
     key_wrap: RawKeyWrap,
     #[serde(default)]
     audit: RawAudit,
+    #[serde(default)]
+    signatures: RawSignatures,
+}
+
+/// The `[signatures]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawSignatures {
+    trusted_keys: Option<PathBuf>,
+    require: Option<bool>,
 }
 
 /// The `[audit]` table as written.
@@ -1719,6 +1771,10 @@ close_after = 900
 [audit.anchor]
 file = "/var/log/vcon-server/anchor.log"
 
+[signatures]
+trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+require = true
+
 [limits]
 body = 10485760
 inflated = 104857600
@@ -1946,9 +2002,84 @@ lock_timeout = 20
                     close_after: Duration::from_secs(900),
                     anchor: Some("/var/log/vcon-server/anchor.log".into()),
                 },
+                signatures: SignatureSettings {
+                    trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
+                    require: true,
+                },
             }),
             "every key the file writes is read into its field"
         );
+    }
+
+    /// `[signatures]`: the trusted keys and whether a signed vCon needs one.
+    mod signatures {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n{table}"))
+        }
+
+        #[test]
+        fn a_server_that_sets_nothing_trusts_no_key_and_requires_nothing() {
+            let config = with("").expect("parses");
+            assert_eq!(
+                config.signatures,
+                SignatureSettings::default(),
+                "the defaults"
+            );
+            assert_eq!(
+                config.signatures.trusted_keys, None,
+                "no key file unless named"
+            );
+            assert!(!config.signatures.require, "off unless configured");
+        }
+
+        #[test]
+        fn keys_without_require_only_name_the_keys() {
+            let config = with("[signatures]\ntrusted_keys = \"/etc/vcon-server/keys.jwks\"\n")
+                .expect("parses");
+            assert_eq!(
+                config.signatures.trusted_keys.as_deref(),
+                Some(Path::new("/etc/vcon-server/keys.jwks")),
+                "the file is named"
+            );
+            assert!(!config.signatures.require, "naming keys requires nothing");
+        }
+
+        #[test]
+        fn require_needs_keys_to_check_against() {
+            let error = with("[signatures]\nrequire = true\n").expect_err("no keys");
+            assert_eq!(
+                error.0,
+                "signatures.require needs signatures.trusted_keys: with no key, every signed vCon would be refused",
+                "the refusal says why"
+            );
+            assert!(
+                with("[signatures]\nrequire = false\n").is_ok(),
+                "false needs none"
+            );
+        }
+
+        #[test]
+        fn the_key_file_is_an_absolute_path() {
+            let error = with("[signatures]\ntrusted_keys = \"keys.jwks\"\n").expect_err("relative");
+            assert_eq!(
+                error.0, "signatures.trusted_keys must be an absolute path",
+                "the refusal names the key"
+            );
+        }
+
+        #[test]
+        fn an_unknown_key_of_the_table_is_refused() {
+            assert!(
+                with("[signatures]\nkeys = \"/x\"\n").is_err(),
+                "a member the table does not have"
+            );
+            assert!(
+                with("[signatures]\nrequire = \"yes\"\ntrusted_keys = \"/x\"\n").is_err(),
+                "a text is not a bool"
+            );
+        }
     }
 
     mod operator_listener {
@@ -3771,6 +3902,14 @@ key = "/etc/vcon-server/key.pem"
                 full.audit.close_after != least.audit.close_after,
             ),
             ("audit.anchor.file", full.audit.anchor != least.audit.anchor),
+            (
+                "signatures.trusted_keys",
+                full.signatures.trusted_keys != least.signatures.trusted_keys,
+            ),
+            (
+                "signatures.require",
+                full.signatures.require != least.signatures.require,
+            ),
         ] {
             assert!(
                 differs,
@@ -4710,7 +4849,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 90, "{all:?}");
+            assert_eq!(all.len(), 92, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4780,6 +4919,11 @@ key = "/etc/vcon-server/key.pem"
                 "limits.rate.key_burst" => "`limits.rate.key`".to_owned(),
                 "limits.rate.tenant_burst" => "`limits.rate.tenant`".to_owned(),
                 "keys.no_expiry" => format!("`{}`", defaults.keys_no_expiry),
+                "signatures.trusted_keys" => {
+                    assert_eq!(defaults.signatures.trusted_keys, None, "the page says none");
+                    "none".to_owned()
+                }
+                "signatures.require" => format!("`{}`", defaults.signatures.require),
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
                 "key_wrap.idle_close_after" | "key_wrap.max_open_tenants" => "none".to_owned(),
@@ -5714,7 +5858,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 90, "FULL sets 90 keys: {keys:?}");
+            assert_eq!(keys.len(), 92, "FULL sets 92 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

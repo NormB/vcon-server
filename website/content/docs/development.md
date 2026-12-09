@@ -31,6 +31,7 @@ crates/
         ├── roles.rs       the roles a membership holds, and the scope each gives
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
+        ├── signature.rs   the keys a server trusts, and whether a signed vCon verifies with one
         ├── access.rs      tokens, scopes, authentication
         ├── limits.rs      the request rate of each key and tenant, and each tenant's storage quota
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread

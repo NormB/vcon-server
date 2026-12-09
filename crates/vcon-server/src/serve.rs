@@ -71,6 +71,14 @@ pub enum ServeError {
         /// The anchor file (`audit.anchor.file`).
         file: PathBuf,
     },
+    /// The file `signatures.trusted_keys` names cannot be read or is not a
+    /// usable JWK Set.
+    SignatureKeys {
+        /// The file.
+        file: PathBuf,
+        /// Why not.
+        why: String,
+    },
 }
 
 impl fmt::Display for ServeError {
@@ -175,6 +183,11 @@ impl fmt::Display for ServeError {
                 "the audit anchor file {} ends with a line that is not the registry's server \
                  checkpoint of that number: the registry or the file was changed; put back the \
                  newest copy of each, then start again",
+                file.display()
+            ),
+            ServeError::SignatureKeys { file, why } => write!(
+                f,
+                "signatures.trusted_keys {} cannot be used: {why}",
                 file.display()
             ),
         }
@@ -336,6 +349,7 @@ async fn serve_opened(
     tenants: Tenants,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError> {
+    let signatures = signature_policy(config)?;
     let tls = api::tls_config_named(
         &config.tls_cert,
         &config.tls_key,
@@ -446,7 +460,7 @@ async fn serve_opened(
     let both = async {
         let Some((operator_listener, operator_tls, _)) = operator else {
             let full = counts_full("listen");
-            let app = app_from(config, tenants, Plane::Both);
+            let app = app_from(config, tenants, Plane::Both, &signatures);
             return api::serve_observed(
                 listener,
                 tls,
@@ -458,8 +472,8 @@ async fn serve_opened(
             .await;
         };
         let (tenant_full, operator_full) = (counts_full("listen"), counts_full("operator.listen"));
-        let tenant_app = app_from(config, tenants.clone(), Plane::Tenant);
-        let operator_app = app_from(config, tenants, Plane::Operator);
+        let tenant_app = app_from(config, tenants.clone(), Plane::Tenant, &signatures);
+        let operator_app = app_from(config, tenants, Plane::Operator, &signatures);
         let (tenant, operator) = tokio::join!(
             api::serve_observed(
                 listener,
@@ -973,9 +987,34 @@ fn operator_key_name(config: &Config, operator: &Operator) -> &'static str {
     }
 }
 
+/// The signature policy the configuration sets: `[signatures]`, with the
+/// trusted keys read from `signatures.trusted_keys`.
+fn signature_policy(config: &Config) -> Result<crate::signature::Policy, ServeError> {
+    let keys = match &config.signatures.trusted_keys {
+        None => crate::signature::TrustedKeys::default(),
+        Some(file) => {
+            let named = |why: String| ServeError::SignatureKeys {
+                file: file.clone(),
+                why,
+            };
+            let text = std::fs::read_to_string(file).map_err(|e| named(e.to_string()))?;
+            crate::signature::TrustedKeys::from_jwks(&text).map_err(|e| named(e.to_string()))?
+        }
+    };
+    Ok(crate::signature::Policy {
+        require: config.signatures.require,
+        keys,
+    })
+}
+
 /// What the API serves from on a listener of `plane`, as the
 /// configuration sets it.
-fn app_from(config: &Config, tenants: Arc<Tenants>, plane: Plane) -> App {
+fn app_from(
+    config: &Config,
+    tenants: Arc<Tenants>,
+    plane: Plane,
+    signatures: &crate::signature::Policy,
+) -> App {
     tenants.allow_no_expiry(config.keys_no_expiry);
     App {
         tenants,
@@ -985,6 +1024,7 @@ fn app_from(config: &Config, tenants: Arc<Tenants>, plane: Plane) -> App {
             body_timeout: config.read_timeout,
         },
         supported: config.supported_critical.clone(),
+        signatures: signatures.clone(),
         retention_default: config.retention_default,
         mcp: config.mcp,
         plane,
@@ -1420,6 +1460,7 @@ mod tests {
             keys_no_expiry: false,
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
+            signatures: crate::config::SignatureSettings::default(),
         };
         let other = tempfile::tempdir().expect("temp dir");
         let mut three = config.clone();
@@ -1458,7 +1499,7 @@ mod tests {
             tenants.no_expiry_allowed(),
             "before the configuration is applied a key may have no expiry"
         );
-        let app = app_from(&config, tenants.clone(), Plane::Tenant);
+        let app = app_from(&config, tenants.clone(), Plane::Tenant, &Default::default());
         assert!(
             !tenants.no_expiry_allowed(),
             "keys.no_expiry = false reaches the registry the API makes keys in"

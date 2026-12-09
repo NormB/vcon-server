@@ -137,6 +137,7 @@ impl World {
                 body_timeout: Duration::from_secs(5),
             },
             supported: BTreeSet::from([crate::SUPPORTED.to_owned()]),
+            signatures: Default::default(),
             retention_default: Retention::Years(7),
             mcp: vcon_server::mcp::Limits::DEFAULT,
             plane: vcon_server::access::Plane::Both,
