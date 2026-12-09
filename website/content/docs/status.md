@@ -416,6 +416,16 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.22 does not have these:
+
+- **A page on the paper "When Voice Becomes Memory".**
+  [Governed memory](@/docs/governed-memory.md) says which of its guardrails
+  the server meets and which it does not. It describes what 0.4.22 does;
+  only the page is new.
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
