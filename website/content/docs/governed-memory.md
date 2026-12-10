@@ -31,6 +31,7 @@ table below to the audit actions and pages it names.
 | Expiry of a live vCon, with explicit renewal (9.1) | A tenant that sets `live_retention` (`7y`, `18m`, `90d`) has each live vCon expire once that period has passed since its current version was stored, since its last renewal, or since the setting was last set or changed, whichever is latest. The purge sweep then deletes it as `DELETE /vcons/{uuid}` does, and the normal retention rule purges its versions. `POST /vcons/{uuid}/renew`, with `write`, renews one. Opt-in and per tenant: turning it on expires nothing until one full period has passed, a uuid under a legal hold never expires, and a change of the setting is in force at the next sweep. | `expire`, `renew`, `purge`, `hold` | [Expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons), [Tenant administration](@/docs/tenant-administration.md#read-the-tenant-s-settings) |
 | Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. With `signatures.require`, a signed vCon that no trusted key signed is refused. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Signed vCons](@/docs/configuration.md#signed-vcons), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
 | Insights that name their source (9.2) | A tenant's setting `analysis_sources`, set to `require`, makes the server refuse to store a vCon, by create, replace or an MCP store tool, unless every `analysis` entry has a `dialog` index and a `vendor`. The refusal is `analysis-unsourced`, and it is recorded. Off while unset. | `create`, `replace` | [A source for each insight](@/docs/storing-vcons.md#a-source-for-each-insight), [Tenant administration](@/docs/tenant-administration.md#read-the-tenant-s-settings) |
+| Signal of a voice recording, kept apart from the line (5, 9.4) | A tenant's setting `voice_metadata`, set to `require`, makes the server refuse to store a vCon, by create, replace or an MCP store tool, that has an audio `recording` dialog with no `voice_signal` holding a `codec` and a `sampling_rate_hz`. The refusal is `voice-unspecified`, and it is recorded. Opt-in and per tenant, `off` while unset. The page gives a convention for the entries, and for a speaker kept in a member of its own, apart from a party's `tel` or `sip`; the server does not check who spoke. | `create`, `replace` | [Voice signal and speaker](@/docs/voice-signal.md), [Tenant administration](@/docs/tenant-administration.md#read-the-tenant-s-settings) |
 | An agent recalls only what its key allows | An AI agent reads through MCP with a key whose scopes limit it, and each read is recorded under its HTTP route's action. | `read`, `mcp` | [Connect MCP](@/docs/connect-mcp.md), [Keys and scopes](@/docs/keys-and-scopes.md) |
 
 ## What the server does not do yet
@@ -69,9 +70,17 @@ table below to the audit actions and pages it names.
   by a human: the vCon draft has no field for it, so human review is still
   not done. Replacing a vCon keeps its earlier versions, which is the only
   history of an insight.
-- **Voice and identity (9.4).** A dialog's `mediatype` is stored as sent. The
-  server records no codec or sampling rate, and it does not tell a speaker's
-  identity apart from the number the call came from.
+- **Voice and identity (9.4).** The server records a recording's codec and
+  sampling rate only where a tenant asks: `voice_metadata` is `off` while
+  unset. With `require` it checks that an audio recording has a
+  `voice_signal` with a non-blank `codec` and a positive `sampling_rate_hz`.
+  It does not open the audio, so it cannot tell that the file has them, and
+  it does not ask for them of a video recording, of a recording with no
+  `mediatype`, or of an encrypted vCon. Who spoke is a convention only: the
+  page [voice signal and speaker](@/docs/voice-signal.md) says to keep a
+  speaker in a member apart from a party's `tel` or `sip`, but the server
+  never infers a speaker from a number, reads no speaker and checks none,
+  and stores a vCon that conflates the two.
 - **JLINC.** The paper names JLINC as its governance layer. The server has
   no JLINC integration, and nothing here describes JLINC's own format.
 

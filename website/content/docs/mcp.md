@@ -1,7 +1,7 @@
 +++
 title = "MCP"
 description = "Connecting an AI agent to vcon-server over MCP, and every tool with its parameters and an example."
-weight = 56
+weight = 57
 
 [extra]
 group = "reference"

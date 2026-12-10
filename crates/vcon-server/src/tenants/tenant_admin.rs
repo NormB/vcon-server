@@ -193,6 +193,7 @@ impl Tenants {
         if let Some(table) = self.limits.get() {
             table.put_consent(tenant, after.consent_required());
             table.put_analysis_sources(tenant, after.analysis_sources());
+            table.put_voice_metadata(tenant, after.voice_metadata());
         }
         Ok(after)
     }

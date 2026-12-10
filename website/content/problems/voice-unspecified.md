@@ -1,0 +1,21 @@
++++
+title = "voice-unspecified"
+template = "problem.html"
+[extra]
+status = 422
+problem_title = "An audio recording does not name its codec and sampling rate"
++++
+
+## When
+
+The tenant's setting `voice_metadata` is `require`, and the vCon being stored has a dialog that:
+
+- has `type` `recording`;
+- has a `mediatype` (or, where there is none, a `mimetype`) that starts with `audio/`;
+- has no `voice_signal` object with a `codec` that is a string with something other than spaces in it and a `sampling_rate_hz` that is a positive whole number.
+
+A signed vCon is checked on the vCon it signs. An encrypted vCon cannot be read and is not checked. Nothing is stored, and the refusal is recorded in the audit log.
+
+## What to do
+
+Give each audio recording the codec and sampling rate it was recorded with, as `voice_signal`, such as `{"codec": "opus", "sampling_rate_hz": 48000}`, and send the vCon again; the convention is in [voice signal and speaker](@/docs/voice-signal.md). To store recordings without them, ask the tenant's administrator to set `voice_metadata` to `off`; see [administer a tenant with a key](@/docs/tenant-administration.md).

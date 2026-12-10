@@ -74,6 +74,29 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Renewing a vCon](https://vcon-server.com/docs/http-api/#renewing-a-vcon)
 
+- **A tenant setting that refuses audio with no codec: `voice_metadata`.**
+  - Effect: With `require`, a vCon whose audio recording lacks a codec and a
+    sampling rate in `voice_signal` is refused, `voice-unspecified` (422).
+  - Do: A tenant administrator sets `voice_metadata` to `require` with
+    `PUT /tenant/settings`; `off` is the default.
+  - Limit: Codec and rate as written, not as true; the speaker is not
+    checked; stored and encrypted vCons are not.
+  - Docs:
+    [Voice signal and speaker](https://vcon-server.com/docs/voice-signal/)
+
+- **A convention for a recording's signal and who spoke, apart from the line.**
+  - Effect: `voice_signal` on a dialog holds codec and sampling rate; a
+    party's `voice_speaker` keeps the speaker apart from its `tel` or `sip`.
+  - Limit: The project's own extension, not registered; the draft has no
+    such fields.
+  - Docs:
+    [Voice signal and speaker](https://vcon-server.com/docs/voice-signal/)
+
+- **`vcon::read::voice`: whether a vCon's audio recordings name their signal.**
+  - Effect: It reads an unsigned or signed vCon and answers `Specified`,
+    `Unspecified` or, for an encrypted one, `Unreadable`.
+  - Limit: A signed vCon is read, not verified.
+
 ### Changed
 
 - **The catalogs move to schema version 15, PostgreSQL to version 20.**

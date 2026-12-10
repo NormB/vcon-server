@@ -14,9 +14,11 @@
 //! one, `consent_required` (whether a read of a vCon needs a consent
 //! record and a purpose; off while unset), and `analysis_sources` (`off`
 //! while unset, or `require`: whether storing a vCon needs each insight to
-//! name its dialog and vendor), and `live_retention` (`off` while unset, or
+//! name its dialog and vendor), `live_retention` (`off` while unset, or
 //! a period such as `7y`, `18m` or `90d`: how long a live vCon lives
-//! without a renewal).
+//! without a renewal), and `voice_metadata` (`off` while unset, or
+//! `require`: whether storing a vCon needs each audio recording to name its
+//! codec and sampling rate).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -49,12 +51,16 @@ pub enum Name {
     ConsentRequired,
     /// Whether storing a vCon needs each `analysis` entry to name the
     /// dialogs it came from and its vendor (`api::check_sources`). A
-    /// [`Sources`], `off` while unset.
+    /// [`Rule`], `off` while unset.
     AnalysisSources,
     /// How long a live vCon lives without a renewal: the purge sweep
     /// expires one older than this (`store::expire`). A
     /// [`LiveRetention`], `off` while unset.
     LiveRetention,
+    /// Whether storing a vCon needs each audio `recording` dialog to carry
+    /// the `voice_signal` entry with a codec and a sampling rate
+    /// (`api::check_stored`). A [`Rule`], `off` while unset.
+    VoiceMetadata,
 }
 
 /// What `live_retention` holds.
@@ -136,31 +142,31 @@ impl LiveRetention {
     }
 }
 
-/// What `analysis_sources` holds.
+/// What `analysis_sources` and `voice_metadata` hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Sources {
-    /// No check of the `analysis` of a vCon stored.
+pub enum Rule {
+    /// No check of what is stored.
     #[default]
     Off,
-    /// A vCon whose `analysis` has an entry without a source is refused.
+    /// A vCon that fails the check is refused.
     Require,
 }
 
-impl Sources {
+impl Rule {
     /// The value as a body, an answer and a stored row write it.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Sources::Off => "off",
-            Sources::Require => "require",
+            Rule::Off => "off",
+            Rule::Require => "require",
         }
     }
 
     /// The value written exactly as `text`.
-    fn parse(text: &str) -> Option<Sources> {
-        [Sources::Off, Sources::Require]
+    fn parse(text: &str) -> Option<Rule> {
+        [Rule::Off, Rule::Require]
             .into_iter()
-            .find(|sources| sources.as_str() == text)
+            .find(|rule| rule.as_str() == text)
     }
 }
 
@@ -171,8 +177,8 @@ pub enum Value {
     Flag(bool),
     /// A limit's value.
     Seconds(u32),
-    /// `analysis_sources`'s value.
-    Sources(Sources),
+    /// The value of `analysis_sources` and of `voice_metadata`.
+    Rule(Rule),
     /// `live_retention`'s value.
     Live(LiveRetention),
 }
@@ -183,8 +189,8 @@ pub enum SettingError {
     /// A name outside [`Name::ALL`].
     UnknownName,
     /// A value that is not a flag for a masking name, a whole number for a
-    /// limit, or `off` or `require` for `analysis_sources`, or a change
-    /// that is not an object of names.
+    /// limit, `off` or `require` for `analysis_sources` or `voice_metadata`,
+    /// or a change that is not an object of names.
     BadValue,
     /// A limit outside [`IDLE_SECONDS`] or [`ABSOLUTE_SECONDS`].
     OutOfBounds,
@@ -209,7 +215,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 11] = [
+    pub const ALL: [Name; 12] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -221,6 +227,7 @@ impl Name {
         Name::ConsentRequired,
         Name::AnalysisSources,
         Name::LiveRetention,
+        Name::VoiceMetadata,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -239,6 +246,7 @@ impl Name {
             Name::ConsentRequired => "consent_required",
             Name::AnalysisSources => "analysis_sources",
             Name::LiveRetention => "live_retention",
+            Name::VoiceMetadata => "voice_metadata",
         }
     }
 
@@ -254,7 +262,8 @@ impl Name {
             Name::Masking(_)
             | Name::ConsentRequired
             | Name::AnalysisSources
-            | Name::LiveRetention => None,
+            | Name::LiveRetention
+            | Name::VoiceMetadata => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -265,7 +274,9 @@ impl Name {
     #[must_use]
     pub fn read(self, text: &str) -> Option<Value> {
         let value = match self.bounds() {
-            None if self == Name::AnalysisSources => Value::Sources(Sources::parse(text)?),
+            None if matches!(self, Name::AnalysisSources | Name::VoiceMetadata) => {
+                Value::Rule(Rule::parse(text)?)
+            }
             None if self == Name::LiveRetention => Value::Live(LiveRetention::stored(text)?),
             None => Value::Flag(text.parse().ok()?),
             Some(bounds) => {
@@ -281,11 +292,11 @@ impl Name {
     /// The value a change's JSON holds for this name.
     fn taken(self, value: &serde_json::Value) -> Result<Value, SettingError> {
         let Some(bounds) = self.bounds() else {
-            if self == Name::AnalysisSources {
+            if matches!(self, Name::AnalysisSources | Name::VoiceMetadata) {
                 return value
                     .as_str()
-                    .and_then(Sources::parse)
-                    .map(Value::Sources)
+                    .and_then(Rule::parse)
+                    .map(Value::Rule)
                     .ok_or(SettingError::BadValue);
             }
             if self == Name::LiveRetention {
@@ -316,7 +327,7 @@ impl Value {
         match self {
             Value::Flag(flag) => flag.to_string(),
             Value::Seconds(seconds) => seconds.to_string(),
-            Value::Sources(sources) => sources.as_str().to_owned(),
+            Value::Rule(rule) => rule.as_str().to_owned(),
             Value::Live(live) => live.row(),
         }
     }
@@ -325,7 +336,7 @@ impl Value {
         match self {
             Value::Flag(flag) => flag.into(),
             Value::Seconds(seconds) => seconds.into(),
-            Value::Sources(sources) => sources.as_str().into(),
+            Value::Rule(rule) => rule.as_str().into(),
             Value::Live(live) => live.shown().into(),
         }
     }
@@ -349,9 +360,12 @@ pub struct Settings {
     /// Whether a read of a vCon needs a consent record and a purpose.
     consent_required: bool,
     /// Whether storing a vCon needs each insight to name its source.
-    analysis_sources: Sources,
+    analysis_sources: Rule,
     /// How long a live vCon lives without a renewal.
     live_retention: LiveRetention,
+    /// Whether storing a vCon needs each audio recording to name its codec
+    /// and sampling rate.
+    voice_metadata: Rule,
 }
 
 impl Default for Settings {
@@ -362,8 +376,9 @@ impl Default for Settings {
             idle: *IDLE_SECONDS.end(),
             absolute: *ABSOLUTE_SECONDS.end(),
             consent_required: false,
-            analysis_sources: Sources::Off,
+            analysis_sources: Rule::Off,
             live_retention: LiveRetention::Off,
+            voice_metadata: Rule::Off,
         }
     }
 }
@@ -377,8 +392,9 @@ impl Settings {
             Name::SessionIdle => Value::Seconds(self.idle),
             Name::SessionAbsolute => Value::Seconds(self.absolute),
             Name::ConsentRequired => Value::Flag(self.consent_required),
-            Name::AnalysisSources => Value::Sources(self.analysis_sources),
+            Name::AnalysisSources => Value::Rule(self.analysis_sources),
             Name::LiveRetention => Value::Live(self.live_retention),
+            Name::VoiceMetadata => Value::Rule(self.voice_metadata),
         }
     }
 
@@ -393,19 +409,23 @@ impl Settings {
             (Name::SessionIdle, Value::Seconds(seconds)) => self.idle = seconds,
             (Name::SessionAbsolute, Value::Seconds(seconds)) => self.absolute = seconds,
             (Name::ConsentRequired, Value::Flag(flag)) => self.consent_required = flag,
-            (Name::AnalysisSources, Value::Sources(sources)) => self.analysis_sources = sources,
+            (Name::AnalysisSources, Value::Rule(rule)) => self.analysis_sources = rule,
+            (Name::VoiceMetadata, Value::Rule(rule)) => self.voice_metadata = rule,
             (Name::LiveRetention, Value::Live(live)) => self.live_retention = live,
             // `Name::read` and `Name::taken` give each name its own kind.
             (
                 Name::Masking(_) | Name::ConsentRequired,
-                Value::Seconds(_) | Value::Sources(_) | Value::Live(_),
+                Value::Seconds(_) | Value::Rule(_) | Value::Live(_),
             )
             | (
                 Name::SessionIdle | Name::SessionAbsolute,
-                Value::Flag(_) | Value::Sources(_) | Value::Live(_),
+                Value::Flag(_) | Value::Rule(_) | Value::Live(_),
             )
-            | (Name::AnalysisSources, Value::Flag(_) | Value::Seconds(_) | Value::Live(_))
-            | (Name::LiveRetention, Value::Flag(_) | Value::Seconds(_) | Value::Sources(_)) => {}
+            | (
+                Name::AnalysisSources | Name::VoiceMetadata,
+                Value::Flag(_) | Value::Seconds(_) | Value::Live(_),
+            )
+            | (Name::LiveRetention, Value::Flag(_) | Value::Seconds(_) | Value::Rule(_)) => {}
         }
     }
 
@@ -527,8 +547,15 @@ impl Settings {
 
     /// Whether storing a vCon needs each insight to name its source.
     #[must_use]
-    pub fn analysis_sources(&self) -> Sources {
+    pub fn analysis_sources(&self) -> Rule {
         self.analysis_sources
+    }
+
+    /// Whether storing a vCon needs each audio recording to name its codec
+    /// and sampling rate.
+    #[must_use]
+    pub fn voice_metadata(&self) -> Rule {
+        self.voice_metadata
     }
 
     /// How long a live vCon lives without a renewal: `Off` while unset.
@@ -581,6 +608,7 @@ mod tests {
                 "consent_required",
                 "analysis_sources",
                 "live_retention",
+                "voice_metadata",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -636,6 +664,7 @@ mod tests {
                 "session.absolute_seconds": 28_800,
                 "consent_required": false,
                 "analysis_sources": "off",
+                "voice_metadata": "off",
                 "live_retention": "off",
             }),
             "every name with its value"
@@ -717,13 +746,13 @@ mod tests {
     fn analysis_sources_is_off_while_unset_and_takes_off_or_require() {
         assert_eq!(
             Settings::default().analysis_sources(),
-            Sources::Off,
+            Rule::Off,
             "off while unset"
         );
         let (on, changes) = Settings::default()
             .changed(&json!({ "analysis_sources": "require" }))
             .expect("a good change");
-        assert_eq!(on.analysis_sources(), Sources::Require, "set");
+        assert_eq!(on.analysis_sources(), Rule::Require, "set");
         assert_eq!(
             on.to_json()["analysis_sources"],
             json!("require"),
@@ -731,10 +760,7 @@ mod tests {
         );
         assert_eq!(
             changes,
-            vec![(
-                Name::AnalysisSources,
-                Some(Value::Sources(Sources::Require))
-            )],
+            vec![(Name::AnalysisSources, Some(Value::Rule(Rule::Require)))],
             "the row to write"
         );
         assert_eq!(
@@ -748,7 +774,7 @@ mod tests {
         assert_eq!(off, Settings::default(), "off is the default");
         assert_eq!(
             changes,
-            vec![(Name::AnalysisSources, Some(Value::Sources(Sources::Off)))],
+            vec![(Name::AnalysisSources, Some(Value::Rule(Rule::Off)))],
             "off is a row, as a masking flag set to its default is"
         );
         let (unset, changes) = on
@@ -761,9 +787,9 @@ mod tests {
     #[test]
     fn analysis_sources_reads_back_from_its_stored_row() {
         let stored = Settings::stored(&rows(&[("analysis_sources", "require")])).expect("a row");
-        assert_eq!(stored.analysis_sources(), Sources::Require, "require");
+        assert_eq!(stored.analysis_sources(), Rule::Require, "require");
         let stored = Settings::stored(&rows(&[("analysis_sources", "off")])).expect("a row");
-        assert_eq!(stored.analysis_sources(), Sources::Off, "off");
+        assert_eq!(stored.analysis_sources(), Rule::Off, "off");
         for bad in ["Require", "on", "true", "1", "", "require "] {
             assert!(
                 Settings::stored(&rows(&[("analysis_sources", bad)])).is_none(),
@@ -803,6 +829,70 @@ mod tests {
             Some(SettingError::BadValue),
             "a limit takes no word"
         );
+    }
+
+    #[test]
+    fn voice_metadata_is_off_while_unset_and_takes_off_or_require() {
+        assert_eq!(
+            Settings::default().voice_metadata(),
+            Rule::Off,
+            "off while unset"
+        );
+        let (on, changes) = Settings::default()
+            .changed(&json!({ "voice_metadata": "require" }))
+            .expect("a good change");
+        assert_eq!(on.voice_metadata(), Rule::Require, "set");
+        assert_eq!(
+            on.analysis_sources(),
+            Rule::Off,
+            "the other rule is its own"
+        );
+        assert_eq!(
+            on.to_json()["voice_metadata"],
+            json!("require"),
+            "shown as written"
+        );
+        assert_eq!(
+            changes,
+            vec![(Name::VoiceMetadata, Some(Value::Rule(Rule::Require)))],
+            "the row to write"
+        );
+        assert_eq!(
+            changes[0].1.map(Value::text).as_deref(),
+            Some("require"),
+            "stored as text"
+        );
+        let (unset, changes) = on
+            .changed(&json!({ "voice_metadata": null }))
+            .expect("a null");
+        assert_eq!(unset, Settings::default(), "the default again");
+        assert_eq!(changes, vec![(Name::VoiceMetadata, None)], "the row goes");
+    }
+
+    #[test]
+    fn voice_metadata_reads_back_from_its_stored_row_and_takes_only_the_two_words() {
+        let stored = Settings::stored(&rows(&[("voice_metadata", "require")])).expect("a row");
+        assert_eq!(stored.voice_metadata(), Rule::Require, "require");
+        assert_eq!(
+            stored.analysis_sources(),
+            Rule::Off,
+            "not the other setting"
+        );
+        for bad in ["Require", "on", "true", "", "require "] {
+            assert!(
+                Settings::stored(&rows(&[("voice_metadata", bad)])).is_none(),
+                "{bad:?} is damage"
+            );
+        }
+        for bad in [json!(true), json!(1), json!("Require"), json!(["off"])] {
+            assert_eq!(
+                Settings::default()
+                    .changed(&json!({ "voice_metadata": bad }))
+                    .err(),
+                Some(SettingError::BadValue),
+                "{bad} is not off or require"
+            );
+        }
     }
 
     #[test]

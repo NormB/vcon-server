@@ -1,7 +1,7 @@
 +++
 title = "Client examples"
 description = "Programs in curl, Python, TypeScript, Go and Rust that work through the HTTP API and MCP: store, gzip, list with a cursor, replace, legal hold, audit, admin and MCP calls, and delete."
-weight = 55
+weight = 56
 
 [extra]
 group = "reference"

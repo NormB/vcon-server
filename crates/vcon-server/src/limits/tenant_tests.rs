@@ -825,30 +825,64 @@ fn a_change_of_limits_keeps_the_consent_flag_and_a_flag_keeps_the_limits() {
 
 #[test]
 fn a_change_of_limits_keeps_analysis_sources_and_it_keeps_the_limits() {
-    use crate::settings::Sources;
+    use crate::settings::Rule;
     let now = Instant::now();
     let table = Arc::new(Table::new(HashMap::new(), now));
-    table.put_analysis_sources(tenant(1), Sources::Require);
+    table.put_analysis_sources(tenant(1), Rule::Require);
     table.put_consent(tenant(1), true);
     let limits = with(|l| l.vcons = Some(Setting::Value(3)));
     table.put(tenant(1), limits);
     let (found, _) = table.of(tenant(1), now);
     assert_eq!(
         found.analysis_sources,
-        Sources::Require,
+        Rule::Require,
         "left on by a change of limits"
     );
     assert!(found.consent_required, "the other setting stayed too");
     assert_eq!(found.vcons, limits.vcons, "and the limits are in force");
-    table.put_analysis_sources(tenant(1), Sources::Off);
+    table.put_analysis_sources(tenant(1), Rule::Off);
     let (found, _) = table.of(tenant(1), now);
-    assert_eq!(found.analysis_sources, Sources::Off, "put back off");
+    assert_eq!(found.analysis_sources, Rule::Off, "put back off");
     assert_eq!(found.vcons, limits.vcons, "the limits stayed");
-    table.put_analysis_sources(tenant(2), Sources::Require);
+    table.put_analysis_sources(tenant(2), Rule::Require);
     table.remove(tenant(2));
     assert_eq!(
         table.of(tenant(2), now).0.analysis_sources,
-        Sources::Off,
+        Rule::Off,
+        "a removed tenant keeps none"
+    );
+}
+
+#[test]
+fn a_change_of_limits_keeps_voice_metadata_and_it_keeps_the_other_settings() {
+    use crate::settings::Rule;
+    let now = Instant::now();
+    let table = Arc::new(Table::new(HashMap::new(), now));
+    table.put_voice_metadata(tenant(1), Rule::Require);
+    table.put_analysis_sources(tenant(1), Rule::Require);
+    let limits = with(|l| l.vcons = Some(Setting::Value(3)));
+    table.put(tenant(1), limits);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(
+        found.voice_metadata,
+        Rule::Require,
+        "left on by a change of limits"
+    );
+    assert_eq!(found.analysis_sources, Rule::Require, "the other stayed");
+    assert_eq!(found.vcons, limits.vcons, "and the limits are in force");
+    table.put_voice_metadata(tenant(1), Rule::Off);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(found.voice_metadata, Rule::Off, "put back off");
+    assert_eq!(
+        found.analysis_sources,
+        Rule::Require,
+        "without touching the other"
+    );
+    table.put_voice_metadata(tenant(2), Rule::Require);
+    table.remove(tenant(2));
+    assert_eq!(
+        table.of(tenant(2), now).0.voice_metadata,
+        Rule::Off,
         "a removed tenant keeps none"
     );
 }

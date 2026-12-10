@@ -6650,7 +6650,8 @@
               "https://vcon-server.com/problems/unknown-tool",
               "https://vcon-server.com/problems/unsupported-extension",
               "https://vcon-server.com/problems/unsupported-media-type",
-              "https://vcon-server.com/problems/uuid-mismatch"
+              "https://vcon-server.com/problems/uuid-mismatch",
+              "https://vcon-server.com/problems/voice-unspecified"
             ]
           },
           "title": {
@@ -7253,7 +7254,7 @@
       },
       "Settings": {
         "type": "object",
-        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed.",
+        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed. voice_metadata is off while unset, or require to refuse a stored vCon with an audio recording dialog that lacks a voice_signal with a codec and a sampling_rate_hz.",
         "required": [
           "masking.reader",
           "masking.producer",
@@ -7265,7 +7266,8 @@
           "session.absolute_seconds",
           "consent_required",
           "analysis_sources",
-          "live_retention"
+          "live_retention",
+          "voice_metadata"
         ],
         "additionalProperties": false,
         "properties": {
@@ -7312,6 +7314,13 @@
             "type": "string",
             "pattern": "^(off|[1-9][0-9]{0,8}[ymd])$",
             "description": "off while unset, or a period of 1 or more years, months or days (7y, 18m, 90d): a live vCon expires that long after the latest of its current version's store time, its last renewal and the time the setting was last set or changed, and is then deleted by the purge sweep. A held vCon never expires."
+          },
+          "voice_metadata": {
+            "type": "string",
+            "enum": [
+              "off",
+              "require"
+            ]
           }
         }
       },
@@ -7395,6 +7404,17 @@
               "null"
             ],
             "pattern": "^(off|[1-9][0-9]{0,8}[ymd])$"
+          },
+          "voice_metadata": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "off",
+              "require",
+              null
+            ]
           }
         }
       },
