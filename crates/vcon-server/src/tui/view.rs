@@ -15,13 +15,15 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::reveal::Part;
 use crate::tui::keys::{BINDINGS, binding};
-use crate::tui::state::{Action, Connection, Content, Listing, Revealed, Row, State, View};
+use crate::tui::state::{
+    Action, Connection, Consented, Content, Listing, Revealed, Row, State, View,
+};
 
 /// The smallest terminal a view is drawn in.
 const MIN_COLUMNS: u16 = 40;
 const MIN_LINES: u16 = 8;
 /// The offset every time on screen is in, as it is written beside them.
-const ZONE: &str = "UTC+00:00";
+pub(crate) const ZONE: &str = "UTC+00:00";
 /// The columns of a list row: the marker and the uuid, then each time, then
 /// the version.
 const UUID_COLUMNS: u16 = 38;
@@ -478,7 +480,10 @@ fn detail_text(state: &State, row: &Row) -> Vec<String> {
         Content::None | Content::Reading => lines.push("Reading the masked view...".to_owned()),
         Content::Failed(why) => {
             lines.push(format!("The masked view was not read: {why}."));
-            lines.push("Press r to try again.".to_owned());
+            // The keys are the prompt's while it is open: r would be typed.
+            if state.prompt.is_none() {
+                lines.push("Press r to try again.".to_owned());
+            }
         }
         Content::Ready(masked) => {
             lines.extend(masked.iter().cloned());
@@ -486,6 +491,21 @@ fn detail_text(state: &State, row: &Row) -> Vec<String> {
             lines.push(
                 "A reveal shows one part, recorded in the audit log; help has the keys.".to_owned(),
             );
+        }
+    }
+    match &state.consent {
+        None => {}
+        Some(Consented::Reading) => {
+            lines.push(String::new());
+            lines.push("Reading the consent record...".to_owned());
+        }
+        Some(Consented::Shown(shown)) => {
+            lines.push(String::new());
+            lines.extend(shown.iter().cloned());
+        }
+        Some(Consented::Failed(why)) => {
+            lines.push(String::new());
+            lines.push(format!("The consent record was not read: {why}."));
         }
     }
     match &state.revealed {
@@ -522,6 +542,16 @@ fn help(frame: &mut Frame<'_>, body: Rect) {
 /// last request, or where the selection is and when the list was read.
 /// [`fitted`] makes lines of them.
 fn notice(state: &State) -> Vec<String> {
+    if let Some(prompt) = &state.prompt {
+        let mut parts = vec![format!(
+            "Purpose of this read, then Enter: {}_",
+            prompt.text
+        )];
+        if let Some(note) = &prompt.note {
+            parts.push(note.clone());
+        }
+        return parts;
+    }
     if let Some(notice) = &state.notice {
         return vec![notice.clone()];
     }
@@ -575,6 +605,11 @@ fn hints(state: &State, columns: usize) -> String {
 /// whose key acts in the state ([`State::acts`]). A screen with nothing to
 /// select names no key that selects.
 fn state_hints(state: &State) -> Vec<String> {
+    if state.prompt.is_some() {
+        return ["Enter read", "Esc cancel", "Ctrl-C quit"]
+            .map(str::to_owned)
+            .to_vec();
+    }
     let actions: &[Action] = match state.view {
         View::List => &[
             Action::Down,
@@ -595,6 +630,7 @@ fn state_hints(state: &State) -> Vec<String> {
             Action::Reveal(Part::Analysis),
             Action::Reveal(Part::Links),
             Action::Reveal(Part::All),
+            Action::Consent,
             Action::PageDown,
             Action::PageUp,
             Action::Refresh,

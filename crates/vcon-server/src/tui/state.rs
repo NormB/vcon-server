@@ -7,7 +7,9 @@ use std::fmt;
 use serde::Deserialize;
 use time::OffsetDateTime;
 
+use crate::consent::{self, MOST_PURPOSE_LENGTH};
 use crate::reveal::Part;
+use crate::tui::client;
 
 /// What `GET /key` answers: the key in use.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -55,6 +57,8 @@ pub enum ApiError {
     Status(u16, Option<String>),
     /// The answer was not the JSON the API describes.
     Malformed(String),
+    /// A read of a vCon under consent was refused: which rule refused it.
+    Consent(ConsentRefusal),
 }
 
 impl std::error::Error for ApiError {}
@@ -71,11 +75,128 @@ impl fmt::Display for ApiError {
                 write!(f, "the server answered {status} ({title})")
             }
             ApiError::Status(status, None) => write!(f, "the server answered {status}"),
+            ApiError::Consent(refusal) => f.write_str(refusal.sentence()),
             ApiError::Malformed(why) => {
                 write!(f, "the server's answer could not be read: {why}")
             }
         }
     }
+}
+
+/// A refusal of a read of a vCon under consent: the four problems the
+/// server answers it with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentRefusal {
+    /// `purpose-required`: the tenant requires a purpose and none was sent.
+    PurposeRequired,
+    /// `purpose-not-allowed`: the vCon's record does not list the purpose.
+    PurposeNotAllowed,
+    /// `consent-required`: no record is in force.
+    ConsentRequired,
+    /// `consent-scope`: the record's scope does not allow the view.
+    ConsentScope,
+}
+
+impl ConsentRefusal {
+    /// The refusal a problem type names, if it is one of the four.
+    #[must_use]
+    pub fn of_type(kind: &str) -> Option<Self> {
+        match kind.rsplit('/').next()? {
+            "purpose-required" => Some(Self::PurposeRequired),
+            "purpose-not-allowed" => Some(Self::PurposeNotAllowed),
+            "consent-required" => Some(Self::ConsentRequired),
+            "consent-scope" => Some(Self::ConsentScope),
+            _ => None,
+        }
+    }
+
+    /// Whether stating another purpose may let the read through.
+    #[must_use]
+    pub fn wants_purpose(self) -> bool {
+        matches!(self, Self::PurposeRequired | Self::PurposeNotAllowed)
+    }
+
+    /// The refusal in words: what rule refused, and what to do.
+    #[must_use]
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Self::PurposeRequired => {
+                "the tenant requires a purpose for each read of a vCon (purpose-required)"
+            }
+            Self::PurposeNotAllowed => {
+                "the vCon's consent record does not list this purpose (purpose-not-allowed)"
+            }
+            Self::ConsentRequired => {
+                "no consent is in force for this vCon: it has no consent record, or the record was revoked or has expired (consent-required)"
+            }
+            Self::ConsentScope => {
+                "the vCon's consent record allows the masked view only (consent-scope)"
+            }
+        }
+    }
+}
+
+/// What the prompt for a purpose says when the text is not one token.
+pub const PURPOSE_INVALID: &str =
+    "A purpose is one word of 1 to 64 characters: a to z, 0 to 9, underscore, dot or hyphen.";
+
+/// A vCon's consent record, as `GET /vcons/{uuid}/consent` answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConsentRecord {
+    /// What the vCon may be read for.
+    pub purposes: Vec<String>,
+    /// `summary` (the masked view only) or `full`.
+    pub scope: String,
+    /// When the grant ends, RFC 3339 in UTC, if it does.
+    pub expires_at: Option<String>,
+    /// Who or what granted it, as its setter wrote it.
+    pub granted_by: Option<String>,
+    /// When the record was revoked, RFC 3339 in UTC, if it was.
+    pub revoked_at: Option<String>,
+}
+
+/// A key typed at the prompt for a purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    /// A character of the purpose.
+    Char(char),
+    /// Erase the last character.
+    Erase,
+    /// State the purpose and read again.
+    Submit,
+    /// Leave the refusal shown and read nothing.
+    Cancel,
+}
+
+/// What a retried read is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retry {
+    /// The masked view of the vCon open.
+    Masked,
+    /// A reveal of this part of the vCon open.
+    Reveal(Part),
+}
+
+/// The prompt for a purpose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    /// What has been typed.
+    pub text: String,
+    /// The read that goes again once a purpose is stated.
+    pub retry: Retry,
+    /// Why the text typed was not taken, if it was not.
+    pub note: Option<String>,
+}
+
+/// The consent record of the vCon open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Consented {
+    /// `GET /vcons/{uuid}/consent` is in flight.
+    Reading,
+    /// The record as the lines the detail view shows.
+    Shown(Vec<String>),
+    /// The record was not read: why.
+    Failed(String),
 }
 
 /// Whether the server has answered for the key.
@@ -141,6 +262,9 @@ pub enum Action {
     /// Reveal a part of the vCon open: ask the server for it as a reveal
     /// of that part, which the audit log records, and show it.
     Reveal(Part),
+    /// Show the consent record of the vCon open, read as
+    /// `GET /vcons/{uuid}/consent`, which the audit log records.
+    Consent,
 }
 
 /// The masked view of the vCon open in the detail view.
@@ -184,6 +308,11 @@ pub enum Event {
     /// `GET /vcons/{uuid}?reveal=<part>` finished for this uuid and part:
     /// the part as text.
     Revealed(String, Part, Result<String, ApiError>),
+    /// `GET /vcons/{uuid}/consent` finished for this uuid: the record, or
+    /// none when the vCon has none.
+    Consent(String, Result<Option<ConsentRecord>, ApiError>),
+    /// A key typed at the prompt for a purpose.
+    Type(Typed),
 }
 
 /// A request for the caller to make; its answer comes back as an [`Event`].
@@ -193,10 +322,12 @@ pub enum Effect {
     FetchKey,
     /// `GET /vcons`, from this cursor or from the start.
     FetchPage(Option<String>),
-    /// `GET /vcons/{uuid}?view=masked`.
-    FetchMasked(String),
-    /// `GET /vcons/{uuid}?reveal=<part>`.
-    FetchReveal(String, Part),
+    /// `GET /vcons/{uuid}?view=masked`, with the purpose stated so far.
+    FetchMasked(String, Option<String>),
+    /// `GET /vcons/{uuid}?reveal=<part>`, with the purpose stated so far.
+    FetchReveal(String, Part, Option<String>),
+    /// `GET /vcons/{uuid}/consent`.
+    FetchConsent(String),
 }
 
 /// The lines a frame takes around the list's rows: the status line, the
@@ -243,6 +374,15 @@ pub struct State {
     /// The first line of the detail view shown, for a text longer than
     /// the screen.
     pub scroll: usize,
+    /// The purpose the operator stated for reads of vCons, kept until the
+    /// UI ends: each read after it carries it.
+    pub purpose: Option<String>,
+    /// The prompt for a purpose, while a read refused for want of one
+    /// waits for it.
+    pub prompt: Option<Prompt>,
+    /// The consent record of the vCon open, once asked for. It is dropped
+    /// with the revealed part.
+    pub consent: Option<Consented>,
 }
 
 impl State {
@@ -268,6 +408,9 @@ impl State {
             content: Content::None,
             revealed: None,
             scroll: 0,
+            purpose: None,
+            prompt: None,
+            consent: None,
         };
         (state, vec![Effect::FetchKey])
     }
@@ -297,12 +440,17 @@ impl State {
     /// state. The footer names only keys that act.
     #[must_use]
     pub fn acts(&self, action: Action) -> bool {
+        // While a prompt for a purpose is open the keys are text: only
+        // Ctrl-C acts.
+        if self.prompt.is_some() {
+            return action == Action::Quit;
+        }
         match (self.view, action) {
             (_, Action::Quit | Action::Help) | (View::Help | View::Detail, Action::Back) => true,
             (View::Help, _)
-            | (View::List, Action::Back | Action::Reveal(_))
+            | (View::List, Action::Back | Action::Reveal(_) | Action::Consent)
             | (View::Detail, Action::Open) => false,
-            (View::Detail, Action::Reveal(_)) => {
+            (View::Detail, Action::Reveal(_) | Action::Consent) => {
                 matches!(self.content, Content::Ready(_)) && self.detail_row().is_some()
             }
             (View::Detail, Action::PageDown) => self.scroll < self.scroll_most(),
@@ -383,6 +531,11 @@ impl State {
                 self.reveal_arrived(&uuid, part, answer);
                 Vec::new()
             }
+            Event::Consent(uuid, answer) => {
+                self.consent_arrived(&uuid, answer, now);
+                Vec::new()
+            }
+            Event::Type(typed) => self.typed(typed),
         }
     }
 
@@ -452,11 +605,15 @@ impl State {
 
     /// Applies a key press.
     fn act(&mut self, action: Action) -> Vec<Effect> {
+        // A prompt for a purpose takes the keys: only quitting gets past it.
+        if self.prompt.is_some() && action != Action::Quit {
+            return Vec::new();
+        }
         match (self.view, action) {
             (_, Action::Quit) => self.quit = true,
             (View::Help, Action::Help | Action::Back) => self.view = self.behind_help,
             (View::Help, _)
-            | (View::List, Action::Back | Action::Reveal(_))
+            | (View::List, Action::Back | Action::Reveal(_) | Action::Consent)
             | (View::Detail, Action::Open) => {}
             (view, Action::Help) => {
                 self.behind_help = view;
@@ -468,6 +625,7 @@ impl State {
                 self.drop_revealed();
             }
             (View::Detail, Action::Reveal(part)) => return self.reveal(part),
+            (View::Detail, Action::Consent) => return self.consent_read(),
             (View::Detail, Action::PageDown) => {
                 let page = Self::page_lines(self.size.1);
                 self.scroll = self.scroll.saturating_add(page).min(self.scroll_most());
@@ -483,7 +641,7 @@ impl State {
                         && let Some(uuid) = self.detail.clone()
                     {
                         self.content = Content::Reading;
-                        effects.push(Effect::FetchMasked(uuid));
+                        effects.push(Effect::FetchMasked(uuid, self.purpose.clone()));
                     }
                 }
                 return effects;
@@ -536,7 +694,7 @@ impl State {
         self.detail = Some(uuid.clone());
         self.content = Content::Reading;
         self.drop_revealed();
-        vec![Effect::FetchMasked(uuid)]
+        vec![Effect::FetchMasked(uuid, self.purpose.clone())]
     }
 
     /// Asks for `part` of the vCon open, once its masked view is shown.
@@ -549,7 +707,21 @@ impl State {
         };
         self.revealed = Some(Revealed::Reading(part));
         self.scroll_to_revealed();
-        vec![Effect::FetchReveal(uuid, part)]
+        vec![Effect::FetchReveal(uuid, part, self.purpose.clone())]
+    }
+
+    /// Asks for the consent record of the vCon open, once its masked view
+    /// is shown.
+    fn consent_read(&mut self) -> Vec<Effect> {
+        if !self.acts(Action::Consent) {
+            return Vec::new();
+        }
+        let Some(uuid) = self.detail.clone() else {
+            return Vec::new();
+        };
+        self.consent = Some(Consented::Reading);
+        self.scroll_to_revealed();
+        vec![Effect::FetchConsent(uuid)]
     }
 
     /// Moves the view to the line above the part revealed, as far as the
@@ -564,6 +736,8 @@ impl State {
     /// Drops the revealed text and goes back to the top of the view.
     fn drop_revealed(&mut self) {
         self.revealed = None;
+        self.consent = None;
+        self.prompt = None;
         self.scroll = 0;
     }
 
@@ -580,7 +754,10 @@ impl State {
         if self.showing(uuid) && self.content == Content::Reading {
             self.content = match answer {
                 Ok(lines) => Content::Ready(lines),
-                Err(error) => Content::Failed(error.to_string()),
+                Err(error) => {
+                    self.ask_purpose(&error, Retry::Masked);
+                    Content::Failed(error.to_string())
+                }
             };
         }
     }
@@ -590,10 +767,89 @@ impl State {
         if self.showing(uuid) && self.revealed == Some(Revealed::Reading(part)) {
             self.revealed = Some(match answer {
                 Ok(text) => Revealed::Shown(part, text),
-                Err(error) => Revealed::Failed(part, error.to_string()),
+                Err(error) => {
+                    self.ask_purpose(&error, Retry::Reveal(part));
+                    Revealed::Failed(part, error.to_string())
+                }
             });
             self.scroll_to_revealed();
         }
+    }
+
+    /// The consent record of the vCon open arrived: it is shown if it is
+    /// the one awaited, with its state at `now`.
+    fn consent_arrived(
+        &mut self,
+        uuid: &str,
+        answer: Result<Option<ConsentRecord>, ApiError>,
+        now: OffsetDateTime,
+    ) {
+        if self.showing(uuid) && self.consent == Some(Consented::Reading) {
+            self.consent = Some(match answer {
+                Ok(record) => Consented::Shown(client::consent_lines(record.as_ref(), now)),
+                Err(error) => Consented::Failed(error.to_string()),
+            });
+            self.scroll_to_revealed();
+        }
+    }
+
+    /// A read refused for want of a purpose the vCon's record lists asks
+    /// the operator for one, to read again with it.
+    fn ask_purpose(&mut self, error: &ApiError, retry: Retry) {
+        if let ApiError::Consent(refusal) = error
+            && refusal.wants_purpose()
+        {
+            self.prompt = Some(Prompt {
+                text: self.purpose.clone().unwrap_or_default(),
+                retry,
+                note: None,
+            });
+        }
+    }
+
+    /// Applies a typed key to the prompt for a purpose. Enter states the
+    /// purpose, if it is one token, and reads again with it; Esc leaves
+    /// the refusal shown and reads nothing.
+    fn typed(&mut self, typed: Typed) -> Vec<Effect> {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return Vec::new();
+        };
+        prompt.note = None;
+        match typed {
+            Typed::Char(c) => {
+                if !c.is_control() && prompt.text.chars().count() < MOST_PURPOSE_LENGTH {
+                    prompt.text.push(c);
+                }
+            }
+            Typed::Erase => {
+                prompt.text.pop();
+            }
+            Typed::Cancel => self.prompt = None,
+            Typed::Submit => {
+                if !consent::is_token(&prompt.text) {
+                    prompt.note = Some(PURPOSE_INVALID.to_owned());
+                    return Vec::new();
+                }
+                let (text, retry) = (prompt.text.clone(), prompt.retry);
+                self.prompt = None;
+                self.purpose = Some(text);
+                let Some(uuid) = self.detail.clone() else {
+                    return Vec::new();
+                };
+                match retry {
+                    Retry::Masked => {
+                        self.content = Content::Reading;
+                        return vec![Effect::FetchMasked(uuid, self.purpose.clone())];
+                    }
+                    Retry::Reveal(part) => {
+                        self.revealed = Some(Revealed::Reading(part));
+                        self.scroll_to_revealed();
+                        return vec![Effect::FetchReveal(uuid, part, self.purpose.clone())];
+                    }
+                }
+            }
+        }
+        Vec::new()
     }
 
     /// The lines PgUp and PgDn move the detail view by, in a terminal of
@@ -796,7 +1052,7 @@ mod tests {
         );
         assert_eq!(
             effects,
-            [Effect::FetchMasked(row(1).uuid)],
+            [Effect::FetchMasked(row(1).uuid, None)],
             "the metadata is the list row's; the content is asked for masked"
         );
         press(&mut state, Action::Back);
@@ -1794,7 +2050,11 @@ mod tests {
     fn open_asks_for_the_masked_view_and_reads_it_until_it_arrives() {
         let mut state = listed(3, None);
         let effects = press(&mut state, Action::Open);
-        assert_eq!(effects, [Effect::FetchMasked(row(0).uuid)], "one request");
+        assert_eq!(
+            effects,
+            [Effect::FetchMasked(row(0).uuid, None)],
+            "one request"
+        );
         assert_eq!(state.content, Content::Reading, "being read");
         assert_eq!(state.revealed, None, "nothing revealed");
     }
@@ -1810,7 +2070,7 @@ mod tests {
         let effects = press(&mut state, Action::Reveal(Part::Parties));
         assert_eq!(
             effects,
-            [Effect::FetchReveal(row(1).uuid, Part::Parties)],
+            [Effect::FetchReveal(row(1).uuid, Part::Parties, None)],
             "a reveal of the parties"
         );
         assert_eq!(
@@ -1827,7 +2087,7 @@ mod tests {
             assert!(state.acts(Action::Reveal(part)), "{part:?} acts");
             assert_eq!(
                 press(&mut state, Action::Reveal(part)),
-                [Effect::FetchReveal(row(1).uuid, part)],
+                [Effect::FetchReveal(row(1).uuid, part, None)],
                 "{part:?}"
             );
         }
@@ -1984,7 +2244,7 @@ mod tests {
         let effects = press(&mut state, Action::Refresh);
         assert_eq!(state.revealed, None, "dropped");
         assert!(
-            effects.contains(&Effect::FetchMasked(row(1).uuid)),
+            effects.contains(&Effect::FetchMasked(row(1).uuid, None)),
             "{effects:?}"
         );
         assert!(effects.contains(&Effect::FetchPage(None)), "{effects:?}");
@@ -1998,7 +2258,7 @@ mod tests {
         assert_eq!(state.detail, Some(row(2).uuid), "the next vCon");
         assert_eq!(
             effects,
-            [Effect::FetchMasked(row(2).uuid)],
+            [Effect::FetchMasked(row(2).uuid, None)],
             "its masked view"
         );
         assert_eq!(state.revealed, None, "dropped");
@@ -2072,5 +2332,348 @@ mod tests {
             (0, Some(row(1).uuid)),
             "unmoved"
         );
+    }
+
+    // Reading under consent: the prompt for a purpose, the readable
+    // refusals and the consent record.
+
+    use super::{ConsentRecord, ConsentRefusal, Consented, Prompt, Retry, Typed};
+
+    /// The second vCon open, its masked view refused with `refusal`.
+    fn refused_under_consent(refusal: ConsentRefusal) -> State {
+        let mut state = listed(3, None);
+        press(&mut state, Action::Down);
+        press(&mut state, Action::Open);
+        state.step(
+            Event::Masked(row(1).uuid, Err(ApiError::Consent(refusal))),
+            NOW,
+        );
+        state
+    }
+
+    fn typed(state: &mut State, text: &str) {
+        for c in text.chars() {
+            state.step(Event::Type(Typed::Char(c)), NOW);
+        }
+    }
+
+    fn submit(state: &mut State) -> Vec<Effect> {
+        state.step(Event::Type(Typed::Submit), NOW)
+    }
+
+    #[test]
+    fn a_masked_view_refused_for_want_of_a_purpose_opens_the_prompt_and_reads_nothing() {
+        let state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        assert_eq!(
+            state.prompt,
+            Some(Prompt {
+                text: String::new(),
+                retry: Retry::Masked,
+                note: None
+            }),
+            "the prompt is open, empty, for the masked view"
+        );
+        assert!(
+            matches!(&state.content, Content::Failed(why) if why.contains("purpose-required")),
+            "the refusal stays shown in words: {:?}",
+            state.content
+        );
+    }
+
+    #[test]
+    fn a_purpose_typed_and_entered_reads_the_masked_view_again_with_it() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        typed(&mut state, "support");
+        let effects = submit(&mut state);
+        assert_eq!(
+            effects,
+            [Effect::FetchMasked(row(1).uuid, Some("support".to_owned()))],
+            "the same read, with the purpose"
+        );
+        assert_eq!(state.prompt, None, "the prompt is closed");
+        assert_eq!(state.content, Content::Reading, "being read again");
+        assert_eq!(state.purpose.as_deref(), Some("support"), "remembered");
+    }
+
+    #[test]
+    fn the_purpose_is_sent_with_every_later_read_until_the_ui_ends() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        typed(&mut state, "support");
+        submit(&mut state);
+        state.step(Event::Masked(row(1).uuid, Ok(summary())), NOW);
+        assert_eq!(
+            press(&mut state, Action::Reveal(Part::Parties)),
+            [Effect::FetchReveal(
+                row(1).uuid,
+                Part::Parties,
+                Some("support".to_owned())
+            )],
+            "a reveal"
+        );
+        press(&mut state, Action::Back);
+        assert_eq!(
+            press(&mut state, Action::Open),
+            [Effect::FetchMasked(row(1).uuid, Some("support".to_owned()))],
+            "another opening, after leaving the detail view"
+        );
+    }
+
+    #[test]
+    fn a_purpose_that_is_not_one_token_is_refused_by_the_prompt_and_nothing_is_sent() {
+        for bad in ["", "Two Words", "UPPER", "a/b", "caf\u{e9}"] {
+            let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+            typed(&mut state, bad);
+            assert_eq!(submit(&mut state), [], "{bad:?}: no request");
+            let prompt = state.prompt.as_ref().expect("the prompt stays");
+            assert!(prompt.note.is_some(), "{bad:?}: it says why");
+            assert_eq!(state.purpose, None, "{bad:?}: nothing is remembered");
+        }
+    }
+
+    #[test]
+    fn the_prompt_takes_at_most_the_longest_purpose_and_erases_the_last_character() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        typed(&mut state, &"a".repeat(70));
+        assert_eq!(
+            state.prompt.as_ref().map(|p| p.text.len()),
+            Some(64),
+            "64 characters, no more"
+        );
+        state.step(Event::Type(Typed::Erase), NOW);
+        assert_eq!(
+            state.prompt.as_ref().map(|p| p.text.len()),
+            Some(63),
+            "one erased"
+        );
+    }
+
+    #[test]
+    fn esc_at_the_prompt_leaves_the_refusal_shown_and_reads_nothing() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        typed(&mut state, "supp");
+        let effects = state.step(Event::Type(Typed::Cancel), NOW);
+        assert_eq!(effects, [], "no request");
+        assert_eq!(state.prompt, None, "the prompt is closed");
+        assert_eq!(state.purpose, None, "nothing is remembered");
+        assert!(
+            matches!(state.content, Content::Failed(_)),
+            "the refusal stays"
+        );
+        assert_eq!(
+            press(&mut state, Action::Refresh),
+            [
+                Effect::FetchPage(None),
+                Effect::FetchMasked(row(1).uuid, None)
+            ],
+            "r reads again, and asks again if refused again"
+        );
+    }
+
+    #[test]
+    fn while_the_prompt_is_open_a_key_is_text_and_only_quitting_acts() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        for action in [
+            Action::Back,
+            Action::Refresh,
+            Action::Reveal(Part::All),
+            Action::Consent,
+            Action::Help,
+            Action::Down,
+        ] {
+            assert!(!state.acts(action), "{action:?} does not act at the prompt");
+            assert_eq!(press(&mut state, action), [], "{action:?}: no request");
+            assert!(state.prompt.is_some(), "{action:?}: the prompt stays");
+        }
+        assert!(state.acts(Action::Quit), "Ctrl-C acts");
+        press(&mut state, Action::Quit);
+        assert!(state.quit, "and quits");
+    }
+
+    #[test]
+    fn a_reveal_refused_for_a_purpose_the_record_does_not_list_asks_again_with_the_old_one() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        typed(&mut state, "marketing");
+        submit(&mut state);
+        state.step(Event::Masked(row(1).uuid, Ok(summary())), NOW);
+        press(&mut state, Action::Reveal(Part::Dialog));
+        state.step(
+            Event::Revealed(
+                row(1).uuid,
+                Part::Dialog,
+                Err(ApiError::Consent(ConsentRefusal::PurposeNotAllowed)),
+            ),
+            NOW,
+        );
+        let prompt = state.prompt.clone().expect("asked again");
+        assert_eq!(
+            prompt.text, "marketing",
+            "the purpose refused is there to edit"
+        );
+        assert_eq!(
+            prompt.retry,
+            Retry::Reveal(Part::Dialog),
+            "the reveal is retried"
+        );
+        assert!(
+            matches!(&state.revealed, Some(Revealed::Failed(Part::Dialog, why))
+                if why.contains("does not list this purpose")),
+            "the reason is in words: {:?}",
+            state.revealed
+        );
+        for _ in 0..9 {
+            state.step(Event::Type(Typed::Erase), NOW);
+        }
+        typed(&mut state, "support");
+        assert_eq!(
+            submit(&mut state),
+            [Effect::FetchReveal(
+                row(1).uuid,
+                Part::Dialog,
+                Some("support".to_owned())
+            )],
+            "the reveal again, with the new purpose"
+        );
+        assert_eq!(
+            state.revealed,
+            Some(Revealed::Reading(Part::Dialog)),
+            "being read"
+        );
+    }
+
+    #[test]
+    fn a_refusal_a_purpose_does_not_cure_opens_no_prompt_and_is_said_in_words() {
+        for (refusal, words) in [
+            (ConsentRefusal::ConsentRequired, "no consent is in force"),
+            (ConsentRefusal::ConsentScope, "allows the masked view only"),
+        ] {
+            let state = refused_under_consent(refusal);
+            assert_eq!(state.prompt, None, "{refusal:?}: no prompt");
+            assert!(
+                matches!(&state.content, Content::Failed(why) if why.contains(words)),
+                "{refusal:?}: {:?}",
+                state.content
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_for_a_vcon_no_longer_open_opens_no_prompt() {
+        let mut state = listed(3, None);
+        press(&mut state, Action::Open);
+        press(&mut state, Action::Down);
+        state.step(
+            Event::Masked(
+                row(0).uuid,
+                Err(ApiError::Consent(ConsentRefusal::PurposeRequired)),
+            ),
+            NOW,
+        );
+        assert_eq!(state.prompt, None, "the answer was for another vCon");
+    }
+
+    #[test]
+    fn leaving_the_detail_view_closes_the_prompt() {
+        let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
+        state.step(Event::Type(Typed::Cancel), NOW);
+        press(&mut state, Action::Back);
+        assert_eq!(state.prompt, None, "closed");
+        assert_eq!(state.view, View::List, "and back in the list");
+    }
+
+    fn record() -> ConsentRecord {
+        ConsentRecord {
+            purposes: vec!["support".to_owned()],
+            scope: "full".to_owned(),
+            expires_at: None,
+            granted_by: None,
+            revoked_at: None,
+        }
+    }
+
+    #[test]
+    fn c_asks_for_the_consent_record_of_the_vcon_open_and_shows_what_arrives() {
+        let mut state = opened();
+        let effects = press(&mut state, Action::Consent);
+        assert_eq!(effects, [Effect::FetchConsent(row(1).uuid)], "one request");
+        assert_eq!(state.consent, Some(Consented::Reading), "being read");
+        state.step(Event::Consent(row(1).uuid, Ok(Some(record()))), NOW);
+        assert!(
+            matches!(&state.consent, Some(Consented::Shown(lines))
+                if lines.iter().any(|l| l.contains("in force"))
+                    && lines.iter().any(|l| l.contains("support"))),
+            "the record, as lines: {:?}",
+            state.consent
+        );
+    }
+
+    #[test]
+    fn a_vcon_with_no_record_says_so_and_a_failed_read_says_why() {
+        let mut state = opened();
+        press(&mut state, Action::Consent);
+        state.step(Event::Consent(row(1).uuid, Ok(None)), NOW);
+        assert!(
+            matches!(&state.consent, Some(Consented::Shown(lines))
+                if lines.iter().any(|l| l.contains("no consent record was set"))),
+            "{:?}",
+            state.consent
+        );
+        press(&mut state, Action::Consent);
+        state.step(
+            Event::Consent(row(1).uuid, Err(ApiError::Status(403, None))),
+            NOW,
+        );
+        assert_eq!(
+            state.consent,
+            Some(Consented::Failed("the server answered 403".to_owned())),
+            "the failure"
+        );
+    }
+
+    #[test]
+    fn the_consent_key_works_only_where_the_masked_view_is_shown() {
+        let mut list = listed(3, None);
+        assert!(!list.acts(Action::Consent), "not in the list");
+        assert_eq!(press(&mut list, Action::Consent), [], "no request");
+        let mut reading = listed(3, None);
+        press(&mut reading, Action::Open);
+        assert!(!reading.acts(Action::Consent), "not while the view is read");
+        assert!(opened().acts(Action::Consent), "once the view is shown");
+    }
+
+    #[test]
+    fn a_consent_record_of_another_vcon_is_not_shown_and_leaving_drops_it() {
+        let mut state = opened();
+        press(&mut state, Action::Consent);
+        state.step(Event::Consent(row(0).uuid, Ok(Some(record()))), NOW);
+        assert_eq!(
+            state.consent,
+            Some(Consented::Reading),
+            "the answer was for another vCon"
+        );
+        state.step(Event::Consent(row(1).uuid, Ok(Some(record()))), NOW);
+        press(&mut state, Action::Back);
+        assert_eq!(state.consent, None, "dropped with the detail view");
+    }
+
+    #[test]
+    fn the_consent_record_states_when_it_expired_and_when_it_was_revoked() {
+        let mut expired = record();
+        expired.expires_at = Some("2026-11-01T00:00:00Z".to_owned());
+        let mut revoked = record();
+        revoked.revoked_at = Some("2026-11-02T03:04:05Z".to_owned());
+        for (record, words) in [
+            (expired, "expired 2026-11-01 00:00:00 UTC+00:00"),
+            (revoked, "revoked 2026-11-02 03:04:05 UTC+00:00"),
+        ] {
+            let mut state = opened();
+            press(&mut state, Action::Consent);
+            state.step(Event::Consent(row(1).uuid, Ok(Some(record))), NOW);
+            assert!(
+                matches!(&state.consent, Some(Consented::Shown(lines))
+                    if lines.iter().any(|l| l.contains(words))),
+                "{words}: {:?}",
+                state.consent
+            );
+        }
     }
 }

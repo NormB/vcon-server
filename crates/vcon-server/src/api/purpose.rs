@@ -21,15 +21,24 @@ pub(super) fn named(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
     }
     first
         .to_str()
-        .ok()
-        .filter(|text| consent::is_token(text))
+        .map_err(|_| Problem::PurposeRequired)
+        .and_then(token)
         .map(Some)
-        .ok_or(Problem::PurposeRequired)
+}
+
+/// `text` when it is one purpose token, else [`Problem::PurposeRequired`]:
+/// the one rule of the header and of the MCP tool's `purpose`.
+pub(crate) fn token(text: &str) -> Result<&str, Problem> {
+    if consent::is_token(text) {
+        Ok(text)
+    } else {
+        Err(Problem::PurposeRequired)
+    }
 }
 
 /// The problem a refusal of the record is answered as: no consent in
 /// force (no record, revoked, expired) is one problem.
-pub(super) fn problem_of(refusal: Refusal) -> Problem {
+fn problem_of(refusal: Refusal) -> Problem {
     match refusal {
         Refusal::NoRecord | Refusal::Revoked | Refusal::Expired => Problem::ConsentRequired,
         Refusal::PurposeNotAllowed => Problem::PurposeNotAllowed,
@@ -53,8 +62,19 @@ pub(super) async fn guard(
     if !admitted.limits.consent_required {
         return Ok(());
     }
+    decide(&admitted.store, uuid, purpose, view).await
+}
+
+/// The decision of a tenant that requires consent: the purpose must be
+/// named, and the record in force must list it and allow `view`.
+pub(crate) async fn decide(
+    store: &std::sync::Arc<crate::store::Store>,
+    uuid: uuid::Uuid,
+    purpose: Option<&str>,
+    view: View,
+) -> Result<(), Problem> {
     let purpose = purpose.ok_or(Problem::PurposeRequired)?.to_owned();
-    let store = admitted.store.clone();
+    let store = store.clone();
     blocking(move || store.consent_decision(uuid, &purpose, view))
         .await
         .map_err(failed)?

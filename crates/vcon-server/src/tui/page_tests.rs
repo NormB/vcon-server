@@ -17,7 +17,9 @@ use time::macros::datetime;
 use super::client;
 use super::keys::BINDINGS;
 use super::screens::Screen;
-use super::state::{Action, ApiError, Event, KeyInfo, Page, Row, State, View};
+use super::state::{
+    Action, ApiError, ConsentRefusal, Event, KeyInfo, Page, Row, State, Typed, View,
+};
 use super::view::{self, Theme};
 use crate::api::Problem;
 use crate::mcp::stdio;
@@ -384,6 +386,44 @@ fn an_answer_with_no_problem_document_is_shown_by_its_status_alone() {
     );
 }
 
+/// The detail view of a vCon whose masked view the server refused under
+/// consent for `refusal`.
+fn consent_refused(refusal: ConsentRefusal) -> State {
+    let mut state = press(listed(3, false), &[Action::Open]);
+    let uuid = state.detail.clone().expect("a vCon open");
+    state.step(Event::Masked(uuid, Err(ApiError::Consent(refusal))), NOW);
+    state
+}
+
+/// The prompt for a purpose, with `text` typed, and Enter pressed when
+/// `submit` says so.
+fn prompting(text: &str, submit: bool) -> State {
+    let mut state = consent_refused(ConsentRefusal::PurposeRequired);
+    for c in text.chars() {
+        state.step(Event::Type(Typed::Char(c)), NOW);
+    }
+    if submit {
+        state.step(Event::Type(Typed::Submit), NOW);
+    }
+    state
+}
+
+/// The detail view after the request for the consent record failed.
+fn consent_failed() -> State {
+    let mut state = press(listed(3, false), &[Action::Open]);
+    let uuid = state.detail.clone().expect("a vCon open");
+    state.step(
+        Event::Masked(uuid.clone(), Ok(vec!["Masked view".to_owned()])),
+        NOW,
+    );
+    state.step(Event::Action(Action::Consent), NOW);
+    state.step(
+        Event::Consent(uuid, Err(client::no_answer(client::TIMEOUT))),
+        NOW,
+    );
+    state
+}
+
 /// What the screen says in each state in which something is wrong.
 fn screen_failures() -> Vec<String> {
     let mut next_page_failed = press(listed(3, true), &[Action::More]);
@@ -410,6 +450,13 @@ fn screen_failures() -> Vec<String> {
         said(&keyed(Some("8c41f2d9a07e4b5c9d13e6f0a2b4c7d8"), &["write"])),
         said(&next_page_failed),
         said(&gone),
+        said(&consent_refused(ConsentRefusal::PurposeRequired)),
+        said(&consent_refused(ConsentRefusal::PurposeNotAllowed)),
+        said(&consent_refused(ConsentRefusal::ConsentRequired)),
+        said(&consent_refused(ConsentRefusal::ConsentScope)),
+        said(&prompting("support", false)),
+        said(&prompting("Two Words", true)),
+        said(&consent_failed()),
         frame(&listed(3, false), 39, 8)
             .iter()
             .map(|line| line.trim())
@@ -1767,14 +1814,14 @@ const MOVES: [Action; 6] = [
 ];
 
 #[test]
-fn the_code_lists_35_screens_with_a_name_and_a_title_each() {
+fn the_code_lists_37_screens_with_a_name_and_a_title_each() {
     let names: BTreeSet<&str> = Screen::ALL.iter().map(|s| s.name()).collect();
     let titles: BTreeSet<&str> = Screen::ALL.iter().map(|s| s.title()).collect();
     let anchors: BTreeSet<String> = Screen::ALL.iter().map(|s| anchor(s.title())).collect();
-    assert_eq!(Screen::ALL.len(), 35, "the screens the UI can draw");
-    assert_eq!(names.len(), 35, "a name each");
-    assert_eq!(titles.len(), 35, "a title each");
-    assert_eq!(anchors.len(), 35, "and a link target each");
+    assert_eq!(Screen::ALL.len(), 37, "the screens the UI can draw");
+    assert_eq!(names.len(), 37, "a name each");
+    assert_eq!(titles.len(), 37, "a title each");
+    assert_eq!(anchors.len(), 37, "and a link target each");
 }
 
 #[test]
@@ -1922,6 +1969,7 @@ fn the_failure_screens_are_the_ones_that_say_something_failed() {
             "server-error",
             "detail-failed",
             "detail-masked-failed",
+            "consent-refused",
             "reveal-failed"
         ],
         "a list, a masked view or a reveal that could not be read, or a notice above the keys"

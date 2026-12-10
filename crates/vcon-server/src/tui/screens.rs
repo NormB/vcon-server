@@ -12,7 +12,8 @@ use crate::reveal::Part;
 use crate::tui::client;
 use crate::tui::keys::{BINDINGS, Binding};
 use crate::tui::state::{
-    Action, ApiError, Content, Event, KeyInfo, Listing, Page, Revealed, Row, State, View,
+    Action, ApiError, ConsentRecord, ConsentRefusal, Content, Event, KeyInfo, Listing, Page,
+    Revealed, Row, State, View,
 };
 
 /// When the screens were read.
@@ -69,6 +70,10 @@ pub enum Screen {
     DetailReading,
     /// The detail view of a masked view that was not read.
     DetailMaskedFailed,
+    /// The detail view of a masked view the server refused under consent.
+    ConsentRefused,
+    /// The detail view with the vCon's consent record shown.
+    Consent,
     /// A reveal in flight.
     Revealing,
     /// The parties revealed.
@@ -99,7 +104,7 @@ pub enum Screen {
 
 impl Screen {
     /// Every screen, in the order the page describes them.
-    pub const ALL: [Screen; 35] = [
+    pub const ALL: [Screen; 37] = [
         Screen::List,
         Screen::ListEnd,
         Screen::ListOne,
@@ -122,6 +127,8 @@ impl Screen {
         Screen::DetailFailed,
         Screen::DetailReading,
         Screen::DetailMaskedFailed,
+        Screen::ConsentRefused,
+        Screen::Consent,
         Screen::Revealing,
         Screen::RevealParties,
         Screen::RevealSubject,
@@ -162,6 +169,8 @@ impl Screen {
             Screen::DetailFailed => "The detail after a list that was not read",
             Screen::DetailReading => "The detail while the masked view is read",
             Screen::DetailMaskedFailed => "A masked view that was not read",
+            Screen::ConsentRefused => "A masked view refused under consent",
+            Screen::Consent => "The consent record",
             Screen::Revealing => "A reveal being read",
             Screen::RevealParties => "The parties revealed",
             Screen::RevealSubject => "The subject revealed",
@@ -213,6 +222,8 @@ impl Screen {
             Screen::DetailFailed => "detail-failed",
             Screen::DetailReading => "detail-reading",
             Screen::DetailMaskedFailed => "detail-masked-failed",
+            Screen::ConsentRefused => "consent-refused",
+            Screen::Consent => "consent",
             Screen::Revealing => "revealing",
             Screen::RevealParties => "reveal-parties",
             Screen::RevealSubject => "reveal-subject",
@@ -236,6 +247,8 @@ impl Screen {
             | Screen::Detail
             | Screen::Help
             | Screen::DetailMaskedFailed
+            | Screen::ConsentRefused
+            | Screen::Consent
             | Screen::Revealing
             | Screen::RevealParties
             | Screen::RevealSubject
@@ -291,6 +304,19 @@ impl Screen {
                 let older = client::masked_answer(200, "application/vcon", SHOWN_VCON.as_bytes())
                     .expect_err("the whole vCon is not the masked view");
                 state.step(Event::Masked(uuid, Err(older)), NOW);
+                state
+            }
+            Screen::ConsentRefused => {
+                let mut state = press(shown_list(), &[Action::Open]);
+                let uuid = state.detail.clone().expect("a vCon open");
+                let refusal = ApiError::Consent(ConsentRefusal::ConsentRequired);
+                state.step(Event::Masked(uuid, Err(refusal)), NOW);
+                state
+            }
+            Screen::Consent => {
+                let mut state = press(shown_detail(), &[Action::Consent]);
+                let uuid = state.detail.clone().expect("a vCon open");
+                state.step(Event::Consent(uuid, Ok(Some(shown_consent()))), NOW);
                 state
             }
             Screen::Revealing => press(shown_detail(), &[Action::Reveal(Part::Parties)]),
@@ -452,5 +478,17 @@ pub fn shown_row(n: u64) -> Row {
         stored_at: time(stored),
         updated_at: time(updated),
         version: format!("{mix:016x}{:016x}", mix.rotate_left(7)),
+    }
+}
+
+/// The consent record the consent screen shows: in force at [`NOW`], listing
+/// two purposes, with its end and who granted it.
+pub fn shown_consent() -> ConsentRecord {
+    ConsentRecord {
+        purposes: vec!["support".to_owned(), "quality".to_owned()],
+        scope: "full".to_owned(),
+        expires_at: Some("2027-06-30T00:00:00Z".to_owned()),
+        granted_by: Some("renewal call consent, 2026-11-09".to_owned()),
+        revoked_at: None,
     }
 }

@@ -354,6 +354,27 @@ fn a_live_vcon_expires_only_when_a_tenant_asks_and_the_page_says_so() {
 }
 
 #[test]
+fn the_mcp_tool_the_console_and_the_terminal_ui_state_a_purpose_and_the_page_says_so() {
+    let page = read(&root().join(PAGE)).to_lowercase();
+    for stale in [
+        "send no purpose",
+        "sends no purpose",
+        "takes no purpose",
+        "send none",
+    ] {
+        assert!(
+            !page.contains(stale),
+            "{PAGE} still says {stale:?}: the MCP tool, the console and the terminal UI state a purpose"
+        );
+    }
+    let gaps = section(&page, &GAPS_HEADING.to_lowercase()).join("\n");
+    assert!(
+        gaps.contains("purpose") && gaps.contains("vcon_get") && gaps.contains("console"),
+        "{GAPS_HEADING:?} does not say how the MCP tool, the console and the terminal UI read under consent"
+    );
+}
+
+#[test]
 fn no_audit_record_names_the_purpose_of_a_read_yet() {
     let mut sources = Vec::new();
     collect(&root().join("crates/vcon-server/src/audit"), &mut sources);

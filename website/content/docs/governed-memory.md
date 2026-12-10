@@ -42,10 +42,10 @@ table below to the audit actions and pages it names.
   with, not the purpose sent. Carrying the purpose adds a member to each
   leaf of the log's hash tree, which is a format change.
 - **Consent where the rule does not reach (9.1, 9.3).** The rule covers
-  `GET /vcons/{uuid}` and its masked view and reveals. The MCP tool
-  `vcon_get` is refused for a tenant that requires consent, because it
-  takes no purpose; the console and the terminal UI send none, so they
-  cannot read such a tenant's vCons. The legal routes, the list and the
+  `GET /vcons/{uuid}` and its masked view and reveals, and the MCP tool
+  `vcon_get`, which takes a `purpose` argument; the console and the
+  terminal UI ask the operator for a purpose when a read is refused
+  without one. The legal routes, the list and the
   search are not asked for a purpose. The roadmap plans a lawful basis
   stored with each vCon and checked at each read.
 - **Who signed what (9.5).** Signature checking is off unless the operator
@@ -97,7 +97,8 @@ purpose and be refused unless the record is in force, lists it, and has a
 scope that allows the view; the masked view and the reveals follow the
 record's scope. One piece is missing: the audit record does not carry the
 purpose, which would add a member to every leaf of the log's hash tree and
-so change a format. It is not built. The rule also does not reach the
-console, the terminal UI and the MCP tools, which send no purpose; see
+so change a format. It is not built. The MCP tool `vcon_get` (argument
+`purpose`), the console and the terminal UI each state a purpose for a
+tenant that requires consent, as `GET /vcons/{uuid}` does; see
 [reading under consent](@/docs/http-api.md#reading-under-consent) for what
 each does.

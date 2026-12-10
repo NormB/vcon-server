@@ -208,6 +208,34 @@ its own because the console marks the read it makes for one; see
 [reveals](@/docs/audit-logs.md#reveals) for what the marker does and does
 not do.
 
+### Open a vCon of a tenant that requires consent
+
+A tenant whose setting `consent_required` is on refuses a read that states
+no purpose. When the console's read of a vCon is refused for that, it shows
+a field, `Purpose of this read`, with the text `State the purpose of this
+read; it is kept until you sign out.` Type one word of 1 to 64 lower-case
+letters, digits, underscores, dots or hyphens, and choose **Read for this
+purpose**: the console reads again with that purpose in the `Purpose`
+header, and sends it with every later read of a vCon until you sign out or
+reload the page. **Cancel** leaves the refusal shown and reads nothing. The
+purpose is held in the page's memory only, as the key is.
+
+The other refusals are shown in words. `No consent is in force for this
+vCon` (`consent-required`) means it has no consent record, or the record
+was revoked or has expired; a key with the `write` scope can set one. `The
+vCon's consent record does not list this purpose` (`purpose-not-allowed`)
+shows the field again, to state another. `The vCon's consent record allows
+a summary only` (`consent-scope`) means the masked view is allowed and a
+Reveal or Download is not. The audit log records each refused read as the
+read it was; see
+[reading under consent](@/docs/http-api.md#reading-under-consent).
+
+Choose **Show consent record** beside an opened vCon to read its consent
+record: its state (in force, expired or revoked), purposes, scope, end and
+who granted it, or that it has none. The console reads it only when you
+choose, as `GET /vcons/{uuid}/consent`, which the audit log records as
+`consent_read`.
+
 ## Play a recording
 
 The player is new in 0.4.3: release 0.4.2 has no Play button and no player

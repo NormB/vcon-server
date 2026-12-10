@@ -1102,32 +1102,50 @@ mod read {
         );
     }
 
-    #[tokio::test]
-    async fn vcon_get_is_refused_while_the_tenant_requires_consent_and_the_refusal_is_recorded() {
-        let s = server().await;
-        store(&s, s.tenant, &body(UUID, "a call"));
-        let reader = s.key(&[Scope::Read]);
+    /// Sets the consent record of `UUID` as the store keeps it.
+    fn consent(s: &Server, record: &Value) {
+        let key = crate::access::parse(&s.key(&[Scope::Write])).expect("a key");
+        let record =
+            crate::consent::Consent::from_request(&serde_json::to_vec(record).expect("JSON"))
+                .expect("a record");
+        s.tenants
+            .store(s.tenant)
+            .expect("a store")
+            .set_consent(&StoreCaller { key }, UUID.parse().expect("uuid"), &record)
+            .expect("the record is kept");
+    }
+
+    fn require(s: &Server) {
         s.tenants
             .set_settings(Actor::Cli, s.tenant, &json!({"consent_required": true}))
             .expect("the setting");
+    }
+
+    #[tokio::test]
+    async fn vcon_get_without_a_purpose_is_refused_purpose_required_while_the_tenant_requires_consent()
+     {
+        let s = server().await;
+        store(&s, s.tenant, &body(UUID, "a call"));
+        consent(&s, &json!({"purposes": ["support"], "scope": "full"}));
+        let reader = s.key(&[Scope::Read]);
+        require(&s);
         let refused = problem_of(&s, &reader, "vcon_get", json!({"uuid": UUID})).await;
         assert_eq!(
             refused["type"],
-            named("consent-required"),
-            "the tool takes no purpose, so it cannot show consent"
+            named("purpose-required"),
+            "no purpose is the refusal the Purpose header's absence is"
         );
         let reads: Vec<Value> = s.tenant_log("read");
         assert!(
-            reads.iter().any(|r| r["status"] == 403),
-            "the refusal is recorded as a read with its status, as the gate \
-             records every refused tool call: {reads:?}"
+            reads.iter().any(|r| r["status"] == 400),
+            "the refusal is recorded as a read with its status: {reads:?}"
         );
         assert!(
             reads.iter().all(|r| r["status"] != 200),
             "no read was answered: {reads:?}"
         );
-        // The list names vCons and holds no content: `result` fails on a
-        // refusal, so a list that is answered is one that is not refused.
+        // The list names vCons and holds no content, and the legal read
+        // is not a consent read.
         result(&s, &reader, "vcon_list", json!({})).await;
         let legal = s.key(&[Scope::Legal]);
         let got = result(&s, &legal, "legal_get", json!({"uuid": UUID})).await;
@@ -1139,6 +1157,98 @@ mod read {
         assert_eq!(
             got["uuid"], UUID,
             "with the setting off the read is as before"
+        );
+    }
+
+    #[tokio::test]
+    async fn vcon_get_with_a_listed_purpose_reads_while_the_tenant_requires_consent() {
+        let s = server().await;
+        let original = body(UUID, "a call");
+        store(&s, s.tenant, &original);
+        consent(&s, &json!({"purposes": ["support"], "scope": "full"}));
+        require(&s);
+        let reader = s.key(&[Scope::Read]);
+        let got = result(
+            &s,
+            &reader,
+            "vcon_get",
+            json!({"uuid": UUID, "purpose": "support"}),
+        )
+        .await;
+        assert_eq!(
+            unfenced(got["vcon"].as_str().expect("text")).as_bytes(),
+            original.as_slice(),
+            "the vCon as stored"
+        );
+        let reads: Vec<Value> = s.tenant_log("read");
+        assert!(
+            reads
+                .iter()
+                .any(|r| r["status"] == 200 && r["target"] == UUID),
+            "the read is recorded: {reads:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn vcon_get_is_refused_as_the_record_says_and_each_refusal_is_recorded() {
+        let s = server().await;
+        store(&s, s.tenant, &body(UUID, "a call"));
+        let reader = s.key(&[Scope::Read]);
+        require(&s);
+        let args = json!({"uuid": UUID, "purpose": "support"});
+        let none = problem_of(&s, &reader, "vcon_get", args.clone()).await;
+        assert_eq!(none["type"], named("consent-required"), "no record");
+        consent(&s, &json!({"purposes": ["qa"], "scope": "full"}));
+        let other = problem_of(&s, &reader, "vcon_get", args.clone()).await;
+        assert_eq!(
+            other["type"],
+            named("purpose-not-allowed"),
+            "a purpose the record does not list"
+        );
+        consent(&s, &json!({"purposes": ["support"], "scope": "summary"}));
+        let narrow = problem_of(&s, &reader, "vcon_get", args.clone()).await;
+        assert_eq!(
+            narrow["type"],
+            named("consent-scope"),
+            "the tool returns the whole vCon, which a summary scope does not allow"
+        );
+        let reads = s.tenant_log("read");
+        assert_eq!(
+            reads.iter().filter(|r| r["status"] == 403).count(),
+            3,
+            "each refusal is recorded: {reads:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_purpose_that_is_not_a_token_is_refused_whether_or_not_consent_is_required() {
+        let s = server().await;
+        store(&s, s.tenant, &body(UUID, "a call"));
+        let reader = s.key(&[Scope::Read]);
+        for bad in ["Support", "", "two words", &"a".repeat(65)] {
+            let refused = problem_of(
+                &s,
+                &reader,
+                "vcon_get",
+                json!({"uuid": UUID, "purpose": bad}),
+            )
+            .await;
+            assert_eq!(
+                refused["type"],
+                named("purpose-required"),
+                "{bad:?} cannot be a purpose, as in the header"
+            );
+        }
+        let got = result(
+            &s,
+            &reader,
+            "vcon_get",
+            json!({"uuid": UUID, "purpose": "support"}),
+        )
+        .await;
+        assert_eq!(
+            got["uuid"], UUID,
+            "a tenant that does not require consent reads with any purpose"
         );
     }
 

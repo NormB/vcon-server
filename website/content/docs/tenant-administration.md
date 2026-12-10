@@ -89,9 +89,10 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 `consent_required` is the one setting that governs reads of vCons. While
 it is `true`, a read of a vCon with `GET /vcons/{uuid}` needs a `Purpose`
 header that the vCon's consent record lists, and a record in force, or it
-is refused; the MCP tool `vcon_get` is refused outright. Turn it on only
-when the vCons that tenants read have records, and when what reads them
-can send a purpose: the console and the terminal UI send none yet. The
+is refused; the MCP tool `vcon_get` is refused the same way unless it is
+given a `purpose` argument. Turn it on only when the vCons that tenants
+read have records. The console and the terminal UI ask the operator for a
+purpose when a read is refused without one. The
 rule, the refusals and what it does not cover are in
 [reading under consent](@/docs/http-api.md#reading-under-consent).
 

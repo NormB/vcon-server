@@ -8,7 +8,7 @@ problem_title = "The vCon has no consent in force: no record, revoked or expired
 
 ## When
 
-The tenant requires consent (its setting `consent_required` is on) and a read of the vCon finds no consent in force: the vCon has no consent record, its record was revoked, or its `expires_at` has come. The uuid is judged by its record alone, so a uuid that holds no vCon answers the same. The MCP tool `vcon_get` also answers this for such a tenant, whatever the record says, because it takes no purpose.
+The tenant requires consent (its setting `consent_required` is on) and a read of the vCon finds no consent in force: the vCon has no consent record, its record was revoked, or its `expires_at` has come. The uuid is judged by its record alone, so a uuid that holds no vCon answers the same. The MCP tool `vcon_get` answers this too, once it has been given a `purpose`.
 
 ## What to do
 

@@ -10,17 +10,23 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use zeroize::Zeroizing;
 
 use crate::masked::{self, Summary};
 use crate::mcp::stdio::{self, ClientConfig};
 use crate::reveal::{self, Part};
-use crate::tui::state::{ApiError, Effect, Event, KeyInfo, Page};
+use crate::tui::state::{ApiError, ConsentRecord, ConsentRefusal, Effect, Event, KeyInfo, Page};
+use crate::tui::view::{ZONE, utc};
 
 /// The vCons asked for in one page.
 pub(crate) const PAGE: u16 = 100;
 /// How long one request may take, connection included.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The header that states the purpose of a read.
+const PURPOSE: &str = "Purpose";
 /// The most bytes read of one answer; a page of [`PAGE`] rows is far
 /// smaller.
 const MAX_BODY: usize = 1 << 20;
@@ -42,22 +48,33 @@ pub trait Api: Send + Sync {
     fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError>;
 
     /// `GET /vcons/{uuid}?view=masked`: the vCon's masked view, as the
-    /// lines the detail view shows ([`summary_lines`]).
+    /// lines the detail view shows ([`summary_lines`]), with the `Purpose`
+    /// header when `purpose` is given.
     ///
     /// # Errors
     ///
     /// [`ApiError`] when no answer arrived, it was a refusal, or it was not
     /// the masked view.
-    fn masked(&self, uuid: &str) -> Result<Vec<String>, ApiError>;
+    fn masked(&self, uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError>;
 
     /// `GET /vcons/{uuid}?reveal=<part>`: the whole vCon's text, inflated,
-    /// read as a reveal of `part`, which the audit log records.
+    /// read as a reveal of `part`, which the audit log records, with the
+    /// `Purpose` header when `purpose` is given.
     ///
     /// # Errors
     ///
     /// [`ApiError`] when no answer arrived, it was a refusal, or it could
     /// not be read.
-    fn reveal(&self, uuid: &str, part: Part) -> Result<String, ApiError>;
+    fn reveal(&self, uuid: &str, part: Part, purpose: Option<&str>) -> Result<String, ApiError>;
+
+    /// `GET /vcons/{uuid}/consent`: the vCon's consent record, revoked or
+    /// expired or not; `None` when it has none.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError`] when no answer arrived, or it was a refusal other than
+    /// 404.
+    fn consent(&self, uuid: &str) -> Result<Option<ConsentRecord>, ApiError>;
 
     /// Ends every request under way, and refuses every later one, at once.
     /// The UI calls it at its exit, before it joins its requests' threads.
@@ -70,13 +87,16 @@ pub fn perform(api: &dyn Api, effect: &Effect) -> Event {
     match effect {
         Effect::FetchKey => Event::KeyInfo(api.key()),
         Effect::FetchPage(cursor) => Event::Page(api.page(cursor.as_deref())),
-        Effect::FetchMasked(uuid) => Event::Masked(uuid.clone(), api.masked(uuid)),
-        Effect::FetchReveal(uuid, part) => Event::Revealed(
+        Effect::FetchMasked(uuid, purpose) => {
+            Event::Masked(uuid.clone(), api.masked(uuid, purpose.as_deref()))
+        }
+        Effect::FetchReveal(uuid, part, purpose) => Event::Revealed(
             uuid.clone(),
             *part,
-            api.reveal(uuid, *part)
+            api.reveal(uuid, *part, purpose.as_deref())
                 .map(|text| reveal_text(&text, *part)),
         ),
+        Effect::FetchConsent(uuid) => Event::Consent(uuid.clone(), api.consent(uuid)),
     }
 }
 
@@ -117,6 +137,54 @@ pub fn reveal_path(uuid: &str, part: Part) -> String {
         reveal::MARKER,
         part.name()
     )
+}
+
+/// The path of a vCon's consent record.
+#[must_use]
+pub fn consent_path(uuid: &str) -> String {
+    format!("/vcons/{}/consent", segment(uuid))
+}
+
+/// The consent record as the lines the detail view shows, with its state
+/// at `now`: in force, revoked or expired. `None` is a vCon with no
+/// record.
+#[must_use]
+pub fn consent_lines(record: Option<&ConsentRecord>, now: OffsetDateTime) -> Vec<String> {
+    let mut lines = vec!["Consent record".to_owned()];
+    let Some(record) = record else {
+        lines.push("None: no consent record was set for this vCon.".to_owned());
+        return lines;
+    };
+    let ends = record
+        .expires_at
+        .as_deref()
+        .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok());
+    let state = if let Some(at) = &record.revoked_at {
+        format!("revoked {} {ZONE}", utc(at))
+    } else if let (Some(at), Some(text)) = (ends, &record.expires_at)
+        && at <= now
+    {
+        format!("expired {} {ZONE}", utc(text))
+    } else {
+        "in force".to_owned()
+    };
+    lines.push(format!("State         {state}"));
+    lines.push(format!("Purposes      {}", record.purposes.join(", ")));
+    lines.push(format!(
+        "Scope         {}",
+        if record.scope == "summary" {
+            "summary (the masked view only)"
+        } else {
+            record.scope.as_str()
+        }
+    ));
+    if let Some(at) = &record.expires_at {
+        lines.push(format!("Expires       {} {ZONE}", utc(at)));
+    }
+    if let Some(by) = &record.granted_by {
+        lines.push(format!("Granted by    {by}"));
+    }
+    lines
 }
 
 /// The masked view as the lines the detail view shows.
@@ -274,21 +342,45 @@ pub fn page_path(cursor: Option<&str>) -> String {
 ///
 /// # Errors
 ///
-/// [`ApiError::Status`] for any status but 200, with the title of the
-/// problem document if the body is one; [`ApiError::Malformed`] for a 200
-/// whose body is not a `T`.
+/// [`ApiError::Consent`] for a refusal of a read under consent;
+/// [`ApiError::Status`] for any other status but 200, with the title of
+/// the problem document if the body is one; [`ApiError::Malformed`] for a
+/// 200 whose body is not a `T`.
 pub fn answer<T: DeserializeOwned>(status: u16, body: &[u8]) -> Result<T, ApiError> {
     #[derive(Deserialize)]
     struct Problem {
         title: String,
+        #[serde(rename = "type")]
+        kind: Option<String>,
     }
     if status == 200 {
         return serde_json::from_slice(body).map_err(|e| ApiError::Malformed(e.to_string()));
     }
-    let title = serde_json::from_slice::<Problem>(body)
-        .ok()
-        .map(|problem| problem.title);
-    Err(ApiError::Status(status, title))
+    let problem = serde_json::from_slice::<Problem>(body).ok();
+    if let Some(refusal) = problem
+        .as_ref()
+        .and_then(|problem| problem.kind.as_deref())
+        .and_then(ConsentRefusal::of_type)
+    {
+        return Err(ApiError::Consent(refusal));
+    }
+    Err(ApiError::Status(
+        status,
+        problem.map(|problem| problem.title),
+    ))
+}
+
+/// The answer to a read of a consent record: the record, or `None` for
+/// 404, a vCon that has none.
+///
+/// # Errors
+///
+/// As [`answer`], for any status but 200 and 404.
+pub fn consent_answer(status: u16, body: &[u8]) -> Result<Option<ConsentRecord>, ApiError> {
+    if status == 404 {
+        return Ok(None);
+    }
+    answer(status, body).map(Some)
 }
 
 /// A running server, reached over HTTPS with one key.
@@ -342,22 +434,25 @@ impl HttpApi {
 
     /// One GET of `path`, read as a `T`.
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
-        let (status, _, body) = self.fetch(path, MAX_BODY)?;
+        let (status, _, body) = self.fetch(path, MAX_BODY, None)?;
         answer(status, &body)
     }
 
-    /// One GET of `path`: its status, media type and body, at most `limit`
-    /// bytes of it.
-    fn fetch(&self, path: &str, limit: usize) -> Result<(u16, String, Vec<u8>), ApiError> {
+    /// One GET of `path`, with the `Purpose` header when `purpose` is
+    /// given: its status, media type and body, at most `limit` bytes of it.
+    fn fetch(
+        &self,
+        path: &str,
+        limit: usize,
+        purpose: Option<&str>,
+    ) -> Result<(u16, String, Vec<u8>), ApiError> {
         let url = format!("{}{path}", self.base);
         let exchange = async {
-            let mut response = self
-                .client
-                .get(&url)
-                .bearer_auth(self.token.as_str())
-                .send()
-                .await
-                .map_err(|e| unreachable(&e))?;
+            let mut request = self.client.get(&url).bearer_auth(self.token.as_str());
+            if let Some(purpose) = purpose {
+                request = request.header(PURPOSE, purpose);
+            }
+            let mut response = request.send().await.map_err(|e| unreachable(&e))?;
             let status = response.status().as_u16();
             let media = response
                 .headers()
@@ -409,14 +504,19 @@ impl Api for HttpApi {
         self.get(&page_path(cursor))
     }
 
-    fn masked(&self, uuid: &str) -> Result<Vec<String>, ApiError> {
-        let (status, media, body) = self.fetch(&masked_path(uuid), MAX_BODY)?;
+    fn masked(&self, uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
+        let (status, media, body) = self.fetch(&masked_path(uuid), MAX_BODY, purpose)?;
         masked_answer(status, &media, &body)
     }
 
-    fn reveal(&self, uuid: &str, part: Part) -> Result<String, ApiError> {
-        let (status, media, body) = self.fetch(&reveal_path(uuid, part), REVEAL_BODY)?;
+    fn reveal(&self, uuid: &str, part: Part, purpose: Option<&str>) -> Result<String, ApiError> {
+        let (status, media, body) = self.fetch(&reveal_path(uuid, part), REVEAL_BODY, purpose)?;
         reveal_answer(status, &media, &body)
+    }
+
+    fn consent(&self, uuid: &str) -> Result<Option<ConsentRecord>, ApiError> {
+        let (status, _, body) = self.fetch(&consent_path(uuid), MAX_BODY, None)?;
+        consent_answer(status, &body)
     }
 
     fn close(&self) {
@@ -498,8 +598,10 @@ fn unreachable(error: &reqwest::Error) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Api, answer, base, page_path, perform};
-    use crate::tui::state::{ApiError, Effect, Event, KeyInfo, Page};
+    use super::{Api, answer, base, consent_answer, consent_lines, page_path, perform};
+    use crate::tui::state::{
+        ApiError, ConsentRecord, ConsentRefusal, Effect, Event, KeyInfo, Page,
+    };
 
     /// An API that answers from memory and records what it was asked.
     struct Canned {
@@ -523,19 +625,32 @@ mod tests {
             })
         }
 
-        fn masked(&self, uuid: &str) -> Result<Vec<String>, ApiError> {
+        fn masked(&self, uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
             self.asked
                 .lock()
                 .expect("the lock")
-                .push(format!("masked {uuid}"));
+                .push(format!("masked {uuid} {purpose:?}"));
             Err(ApiError::Status(404, None))
         }
 
-        fn reveal(&self, uuid: &str, part: Part) -> Result<String, ApiError> {
+        fn reveal(
+            &self,
+            uuid: &str,
+            part: Part,
+            purpose: Option<&str>,
+        ) -> Result<String, ApiError> {
             self.asked
                 .lock()
                 .expect("the lock")
-                .push(format!("reveal {uuid} {}", part.name()));
+                .push(format!("reveal {uuid} {} {purpose:?}", part.name()));
+            Err(ApiError::Status(404, None))
+        }
+
+        fn consent(&self, uuid: &str) -> Result<Option<ConsentRecord>, ApiError> {
+            self.asked
+                .lock()
+                .expect("the lock")
+                .push(format!("consent {uuid}"));
             Err(ApiError::Status(404, None))
         }
     }
@@ -616,19 +731,23 @@ mod tests {
             Err(ApiError::Status(401, None))
         }
 
-        fn masked(&self, uuid: &str) -> Result<Vec<String>, ApiError> {
+        fn masked(&self, uuid: &str, _: Option<&str>) -> Result<Vec<String>, ApiError> {
             Ok(vec![format!("masked {uuid}")])
         }
 
-        fn reveal(&self, _: &str, _: Part) -> Result<String, ApiError> {
+        fn reveal(&self, _: &str, _: Part, _: Option<&str>) -> Result<String, ApiError> {
             Ok(r#"{"subject":"Renewal call"}"#.to_owned())
+        }
+
+        fn consent(&self, _: &str) -> Result<Option<ConsentRecord>, ApiError> {
+            Ok(None)
         }
     }
 
     #[test]
     fn the_masked_and_reveal_effects_are_events_for_their_uuid_and_part() {
         assert_eq!(
-            perform(&Revealing, &Effect::FetchMasked(VCON_UUID.to_owned())),
+            perform(&Revealing, &Effect::FetchMasked(VCON_UUID.to_owned(), None)),
             Event::Masked(
                 VCON_UUID.to_owned(),
                 Ok(vec![format!("masked {VCON_UUID}")])
@@ -638,7 +757,7 @@ mod tests {
         assert_eq!(
             perform(
                 &Revealing,
-                &Effect::FetchReveal(VCON_UUID.to_owned(), Part::Subject)
+                &Effect::FetchReveal(VCON_UUID.to_owned(), Part::Subject, None)
             ),
             Event::Revealed(
                 VCON_UUID.to_owned(),
@@ -1088,7 +1207,7 @@ mod tests {
         let (_stub, port, heads) = server(&cert, typed("200 OK", "application/json", &body));
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        let lines = api.masked(VCON_UUID).expect("the masked view");
+        let lines = api.masked(VCON_UUID, None).expect("the masked view");
         assert!(
             lines.contains(&"Form          unsigned".to_owned()),
             "{lines:?}"
@@ -1115,13 +1234,184 @@ mod tests {
         let (_stub, port, heads) = server(&cert, typed("200 OK", "application/vcon+gzip", &body));
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        let text = api.reveal(VCON_UUID, Part::Subject).expect("the vCon");
+        let text = api
+            .reveal(VCON_UUID, Part::Subject, None)
+            .expect("the vCon");
         assert_eq!(text, r#"{"subject":"Renewal call"}"#, "inflated");
         let heads = heads.lock().expect("the lock");
         assert!(
             heads[0].starts_with(&format!("get /vcons/{VCON_UUID}?reveal=subject http/1.1")),
             "the route: {}",
             heads[0]
+        );
+    }
+
+    #[test]
+    fn a_purpose_goes_in_the_purpose_header_of_a_masked_view_and_of_a_reveal() {
+        let cert = certificate();
+        let body = serde_json::to_vec(&crate::masked::summary("{}")).expect("JSON");
+        let (_stub, port, heads) = server(&cert, typed("200 OK", "application/json", &body));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
+        api.masked(VCON_UUID, Some("support")).expect("the view");
+        let heads = heads.lock().expect("the lock");
+        assert!(
+            heads[0].contains("\r\npurpose: support\r\n"),
+            "the header names the purpose: {}",
+            heads[0]
+        );
+        drop(heads);
+        let cert = certificate();
+        let (_stub, port, heads) = server(&cert, typed("200 OK", "application/vcon", b"{}"));
+        let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
+        api.reveal(VCON_UUID, Part::All, Some("qa.review"))
+            .expect("the vCon");
+        assert!(
+            heads.lock().expect("the lock")[0].contains("\r\npurpose: qa.review\r\n"),
+            "a reveal states it too"
+        );
+    }
+
+    #[test]
+    fn no_purpose_means_no_purpose_header_and_the_consent_request_sends_none() {
+        let cert = certificate();
+        let body = serde_json::to_vec(&crate::masked::summary("{}")).expect("JSON");
+        let (_stub, port, heads) = server(&cert, typed("200 OK", "application/json", &body));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
+        api.masked(VCON_UUID, None).expect("the view");
+        assert!(
+            !heads.lock().expect("the lock")[0].contains("purpose"),
+            "no header without a purpose"
+        );
+        let cert = certificate();
+        let record = br#"{"purposes":["support"],"scope":"full"}"#;
+        let (_stub, port, heads) = server(&cert, typed("200 OK", "application/json", record));
+        let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
+        let got = api.consent(VCON_UUID).expect("the record");
+        assert_eq!(
+            got.map(|record| record.purposes),
+            Some(vec!["support".to_owned()]),
+            "the record is read"
+        );
+        let heads = heads.lock().expect("the lock");
+        assert!(
+            heads[0].starts_with(&format!("get /vcons/{VCON_UUID}/consent http/1.1")),
+            "the route: {}",
+            heads[0]
+        );
+        assert!(
+            !heads[0].contains("purpose"),
+            "reading the record states no purpose: {}",
+            heads[0]
+        );
+    }
+
+    #[test]
+    fn a_refusal_under_consent_comes_back_as_the_rule_that_refused() {
+        let cert = certificate();
+        let problem = br#"{"type":"https://vcon-server.com/problems/purpose-required","title":"A purpose is required","status":400}"#;
+        let (_stub, port, _) = server(
+            &cert,
+            typed("400 Bad Request", "application/problem+json", problem),
+        );
+        let dir = tempfile::tempdir().expect("temp dir");
+        let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
+        assert_eq!(
+            api.masked(VCON_UUID, None),
+            Err(ApiError::Consent(ConsentRefusal::PurposeRequired)),
+            "over the wire"
+        );
+    }
+
+    #[test]
+    fn each_problem_of_a_read_under_consent_is_its_own_refusal_and_no_other_is() {
+        let body = |name: &str| {
+            format!(
+                r#"{{"type":"https://vcon-server.com/problems/{name}","title":"T","status":403}}"#
+            )
+        };
+        for (name, wanted) in [
+            ("purpose-required", ConsentRefusal::PurposeRequired),
+            ("purpose-not-allowed", ConsentRefusal::PurposeNotAllowed),
+            ("consent-required", ConsentRefusal::ConsentRequired),
+            ("consent-scope", ConsentRefusal::ConsentScope),
+        ] {
+            assert_eq!(
+                answer::<KeyInfo>(403, body(name).as_bytes()),
+                Err(ApiError::Consent(wanted)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            answer::<KeyInfo>(403, body("forbidden").as_bytes()),
+            Err(ApiError::Status(403, Some("T".to_owned()))),
+            "another problem keeps its status and title"
+        );
+    }
+
+    #[test]
+    fn a_consent_record_answer_is_the_record_and_a_404_is_no_record() {
+        let record = consent_answer(
+            200,
+            br#"{"purposes":["a","b"],"scope":"summary","expires_at":"2027-01-01T00:00:00Z","granted_by":"me"}"#,
+        )
+        .expect("a record")
+        .expect("it is there");
+        assert_eq!(record.scope, "summary", "the scope");
+        assert_eq!(record.purposes, ["a", "b"], "the purposes");
+        assert_eq!(consent_answer(404, b"{}"), Ok(None), "none was set");
+        assert_eq!(
+            consent_answer(403, br#"{"title":"Forbidden"}"#),
+            Err(ApiError::Status(403, Some("Forbidden".to_owned()))),
+            "any other refusal is one"
+        );
+    }
+
+    #[test]
+    fn the_consent_record_is_shown_in_force_expired_or_revoked_at_the_time_given() {
+        let now = time::macros::datetime!(2026-11-10 01:20:00 UTC);
+        let record = ConsentRecord {
+            purposes: vec!["support".to_owned(), "qa".to_owned()],
+            scope: "summary".to_owned(),
+            expires_at: Some("2027-01-01T00:00:00Z".to_owned()),
+            granted_by: Some("a form".to_owned()),
+            revoked_at: None,
+        };
+        assert_eq!(
+            consent_lines(Some(&record), now),
+            [
+                "Consent record",
+                "State         in force",
+                "Purposes      support, qa",
+                "Scope         summary (the masked view only)",
+                "Expires       2027-01-01 00:00:00 UTC+00:00",
+                "Granted by    a form",
+            ],
+            "in force"
+        );
+        let later = time::macros::datetime!(2027-02-01 00:00:00 UTC);
+        assert_eq!(
+            consent_lines(Some(&record), later)[1],
+            "State         expired 2027-01-01 00:00:00 UTC+00:00",
+            "expired"
+        );
+        let revoked = ConsentRecord {
+            revoked_at: Some("2026-11-09T01:02:03Z".to_owned()),
+            ..record
+        };
+        assert_eq!(
+            consent_lines(Some(&revoked), now)[1],
+            "State         revoked 2026-11-09 01:02:03 UTC+00:00",
+            "revoked, whatever its end"
+        );
+        assert_eq!(
+            consent_lines(None, now),
+            [
+                "Consent record",
+                "None: no consent record was set for this vCon."
+            ],
+            "no record"
         );
     }
 
@@ -1479,7 +1769,7 @@ mod tests {
         let (api, listener) = api_of_a_server_that_never_answers(dir.path());
         api.close();
         api.close();
-        let outcome = api.masked(UUID_FOR_CLOSE);
+        let outcome = api.masked(UUID_FOR_CLOSE, None);
         assert!(
             matches!(&outcome, Err(ApiError::Unreachable(why)) if why.contains("closed")),
             "still closed: {outcome:?}"

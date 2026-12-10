@@ -7,7 +7,10 @@
 //! shows. It reads only: the key's tenant's vCons as the API lists them
 //! (uuid, version and times), one vCon's masked view (`?view=masked`,
 //! no content), and a part of it when a reveal key asks for it
-//! (`?reveal=<part>`, recorded in the audit log).
+//! (`?reveal=<part>`, recorded in the audit log). For a tenant that
+//! requires consent, a read the server refuses for want of a purpose asks
+//! for one at a prompt and goes again with it, and `c` shows the vCon's
+//! consent record (`GET /vcons/{uuid}/consent`).
 //!
 //! The parts: [`state`] is the state machine, [`view`] draws a state,
 //! [`keys`] is the one table of bindings, and [`client`] is the API behind
@@ -30,12 +33,12 @@ use std::time::Duration;
 
 use ratatui::Terminal;
 use ratatui::backend::Backend;
-use ratatui::crossterm::event::{self, Event as Input, KeyEventKind};
+use ratatui::crossterm::event::{self, Event as Input, KeyCode, KeyEventKind, KeyModifiers};
 use time::OffsetDateTime;
 
 use crate::mcp::stdio::ClientConfig;
 use client::{Api, HttpApi};
-use state::{Effect, Event, State};
+use state::{Action, Effect, Event, State, Typed};
 use view::Theme;
 
 /// How long the loop waits for a key before it looks for an answer.
@@ -52,6 +55,32 @@ pub fn translate(input: &Input) -> Option<Event> {
         }
         Input::Resize(columns, lines) => Some(Event::Resize(*columns, *lines)),
         _ => None,
+    }
+}
+
+/// What a terminal event asks of the state while a prompt for a purpose is
+/// open: the keys are text. A character is typed, Backspace erases, Enter
+/// states the purpose and Esc leaves it; Ctrl-C still quits. The size is
+/// as in [`translate`], and everything else is nothing.
+#[must_use]
+pub fn translate_typing(input: &Input) -> Option<Event> {
+    match input {
+        Input::Key(key) if key.kind != KeyEventKind::Release => {
+            let held = key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            match key.code {
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Event::Action(Action::Quit))
+                }
+                KeyCode::Enter => Some(Event::Type(Typed::Submit)),
+                KeyCode::Esc => Some(Event::Type(Typed::Cancel)),
+                KeyCode::Backspace => Some(Event::Type(Typed::Erase)),
+                KeyCode::Char(c) if !held => Some(Event::Type(Typed::Char(c))),
+                _ => None,
+            }
+        }
+        other => translate(other),
     }
 }
 
@@ -192,7 +221,14 @@ pub fn drive<B: Backend>(
         let input = inputs
             .next(TICK)
             .map_err(|e| format!("the terminal: {e}"))?;
-        if let Some(event) = input.as_ref().and_then(translate) {
+        let translated = input.as_ref().and_then(|input| {
+            if state.prompt.is_some() {
+                translate_typing(input)
+            } else {
+                translate(input)
+            }
+        });
+        if let Some(event) = translated {
             dispatch(state.step(event, now()));
         }
     }
@@ -279,9 +315,12 @@ mod tests {
     use time::macros::datetime;
 
     use super::client::{self, Api};
-    use super::state::{Action, ApiError, Effect, Event, KeyInfo, Page, Row, State, View};
+    use super::state::{
+        Action, ApiError, ConsentRecord, ConsentRefusal, Effect, Event, KeyInfo, Page, Row, State,
+        Typed, View,
+    };
     use super::view::Theme;
-    use super::{Inputs, drive, translate};
+    use super::{Inputs, drive, translate, translate_typing};
 
     const NOW: OffsetDateTime = datetime!(2026-11-10 01:20:00 UTC);
 
@@ -313,12 +352,21 @@ mod tests {
             })
         }
 
-        fn masked(&self, _uuid: &str) -> Result<Vec<String>, ApiError> {
+        fn masked(&self, _uuid: &str, _purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
             Ok(vec!["Masked view".to_owned()])
         }
 
-        fn reveal(&self, _uuid: &str, _part: crate::reveal::Part) -> Result<String, ApiError> {
+        fn reveal(
+            &self,
+            _uuid: &str,
+            _part: crate::reveal::Part,
+            _purpose: Option<&str>,
+        ) -> Result<String, ApiError> {
             Ok("{}".to_owned())
+        }
+
+        fn consent(&self, _uuid: &str) -> Result<Option<ConsentRecord>, ApiError> {
+            Ok(None)
         }
     }
 
@@ -403,6 +451,161 @@ mod tests {
             result.expect("the loop ends on q").as_of,
             Some(NOW),
             "the list was read at the time the clock said"
+        );
+    }
+
+    /// A server of a tenant that requires consent: it reads a masked view
+    /// only for the purpose `support`.
+    struct Consenting;
+
+    impl Api for Consenting {
+        fn key(&self) -> Result<KeyInfo, ApiError> {
+            TwoVcons.key()
+        }
+
+        fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError> {
+            TwoVcons.page(cursor)
+        }
+
+        fn masked(&self, _uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
+            match purpose {
+                None => Err(ApiError::Consent(ConsentRefusal::PurposeRequired)),
+                Some("support") => Ok(vec!["Masked view".to_owned()]),
+                Some(_) => Err(ApiError::Consent(ConsentRefusal::PurposeNotAllowed)),
+            }
+        }
+
+        fn reveal(
+            &self,
+            _uuid: &str,
+            _part: crate::reveal::Part,
+            _purpose: Option<&str>,
+        ) -> Result<String, ApiError> {
+            Ok("{}".to_owned())
+        }
+
+        fn consent(&self, uuid: &str) -> Result<Option<ConsentRecord>, ApiError> {
+            TwoVcons.consent(uuid)
+        }
+    }
+
+    /// Keys and other terminal events from a list; the input fails when it
+    /// ends.
+    struct Events(VecDeque<Input>);
+
+    impl Inputs for Events {
+        fn next(&mut self, _wait: Duration) -> std::io::Result<Option<Input>> {
+            self.0
+                .pop_front()
+                .map(Some)
+                .ok_or_else(|| std::io::Error::other("the script ended"))
+        }
+    }
+
+    /// Runs the loop against [`Consenting`] with `events`.
+    fn drive_consenting(events: Vec<Input>) -> (Result<State, String>, String) {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("a terminal");
+        let (answers, inbox) = mpsc::channel();
+        let mut dispatch = |effects: Vec<Effect>| {
+            for effect in effects {
+                answers
+                    .send(client::perform(&Consenting, &effect))
+                    .expect("the loop holds the receiver");
+            }
+        };
+        let result = drive(
+            &mut terminal,
+            "https://vcon.example.com:8443",
+            Theme { color: false },
+            &mut Events(events.into()),
+            &inbox,
+            &mut dispatch,
+            &|| NOW,
+        );
+        let frame = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        (result, frame)
+    }
+
+    fn presses(codes: &[KeyCode]) -> Vec<Input> {
+        codes
+            .iter()
+            .map(|code| key(*code, KeyEventKind::Press))
+            .collect()
+    }
+
+    #[test]
+    fn a_purpose_typed_at_the_prompt_reads_the_masked_view_the_server_refused() {
+        // `q` and `r` are keys of the detail view and text at the prompt.
+        let mut codes = vec![KeyCode::Enter, KeyCode::Char('q'), KeyCode::Char('r')];
+        codes.extend([KeyCode::Backspace, KeyCode::Backspace]);
+        codes.extend("support".chars().map(KeyCode::Char));
+        codes.extend([KeyCode::Enter, KeyCode::Char('q')]);
+        let (result, frame) = drive_consenting(presses(&codes));
+        let state = result.expect("the loop ends on the q after the prompt closed");
+        assert_eq!(
+            state.purpose.as_deref(),
+            Some("support"),
+            "the purpose typed is the session's"
+        );
+        assert!(
+            frame.contains("Masked view"),
+            "the view was read with it: {frame}"
+        );
+    }
+
+    #[test]
+    fn text_typed_at_the_prompt_is_not_a_key_and_ctrl_c_quits() {
+        let mut events = presses(&[KeyCode::Enter, KeyCode::Char('q')]);
+        events.push(Input::Key(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+        )));
+        let (result, frame) = drive_consenting(events);
+        let state = result.expect("Ctrl-C ends the loop");
+        assert_eq!(
+            state.prompt.map(|p| p.text),
+            Some("q".to_owned()),
+            "the q was typed, not obeyed"
+        );
+        assert!(
+            frame.contains("Purpose of this read, then Enter: q_"),
+            "the prompt shows it: {frame}"
+        );
+    }
+
+    #[test]
+    fn at_the_prompt_a_character_is_typed_and_enter_esc_and_backspace_are_its_own() {
+        for (code, wanted) in [
+            (KeyCode::Char('x'), Some(Event::Type(Typed::Char('x')))),
+            (KeyCode::Enter, Some(Event::Type(Typed::Submit))),
+            (KeyCode::Esc, Some(Event::Type(Typed::Cancel))),
+            (KeyCode::Backspace, Some(Event::Type(Typed::Erase))),
+            (KeyCode::Down, None),
+        ] {
+            assert_eq!(
+                translate_typing(&key(code, KeyEventKind::Press)),
+                wanted,
+                "{code:?}"
+            );
+        }
+        assert_eq!(
+            translate_typing(&Input::Key(KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyModifiers::CONTROL
+            ))),
+            None,
+            "a held Ctrl makes a key no text"
+        );
+        assert_eq!(
+            translate_typing(&Input::Resize(100, 30)),
+            Some(Event::Resize(100, 30)),
+            "a resize still counts"
         );
     }
 
@@ -526,14 +729,24 @@ mod tests {
             TwoVcons.page(None)
         }
 
-        fn masked(&self, _uuid: &str) -> Result<Vec<String>, ApiError> {
+        fn masked(&self, _uuid: &str, _purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
             self.begin();
             Ok(Vec::new())
         }
 
-        fn reveal(&self, _uuid: &str, _part: crate::reveal::Part) -> Result<String, ApiError> {
+        fn reveal(
+            &self,
+            _uuid: &str,
+            _part: crate::reveal::Part,
+            _purpose: Option<&str>,
+        ) -> Result<String, ApiError> {
             self.begin();
             Ok(String::new())
+        }
+
+        fn consent(&self, _uuid: &str) -> Result<Option<ConsentRecord>, ApiError> {
+            self.begin();
+            Ok(None)
         }
 
         fn close(&self) {

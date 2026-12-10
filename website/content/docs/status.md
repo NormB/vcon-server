@@ -464,9 +464,17 @@ release holds yet. Release 0.4.22 does not have these:
   [`purpose-required`](@/problems/purpose-required.md),
   [`consent-required`](@/problems/consent-required.md),
   [`purpose-not-allowed`](@/problems/purpose-not-allowed.md) or
-  [`consent-scope`](@/problems/consent-scope.md). The MCP tool `vcon_get` is
-  refused for such a tenant. See
+  [`consent-scope`](@/problems/consent-scope.md). See
   [reading under consent](@/docs/http-api.md#reading-under-consent).
+
+- **A `purpose` for the MCP tool `vcon_get`, and a prompt for one in the
+  console and the terminal UI.** `vcon_get` takes an optional `purpose`,
+  enforced as the `Purpose` header is. The console and the terminal UI ask
+  the operator for a purpose when a read is refused as `purpose-required`,
+  keep it for the session and read again, show the other refusals in
+  words, and can show a vCon's consent record. See
+  [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent)
+  and [the terminal UI](@/docs/tui.md#read-under-consent).
 
 - **A check that insights name their source, off by default.** A tenant's
   setting `analysis_sources` set to `require` makes create, replace and the

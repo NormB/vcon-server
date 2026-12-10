@@ -12,6 +12,9 @@ import {
   maskedPath,
   VIEW_UNREADABLE,
   refusalText,
+  purposeAsked,
+  isPurpose,
+  consentRows,
   section,
   links,
   shown,
@@ -806,5 +809,62 @@ test.describe("other names for the audio types", () => {
     expect(format.handed(message)).not.toBeNull();
     expect(format.handed({ ...message, type: "audio/x-mp3" })).toBeNull();
     expect(format.handed({ ...message, type: "audio/mp3" })).toBeNull();
+  });
+});
+
+test.describe("consent", () => {
+  const type = (name) => `https://vcon-server.com/problems/${name}`;
+  test("each refusal under consent says what rule refused and what to do", () => {
+    const said = (name, status) => refusalText(status, "Title", type(name));
+    expect(said("purpose-required", 400)).toContain("requires a purpose");
+    expect(said("consent-required", 403)).toContain("No consent is in force");
+    expect(said("purpose-not-allowed", 403)).toContain("does not list this purpose");
+    expect(said("consent-scope", 403)).toContain("allows a summary only");
+    for (const name of ["consent-required", "purpose-not-allowed", "consent-scope"]) {
+      expect(said(name, 403), name).not.toContain("holds the scope this needs");
+    }
+  });
+  test("a refusal that is not one of them keeps the advice of its status", () => {
+    for (const name of ["forbidden", "constructor", "toString", "purpose-required-not"]) {
+      expect(refusalText(403, "Forbidden", type(name))).toBe(
+        "Forbidden (403). Sign in with a key that holds the scope this needs.",
+      );
+    }
+  });
+  test("only a missing or unlisted purpose is asked for again", () => {
+    expect(purposeAsked(type("purpose-required"))).toBe(true);
+    expect(purposeAsked(type("purpose-not-allowed"))).toBe(true);
+    for (const other of [type("consent-required"), type("consent-scope"), type("forbidden"), undefined, null, 7]) {
+      expect(purposeAsked(other), String(other)).toBe(false);
+    }
+  });
+  test("a purpose is one token of 1 to 64 characters, as the server's header takes it", () => {
+    for (const good of ["support", "a", "billing.v2", "a_b-c", "x".repeat(64)]) {
+      expect(isPurpose(good), good).toBe(true);
+    }
+    for (const bad of ["", "Support", "two words", "x".repeat(65), "tab\t", "é", null, 7]) {
+      expect(isPurpose(bad), String(bad)).toBe(false);
+    }
+  });
+  test("a record is shown with its state at the time given", () => {
+    const record = { purposes: ["support", "qa"], scope: "summary", expires_at: "2030-01-02T03:04:05Z", granted_by: "caller" };
+    const rows = (now, extra = {}) => Object.fromEntries(consentRows({ ...record, ...extra }, new Date(now)));
+    expect(rows("2026-11-10T00:00:00Z")).toEqual({
+      state: "in force",
+      purposes: "support, qa",
+      scope: "summary (the masked view only)",
+      expires: "2030-01-02 03:04:05 UTC+00:00",
+      "granted by": "caller",
+    });
+    expect(rows("2031-01-01T00:00:00Z").state).toBe("expired 2030-01-02 03:04:05 UTC+00:00");
+    expect(rows("2026-11-10T00:00:00Z", { revoked_at: "2026-11-09T01:02:03Z" }).state).toBe(
+      "revoked 2026-11-09 01:02:03 UTC+00:00",
+    );
+    expect(rows("2026-11-10T00:00:00Z", { scope: "full" }).scope).toBe("full");
+  });
+  test("anything but a record has no rows", () => {
+    for (const none of [null, undefined, [], "text", 7]) {
+      expect(consentRows(none, new Date()), String(none)).toEqual([]);
+    }
   });
 });
