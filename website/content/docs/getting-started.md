@@ -324,7 +324,7 @@ sudo journalctl -u vcon-server -o cat | grep vcon_server::serve
 
 ```text
 <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
-<time>  INFO vcon_server::serve: purge sweep purged=0 failed=0
+<time>  INFO vcon_server::serve: purge sweep purged=0 expired=0 failed=0
 ```
 
 `systemctl status vcon-server` shows whether it runs. When it does not,
@@ -344,7 +344,7 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 ```text
 <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
 …
-<time>  INFO vcon_server::serve: purge sweep purged=0 failed=0
+<time>  INFO vcon_server::serve: purge sweep purged=0 expired=0 failed=0
 …
 <time>  INFO vcon_server::serve: stopped
 ```

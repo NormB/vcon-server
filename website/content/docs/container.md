@@ -225,7 +225,7 @@ docker logs vcon-server 2>&1 | grep vcon_server::serve
 
 ```text
 <time>  INFO vcon_server::serve: serving listen=0.0.0.0:8443
-<time>  INFO vcon_server::serve: purge sweep purged=0 failed=0
+<time>  INFO vcon_server::serve: purge sweep purged=0 expired=0 failed=0
 ```
 
 The server logs to standard error, which `docker logs` shows.
