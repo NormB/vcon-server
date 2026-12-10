@@ -36,10 +36,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("schema_v16.sql"),
     // The tenant storage counter.
     include_str!("schema_v17.sql"),
-    // Every audit log a hash tree, version formats::POSTGRES_SCHEMA: when
+    // Every audit log a hash tree.
+    include_str!("schema_v18.sql"),
+    // Each uuid's consent record, version formats::POSTGRES_SCHEMA: when
     // another change takes this number first, this file is renamed and
     // moved last, and that constant follows.
-    include_str!("schema_v18.sql"),
+    include_str!("schema_v19.sql"),
 ];
 
 /// The schema version this binary makes and reads:

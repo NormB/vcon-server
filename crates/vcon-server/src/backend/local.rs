@@ -21,6 +21,7 @@ use super::{
 use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
 use crate::clock::{Clock, nanos};
+use crate::consent::Consent;
 use crate::envelope::{self, Key};
 use crate::fs::Fs;
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
@@ -44,7 +45,7 @@ CREATE TABLE vcon (
     deleted_at INTEGER,
     hold INTEGER NOT NULL DEFAULT 0,
     stored_at INTEGER NOT NULL DEFAULT 0
-);
+, consent TEXT);
 CREATE INDEX vcon_listed ON vcon (stored_at, uuid);
 CREATE TABLE version (
     version BLOB PRIMARY KEY NOT NULL,
@@ -1226,6 +1227,32 @@ impl CatalogTx for LocalTx<'_> {
             .cached_run(
                 "UPDATE vcon SET hold = ?1 WHERE uuid = ?2",
                 (on, uuid.as_bytes()),
+            )
+            .map_err(io)?;
+        Ok(())
+    }
+
+    fn consent(&mut self, uuid: Uuid) -> Result<Option<Consent>, StoreError> {
+        let text: Option<Option<String>> = self
+            .conn
+            .cached_row(
+                "SELECT consent FROM vcon WHERE uuid = ?1",
+                [uuid.as_bytes()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(io)?;
+        text.flatten()
+            .map(|text| Consent::from_stored(text.as_bytes()).ok_or(StoreError::Damaged))
+            .transpose()
+    }
+
+    fn set_consent(&mut self, uuid: Uuid, record: &Consent) -> Result<(), StoreError> {
+        let json = String::from_utf8(record.to_json()).map_err(io)?;
+        self.conn
+            .cached_run(
+                "UPDATE vcon SET consent = ?1 WHERE uuid = ?2",
+                (json, uuid.as_bytes()),
             )
             .map_err(io)?;
         Ok(())

@@ -7,8 +7,10 @@
 //!   actions that `contract/audit.json` lists, so a renamed action cannot
 //!   leave the page naming one that no record carries;
 //! - each topic of its section "What the server does not do yet" is still
-//!   absent from the server's code: a change that adds consent handling or a
-//!   SCITT or JLINC integration fails here until the page says so.
+//!   absent from the server's code: a change that adds a SCITT or JLINC
+//!   integration, or the tenant setting that makes a read need consent,
+//!   fails here until the page says so. The consent record itself is built
+//!   and is in the table; only its enforcement is a gap.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,10 @@ const TABLE_HEADING: &str = "What the server does today";
 const GAPS_HEADING: &str = "What the server does not do yet";
 /// Topics the page lists as not built, with the word that code for each
 /// would have to contain.
-const ABSENT: [&str; 3] = ["consent", "scitt", "jlinc"];
+const ABSENT: [&str; 2] = ["scitt", "jlinc"];
+/// The tenant setting that would make a read need consent. The page lists
+/// enforcing consent as not built, and no source may name the setting.
+const ENFORCEMENT: &str = "consent_required";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -150,6 +155,25 @@ fn the_gaps_the_page_lists_are_still_gaps() {
                 file.display()
             );
         }
+    }
+}
+
+#[test]
+fn consent_is_kept_but_not_enforced() {
+    let page = read(&root().join(PAGE));
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    assert!(
+        gaps.contains("enforcing consent"),
+        "{GAPS_HEADING:?} no longer names the enforcement of consent"
+    );
+    let mut sources = Vec::new();
+    collect(&root().join("crates"), &mut sources);
+    for file in sources {
+        assert!(
+            !read(&file).contains(ENFORCEMENT),
+            "{} names {ENFORCEMENT}: if a read now needs consent, move enforcing consent from {GAPS_HEADING:?} to {TABLE_HEADING:?} in {PAGE}",
+            file.display()
+        );
     }
 }
 

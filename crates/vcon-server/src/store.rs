@@ -32,6 +32,9 @@ pub(crate) mod between;
 #[cfg(test)]
 mod clock_reading_tests;
 mod compact;
+mod consent;
+#[cfg(test)]
+mod consent_tests;
 mod examine;
 mod export;
 mod group;

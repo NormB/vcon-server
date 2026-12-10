@@ -184,7 +184,7 @@ fn a_version_11_tenant_catalog_gains_the_counter_and_then_the_tree() {
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
     assert_eq!(
         declared(&conn),
-        super::v13_tests::with_tree(with_usage(before)),
+        super::v14_tests::with_consent(super::v13_tests::with_tree(with_usage(before))),
         "the counter's table, then version 13's hash tree"
     );
 }

@@ -729,7 +729,9 @@ pub(crate) mod tests {
     /// `manifest` uses it. The audit log's hash tree (version 13) goes
     /// with its indexes and tables; its columns are left, as the upgrade
     /// from before version 5 makes the log again from this build's text.
+    /// The consent column (version 14) goes too.
     pub(crate) const BEFORE_PACKS: &str = "
+        ALTER TABLE vcon DROP COLUMN consent;
         DROP TABLE tenant_usage;
         DROP INDEX audit_n;
         DROP INDEX audit_closes;

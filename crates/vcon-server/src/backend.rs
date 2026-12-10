@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::audit::{Action, AuditError, Entry};
 use crate::clock::Clock;
+use crate::consent::Consent;
 use crate::envelope::Key;
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
 use crate::store::{OpenError, Store, StoreError};
@@ -430,6 +431,12 @@ pub trait CatalogTx {
     /// Makes `version` current and clears the uuid's deletion.
     fn undelete(&mut self, uuid: Uuid, version: VersionId) -> Result<(), StoreError>;
     fn set_hold(&mut self, uuid: Uuid, on: bool) -> Result<(), StoreError>;
+    /// The consent record of the uuid's vCon row; None when it has none.
+    /// A uuid with no row has none.
+    fn consent(&mut self, uuid: Uuid) -> Result<Option<Consent>, StoreError>;
+    /// Replaces the consent record of the uuid's vCon row. The record
+    /// lives and dies with the row, so a purge removes it.
+    fn set_consent(&mut self, uuid: Uuid, record: &Consent) -> Result<(), StoreError>;
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError>;
     /// Up to `limit` data keys wrapped under `key`, in version order.
     fn wrapped_under(&mut self, key: KeyId, limit: usize) -> Result<Vec<WrappedRow>, StoreError>;

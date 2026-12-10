@@ -22,6 +22,26 @@ All notable changes to this project are recorded here. The format follows
     log and retention, and lists what the server does not do yet.
   - Docs: [Governed memory](https://vcon-server.com/docs/governed-memory/)
 
+- **A consent record for each vCon: set, read and revoke it by uuid.**
+  - Effect: `PUT`, `GET` and `DELETE /vcons/{uuid}/consent` keep what a vCon
+    may be read for beside it; each call is recorded.
+  - Do: Set a record with a `write` key, read it with `read`; revoking
+    keeps the record and sets `revoked_at`.
+  - Limit: Nothing reads a record yet: no read is refused for want of
+    consent. A purge removes the record with the vCon.
+  - Docs:
+    [Consent records](https://vcon-server.com/docs/http-api/#consent-records)
+
+### Changed
+
+- **The catalogs move to schema version 14, PostgreSQL to version 19.**
+  - Effect: Each tenant catalog gains a column for the consent record, empty
+    for every vCon there is; no row is rewritten.
+  - Do: On PostgreSQL, run `vcon-server migrate` before any server starts.
+  - Limit: Release 0.4.22 and earlier refuse a catalog or database that this
+    build has opened.
+  - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)
+
 ## [0.4.22] - 2026-12-04
 
 ### Added

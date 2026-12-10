@@ -350,11 +350,12 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 18 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 18; release 0.4.19
-  leaves it at 16, release 0.4.18 at 15, releases 0.4.15 to 0.4.17 at 14,
-  releases 0.4.6 to 0.4.14 at 13 and release 0.4.5 at 6, and their servers
-  refuse a database at 18. Version 7 adds the
+- **Schema version 19 of the PostgreSQL preview.** `vcon-server migrate`
+  of this release leaves the database at version 19; releases 0.4.20 to
+  0.4.22 leave it at 18, release 0.4.19 at 16, release 0.4.18 at 15,
+  releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
+  release 0.4.5 at 6, and their servers refuse a database at 19. Version 7
+  adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
   the tables `audit` and `admin_audit` take new records and a larger
@@ -383,7 +384,9 @@ once, for every entry here:
   storage counter, with no row until a server first counts the tenant, and
   the registry's table `tenant_limit`, with no row. Version 18 makes every
   audit log a hash tree: each record's place and leaf, the place a record
-  closes, and the tables that name the records written before the tree. See
+  closes, and the tables that name the records written before the tree.
+  Version 19 adds the sealed column `consent_sealed` to `vcon`, NULL for
+  every vCon there is. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the
@@ -430,6 +433,13 @@ release holds yet. Release 0.4.22 does not have these:
   [Governed memory](@/docs/governed-memory.md) says which of its guardrails
   the server meets and which it does not. It describes what 0.4.22 does;
   only the page is new.
+
+- **A consent record for each vCon.** `PUT`, `GET` and `DELETE` of
+  `/vcons/{uuid}/consent` set, read and revoke what a vCon may be read for,
+  recorded as `consent_set`, `consent_read` and `consent_revoke`. Nothing
+  enforces it yet. The catalogs move to schema version 14, PostgreSQL to
+  19: on PostgreSQL run `vcon-server migrate` first. See
+  [consent records](@/docs/http-api.md#consent-records).
 
 ## Being built
 

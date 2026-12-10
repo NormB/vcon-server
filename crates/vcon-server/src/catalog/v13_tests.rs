@@ -39,7 +39,7 @@ INSERT INTO audit (at, actor, action, target, version, status, count, counted) V
     ('2026-11-26T10:01:00Z', '0303030303030303', 'health', NULL, NULL, 200, 7, 1);
 ";
 
-fn registry() -> Old {
+pub(super) fn registry() -> Old {
     Old::at(
         BEFORE,
         &[
@@ -66,10 +66,15 @@ fn tenant(rows: &str) -> Old {
 }
 
 #[test]
-fn the_tree_is_this_builds_last_version() {
+fn the_tree_is_version_13_before_this_builds_last() {
     assert_eq!(
-        SCHEMA_VERSION, AUDIT_TREE_VERSION,
-        "the hash tree is the newest change, so its number is this build's"
+        AUDIT_TREE_VERSION, 13,
+        "a catalog at version 13 has the tree, so its number does not move"
+    );
+    assert_eq!(
+        super::CONSENT_VERSION,
+        AUDIT_TREE_VERSION + 1,
+        "the consent record is the version after it"
     );
 }
 

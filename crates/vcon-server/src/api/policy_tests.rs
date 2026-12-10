@@ -39,6 +39,13 @@ const POLICY: &[(&str, &str, Needs)] = &[
     ("GET", "/vcons/{uuid}", Needs::Scope(Scope::Read)),
     ("PUT", "/vcons/{uuid}", Needs::Scope(Scope::Write)),
     ("DELETE", "/vcons/{uuid}", Needs::Scope(Scope::Delete)),
+    ("GET", "/vcons/{uuid}/consent", Needs::Scope(Scope::Read)),
+    ("PUT", "/vcons/{uuid}/consent", Needs::Scope(Scope::Write)),
+    (
+        "DELETE",
+        "/vcons/{uuid}/consent",
+        Needs::Scope(Scope::Write),
+    ),
     ("GET", "/health", Needs::AnyKey),
     ("GET", "/openapi.json", Needs::AnyKey),
     ("POST", "/mcp", Needs::AnyKey),
@@ -328,7 +335,7 @@ fn the_roles_reach_the_routes_the_plan_gives_them() {
     };
     assert_eq!(
         Role::ALL.map(opened),
-        [3, 2, 1, 6, 3, 7, 13],
+        [4, 4, 1, 6, 3, 7, 13],
         "reader, producer, records, legal, auditor, tenant-admin, operator"
     );
 }

@@ -374,6 +374,7 @@ pub(super) mod on_a_server {
     use crate::backend::s3::remote::{AgeFor, CatalogAndS3, CatalogFor, bucket, on_the_test_clock};
     use crate::backend::{Catalog, CommitError, NewVersion, PageQuery};
     use crate::config::StorageError;
+    use crate::consent::{Consent, Scope as ConsentScope};
     use crate::envelope::Key;
     use crate::ids::{KeyId, TenantId, VersionId};
     use crate::live_deadline::LIVE_DEADLINE;
@@ -810,6 +811,140 @@ pub(super) mod on_a_server {
         assert!(
             held.contains(&tenant.to_string()),
             "the rows were read: each holds its tenant in the clear"
+        );
+    }
+
+    /// A consent record whose words are found in no row of the database.
+    fn secret_consent() -> Consent {
+        Consent {
+            purposes: vec!["purpose-in-the-clear".to_owned()],
+            scope: ConsentScope::Summary,
+            expires_at: None,
+            granted_by: Some("granter-in-the-clear".to_owned()),
+            revoked_at: None,
+        }
+    }
+
+    fn set_consent(catalog: &PgCatalog, uuid: Uuid, record: &Consent) {
+        let mut tx = catalog.immediate().expect("begins");
+        tx.set_consent(uuid, record).expect("sets the record");
+        tx.commit().expect("commits");
+    }
+
+    fn consent_of(catalog: &PgCatalog, uuid: Uuid) -> Result<Option<Consent>, StoreError> {
+        catalog.snapshot().expect("begins").consent(uuid)
+    }
+
+    #[test]
+    fn a_consent_record_is_sealed_and_reads_back() {
+        let (db, database) = database();
+        let (tenant, _, catalog) = tenant_catalog(&database);
+        store_one(&catalog, a_uuid(1), 1);
+        store_one(&catalog, a_uuid(2), 2);
+        assert_eq!(consent_of(&catalog, a_uuid(1)), Ok(None), "none yet");
+        set_consent(&catalog, a_uuid(1), &secret_consent());
+        assert_eq!(
+            consent_of(&catalog, a_uuid(1)),
+            Ok(Some(secret_consent())),
+            "the record reads back"
+        );
+        assert_eq!(consent_of(&catalog, a_uuid(2)), Ok(None), "another uuid's");
+        assert_eq!(
+            consent_of(&catalog, a_uuid(3)),
+            Ok(None),
+            "a uuid with no row has none"
+        );
+        let rows = owner_reads(&db, tenant, "SELECT t::text FROM vcon.vcon t").join("\n");
+        for (what, text) in [
+            ("a purpose", "purpose-in-the-clear"),
+            ("a purpose's bytes", "707572706f73652d696e"),
+            ("granted_by", "granter-in-the-clear"),
+            ("the member names", "purposes"),
+            ("the scope", "summary"),
+        ] {
+            assert!(!rows.contains(text), "{what} is not in a row: {text}");
+        }
+    }
+
+    #[test]
+    fn a_sealed_consent_record_copied_to_another_vcon_does_not_open() {
+        let (db, database) = database();
+        let (tenant, _, catalog) = tenant_catalog(&database);
+        store_one(&catalog, a_uuid(1), 1);
+        store_one(&catalog, a_uuid(2), 2);
+        set_consent(&catalog, a_uuid(1), &secret_consent());
+        owner_reads(
+            &db,
+            tenant,
+            "UPDATE vcon.vcon SET consent_sealed = \
+             (SELECT consent_sealed FROM vcon.vcon WHERE stored_at = 1) \
+             WHERE stored_at = 2 RETURNING 'moved'",
+        );
+        assert_eq!(
+            consent_of(&catalog, a_uuid(2)),
+            Err(StoreError::Damaged),
+            "a record sealed for another row is damage, never that vCon's record"
+        );
+        assert_eq!(
+            consent_of(&catalog, a_uuid(1)),
+            Ok(Some(secret_consent())),
+            "the row it was sealed for still opens"
+        );
+    }
+
+    #[test]
+    fn a_consent_record_that_is_changed_or_cut_short_is_damage() {
+        let (db, database) = database();
+        let (tenant, _, catalog) = tenant_catalog(&database);
+        store_one(&catalog, a_uuid(1), 1);
+        set_consent(&catalog, a_uuid(1), &secret_consent());
+        for change in [
+            "set_byte(consent_sealed, 20, get_byte(consent_sealed, 20) # 1)",
+            "substring(consent_sealed from 1 for 5)",
+            "''::bytea",
+        ] {
+            owner_reads(
+                &db,
+                tenant,
+                &format!("UPDATE vcon.vcon SET consent_sealed = {change} RETURNING 'changed'"),
+            );
+            assert_eq!(
+                consent_of(&catalog, a_uuid(1)),
+                Err(StoreError::Damaged),
+                "{change}: the record does not open"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tombstone_takes_the_consent_record_with_the_vcon_row() {
+        let (db, database) = database();
+        let (tenant, _, catalog) = tenant_catalog(&database);
+        store_one(&catalog, a_uuid(1), 1);
+        store_one(&catalog, a_uuid(2), 2);
+        set_consent(&catalog, a_uuid(1), &secret_consent());
+        set_consent(&catalog, a_uuid(2), &secret_consent());
+        let mut tx = catalog.immediate().expect("begins");
+        tx.tombstone(a_uuid(1), 5).expect("a tombstone");
+        tx.commit().expect("commits");
+        assert_eq!(
+            owner_reads(
+                &db,
+                tenant,
+                "SELECT count(*)::text FROM vcon.vcon WHERE consent_sealed IS NOT NULL"
+            ),
+            ["1"],
+            "only the other vCon's record is left"
+        );
+        assert_eq!(
+            consent_of(&catalog, a_uuid(1)),
+            Ok(None),
+            "none for the purged"
+        );
+        assert_eq!(
+            consent_of(&catalog, a_uuid(2)),
+            Ok(Some(secret_consent())),
+            "the other's reads back"
         );
     }
 

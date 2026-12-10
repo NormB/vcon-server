@@ -123,7 +123,7 @@ pub(super) fn with_mark(before: Vec<String>) -> Vec<String> {
             }
         })
         .collect();
-    super::v13_tests::with_tree(marked)
+    super::v14_tests::with_consent(super::v13_tests::with_tree(marked))
 }
 
 fn audit_text(conn: &Connection) -> Vec<String> {
@@ -523,8 +523,8 @@ fn a_catalog_with_no_audit_log_gains_only_the_counter() {
     assert_eq!(version(&conn), SCHEMA_VERSION, "the number");
     assert_eq!(
         declared(&conn),
-        super::v12_tests::with_usage(before),
-        "no table made or changed but version 12's storage counter"
+        super::v14_tests::with_consent(super::v12_tests::with_usage(before)),
+        "no table made or changed but version 12's storage counter and version 14's column"
     );
 }
 

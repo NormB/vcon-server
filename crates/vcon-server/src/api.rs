@@ -35,6 +35,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 use vcon::read::{Inspection, Rejection};
 
+mod consent_routes;
 mod csp_report;
 mod listen;
 mod report_gate;
@@ -94,6 +95,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/vcons", post(create).get(list))
         .route("/vcons/search", post(search_route::search))
         .route("/vcons/{uuid}", get(read).put(replace).delete(delete))
+        .route(
+            "/vcons/{uuid}/consent",
+            get(consent_routes::read)
+                .put(consent_routes::set)
+                .delete(consent_routes::revoke),
+        )
         .route("/health", get(health))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))

@@ -1,0 +1,17 @@
+-- Schema version 19: each uuid's consent record.
+--
+-- vcon.vcon gains consent_sealed, the JSON of the uuid's consent record
+-- (crate::consent) sealed under the tenant's column keys, bound to the
+-- row's tenant, table, column and uuid_mac, as a version's form and size
+-- are. A purpose and the free text of granted_by are the tenant's own
+-- words, so none of the record is in the clear. NULL means the uuid has
+-- no record, which is every uuid there is: no row is read, sealed or
+-- rewritten, so the time of this migration does not grow with the
+-- tenant.
+--
+-- The record lives and dies with the vCon's row: a purge deletes the row
+-- and the record with it, and a re-seal of the tenant's uuids seals the
+-- column again with the new MAC. The application role's grant on the
+-- table is the whole table's, so it reads and changes the column as it
+-- does the others; nothing else needs granting.
+ALTER TABLE vcon.vcon ADD COLUMN consent_sealed bytea;

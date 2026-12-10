@@ -24,10 +24,24 @@ use crate::envelope::Key;
 /// 12 ([`TENANT_USAGE_VERSION`]) added a tenant catalog's storage counter;
 /// version 13 ([`AUDIT_TREE_VERSION`]) added to every audit log the hash
 /// tree: each record's place and leaf, the place a record closes, and the
-/// table of where the tree started. A build refuses every version it does
-/// not know, so a catalog this build has opened is refused by release
-/// 0.4.19 and earlier.
-pub const SCHEMA_VERSION: i64 = AUDIT_TREE_VERSION;
+/// table of where the tree started; version 14 ([`CONSENT_VERSION`]) added
+/// each uuid's consent record to a tenant catalog's vcon table. A build
+/// refuses every version it does not know, so a catalog this build has
+/// opened is refused by release 0.4.22 and earlier.
+pub const SCHEMA_VERSION: i64 = CONSENT_VERSION;
+
+/// The schema version that added each uuid's consent record. One
+/// constant, so the version can be renumbered in one place when another
+/// change takes this number first.
+pub const CONSENT_VERSION: i64 = 14;
+
+/// Brings a tenant catalog's vcon table from version 13 to 14: each uuid's
+/// consent record, as JSON text (`crate::consent`), NULL for every uuid
+/// there is: none has a record. The row's own removal, at a purge, removes
+/// the record.
+const VCON_CONSENT: &str = "
+ALTER TABLE vcon ADD COLUMN consent TEXT;
+";
 
 /// The schema version that added every audit log's hash tree. One
 /// constant, so the version can be renumbered in one place when another
@@ -555,6 +569,9 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if from < AUDIT_TREE_VERSION && has("tenant")? {
                 tx.execute_batch(crate::audit::server::SERVER_TABLES)?;
             }
+            if from < CONSENT_VERSION && has("vcon")? {
+                tx.execute_batch(VCON_CONSENT)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -785,6 +802,9 @@ mod v12_tests;
 
 #[cfg(test)]
 mod v13_tests;
+
+#[cfg(test)]
+mod v14_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

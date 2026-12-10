@@ -1,0 +1,405 @@
+//! A vCon's consent record: what the vCon may be read for, kept in the
+//! tenant catalog beside the vCon and keyed by its uuid. It is metadata
+//! of the server, not a member of the vCon: setting, replacing or
+//! revoking it makes no version and changes no ETag. Nothing reads it to
+//! decide a request yet; the routes only store and show it.
+//!
+//! The one JSON form below is the form a caller sends (without
+//! `revoked_at`, which only the server sets), the form the routes answer
+//! with, and the form the catalogs keep (a local catalog as text, a
+//! PostgreSQL catalog sealed).
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// The most purposes one record lists.
+pub const MOST_PURPOSES: usize = 16;
+
+/// The most characters one purpose has.
+pub const MOST_PURPOSE_LENGTH: usize = 64;
+
+/// The most characters `granted_by` has.
+pub const MOST_GRANTED_BY: usize = 256;
+
+/// How much of the vCon the record lets a reader see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    /// The masked view only (`?view=masked`).
+    Summary,
+    /// Every view.
+    Full,
+}
+
+/// A consent record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Consent {
+    /// What the vCon may be read for: 1 to [`MOST_PURPOSES`] distinct
+    /// tokens of `[a-z0-9_.-]`, each 1 to [`MOST_PURPOSE_LENGTH`]
+    /// characters.
+    pub purposes: Vec<String>,
+    /// How much of the vCon those reads may see.
+    pub scope: Scope,
+    /// When the grant ends, if it does.
+    pub expires_at: Option<OffsetDateTime>,
+    /// Who or what granted it, as its setter wrote it: at most
+    /// [`MOST_GRANTED_BY`] characters, never interpreted.
+    pub granted_by: Option<String>,
+    /// When the record was revoked: set by the server, never by a caller.
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+/// Why a body is not a consent record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invalid {
+    /// Not a JSON object of the record's members, or one of them has the
+    /// wrong type or is unknown, or `revoked_at` is in it.
+    Shape,
+    /// `purposes` is empty, has more than [`MOST_PURPOSES`], or repeats
+    /// one.
+    Purposes,
+    /// A purpose is empty, longer than [`MOST_PURPOSE_LENGTH`] or has a
+    /// character outside `[a-z0-9_.-]`.
+    Purpose,
+    /// `expires_at` is not an RFC 3339 time in UTC.
+    ExpiresAt,
+    /// `granted_by` is longer than [`MOST_GRANTED_BY`] characters.
+    GrantedBy,
+}
+
+/// The record's JSON members, as a caller sends them and as it is kept.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wire {
+    purposes: Vec<String>,
+    scope: Scope,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    expires_at: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    granted_by: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    revoked_at: Option<String>,
+}
+
+/// A member that is there is a string: `null` is not one, so it is no
+/// way to leave a member out.
+fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(from).map(Some)
+}
+
+fn time_of(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, &Rfc3339)
+        .ok()
+        .filter(|at| at.offset().is_utc())
+}
+
+fn text_of(at: OffsetDateTime) -> String {
+    // A UTC time within the years Rfc3339 writes always formats.
+    at.format(&Rfc3339).unwrap_or_default()
+}
+
+fn is_token(purpose: &str) -> bool {
+    !purpose.is_empty()
+        && purpose.len() <= MOST_PURPOSE_LENGTH
+        && purpose
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-'))
+}
+
+impl Consent {
+    /// The record a caller's request body sets, checked: `revoked_at` is
+    /// not a member a caller may send.
+    ///
+    /// # Errors
+    ///
+    /// The [`Invalid`] reason the body is not a record a caller may set.
+    pub fn from_request(body: &[u8]) -> Result<Consent, Invalid> {
+        let wire: Wire = serde_json::from_slice(body).map_err(|_| Invalid::Shape)?;
+        if wire.revoked_at.is_some() {
+            return Err(Invalid::Shape);
+        }
+        if wire.purposes.is_empty() || wire.purposes.len() > MOST_PURPOSES {
+            return Err(Invalid::Purposes);
+        }
+        if !wire.purposes.iter().all(|p| is_token(p)) {
+            return Err(Invalid::Purpose);
+        }
+        let distinct: BTreeSet<&String> = wire.purposes.iter().collect();
+        if distinct.len() != wire.purposes.len() {
+            return Err(Invalid::Purposes);
+        }
+        let expires_at = wire
+            .expires_at
+            .as_deref()
+            .map(|text| time_of(text).ok_or(Invalid::ExpiresAt))
+            .transpose()?;
+        if wire
+            .granted_by
+            .as_ref()
+            .is_some_and(|by| by.chars().count() > MOST_GRANTED_BY)
+        {
+            return Err(Invalid::GrantedBy);
+        }
+        Ok(Consent {
+            purposes: wire.purposes,
+            scope: wire.scope,
+            expires_at,
+            granted_by: wire.granted_by,
+            revoked_at: None,
+        })
+    }
+
+    /// The record as the routes answer with it and the catalogs keep it.
+    #[must_use]
+    pub fn to_json(&self) -> Vec<u8> {
+        let wire = Wire {
+            purposes: self.purposes.clone(),
+            scope: self.scope,
+            expires_at: self.expires_at.map(text_of),
+            granted_by: self.granted_by.clone(),
+            revoked_at: self.revoked_at.map(text_of),
+        };
+        // A struct of strings and a list of strings always serializes.
+        serde_json::to_vec(&wire).unwrap_or_default()
+    }
+
+    /// The record a catalog kept; None when the bytes are not one this
+    /// build wrote.
+    #[must_use]
+    pub fn from_stored(bytes: &[u8]) -> Option<Consent> {
+        let wire: Wire = serde_json::from_slice(bytes).ok()?;
+        let time = |text: Option<String>| match text {
+            None => Some(None),
+            Some(text) => time_of(&text).map(Some),
+        };
+        Some(Consent {
+            purposes: wire.purposes,
+            scope: wire.scope,
+            expires_at: time(wire.expires_at)?,
+            granted_by: wire.granted_by,
+            revoked_at: time(wire.revoked_at)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn request(json: &str) -> Result<Consent, Invalid> {
+        Consent::from_request(json.as_bytes())
+    }
+
+    #[test]
+    fn a_record_with_every_member_is_read_as_sent() {
+        let consent = request(
+            r#"{"purposes": ["support", "qa.review"], "scope": "summary",
+                "expires_at": "2027-01-02T03:04:05Z", "granted_by": "ticket 42"}"#,
+        )
+        .expect("a record");
+        assert_eq!(consent.purposes, ["support", "qa.review"], "purposes");
+        assert_eq!(consent.scope, Scope::Summary, "scope");
+        assert_eq!(
+            consent.expires_at,
+            Some(datetime!(2027-01-02 03:04:05 UTC)),
+            "expires_at"
+        );
+        assert_eq!(consent.granted_by.as_deref(), Some("ticket 42"), "by");
+        assert_eq!(consent.revoked_at, None, "not revoked");
+    }
+
+    #[test]
+    fn only_the_purposes_and_the_scope_are_required() {
+        let consent = request(r#"{"purposes": ["a"], "scope": "full"}"#).expect("a record");
+        assert_eq!(consent.expires_at, None, "no expiry");
+        assert_eq!(consent.granted_by, None, "no granter");
+    }
+
+    #[test]
+    fn a_stored_record_reads_back_as_written() {
+        let mut consent = request(
+            r#"{"purposes": ["x_1", "y-2"], "scope": "full",
+                "expires_at": "2027-01-02T03:04:05.5Z", "granted_by": "é"}"#,
+        )
+        .expect("a record");
+        consent.revoked_at = Some(datetime!(2026-12-09 10:00:00 UTC));
+        assert_eq!(
+            Consent::from_stored(&consent.to_json()),
+            Some(consent),
+            "the same record"
+        );
+    }
+
+    #[test]
+    fn a_caller_cannot_send_revoked_at_or_another_member() {
+        for body in [
+            r#"{"purposes": ["a"], "scope": "full", "revoked_at": "2027-01-02T03:04:05Z"}"#,
+            r#"{"purposes": ["a"], "scope": "full", "extra": 1}"#,
+        ] {
+            assert_eq!(request(body).err(), Some(Invalid::Shape), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_not_the_record_is_refused() {
+        for body in [
+            "",
+            "[]",
+            "null",
+            r#"{"scope": "full"}"#,
+            r#"{"purposes": ["a"]}"#,
+            r#"{"purposes": ["a"], "scope": "everything"}"#,
+            r#"{"purposes": "a", "scope": "full"}"#,
+            r#"{"purposes": ["a"], "scope": "full", "granted_by": 7}"#,
+        ] {
+            assert_eq!(request(body).err(), Some(Invalid::Shape), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_purposes_are_one_to_sixteen_and_distinct() {
+        let many = |n: usize| {
+            let list: Vec<String> = (0..n).map(|i| format!("\"p{i}\"")).collect();
+            format!(r#"{{"purposes": [{}], "scope": "full"}}"#, list.join(","))
+        };
+        assert!(request(&many(16)).is_ok(), "sixteen");
+        assert_eq!(request(&many(17)).err(), Some(Invalid::Purposes), "17");
+        assert_eq!(request(&many(0)).err(), Some(Invalid::Purposes), "none");
+        assert_eq!(
+            request(r#"{"purposes": ["a", "b", "a"], "scope": "full"}"#).err(),
+            Some(Invalid::Purposes),
+            "a repeat"
+        );
+    }
+
+    #[test]
+    fn a_purpose_is_a_token_of_one_to_sixty_four_characters() {
+        let with = |purpose: &str| format!(r#"{{"purposes": ["{purpose}"], "scope": "full"}}"#);
+        assert!(request(&with(&"a".repeat(64))).is_ok(), "64");
+        assert!(
+            request(&with("a-b_c.d9")).is_ok(),
+            "every kind of character"
+        );
+        for bad in ["", &"a".repeat(65), "A", "a b", "é", "a/b", "a:b"] {
+            assert_eq!(request(&with(bad)).err(), Some(Invalid::Purpose), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_expiry_is_an_rfc_3339_time_in_utc() {
+        let with =
+            |at: &str| format!(r#"{{"purposes": ["a"], "scope": "full", "expires_at": "{at}"}}"#);
+        assert!(
+            request(&with("2027-01-02T03:04:05+00:00")).is_ok(),
+            "+00:00"
+        );
+        for bad in [
+            "tomorrow",
+            "2027-01-02",
+            "2027-01-02T03:04:05",
+            "2027-01-02T03:04:05+01:00",
+            "",
+        ] {
+            assert_eq!(request(&with(bad)).err(), Some(Invalid::ExpiresAt), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_member_that_is_null_is_refused_not_read_as_absent() {
+        for member in ["granted_by", "expires_at"] {
+            let body = format!(r#"{{"purposes": ["a"], "scope": "full", "{member}": null}}"#);
+            assert_eq!(
+                request(&body).err(),
+                Some(Invalid::Shape),
+                "{member}: null is not a string, as the schema says"
+            );
+        }
+    }
+
+    #[test]
+    fn the_schema_s_expiry_pattern_takes_nothing_the_route_refuses() {
+        let doc: Value = serde_json::from_str(crate::api::OPENAPI).expect("the document");
+        let pattern =
+            doc["components"]["schemas"]["ConsentRequest"]["properties"]["expires_at"]["pattern"]
+                .as_str()
+                .expect("expires_at has a pattern, for UTC alone");
+        let pattern = regex_lite::Regex::new(pattern).expect("a pattern");
+        let with =
+            |at: &str| format!(r#"{{"purposes": ["a"], "scope": "full", "expires_at": "{at}"}}"#);
+        for at in [
+            "2000-01-01T00:00:00Z",
+            "2000-01-01T00:00:00z",
+            "2000-01-01t00:00:00Z",
+            "2000-01-01T00:00:00+00:00",
+            "2000-01-01T00:00:00-00:00",
+            "2000-01-01T00:00:00.5Z",
+            "2000-01-01T00:00:00.123456789012Z",
+            "2000-01-01T23:59:60Z",
+            "2000-01-01T24:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+            "2000-01-01T00:00:00+00:01",
+            "2000-01-01T00:00:00-01:00",
+            "2000-01-01T00:00:00+23:59",
+        ] {
+            if pattern.is_match(at) {
+                assert!(
+                    request(&with(at)).is_ok(),
+                    "{at}: the schema allows it, so the route takes it"
+                );
+            }
+        }
+        for at in [
+            "2000-01-01T00:00:00Z",
+            "2000-01-01T00:00:00+00:00",
+            "2000-01-01T00:00:00-00:00",
+            "2000-01-01T00:00:00.5Z",
+        ] {
+            assert!(pattern.is_match(at), "{at}: a time in UTC is allowed");
+        }
+        for at in ["2000-01-01T00:00:00+00:01", "2000-01-01T00:00:00-01:00"] {
+            assert!(!pattern.is_match(at), "{at}: another offset is not UTC");
+        }
+    }
+
+    #[test]
+    fn granted_by_is_at_most_256_characters() {
+        let with =
+            |by: &str| format!(r#"{{"purposes": ["a"], "scope": "full", "granted_by": "{by}"}}"#);
+        assert!(request(&with(&"é".repeat(256))).is_ok(), "256 characters");
+        assert_eq!(
+            request(&with(&"é".repeat(257))).err(),
+            Some(Invalid::GrantedBy),
+            "257"
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_record_are_not_read_back() {
+        for bytes in [
+            &b"not json"[..],
+            br#"{"purposes": ["a"]}"#,
+            br#"{"purposes": ["a"], "scope": "full", "revoked_at": "soon"}"#,
+        ] {
+            assert_eq!(Consent::from_stored(bytes), None, "{bytes:?}");
+        }
+    }
+}

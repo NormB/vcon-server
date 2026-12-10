@@ -20,9 +20,10 @@ does not change: the API, the keys, the bucket's contents, and the master
 key file, which never leaves the server's host.
 
 **What the database holds.** The uuid of a vCon is kept as an HMAC and a
-sealed copy. A version's form, gzip flag and size, and an audit record's
-target, are sealed. Times, holds, counts and random ids are in the clear.
-A tenant that is removed keeps its audit records.
+sealed copy. A version's form, gzip flag and size, an audit record's
+target and a vCon's consent record are sealed. Times, holds, counts and
+random ids are in the clear. A tenant that is removed keeps its audit
+records.
 
 It is a preview because of
 [the limits below](#the-limits-of-the-preview): read them before using it.
@@ -491,7 +492,8 @@ binary's.
 Release 0.4.5 and the releases before it leave the schema at version 6.
 Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
-version 16, and this release makes version 18, so a database that any of
+version 16, releases 0.4.20 to 0.4.22 make version 18, and
+this release makes version 19, so a database that any of
 them migrated
 needs the command once more, with the new binary and before any server
 starts:
@@ -502,13 +504,13 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml
 ```
 
 ```text
-{"from":6,"message":"schema version 6 to schema version 18","migrated":true,"to":18}
+{"from":6,"message":"schema version 6 to schema version 19","migrated":true,"to":19}
 ```
 
 From version 13 the line says `"from":13`, from version 14 `"from":14`,
-from version 15 `"from":15`, and from version 16 `"from":16`. Until then
-a server stops with `the database schema is version 6, older than
-this binary's 18: run vcon-server migrate`.
+from version 15 `"from":15`, from version 16 `"from":16`, and from version
+18 `"from":18`. Until then a server stops with `the database schema is
+version 6, older than this binary's 19: run vcon-server migrate`.
 
 ### Schema versions
 
@@ -757,6 +759,17 @@ and `audit_deployment` holds the installation's id. `vcon_app` reads and
 adds rows of these six tables, and changes only the sealed seed of a
 signing key; a trigger refuses every `UPDATE`, `DELETE` and `TRUNCATE`
 of a checkpoint, from every role.
+
+Version 19 adds the column `consent_sealed` to `vcon`: the JSON of the
+uuid's consent record sealed under the tenant's column keys, bound to the
+row's tenant, table, column and `uuid_mac`, as a version's form and size
+are, so the purposes and `granted_by` are not in the clear. NULL means no
+record, which is every uuid there is, so the migration reads and rewrites
+no row, and its time does not grow with a tenant. The record is part of
+the uuid's row: a purge deletes the row and the record with it, and a
+re-seal of the tenant's uuids (`vcon-server rekey tenant`) seals the
+record again with the row's new MAC. `vcon_app` reads and changes the
+column as it does the others of the table.
 
 The audit key does not rotate with the tenant key: a rotation seals the
 same audit key under the new catalog key and changes no audit record.
@@ -1228,8 +1241,8 @@ primary in `hosts`; a standby before it is passed over.
 
 ```text
 vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database has no vCon schema: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 18: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 19, this binary 18): upgrade this server
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 19: run vcon-server migrate
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 20, this binary 19): upgrade this server
 ```
 
 Run `vcon-server migrate` with `vcon_migrate`'s configuration, or upgrade
@@ -1310,7 +1323,7 @@ the servers' lock for itself, and a server of a later release, which
 shares that lock with the other servers, is refused with the first
 message. In practice the version is checked first: that database is at
 schema version 14, so a server of this release is refused with
-`the database schema is version 14, older than this binary's 18: run vcon-server migrate`,
+`the database schema is version 14, older than this binary's 19: run vcon-server migrate`,
 and `migrate` is refused with the fourth message while the earlier
 server runs. Stop every server of the earlier release,
 run `migrate`, and start the servers of this release. An earlier
