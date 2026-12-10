@@ -222,7 +222,7 @@ the body?
 **The design:** neither. The party's parts are removed by rewriting, and
 keys are destroyed per version, as they are today.
 
-| | Per-party key inside the body | Sidecar | The design: rewrite, destroy the old versions' keys |
+| Question | Per-party key inside the body | Sidecar | The design: rewrite, destroy the old versions' keys |
 |---|---|---|---|
 | Changes the sealed body format | Yes: the body becomes a set of sealed parts | Yes, unless the body is rewritten at each store | No |
 | Keeps "stored exactly as received" | No: the server must take the vCon apart at store | No: it must strip the party's members at store | Yes for every version but the one an erasure writes |
@@ -704,7 +704,7 @@ of `/vcons/{uuid}` named for what it does, a scope that exists, the
 problems of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) with a page
 each, and an audit record for every call, a refused one included.
 
-| | |
+| Part | Proposal |
 |---|---|
 | Route | `POST /vcons/{uuid}/erase-party` |
 | Scope | `delete` (the role `records` gives it) |
