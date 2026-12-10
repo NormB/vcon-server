@@ -49,6 +49,7 @@
 - [Durability](https://vcon-server.com/docs/durability/): when an answered request is on disk, what a crash or power cut keeps, and the crash test
 - [Governed memory](https://vcon-server.com/docs/governed-memory/): which guardrails of the paper "When Voice Becomes Memory" the server meets, which it does not, and what the roadmap covers
 - [Voice signal and speaker](https://vcon-server.com/docs/voice-signal/): recording codec, sampling rate and speaker apart from the calling line, and the tenant setting that requires them
+- [Per-party erasure](https://vcon-server.com/docs/per-party-erasure/): a design, not built: how one party's data will be erased from a stored vCon, what stays, and the pull requests that will build it
 
 ## Reference
 

@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A design page for erasing one party's data from a stored vCon.**
+  - Effect: It decides how `erase_party` will work and what stays; nothing
+    is built, and no route, setting or format changes.
+  - Limit: A proposal for review; the server still erases a whole vCon only.
+  - Docs:
+    [Per-party erasure](https://vcon-server.com/docs/per-party-erasure/)
+
 ## [0.4.23] - 2026-12-10
 
 ### Added

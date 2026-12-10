@@ -59,6 +59,10 @@ table below to the audit actions and pages it names.
   `live_retention`, which is off while unset, so a tenant that sets nothing
   keeps its live vCons for ever, as before. Retention still erases only
   versions that were deleted or replaced.
+- **Erasure of one party's data (9.1).** The server erases a vCon whole, by
+  a delete and then a purge, and a legal hold stops the purge. It cannot
+  erase one party's data and keep the vCon. The design for it, a proposal
+  that is not built, is [per-party erasure](@/docs/per-party-erasure.md).
 - **Checks on insights (9.2).** The server checks that an insight names its
   source only when a tenant turns the check on: `analysis_sources` is `off`
   while unset. It then checks only that each `analysis` entry has a `dialog`

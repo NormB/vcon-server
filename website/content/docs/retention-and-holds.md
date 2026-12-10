@@ -30,6 +30,10 @@ be stored again. The tombstone replaces the uuid's row, so a
 [consent record](@/docs/http-api.md#consent-records) the uuid had goes with
 it: a purge leaves none behind.
 
+A purge erases a whole version. Nothing erases one party's data from a vCon
+and keeps the rest; [per-party erasure](@/docs/per-party-erasure.md) is a
+design for it, a proposal that is not built.
+
 ## The period
 
 Each tenant has its own period, or the server's `retention_default` (`7y`
