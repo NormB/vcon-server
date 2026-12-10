@@ -21,30 +21,66 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
-## A log that states purposes and signers
+## From 0.4.22 to 0.4.23
 
-On `main`, and in the release that follows 0.4.22, an audit record states
-the purpose a read named and the signer of a vCon the server accepted
-(see [what a record states](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store)).
-The catalogs move to schema version 16 and a PostgreSQL database to
-schema version 21: four empty columns on each audit log, added when the
-catalog is first opened (`vcon-server migrate` on PostgreSQL, before any
-server starts). No row is read or rewritten, so it takes no longer for a
-large log.
+The upgrade is not the binary alone: the catalogs move to schema version
+16, and a PostgreSQL database to schema version 21. Release 0.4.22 refuses
+data that 0.4.23 has opened, so there is no downgrade except by the backup
+taken before the upgrade. In this order:
 
-- **Every record written before stays valid.** A record with no purpose
-  and no signer keeps its line and its leaf, byte for byte, so a log and
-  its checkpoints verify as they did.
-- **A record that states one is a leaf of a second form.** A verifier from
-  an earlier release reads such a line without the new member, computes
-  the leaf of the first form, and reports a break at the first record that
-  states a purpose or a signer. Export the log and verify it with a build
-  that knows the members; do not take the break for tampering by itself.
-- **The way back is the copy.** An earlier binary refuses the newer
-  catalog (`schema version 16 is not one this build knows`), so take the
-  copy of the data directory, or a backup of the database, before the
-  upgrade and keep it until the log has been verified with the new build.
-  Everything stored since that copy is lost on going back.
+1. **Stop every server.** With `catalog.backend = "postgres"`, `migrate`
+   is refused while a server or a command holds the database's locks.
+2. **Back up.** Copy the data directory, as in
+   [copy the data directory](#copy-the-data-directory). With
+   `catalog.backend = "postgres"`, also back up the database, with the
+   bucket and the master key file, as
+   [back it up](@/docs/postgres-catalog.md#back-it-up) says. That backup
+   is the only way back.
+3. **Install 0.4.23.** It brings every catalog in the data directory from
+   schema version 13 to 16, each in one transaction: `server.sqlite` the
+   first time `serve`, `check` or any other command opens it, and each
+   tenant's catalog the first time that tenant's data is opened after it.
+   The versions add empty columns: the consent record and the renewal time
+   of a vCon, and an audit record's purpose and signer. No row is read or
+   rewritten, so it takes no longer for a large log.
+4. **On PostgreSQL, run `vcon-server migrate`** with the new binary before
+   any server starts, as
+   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5)
+   shows. Its line says `"from":18` and `"to":21`. Until then a 0.4.23
+   server stops with `the database schema is version 18, older than this
+   binary's 21: run vcon-server migrate`.
+5. **Start the server.**
+
+To go back, stop every server, restore the data directory (and, on
+PostgreSQL, the database) from the backup taken before the upgrade,
+install 0.4.22 again and start it. Everything stored since that backup is
+lost. Release 0.4.22 on a data directory that 0.4.23 has opened stops with
+`the registry cannot be opened: … schema version 16 is not one this build
+knows`, and on a database at version 21 with `the database schema is newer
+than this binary (version 21, this binary 18): upgrade this server`. It
+also refuses a configuration with a key it does not know: take
+`[signatures]` out before going back.
+
+What is different in 0.4.23:
+
+- **Every record written before stays valid.** An audit record with no
+  purpose and no signer keeps its line and its leaf, byte for byte, so a
+  log and its checkpoints verify as they did.
+- **A record that states a purpose or a signer is a leaf of a second
+  form** (`vcon-server/audit-leaf/2`; see
+  [what a record states](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store)).
+  A verifier from 0.4.22 or earlier reads such a line without the new
+  member, computes the leaf of the first form, and reports a break at
+  `leaf` at the first record that states a purpose or a signer. Export the
+  log and verify it with a build that knows the members; do not take the
+  break for tampering by itself.
+- **New settings are off until set.** The `[signatures]` table of the
+  configuration (`trusted_keys` and `require`; see
+  [signed vCons](@/docs/configuration.md#signed-vcons)), and four tenant
+  settings a tenant administrator sets with `PUT /tenant/settings`:
+  `consent_required`, `analysis_sources`, `voice_metadata` and
+  `live_retention`, which are `false`, `off`, `off` and `off` until set.
+  Nothing is refused or expires that was not.
 - **A behavior that changes.** A tenant with trusted keys in
   `[signatures]` and `require` off now has each signed vCon it stores
   recorded as `verified` or `unverified`; nothing is refused that was not.
@@ -841,7 +877,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.22
+NEW_VERSION=0.4.23
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

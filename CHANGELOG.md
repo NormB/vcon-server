@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.23] - 2026-12-10
+
 ### Added
 
 - **The purpose of a read and the signer of a store in the audit record.**
@@ -57,8 +59,7 @@ All notable changes to this project are recorded here. The format follows
     the console and the terminal UI; each refusal is shown in words.
   - Do: Give `vcon_get` a `purpose`; the console and terminal UI prompt for
     one when refused, and `c` or **Show consent record** shows the record.
-  - Limit: No MCP tools set or read a consent record; the audit record
-    still lacks the purpose.
+  - Limit: No MCP tools set or read a consent record.
   - Docs: [Reading under consent](https://vcon-server.com/docs/http-api/)
 
 - **A tenant setting that refuses insights with no source: `analysis_sources`.**
@@ -118,14 +119,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
-- **The catalogs move to schema version 16, PostgreSQL to version 21.**
-  - Effect: Each tenant catalog gains columns for the consent record, the
-    renewal time and an audit record's purpose and signer; no row changes.
-  - Do: Keep a copy of the data directory first. On PostgreSQL, run
-    `vcon-server migrate` before any server starts.
-  - Limit: Release 0.4.22 and earlier refuse a catalog or database that this
-    build has opened.
-  - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)
+- **Upgrading from 0.4.22: the catalogs move to schema version 16,
+  PostgreSQL to schema version 21.**
+  - Effect: Each catalog gains columns for the consent record, the renewal
+    time and an audit record's purpose and signer; no row changes.
+  - Do: Stop every server and back up the data directory, and on
+    PostgreSQL the database; there, run `vcon-server migrate` with 0.4.23
+    before any server starts.
+  - Limit: 0.4.22 refuses data 0.4.23 opened and `[signatures]`; its
+    verifier breaks at a `leaf` with a purpose or signer.
+  - Docs: [From 0.4.22 to
+    0.4.23](https://vcon-server.com/docs/upgrading/#from-0-4-22-to-0-4-23)
 
 ## [0.4.22] - 2026-12-04
 
@@ -1823,7 +1827,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.22...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.23...HEAD
+[0.4.23]: https://github.com/NormB/vcon-server/releases/tag/v0.4.23
 [0.4.22]: https://github.com/NormB/vcon-server/releases/tag/v0.4.22
 [0.4.21]: https://github.com/NormB/vcon-server/releases/tag/v0.4.21
 [0.4.20]: https://github.com/NormB/vcon-server/releases/tag/v0.4.20

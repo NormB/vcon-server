@@ -84,13 +84,13 @@ byte 0. There are two forms:
 
 | Form name | Used for | After `closes` |
 |---|---|---|
-| `vcon-server/audit-leaf/1` followed by a zero byte | a record with no purpose and no signer: every record written before this release, and every record written since that has none | nothing |
+| `vcon-server/audit-leaf/1` followed by a zero byte | a record with no purpose and no signer: every record written before 0.4.23, and every record written since that has none | nothing |
 | `vcon-server/audit-leaf/2` followed by a zero byte | a record with a purpose, a signer or both | four members as above: `purpose`, the signer's `kid`, the signer's `alg`, the signer's `check` |
 
 A verifier that knows only form 1 reads a record with a `purpose` or a
 `signer` as one that has neither, computes a different leaf, and reports a
 break at the first such record. It does not skip the member. See
-[upgrading](@/docs/upgrading.md#a-log-that-states-purposes-and-signers).
+[upgrading](@/docs/upgrading.md#from-0-4-22-to-0-4-23).
 
 ## Every action
 
