@@ -17,6 +17,7 @@ mod ietf_examples;
 mod json;
 pub mod read;
 mod signed;
+mod voice;
 pub mod write;
 
 /// Reads a uuid written in RFC 9562 text form, 8-4-4-4-12 hex digits in

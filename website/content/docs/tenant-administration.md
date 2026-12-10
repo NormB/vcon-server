@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"analysis_sources":"off","consent_required":false,"live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
+{"analysis_sources":"off","consent_required":false,"live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"voice_metadata":"off"}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -82,6 +82,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists |
 | `analysis_sources` | `off` or `require` | `off` | whether storing a vCon needs each `analysis` entry to name its `dialog` and `vendor` |
 | `live_retention` | `off`, or a period such as `7y`, `18m` or `90d` | `off` | whether the purge sweep expires a live vCon that has not been renewed for that period |
+| `voice_metadata` | `off` or `require` | `off` | whether storing a vCon needs each audio `recording` dialog to carry the codec and sampling rate of the [voice signal convention](@/docs/voice-signal.md) |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -97,8 +98,9 @@ rule, the refusals and what it does not cover are in
 A change is in force at once on the server that took it. On another server
 that shares the registry it is in force within about 10 seconds, as a change
 of [tenant limits](@/docs/tenant-limits.md) is.
-A tenant whose stored settings cannot be read is held to both rules
-(`consent_required` on, `analysis_sources` at `require`), and the server
+A tenant whose stored settings cannot be read is held to all three rules
+(`consent_required` on, `analysis_sources` and `voice_metadata` at
+`require`), and the server
 logs the damage.
 
 While `analysis_sources` is `require`, a vCon sent to `POST /vcons`,
@@ -109,6 +111,13 @@ unless every entry of its `analysis` has a `dialog` and a `vendor`; see
 already stored is not changed. A change is in force at once on the server
 that took it, and within about 10 seconds on another that shares the
 registry, as for `consent_required`.
+
+While `voice_metadata` is `require`, the same routes refuse, with
+[`voice-unspecified`](@/problems/voice-unspecified.md) (422), a vCon with an
+audio `recording` dialog that has no `voice_signal` with a `codec` and a
+`sampling_rate_hz`; see [voice signal and speaker](@/docs/voice-signal.md).
+It does not check who spoke. A vCon already stored is not changed, and a
+change is in force as for `analysis_sources`.
 
 `live_retention` makes live vCons expire, which no other setting does. While
 it is `off`, a live vCon is kept for ever. Set to a period such as `7y`,
@@ -122,7 +131,7 @@ expired vCon as `DELETE /vcons/{uuid}` does and records `expire`; a vCon under
 a legal hold never expires. A period of zero is refused. What it means with
 the tenant's own `retention`, the renewal and the limits are in
 [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
-Unlike the two settings above, it is not carried in the table of limits the
+Unlike the three settings above, it is not carried in the table of limits the
 requests read: the sweep reads it from the registry, so a change is in force
 at the next sweep, up to `purge_interval` later. A tenant whose stored
 settings cannot be read expires nothing.
@@ -415,9 +424,10 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   went to it. The routes under `/tenant` are served at `listen`.
 - **`422` [`bad-setting`](@/problems/bad-setting.md):** the body names a
   setting outside the table above, gives a masking setting something other
-  than `true` or `false`, `analysis_sources` something other than `off` or
-  `require`, `live_retention` something other than `off` or a period of
-  `1` or more followed by `y`, `m` or `d`, gives a limit outside its bounds, or would leave
+  than `true` or `false`, `analysis_sources` or `voice_metadata` something
+  other than `off` or `require`, `live_retention` something other than `off`
+  or a period of `1` or more followed by `y`, `m` or `d`, gives a limit
+  outside its bounds, or would leave
   `session.idle_seconds` above `session.absolute_seconds`. To raise both
   limits, send both in one request.
 - **`422` [`bad-scopes`](@/problems/bad-scopes.md):** the key asked for

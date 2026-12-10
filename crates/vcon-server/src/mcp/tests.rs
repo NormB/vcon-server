@@ -2024,6 +2024,79 @@ mod write {
     }
 
     #[tokio::test]
+    async fn a_tenant_that_requires_a_signal_has_bare_recordings_refused_by_store_and_replace() {
+        let s = server().await;
+        let writer = s.key(&[Scope::Write]);
+        let with = |signal: Value| {
+            let mut recording =
+                json!({"type": "recording", "mediatype": "audio/wav", "parties": [0]});
+            if !signal.is_null() {
+                recording["voice_signal"] = signal;
+            }
+            json!({
+                "uuid": A,
+                "created_at": "2026-10-23T12:00:00Z",
+                "dialog": [recording],
+            })
+            .to_string()
+        };
+        let bare = with(Value::Null);
+        let given = with(json!({"codec": "opus", "sampling_rate_hz": 48000}));
+        let (made, error) = tool(&s, &writer, "vcon_store", json!({"vcon": bare})).await;
+        assert!(!error, "while the setting is off: {made}");
+        let version = made["version"].as_str().expect("a version").to_owned();
+        s.tenants
+            .set_settings(
+                Actor::Cli,
+                s.tenant,
+                &json!({ "voice_metadata": "require" }),
+            )
+            .expect("a setting");
+        let (refused, error) = tool(&s, &writer, "vcon_store", json!({"vcon": bare})).await;
+        assert!(error, "a bare recording is refused");
+        assert_eq!(
+            refused["type"],
+            named("voice-unspecified"),
+            "vcon_store refuses as POST /vcons does"
+        );
+        let (refused, error) = tool(
+            &s,
+            &writer,
+            "vcon_replace",
+            json!({"uuid": A, "version": version, "vcon": bare}),
+        )
+        .await;
+        assert!(error, "a replace is refused too");
+        assert_eq!(
+            refused["type"],
+            named("voice-unspecified"),
+            "vcon_replace refuses as PUT /vcons/<uuid> does"
+        );
+        let records: Vec<Value> = s
+            .tenants
+            .store(s.tenant)
+            .expect("store")
+            .records()
+            .into_iter()
+            .filter(|r| r["status"] == 422)
+            .map(|r| r["action"].clone())
+            .collect();
+        assert_eq!(
+            records,
+            [json!("create"), json!("replace")],
+            "each refusal is recorded under its route's action"
+        );
+        let (_, error) = tool(
+            &s,
+            &writer,
+            "vcon_replace",
+            json!({"uuid": A, "version": version, "vcon": given}),
+        )
+        .await;
+        assert!(!error, "a replace with the signal is stored");
+    }
+
+    #[tokio::test]
     async fn a_delete_under_the_tenants_own_zero_period_erases_at_once() {
         let s = server().await;
         s.tenants

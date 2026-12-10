@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 64
+weight = 65
 
 [extra]
 group = "project"
@@ -475,6 +475,17 @@ release holds yet. Release 0.4.22 does not have these:
   [`analysis-unsourced`](@/problems/analysis-unsourced.md). The `vcon` crate
   gives the check as `vcon::read::sourcing`. See
   [what is checked](@/docs/storing-vcons.md#a-source-for-each-insight).
+
+- **A convention for a recording's signal and speaker, and a check of the
+  signal, off by default.** A dialog's `voice_signal` holds its codec and
+  sampling rate, and a party's `voice_speaker` keeps the speaker apart from
+  its `tel` or `sip`; the vCon draft has neither. A tenant's setting
+  `voice_metadata` set to `require` makes create, replace and the MCP tools
+  `vcon_store` and `vcon_replace` refuse a vCon with an audio recording that
+  lacks a `codec` and a `sampling_rate_hz`, with
+  [`voice-unspecified`](@/problems/voice-unspecified.md). The speaker is not
+  checked. The `vcon` crate gives the check as `vcon::read::voice`. See
+  [voice signal and speaker](@/docs/voice-signal.md).
 
 ## Being built
 

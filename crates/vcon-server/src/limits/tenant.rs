@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::{MOST, Quota, Rate, TenantId};
 use crate::config::{QUOTA_MAX, RateLimits};
-use crate::settings::Sources;
+use crate::settings::Rule;
 
 /// How old the table may be before a request starts its refresh: the most
 /// time a change on one server takes to be in force on the others.
@@ -197,7 +197,13 @@ pub struct TenantLimits {
     /// source of each insight asks the registry nothing, and does not look
     /// at the body. It is in none of the rows, the view or the change of
     /// the limits.
-    pub analysis_sources: Sources,
+    pub analysis_sources: Rule,
+    /// Not a limit: the tenant's setting `voice_metadata`, carried here for
+    /// the same reason: a store by a tenant that does not require the codec
+    /// and sampling rate of each audio recording asks the registry nothing,
+    /// and does not look at the body. It is in none of the rows, the view or
+    /// the change of the limits.
+    pub voice_metadata: Rule,
 }
 
 /// The rows a change writes: a value set, or None for a row to delete.
@@ -457,7 +463,8 @@ impl Table {
         let held = loaded.by.get(&tenant);
         let limits = TenantLimits {
             consent_required: held.is_some_and(|held| held.consent_required),
-            analysis_sources: held.map_or_else(Sources::default, |held| held.analysis_sources),
+            analysis_sources: held.map_or_else(Rule::default, |held| held.analysis_sources),
+            voice_metadata: held.map_or_else(Rule::default, |held| held.voice_metadata),
             ..limits
         };
         if limits == TenantLimits::default() {
@@ -476,8 +483,14 @@ impl Table {
 
     /// Puts `tenant`'s `analysis_sources` in force on this server at once,
     /// its limits as they are.
-    pub fn put_analysis_sources(&self, tenant: TenantId, sources: Sources) {
+    pub fn put_analysis_sources(&self, tenant: TenantId, sources: Rule) {
         self.put_setting(tenant, |limits| limits.analysis_sources = sources);
+    }
+
+    /// Puts `tenant`'s `voice_metadata` in force on this server at once,
+    /// its limits as they are.
+    pub fn put_voice_metadata(&self, tenant: TenantId, rule: Rule) {
+        self.put_setting(tenant, |limits| limits.voice_metadata = rule);
     }
 
     fn put_setting(&self, tenant: TenantId, set: impl FnOnce(&mut TenantLimits)) {

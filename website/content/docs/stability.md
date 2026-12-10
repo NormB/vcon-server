@@ -1,7 +1,7 @@
 +++
 title = "Stability"
 description = "What a release keeps compatible with the release before it: the surfaces of the contract, which changes break a client and which do not, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request."
-weight = 63
+weight = 64
 
 [extra]
 group = "reference"

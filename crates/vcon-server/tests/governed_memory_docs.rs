@@ -30,6 +30,12 @@ const EXPIRY: &str = "live_retention";
 /// The name a mark of human review would carry. The page says nothing marks
 /// an insight as reviewed, and no source may name such a mark.
 const HUMAN_REVIEW: &str = "human_review";
+/// The name of a setting that asks for the capture signal of an audio
+/// recording.
+const VOICE: &str = "voice_metadata";
+/// The convention's member for who spoke. No source may read it: the page
+/// says the server does not check the speaker.
+const SPEAKER: &str = "voice_speaker";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -205,6 +211,67 @@ fn insights_are_checked_only_for_their_source_and_only_when_a_tenant_asks() {
         assert!(
             !read(&file).contains(HUMAN_REVIEW),
             "{} names {HUMAN_REVIEW}: if a vCon can now be marked as reviewed, change what {GAPS_HEADING:?} says about human review in {PAGE}",
+            file.display()
+        );
+    }
+}
+
+#[test]
+fn a_recording_is_checked_for_its_codec_and_rate_only_and_only_when_a_tenant_asks() {
+    let page = read(&root().join(PAGE));
+    let rows = rows(&page);
+    let row = rows
+        .iter()
+        .find(|row| row[1].contains(&format!("`{VOICE}`")))
+        .unwrap_or_else(|| panic!("{TABLE_HEADING:?} has no row for `{VOICE}`"));
+    assert_eq!(
+        code_spans(&row[2]),
+        ["create", "replace"],
+        "the audit actions of a refused store"
+    );
+    let claims = row[1].to_lowercase();
+    let claims = claims.split_whitespace().collect::<Vec<_>>().join(" ");
+    for claim in [
+        "`voice_signal`",
+        "`codec`",
+        "`sampling_rate_hz`",
+        "opt-in and per tenant",
+        "does not check who spoke",
+    ] {
+        assert!(
+            claims.contains(claim),
+            "the row for `{VOICE}` no longer says {claim:?}"
+        );
+    }
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    let gaps = gaps.split_whitespace().collect::<Vec<_>>().join(" ");
+    for claim in [
+        "voice and identity",
+        "`voice_metadata` is `off` while unset",
+        "does not open the audio",
+        "never infers a speaker",
+        "convention only",
+    ] {
+        assert!(
+            gaps.contains(claim),
+            "{GAPS_HEADING:?} no longer says {claim:?}"
+        );
+    }
+    assert!(
+        !gaps.contains("records no codec"),
+        "{GAPS_HEADING:?} still says the server records no codec"
+    );
+    let problem = read(&root().join("website/content/problems/voice-unspecified.md"));
+    assert!(
+        problem.contains("status = 422"),
+        "the problem page says the refusal is a 422"
+    );
+    let mut sources = Vec::new();
+    collect(&root().join("crates"), &mut sources);
+    for file in sources {
+        assert!(
+            !read(&file).contains(SPEAKER),
+            "{} names {SPEAKER}: if the server now reads a speaker, change what {GAPS_HEADING:?} says about it in {PAGE}",
             file.display()
         );
     }

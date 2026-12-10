@@ -12,7 +12,7 @@ use super::{TenantError, Tenants, commit, io};
 use crate::audit::{Action, Actor, Entry};
 use crate::ids::TenantId;
 use crate::limits::{Refresh, Refreshed, Table, TenantLimits, Usage};
-use crate::settings::{Settings, Sources};
+use crate::settings::{Rule, Settings};
 
 /// A tenant's limits as the registry keeps them. A row this server cannot
 /// read is damage, answered 500 `internal`, not a refused change: the
@@ -36,7 +36,8 @@ impl Tenants {
     }
 
     /// Every tenant's limits as the registry holds them, and which
-    /// tenants' settings `consent_required` and `analysis_sources` are on, in one snapshot.
+    /// tenants' settings `consent_required`, `analysis_sources` and
+    /// `voice_metadata` are on, in one snapshot.
     fn read_limits(&self) -> Result<HashMap<TenantId, TenantLimits>, TenantError> {
         let mut tx = self.registry.snapshot()?;
         let rows = tx.all_limits()?;
@@ -60,14 +61,18 @@ impl Tenants {
             if stored.is_none() {
                 tracing::error!("a tenant's stored settings cannot be read");
             }
-            // Damage holds the tenant to both rules.
+            // Damage holds the tenant to all three rules.
             let required = stored.is_none_or(|settings| settings.consent_required());
-            let sources = stored.map_or(Sources::Require, |settings| settings.analysis_sources());
+            let sources = stored.map_or(Rule::Require, |settings| settings.analysis_sources());
+            let voice = stored.map_or(Rule::Require, |settings| settings.voice_metadata());
             if required {
                 table.entry(tenant).or_default().consent_required = true;
             }
-            if sources != Sources::Off {
+            if sources != Rule::Off {
                 table.entry(tenant).or_default().analysis_sources = sources;
+            }
+            if voice != Rule::Off {
+                table.entry(tenant).or_default().voice_metadata = voice;
             }
         }
         Ok(table)

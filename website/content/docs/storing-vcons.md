@@ -94,6 +94,30 @@ The limits:
   and the `dialog` an insight names may be the wrong one.
 - There is no marker for a human review of an insight.
 
+### The signal of each audio recording
+
+A tenant's administrator can set `voice_metadata` to `require` (it is `off`
+while unset; see [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)).
+Then a vCon is stored, by create, replace or the MCP tools `vcon_store` and
+`vcon_replace`, only if every dialog of `type` `recording` whose `mediatype`
+is `audio/*` has a `voice_signal` object with:
+
+- a `codec` that is a string with something other than spaces in it;
+- a `sampling_rate_hz` that is a positive whole number.
+
+The vCon draft has no field for either, so `voice_signal` is the project's
+own extension, described with the convention for who spoke in
+[voice signal and speaker](@/docs/voice-signal.md). Any other vCon is
+refused with [`voice-unspecified`](@/problems/voice-unspecified.md) (422),
+the refusal is recorded in the audit log, and nothing is stored. The problem
+names no dialog and repeats no part of the body.
+
+The limits are those of the check on insights above: on storing only, a signed
+vCon judged on the vCon it signs and an encrypted one stored unchecked.
+Besides, the server does not open the audio, so it checks that the codec and
+rate are written down and not that the file has them; a recording with no
+`mediatype`, a video recording and the speaker are not checked.
+
 ## Stored exactly as received
 
 The stored body is the request body, byte for byte: never re-serialized,

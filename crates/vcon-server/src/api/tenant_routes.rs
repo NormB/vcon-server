@@ -98,6 +98,7 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "consent_required": false,
             "analysis_sources": "off",
             "live_retention": "off",
+            "voice_metadata": "off",
         }),
         "every name, each with its default"
     );

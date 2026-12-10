@@ -40,7 +40,7 @@ use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
-use crate::{Form, analysis, critical, form, gzip, identity, json, signed};
+use crate::{Form, analysis, critical, form, gzip, identity, json, signed, voice};
 
 /// The most signed (JWS) layers a body may have, counting from the body to
 /// the unsigned vCon: one for a vCon signed once. A layer is added each time
@@ -206,6 +206,44 @@ pub enum Sourcing {
 /// The [`Rejection`] `inspect` would give for a body that is too large or
 /// too deep, is bad gzip, or is not a vCon of a known form.
 pub fn sourcing(body: &[u8], limits: &Limits) -> Result<Sourcing, Rejection> {
+    judged(body, limits, Sourcing::Unreadable, analysis::sourcing_of)
+}
+
+/// Whether the audio recordings of a vCon say how they were captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Voice {
+    /// Every `recording` dialog whose `mediatype` (or `mimetype`) is `audio/*` has a
+    /// `voice_signal` object with a non-empty string `codec` and a positive
+    /// whole `sampling_rate_hz`. A vCon with no such dialog is specified.
+    Specified,
+    /// An audio recording lacks that.
+    Unspecified,
+    /// The vCon is encrypted: nothing in it can be read without its key.
+    Unreadable,
+}
+
+/// Reads `body`, a vCon [`inspect`] has accepted, within the same `limits`,
+/// and says whether its audio recordings are [`Voice::Specified`]. A signed
+/// vCon is judged by the vCon inside its innermost layer; the signatures
+/// are not checked.
+///
+/// # Errors
+///
+/// The [`Rejection`] [`sourcing`] gives.
+pub fn voice(body: &[u8], limits: &Limits) -> Result<Voice, Rejection> {
+    judged(body, limits, Voice::Unreadable, voice::voice_of)
+}
+
+/// Reads `body` as `inspect` does and gives what `judge` says of the
+/// unsigned vCon, or of the innermost one of a signed vCon, or
+/// `unreadable` for an encrypted one.
+fn judged<T>(
+    body: &[u8],
+    limits: &Limits,
+    unreadable: T,
+    judge: fn(&serde_json::Map<String, serde_json::Value>) -> T,
+) -> Result<T, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
     let mut budget = limits.inflated;
     if gzip {
@@ -213,9 +251,9 @@ pub fn sourcing(body: &[u8], limits: &Limits) -> Result<Sourcing, Rejection> {
     }
     let object = json::parse_object(&inflated)?;
     Ok(match form::form_of(&object)? {
-        Form::Unsigned => analysis::sourcing_of(&object),
-        Form::Signed => analysis::sourcing_of(&signed::innermost(&object, &mut budget)?.0),
-        Form::Encrypted => Sourcing::Unreadable,
+        Form::Unsigned => judge(&object),
+        Form::Signed => judge(&signed::innermost(&object, &mut budget)?.0),
+        Form::Encrypted => unreadable,
     })
 }
 

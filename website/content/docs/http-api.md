@@ -1,7 +1,7 @@
 +++
 title = "HTTP API"
 description = "Every route: the scope it needs, what it takes, and what it answers."
-weight = 54
+weight = 55
 
 [extra]
 group = "reference"
@@ -84,7 +84,9 @@ Typical refusals: [`conflict`](@/problems/conflict.md),
 [`path-uuid-mismatch`](@/problems/path-uuid-mismatch.md),
 [`bad-path-uuid`](@/problems/bad-path-uuid.md), the format refusals
 (422), and, for a tenant whose `analysis_sources` setting is `require`,
-[`analysis-unsourced`](@/problems/analysis-unsourced.md) (422).
+[`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), or, for a
+tenant whose `voice_metadata` setting is `require`,
+[`voice-unspecified`](@/problems/voice-unspecified.md) (422).
 
 ```sh
 # Replace, naming the version you read
@@ -472,7 +474,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), and `live_retention` (`"off"` or a period such as `"90d"`) |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), and `voice_metadata` (`"off"` or `"require"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |

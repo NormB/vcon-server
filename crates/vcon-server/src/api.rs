@@ -25,10 +25,11 @@ use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
 use crate::access::{self, AuthError, Caller, Plane, Scope, Scopes};
 use crate::audit::{Action, Actor, AuditQuery, Entry};
 use crate::ids::{KeyId, TenantId, VersionId};
+use crate::limits::TenantLimits;
 use crate::query::BadQuery;
 use crate::retention::Retention;
 use crate::reveal::Part;
-use crate::settings::Sources;
+use crate::settings::Rule;
 use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
 use crate::{consent, masked};
@@ -309,39 +310,54 @@ pub(crate) async fn read_vcon(
     .await
 }
 
-/// Refuses `body`, a vCon Format took, when the tenant's setting
-/// `analysis_sources` is `require` (`sources`, from the table of the
-/// tenants' limits, which a request has read already) and an `analysis`
-/// entry has no source: no `dialog` naming dialogs of the vCon, or no
-/// `vendor`. A signed vCon is judged by the vCon it signs; an encrypted
-/// one cannot be read and passes. While the setting is off nothing is read
-/// or allocated: the body is not looked at. Records nothing: the caller
-/// does.
-pub(crate) async fn check_sources(
+/// Refuses `body`, a vCon Format took, by the two settings of the tenant
+/// that look into a vCon, which `limits`, the tenant's row of the table a
+/// request has read already, carries:
+///
+/// - `analysis_sources` is `require` and an `analysis` entry has no source:
+///   no `dialog` naming dialogs of the vCon, or no `vendor`;
+/// - `voice_metadata` is `require` and an audio `recording` dialog has no
+///   `voice_signal` with a `codec` and a `sampling_rate_hz`.
+///
+/// A signed vCon is judged by the vCon it signs; an encrypted one cannot be
+/// read and passes. While both settings are off nothing is read or
+/// allocated: the body is not looked at. Records nothing: the caller does.
+pub(crate) async fn check_stored(
     app: &Arc<App>,
-    sources: Sources,
+    limits: TenantLimits,
     body: Bytes,
     found: &Inspection,
 ) -> Result<(), Problem> {
-    if sources != Sources::Require || found.form == vcon::Form::Encrypted {
+    let sources = limits.analysis_sources == Rule::Require;
+    let voice = limits.voice_metadata == Rule::Require;
+    if !(sources || voice) || found.form == vcon::Form::Encrypted {
         return Ok(());
     }
     let inflated = app.limits.inflated;
     blocking(move || {
         let limits = vcon::read::Limits::new(inflated);
-        match vcon::read::sourcing(&body, &limits).map_err(|r| rejected(&r))? {
-            vcon::read::Sourcing::Unsourced => Err(Problem::Invalid(Invalid::UnsourcedAnalysis)),
-            _ => Ok(()),
+        if sources
+            && vcon::read::sourcing(&body, &limits).map_err(|r| rejected(&r))?
+                == vcon::read::Sourcing::Unsourced
+        {
+            return Err(Problem::Invalid(Invalid::UnsourcedAnalysis));
         }
+        if voice
+            && vcon::read::voice(&body, &limits).map_err(|r| rejected(&r))?
+                == vcon::read::Voice::Unspecified
+        {
+            return Err(Problem::Invalid(Invalid::UnspecifiedVoice));
+        }
+        Ok(())
     })
     .await
 }
 
 /// Reads an admitted body as a vCon: its media type must be one a vCon is
 /// sent as (415), and Format must take it (422, or 413 when it inflates
-/// too far), and a tenant that requires the source of each insight must
-/// have them (422). A refusal here is recorded here, since Store never
-/// sees it.
+/// too far), and a tenant that requires the source of each insight or the
+/// signal of each audio recording must have them (422). A refusal here is
+/// recorded here, since Store never sees it.
 async fn inspect(
     app: &Arc<App>,
     admitted: &Admitted,
@@ -357,14 +373,9 @@ async fn inspect(
         Err(Problem::UnsupportedMediaType)
     };
     let found = match found {
-        Ok(found) => check_sources(
-            app,
-            admitted.limits.analysis_sources,
-            admitted.body.clone(),
-            &found,
-        )
-        .await
-        .map(|()| found),
+        Ok(found) => check_stored(app, admitted.limits, admitted.body.clone(), &found)
+            .await
+            .map(|()| found),
         Err(refused) => Err(refused),
     };
     match found {
@@ -2128,6 +2139,10 @@ pub(crate) enum Invalid {
     /// The tenant's setting `analysis_sources` is `require`, and an
     /// `analysis` entry of the vCon has no usable `dialog` or `vendor`.
     UnsourcedAnalysis,
+    /// The tenant's setting `voice_metadata` is `require`, and an audio
+    /// `recording` dialog has no usable `voice_signal` with a `codec` and a
+    /// `sampling_rate_hz`.
+    UnspecifiedVoice,
     /// A refusal from the vcon crate that this server does not name.
     Other,
 }
@@ -2299,6 +2314,10 @@ impl Problem {
                 Invalid::UnsourcedAnalysis => (
                     "analysis-unsourced",
                     "An analysis entry does not name its dialog and vendor",
+                ),
+                Invalid::UnspecifiedVoice => (
+                    "voice-unspecified",
+                    "An audio recording does not name its codec and sampling rate",
                 ),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
@@ -6563,6 +6582,9 @@ pub(crate) mod tests {
 mod analysis_routes;
 
 #[cfg(test)]
+mod voice_routes;
+
+#[cfg(test)]
 mod reveal_routes;
 
 #[cfg(test)]
@@ -6712,6 +6734,7 @@ mod site_pages {
             Invalid::TooDeep,
             Invalid::BadSignature,
             Invalid::UnsourcedAnalysis,
+            Invalid::UnspecifiedVoice,
             Invalid::Other,
         ];
         for kind in invalid {
@@ -6731,6 +6754,7 @@ mod site_pages {
                 | Invalid::TooDeep
                 | Invalid::BadSignature
                 | Invalid::UnsourcedAnalysis
+                | Invalid::UnspecifiedVoice
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }
         }

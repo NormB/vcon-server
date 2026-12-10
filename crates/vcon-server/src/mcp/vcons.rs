@@ -170,13 +170,12 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
-        let sources = server
+        let limits = server
             .app
             .tenant_limits(tenant)
             .await
-            .map_err(Outcome::Refused)?
-            .analysis_sources;
-        api::check_sources(&server.app, sources, body.clone(), &found)
+            .map_err(Outcome::Refused)?;
+        api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
         // Store records its own outcome.
@@ -222,13 +221,12 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         }
         let at = opened(server, caller, Scope::Write).await?;
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
-        let sources = server
+        let limits = server
             .app
             .tenant_limits(tenant)
             .await
-            .map_err(Outcome::Refused)?
-            .analysis_sources;
-        api::check_sources(&server.app, sources, body.clone(), &found)
+            .map_err(Outcome::Refused)?;
+        api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
         let version = api::blocking(move || {
