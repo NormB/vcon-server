@@ -12,6 +12,7 @@ use super::{TenantError, Tenants, commit, io};
 use crate::audit::{Action, Actor, Entry};
 use crate::ids::TenantId;
 use crate::limits::{Refresh, Refreshed, Table, TenantLimits, Usage};
+use crate::settings::Settings;
 
 /// A tenant's limits as the registry keeps them. A row this server cannot
 /// read is damage, answered 500 `internal`, not a refused change: the
@@ -34,16 +35,39 @@ impl Tenants {
         Ok(self.limits.get_or_init(|| loaded))
     }
 
-    /// Every tenant's limits as the registry holds them.
+    /// Every tenant's limits as the registry holds them, and which
+    /// tenants' setting `consent_required` is on, in one snapshot.
     fn read_limits(&self) -> Result<HashMap<TenantId, TenantLimits>, TenantError> {
-        let rows = self.registry.snapshot()?.all_limits()?;
+        let mut tx = self.registry.snapshot()?;
+        let rows = tx.all_limits()?;
         let mut by: HashMap<TenantId, Vec<(String, String)>> = HashMap::new();
         for (tenant, name, value) in rows {
             by.entry(tenant).or_default().push((name, value));
         }
-        by.into_iter()
+        let mut table = by
+            .into_iter()
             .map(|(tenant, rows)| stored(&rows).map(|limits| (tenant, limits)))
-            .collect()
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        let mut named: HashMap<TenantId, Vec<(String, String)>> = HashMap::new();
+        for (tenant, name, value) in tx.all_settings()? {
+            named.entry(tenant).or_default().push((name, value));
+        }
+        for (tenant, rows) in named {
+            // Settings that do not read back are damage, and the tenant
+            // is held to consent: a read refused is a safer error than
+            // a read let through. The other tenants are not affected.
+            let required = Settings::stored(&rows).map_or_else(
+                || {
+                    tracing::error!("a tenant's stored settings cannot be read");
+                    true
+                },
+                |settings| settings.consent_required(),
+            );
+            if required {
+                table.entry(tenant).or_default().consent_required = true;
+            }
+        }
+        Ok(table)
     }
 
     /// `tenant`'s own limits as this server has them, and the refresh the
@@ -213,6 +237,15 @@ impl Tenants {
     pub(crate) fn limit_rows_for_test(&self, tenant: TenantId) -> Vec<(String, String)> {
         let mut tx = self.registry.snapshot().expect("a read");
         tx.limits(tenant).expect("the rows")
+    }
+
+    /// Sets a setting in the registry as another server sharing it would:
+    /// this server's table is not told.
+    #[cfg(test)]
+    pub(crate) fn put_setting_unseen_for_test(&self, tenant: TenantId, name: &str, value: &str) {
+        let mut tx = self.registry.immediate().expect("a write");
+        tx.put_setting(tenant, name, value).expect("the row");
+        commit(tx).expect("committed");
     }
 
     /// Drops a removed tenant's limits from this server's table.

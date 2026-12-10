@@ -797,3 +797,40 @@ fn an_operator_key_takes_the_server_s_key_rate_whatever_limits_it_is_given() {
         "a tenant's limits never reach a key of no tenant"
     );
 }
+
+#[test]
+fn a_change_of_limits_keeps_the_consent_flag_and_a_flag_keeps_the_limits() {
+    let now = Instant::now();
+    let table = Arc::new(Table::new(HashMap::new(), now));
+    table.put_consent(tenant(1), true);
+    let limits = with(|l| l.vcons = Some(Setting::Value(3)));
+    table.put(tenant(1), limits);
+    let (found, _) = table.of(tenant(1), now);
+    assert!(
+        found.consent_required,
+        "a change of limits left the flag on"
+    );
+    assert_eq!(found.vcons, limits.vcons, "and put its own limits in force");
+    table.put_consent(tenant(1), false);
+    let (found, _) = table.of(tenant(1), now);
+    assert!(!found.consent_required, "the flag went off");
+    assert_eq!(found.vcons, limits.vcons, "the limits stayed");
+    table.put_consent(tenant(2), true);
+    table.remove(tenant(2));
+    assert!(
+        !table.of(tenant(2), now).0.consent_required,
+        "a removed tenant keeps no flag"
+    );
+}
+
+#[test]
+fn the_consent_flag_is_in_no_row_and_no_view_of_the_limits() {
+    let on = TenantLimits {
+        consent_required: true,
+        ..TenantLimits::default()
+    };
+    assert!(on.rows().is_empty(), "the flag is no row of the limits");
+    let view = on.to_json(server(), crate::limits::Quota::default());
+    let off = TenantLimits::default().to_json(server(), crate::limits::Quota::default());
+    assert_eq!(view, off, "the flag is no member of the view");
+}

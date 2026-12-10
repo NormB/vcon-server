@@ -185,6 +185,12 @@ pub struct TenantLimits {
     pub bytes: Option<Setting>,
     /// [`Name::Vcons`].
     pub vcons: Option<Setting>,
+    /// Not a limit: whether the tenant's setting `consent_required` is on
+    /// (src/settings.rs). It is carried here because every request already
+    /// reads this table, so a read of a vCon by a tenant that does not
+    /// require consent asks the registry nothing. It is in none of the
+    /// rows, the view or the change of the limits.
+    pub consent_required: bool,
 }
 
 /// The rows a change writes: a value set, or None for a row to delete.
@@ -440,6 +446,29 @@ impl Table {
     /// Puts `tenant`'s values in force on this server at once.
     pub fn put(&self, tenant: TenantId, limits: TenantLimits) {
         let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
+        // The limits' rows say nothing of the flag, which stays as it is.
+        let consent_required = loaded
+            .by
+            .get(&tenant)
+            .is_some_and(|held| held.consent_required);
+        let limits = TenantLimits {
+            consent_required,
+            ..limits
+        };
+        if limits == TenantLimits::default() {
+            loaded.by.remove(&tenant);
+        } else {
+            loaded.by.insert(tenant, limits);
+        }
+        loaded.changes += 1;
+    }
+
+    /// Puts whether `tenant` requires consent in force on this server at
+    /// once, its limits as they are.
+    pub fn put_consent(&self, tenant: TenantId, required: bool) {
+        let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
+        let mut limits = loaded.by.get(&tenant).copied().unwrap_or_default();
+        limits.consent_required = required;
         if limits == TenantLimits::default() {
             loaded.by.remove(&tenant);
         } else {
@@ -450,7 +479,9 @@ impl Table {
 
     /// Drops a removed tenant's values.
     pub fn remove(&self, tenant: TenantId) {
-        self.put(tenant, TenantLimits::default());
+        let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
+        loaded.by.remove(&tenant);
+        loaded.changes += 1;
     }
 
     /// Makes the table [`STALE`], as if loaded that long ago.

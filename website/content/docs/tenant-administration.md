@@ -92,6 +92,12 @@ can send a purpose: the console and the terminal UI send none yet. The
 rule, the refusals and what it does not cover are in
 [reading under consent](@/docs/http-api.md#reading-under-consent).
 
+A change is in force at once on the server that took it. On another server
+that shares the registry it is in force within about 10 seconds, as a change
+of [tenant limits](@/docs/tenant-limits.md) is.
+A tenant whose stored settings cannot be read is held to the rule, and the
+server logs the damage.
+
 ## Change settings
 
 `PUT /tenant/settings` takes a JSON object of the names to change. A name

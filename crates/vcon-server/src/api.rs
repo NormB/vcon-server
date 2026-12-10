@@ -731,7 +731,7 @@ async fn read(
     } else {
         consent::View::Full
     };
-    if let Err(refused) = purpose::guard(&app, &admitted, uuid, purpose, view).await {
+    if let Err(refused) = purpose::guard(&admitted, uuid, purpose, view).await {
         return refuse(refused).await;
     }
     let (store, key) = (admitted.store.clone(), admitted.caller.key);

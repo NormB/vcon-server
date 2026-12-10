@@ -4,14 +4,14 @@
 
 use axum::http::HeaderMap;
 
-use super::{Admitted, App, Problem, blocking, failed};
+use super::{Admitted, Problem, blocking, failed};
 use crate::consent::{self, Refusal, View};
 
 /// The purpose a request names: None without the header. A header that
 /// is not one token (`[a-z0-9_.-]`, 1 to 64 characters), or two headers,
 /// is [`Problem::PurposeRequired`], whether or not the tenant requires
 /// consent: a request with a header that cannot be a purpose is wrong.
-pub(super) fn named(headers: &HeaderMap) -> Result<Option<String>, Problem> {
+pub(super) fn named(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
     let mut all = headers.get_all("purpose").iter();
     let Some(first) = all.next() else {
         return Ok(None);
@@ -23,7 +23,7 @@ pub(super) fn named(headers: &HeaderMap) -> Result<Option<String>, Problem> {
         .to_str()
         .ok()
         .filter(|text| consent::is_token(text))
-        .map(|text| Some(text.to_owned()))
+        .map(Some)
         .ok_or(Problem::PurposeRequired)
 }
 
@@ -43,20 +43,17 @@ pub(super) fn problem_of(refusal: Refusal) -> Problem {
 /// purpose and whose scope allows the view. It writes no record of its
 /// own: the caller records the refusal, or the read.
 pub(super) async fn guard(
-    app: &App,
     admitted: &Admitted,
     uuid: uuid::Uuid,
-    purpose: Option<String>,
+    purpose: Option<&str>,
     view: View,
 ) -> Result<(), Problem> {
-    let (tenants, tenant) = (app.tenants.clone(), admitted.tenant);
-    let required = blocking(move || tenants.consent_required(tenant))
-        .await
-        .map_err(Problem::Tenant)?;
-    if !required {
+    // The table every request read to be rated carries the flag: a tenant
+    // that does not require consent costs this read nothing more.
+    if !admitted.limits.consent_required {
         return Ok(());
     }
-    let purpose = purpose.ok_or(Problem::PurposeRequired)?;
+    let purpose = purpose.ok_or(Problem::PurposeRequired)?.to_owned();
     let store = admitted.store.clone();
     blocking(move || store.consent_decision(uuid, &purpose, view))
         .await

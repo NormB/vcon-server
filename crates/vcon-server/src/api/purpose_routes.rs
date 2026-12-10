@@ -327,3 +327,65 @@ async fn the_legal_routes_the_list_and_the_search_are_not_asked_for_a_purpose() 
         "the list names vCons and holds none of their content"
     );
 }
+
+#[tokio::test]
+async fn a_read_by_a_tenant_that_does_not_require_consent_asks_the_registry_nothing() {
+    let s = server().await;
+    stored(&s).await;
+    let reader = s.key(&[Scope::Read]);
+    assert_eq!(read(&s, "plain", &reader, None).await.status(), 200, "off");
+    // As if another server sharing the registry had turned it on.
+    s.tenants
+        .put_setting_unseen_for_test(s.tenant, "consent_required", "true");
+    assert_eq!(
+        read(&s, "plain", &reader, None).await.status(),
+        200,
+        "the table this server holds answers, not a read of the registry"
+    );
+    s.tenants.age_limits();
+    let before = s.tenants.limit_refreshes();
+    assert_eq!(
+        read(&s, "plain", &reader, None).await.status(),
+        200,
+        "the request that finds the table stale is served from it"
+    );
+    for _ in 0..200 {
+        if s.tenants.limit_refreshes() > before {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    refused(
+        read(&s, "plain", &reader, None).await,
+        400,
+        "purpose-required",
+        "once the table is refreshed",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_tenant_whose_stored_settings_do_not_read_back_is_held_to_consent_and_no_other() {
+    let s = server().await;
+    stored(&s).await;
+    let reader = s.key(&[Scope::Read]);
+    assert_eq!(read(&s, "plain", &reader, None).await.status(), 200, "off");
+    s.tenants
+        .put_setting_unseen_for_test(s.tenant, "no.such.setting", "1");
+    s.tenants.age_limits();
+    let before = s.tenants.limit_refreshes();
+    read(&s, "plain", &reader, None).await;
+    for _ in 0..200 {
+        if s.tenants.limit_refreshes() > before {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    refused(
+        read(&s, "plain", &reader, None).await,
+        400,
+        "purpose-required",
+        "damaged settings",
+    )
+    .await;
+}

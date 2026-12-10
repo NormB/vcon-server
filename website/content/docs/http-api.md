@@ -143,8 +143,9 @@ curl -X DELETE https://vcon.example.com/vcons/$UUID/consent -H "Authorization: B
 The tenant's setting `consent_required` is off while unset; the tenant
 administrator turns it on with `PUT /tenant/settings`
 ([tenant administration](@/docs/tenant-administration.md#change-settings)).
-It is read at each read, so a change holds for the next request. While it
-is on, `GET /vcons/{uuid}` needs the header `Purpose: <token>` in each of
+A change holds for the next request on the server that took it, and
+on another server sharing the registry once the server has refreshed the
+tenants' limits, which it does at most every 10 seconds. While it is on, `GET /vcons/{uuid}` needs the header `Purpose: <token>` in each of
 its forms: the body as stored, `?view=masked` and `?reveal=<part>`. The
 token is of the same kind as a purpose in a record: 1 to 64 characters of
 `a` to `z`, `0` to `9`, `_`, `.` and `-`. A request is refused at the
