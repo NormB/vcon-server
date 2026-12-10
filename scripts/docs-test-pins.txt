@@ -145,17 +145,23 @@ de8a01411f3476d941711be868f8565d00bcae1502d668cb2ec591ae8ed76fbd  https://github
 e54dda4324c5626ca171c1755f08207da5f6c328c48fca3f9abda538f91fe1f3  https://github.com/NormB/vcon-server/releases/download/v0.4.20/vcon-server-0.4.20-x86_64-unknown-linux-gnu.tar.gz
 58f738a9596f6a3267f62df96aaa62b8dcf3f299283d49f3db15908faf0f28fb  https://github.com/NormB/vcon-server/releases/download/v0.4.20/vcon-server-0.4.20-aarch64-unknown-linux-gnu.tar.gz
 
-# vcon-server 0.4.21: PREVIOUS in scripts/docs_test.py, the upgrade's start.
+# vcon-server 0.4.21: no scenario starts from it now.
 8711f639b3a4be0db768dfd7d3dd440561fe902e619bd9ae6f08bb26417446cd  https://github.com/NormB/vcon-server/releases/download/v0.4.21/SHA256SUMS.txt
 a4cd8e559c8ed52c8329de3411c7f0e179fd0f88c9a1ed95a1be86c27e6d0be0  https://github.com/NormB/vcon-server/releases/download/v0.4.21/SHA256SUMS.txt.sigstore.json
 88616fd2e44848e81d5d22d61136192f67006916e0916a6324a055cf52dce4ad  https://github.com/NormB/vcon-server/releases/download/v0.4.21/vcon-server-0.4.21-x86_64-unknown-linux-gnu.tar.gz
 a44f51f4e7acd11c7a9a6273592d6b09512fbaea0279e59295278f9407385ca2  https://github.com/NormB/vcon-server/releases/download/v0.4.21/vcon-server-0.4.21-aarch64-unknown-linux-gnu.tar.gz
 
-# vcon-server 0.4.22: VERSION in install.md and container.md, NEW_VERSION in upgrading.md.
+# vcon-server 0.4.22: PREVIOUS in scripts/docs_test.py, the upgrade's start.
 2241814ec3abcc0ef592ebf71a1f10ff6992bc30e00b96b6be27584bc33525ed  https://github.com/NormB/vcon-server/releases/download/v0.4.22/SHA256SUMS.txt
 66a1ed6843f7c524beacbedc41e684882860f97420d00d60be2f5024fa4a618d  https://github.com/NormB/vcon-server/releases/download/v0.4.22/SHA256SUMS.txt.sigstore.json
 85a9338cc77924ccdf6ba69f8c6b7b210f000a068d6fcd5821c166e208a7b724  https://github.com/NormB/vcon-server/releases/download/v0.4.22/vcon-server-0.4.22-x86_64-unknown-linux-gnu.tar.gz
 ac9b751f1704fe8d750e0b725aa952ca210f9db598ca47b00653bfa3fd07ae4a  https://github.com/NormB/vcon-server/releases/download/v0.4.22/vcon-server-0.4.22-aarch64-unknown-linux-gnu.tar.gz
+
+# vcon-server 0.4.23: VERSION in install.md and container.md, NEW_VERSION in upgrading.md.
+897ea44d8e769482840aec38c1f8458621e457775aff231712fc888c5d00c8f4  https://github.com/NormB/vcon-server/releases/download/v0.4.23/SHA256SUMS.txt
+7df3034ce5a252084a064b2ff073610d246a171ad77e9af48679417422c56e56  https://github.com/NormB/vcon-server/releases/download/v0.4.23/SHA256SUMS.txt.sigstore.json
+ca93a8340038d034932b383677ef471ea0f12044cc708af243ca6c0bf2590bb3  https://github.com/NormB/vcon-server/releases/download/v0.4.23/vcon-server-0.4.23-x86_64-unknown-linux-gnu.tar.gz
+6d1c6e59079e6ddd3191c7a9642733b67fb137366ae42cc59a0e2398a138ecd7  https://github.com/NormB/vcon-server/releases/download/v0.4.23/vcon-server-0.4.23-aarch64-unknown-linux-gnu.tar.gz
 
 # cosign 3.0.6 (install.md, Ubuntu and Fedora).
 e16e8eb815f8b1b3cee3e678874393c286f19dd59e9ac5da95e428f970ef00f3  https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign_3.0.6_amd64.deb
