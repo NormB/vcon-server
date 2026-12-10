@@ -917,7 +917,12 @@
           "text": "  q      Quit (also Ctrl-C)"
         }
       ],
-      [],
+      [
+        {
+          "class": "",
+          "text": "Every time shown is in UTC (UTC+00:00)."
+        }
+      ],
       [
         {
           "class": "",

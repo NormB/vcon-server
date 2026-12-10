@@ -533,7 +533,6 @@ fn help(frame: &mut Frame<'_>, body: Rect) {
     for binding in &BINDINGS {
         lines.push(format!("  {:<7}{}", binding.label, binding.does));
     }
-    lines.push(String::new());
     lines.push(format!("Every time shown is in UTC ({ZONE})."));
     message(frame, body, lines);
 }
@@ -1962,6 +1961,20 @@ mod tests {
             footer_at(&detail_gone(0), 80),
             "Esc back  r refresh  ? help  q quit",
             "no vCon is left to show"
+        );
+    }
+
+    #[test]
+    fn help_shows_every_key_and_the_zone_sentence_in_24_lines() {
+        let state = press(listed(3, Some("cursor-2")), &[Action::Help]);
+        let lines = screen(&state, 80, 24);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.trim_end()
+                    == format!("Every time shown is in UTC ({}).", super::ZONE))
+                && lines.iter().any(|line| line.starts_with("  q      Quit")),
+            "the last key and the sentence after it are both on screen: {lines:#?}"
         );
     }
 
