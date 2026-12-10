@@ -109,7 +109,7 @@ and the others log `purge sweep: another server holds it` (see
 Each sweep logs one line with counts only:
 
 ```text
-2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 expired=0 failed=0
+2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
 ```
 
 - `purged` is the number of versions purged by this sweep, over every
@@ -175,7 +175,7 @@ A server started, asked for its health with no key, and stopped:
 
 ```text
 2026-10-25T15:44:58.370371Z  INFO vcon_server::serve: serving listen=127.0.0.1:18443
-2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 expired=0 failed=0
+2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
 2026-10-25T15:45:00.315964Z  INFO vcon_server::api: request request_id=15280239425010719166 method=GET route=/health status=401 duration_ms=5
 2026-10-25T15:45:00.372646Z  INFO vcon_server::serve: stopped
 ```
