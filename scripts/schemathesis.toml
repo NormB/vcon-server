@@ -97,3 +97,17 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403",
 [[operations]]
 include-name = "POST /mcp"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "406", "409", "412", "429", "5xx"]
+
+# 410: the vCon of the uuid was deleted or purged. That is the vCon's
+# state, as 404 is, and a path uuid the run itself deleted is valid data.
+[[operations]]
+include-name = "GET /vcons/{uuid}/consent"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "410", "412", "429", "5xx"]
+
+[[operations]]
+include-name = "PUT /vcons/{uuid}/consent"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "410", "412", "429", "5xx"]
+
+[[operations]]
+include-name = "DELETE /vcons/{uuid}/consent"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "410", "412", "429", "5xx"]

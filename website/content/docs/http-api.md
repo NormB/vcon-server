@@ -104,7 +104,7 @@ and a purge removes it with the vCon. A backup of the catalog holds it;
 |---|---|
 | `purposes` | Required. One to 16 distinct tokens of `a` to `z`, `0` to `9`, `_`, `.` and `-`, each 1 to 64 characters. |
 | `scope` | Required. `summary`, the [masked view](#masked-view) only, or `full`. |
-| `expires_at` | Optional. An RFC 3339 time in UTC, written with `Z` or `+00:00`. |
+| `expires_at` | Optional. An RFC 3339 time in UTC, written with `Z` or `+00:00`; a leap second is refused. `null` is refused, not read as absent. |
 | `granted_by` | Optional. Text of at most 256 characters, as its setter wrote it. The server never interprets it. |
 | `revoked_at` | Set by the server when the record is revoked, and shown in the answers; a body that sends it is refused. |
 

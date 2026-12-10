@@ -76,12 +76,30 @@ pub enum Invalid {
 struct Wire {
     purposes: Vec<String>,
     scope: Scope,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     expires_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     granted_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     revoked_at: Option<String>,
+}
+
+/// A member that is there is a string: `null` is not one, so it is no
+/// way to leave a member out.
+fn present<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(from).map(Some)
 }
 
 fn time_of(text: &str) -> Option<OffsetDateTime> {
@@ -181,6 +199,7 @@ impl Consent {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
     use time::macros::datetime;
 
     use super::*;
@@ -300,6 +319,64 @@ mod tests {
             "",
         ] {
             assert_eq!(request(&with(bad)).err(), Some(Invalid::ExpiresAt), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_member_that_is_null_is_refused_not_read_as_absent() {
+        for member in ["granted_by", "expires_at"] {
+            let body = format!(r#"{{"purposes": ["a"], "scope": "full", "{member}": null}}"#);
+            assert_eq!(
+                request(&body).err(),
+                Some(Invalid::Shape),
+                "{member}: null is not a string, as the schema says"
+            );
+        }
+    }
+
+    #[test]
+    fn the_schema_s_expiry_pattern_takes_nothing_the_route_refuses() {
+        let doc: Value = serde_json::from_str(crate::api::OPENAPI).expect("the document");
+        let pattern =
+            doc["components"]["schemas"]["ConsentRequest"]["properties"]["expires_at"]["pattern"]
+                .as_str()
+                .expect("expires_at has a pattern, for UTC alone");
+        let pattern = regex_lite::Regex::new(pattern).expect("a pattern");
+        let with =
+            |at: &str| format!(r#"{{"purposes": ["a"], "scope": "full", "expires_at": "{at}"}}"#);
+        for at in [
+            "2000-01-01T00:00:00Z",
+            "2000-01-01T00:00:00z",
+            "2000-01-01t00:00:00Z",
+            "2000-01-01T00:00:00+00:00",
+            "2000-01-01T00:00:00-00:00",
+            "2000-01-01T00:00:00.5Z",
+            "2000-01-01T00:00:00.123456789012Z",
+            "2000-01-01T23:59:60Z",
+            "2000-01-01T24:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+            "2000-01-01T00:00:00+00:01",
+            "2000-01-01T00:00:00-01:00",
+            "2000-01-01T00:00:00+23:59",
+        ] {
+            if pattern.is_match(at) {
+                assert!(
+                    request(&with(at)).is_ok(),
+                    "{at}: the schema allows it, so the route takes it"
+                );
+            }
+        }
+        for at in [
+            "2000-01-01T00:00:00Z",
+            "2000-01-01T00:00:00+00:00",
+            "2000-01-01T00:00:00-00:00",
+            "2000-01-01T00:00:00.5Z",
+        ] {
+            assert!(pattern.is_match(at), "{at}: a time in UTC is allowed");
+        }
+        for at in ["2000-01-01T00:00:00+00:01", "2000-01-01T00:00:00-01:00"] {
+            assert!(!pattern.is_match(at), "{at}: another offset is not UTC");
         }
     }
 
