@@ -29,6 +29,7 @@ table below to the audit actions and pages it names.
 | A consent record for each vCon, enforced on request (9.1, 9.3) | A vCon can have a record beside it, found by its uuid: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A key with `write` sets or revokes it and one with `read` reads it. A tenant whose setting `consent_required` is on has each `GET /vcons/{uuid}` name its purpose in a `Purpose` header, and refuses it unless the record is in force, lists the purpose and has a scope that allows the view: `summary` allows the masked view only. A refusal is recorded like any other. | `consent_set`, `consent_revoke`, `consent_read`, `read`, `read_masked` | [Consent records](@/docs/http-api.md#consent-records), [Reading under consent](@/docs/http-api.md#reading-under-consent) |
 | Limited retention (9.1) | Each tenant has a retention period. A sweep erases hidden versions whose period has passed, and a legal hold stops it for one uuid. | `purge`, `hold`, `delete` | [Retention and holds](@/docs/retention-and-holds.md) |
 | Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. With `signatures.require`, a signed vCon that no trusted key signed is refused. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Signed vCons](@/docs/configuration.md#signed-vcons), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
+| Insights that name their source (9.2) | A tenant's setting `analysis_sources`, set to `require`, makes the server refuse to store a vCon, by create, replace or an MCP store tool, unless every `analysis` entry has a `dialog` index and a `vendor`. The refusal is `analysis-unsourced`, and it is recorded. Off while unset. | `create`, `replace` | [A source for each insight](@/docs/storing-vcons.md#a-source-for-each-insight), [Tenant administration](@/docs/tenant-administration.md#read-the-tenant-s-settings) |
 | An agent recalls only what its key allows | An AI agent reads through MCP with a key whose scopes limit it, and each read is recorded under its HTTP route's action. | `read`, `mcp` | [Connect MCP](@/docs/connect-mcp.md), [Keys and scopes](@/docs/keys-and-scopes.md) |
 
 ## What the server does not do yet
@@ -56,10 +57,14 @@ table below to the audit actions and pages it names.
 - **Expiry of a live vCon (9.1).** A live version is never purged, however
   old. Retention applies only to versions that were deleted or replaced, so a
   vCon does not expire by default and has no renewal.
-- **Checks on insights (9.2).** On ingest the server checks the form, the
-  `uuid` and `created_at`, not the analysis. It does not require an analysis
-  to name the dialog it came from, and a vCon has no marker for a human
-  review. Replacing a vCon keeps its earlier versions, which is the only
+- **Checks on insights (9.2).** The server checks that an insight names its
+  source only when a tenant turns the check on: `analysis_sources` is `off`
+  while unset. It then checks only that each `analysis` entry has a `dialog`
+  index below the number of dialogs and a non-empty `vendor`. It does not
+  check what an insight says, nor that the dialog named is the one it came
+  from, and an encrypted vCon is not read. Nothing marks a vCon as reviewed
+  by a human: the vCon draft has no field for it, so human review is still
+  not done. Replacing a vCon keeps its earlier versions, which is the only
   history of an insight.
 - **Voice and identity (9.4).** A dialog's `mediatype` is stored as sent. The
   server records no codec or sampling rate, and it does not tell a speaker's

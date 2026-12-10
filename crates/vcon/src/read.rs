@@ -40,7 +40,7 @@ use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
-use crate::{Form, critical, form, gzip, identity, json, signed};
+use crate::{Form, analysis, critical, form, gzip, identity, json, signed};
 
 /// The most signed (JWS) layers a body may have, counting from the body to
 /// the unsigned vCon: one for a vCon signed once. A layer is added each time
@@ -178,6 +178,44 @@ pub fn fields(body: &[u8], limits: &Limits) -> Result<Option<Fields>, Rejection>
             &signed::innermost(&object, &mut budget)?.0,
         )),
         Form::Encrypted => None,
+    })
+}
+
+/// Whether the insights of a vCon say where they came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Sourcing {
+    /// Every `analysis` entry is an object with a non-empty string `vendor`
+    /// and a `dialog` that is an index, or a non-empty array of indices,
+    /// each below the number of entries in the vCon's `dialog`. A vCon with
+    /// no `analysis` or an empty one is sourced.
+    Sourced,
+    /// An entry lacks that, or `analysis` is not an array.
+    Unsourced,
+    /// The vCon is encrypted: nothing in it can be read without its key.
+    Unreadable,
+}
+
+/// Reads `body`, a vCon [`inspect`] has accepted, within the same `limits`,
+/// and says whether its `analysis` entries are [`Sourcing::Sourced`]. A
+/// signed vCon is judged by the vCon inside its innermost layer; the
+/// signatures are not checked.
+///
+/// # Errors
+///
+/// The [`Rejection`] `inspect` would give for a body that is too large or
+/// too deep, is bad gzip, or is not a vCon of a known form.
+pub fn sourcing(body: &[u8], limits: &Limits) -> Result<Sourcing, Rejection> {
+    let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
+    let mut budget = limits.inflated;
+    if gzip {
+        budget -= inflated.len() as u64;
+    }
+    let object = json::parse_object(&inflated)?;
+    Ok(match form::form_of(&object)? {
+        Form::Unsigned => analysis::sourcing_of(&object),
+        Form::Signed => analysis::sourcing_of(&signed::innermost(&object, &mut budget)?.0),
+        Form::Encrypted => Sourcing::Unreadable,
     })
 }
 

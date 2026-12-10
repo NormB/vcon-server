@@ -6,6 +6,7 @@ use std::fmt;
 
 use uuid::Uuid;
 
+mod analysis;
 mod critical;
 mod fields;
 mod form;

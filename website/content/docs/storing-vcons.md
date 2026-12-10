@@ -61,6 +61,39 @@ refuses a signed vCon that no trusted key signed
 [signed vCons](@/docs/configuration.md#signed-vcons)). It stores both as
 received, so whoever does hold the keys can verify or decrypt them later.
 
+### A source for each insight
+
+A tenant's administrator can set `analysis_sources` to `require` (it is `off`
+while unset; see [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)).
+Then a vCon is stored, by create, replace or the MCP tools `vcon_store` and
+`vcon_replace`, only if every entry of its `analysis` array is an object that
+has both:
+
+- a `dialog`: the index of a dialog the insight was derived from, or a
+  non-empty array of such indices, each less than the number of entries in
+  the vCon's `dialog` array (the IETF draft's "index or indices of the
+  dialog(s) the analysis was derived from");
+- a `vendor` that is a non-empty string.
+
+A vCon with no `analysis`, or an empty one, passes. Any other is refused with
+[`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), the refusal
+is recorded in the audit log, and nothing is stored. The problem names no
+entry and repeats no part of the body.
+
+The limits:
+
+- The check is on storing only. A vCon already stored is not touched. A
+  change of the setting is in force at once on the server that made it, and
+  on another server that shares the registry within about 10 seconds.
+- A signed vCon is checked on the vCon inside its innermost signature, which
+  is read but not verified.
+- An encrypted vCon cannot be read without its key, so it is stored
+  unchecked.
+- Only the presence and shape of `dialog` and `vendor` are checked, not what
+  the insight says: the server cannot tell a true summary from a false one,
+  and the `dialog` an insight names may be the wrong one.
+- There is no marker for a human review of an insight.
+
 ## Stored exactly as received
 
 The stored body is the request body, byte for byte: never re-serialized,

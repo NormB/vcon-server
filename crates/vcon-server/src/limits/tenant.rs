@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::{MOST, Quota, Rate, TenantId};
 use crate::config::{QUOTA_MAX, RateLimits};
+use crate::settings::Sources;
 
 /// How old the table may be before a request starts its refresh: the most
 /// time a change on one server takes to be in force on the others.
@@ -191,6 +192,12 @@ pub struct TenantLimits {
     /// require consent asks the registry nothing. It is in none of the
     /// rows, the view or the change of the limits.
     pub consent_required: bool,
+    /// Not a limit: the tenant's setting `analysis_sources`, carried here
+    /// for the same reason: a store by a tenant that does not require the
+    /// source of each insight asks the registry nothing, and does not look
+    /// at the body. It is in none of the rows, the view or the change of
+    /// the limits.
+    pub analysis_sources: Sources,
 }
 
 /// The rows a change writes: a value set, or None for a row to delete.
@@ -446,13 +453,11 @@ impl Table {
     /// Puts `tenant`'s values in force on this server at once.
     pub fn put(&self, tenant: TenantId, limits: TenantLimits) {
         let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
-        // The limits' rows say nothing of the flag, which stays as it is.
-        let consent_required = loaded
-            .by
-            .get(&tenant)
-            .is_some_and(|held| held.consent_required);
+        // The limits' rows say nothing of the settings, which stay as they are.
+        let held = loaded.by.get(&tenant);
         let limits = TenantLimits {
-            consent_required,
+            consent_required: held.is_some_and(|held| held.consent_required),
+            analysis_sources: held.map_or_else(Sources::default, |held| held.analysis_sources),
             ..limits
         };
         if limits == TenantLimits::default() {
@@ -466,9 +471,19 @@ impl Table {
     /// Puts whether `tenant` requires consent in force on this server at
     /// once, its limits as they are.
     pub fn put_consent(&self, tenant: TenantId, required: bool) {
+        self.put_setting(tenant, |limits| limits.consent_required = required);
+    }
+
+    /// Puts `tenant`'s `analysis_sources` in force on this server at once,
+    /// its limits as they are.
+    pub fn put_analysis_sources(&self, tenant: TenantId, sources: Sources) {
+        self.put_setting(tenant, |limits| limits.analysis_sources = sources);
+    }
+
+    fn put_setting(&self, tenant: TenantId, set: impl FnOnce(&mut TenantLimits)) {
         let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
         let mut limits = loaded.by.get(&tenant).copied().unwrap_or_default();
-        limits.consent_required = required;
+        set(&mut limits);
         if limits == TenantLimits::default() {
             loaded.by.remove(&tenant);
         } else {
