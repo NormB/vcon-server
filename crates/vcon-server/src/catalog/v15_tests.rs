@@ -9,7 +9,7 @@
 //! which has no vcon table, gains nothing.
 
 use super::v5_tests::{Old, declared, number, rows, version};
-use super::{RENEWED_VERSION, SCHEMA_VERSION};
+use super::{AUDIT_DETAIL_VERSION, RENEWED_VERSION, SCHEMA_VERSION};
 use crate::audit;
 use crate::backend::local::TABLES;
 
@@ -35,14 +35,19 @@ fn tenant() -> Old {
             "INSERT INTO vcon (uuid, current, hold, stored_at, consent) VALUES
                  (x'01', x'a1', 1, 100, NULL), (x'02', x'a2', 0, 200, '{\"purposes\":[]}');
              ALTER TABLE vcon DROP COLUMN renewed_at;",
+            super::v16_tests::WITHOUT_DETAIL,
         ],
     )
 }
 
 #[test]
-fn the_renewal_time_is_version_15_and_this_builds_last() {
+fn the_renewal_time_is_version_15_before_the_audit_detail() {
     assert_eq!(RENEWED_VERSION, 15, "a catalog at 15 has the column");
-    assert_eq!(SCHEMA_VERSION, RENEWED_VERSION, "the newest change");
+    assert_eq!(
+        AUDIT_DETAIL_VERSION,
+        RENEWED_VERSION + 1,
+        "the audit detail is the version after it"
+    );
 }
 
 #[test]

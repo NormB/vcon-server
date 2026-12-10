@@ -833,6 +833,7 @@ fn a_read() -> Confirm {
         version: None,
         opened: true,
         place: None,
+        purpose: None,
     }
 }
 

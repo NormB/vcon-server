@@ -2,13 +2,16 @@
 //! check of the hash tree needs from each record. A line is a JSON object
 //! with the members the export writes; a record of the tree has its place
 //! `n` and its `leaf` (64 lowercase hex digits), and a record from before
-//! the tree has neither.
+//! the tree has neither. A record has `purpose` and `signer` only when it
+//! has a value for them; a member this reader does not know is ignored,
+//! which is why a record that has one fails the leaf of a build that
+//! does not know it.
 
 use std::fmt;
 
 use serde_json::Value;
 
-use super::chain::{Hash, Record};
+use super::chain::{Check, Detail, Hash, Record, Signer};
 use super::verify::Entry;
 
 /// One record, as its line holds it.
@@ -28,6 +31,10 @@ pub struct Line {
     pub counted: bool,
     pub count: i64,
     pub closes: Option<u64>,
+    /// The purpose a read named, when the record has one.
+    pub purpose: Option<String>,
+    /// The signer a stored vCon claimed, when the record has one.
+    pub signer: Option<Signer>,
 }
 
 /// Why a text is not lines of an export: the line (from 1) and what is
@@ -80,6 +87,10 @@ impl Line {
             counted: self.counted,
             count: self.count,
             closes: self.closes,
+            detail: Detail {
+                purpose: self.purpose.as_deref(),
+                signer: self.signer.as_ref(),
+            },
         }
     }
 }
@@ -142,7 +153,39 @@ fn one(text: &str) -> Result<Line, Wrong> {
             .ok_or(Wrong::Member("counted"))?,
         count: int("count")?,
         closes: place("closes")?,
+        purpose: purpose(object)?,
+        signer: signer(object)?,
     })
+}
+
+/// The `purpose` member, which a record has only when it has a purpose.
+fn purpose(object: &serde_json::Map<String, Value>) -> Result<Option<String>, Wrong> {
+    match object.get("purpose") {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(Wrong::Member("purpose")),
+    }
+}
+
+/// The `signer` member, an object of `alg` and `kid` (text) and, when
+/// checking was on, `check`, which a record has only for a signed vCon.
+fn signer(object: &serde_json::Map<String, Value>) -> Result<Option<Signer>, Wrong> {
+    let Some(member) = object.get("signer") else {
+        return Ok(None);
+    };
+    let wrong = || Wrong::Member("signer");
+    let signer = member.as_object().ok_or_else(wrong)?;
+    let text = |name: &str| signer.get(name).and_then(Value::as_str).map(str::to_owned);
+    let check = match signer.get("check") {
+        None => None,
+        Some(Value::String(word)) => Some(Check::named(word).ok_or_else(wrong)?),
+        Some(_) => return Err(wrong()),
+    };
+    Ok(Some(Signer {
+        kid: text("kid").ok_or_else(wrong)?,
+        alg: text("alg").ok_or_else(wrong)?,
+        check,
+    }))
 }
 
 /// A hash from its 64 lowercase hex digits, as the export writes it.

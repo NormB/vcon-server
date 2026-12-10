@@ -18,6 +18,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
+use crate::audit::chain::{Check, Signer};
+
 /// Why no signature of a signed vCon verified, from the least to the most
 /// telling: the first reason found for each signature is kept, and the
 /// last in this order is reported.
@@ -134,15 +136,21 @@ impl TrustedKeys {
     ///
     /// The [`Failure`] that tells most why no signature verified.
     pub fn verify(&self, jws: &Map<String, Value>) -> Result<String, Failure> {
+        self.verified(jws).map(|(_, kid)| kid)
+    }
+
+    /// [`TrustedKeys::verify`], and the place in `signatures` of the first
+    /// signature that verified, before the `kid` of its key.
+    fn verified(&self, jws: &Map<String, Value>) -> Result<(usize, String), Failure> {
         let (Some(Value::String(payload)), Some(Value::Array(signatures))) =
             (jws.get("payload"), jws.get("signatures"))
         else {
             return Err(Failure::Malformed);
         };
         let mut worst = Failure::Malformed;
-        for signature in signatures {
+        for (at, signature) in signatures.iter().enumerate() {
             match self.check(signature, payload) {
-                Ok(kid) => return Ok(kid),
+                Ok(kid) => return Ok((at, kid)),
                 Err(failure) => worst = worst.max(failure),
             }
         }
@@ -209,36 +217,106 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// Checks the signatures of a signed body as it was received: `gzip`
-    /// says whether it is gzipped, and inflating stops at `limit` bytes.
-    /// Returns the `kid` of the key that verified it.
+    /// Whether the signatures of a signed vCon are checked when it is
+    /// stored: they are when the server requires one or trusts any key.
+    #[must_use]
+    pub fn checking(&self) -> bool {
+        self.require || !self.keys.is_empty()
+    }
+
+    /// Reads a signed body as it was received (`gzip` says whether it is
+    /// gzipped, and inflating stops at `limit` bytes), checks its
+    /// signatures when the policy [checks](Policy::checking), and returns
+    /// the signer it claims for the audit record of its store.
+    ///
+    /// The signer is the `kid` and `alg` of the protected header of the
+    /// first signature that verified, or of the first signature when none
+    /// did or nothing was checked, each cut to what an audit record holds
+    /// (`KID_MOST` and `ALG_MOST` characters). Its check is `verified` or
+    /// `unverified` when checking is on, and none when it is off. A body
+    /// that cannot be read as a JWS with a signature has no signer.
     ///
     /// # Errors
     ///
-    /// The [`Failure`] that tells most why no signature verified;
-    /// [`Failure::Malformed`] for a body that cannot be read as a JWS.
-    pub fn check(&self, body: &[u8], gzip: bool, limit: u64) -> Result<String, Failure> {
-        let inflated;
-        let text = if gzip {
-            let mut out = Vec::new();
-            flate2::read::MultiGzDecoder::new(body)
-                .take(limit.saturating_add(1))
-                .read_to_end(&mut out)
-                .map_err(|_| Failure::Malformed)?;
-            if out.len() as u64 > limit {
-                return Err(Failure::Malformed);
-            }
-            inflated = out;
-            inflated.as_slice()
-        } else {
-            body
+    /// When the policy requires a signature: the [`Failure`] that tells
+    /// most why no signature verified, [`Failure::Malformed`] for a body
+    /// that cannot be read as a JWS. Never otherwise.
+    pub fn assess(&self, body: &[u8], gzip: bool, limit: u64) -> Result<Option<Signer>, Failure> {
+        let jws = match read_jws(body, gzip, limit) {
+            Some(jws) => jws,
+            None if self.require => return Err(Failure::Malformed),
+            None => return Ok(None),
         };
-        let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
-        match serde_json::from_slice::<Value>(text) {
-            Ok(Value::Object(jws)) => self.keys.verify(&jws),
-            _ => Err(Failure::Malformed),
-        }
+        let checked = self.checking().then(|| self.keys.verified(&jws));
+        let at = match &checked {
+            Some(Ok((at, _))) => *at,
+            Some(Err(failure)) if self.require => return Err(*failure),
+            _ => 0,
+        };
+        let check = checked.map(|outcome| {
+            if outcome.is_ok() {
+                Check::Verified
+            } else {
+                Check::Unverified
+            }
+        });
+        Ok(claimed(&jws, at).map(|(kid, alg)| Signer { kid, alg, check }))
     }
+}
+
+/// The most characters of a claimed `kid` an audit record holds: a longer
+/// one is cut, so a signed vCon cannot grow a record.
+pub const KID_MOST: usize = 128;
+
+/// The most characters of a claimed `alg` an audit record holds.
+pub const ALG_MOST: usize = 32;
+
+/// The JWS a signed body holds, inflated first when it is gzipped, with
+/// any byte order mark dropped. None when it is not a JSON object.
+fn read_jws(body: &[u8], gzip: bool, limit: u64) -> Option<Map<String, Value>> {
+    let inflated;
+    let text = if gzip {
+        let mut out = Vec::new();
+        flate2::read::MultiGzDecoder::new(body)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() as u64 > limit {
+            return None;
+        }
+        inflated = out;
+        inflated.as_slice()
+    } else {
+        body
+    };
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    match serde_json::from_slice::<Value>(text) {
+        Ok(Value::Object(jws)) => Some(jws),
+        _ => None,
+    }
+}
+
+/// The `kid` and `alg` the protected header of signature `at` of `jws`
+/// claims, as text (empty when the header has none as text), each cut to
+/// its most. None when there is no such signature or its header cannot be
+/// read, so a record never names a signer it could not read.
+fn claimed(jws: &Map<String, Value>, at: usize) -> Option<(String, String)> {
+    let signature = jws.get("signatures")?.as_array()?.get(at)?.as_object()?;
+    let protected = signature.get("protected")?.as_str()?;
+    let header = URL_SAFE_NO_PAD.decode(protected).ok()?;
+    let Value::Object(header) = serde_json::from_slice::<Value>(&header).ok()? else {
+        return None;
+    };
+    let field = |name: &str, most: usize| {
+        header
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(most)
+            .collect::<String>()
+    };
+    Some((field("kid", KID_MOST), field("alg", ALG_MOST)))
 }
 
 /// One JWK as a trusted key.
@@ -568,25 +646,35 @@ mod tests {
         z.finish().expect("finish")
     }
 
+    /// The signer a policy claims for a body that verified: its `kid` and
+    /// `alg` and `verified`.
+    fn verified(kid: &str, alg: &str) -> Result<Option<crate::audit::chain::Signer>, Failure> {
+        Ok(Some(crate::audit::chain::Signer {
+            kid: kid.to_owned(),
+            alg: alg.to_owned(),
+            check: Some(Check::Verified),
+        }))
+    }
+
     #[test]
     fn a_body_is_checked_as_received_or_inflated() {
         let signer = ec("ES256", "k1");
         let body = Value::Object(signed_by(&signer, "k1")).to_string();
         let policy = policy(&signer);
         assert_eq!(
-            policy.check(body.as_bytes(), false, 1 << 20),
-            Ok("k1".to_owned()),
+            policy.assess(body.as_bytes(), false, 1 << 20),
+            verified("k1", "ES256"),
             "plain"
         );
         let with_bom = [b"\xEF\xBB\xBF".as_slice(), body.as_bytes()].concat();
         assert_eq!(
-            policy.check(&with_bom, false, 1 << 20),
-            Ok("k1".to_owned()),
+            policy.assess(&with_bom, false, 1 << 20),
+            verified("k1", "ES256"),
             "a byte order mark"
         );
         assert_eq!(
-            policy.check(&gzip(body.as_bytes()), true, 1 << 20),
-            Ok("k1".to_owned()),
+            policy.assess(&gzip(body.as_bytes()), true, 1 << 20),
+            verified("k1", "ES256"),
             "gzip"
         );
     }
@@ -597,19 +685,121 @@ mod tests {
         let body = Value::Object(signed_by(&signer, "k1")).to_string();
         let policy = policy(&signer);
         assert_eq!(
-            policy.check(&gzip(body.as_bytes()), true, 10),
+            policy.assess(&gzip(body.as_bytes()), true, 10),
             Err(Failure::Malformed),
             "inflates past the limit"
         );
         assert_eq!(
-            policy.check(b"not gzip", true, 1 << 20),
+            policy.assess(b"not gzip", true, 1 << 20),
             Err(Failure::Malformed),
             "bad gzip"
         );
         assert_eq!(
-            policy.check(b"[1]", false, 1 << 20),
+            policy.assess(b"[1]", false, 1 << 20),
             Err(Failure::Malformed),
             "not an object"
+        );
+    }
+
+    /// A policy that trusts `signer` and does not require a signature.
+    fn lenient(signer: &Signer) -> Policy {
+        Policy {
+            require: false,
+            keys: keys_of(&[signer]),
+        }
+    }
+
+    #[test]
+    fn a_policy_that_checks_nothing_claims_the_first_signature_unchecked() {
+        let signer = ec("ES256", "k1");
+        let body = Value::Object(signed_by(&signer, "k1")).to_string();
+        let policy = Policy::default();
+        assert!(!policy.checking(), "no keys and no requirement");
+        assert_eq!(
+            policy.assess(body.as_bytes(), false, 1 << 20),
+            Ok(Some(crate::audit::chain::Signer {
+                kid: "k1".to_owned(),
+                alg: "ES256".to_owned(),
+                check: None,
+            })),
+            "the claim, with no check"
+        );
+    }
+
+    #[test]
+    fn trusted_keys_without_a_requirement_say_unverified_and_refuse_nothing() {
+        let (trusted, stranger) = (ec("ES256", "k1"), ec("ES256", "k9"));
+        let policy = lenient(&trusted);
+        assert!(policy.checking(), "a trusted key is enough to check");
+        let body = Value::Object(signed_by(&stranger, "k9")).to_string();
+        assert_eq!(
+            policy.assess(body.as_bytes(), false, 1 << 20),
+            Ok(Some(crate::audit::chain::Signer {
+                kid: "k9".to_owned(),
+                alg: "ES256".to_owned(),
+                check: Some(Check::Unverified),
+            })),
+            "a stranger's signature is stored, and said to be unverified"
+        );
+        assert_eq!(
+            policy.assess(b"[1]", false, 1 << 20),
+            Ok(None),
+            "a body that is not a JWS has no signer and is not refused here"
+        );
+    }
+
+    #[test]
+    fn the_signer_is_the_signature_that_verified() {
+        let (trusted, stranger) = (ec("ES256", "k1"), ec("ES256", "k9"));
+        let object = jws(
+            VCON,
+            vec![
+                signature(&stranger, &json!({"alg": "ES256", "kid": "k9"}), VCON),
+                signature(&trusted, &json!({"alg": "ES256", "kid": "k1"}), VCON),
+            ],
+        );
+        assert_eq!(
+            lenient(&trusted).assess(Value::Object(object).to_string().as_bytes(), false, 1 << 20),
+            verified("k1", "ES256"),
+            "the second signature verified, so it is the one named"
+        );
+    }
+
+    #[test]
+    fn a_claimed_kid_and_alg_are_cut_to_what_a_record_holds() {
+        let signer = ec("ES256", "k1");
+        let long = "k".repeat(KID_MOST + 50);
+        let object = jws(
+            VCON,
+            vec![signature(
+                &signer,
+                &json!({"alg": "A".repeat(ALG_MOST + 5), "kid": long}),
+                VCON,
+            )],
+        );
+        let claimed = Policy::default()
+            .assess(Value::Object(object).to_string().as_bytes(), false, 1 << 20)
+            .expect("no requirement")
+            .expect("a signer");
+        assert_eq!(claimed.kid.chars().count(), KID_MOST, "kid cut");
+        assert_eq!(claimed.alg.chars().count(), ALG_MOST, "alg cut");
+    }
+
+    #[test]
+    fn a_header_without_kid_or_alg_text_claims_empty_text() {
+        let signer = ec("ES256", "k1");
+        let object = jws(
+            VCON,
+            vec![signature(&signer, &json!({"alg": 5, "kid": ["x"]}), VCON)],
+        );
+        let claimed = Policy::default()
+            .assess(Value::Object(object).to_string().as_bytes(), false, 1 << 20)
+            .expect("no requirement")
+            .expect("a signer");
+        assert_eq!(
+            (claimed.kid.as_str(), claimed.alg.as_str()),
+            ("", ""),
+            "header values that are not text are not claimed"
         );
     }
 }

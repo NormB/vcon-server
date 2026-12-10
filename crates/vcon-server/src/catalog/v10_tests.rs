@@ -157,10 +157,24 @@ fn a_version_9_registry_gains_the_column_at_the_end() {
     assert_eq!(
         columns(&conn, "audit"),
         [
-            "seq", "at", "actor", "action", "target", "version", "status", "count", "counted", "n",
-            "leaf", "closes"
+            "seq",
+            "at",
+            "actor",
+            "action",
+            "target",
+            "version",
+            "status",
+            "count",
+            "counted",
+            "n",
+            "leaf",
+            "closes",
+            "purpose",
+            "signer_kid",
+            "signer_alg",
+            "signer_check"
         ],
-        "the audit log's columns: the mark last of version 10's, then version 13's"
+        "the audit log's columns: the mark last of version 10's, then version 13's, then 16's"
     );
 }
 

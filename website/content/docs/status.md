@@ -350,11 +350,11 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 20 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 20; releases 0.4.20 to
+- **Schema version 21 of the PostgreSQL preview.** `vcon-server migrate`
+  of this release leaves the database at version 21; releases 0.4.20 to
   0.4.22 leave it at 18, release 0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
-  release 0.4.5 at 6, and their servers refuse a database at 20. Version 7
+  release 0.4.5 at 6, and their servers refuse a database at 21. Version 7
   adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
@@ -387,7 +387,9 @@ once, for every entry here:
   closes, and the tables that name the records written before the tree.
   Version 19 adds the sealed column `consent_sealed` to `vcon`, NULL for
   every vCon there is. Version 20 adds the column `renewed_at` to `vcon`,
-  NULL for every vCon there is. See
+  NULL for every vCon there is. Version 21 adds the columns `purpose`,
+  `signer_kid`, `signer_alg` and `signer_check` to `audit` and
+  `admin_audit`, NULL for every record there is. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the
@@ -439,9 +441,19 @@ release holds yet. Release 0.4.22 does not have these:
   `/vcons/{uuid}/consent` set, read and revoke what a vCon may be read for,
   recorded as `consent_set`, `consent_read` and `consent_revoke`. A tenant
   that sets `consent_required` enforces it. The catalogs move to schema
-  version 15, PostgreSQL to 20: on PostgreSQL run `vcon-server migrate`
+  version 16, PostgreSQL to 21: on PostgreSQL run `vcon-server migrate`
   first. See
   [consent records](@/docs/http-api.md#consent-records).
+
+- **The purpose and the signer in the audit record.** A read that names a
+  purpose is recorded with a `purpose` member, and the store of a signed
+  vCon the server accepts with a `signer` member: its `kid`, its `alg` and,
+  when signature checking is on, whether a trusted key signed it. A record
+  with neither is unchanged, and so is its leaf; one with either is a leaf
+  of a second form that an earlier verifier cannot check. The catalogs
+  move to schema version 16, PostgreSQL to 21: on PostgreSQL run
+  `vcon-server migrate` first. See
+  [audit log records](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store).
 
 - **A tenant setting `live_retention`.** A tenant administrator sets it to
   a period (`7y`, `18m`, `90d`), and the purge sweep then deletes a live

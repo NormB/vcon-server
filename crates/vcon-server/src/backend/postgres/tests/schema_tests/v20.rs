@@ -203,9 +203,7 @@ mod on_a_server {
                 .await
                 .expect("a row");
         }
-        db.migrate_with(&MIGRATIONS[..=THIS])
-            .await
-            .expect("version 20");
+        db.migrate().await;
         let app = db.app().await;
         in_scope(&app, TENANT, "UPDATE vcon.vcon SET renewed_at = 77")
             .await

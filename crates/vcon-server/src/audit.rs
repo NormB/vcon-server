@@ -52,9 +52,13 @@ CREATE TABLE audit_signing_key (
 /// for a record of one request ([`record`]). `n` is the record's place in
 /// the log's hash tree and `leaf` its leaf (`chain::leaf_hash`), both NULL
 /// for a record from before the tree; `closes` is the place of the counted
-/// record a record closes. The columns after `count` are declared as
-/// `COUNTED_COLUMN` and `TREE_COLUMNS` add them to an older log, so a new
-/// log and an upgraded one are declared alike.
+/// record a record closes. `purpose`, `signer_kid`, `signer_alg` and
+/// `signer_check` are the record's [`chain::Detail`], NULL for a record
+/// that has none (every record before version 16): `signer_kid` and
+/// `signer_alg` are both set or both NULL, and `signer_check` is NULL
+/// when checking was off. The columns after `count` are declared as
+/// `COUNTED_COLUMN`, `TREE_COLUMNS` and `DETAIL_COLUMNS` add them to an
+/// older log, so a new log and an upgraded one are declared alike.
 pub const SCHEMA: &str = concat!(
     "
 CREATE TABLE audit (
@@ -66,7 +70,7 @@ CREATE TABLE audit (
     version TEXT,
     status INTEGER,
     count INTEGER NOT NULL
-, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER);
+, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER, purpose TEXT, signer_kid TEXT, signer_alg TEXT, signer_check TEXT CHECK (signer_check IN ('verified', 'unverified')));
 CREATE INDEX audit_counted ON audit (actor, action, status, at);
 ",
     tree_text!()
@@ -84,6 +88,17 @@ ALTER TABLE audit ADD COLUMN closes INTEGER;
 ",
     tree_text!()
 );
+
+/// Brings an audit log of catalog schema version 5 to 15 (one older than
+/// 5 is made again from [`SCHEMA`], the columns included) to version 16:
+/// the four columns of a record's [`chain::Detail`], NULL for every record
+/// there is. No record is changed, and none is hashed again: a record with
+/// no detail has the leaf it always had.
+pub(crate) const DETAIL_COLUMNS: &str = "ALTER TABLE audit ADD COLUMN purpose TEXT;
+ALTER TABLE audit ADD COLUMN signer_kid TEXT;
+ALTER TABLE audit ADD COLUMN signer_alg TEXT;
+ALTER TABLE audit ADD COLUMN signer_check TEXT CHECK (signer_check IN ('verified', 'unverified'));
+";
 
 /// Brings an audit log from catalog schema version 9 or earlier (5 to 9:
 /// a log made before 5 is made again from [`SCHEMA`], column included) to
@@ -437,6 +452,18 @@ pub fn record(
     entry: &Entry,
     now: OffsetDateTime,
 ) -> Result<(), AuditError> {
+    record_with(tx, log, entry, chain::Detail::NONE, now)
+}
+
+/// Appends one record of `log`, at `now`, in `tx`, with the purpose and
+/// signer `detail` holds, when it holds any.
+pub fn record_with(
+    tx: &Connection,
+    log: Log,
+    entry: &Entry,
+    detail: chain::Detail<'_>,
+    now: OffsetDateTime,
+) -> Result<(), AuditError> {
     let at = rfc3339(now);
     let actor = entry.actor.name();
     let version = entry.version.map(|v| v.to_string());
@@ -453,6 +480,7 @@ pub fn record(
             counted: false,
             count: 1,
             closes: None,
+            detail,
         },
     )
 }
@@ -468,14 +496,38 @@ fn append(tx: &Connection, log: Log, record: &chain::Record<'_>) -> Result<(), A
     insert(tx, log, n, record)
 }
 
-/// Inserts `record` at place `n` of `log`, with its leaf.
+/// Inserts `record` at place `n` of `log`, with its leaf. A record with no
+/// detail is written by the statement it was written by before there was
+/// one, binding no more than it did.
 fn insert(tx: &Connection, log: Log, n: u64, record: &chain::Record<'_>) -> Result<(), AuditError> {
     let place = |n: u64| i64::try_from(n).map_err(|_| no_place());
     let leaf = chain::leaf_hash(log, n, record);
+    if record.detail.is_none() {
+        tx.cached_run(
+            "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,
+                                closes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                record.at,
+                record.actor,
+                record.action,
+                record.target,
+                record.version,
+                record.status,
+                record.count,
+                record.counted,
+                place(n)?,
+                leaf.as_slice(),
+                record.closes.map(place).transpose()?,
+            ],
+        )?;
+        return Ok(());
+    }
+    let signer = record.detail.signer;
     tx.cached_run(
         "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,
-                            closes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                            closes, purpose, signer_kid, signer_alg, signer_check)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             record.at,
             record.actor,
@@ -488,6 +540,10 @@ fn insert(tx: &Connection, log: Log, n: u64, record: &chain::Record<'_>) -> Resu
             place(n)?,
             leaf.as_slice(),
             record.closes.map(place).transpose()?,
+            record.detail.purpose,
+            signer.map(|s| s.kid.as_str()),
+            signer.map(|s| s.alg.as_str()),
+            signer.and_then(|s| s.check).map(chain::Check::as_str),
         ],
     )?;
     Ok(())
@@ -534,6 +590,7 @@ fn next_place(tx: &Connection, log: Log, at: &str) -> Result<u64, AuditError> {
             counted: false,
             count,
             closes: None,
+            detail: chain::Detail::NONE,
         },
     )?;
     Ok(1)
@@ -626,6 +683,7 @@ pub fn count_many(
                 counted: true,
                 count: times,
                 closes: None,
+                detail: chain::Detail::NONE,
             },
         )?;
     }
@@ -642,7 +700,8 @@ pub fn export(log: &Connection, since: Option<i64>, out: &mut dyn Write) -> Resu
 /// first: the one rendering both `export` and `page` write.
 fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Result<(), AuditError> {
     let mut rows = log.prepare_cached(
-        "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, closes
+        "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, closes,
+                purpose, signer_kid, signer_alg, signer_check
          FROM audit WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let mut rows = rows.query(params![after, limit])?;
@@ -650,7 +709,7 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
         // A record that answers no request has no status to show.
         let status = row.get::<_, Option<u16>>(6)?;
         let leaf = row.get::<_, Option<Vec<u8>>>(9)?;
-        let record = json!({
+        let mut record = json!({
             "seq": row.get::<_, i64>(0)?,
             "at": row.get::<_, String>(1)?,
             "actor": row.get::<_, String>(2)?,
@@ -664,9 +723,47 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
             "counted": row.get::<_, bool>(10)?,
             "closes": row.get::<_, Option<i64>>(11)?,
         });
+        add_detail(
+            &mut record,
+            row.get::<_, Option<String>>(12)?,
+            row.get::<_, Option<String>>(13)?,
+            row.get::<_, Option<String>>(14)?,
+            row.get::<_, Option<String>>(15)?,
+        );
         writeln!(out, "{record}").map_err(AuditError::Write)?;
     }
     Ok(())
+}
+
+/// Adds to an exported record the members it has only when they have a
+/// value: `purpose`, and `signer`, an object of `alg` and `kid` and, when
+/// checking was on, `check`. A record with neither is left as it is, so
+/// every record written before they existed is exported byte for byte as
+/// it was. A signer column that is NULL while its partner is not reads as
+/// empty text, so a row that was changed is shown, not hidden, and its
+/// leaf then fails.
+pub(crate) fn add_detail(
+    record: &mut serde_json::Value,
+    purpose: Option<String>,
+    kid: Option<String>,
+    alg: Option<String>,
+    check: Option<String>,
+) {
+    let Some(object) = record.as_object_mut() else {
+        return;
+    };
+    if let Some(purpose) = purpose {
+        object.insert("purpose".to_owned(), purpose.into());
+    }
+    if kid.is_some() || alg.is_some() || check.is_some() {
+        let mut signer = serde_json::Map::new();
+        signer.insert("alg".to_owned(), alg.unwrap_or_default().into());
+        signer.insert("kid".to_owned(), kid.unwrap_or_default().into());
+        if let Some(check) = check {
+            signer.insert("check".to_owned(), check.into());
+        }
+        object.insert("signer".to_owned(), signer.into());
+    }
 }
 
 /// What an audit read asks for: at most `limit` records after the seq

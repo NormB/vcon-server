@@ -1715,6 +1715,52 @@ fn the_page_states_the_catalog_version_the_release_wrote(release: &str) {
     );
 }
 
+/// The leaves a release's binary wrote (a catalog at 13 or later has them)
+/// are the leaves this build computes for the same records, read back
+/// from the export: the form of a record with no purpose and no signer is
+/// the one it always had, so an old log verifies. The leaf is what the
+/// release stored, not one made again.
+fn every_leaf_the_release_wrote_is_still_the_leaf_of_its_record(release: &str) {
+    use vcon_server::audit::chain::{Log, leaf_hash};
+    let wrote = written_version(release);
+    let case = Case::new(release);
+    let tenants = case.tenants();
+    let mut leaves = 0;
+    for name in case
+        .manifest
+        .rows
+        .iter()
+        .map(|r| r.tenant.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let id = case.tenant(&tenants, name);
+        let mut out = Vec::new();
+        tenants
+            .store(id)
+            .expect("the tenant's store")
+            .export(None, &mut out)
+            .expect("the log exports");
+        let text = String::from_utf8(out).expect("UTF-8");
+        for line in vcon_server::audit::lines::parse(&text).expect("the export parses") {
+            assert!(
+                line.purpose.is_none() && line.signer.is_none(),
+                "{release}: a record the release wrote states no purpose or signer"
+            );
+            if let (Some(n), Some(leaf)) = (line.n, line.leaf) {
+                assert_eq!(
+                    leaf,
+                    leaf_hash(Log::Tenant(id), n, &line.record()),
+                    "{release}: tenant {name}, place {n}: the leaf the release stored"
+                );
+                leaves += 1;
+            }
+        }
+    }
+    if wrote >= 13 {
+        assert!(leaves > 0, "{release}: a catalog at {wrote} has leaves");
+    }
+}
+
 /// The tests of one release's fixture; `older` adds the ones only data at
 /// an earlier catalog version than this build's can have.
 macro_rules! release {
@@ -1771,6 +1817,10 @@ macro_rules! release {
             #[test]
             fn the_page_states_the_catalog_version_the_release_wrote() {
                 super::the_page_states_the_catalog_version_the_release_wrote($release);
+            }
+            #[test]
+            fn every_leaf_the_release_wrote_is_still_the_leaf_of_its_record() {
+                super::every_leaf_the_release_wrote_is_still_the_leaf_of_its_record($release);
             }
             $(
                 #[test]
@@ -2062,6 +2112,14 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "closes", 18),
     ("vcon", "consent_sealed", 19),
     ("vcon", "renewed_at", 20),
+    ("audit", "purpose", 21),
+    ("audit", "signer_kid", 21),
+    ("audit", "signer_alg", 21),
+    ("audit", "signer_check", 21),
+    ("admin_audit", "purpose", 21),
+    ("admin_audit", "signer_kid", 21),
+    ("admin_audit", "signer_alg", 21),
+    ("admin_audit", "signer_check", 21),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2184,8 +2242,13 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        column_plant("audit", "purpose"),
+        "the column of the build's last migration, version 21, which makes no table"
+    );
+    assert_eq!(
+        last_migration_plant(20),
         column_plant("vcon", "renewed_at"),
-        "the column of the build's last migration, version 20, which makes no table"
+        "version 20's column"
     );
     assert_eq!(
         last_migration_plant(19),

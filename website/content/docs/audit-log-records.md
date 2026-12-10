@@ -25,12 +25,72 @@ shows how to read them.
 | `status` | the HTTP status answered, or `null` for a record that answers no request (`listener_full`) |
 | `count` | how many requests the record stands for; for `listener_full`, how many times the listener became full, not how many connections waited; for `audit_chain_start`, how many records the log held before its hash tree |
 | `n` | the record's place in its log's hash tree, from 0 with no gap; `null` for a record written before the tree, by release 0.4.19 or earlier |
-| `leaf` | the record's leaf in the hash tree, 64 hex digits: the SHA-256 of its place, its log, and every member but `seq`, `n` and `leaf` as this line holds them, with a counted record's `count` taken as 0; `null` with `n` |
+| `leaf` | the record's leaf in the hash tree, 64 hex digits: the SHA-256 of its place, its log, and every member but `seq`, `n` and `leaf` as this line holds them, with a counted record's `count` taken as 0; `null` with `n`. [The leaf of a record](#the-leaf-of-a-record) gives the bytes |
 | `counted` | `true` for a [counted](@/docs/audit-logs.md#counted-records) record, whose `count` grows during its minute and is not part of its leaf; `false` otherwise |
 | `closes` | the place `n` of the counted record this record closes; `null` for every other record |
+| `purpose` | the purpose a read named; absent unless the record is of a read that named one. See [what a record states](#what-a-record-states-about-a-read-and-a-store) |
+| `signer` | an object of `alg`, `kid` and, when signature checking is on, `check`; absent unless the record is of an accepted store of a signed vCon |
 
 A record holds no vCon content, no token and no client address, and nothing
 of a user but its id: no label, issuer or subject.
+
+## What a record states about a read and a store
+
+Two members appear only when a record has a value for them. A record that
+has none leaves the member out of its line, so the line and its leaf are
+what every earlier release wrote.
+
+- **`purpose`** is the purpose a read named in its `Purpose` header (or an
+  MCP call's `purpose`), one token as the server's rule for a purpose
+  allows. It is on the `read`, `read_masked` and `reveal_*` records of a
+  read that named one, and on a refusal of such a read made once the
+  purpose is admitted: a refusal for a missing or revoked consent record,
+  for a purpose the record does not list, for a scope that bars the view,
+  or for a bad path or query. A read that names none carries none. A
+  purpose that is not a token is refused and stated by no record.
+- **`signer`** is an object that states who a signed vCon says signed it:
+  `alg` and `kid`, the values of the outermost signature's protected
+  header as the vCon wrote them (cut at 32 and 128 characters; a value
+  that is not text is empty), and `check`, `verified` or `unverified`,
+  when signature checking is on, which is when trusted keys are set or
+  `signatures.require` is on. It is on a `create` or `replace` record
+  that the server accepted, including a store of the bytes already
+  current. The signer is the first signature that verified, else the first.
+  `unverified` is a claim no trusted key bore out, accepted because
+  `signatures.require` is off; with it on, such a store is refused and its
+  record states no signer. A record never holds the signature or a key.
+
+What is not stated: a refusal before the route runs (a token refused, a
+scope missing, a rate limit), and a refusal recorded in the admin log
+because the tenant's log could not be opened, name no purpose. The legal
+routes take no purpose. A read through MCP's `vcon_get` states its purpose
+when it is allowed; a refusal of an MCP call names none.
+The masked view of a signed vCon shows only the claimed `alg`, `kid` and
+`x5t` of its first signature, with no `verified` label: a label needs a
+trusted-key lookup and a signature check on every read, which the read
+path does not pay for.
+
+## The leaf of a record
+
+The `leaf` is the SHA-256 of the byte `0x00` and these bytes: the form
+name, a byte for the kind of log (0 for a tenant's, 1 for the admin log),
+the log's 16-byte id (zeros for the admin log), the place `n` as 8 bytes
+in big-endian, and then each of the members `at`, `actor`, `action`,
+`target`, `version`, `status`, `counted`, `count` and `closes`, in that
+order. A member that is there is the byte 1, its length as 4 bytes in
+big-endian, and its bytes (a number as its decimal digits, `counted` as
+`1` or `0`, a counted record's `count` as `0`); one that is absent is the
+byte 0. There are two forms:
+
+| Form name | Used for | After `closes` |
+|---|---|---|
+| `vcon-server/audit-leaf/1` followed by a zero byte | a record with no purpose and no signer: every record written before this release, and every record written since that has none | nothing |
+| `vcon-server/audit-leaf/2` followed by a zero byte | a record with a purpose, a signer or both | four members as above: `purpose`, the signer's `kid`, the signer's `alg`, the signer's `check` |
+
+A verifier that knows only form 1 reads a record with a `purpose` or a
+`signer` as one that has neither, computes a different leaf, and reports a
+break at the first such record. It does not skip the member. See
+[upgrading](@/docs/upgrading.md#a-log-that-states-purposes-and-signers).
 
 ## Every action
 

@@ -16,8 +16,80 @@ use crate::ids::TenantId;
 /// A SHA-256 hash.
 pub type Hash = [u8; 32];
 
-/// The start of every record's bytes: the form's name and version.
+/// The start of the bytes of a record that has no [`Detail`]: the form's
+/// name and version. Every record written before the purpose and the
+/// signer were recorded has these bytes, so its leaf is the one it always
+/// had.
 const LEAF_FORM: &[u8] = b"vcon-server/audit-leaf/1\0";
+
+/// The start of the bytes of a record that has a [`Detail`]: version 2 of
+/// the form, which is version 1 with the detail's four fields after
+/// `closes`. A record with no detail is never hashed under this name, and
+/// one with a detail never under the name above, so a verifier that does
+/// not know a detail finds the leaf wrong and does not skip the member.
+const LEAF_FORM_DETAIL: &[u8] = b"vcon-server/audit-leaf/2\0";
+
+/// Whether the signature of a signed vCon was checked against the keys
+/// the operator trusts when the vCon was stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// A trusted key made a signature of the vCon.
+    Verified,
+    /// Checking was on and no trusted key made a signature of it.
+    Unverified,
+}
+
+impl Check {
+    /// The word an export holds.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Check::Verified => "verified",
+            Check::Unverified => "unverified",
+        }
+    }
+
+    /// The check a word of an export names.
+    pub fn named(word: &str) -> Option<Check> {
+        match word {
+            "verified" => Some(Check::Verified),
+            "unverified" => Some(Check::Unverified),
+            _ => None,
+        }
+    }
+}
+
+/// The signer a signed vCon claims, as the record of its store says: the
+/// `kid` and `alg` of the signature's protected header, as the vCon wrote
+/// them (a header that has none gives empty text), and the outcome of
+/// the check when checking was on. Never the signature, and never a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signer {
+    pub kid: String,
+    pub alg: String,
+    pub check: Option<Check>,
+}
+
+/// The members of a record that exist only when they have a value: the
+/// purpose a read named, and the signer of the vCon a store accepted. A
+/// record with neither is the record it was before they existed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Detail<'a> {
+    pub purpose: Option<&'a str>,
+    pub signer: Option<&'a Signer>,
+}
+
+impl Detail<'_> {
+    /// The detail of a record that has none.
+    pub const NONE: Detail<'static> = Detail {
+        purpose: None,
+        signer: None,
+    };
+
+    /// Whether the record has no detail.
+    pub fn is_none(&self) -> bool {
+        self.purpose.is_none() && self.signer.is_none()
+    }
+}
 
 /// Which log a record is in: a tenant's, or the admin log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +132,8 @@ pub struct Record<'a> {
     pub count: i64,
     /// The place of the counted record this record closes.
     pub closes: Option<u64>,
+    /// The purpose and signer, when there are any.
+    pub detail: Detail<'a>,
 }
 
 /// The bytes of the record at place `n` of `log`, which its leaf hashes.
@@ -70,6 +144,12 @@ pub struct Record<'a> {
 /// or one byte 0 when it is absent: `at`, `actor`, `action`, `target`,
 /// `version`, `status` in decimal, `counted` as "0" or "1", `count` in
 /// decimal ("0" for a counted record), `closes` in decimal.
+///
+/// A record with a [`Detail`] has the form's version 2 for its name, and
+/// after `closes` four fields more, as the others are written: `purpose`,
+/// the signer's `kid` and `alg` (both absent when there is no signer),
+/// and the signer's check, `verified` or `unverified`, absent when
+/// checking was off.
 ///
 /// # Panics
 ///
@@ -102,20 +182,40 @@ fn leaf_input(prefix: &[u8], log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
         Some(count.as_bytes()),
         closes.as_ref().map(Decimal::as_bytes),
     ];
+    // The detail's four fields, only for a record that has a detail: one
+    // without it has the bytes it always had.
+    let detail = record.detail;
+    let extra = (!detail.is_none()).then(|| {
+        [
+            detail.purpose.map(str::as_bytes),
+            detail.signer.map(|s| s.kid.as_bytes()),
+            detail.signer.map(|s| s.alg.as_bytes()),
+            detail
+                .signer
+                .and_then(|s| s.check)
+                .map(|check| check.as_str().as_bytes()),
+        ]
+    });
+    let form = if extra.is_some() {
+        LEAF_FORM_DETAIL
+    } else {
+        LEAF_FORM
+    };
+    let fields = fields.iter().chain(extra.iter().flatten());
     // The name, the kind (1), the id (16) and n (8); then each field's
     // marker (1), and for a field that is there its length (4) and bytes.
     let length = prefix.len()
-        + LEAF_FORM.len()
+        + form.len()
         + 1
         + 16
         + 8
         + fields
-            .iter()
+            .clone()
             .map(|field| field.map_or(1, |bytes| 1 + 4 + bytes.len()))
             .sum::<usize>();
     let mut out = Vec::with_capacity(length);
     out.extend_from_slice(prefix);
-    out.extend_from_slice(LEAF_FORM);
+    out.extend_from_slice(form);
     out.push(log.kind());
     out.extend_from_slice(&log.id());
     out.extend_from_slice(&n.to_be_bytes());

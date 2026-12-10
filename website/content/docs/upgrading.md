@@ -13,13 +13,41 @@ and brings its catalogs up to its own schema version the first time it
 opens them, each in one transaction. An older binary refuses a catalog with
 a newer schema version than its own. Releases after 0.4.18 name that
 version in `check`, in the refused start and in a command on the tenant,
-for example `its catalog cannot be opened: schema version 15 is not one this
+for example `its catalog cannot be opened: schema version 16 is not one this
 build knows`; 0.4.18 and earlier print `Io` there. So the way back from an
 upgrade is the copy of the data directory taken just before it.
 
 CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
+
+## A log that states purposes and signers
+
+On `main`, and in the release that follows 0.4.22, an audit record states
+the purpose a read named and the signer of a vCon the server accepted
+(see [what a record states](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store)).
+The catalogs move to schema version 16 and a PostgreSQL database to
+schema version 21: four empty columns on each audit log, added when the
+catalog is first opened (`vcon-server migrate` on PostgreSQL, before any
+server starts). No row is read or rewritten, so it takes no longer for a
+large log.
+
+- **Every record written before stays valid.** A record with no purpose
+  and no signer keeps its line and its leaf, byte for byte, so a log and
+  its checkpoints verify as they did.
+- **A record that states one is a leaf of a second form.** A verifier from
+  an earlier release reads such a line without the new member, computes
+  the leaf of the first form, and reports a break at the first record that
+  states a purpose or a signer. Export the log and verify it with a build
+  that knows the members; do not take the break for tampering by itself.
+- **The way back is the copy.** An earlier binary refuses the newer
+  catalog (`schema version 16 is not one this build knows`), so take the
+  copy of the data directory, or a backup of the database, before the
+  upgrade and keep it until the log has been verified with the new build.
+  Everything stored since that copy is lost on going back.
+- **A behavior that changes.** A tenant with trusted keys in
+  `[signatures]` and `require` off now has each signed vCon it stores
+  recorded as `verified` or `unverified`; nothing is refused that was not.
 
 ## From 0.4.21 to 0.4.22
 
@@ -1038,7 +1066,7 @@ CI runs this page with the objects in the data directory only.
   a secret file that other users may read, that its group may change, or
   that another user owns stops the server; see
   [from 0.4.0 to 0.4.1](#from-0-4-0-to-0-4-1-the-secret-file-rule).
-- **The old binary stops with `schema version 15 is not one this build knows`,
+- **The old binary stops with `schema version 16 is not one this build knows`,
   or the same with a lower number:** a newer binary has opened the data
   directory, and the number is the schema version it wrote. The old one
   reads only the copy taken before the upgrade; see

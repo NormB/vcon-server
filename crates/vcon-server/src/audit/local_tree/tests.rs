@@ -344,6 +344,7 @@ fn a_forged_record_with_its_leaf_computed_again_breaks_the_root() {
         counted: false,
         count: 1,
         closes: None,
+        detail: chain::Detail::NONE,
     };
     db.conn
         .execute(
@@ -421,6 +422,7 @@ fn a_record_moved_from_another_tenants_log_breaks_its_leaf() {
         counted: false,
         count: 1,
         closes: None,
+        detail: chain::Detail::NONE,
     };
     db.conn
         .execute(

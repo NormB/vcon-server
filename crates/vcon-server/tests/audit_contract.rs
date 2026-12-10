@@ -97,13 +97,57 @@ fn two_entries() -> [Entry; 2] {
     ]
 }
 
-/// The members of a record this build writes, sorted.
+/// The members of a record this build writes, sorted: those of every
+/// record, and the two a record has only when it has a value, `purpose`
+/// and `signer`.
 fn members_now() -> Vec<String> {
     let mut members = exported_members(&two_entries()[..1])
         .pop()
         .expect("one record");
+    members.extend(detailed_members());
     members.sort();
+    members.dedup();
     members
+}
+
+/// The members of a record that states a purpose and a signer.
+fn detailed_members() -> Vec<String> {
+    let log = rusqlite::Connection::open_in_memory().expect("an in-memory log");
+    log.execute_batch(audit::SCHEMA).expect("the audit table");
+    let signer = audit::chain::Signer {
+        kid: "key-1".into(),
+        alg: "ES256".into(),
+        check: Some(audit::chain::Check::Verified),
+    };
+    let detail = audit::chain::Detail {
+        purpose: Some("support"),
+        signer: Some(&signer),
+    };
+    audit::record_with(
+        &log,
+        audit::Log::Admin,
+        &Entry {
+            actor: Actor::Sweep,
+            action: Action::Purge,
+            target: None,
+            version: None,
+            status: 200,
+        },
+        detail,
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("recorded");
+    let mut out = Vec::new();
+    audit::export(&log, None, &mut out).expect("exported");
+    let line = String::from_utf8(out).expect("UTF-8");
+    let record: serde_json::Value =
+        serde_json::from_str(line.lines().next().expect("a line")).expect("a JSON record");
+    record
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect()
 }
 
 /// The snapshot of `members` and `actions`, as contract_diff.py reads it.

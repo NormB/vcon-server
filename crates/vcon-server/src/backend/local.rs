@@ -1494,8 +1494,13 @@ impl CatalogTx for LocalTx<'_> {
             .map_err(io)
     }
 
-    fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        audit::record(&self.conn, self.log, entry, now)
+    fn record_with(
+        &mut self,
+        entry: &Entry,
+        detail: audit::chain::Detail<'_>,
+        now: OffsetDateTime,
+    ) -> Result<(), AuditError> {
+        audit::record_with(&self.conn, self.log, entry, detail, now)
     }
 
     fn checkpoint(

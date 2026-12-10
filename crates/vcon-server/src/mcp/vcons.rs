@@ -165,7 +165,7 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
     Box::pin(async move {
         let args: StoreArgs = arguments(args)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let found = api::read_vcon(&server.app, body.clone(), None)
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
             .await
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
@@ -179,9 +179,12 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .await
             .map_err(Outcome::Refused)?;
         // Store records its own outcome.
-        let made = api::blocking(move || at.store.create_within(&at.who, &found, &body, at.quota))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+        let made = api::blocking(move || {
+            at.store
+                .create_signed(&at.who, &found, signer.as_ref(), &body, at.quota)
+        })
+        .await
+        .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         let (version, created) = match made {
             Created::New(version) => (version, true),
             Created::Same(version) => (version, false),
@@ -213,7 +216,7 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
         let current = VersionId::parse(&args.version).ok_or(Outcome::Arguments)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let found = api::read_vcon(&server.app, body.clone(), None)
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
             .await
             .map_err(Outcome::Refused)?;
         if found.uuid != uuid {
@@ -231,7 +234,7 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             .map_err(Outcome::Refused)?;
         let version = api::blocking(move || {
             at.store
-                .replace_within(&at.who, current, &found, &body, at.quota)
+                .replace_signed(&at.who, current, &found, signer.as_ref(), &body, at.quota)
         })
         .await
         .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
@@ -314,8 +317,10 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
                 .await
                 .map_err(Outcome::Refused)?;
         }
-        // Store records the read, before any of its text is returned.
-        let stored = api::blocking(move || at.store.get(&at.who, uuid))
+        // Store records the read, with the purpose it named, before any of
+        // its text is returned.
+        let stated = purpose.map(str::to_owned);
+        let stored = api::blocking(move || at.store.get_for(&at.who, uuid, stated.as_deref()))
             .await
             .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         let text = super::vcon_text(&stored, server.app.limits.inflated)?;

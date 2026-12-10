@@ -26,10 +26,18 @@ use crate::envelope::Key;
 /// tree: each record's place and leaf, the place a record closes, and the
 /// table of where the tree started; version 14 ([`CONSENT_VERSION`]) added
 /// each uuid's consent record to a tenant catalog's vcon table; version 15
-/// ([`RENEWED_VERSION`]) added when each uuid was last renewed. A build
+/// ([`RENEWED_VERSION`]) added when each uuid was last renewed; version 16
+/// ([`AUDIT_DETAIL_VERSION`]) added to every audit log the purpose and the
+/// signer a record may hold. A build
 /// refuses every version it does not know, so a catalog this build has
 /// opened is refused by release 0.4.22 and earlier.
-pub const SCHEMA_VERSION: i64 = RENEWED_VERSION;
+pub const SCHEMA_VERSION: i64 = AUDIT_DETAIL_VERSION;
+
+/// The schema version that added the purpose and the signer of an audit
+/// record, to every audit log: four columns, NULL for every record there
+/// is (`DETAIL_COLUMNS` of the audit module). One constant, so the version can
+/// be renumbered in one place when another change takes this number first.
+pub const AUDIT_DETAIL_VERSION: i64 = 16;
 
 /// The schema version that added when each uuid was last renewed. One
 /// constant, so the version can be renumbered in one place when another
@@ -589,6 +597,11 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if from < RENEWED_VERSION && has("vcon")? {
                 tx.execute_batch(VCON_RENEWED)?;
             }
+            // A log older than 5 was made again above from this build's
+            // text, its detail columns included.
+            if (5..AUDIT_DETAIL_VERSION).contains(&from) && has("audit")? {
+                tx.execute_batch(crate::audit::DETAIL_COLUMNS)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -825,6 +838,9 @@ mod v14_tests;
 
 #[cfg(test)]
 mod v15_tests;
+
+#[cfg(test)]
+mod v16_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

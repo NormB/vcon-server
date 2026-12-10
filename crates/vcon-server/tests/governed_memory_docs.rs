@@ -8,9 +8,9 @@
 //!   leave the page naming one that no record carries;
 //! - each topic of its section "What the server does not do yet" is still
 //!   absent from the server's code: a change that adds a SCITT or JLINC
-//!   integration, or a purpose in an audit record, fails here until the
-//!   page says so. The consent record and its enforcement are built and
-//!   are in the table; the purpose in the audit record is a gap.
+//!   integration fails here until the page says so. The consent record
+//!   and its enforcement, and the purpose and the signer in the audit
+//!   record, are built and are in the table.
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,9 @@ const GAPS_HEADING: &str = "What the server does not do yet";
 const ABSENT: [&str; 2] = ["scitt", "jlinc"];
 /// The tenant setting that makes a read need consent.
 const ENFORCEMENT: &str = "consent_required";
-/// What the page lists as not built about consent: the purpose of a read
-/// in the audit record.
-const UNBUILT_CONSENT: &str = "purpose in the audit record";
+/// What the table says is built about consent: the purpose of a read in
+/// the audit record.
+const AUDIT_PURPOSE: &str = "purpose and the signer in the audit record";
 /// The tenant setting that makes a live vCon expire.
 const EXPIRY: &str = "live_retention";
 /// The name a mark of human review would carry. The page says nothing marks
@@ -291,8 +291,8 @@ fn consent_is_enforced_and_the_page_names_what_is_not_built() {
         "{GAPS_HEADING:?} still says the server does not act on a consent record"
     );
     assert!(
-        gaps.contains(UNBUILT_CONSENT),
-        "{GAPS_HEADING:?} no longer names {UNBUILT_CONSENT:?}"
+        table.to_lowercase().contains(AUDIT_PURPOSE),
+        "{TABLE_HEADING:?} no longer names the {AUDIT_PURPOSE:?}"
     );
     let mut sources = Vec::new();
     collect(&root().join("crates"), &mut sources);
@@ -375,15 +375,27 @@ fn the_mcp_tool_the_console_and_the_terminal_ui_state_a_purpose_and_the_page_say
 }
 
 #[test]
-fn no_audit_record_names_the_purpose_of_a_read_yet() {
+fn the_audit_record_states_the_purpose_and_the_signer_and_the_table_says_so() {
+    let page = read(&root().join(PAGE));
+    let table = section(&page, TABLE_HEADING).join("\n").to_lowercase();
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    assert!(
+        table.contains(AUDIT_PURPOSE) && table.contains("signer"),
+        "{TABLE_HEADING:?} no longer names the {AUDIT_PURPOSE:?} and the signer"
+    );
+    assert!(
+        !gaps.contains(AUDIT_PURPOSE),
+        "{GAPS_HEADING:?} still lists the {AUDIT_PURPOSE:?} as not built"
+    );
     let mut sources = Vec::new();
     collect(&root().join("crates/vcon-server/src/audit"), &mut sources);
     sources.push(root().join("crates/vcon-server/src/audit.rs"));
-    for file in sources {
+    for word in ["purpose", "signer"] {
         assert!(
-            !read(&file).to_lowercase().contains("purpose"),
-            "{} names a purpose: if an audit record now holds one, move {UNBUILT_CONSENT:?} from {GAPS_HEADING:?} to {TABLE_HEADING:?} in {PAGE}",
-            file.display()
+            sources
+                .iter()
+                .any(|f| read(f).to_lowercase().contains(word)),
+            "no audit source names a {word}, and the page says a record states one"
         );
     }
 }

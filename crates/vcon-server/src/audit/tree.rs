@@ -317,6 +317,7 @@ fn no_answer<'a>(
         counted: false,
         count,
         closes,
+        detail: chain::Detail::NONE,
     }
 }
 

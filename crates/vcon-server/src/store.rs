@@ -12,6 +12,7 @@ use crate::backend::local::LocalConn;
 use uuid::Uuid;
 use vcon::read::Inspection;
 
+use crate::audit::chain::{Detail, Signer};
 use crate::audit::{self, Action, Actor, Entry};
 use crate::backend::local::{Durability, LocalCatalog, LocalObjects};
 use crate::backend::{
@@ -543,6 +544,21 @@ impl Store {
         body: &[u8],
         quota: Quota,
     ) -> Result<Created, StoreError> {
+        self.create_signed(who, found, None, body, quota)
+    }
+
+    /// Stores a new vCon as [`Store::create_within`] does, and when it
+    /// accepts it (a 201, or a 200 for the bytes already current) the
+    /// audit record of the store states `signer`, the signer the signed
+    /// vCon claims. A refused store states none.
+    pub fn create_signed(
+        &self,
+        who: &Caller,
+        found: &Inspection,
+        signer: Option<&Signer>,
+        body: &[u8],
+        quota: Quota,
+    ) -> Result<Created, StoreError> {
         let size = u64::try_from(body.len()).map_err(io)?;
         let uuid = found.uuid;
         let entry = |status, version| Entry {
@@ -560,7 +576,7 @@ impl Store {
                 State::Gone => Err((410, None, StoreError::Gone)),
                 State::Live(current) => match self.read_version(&mut tx, uuid, current) {
                     Ok(stored) if stored == body => {
-                        self.record(&mut tx, &entry(200, Some(current)))?;
+                        self.record_with(&mut tx, &entry(200, Some(current)), signed(signer))?;
                         commit(tx)?;
                         return Ok(Created::Same(current));
                     }
@@ -647,7 +663,7 @@ impl Store {
                 added(size, 1)?,
             )?;
             tx.insert_vcon(uuid, version, stored_at)?;
-            self.record(&mut tx, &entry(201, Some(version)))?;
+            self.record_with(&mut tx, &entry(201, Some(version)), signed(signer))?;
             kept(tx.commit(), &unknown)?;
             Ok(Created::New(version))
         })();
@@ -664,26 +680,67 @@ impl Store {
     /// commits the audit record; only then is the body returned. If the
     /// version changed meanwhile, the read starts again.
     pub fn get(&self, who: &Caller, uuid: Uuid) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::Read)
+        self.get_for(who, uuid, None)
+    }
+
+    /// Reads as [`Store::get`] does, for `purpose`, the purpose the caller
+    /// named: the audit record of the read, and of its refusal, states it.
+    /// None states none, and the record is the one `get` writes.
+    pub fn get_for(
+        &self,
+        who: &Caller,
+        uuid: Uuid,
+        purpose: Option<&str>,
+    ) -> Result<Stored, StoreError> {
+        self.read_as(who, uuid, Action::Read, purpose)
     }
 
     /// Reads the current version of `uuid` as [`Store::get`] does, for a
     /// caller about to show `part` of it: the same answer, recorded under
     /// the reveal action of that part.
     pub fn reveal(&self, who: &Caller, uuid: Uuid, part: Part) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::Reveal(part))
+        self.reveal_for(who, uuid, part, None)
+    }
+
+    /// Reveals as [`Store::reveal`] does, for `purpose` as
+    /// [`Store::get_for`] takes it.
+    pub fn reveal_for(
+        &self,
+        who: &Caller,
+        uuid: Uuid,
+        part: Part,
+        purpose: Option<&str>,
+    ) -> Result<Stored, StoreError> {
+        self.read_as(who, uuid, Action::Reveal(part), purpose)
     }
 
     /// Reads the current version of `uuid` as [`Store::get`] does, for a
     /// caller that answers its masked view: the same body, recorded as
     /// `read_masked`.
     pub fn read_masked(&self, who: &Caller, uuid: Uuid) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::ReadMasked)
+        self.read_masked_for(who, uuid, None)
     }
 
-    /// The read behind `get`, `reveal` and `read_masked`: every outcome is recorded as
-    /// `action`.
-    fn read_as(&self, who: &Caller, uuid: Uuid, action: Action) -> Result<Stored, StoreError> {
+    /// Reads the masked view as [`Store::read_masked`] does, for `purpose`
+    /// as [`Store::get_for`] takes it.
+    pub fn read_masked_for(
+        &self,
+        who: &Caller,
+        uuid: Uuid,
+        purpose: Option<&str>,
+    ) -> Result<Stored, StoreError> {
+        self.read_as(who, uuid, Action::ReadMasked, purpose)
+    }
+
+    /// The read behind `get`, `reveal` and `read_masked`: every outcome is
+    /// recorded as `action`, with `purpose` when there is one.
+    fn read_as(
+        &self,
+        who: &Caller,
+        uuid: Uuid,
+        action: Action,
+        purpose: Option<&str>,
+    ) -> Result<Stored, StoreError> {
         loop {
             // The first step only reads, and takes no write lock (on
             // PostgreSQL, no lock on the tenant): the last step checks
@@ -741,6 +798,7 @@ impl Store {
                 version,
                 opened: opened.as_ref().is_some_and(Result::is_ok),
                 place,
+                purpose: purpose.map(str::to_owned),
             };
             match self.group.confirm(self, read)? {
                 // The last step answers only a read that read a version, so
@@ -780,6 +838,21 @@ impl Store {
         who: &Caller,
         if_match: VersionId,
         found: &Inspection,
+        body: &[u8],
+        quota: Quota,
+    ) -> Result<VersionId, StoreError> {
+        self.replace_signed(who, if_match, found, None, body, quota)
+    }
+
+    /// Replaces as [`Store::replace_within`] does, and when it accepts the
+    /// new version the audit record states `signer`, as
+    /// [`Store::create_signed`] does for a store.
+    pub fn replace_signed(
+        &self,
+        who: &Caller,
+        if_match: VersionId,
+        found: &Inspection,
+        signer: Option<&Signer>,
         body: &[u8],
         quota: Quota,
     ) -> Result<VersionId, StoreError> {
@@ -873,7 +946,7 @@ impl Store {
             )?;
             tx.hide_version(if_match, now)?;
             tx.set_current(uuid, version)?;
-            self.record(&mut tx, &entry(200, Some(version)))?;
+            self.record_with(&mut tx, &entry(200, Some(version)), signed(signer))?;
             kept(tx.commit(), &unknown)?;
             Ok(version)
         })();
@@ -1252,6 +1325,19 @@ impl Store {
         commit(tx)
     }
 
+    /// Records, in a transaction of its own, a read of a vCon that was
+    /// refused before the store was asked, as [`Store::log`] does, stating
+    /// `purpose`, the purpose the caller named, when it named one.
+    pub fn log_for(&self, entry: &Entry, purpose: Option<&str>) -> Result<(), StoreError> {
+        let mut tx = self.catalog.immediate()?;
+        let detail = Detail {
+            purpose,
+            signer: None,
+        };
+        self.record_with(&mut tx, entry, detail)?;
+        commit(tx)
+    }
+
     #[cfg(test)]
     pub(crate) fn break_audit(&self) {
         self.conn()
@@ -1409,10 +1495,37 @@ impl Store {
             .map_err(|_| StoreError::AuditFailed)
     }
 
+    /// Writes an audit record as [`Store::record`] does, with the purpose
+    /// and signer `detail` holds.
+    fn record_with(
+        &self,
+        tx: &mut Tx,
+        entry: &Entry,
+        detail: Detail<'_>,
+    ) -> Result<(), StoreError> {
+        tx.record_with(entry, detail, self.clock.now())
+            .map_err(|_| StoreError::AuditFailed)
+    }
+
+    /// The tenant's audit log, for tests that compute a leaf.
+    #[cfg(test)]
+    pub(crate) fn log_id(&self) -> audit::Log {
+        audit::Log::Tenant(self.tenant)
+    }
+
     /// The local catalog's connection, for tests.
     #[cfg(test)]
     fn conn(&self) -> MutexGuard<'_, LocalConn> {
         self.catalog.local_conn()
+    }
+}
+
+/// The detail of the record of a store that accepted a vCon signed by
+/// `signer`, if it was signed.
+fn signed(signer: Option<&Signer>) -> Detail<'_> {
+    Detail {
+        purpose: None,
+        signer,
     }
 }
 

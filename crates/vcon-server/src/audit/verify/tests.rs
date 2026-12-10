@@ -8,7 +8,7 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
 
 use super::{Break, BreakKind, Entry, Input, Key, Report, Signed, Start, Warning, Witness, verify};
-use crate::audit::chain::{Frontier, Hash, Log, Record, leaf_hash, legacy_digest};
+use crate::audit::chain::{Detail, Frontier, Hash, Log, Record, leaf_hash, legacy_digest};
 use crate::audit::checkpoint::{ED25519_ALG, Payload, Signer};
 use crate::ids::TenantId;
 
@@ -63,6 +63,7 @@ fn read(i: u64) -> Record<'static> {
         counted: false,
         count: 1,
         closes: None,
+        detail: Detail::NONE,
     }
 }
 
