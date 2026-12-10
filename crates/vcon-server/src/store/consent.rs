@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{Caller, State, Store, StoreError, Tx, commit, state};
 use crate::audit::{Action, Actor, Entry};
-use crate::consent::Consent;
+use crate::consent::{Consent, Refusal, View, decide};
 
 /// The status a call records for `answer`, `ok` when it succeeded.
 fn status<T>(answer: &Result<T, StoreError>, ok: u16) -> u16 {
@@ -70,6 +70,26 @@ impl Store {
         )?;
         commit(tx)?;
         answer
+    }
+
+    /// Whether the record of `uuid` lets a read for `purpose` of `view`
+    /// through now ([`decide`]): the refusal as the inner error. The
+    /// outer error is the catalog's. It records nothing, whatever it
+    /// answers: the read it guards, or its refusal, is the record; and
+    /// it does not look at the vCon, so a uuid with no record is
+    /// `NoRecord`, never NotFound or Gone.
+    ///
+    /// # Errors
+    ///
+    /// The catalog's failure, or a record that does not read back.
+    pub fn consent_decision(
+        &self,
+        uuid: Uuid,
+        purpose: &str,
+        view: View,
+    ) -> Result<Result<(), Refusal>, StoreError> {
+        let record = self.catalog.snapshot()?.consent(uuid)?;
+        Ok(decide(record.as_ref(), purpose, view, self.clock.now()))
     }
 
     /// Revokes the consent record of `uuid`: its `revoked_at` is set to

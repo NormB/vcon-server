@@ -890,6 +890,10 @@ pub trait RegistryTx {
     /// The settings a tenant has set, as (name, value) by name. The table
     /// does not know tenants or names: the caller checks both.
     fn settings(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError>;
+    /// Every tenant's settings, as (tenant, name, value), by the tenant's
+    /// bytes then the name's. Like `settings`, it knows neither tenants
+    /// nor names.
+    fn all_settings(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError>;
     /// Sets one of a tenant's settings, over the value it had.
     fn put_setting(&mut self, tenant: TenantId, name: &str, value: &str)
     -> Result<(), TenantError>;

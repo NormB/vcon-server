@@ -26,20 +26,25 @@ table below to the audit actions and pages it names.
 | Share a part, not everything (9.1) | A masked view answers a vCon without names, subject, full numbers, addresses or content. A client reveals one part at a time, and each reveal is recorded under its own action. | `read_masked`, `reveal_parties`, `reveal_subject`, `reveal_dialog`, `reveal_analysis`, `reveal_links`, `reveal_all`, `reveal_audio` | [Masked view](@/docs/http-api.md#masked-view), [Reveals](@/docs/audit-logs.md#reveals) |
 | Kept private at rest | Every version's body is sealed with AES-256-GCM under its own key, wrapped by a key of its tenant. A tenant cannot open another's data. | | [Security](@/docs/security.md), [Tenants and keys](@/docs/tenants-and-keys.md) |
 | Auditable use (9.3) | Each tenant has an audit log of every request made with its keys, refused ones included. Each record is a leaf of a hash tree, and the server signs checkpoints of the tree. A record holds no vCon content. | `read`, `list`, `search`, `search_hit`, `legal_read` | [Audit logs](@/docs/audit-logs.md), [Audit log records](@/docs/audit-log-records.md) |
-| A consent record for each vCon (9.1, 9.3) | A vCon can have a record beside it, found by its uuid: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A key with `write` sets or revokes it and one with `read` reads it. The record is stored and shown; no read consults it. | `consent_set`, `consent_revoke`, `consent_read` | [Consent records](@/docs/http-api.md#consent-records) |
+| A consent record for each vCon, enforced on request (9.1, 9.3) | A vCon can have a record beside it, found by its uuid: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A key with `write` sets or revokes it and one with `read` reads it. A tenant whose setting `consent_required` is on has each `GET /vcons/{uuid}` name its purpose in a `Purpose` header, and refuses it unless the record is in force, lists the purpose and has a scope that allows the view: `summary` allows the masked view only. A refusal is recorded like any other. | `consent_set`, `consent_revoke`, `consent_read`, `read`, `read_masked` | [Consent records](@/docs/http-api.md#consent-records), [Reading under consent](@/docs/http-api.md#reading-under-consent) |
 | Limited retention (9.1) | Each tenant has a retention period. A sweep erases hidden versions whose period has passed, and a legal hold stops it for one uuid. | `purge`, `hold`, `delete` | [Retention and holds](@/docs/retention-and-holds.md) |
 | Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. With `signatures.require`, a signed vCon that no trusted key signed is refused. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Signed vCons](@/docs/configuration.md#signed-vcons), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
 | An agent recalls only what its key allows | An AI agent reads through MCP with a key whose scopes limit it, and each read is recorded under its HTTP route's action. | `read`, `mcp` | [Connect MCP](@/docs/connect-mcp.md), [Keys and scopes](@/docs/keys-and-scopes.md) |
 
 ## What the server does not do yet
 
-- **Enforcing consent and purpose (9.1, 9.3).** The server keeps a consent
-  record but does not act on it. A read does not state a purpose, and no
-  read is refused because the record is missing, revoked or expired, or
-  because its scope is `summary`: a vCon reads the same with any record or
-  none. An audit record names the action and the key, not the reason. The
-  roadmap plans a lawful basis stored with each vCon and checked at each
-  read.
+- **The purpose in the audit record (9.3).** An audit record names the
+  action and the key, not the reason. A read allowed for a purpose is
+  recorded as any read, and a refusal names the problem it was answered
+  with, not the purpose sent. Carrying the purpose adds a member to each
+  leaf of the log's hash tree, which is a format change.
+- **Consent where the rule does not reach (9.1, 9.3).** The rule covers
+  `GET /vcons/{uuid}` and its masked view and reveals. The MCP tool
+  `vcon_get` is refused for a tenant that requires consent, because it
+  takes no purpose; the console and the terminal UI send none, so they
+  cannot read such a tenant's vCons. The legal routes, the list and the
+  search are not asked for a purpose. The roadmap plans a lawful basis
+  stored with each vCon and checked at each read.
 - **Who signed what (9.5).** Signature checking is off unless the operator
   turns it on, and only at storing. With `signatures.require` and a set of
   trusted keys, the server refuses a signed vCon that no trusted key signed
@@ -69,9 +74,13 @@ What the paper asks of a consent record meets the server's parts like this:
 view and the reveals, *for how long* is the retention period, and *the
 person's agreement and the purposes* are the [consent
 record](@/docs/http-api.md#consent-records), which the server keeps beside
-the vCon, keyed by its uuid, so that revoking it makes no new version. Three
-pieces are missing. A read would name its purpose, and be refused unless
-the record allows it. The masked view and the reveals would follow the
-record's scope. The audit record would carry the purpose, which adds a
-member to every leaf of the log's hash tree and so changes a format. None of
-them is built.
+the vCon, keyed by its uuid, so that revoking it makes no new version. A
+tenant that sets `consent_required` has each read of a vCon name its
+purpose and be refused unless the record is in force, lists it, and has a
+scope that allows the view; the masked view and the reveals follow the
+record's scope. One piece is missing: the audit record does not carry the
+purpose, which would add a member to every leaf of the log's hash tree and
+so change a format. It is not built. The rule also does not reach the
+console, the terminal UI and the MCP tools, which send no purpose; see
+[reading under consent](@/docs/http-api.md#reading-under-consent) for what
+each does.

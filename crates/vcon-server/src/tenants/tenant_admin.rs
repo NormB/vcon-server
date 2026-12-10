@@ -110,6 +110,26 @@ impl Tenants {
         self.copy_to_tenant(tenant, entry)
     }
 
+    /// Whether the tenant's reads of vCons need a consent record and a
+    /// purpose (the setting `consent_required`), as this server has it:
+    /// from the table of the tenants' limits, which every request reads
+    /// and which carries the flag ([`crate::limits::TenantLimits`]). A
+    /// change on this server is in force at once; one on another server
+    /// of a shared registry, once the table is [`crate::limits::STALE`]
+    /// and a request has refreshed it. It writes no record.
+    ///
+    /// # Errors
+    ///
+    /// The registry could not be read the first time, or a stored setting
+    /// does not read back.
+    pub fn consent_required(&self, tenant: TenantId) -> Result<bool, TenantError> {
+        let (limits, refresh) = self.limits_of(tenant)?;
+        if let Some(refresh) = refresh {
+            self.refresh_limits(refresh);
+        }
+        Ok(limits.consent_required)
+    }
+
     /// The tenant's settings: each name with what was set, or its default.
     pub fn settings(&self, who: Actor, tenant: TenantId) -> Result<Settings, TenantError> {
         let entry = |status| Entry {
@@ -162,6 +182,12 @@ impl Tenants {
             }
         }
         self.end(tx, tenant, &entry(200, &settings::named(&changes)))?;
+        // In force on this server at once; on another it is, once its
+        // table is stale and a request has refreshed it. A server that has
+        // not loaded the table reads the setting when it does.
+        if let Some(table) = self.limits.get() {
+            table.put_consent(tenant, after.consent_required());
+        }
         Ok(after)
     }
 

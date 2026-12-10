@@ -64,7 +64,7 @@ group = "reference"
 | `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
 | `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` while search is off |
-| `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
+| `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view); the header `Purpose`, needed when the tenant requires consent, see [reading under consent](#reading-under-consent) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
 | `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` |
 | `DELETE /vcons/{uuid}` | `delete` | | `204`, also when already deleted or purged |
 | `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
@@ -122,11 +122,12 @@ A vCon with no record is `404` on `GET` and `DELETE`.
 
 Each call is recorded under its own action, a refused one too:
 `consent_set`, `consent_read` and `consent_revoke`; the record's content is
-not in the audit log. **Nothing reads a record yet.** A read of the vCon
-is the same with a record, with none and with a revoked or expired one: no
-request sends a purpose, and none is refused for want of consent. On a
-PostgreSQL catalog the record is sealed in the database; in a local
-catalog the whole file is encrypted.
+not in the audit log. A tenant that has not turned on `consent_required`
+reads a vCon the same with a record, with none and with a revoked or
+expired one. One that has turned it on reads a vCon only as
+[reading under consent](#reading-under-consent) says. On a PostgreSQL
+catalog the record is sealed in the database; in a local catalog the whole
+file is encrypted.
 
 ```sh
 # Allow a summary read for support until the end of 2027; the log records consent_set
@@ -136,6 +137,55 @@ curl -X PUT https://vcon.example.com/vcons/$UUID/consent \
 # Withdraw it; the record stays with revoked_at set, and the log records consent_revoke
 curl -X DELETE https://vcon.example.com/vcons/$UUID/consent -H "Authorization: Bearer $KEY"
 ```
+
+### Reading under consent
+
+The tenant's setting `consent_required` is off while unset; the tenant
+administrator turns it on with `PUT /tenant/settings`
+([tenant administration](@/docs/tenant-administration.md#change-settings)).
+A change holds for the next request on the server that took it, and
+on another server sharing the registry once the server has refreshed the
+tenants' limits, which it does at most every 10 seconds. While it is on, `GET /vcons/{uuid}` needs the header `Purpose: <token>` in each of
+its forms: the body as stored, `?view=masked` and `?reveal=<part>`. The
+token is of the same kind as a purpose in a record: 1 to 64 characters of
+`a` to `z`, `0` to `9`, `_`, `.` and `-`. A request is refused at the
+first of these that holds:
+
+| What holds | Answer |
+|---|---|
+| No `Purpose` header; or a header that is not one token, or sent twice (refused also while the setting is off) | [`purpose-required`](@/problems/purpose-required.md) (400) |
+| The vCon has no record, its record is revoked, or its `expires_at` has come (at that time and after) | [`consent-required`](@/problems/consent-required.md) (403) |
+| The record does not list the purpose | [`purpose-not-allowed`](@/problems/purpose-not-allowed.md) (403) |
+| The record's `scope` is `summary` and the read is the body as stored or a `reveal` | [`consent-scope`](@/problems/consent-scope.md) (403) |
+
+A `summary` record allows `?view=masked` alone. The record is judged by
+its uuid before the vCon is looked up, so for a tenant that requires
+consent a uuid with no vCon is `consent-required`, not `not-found`. A
+refusal is recorded like any other refusal, under the action of the read
+(`read`, `read_masked` or `reveal_<part>`) with the status it was answered
+with. A read that is allowed is recorded as it is for a tenant that does
+not require consent; the purpose is not in the audit record.
+
+```sh
+# With the record above, a masked read for support is answered; the log records read_masked
+curl "https://vcon.example.com/vcons/$UUID?view=masked" \
+  -H "Authorization: Bearer $KEY" -H "Purpose: support"
+```
+
+**What the rule covers, and what it does not.**
+
+| Path | While `consent_required` is on |
+|---|---|
+| `GET /vcons/{uuid}`, with `view=masked` and with `reveal` | Needs a purpose and a record, as above. |
+| MCP `vcon_get` | Refused as `consent-required` for any vCon: the tool takes no purpose. The refusal is recorded as a `read`. |
+| `GET /legal/vcons/{uuid}` and the other legal reads, MCP `legal_get` | Not asked for a purpose: a legal read is not a consent read; it needs the `legal` scope. |
+| `GET /vcons`, MCP `vcon_list` | Not asked: they name vCons (uuid and times) and give none of their content. |
+| `POST /vcons/search`, MCP `vcon_search` | Not asked: a hit names a vCon and counts matches in its parts; it gives no text of the vCon. A search can still show that a term occurs in a vCon whose consent is not in force. |
+| The console and the terminal UI | They read through `GET /vcons/{uuid}` and send no purpose yet, so a tenant that requires consent cannot read vCons in them until they do. |
+| `vcon-server export`, `backup` and the other commands of the data directory | Not asked: they are the operator's, not a key's. |
+
+The check reads the record, then the vCon is read. A record revoked
+between the two does not stop the read already past the check.
 
 ### Listing
 
@@ -401,7 +451,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds` |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, and `consent_required` (`true` or `false`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |

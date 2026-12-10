@@ -27,10 +27,20 @@ All notable changes to this project are recorded here. The format follows
     may be read for beside it; each call is recorded.
   - Do: Set a record with a `write` key, read it with `read`; revoking
     keeps the record and sets `revoked_at`.
-  - Limit: Nothing reads a record yet: no read is refused for want of
-    consent. A purge removes the record with the vCon.
+  - Limit: A purge removes the record with the vCon. A tenant that does not
+    set `consent_required` reads as before.
   - Docs:
     [Consent records](https://vcon-server.com/docs/http-api/#consent-records)
+
+- **A tenant setting `consent_required`: a read of a vCon names its purpose.**
+  - Effect: With it on, `GET /vcons/{uuid}` needs a `Purpose` header the
+    vCon's consent record lists, or is refused (400 or 403).
+  - Do: Set `consent_required` to `true` with `PUT /tenant/settings`, and
+    give each vCon a record; `summary` allows `?view=masked` alone.
+  - Limit: Off by default. MCP, console and terminal UI cannot read; legal,
+    list and search are not asked; other servers follow in 10 seconds.
+  - Docs:
+    [Reading under consent](https://vcon-server.com/docs/http-api/)
 
 ### Changed
 

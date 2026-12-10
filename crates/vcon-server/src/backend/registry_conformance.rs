@@ -63,6 +63,7 @@ macro_rules! registry_conformance {
             ok_ended_sessions_are_deleted,
             ok_settings_are_listed_by_name_and_replaced,
             ok_settings_are_deleted_one_and_by_tenant,
+            ok_all_settings_are_listed_by_tenant_then_name,
             ok_limits_are_listed_by_tenant_then_name_and_replaced,
             ok_limits_are_deleted_one_and_by_tenant,
             ok_limits_and_settings_are_kept_apart,
@@ -882,6 +883,36 @@ pub(crate) fn ok_settings_are_listed_by_name_and_replaced(r: &dyn Registry) {
             ("purge.grace".to_owned(), "P9D".to_owned()),
         ],
         "by name in byte order, each with its last value"
+    );
+}
+
+pub(crate) fn ok_all_settings_are_listed_by_tenant_then_name(r: &dyn Registry) {
+    let (one, two) = (tenant_id(1), tenant_id(2));
+    assert!(
+        read(r, |tx| tx.all_settings().expect("lists")).is_empty(),
+        "no setting set, none listed"
+    );
+    write(r, |tx| {
+        tx.put_setting(two, "consent_required", "true")
+            .expect("puts");
+        tx.put_setting(one, "session.idle_seconds", "60")
+            .expect("puts");
+        tx.put_setting(one, "consent_required", "false")
+            .expect("puts");
+    });
+    write(r, |tx| {
+        tx.put_setting(one, "consent_required", "true")
+            .expect("replaces")
+    });
+    let all = read(r, |tx| tx.all_settings().expect("lists"));
+    assert_eq!(
+        all,
+        [
+            (one, "consent_required".to_owned(), "true".to_owned()),
+            (one, "session.idle_seconds".to_owned(), "60".to_owned()),
+            (two, "consent_required".to_owned(), "true".to_owned()),
+        ],
+        "every tenant's, by tenant then name, each with its last value"
     );
 }
 

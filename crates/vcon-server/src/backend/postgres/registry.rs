@@ -795,6 +795,37 @@ impl PgRegistryTx<'_> {
             .collect()
     }
 
+    /// The settings of `tenant`, or of every tenant with None, unsealed,
+    /// by the tenant's bytes then the name's.
+    fn setting_rows(
+        &mut self,
+        tenant: Option<TenantId>,
+    ) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        let id = tenant.map(|tenant| tenant.0.to_vec());
+        let rows = self
+            .0
+            .query(
+                "SELECT tenant, name, value_sealed FROM vcon.tenant_setting
+                 WHERE $1::bytea IS NULL OR tenant = $1
+                 ORDER BY tenant, name COLLATE \"C\"",
+                &[(&id, Type::BYTEA)],
+            )
+            .map_err(io)?;
+        rows.iter()
+            .map(|row| {
+                let tenant = TenantId(fixed(&col::<Vec<u8>>(row, 0)?)?);
+                let name: String = col(row, 1)?;
+                let value = self.text(
+                    "tenant_setting",
+                    "value_sealed",
+                    &setting_key(tenant, &name),
+                    &col::<Vec<u8>>(row, 2)?,
+                )?;
+                Ok((tenant, name, value))
+            })
+            .collect()
+    }
+
     fn text_some(
         &self,
         table: &str,
@@ -1588,26 +1619,15 @@ impl RegistryTx for PgRegistryTx<'_> {
     /// A tenant's settings by name, in the order of the names' bytes, as
     /// the local registry lists them.
     fn settings(&mut self, tenant: TenantId) -> Result<Vec<(String, String)>, TenantError> {
-        let rows = self
-            .0
-            .query(
-                "SELECT name, value_sealed FROM vcon.tenant_setting
-                 WHERE tenant = $1 ORDER BY name COLLATE \"C\"",
-                &[(&tenant.0.as_slice(), Type::BYTEA)],
-            )
-            .map_err(io)?;
-        rows.iter()
-            .map(|row| {
-                let name: String = col(row, 0)?;
-                let value = self.text(
-                    "tenant_setting",
-                    "value_sealed",
-                    &setting_key(tenant, &name),
-                    &col::<Vec<u8>>(row, 1)?,
-                )?;
-                Ok((name, value))
-            })
-            .collect()
+        Ok(self
+            .setting_rows(Some(tenant))?
+            .into_iter()
+            .map(|(_, name, value)| (name, value))
+            .collect())
+    }
+
+    fn all_settings(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        self.setting_rows(None)
     }
 
     fn put_setting(

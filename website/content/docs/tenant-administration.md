@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
+{"consent_required":false,"masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -79,8 +79,24 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `masking.reader`, `masking.producer`, `masking.records`, `masking.legal`, `masking.auditor`, `masking.tenant-admin` | `true` or `false` | `true` | whether the console masks personal data for a user who holds the role |
 | `session.idle_seconds` | 60 to 900 | 900 | how long a session lasts without a request |
 | `session.absolute_seconds` | 300 to 28800 | 28800 | how long a session lasts at most |
+| `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
+
+`consent_required` is the one setting that governs reads of vCons. While
+it is `true`, a read of a vCon with `GET /vcons/{uuid}` needs a `Purpose`
+header that the vCon's consent record lists, and a record in force, or it
+is refused; the MCP tool `vcon_get` is refused outright. Turn it on only
+when the vCons that tenants read have records, and when what reads them
+can send a purpose: the console and the terminal UI send none yet. The
+rule, the refusals and what it does not cover are in
+[reading under consent](@/docs/http-api.md#reading-under-consent).
+
+A change is in force at once on the server that took it. On another server
+that shares the registry it is in force within about 10 seconds, as a change
+of [tenant limits](@/docs/tenant-limits.md) is.
+A tenant whose stored settings cannot be read is held to the rule, and the
+server logs the damage.
 
 ## Change settings
 

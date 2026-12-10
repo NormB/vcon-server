@@ -2466,6 +2466,21 @@ impl RegistryTx for LocalRegistryTx<'_> {
             .collect()
     }
 
+    fn all_settings(&mut self) -> Result<Vec<(TenantId, String, String)>, TenantError> {
+        let mut rows = self
+            .conn
+            .prepare_cached("SELECT tenant, name, value FROM tenant_setting ORDER BY tenant, name")
+            .map_err(tenant_io)?;
+        rows.query_map([], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(tenant_io)?
+            .map(|row| {
+                let (tenant, name, value) = row.map_err(tenant_io)?;
+                let tenant = <[u8; 16]>::try_from(tenant).map_err(|_| TenantError::Io)?;
+                Ok((TenantId(tenant), name, value))
+            })
+            .collect()
+    }
+
     fn put_setting(
         &mut self,
         tenant: TenantId,

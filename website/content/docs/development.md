@@ -28,7 +28,7 @@ crates/
         ├── tui.rs         the terminal UI, a client of a running server
         ├── reveal.rs      the reveal marker on a read, for the audit log
         ├── masked.rs      a vCon's masked view: the one masking rule, for the console and the TUI
-        ├── consent.rs     a vCon's consent record: what it may be read for, kept by uuid, not yet enforced
+        ├── consent.rs     a vCon's consent record: what it may be read for, kept by uuid, and the rule that lets a read through
         ├── roles.rs       the roles a membership holds, and the scope each gives
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
