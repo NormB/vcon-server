@@ -28,6 +28,7 @@ use crate::ids::{KeyId, TenantId, VersionId};
 use crate::query::BadQuery;
 use crate::retention::Retention;
 use crate::reveal::Part;
+use crate::settings::Sources;
 use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
 use crate::{consent, masked};
@@ -306,9 +307,39 @@ pub(crate) async fn read_vcon(
     .await
 }
 
+/// Refuses `body`, a vCon Format took, when the tenant's setting
+/// `analysis_sources` is `require` (`sources`, from the table of the
+/// tenants' limits, which a request has read already) and an `analysis`
+/// entry has no source: no `dialog` naming dialogs of the vCon, or no
+/// `vendor`. A signed vCon is judged by the vCon it signs; an encrypted
+/// one cannot be read and passes. While the setting is off nothing is read
+/// or allocated: the body is not looked at. Records nothing: the caller
+/// does.
+pub(crate) async fn check_sources(
+    app: &Arc<App>,
+    sources: Sources,
+    body: Bytes,
+    found: &Inspection,
+) -> Result<(), Problem> {
+    if sources != Sources::Require || found.form == vcon::Form::Encrypted {
+        return Ok(());
+    }
+    let inflated = app.limits.inflated;
+    blocking(move || {
+        let limits = vcon::read::Limits::new(inflated);
+        match vcon::read::sourcing(&body, &limits).map_err(|r| rejected(&r))? {
+            vcon::read::Sourcing::Unsourced => Err(Problem::Invalid(Invalid::UnsourcedAnalysis)),
+            _ => Ok(()),
+        }
+    })
+    .await
+}
+
 /// Reads an admitted body as a vCon: its media type must be one a vCon is
 /// sent as (415), and Format must take it (422, or 413 when it inflates
-/// too far). A refusal here is recorded here, since Store never sees it.
+/// too far), and a tenant that requires the source of each insight must
+/// have them (422). A refusal here is recorded here, since Store never
+/// sees it.
 async fn inspect(
     app: &Arc<App>,
     admitted: &Admitted,
@@ -322,6 +353,17 @@ async fn inspect(
         read_vcon(app, admitted.body.clone(), content_type).await
     } else {
         Err(Problem::UnsupportedMediaType)
+    };
+    let found = match found {
+        Ok(found) => check_sources(
+            app,
+            admitted.limits.analysis_sources,
+            admitted.body.clone(),
+            &found,
+        )
+        .await
+        .map(|()| found),
+        Err(refused) => Err(refused),
     };
     match found {
         Ok(found) => Ok(found),
@@ -2081,6 +2123,9 @@ pub(crate) enum Invalid {
     /// No signature of a signed vCon verifies with a trusted key, and the
     /// server is set to require one (`signatures.require`).
     BadSignature,
+    /// The tenant's setting `analysis_sources` is `require`, and an
+    /// `analysis` entry of the vCon has no usable `dialog` or `vendor`.
+    UnsourcedAnalysis,
     /// A refusal from the vcon crate that this server does not name.
     Other,
 }
@@ -2249,6 +2294,10 @@ impl Problem {
                 ),
                 Invalid::TooDeep => ("too-deep", "The body nests too deeply"),
                 Invalid::BadSignature => ("bad-signature", "No signature is by a trusted key"),
+                Invalid::UnsourcedAnalysis => (
+                    "analysis-unsourced",
+                    "An analysis entry does not name its dialog and vendor",
+                ),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
             Problem::Store(error) => match error {
@@ -6509,6 +6558,9 @@ pub(crate) mod tests {
 /// a client following a `type` finds what it means. These tests hold the
 /// pages to the code.
 #[cfg(test)]
+mod analysis_routes;
+
+#[cfg(test)]
 mod reveal_routes;
 
 #[cfg(test)]
@@ -6657,6 +6709,7 @@ mod site_pages {
             Invalid::UnsupportedExtension,
             Invalid::TooDeep,
             Invalid::BadSignature,
+            Invalid::UnsourcedAnalysis,
             Invalid::Other,
         ];
         for kind in invalid {
@@ -6675,6 +6728,7 @@ mod site_pages {
                 | Invalid::UnsupportedExtension
                 | Invalid::TooDeep
                 | Invalid::BadSignature
+                | Invalid::UnsourcedAnalysis
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }
         }

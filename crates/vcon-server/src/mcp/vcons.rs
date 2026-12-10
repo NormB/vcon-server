@@ -169,6 +169,16 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .await
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let sources = server
+            .app
+            .tenant_limits(tenant)
+            .await
+            .map_err(Outcome::Refused)?
+            .analysis_sources;
+        api::check_sources(&server.app, sources, body.clone(), &found)
+            .await
+            .map_err(Outcome::Refused)?;
         // Store records its own outcome.
         let made = api::blocking(move || at.store.create_within(&at.who, &found, &body, at.quota))
             .await
@@ -211,6 +221,16 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             return Err(Outcome::Refused(Problem::PathUuidMismatch));
         }
         let at = opened(server, caller, Scope::Write).await?;
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let sources = server
+            .app
+            .tenant_limits(tenant)
+            .await
+            .map_err(Outcome::Refused)?
+            .analysis_sources;
+        api::check_sources(&server.app, sources, body.clone(), &found)
+            .await
+            .map_err(Outcome::Refused)?;
         let version = api::blocking(move || {
             at.store
                 .replace_within(&at.who, current, &found, &body, at.quota)

@@ -11,8 +11,10 @@
 //! unset), `session.idle_seconds` and `session.absolute_seconds` (how
 //! long a session lasts without a request, and at most), each within the
 //! bounds this file states, with the idle limit never above the absolute
-//! one, and `consent_required` (whether a read of a vCon needs a consent
-//! record and a purpose; off while unset).
+//! one, `consent_required` (whether a read of a vCon needs a consent
+//! record and a purpose; off while unset), and `analysis_sources` (`off`
+//! while unset, or `require`: whether storing a vCon needs each insight to
+//! name its dialog and vendor).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -42,6 +44,38 @@ pub enum Name {
     /// header that the record allows (src/consent.rs, `decide`). A flag,
     /// off while unset.
     ConsentRequired,
+    /// Whether storing a vCon needs each `analysis` entry to name the
+    /// dialogs it came from and its vendor (`api::check_sources`). A
+    /// [`Sources`], `off` while unset.
+    AnalysisSources,
+}
+
+/// What `analysis_sources` holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sources {
+    /// No check of the `analysis` of a vCon stored.
+    #[default]
+    Off,
+    /// A vCon whose `analysis` has an entry without a source is refused.
+    Require,
+}
+
+impl Sources {
+    /// The value as a body, an answer and a stored row write it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sources::Off => "off",
+            Sources::Require => "require",
+        }
+    }
+
+    /// The value written exactly as `text`.
+    fn parse(text: &str) -> Option<Sources> {
+        [Sources::Off, Sources::Require]
+            .into_iter()
+            .find(|sources| sources.as_str() == text)
+    }
 }
 
 /// What a setting holds.
@@ -51,6 +85,8 @@ pub enum Value {
     Flag(bool),
     /// A limit's value.
     Seconds(u32),
+    /// `analysis_sources`'s value.
+    Sources(Sources),
 }
 
 /// Why a change to the settings was refused.
@@ -58,8 +94,9 @@ pub enum Value {
 pub enum SettingError {
     /// A name outside [`Name::ALL`].
     UnknownName,
-    /// A value that is not a flag for a masking name or a whole number
-    /// for a limit, or a change that is not an object of names.
+    /// A value that is not a flag for a masking name, a whole number for a
+    /// limit, or `off` or `require` for `analysis_sources`, or a change
+    /// that is not an object of names.
     BadValue,
     /// A limit outside [`IDLE_SECONDS`] or [`ABSOLUTE_SECONDS`].
     OutOfBounds,
@@ -84,7 +121,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 9] = [
+    pub const ALL: [Name; 10] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -94,6 +131,7 @@ impl Name {
         Name::SessionIdle,
         Name::SessionAbsolute,
         Name::ConsentRequired,
+        Name::AnalysisSources,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -110,6 +148,7 @@ impl Name {
             Name::SessionIdle => "session.idle_seconds",
             Name::SessionAbsolute => "session.absolute_seconds",
             Name::ConsentRequired => "consent_required",
+            Name::AnalysisSources => "analysis_sources",
         }
     }
 
@@ -119,10 +158,10 @@ impl Name {
         Name::ALL.into_iter().find(|name| name.as_str() == text)
     }
 
-    /// The bounds of a limit; None for a masking flag.
+    /// The bounds of a limit; None for a name that is not one.
     fn bounds(self) -> Option<RangeInclusive<u32>> {
         match self {
-            Name::Masking(_) | Name::ConsentRequired => None,
+            Name::Masking(_) | Name::ConsentRequired | Name::AnalysisSources => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -133,6 +172,7 @@ impl Name {
     #[must_use]
     pub fn read(self, text: &str) -> Option<Value> {
         let value = match self.bounds() {
+            None if self == Name::AnalysisSources => Value::Sources(Sources::parse(text)?),
             None => Value::Flag(text.parse().ok()?),
             Some(bounds) => {
                 let seconds = text.parse().ok()?;
@@ -147,6 +187,13 @@ impl Name {
     /// The value a change's JSON holds for this name.
     fn taken(self, value: &serde_json::Value) -> Result<Value, SettingError> {
         let Some(bounds) = self.bounds() else {
+            if self == Name::AnalysisSources {
+                return value
+                    .as_str()
+                    .and_then(Sources::parse)
+                    .map(Value::Sources)
+                    .ok_or(SettingError::BadValue);
+            }
             return value
                 .as_bool()
                 .map(Value::Flag)
@@ -168,6 +215,7 @@ impl Value {
         match self {
             Value::Flag(flag) => flag.to_string(),
             Value::Seconds(seconds) => seconds.to_string(),
+            Value::Sources(sources) => sources.as_str().to_owned(),
         }
     }
 
@@ -175,6 +223,7 @@ impl Value {
         match self {
             Value::Flag(flag) => flag.into(),
             Value::Seconds(seconds) => seconds.into(),
+            Value::Sources(sources) => sources.as_str().into(),
         }
     }
 }
@@ -196,6 +245,8 @@ pub struct Settings {
     absolute: u32,
     /// Whether a read of a vCon needs a consent record and a purpose.
     consent_required: bool,
+    /// Whether storing a vCon needs each insight to name its source.
+    analysis_sources: Sources,
 }
 
 impl Default for Settings {
@@ -206,6 +257,7 @@ impl Default for Settings {
             idle: *IDLE_SECONDS.end(),
             absolute: *ABSOLUTE_SECONDS.end(),
             consent_required: false,
+            analysis_sources: Sources::Off,
         }
     }
 }
@@ -219,6 +271,7 @@ impl Settings {
             Name::SessionIdle => Value::Seconds(self.idle),
             Name::SessionAbsolute => Value::Seconds(self.absolute),
             Name::ConsentRequired => Value::Flag(self.consent_required),
+            Name::AnalysisSources => Value::Sources(self.analysis_sources),
         }
     }
 
@@ -233,9 +286,11 @@ impl Settings {
             (Name::SessionIdle, Value::Seconds(seconds)) => self.idle = seconds,
             (Name::SessionAbsolute, Value::Seconds(seconds)) => self.absolute = seconds,
             (Name::ConsentRequired, Value::Flag(flag)) => self.consent_required = flag,
+            (Name::AnalysisSources, Value::Sources(sources)) => self.analysis_sources = sources,
             // `Name::read` and `Name::taken` give each name its own kind.
-            (Name::Masking(_) | Name::ConsentRequired, Value::Seconds(_))
-            | (Name::SessionIdle | Name::SessionAbsolute, Value::Flag(_)) => {}
+            (Name::Masking(_) | Name::ConsentRequired, Value::Seconds(_) | Value::Sources(_))
+            | (Name::SessionIdle | Name::SessionAbsolute, Value::Flag(_) | Value::Sources(_))
+            | (Name::AnalysisSources, Value::Flag(_) | Value::Seconds(_)) => {}
         }
     }
 
@@ -308,6 +363,12 @@ impl Settings {
         self.consent_required
     }
 
+    /// Whether storing a vCon needs each insight to name its source.
+    #[must_use]
+    pub fn analysis_sources(&self) -> Sources {
+        self.analysis_sources
+    }
+
     /// One object with every name and its value.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
@@ -350,6 +411,7 @@ mod tests {
                 "session.idle_seconds",
                 "session.absolute_seconds",
                 "consent_required",
+                "analysis_sources",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -404,6 +466,7 @@ mod tests {
                 "session.idle_seconds": 900,
                 "session.absolute_seconds": 28_800,
                 "consent_required": false,
+                "analysis_sources": "off",
             }),
             "every name with its value"
         );
@@ -477,6 +540,98 @@ mod tests {
         assert!(
             Settings::stored(&rows(&[("consent_required", "1")])).is_none(),
             "a row that is not true or false is damage"
+        );
+    }
+
+    #[test]
+    fn analysis_sources_is_off_while_unset_and_takes_off_or_require() {
+        assert_eq!(
+            Settings::default().analysis_sources(),
+            Sources::Off,
+            "off while unset"
+        );
+        let (on, changes) = Settings::default()
+            .changed(&json!({ "analysis_sources": "require" }))
+            .expect("a good change");
+        assert_eq!(on.analysis_sources(), Sources::Require, "set");
+        assert_eq!(
+            on.to_json()["analysis_sources"],
+            json!("require"),
+            "shown as written"
+        );
+        assert_eq!(
+            changes,
+            vec![(
+                Name::AnalysisSources,
+                Some(Value::Sources(Sources::Require))
+            )],
+            "the row to write"
+        );
+        assert_eq!(
+            changes[0].1.map(Value::text).as_deref(),
+            Some("require"),
+            "stored as text"
+        );
+        let (off, changes) = on
+            .changed(&json!({ "analysis_sources": "off" }))
+            .expect("off is a value");
+        assert_eq!(off, Settings::default(), "off is the default");
+        assert_eq!(
+            changes,
+            vec![(Name::AnalysisSources, Some(Value::Sources(Sources::Off)))],
+            "off is a row, as a masking flag set to its default is"
+        );
+        let (unset, changes) = on
+            .changed(&json!({ "analysis_sources": null }))
+            .expect("a null");
+        assert_eq!(unset, Settings::default(), "the default again");
+        assert_eq!(changes, vec![(Name::AnalysisSources, None)], "the row goes");
+    }
+
+    #[test]
+    fn analysis_sources_reads_back_from_its_stored_row() {
+        let stored = Settings::stored(&rows(&[("analysis_sources", "require")])).expect("a row");
+        assert_eq!(stored.analysis_sources(), Sources::Require, "require");
+        let stored = Settings::stored(&rows(&[("analysis_sources", "off")])).expect("a row");
+        assert_eq!(stored.analysis_sources(), Sources::Off, "off");
+        for bad in ["Require", "on", "true", "1", "", "require "] {
+            assert!(
+                Settings::stored(&rows(&[("analysis_sources", bad)])).is_none(),
+                "{bad:?} is damage"
+            );
+        }
+    }
+
+    #[test]
+    fn analysis_sources_takes_only_the_two_words() {
+        for bad in [
+            json!(true),
+            json!(1),
+            json!("Require"),
+            json!("on"),
+            json!(["off"]),
+        ] {
+            assert_eq!(
+                Settings::default()
+                    .changed(&json!({ "analysis_sources": bad }))
+                    .err(),
+                Some(SettingError::BadValue),
+                "{bad} is not off or require"
+            );
+        }
+        assert_eq!(
+            Settings::default()
+                .changed(&json!({ "masking.legal": "require" }))
+                .err(),
+            Some(SettingError::BadValue),
+            "a masking name takes no word"
+        );
+        assert_eq!(
+            Settings::default()
+                .changed(&json!({ "session.idle_seconds": "off" }))
+                .err(),
+            Some(SettingError::BadValue),
+            "a limit takes no word"
         );
     }
 

@@ -824,6 +824,36 @@ fn a_change_of_limits_keeps_the_consent_flag_and_a_flag_keeps_the_limits() {
 }
 
 #[test]
+fn a_change_of_limits_keeps_analysis_sources_and_it_keeps_the_limits() {
+    use crate::settings::Sources;
+    let now = Instant::now();
+    let table = Arc::new(Table::new(HashMap::new(), now));
+    table.put_analysis_sources(tenant(1), Sources::Require);
+    table.put_consent(tenant(1), true);
+    let limits = with(|l| l.vcons = Some(Setting::Value(3)));
+    table.put(tenant(1), limits);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(
+        found.analysis_sources,
+        Sources::Require,
+        "left on by a change of limits"
+    );
+    assert!(found.consent_required, "the other setting stayed too");
+    assert_eq!(found.vcons, limits.vcons, "and the limits are in force");
+    table.put_analysis_sources(tenant(1), Sources::Off);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(found.analysis_sources, Sources::Off, "put back off");
+    assert_eq!(found.vcons, limits.vcons, "the limits stayed");
+    table.put_analysis_sources(tenant(2), Sources::Require);
+    table.remove(tenant(2));
+    assert_eq!(
+        table.of(tenant(2), now).0.analysis_sources,
+        Sources::Off,
+        "a removed tenant keeps none"
+    );
+}
+
+#[test]
 fn the_consent_flag_is_in_no_row_and_no_view_of_the_limits() {
     let on = TenantLimits {
         consent_required: true,

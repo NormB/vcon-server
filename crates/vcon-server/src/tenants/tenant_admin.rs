@@ -187,6 +187,7 @@ impl Tenants {
         // not loaded the table reads the setting when it does.
         if let Some(table) = self.limits.get() {
             table.put_consent(tenant, after.consent_required());
+            table.put_analysis_sources(tenant, after.analysis_sources());
         }
         Ok(after)
     }

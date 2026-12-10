@@ -12,8 +12,9 @@ problem_title = "A setting's name or value is not one a tenant may set"
 setting names, or that holds:
 
 - a name outside the list of settings;
-- a value of the wrong kind: a masking setting takes `true` or `false`, and
-  a session limit takes a whole number of seconds;
+- a value of the wrong kind: a masking setting takes `true` or `false`, a
+  session limit takes a whole number of seconds, and `analysis_sources`
+  takes `off` or `require`;
 - a session limit outside its bounds: `session.idle_seconds` is 60 to 900,
   and `session.absolute_seconds` is 300 to 28800;
 - limits that would leave `session.idle_seconds` above

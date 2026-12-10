@@ -25,6 +25,9 @@ const ENFORCEMENT: &str = "consent_required";
 /// What the page lists as not built about consent: the purpose of a read
 /// in the audit record.
 const UNBUILT_CONSENT: &str = "purpose in the audit record";
+/// The name a mark of human review would carry. The page says nothing marks
+/// an insight as reviewed, and no source may name such a mark.
+const HUMAN_REVIEW: &str = "human_review";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -157,6 +160,51 @@ fn the_gaps_the_page_lists_are_still_gaps() {
                 file.display()
             );
         }
+    }
+}
+
+#[test]
+fn insights_are_checked_only_for_their_source_and_only_when_a_tenant_asks() {
+    let page = read(&root().join(PAGE));
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    let gaps = gaps.split_whitespace().collect::<Vec<_>>().join(" ");
+    for claim in [
+        "checks on insights",
+        "only when a tenant turns the check on",
+        "`analysis_sources` is `off` while unset",
+        "`dialog`",
+        "`vendor`",
+        "does not check what an insight says",
+        "human review is still not done",
+    ] {
+        assert!(
+            gaps.contains(claim),
+            "{GAPS_HEADING:?} no longer says {claim:?}"
+        );
+    }
+    let rows = rows(&page);
+    let row = rows
+        .iter()
+        .find(|row| row[1].contains("`analysis_sources`"))
+        .unwrap_or_else(|| panic!("{TABLE_HEADING:?} has no row for `analysis_sources`"));
+    assert_eq!(
+        code_spans(&row[2]),
+        ["create", "replace"],
+        "the audit actions of a refused store"
+    );
+    let problem = read(&root().join("website/content/problems/analysis-unsourced.md"));
+    assert!(
+        problem.contains("status = 422"),
+        "the problem page says the refusal is a 422"
+    );
+    let mut sources = Vec::new();
+    collect(&root().join("crates"), &mut sources);
+    for file in sources {
+        assert!(
+            !read(&file).contains(HUMAN_REVIEW),
+            "{} names {HUMAN_REVIEW}: if a vCon can now be marked as reviewed, change what {GAPS_HEADING:?} says about human review in {PAGE}",
+            file.display()
+        );
     }
 }
 

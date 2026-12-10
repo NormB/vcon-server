@@ -42,6 +42,20 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Reading under consent](https://vcon-server.com/docs/http-api/)
 
+- **A tenant setting that refuses insights with no source: `analysis_sources`.**
+  - Effect: With `require`, a vCon whose `analysis` entry lacks `dialog` or
+    `vendor` is refused at store, `analysis-unsourced` (422); recorded.
+  - Do: A tenant administrator sets `analysis_sources` to `require` with
+    `PUT /tenant/settings`; `off` is the default.
+  - Limit: Only the form of `dialog` and `vendor`, not what an insight says;
+    an encrypted vCon is not checked; stored vCons are not.
+  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
+
+- **`vcon::read::sourcing`: whether a vCon's insights name their source.**
+  - Effect: It reads an unsigned or signed vCon and answers `Sourced`,
+    `Unsourced` or, for an encrypted one, `Unreadable`.
+  - Limit: A signed vCon is read, not verified.
+
 ### Changed
 
 - **The catalogs move to schema version 14, PostgreSQL to version 19.**

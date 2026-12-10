@@ -453,6 +453,14 @@ release holds yet. Release 0.4.22 does not have these:
   refused for such a tenant. See
   [reading under consent](@/docs/http-api.md#reading-under-consent).
 
+- **A check that insights name their source, off by default.** A tenant's
+  setting `analysis_sources` set to `require` makes create, replace and the
+  MCP tools `vcon_store` and `vcon_replace` refuse a vCon whose `analysis`
+  has an entry without a `dialog` index and a `vendor`, with
+  [`analysis-unsourced`](@/problems/analysis-unsourced.md). The `vcon` crate
+  gives the check as `vcon::read::sourcing`. See
+  [what is checked](@/docs/storing-vcons.md#a-source-for-each-insight).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

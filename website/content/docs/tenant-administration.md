@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"consent_required":false,"masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
+{"analysis_sources":"off","consent_required":false,"masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -80,6 +80,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `session.idle_seconds` | 60 to 900 | 900 | how long a session lasts without a request |
 | `session.absolute_seconds` | 300 to 28800 | 28800 | how long a session lasts at most |
 | `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists |
+| `analysis_sources` | `off` or `require` | `off` | whether storing a vCon needs each `analysis` entry to name its `dialog` and `vendor` |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -95,8 +96,18 @@ rule, the refusals and what it does not cover are in
 A change is in force at once on the server that took it. On another server
 that shares the registry it is in force within about 10 seconds, as a change
 of [tenant limits](@/docs/tenant-limits.md) is.
-A tenant whose stored settings cannot be read is held to the rule, and the
-server logs the damage.
+A tenant whose stored settings cannot be read is held to both rules
+(`consent_required` on, `analysis_sources` at `require`), and the server
+logs the damage.
+
+While `analysis_sources` is `require`, a vCon sent to `POST /vcons`,
+`PUT /vcons/{uuid}` or the MCP tools `vcon_store` and `vcon_replace` is
+refused with [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422)
+unless every entry of its `analysis` has a `dialog` and a `vendor`; see
+[what is checked](@/docs/storing-vcons.md#a-source-for-each-insight). A vCon
+already stored is not changed. A change is in force at once on the server
+that took it, and within about 10 seconds on another that shares the
+registry, as for `consent_required`.
 
 ## Change settings
 
@@ -386,7 +397,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   went to it. The routes under `/tenant` are served at `listen`.
 - **`422` [`bad-setting`](@/problems/bad-setting.md):** the body names a
   setting outside the table above, gives a masking setting something other
-  than `true` or `false`, gives a limit outside its bounds, or would leave
+  than `true` or `false`, `analysis_sources` something other than `off` or
+  `require`, gives a limit outside its bounds, or would leave
   `session.idle_seconds` above `session.absolute_seconds`. To raise both
   limits, send both in one request.
 - **`422` [`bad-scopes`](@/problems/bad-scopes.md):** the key asked for

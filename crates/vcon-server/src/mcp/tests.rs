@@ -1955,6 +1955,75 @@ mod write {
     }
 
     #[tokio::test]
+    async fn a_tenant_that_requires_sources_has_unsourced_stores_and_replaces_refused() {
+        let s = server().await;
+        let writer = s.key(&[Scope::Write]);
+        let with = |analysis: Value| {
+            json!({
+                "uuid": A,
+                "created_at": "2026-10-23T12:00:00Z",
+                "dialog": [{"type": "text"}],
+                "analysis": analysis,
+            })
+            .to_string()
+        };
+        let unsourced = with(json!([{"type": "summary", "dialog": 0}]));
+        let sourced = with(json!([{"type": "summary", "dialog": 0, "vendor": "acme"}]));
+        let (made, error) = tool(&s, &writer, "vcon_store", json!({"vcon": unsourced})).await;
+        assert!(!error, "while the setting is off: {made}");
+        let version = made["version"].as_str().expect("a version").to_owned();
+        s.tenants
+            .set_settings(
+                Actor::Cli,
+                s.tenant,
+                &json!({ "analysis_sources": "require" }),
+            )
+            .expect("a setting");
+        let (refused, error) = tool(&s, &writer, "vcon_store", json!({"vcon": unsourced})).await;
+        assert!(error, "an unsourced entry is refused");
+        assert_eq!(
+            refused["type"],
+            named("analysis-unsourced"),
+            "vcon_store refuses as POST /vcons does"
+        );
+        let (refused, error) = tool(
+            &s,
+            &writer,
+            "vcon_replace",
+            json!({"uuid": A, "version": version, "vcon": unsourced}),
+        )
+        .await;
+        assert!(error, "a replace is refused too");
+        assert_eq!(
+            refused["type"],
+            named("analysis-unsourced"),
+            "vcon_replace refuses as PUT /vcons/<uuid> does"
+        );
+        let records: Vec<Value> = s
+            .tenants
+            .store(s.tenant)
+            .expect("store")
+            .records()
+            .into_iter()
+            .filter(|r| r["status"] == 422)
+            .map(|r| r["action"].clone())
+            .collect();
+        assert_eq!(
+            records,
+            [json!("create"), json!("replace")],
+            "each refusal is recorded under its route's action"
+        );
+        let (_, error) = tool(
+            &s,
+            &writer,
+            "vcon_replace",
+            json!({"uuid": A, "version": version, "vcon": sourced}),
+        )
+        .await;
+        assert!(!error, "a replace with sources is stored");
+    }
+
+    #[tokio::test]
     async fn a_delete_under_the_tenants_own_zero_period_erases_at_once() {
         let s = server().await;
         s.tenants
