@@ -1103,6 +1103,46 @@ mod read {
     }
 
     #[tokio::test]
+    async fn vcon_get_is_refused_while_the_tenant_requires_consent_and_the_refusal_is_recorded() {
+        let s = server().await;
+        store(&s, s.tenant, &body(UUID, "a call"));
+        let reader = s.key(&[Scope::Read]);
+        s.tenants
+            .set_settings(Actor::Cli, s.tenant, &json!({"consent_required": true}))
+            .expect("the setting");
+        let refused = problem_of(&s, &reader, "vcon_get", json!({"uuid": UUID})).await;
+        assert_eq!(
+            refused["type"],
+            named("consent-required"),
+            "the tool takes no purpose, so it cannot show consent"
+        );
+        let reads: Vec<Value> = s.tenant_log("read");
+        assert!(
+            reads.iter().any(|r| r["status"] == 403),
+            "the refusal is recorded as a read with its status, as the gate \
+             records every refused tool call: {reads:?}"
+        );
+        assert!(
+            reads.iter().all(|r| r["status"] != 200),
+            "no read was answered: {reads:?}"
+        );
+        // The list names vCons and holds no content: `result` fails on a
+        // refusal, so a list that is answered is one that is not refused.
+        result(&s, &reader, "vcon_list", json!({})).await;
+        let legal = s.key(&[Scope::Legal]);
+        let got = result(&s, &legal, "legal_get", json!({"uuid": UUID})).await;
+        assert_eq!(got["uuid"], UUID, "a legal read is not a consent read");
+        s.tenants
+            .set_settings(Actor::Cli, s.tenant, &json!({"consent_required": false}))
+            .expect("the setting");
+        let got = result(&s, &reader, "vcon_get", json!({"uuid": UUID})).await;
+        assert_eq!(
+            got["uuid"], UUID,
+            "with the setting off the read is as before"
+        );
+    }
+
+    #[tokio::test]
     async fn another_tenants_vcon_answers_as_one_nobody_holds() {
         let s = server().await;
         let other = s

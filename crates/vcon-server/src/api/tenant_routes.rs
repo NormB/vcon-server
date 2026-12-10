@@ -95,6 +95,7 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "masking.tenant-admin": true,
             "session.idle_seconds": 900,
             "session.absolute_seconds": 28_800,
+            "consent_required": false,
         }),
         "every name, each with its default"
     );

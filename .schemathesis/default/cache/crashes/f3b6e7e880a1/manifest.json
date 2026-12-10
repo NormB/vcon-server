@@ -1,8 +1,0 @@
-{
-  "format_version": 1,
-  "schemathesis_version": "4.34.4",
-  "schema_location": "../../../../../../../../../../../tmp/vcon-api-fuzz.t9cj9k6l/openapi.json",
-  "base_url": "https://localhost:45455",
-  "created_at": "2026-12-10T00:55:00.238295+00:00",
-  "tls_verify": "/tmp/vcon-api-fuzz.t9cj9k6l/ca.pem"
-}

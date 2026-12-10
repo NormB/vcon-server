@@ -8,10 +8,11 @@
 //!
 //! The names are `masking.<role>` for each tenant role (whether the
 //! console masks personal data for a user holding the role; on while
-//! unset), and `session.idle_seconds` and `session.absolute_seconds` (how
+//! unset), `session.idle_seconds` and `session.absolute_seconds` (how
 //! long a session lasts without a request, and at most), each within the
 //! bounds this file states, with the idle limit never above the absolute
-//! one.
+//! one, and `consent_required` (whether a read of a vCon needs a consent
+//! record and a purpose; off while unset).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -37,6 +38,10 @@ pub enum Name {
     SessionIdle,
     /// Seconds a session lasts at most.
     SessionAbsolute,
+    /// Whether a read of a vCon needs a consent record and a `Purpose`
+    /// header that the record allows (src/consent.rs, `decide`). A flag,
+    /// off while unset.
+    ConsentRequired,
 }
 
 /// What a setting holds.
@@ -79,7 +84,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 8] = [
+    pub const ALL: [Name; 9] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -88,6 +93,7 @@ impl Name {
         Name::Masking(Role::TenantAdmin),
         Name::SessionIdle,
         Name::SessionAbsolute,
+        Name::ConsentRequired,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -103,6 +109,7 @@ impl Name {
             Name::Masking(Role::Operator) => "masking.operator",
             Name::SessionIdle => "session.idle_seconds",
             Name::SessionAbsolute => "session.absolute_seconds",
+            Name::ConsentRequired => "consent_required",
         }
     }
 
@@ -115,7 +122,7 @@ impl Name {
     /// The bounds of a limit; None for a masking flag.
     fn bounds(self) -> Option<RangeInclusive<u32>> {
         match self {
-            Name::Masking(_) => None,
+            Name::Masking(_) | Name::ConsentRequired => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -187,6 +194,8 @@ pub struct Settings {
     unmasked: Roles,
     idle: u32,
     absolute: u32,
+    /// Whether a read of a vCon needs a consent record and a purpose.
+    consent_required: bool,
 }
 
 impl Default for Settings {
@@ -196,6 +205,7 @@ impl Default for Settings {
             unmasked: Roles::default(),
             idle: *IDLE_SECONDS.end(),
             absolute: *ABSOLUTE_SECONDS.end(),
+            consent_required: false,
         }
     }
 }
@@ -208,6 +218,7 @@ impl Settings {
             Name::Masking(role) => Value::Flag(!self.unmasked.contains(role)),
             Name::SessionIdle => Value::Seconds(self.idle),
             Name::SessionAbsolute => Value::Seconds(self.absolute),
+            Name::ConsentRequired => Value::Flag(self.consent_required),
         }
     }
 
@@ -221,8 +232,9 @@ impl Settings {
             }
             (Name::SessionIdle, Value::Seconds(seconds)) => self.idle = seconds,
             (Name::SessionAbsolute, Value::Seconds(seconds)) => self.absolute = seconds,
+            (Name::ConsentRequired, Value::Flag(flag)) => self.consent_required = flag,
             // `Name::read` and `Name::taken` give each name its own kind.
-            (Name::Masking(_), Value::Seconds(_))
+            (Name::Masking(_) | Name::ConsentRequired, Value::Seconds(_))
             | (Name::SessionIdle | Name::SessionAbsolute, Value::Flag(_)) => {}
         }
     }
@@ -290,6 +302,12 @@ impl Settings {
         Ok((settings, changes))
     }
 
+    /// Whether a read of a vCon needs a consent record and a purpose.
+    #[must_use]
+    pub fn consent_required(&self) -> bool {
+        self.consent_required
+    }
+
     /// One object with every name and its value.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
@@ -331,6 +349,7 @@ mod tests {
                 "masking.tenant-admin",
                 "session.idle_seconds",
                 "session.absolute_seconds",
+                "consent_required",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -384,6 +403,7 @@ mod tests {
                 "masking.tenant-admin": true,
                 "session.idle_seconds": 900,
                 "session.absolute_seconds": 28_800,
+                "consent_required": false,
             }),
             "every name with its value"
         );
@@ -411,6 +431,52 @@ mod tests {
                 (Name::SessionIdle, Some(Value::Seconds(300))),
             ],
             "the rows to write, in the list's order"
+        );
+    }
+
+    #[test]
+    fn consent_is_not_required_while_unset_and_is_a_flag() {
+        assert_eq!(
+            Settings::default().get(Name::ConsentRequired),
+            Value::Flag(false),
+            "off while unset"
+        );
+        let (on, changes) = Settings::default()
+            .changed(&json!({ "consent_required": true }))
+            .expect("a flag");
+        assert_eq!(on.get(Name::ConsentRequired), Value::Flag(true), "on");
+        assert_eq!(
+            changes,
+            vec![(Name::ConsentRequired, Some(Value::Flag(true)))],
+            "the row to write"
+        );
+        let (off, changes) = on
+            .changed(&json!({ "consent_required": null }))
+            .expect("a null");
+        assert_eq!(off, Settings::default(), "the default again");
+        assert_eq!(
+            changes,
+            vec![(Name::ConsentRequired, None)],
+            "the row to remove"
+        );
+        let stored = Settings::stored(&rows(&[("consent_required", "true")])).expect("a row");
+        assert_eq!(
+            stored.get(Name::ConsentRequired),
+            Value::Flag(true),
+            "a stored row reads back"
+        );
+        for bad in [json!("yes"), json!(1), json!(30)] {
+            assert_eq!(
+                Settings::default()
+                    .changed(&json!({ "consent_required": bad }))
+                    .err(),
+                Some(SettingError::BadValue),
+                "{bad} is not a flag"
+            );
+        }
+        assert!(
+            Settings::stored(&rows(&[("consent_required", "1")])).is_none(),
+            "a row that is not true or false is damage"
         );
     }
 

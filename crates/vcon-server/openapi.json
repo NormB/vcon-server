@@ -497,13 +497,16 @@
       "get": {
         "operationId": "readVcon",
         "summary": "Read the current version, as stored, or its masked view",
-        "description": "Needs a key with the read scope. With reveal, the answer is the same and the audit log records the read as a reveal of that part. With view=masked, the answer is the vCon's masked view (JSON, no content), recorded as read_masked; view and reveal are not taken together.",
+        "description": "Needs a key with the read scope. With reveal, the answer is the same and the audit log records the read as a reveal of that part. With view=masked, the answer is the vCon's masked view (JSON, no content), recorded as read_masked; view and reveal are not taken together. When the tenant's setting consent_required is true the request needs a Purpose header and the vCon's consent record must be in force, list the purpose and have a scope that allows the view: scope summary allows view=masked alone and bars the stored body and every reveal. A refusal is recorded as the read it was, with its status. The legal routes, the list and the search do not take a purpose.",
         "parameters": [
           {
             "$ref": "#/components/parameters/reveal"
           },
           {
             "$ref": "#/components/parameters/view"
+          },
+          {
+            "$ref": "#/components/parameters/purpose"
           }
         ],
         "security": [
@@ -543,7 +546,7 @@
             }
           },
           "400": {
-            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query, key-and-session, or purpose-required (the Purpose header is not one token, or is missing while the tenant requires consent)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -563,7 +566,7 @@
             }
           },
           "403": {
-            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "description": "The key does not allow this, or this listener does not serve this kind of key (forbidden, wrong-listener); or the tenant requires consent and none is in force (consent-required), the record does not list the purpose (purpose-not-allowed) or its scope does not allow the view (consent-scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6051,6 +6054,16 @@
       }
     },
     "parameters": {
+      "purpose": {
+        "name": "Purpose",
+        "in": "header",
+        "required": false,
+        "description": "What the read is for: one token of 1 to 64 characters of a to z, 0 to 9, underscore, dot and hyphen. Needed when the tenant's setting consent_required is true, and then it must be one the vCon's consent record lists; refused as purpose-required when it is not one token, whether or not the setting is on",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]{1,64}$"
+        }
+      },
       "uuid": {
         "name": "uuid",
         "in": "path",
@@ -6266,7 +6279,7 @@
       },
       "Consent": {
         "type": "object",
-        "description": "A vCon's consent record as kept. Nothing reads it to decide a request yet",
+        "description": "A vCon's consent record as kept. A tenant that sets consent_required reads it at each read of the vCon",
         "required": [
           "purposes",
           "scope"
@@ -6459,6 +6472,8 @@
               "https://vcon-server.com/problems/bad-signature",
               "https://vcon-server.com/problems/bad-uuid",
               "https://vcon-server.com/problems/conflict",
+              "https://vcon-server.com/problems/consent-required",
+              "https://vcon-server.com/problems/consent-scope",
               "https://vcon-server.com/problems/damaged",
               "https://vcon-server.com/problems/duplicate-member",
               "https://vcon-server.com/problems/forbidden",
@@ -6487,6 +6502,8 @@
               "https://vcon-server.com/problems/path-uuid-mismatch",
               "https://vcon-server.com/problems/precondition-failed",
               "https://vcon-server.com/problems/precondition-required",
+              "https://vcon-server.com/problems/purpose-not-allowed",
+              "https://vcon-server.com/problems/purpose-required",
               "https://vcon-server.com/problems/quota-exceeded",
               "https://vcon-server.com/problems/rate-limited",
               "https://vcon-server.com/problems/search-busy",
@@ -7105,7 +7122,7 @@
       },
       "Settings": {
         "type": "object",
-        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds.",
+        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset.",
         "required": [
           "masking.reader",
           "masking.producer",
@@ -7114,7 +7131,8 @@
           "masking.auditor",
           "masking.tenant-admin",
           "session.idle_seconds",
-          "session.absolute_seconds"
+          "session.absolute_seconds",
+          "consent_required"
         ],
         "additionalProperties": false,
         "properties": {
@@ -7145,6 +7163,10 @@
             "type": "integer",
             "minimum": 300,
             "maximum": 28800
+          },
+          "consent_required": {
+            "type": "boolean",
+            "description": "True while a read of a vCon needs a consent record in force and a Purpose header the record lists; false while unset"
           }
         }
       },
@@ -7204,6 +7226,12 @@
             ],
             "minimum": 300,
             "maximum": 28800
+          },
+          "consent_required": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },

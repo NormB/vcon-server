@@ -269,6 +269,17 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Read).await?;
+        // The tool takes no purpose, so a tenant that requires consent
+        // has no read of a vCon through it: refused, and recorded as the
+        // read it was.
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let tenants = server.app.tenants.clone();
+        let required = api::blocking(move || tenants.consent_required(tenant))
+            .await
+            .map_err(|e| Outcome::Refused(Problem::Tenant(e)))?;
+        if required {
+            return Err(Outcome::Refused(Problem::ConsentRequired));
+        }
         // Store records the read, before any of its text is returned.
         let stored = api::blocking(move || at.store.get(&at.who, uuid))
             .await

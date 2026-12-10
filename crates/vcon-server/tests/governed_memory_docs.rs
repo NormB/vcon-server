@@ -8,9 +8,9 @@
 //!   leave the page naming one that no record carries;
 //! - each topic of its section "What the server does not do yet" is still
 //!   absent from the server's code: a change that adds a SCITT or JLINC
-//!   integration, or the tenant setting that makes a read need consent,
-//!   fails here until the page says so. The consent record itself is built
-//!   and is in the table; only its enforcement is a gap.
+//!   integration, or a purpose in an audit record, fails here until the
+//!   page says so. The consent record and its enforcement are built and
+//!   are in the table; the purpose in the audit record is a gap.
 
 use std::path::{Path, PathBuf};
 
@@ -20,9 +20,11 @@ const GAPS_HEADING: &str = "What the server does not do yet";
 /// Topics the page lists as not built, with the word that code for each
 /// would have to contain.
 const ABSENT: [&str; 2] = ["scitt", "jlinc"];
-/// The tenant setting that would make a read need consent. The page lists
-/// enforcing consent as not built, and no source may name the setting.
+/// The tenant setting that makes a read need consent.
 const ENFORCEMENT: &str = "consent_required";
+/// What the page lists as not built about consent: the purpose of a read
+/// in the audit record.
+const UNBUILT_CONSENT: &str = "purpose in the audit record";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -159,19 +161,39 @@ fn the_gaps_the_page_lists_are_still_gaps() {
 }
 
 #[test]
-fn consent_is_kept_but_not_enforced() {
+fn consent_is_enforced_and_the_page_names_what_is_not_built() {
     let page = read(&root().join(PAGE));
+    let table = section(&page, TABLE_HEADING).join("\n");
+    assert!(
+        table.contains(ENFORCEMENT) && table.contains("Purpose"),
+        "{TABLE_HEADING:?} does not name {ENFORCEMENT} and the Purpose header, which enforce consent"
+    );
     let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
     assert!(
-        gaps.contains("enforcing consent"),
-        "{GAPS_HEADING:?} no longer names the enforcement of consent"
+        !gaps.contains("does not act on it"),
+        "{GAPS_HEADING:?} still says the server does not act on a consent record"
+    );
+    assert!(
+        gaps.contains(UNBUILT_CONSENT),
+        "{GAPS_HEADING:?} no longer names {UNBUILT_CONSENT:?}"
     );
     let mut sources = Vec::new();
     collect(&root().join("crates"), &mut sources);
+    assert!(
+        sources.iter().any(|file| read(file).contains(ENFORCEMENT)),
+        "no source names {ENFORCEMENT}, and the page says a read needs consent"
+    );
+}
+
+#[test]
+fn no_audit_record_names_the_purpose_of_a_read_yet() {
+    let mut sources = Vec::new();
+    collect(&root().join("crates/vcon-server/src/audit"), &mut sources);
+    sources.push(root().join("crates/vcon-server/src/audit.rs"));
     for file in sources {
         assert!(
-            !read(&file).contains(ENFORCEMENT),
-            "{} names {ENFORCEMENT}: if a read now needs consent, move enforcing consent from {GAPS_HEADING:?} to {TABLE_HEADING:?} in {PAGE}",
+            !read(&file).to_lowercase().contains("purpose"),
+            "{} names a purpose: if an audit record now holds one, move {UNBUILT_CONSENT:?} from {GAPS_HEADING:?} to {TABLE_HEADING:?} in {PAGE}",
             file.display()
         );
     }

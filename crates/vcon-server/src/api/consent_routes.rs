@@ -2,7 +2,8 @@
 //! `/vcons/{uuid}/consent`. A key with `write` sets or revokes the record,
 //! a key with `read` reads it. The record is metadata beside the vCon
 //! (src/consent.rs): none of these routes makes a version or changes an
-//! ETag, and no read of the vCon consults the record yet.
+//! ETag. A tenant that requires consent reads the record at each read of
+//! the vCon (src/api/purpose.rs); these routes only store and show it.
 
 use std::sync::Arc;
 

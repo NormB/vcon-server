@@ -25,12 +25,12 @@ use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
 use crate::access::{self, AuthError, Caller, Plane, Scope, Scopes};
 use crate::audit::{Action, Actor, AuditQuery, Entry};
 use crate::ids::{KeyId, TenantId, VersionId};
-use crate::masked;
 use crate::query::BadQuery;
 use crate::retention::Retention;
 use crate::reveal::Part;
 use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
+use crate::{consent, masked};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 use vcon::read::{Inspection, Rejection};
@@ -38,6 +38,7 @@ use vcon::read::{Inspection, Rejection};
 mod consent_routes;
 mod csp_report;
 mod listen;
+mod purpose;
 mod report_gate;
 pub(crate) mod search_route;
 mod session_routes;
@@ -721,6 +722,18 @@ async fn read(
     let Ok(asked) = marker else {
         return refuse(Problem::BadQuery).await;
     };
+    let purpose = match purpose::named(&headers) {
+        Ok(purpose) => purpose,
+        Err(refused) => return refuse(refused).await,
+    };
+    let view = if asked == Asked::Masked {
+        consent::View::Masked
+    } else {
+        consent::View::Full
+    };
+    if let Err(refused) = purpose::guard(&app, &admitted, uuid, purpose, view).await {
+        return refuse(refused).await;
+    }
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
     let read = move || match asked {
         Asked::Reveal(part) => store.reveal(&StoreCaller { key }, uuid, part),
@@ -2036,6 +2049,17 @@ pub(crate) enum Problem {
     SearchLimited,
     /// The server's searches, or the tenant's one, are running.
     SearchBusy,
+    /// A read of a vCon of a tenant that requires consent has no
+    /// `Purpose` header, or a header that is not one token (also refused
+    /// when the tenant does not require consent).
+    PurposeRequired,
+    /// A read of a vCon of a tenant that requires consent finds no
+    /// consent in force: no record, a revoked one, or an expired one.
+    ConsentRequired,
+    /// The consent record does not list the read's purpose.
+    PurposeNotAllowed,
+    /// The consent record's scope does not allow the view read.
+    ConsentScope,
 }
 
 /// Why Format refused a body, one problem type each.
@@ -2117,6 +2141,10 @@ impl Problem {
             Problem::InvalidArguments => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::SearchLimited => StatusCode::TOO_MANY_REQUESTS,
             Problem::SearchBusy => StatusCode::SERVICE_UNAVAILABLE,
+            Problem::PurposeRequired => StatusCode::BAD_REQUEST,
+            Problem::ConsentRequired | Problem::PurposeNotAllowed | Problem::ConsentScope => {
+                StatusCode::FORBIDDEN
+            }
             Problem::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Problem::Invalid(_) | Problem::InvalidBody => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::Store(error) => match error {
@@ -2258,6 +2286,22 @@ impl Problem {
                 "Too many searches from this key or tenant",
             ),
             Problem::SearchBusy => ("search-busy", "Too many searches are running"),
+            Problem::PurposeRequired => (
+                "purpose-required",
+                "The Purpose header is missing, or is not one token",
+            ),
+            Problem::ConsentRequired => (
+                "consent-required",
+                "The vCon has no consent in force: no record, revoked or expired",
+            ),
+            Problem::PurposeNotAllowed => (
+                "purpose-not-allowed",
+                "The consent record does not list this purpose",
+            ),
+            Problem::ConsentScope => (
+                "consent-scope",
+                "The consent record's scope does not allow this view",
+            ),
             Problem::UnknownKey => ("unknown-key", "No key has the id"),
             Problem::InvalidBody | Problem::Tenant(TenantError::BadName) => {
                 ("invalid-body", "The body is not one this route takes")
@@ -6497,6 +6541,9 @@ mod limit_routes;
 mod rate_routes;
 
 #[cfg(test)]
+mod purpose_routes;
+
+#[cfg(test)]
 mod quota_routes;
 
 #[cfg(test)]
@@ -6551,6 +6598,10 @@ mod site_pages {
             Problem::InvalidArguments,
             Problem::SearchLimited,
             Problem::SearchBusy,
+            Problem::PurposeRequired,
+            Problem::ConsentRequired,
+            Problem::PurposeNotAllowed,
+            Problem::ConsentScope,
         ];
         for problem in &all {
             match problem {
@@ -6582,6 +6633,10 @@ mod site_pages {
                 | Problem::InvalidArguments
                 | Problem::SearchLimited
                 | Problem::SearchBusy
+                | Problem::PurposeRequired
+                | Problem::ConsentRequired
+                | Problem::PurposeNotAllowed
+                | Problem::ConsentScope
                 | Problem::Invalid(_)
                 | Problem::Store(_)
                 | Problem::Tenant(_) => {}

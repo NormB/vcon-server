@@ -1,8 +1,9 @@
 //! A vCon's consent record: what the vCon may be read for, kept in the
 //! tenant catalog beside the vCon and keyed by its uuid. It is metadata
 //! of the server, not a member of the vCon: setting, replacing or
-//! revoking it makes no version and changes no ETag. Nothing reads it to
-//! decide a request yet; the routes only store and show it.
+//! revoking it makes no version and changes no ETag. A tenant whose
+//! setting `consent_required` is on lets a read of the vCon through only
+//! as [`decide`] says; the routes store and show the record.
 //!
 //! The one JSON form below is the form a caller sends (without
 //! `revoked_at`, which only the server sets), the form the routes answer
@@ -113,7 +114,11 @@ fn text_of(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
 }
 
-fn is_token(purpose: &str) -> bool {
+/// Whether `purpose` is a token: 1 to [`MOST_PURPOSE_LENGTH`] characters
+/// of `[a-z0-9_.-]`, as a record lists them and a `Purpose` header names
+/// one.
+#[must_use]
+pub fn is_token(purpose: &str) -> bool {
     !purpose.is_empty()
         && purpose.len() <= MOST_PURPOSE_LENGTH
         && purpose
@@ -195,6 +200,62 @@ impl Consent {
             revoked_at: time(wire.revoked_at)?,
         })
     }
+}
+
+/// What a read asks to see of the vCon, for [`decide`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    /// The masked view (`?view=masked`): what a `summary` record allows.
+    Masked,
+    /// The vCon as stored, or a reveal of a part of it.
+    Full,
+}
+
+/// Why a record does not let a read through. The first three are one
+/// refusal to a caller: there is no consent in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The vCon has no record.
+    NoRecord,
+    /// The record was revoked.
+    Revoked,
+    /// The record's `expires_at` has come.
+    Expired,
+    /// The purpose is not one the record lists.
+    PurposeNotAllowed,
+    /// The record's scope is `summary` and the read asks for more than
+    /// the masked view.
+    ScopeTooNarrow,
+}
+
+/// Whether the record lets a read for `purpose` of `view` through at
+/// `now`. The first of these that holds refuses: no record, revoked,
+/// expired (at `expires_at` itself and after), a purpose the record does
+/// not list, a `summary` scope with a view other than the masked one.
+///
+/// # Errors
+///
+/// The [`Refusal`] that holds first.
+pub fn decide(
+    record: Option<&Consent>,
+    purpose: &str,
+    view: View,
+    now: OffsetDateTime,
+) -> Result<(), Refusal> {
+    let record = record.ok_or(Refusal::NoRecord)?;
+    if record.revoked_at.is_some() {
+        return Err(Refusal::Revoked);
+    }
+    if record.expires_at.is_some_and(|end| now >= end) {
+        return Err(Refusal::Expired);
+    }
+    if !record.purposes.iter().any(|listed| listed == purpose) {
+        return Err(Refusal::PurposeNotAllowed);
+    }
+    if record.scope == Scope::Summary && view != View::Masked {
+        return Err(Refusal::ScopeTooNarrow);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -401,5 +462,111 @@ mod tests {
         ] {
             assert_eq!(Consent::from_stored(bytes), None, "{bytes:?}");
         }
+    }
+
+    fn held(scope: &str, extra: &str) -> Consent {
+        request(&format!(
+            r#"{{"purposes": ["support", "qa"], "scope": "{scope}"{extra}}}"#
+        ))
+        .expect("a record")
+    }
+
+    const NOW: OffsetDateTime = datetime!(2027-06-01 12:00:00 UTC);
+
+    #[test]
+    fn a_listed_purpose_and_a_view_the_scope_allows_are_let_through() {
+        for (scope, view) in [
+            ("full", View::Full),
+            ("full", View::Masked),
+            ("summary", View::Masked),
+        ] {
+            for purpose in ["support", "qa"] {
+                assert_eq!(
+                    decide(Some(&held(scope, "")), purpose, view, NOW),
+                    Ok(()),
+                    "{scope} record, {purpose}, {view:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_record_is_refused() {
+        assert_eq!(
+            decide(None, "support", View::Masked, NOW),
+            Err(Refusal::NoRecord),
+            "nothing to rely on"
+        );
+    }
+
+    #[test]
+    fn a_revoked_record_grants_nothing_whatever_else_holds() {
+        let mut record = held("full", "");
+        record.revoked_at = Some(datetime!(2027-01-01 00:00:00 UTC));
+        assert_eq!(
+            decide(Some(&record), "support", View::Full, NOW),
+            Err(Refusal::Revoked),
+            "revoked"
+        );
+        assert_eq!(
+            decide(Some(&record), "other", View::Full, NOW),
+            Err(Refusal::Revoked),
+            "revoked comes before the purpose"
+        );
+    }
+
+    #[test]
+    fn a_record_grants_nothing_at_its_expiry_or_after_and_something_before() {
+        let record = held("full", r#", "expires_at": "2027-06-01T12:00:00Z""#);
+        assert_eq!(
+            decide(Some(&record), "support", View::Full, NOW),
+            Err(Refusal::Expired),
+            "at the instant"
+        );
+        assert_eq!(
+            decide(
+                Some(&record),
+                "support",
+                View::Full,
+                NOW + time::Duration::days(1)
+            ),
+            Err(Refusal::Expired),
+            "after"
+        );
+        assert_eq!(
+            decide(
+                Some(&record),
+                "support",
+                View::Full,
+                NOW - time::Duration::nanoseconds(1)
+            ),
+            Ok(()),
+            "a moment before"
+        );
+    }
+
+    #[test]
+    fn a_purpose_the_record_does_not_list_is_refused() {
+        for purpose in ["marketing", "suppor", "support2", "SUPPORT", ""] {
+            assert_eq!(
+                decide(Some(&held("full", "")), purpose, View::Full, NOW),
+                Err(Refusal::PurposeNotAllowed),
+                "{purpose:?} is not listed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_summary_record_allows_the_masked_view_alone() {
+        assert_eq!(
+            decide(Some(&held("summary", "")), "support", View::Full, NOW),
+            Err(Refusal::ScopeTooNarrow),
+            "the stored body, and a reveal, are more than the masked view"
+        );
+        assert_eq!(
+            decide(Some(&held("summary", "")), "marketing", View::Full, NOW),
+            Err(Refusal::PurposeNotAllowed),
+            "the purpose is judged before the scope"
+        );
     }
 }

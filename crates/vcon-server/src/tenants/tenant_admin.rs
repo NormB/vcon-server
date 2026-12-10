@@ -110,6 +110,20 @@ impl Tenants {
         self.copy_to_tenant(tenant, entry)
     }
 
+    /// Whether the tenant's reads of vCons need a consent record and a
+    /// purpose (the setting `consent_required`), as the registry holds
+    /// it now. It is read at each such read, so a change is in force for
+    /// the next one, in every server of a shared registry. It writes no
+    /// record: the read it guards is the record.
+    ///
+    /// # Errors
+    ///
+    /// A registry failure, or a stored setting that does not read back.
+    pub fn consent_required(&self, tenant: TenantId) -> Result<bool, TenantError> {
+        let mut tx = self.registry.snapshot()?;
+        Ok(stored_settings(&mut tx, tenant)?.consent_required())
+    }
+
     /// The tenant's settings: each name with what was set, or its default.
     pub fn settings(&self, who: Actor, tenant: TenantId) -> Result<Settings, TenantError> {
         let entry = |status| Entry {

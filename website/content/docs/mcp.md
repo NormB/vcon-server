@@ -169,6 +169,11 @@ Returns the current version of the vCon with this uuid in the key's tenant: its 
 
 Scope: read. Hints: read-only, idempotent.
 
+A tenant whose setting `consent_required` is on is refused this tool as
+[`consent-required`](@/problems/consent-required.md): it takes no purpose, so
+it cannot show consent. Read such a vCon with `GET /vcons/{uuid}` and a
+`Purpose` header; see [reading under consent](@/docs/http-api.md#reading-under-consent).
+
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `cursor` | string | no | The next_cursor a previous page of this vCon gave. |

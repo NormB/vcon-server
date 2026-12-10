@@ -436,10 +436,22 @@ release holds yet. Release 0.4.22 does not have these:
 
 - **A consent record for each vCon.** `PUT`, `GET` and `DELETE` of
   `/vcons/{uuid}/consent` set, read and revoke what a vCon may be read for,
-  recorded as `consent_set`, `consent_read` and `consent_revoke`. Nothing
-  enforces it yet. The catalogs move to schema version 14, PostgreSQL to
-  19: on PostgreSQL run `vcon-server migrate` first. See
+  recorded as `consent_set`, `consent_read` and `consent_revoke`. A tenant
+  that sets `consent_required` enforces it. The catalogs move to schema
+  version 14, PostgreSQL to 19: on PostgreSQL run `vcon-server migrate`
+  first. See
   [consent records](@/docs/http-api.md#consent-records).
+
+- **A tenant setting `consent_required`.** While it is on,
+  `GET /vcons/{uuid}` needs a `Purpose` header that the vCon's consent
+  record lists, a record in force and, for anything but `?view=masked`, a
+  `full` scope; a refusal is
+  [`purpose-required`](@/problems/purpose-required.md),
+  [`consent-required`](@/problems/consent-required.md),
+  [`purpose-not-allowed`](@/problems/purpose-not-allowed.md) or
+  [`consent-scope`](@/problems/consent-scope.md). The MCP tool `vcon_get` is
+  refused for such a tenant. See
+  [reading under consent](@/docs/http-api.md#reading-under-consent).
 
 ## Being built
 
