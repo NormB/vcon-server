@@ -169,15 +169,25 @@ Returns the current version of the vCon with this uuid in the key's tenant: its 
 
 Scope: read. Hints: read-only, idempotent.
 
-A tenant whose setting `consent_required` is on is refused this tool as
-[`consent-required`](@/problems/consent-required.md): it takes no purpose, so
-it cannot show consent. Read such a vCon with `GET /vcons/{uuid}` and a
-`Purpose` header; see [reading under consent](@/docs/http-api.md#reading-under-consent).
+A tenant whose setting `consent_required` is on refuses this tool unless
+it is given a `purpose`: one token, as the `Purpose` header of
+`GET /vcons/{uuid}` takes, that the vCon's consent record lists and whose
+scope is `full`. The refusals are the HTTP routes' own, with the same
+problem types: [`purpose-required`](@/problems/purpose-required.md),
+[`consent-required`](@/problems/consent-required.md),
+[`purpose-not-allowed`](@/problems/purpose-not-allowed.md) and
+[`consent-scope`](@/problems/consent-scope.md), and each is recorded as the
+`read` it was. A `purpose` that is not one token is refused as
+`purpose-required` whether or not the tenant requires consent. The MCP
+tools do not set, read or revoke a consent record: use the routes in
+[consent records](@/docs/http-api.md#consent-records). See
+[reading under consent](@/docs/http-api.md#reading-under-consent).
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `cursor` | string | no | The next_cursor a previous page of this vCon gave. |
 | `max_bytes` | integer | no | The most bytes the result may hold; the server's ceiling applies. |
+| `purpose` | string | no | Why the vCon is read: one token of a-z, 0-9, underscore, dot or hyphen, 1 to 64 characters, as the Purpose header of GET /vcons/{uuid}. A tenant that requires consent refuses the read unless it is named and the vCon's consent record lists it and allows the whole vCon. |
 | `uuid` | string | yes | The vCon's uuid, in RFC 9562 text form. |
 
 A call and its result, from a test server:

@@ -279,24 +279,40 @@ pub(super) struct GetArgs {
     cursor: Option<String>,
     /// The most bytes the result may hold; the server's ceiling applies.
     max_bytes: Option<u64>,
+    /// Why the vCon is read: one token of a-z, 0-9, underscore, dot or hyphen, 1 to 64
+    /// characters, as the Purpose header of GET /vcons/{uuid}. A tenant that requires
+    /// consent refuses the read unless it is named and the vCon's consent record lists it
+    /// and allows the whole vCon.
+    purpose: Option<String>,
 }
 
 fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
     Box::pin(async move {
         let args: GetArgs = arguments(args)?;
         let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
+        // A purpose that is not one token is wrong whether or not the
+        // tenant requires consent, as a Purpose header is.
+        let purpose = args
+            .purpose
+            .as_deref()
+            .map(api::purpose::token)
+            .transpose()
+            .map_err(Outcome::Refused)?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Read).await?;
-        // The tool takes no purpose, so a tenant that requires consent
-        // has no read of a vCon through it: refused, and recorded as the
-        // read it was.
+        // A tenant that requires consent is refused a read that names no
+        // purpose, or one its record does not allow, as GET /vcons/{uuid}
+        // refuses it; the tool returns the whole vCon, so the full view's
+        // rule applies. A refusal is recorded as the read it was.
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
         let tenants = server.app.tenants.clone();
         let required = api::blocking(move || tenants.consent_required(tenant))
             .await
             .map_err(|e| Outcome::Refused(Problem::Tenant(e)))?;
         if required {
-            return Err(Outcome::Refused(Problem::ConsentRequired));
+            api::purpose::decide(&at.store, uuid, purpose, crate::consent::View::Full)
+                .await
+                .map_err(Outcome::Refused)?;
         }
         // Store records the read, before any of its text is returned.
         let stored = api::blocking(move || at.store.get(&at.who, uuid))

@@ -37,10 +37,19 @@ All notable changes to this project are recorded here. The format follows
     vCon's consent record lists, or is refused (400 or 403).
   - Do: Set `consent_required` to `true` with `PUT /tenant/settings`, and
     give each vCon a record; `summary` allows `?view=masked` alone.
-  - Limit: Off by default. MCP, console and terminal UI cannot read; legal,
-    list and search are not asked; other servers follow in 10 seconds.
+  - Limit: Off by default. Legal, list and search are not asked; other
+    servers follow in 10 seconds.
   - Docs:
     [Reading under consent](https://vcon-server.com/docs/http-api/)
+
+- **A `purpose` for MCP `vcon_get`; the console and terminal UI ask for one.**
+  - Effect: A tenant that requires consent can read a vCon through MCP,
+    the console and the terminal UI; each refusal is shown in words.
+  - Do: Give `vcon_get` a `purpose`; the console and terminal UI prompt for
+    one when refused, and `c` or **Show consent record** shows the record.
+  - Limit: No MCP tools set or read a consent record; the audit record
+    still lacks the purpose.
+  - Docs: [Reading under consent](https://vcon-server.com/docs/http-api/)
 
 - **A tenant setting that refuses insights with no source: `analysis_sources`.**
   - Effect: With `require`, a vCon whose `analysis` entry lacks `dialog` or

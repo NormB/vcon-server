@@ -181,11 +181,11 @@ curl "https://vcon.example.com/vcons/$UUID?view=masked" \
 | Path | While `consent_required` is on |
 |---|---|
 | `GET /vcons/{uuid}`, with `view=masked` and with `reveal` | Needs a purpose and a record, as above. |
-| MCP `vcon_get` | Refused as `consent-required` for any vCon: the tool takes no purpose. The refusal is recorded as a `read`. |
+| MCP `vcon_get` | Takes the optional argument `purpose`, the same token the header takes, and is refused as the route is: `purpose-required` without one, then `consent-required`, `purpose-not-allowed` and, since the tool returns the whole vCon, `consent-scope` for a record of scope `summary`. A refusal is recorded as a `read`. No MCP tool sets, reads or revokes a consent record. |
 | `GET /legal/vcons/{uuid}` and the other legal reads, MCP `legal_get` | Not asked for a purpose: a legal read is not a consent read; it needs the `legal` scope. |
 | `GET /vcons`, MCP `vcon_list` | Not asked: they name vCons (uuid and times) and give none of their content. |
 | `POST /vcons/search`, MCP `vcon_search` | Not asked: a hit names a vCon and counts matches in its parts; it gives no text of the vCon. A search can still show that a term occurs in a vCon whose consent is not in force. |
-| The console and the terminal UI | They read through `GET /vcons/{uuid}` and send no purpose yet, so a tenant that requires consent cannot read vCons in them until they do. |
+| The console and the terminal UI | They read through `GET /vcons/{uuid}`. When a read is refused as `purpose-required` they ask the operator for a purpose, keep it until the session ends, and read again with it in the `Purpose` header. The other three refusals are shown in words. Both can show the vCon's consent record, read with `GET /vcons/{uuid}/consent`. See [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent) and [the terminal UI](@/docs/tui.md#read-under-consent). |
 | `vcon-server export`, `backup` and the other commands of the data directory | Not asked: they are the operator's, not a key's. |
 
 The check reads the record, then the vCon is read. A record revoked

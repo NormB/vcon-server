@@ -10,6 +10,10 @@ import {
   maskedPath,
   VIEW_UNREADABLE,
   refusalText,
+  purposeAsked,
+  isPurpose,
+  PURPOSE_INVALID,
+  consentRows,
   section,
   links,
   shown,
@@ -24,6 +28,8 @@ import {
 
 let token = null;
 let key = null;
+/** The purpose the operator stated for reads of vCons; kept until sign-out. */
+let purpose = null;
 
 /** An element with the given text and attributes. Markup is never parsed. */
 function el(tag, text = "", attributes = {}) {
@@ -69,15 +75,25 @@ async function request(method, path, body = undefined, headers = {}) {
   }
 }
 
-/** A refusal as text: the problem's title, its status and what to do. */
-async function refusal(answer) {
+/** A refusal as text, with the problem's type when the answer had one. */
+async function refusalOf(answer) {
   let problem;
   try {
     problem = await answer.json();
   } catch {
     problem = null;
   }
-  return refusalText(answer.status, problem?.title, problem?.type);
+  return { text: refusalText(answer.status, problem?.title, problem?.type), type: problem?.type };
+}
+
+/** A refusal as text: the problem's title, its status and what to do. */
+async function refusal(answer) {
+  return (await refusalOf(answer)).text;
+}
+
+/** The header that states the purpose the operator gave, if one was given. */
+function purposeHeaders() {
+  return purpose === null ? {} : { Purpose: purpose };
 }
 
 function show(id, shown) {
@@ -207,6 +223,9 @@ const PARTS = ["parties", "subject", "dialog", "analysis"];
 
 /** What a part shows for a vCon that has no parts to read. */
 const NO_PARTS = "This vCon cannot be read in parts. Reveal the whole vCon instead.";
+
+/** What the consent record shows when the server's answer is not a record. */
+const CONSENT_UNREADABLE = "The consent record could not be read. Open the vCon again.";
 
 /** How long a download's object URL is kept before it is released. */
 const DOWNLOAD_URL_MS = 60000;
@@ -421,20 +440,27 @@ async function versionAndText(answer) {
 /**
  * Reads the server's masked view of the vCon at `path`: its version and
  * the view, or null, with what went wrong given to `say`. The browser
- * receives no content of the vCon by it.
+ * receives no content of the vCon by it. With `purposes`, a read refused
+ * for want of a purpose waits for `purposes.ask()` and goes again when it
+ * answers true, with the `purposes.headers()` it then gives.
  */
-async function readMasked(path, say) {
-  const answer = await request("GET", maskedPath(path));
-  if (answer.status !== 200) {
-    say(await refusal(answer));
-    return null;
+async function readMasked(path, say, purposes = null) {
+  for (;;) {
+    const answer = await request("GET", maskedPath(path), undefined, purposes === null ? {} : purposes.headers());
+    if (answer.status === 200) {
+      const view = maskedView(await answer.text());
+      if (view === null) {
+        say(VIEW_UNREADABLE);
+        return null;
+      }
+      return { etag: answer.headers.get("ETag") || "", state: answer.headers.get("Vcon-State") || "", view };
+    }
+    const { text, type } = await refusalOf(answer);
+    say(text);
+    if (!(purposes !== null && purposeAsked(type) && (await purposes.ask()))) {
+      return null;
+    }
   }
-  const view = maskedView(await answer.text());
-  if (view === null) {
-    say(VIEW_UNREADABLE);
-    return null;
-  }
-  return { etag: answer.headers.get("ETag") || "", state: answer.headers.get("Vcon-State") || "", view };
 }
 
 /** A row of text cells, and any controls in a last cell. */
@@ -514,37 +540,126 @@ function vconsView(view) {
   const panel = maskedVcon("vcon", "reveal", "the whole vCon", (text) => {
     message.textContent = text;
   });
-  shown.append(title, ...panel.nodes);
+  const consentTitle = el("h4", "Consent");
+  const consentButton = el("button", "Show consent record", { id: "show-consent", type: "button" });
+  const consent = el("dl", "", { id: "vcon-consent" });
+  const consentState = el("p", "", { id: "vcon-consent-state", class: "state", role: "status" });
+  shown.append(title, consentTitle, consentButton, consent, consentState, ...panel.nodes);
   let current = null;
+  // The record is read when asked for, not at each open: the read is an
+  // audited action of its own (consent_read).
+  consentButton.addEventListener("click", () => showConsent(current));
+
+  // The prompt for a purpose, shown when a read is refused for want of one
+  // that the vCon's consent record lists. It answers the waiting read:
+  // true to read again with the purpose stated, false to stop.
+  const prompt = el("p", "", { id: "purpose-prompt" });
+  const fieldNodes = field("purpose", "Purpose of this read", { maxlength: "64" });
+  const purposeInput = fieldNodes[1];
+  const cancel = el("button", "Cancel", { id: "purpose-cancel", type: "button" });
+  let waiting = null;
+  const asking = form("purpose-form", [prompt, ...fieldNodes, el("button", "Read for this purpose", { type: "submit" }), cancel], () => {
+    const text = purposeInput.value.trim();
+    if (!isPurpose(text)) {
+      prompt.textContent = PURPOSE_INVALID;
+      return;
+    }
+    purpose = text;
+    settle(true);
+  });
+  asking.hidden = true;
+  cancel.addEventListener("click", () => settle(false));
+
+  /** Hides the prompt and answers the read that waits on it, if one does. */
+  function settle(again) {
+    asking.hidden = true;
+    const done = waiting;
+    waiting = null;
+    if (done !== null) {
+      done(again);
+    }
+  }
+
+  /** Asks for a purpose; true when one was stated, false when the operator cancelled. */
+  function ask() {
+    settle(false);
+    prompt.textContent = "State the purpose of this read; it is kept until you sign out.";
+    purposeInput.value = purpose ?? "";
+    asking.hidden = false;
+    purposeInput.focus();
+    return new Promise((resolve) => {
+      waiting = resolve;
+    });
+  }
 
   /**
-   * Reads the vCon, as a reveal of `part` unless it is null; a refusal is
-   * shown and answered with null.
+   * Reads the vCon, as a reveal of `part` unless it is null, with the
+   * purpose stated so far; a refusal is shown and answered with null,
+   * unless the server wants a purpose and the operator states one.
    */
   async function read(uuid, part = null) {
-    message.textContent = "";
-    const answer = await request("GET", revealPath(vconPath("/vcons", uuid), part));
-    if (answer.status !== 200) {
-      message.textContent = await refusal(answer);
-      return null;
+    for (;;) {
+      message.textContent = "";
+      const answer = await request("GET", revealPath(vconPath("/vcons", uuid), part), undefined, purposeHeaders());
+      if (answer.status === 200) {
+        return versionAndText(answer);
+      }
+      const { text, type } = await refusalOf(answer);
+      message.textContent = text;
+      if (!(purposeAsked(type) && (await ask()))) {
+        return null;
+      }
     }
-    return versionAndText(answer);
+  }
+
+  /** Shows the vCon's consent record, read as `GET /vcons/{uuid}/consent`. */
+  async function showConsent(uuid) {
+    clear(consent);
+    consentState.textContent = "Reading the consent record…";
+    const answer = await request("GET", vconPath("/vcons", uuid, "/consent"));
+    let text = "";
+    let record = null;
+    if (answer.status === 404) {
+      text = "This vCon has no consent record.";
+    } else if (answer.status !== 200) {
+      text = await refusal(answer);
+    } else {
+      try {
+        record = await answer.json();
+      } catch {
+        text = CONSENT_UNREADABLE;
+      }
+    }
+    if (current !== uuid) {
+      return;
+    }
+    consentState.textContent = text;
+    for (const [name, value] of consentRows(record, new Date())) {
+      consent.append(el("dt", name), el("dd", value));
+    }
   }
 
   /** Opens a vCon by the server's masked view: none of its content. */
   async function open(uuid) {
     message.textContent = "";
-    const got = await readMasked(vconPath("/vcons", uuid), (text) => {
-      message.textContent = text;
-    });
+    const got = await readMasked(
+      vconPath("/vcons", uuid),
+      (text) => {
+        message.textContent = text;
+      },
+      { headers: purposeHeaders, ask },
+    );
     if (got === null) {
       shown.hidden = true;
       return;
     }
+    message.textContent = "";
     current = uuid;
     title.textContent = uuid;
     panel.show(got, (part) => read(uuid, part), uuid);
     shown.hidden = false;
+    clear(consent);
+    consentState.textContent = "";
   }
 
   async function remove(uuid) {
@@ -605,7 +720,7 @@ function vconsView(view) {
     });
     view.append(byUuid);
   }
-  view.append(message);
+  view.append(message, asking);
   let list = null;
   if (holds("read")) {
     list = vconList(view, open);
@@ -1043,6 +1158,7 @@ function showSignedIn() {
 function showSignedOut(message = "") {
   token = null;
   key = null;
+  purpose = null;
   closePlayers();
   clear(document.getElementById("key-fields"));
   clear(document.getElementById("views"));

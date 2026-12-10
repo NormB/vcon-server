@@ -207,6 +207,73 @@ export function maskedView(text) {
 /** The end of the problem type a listener answers a key of the other kind with. */
 const WRONG_LISTENER = "/problems/wrong-listener";
 
+/**
+ * What each refusal of a read under consent means for the person reading,
+ * by the end of its problem type (src/api/purpose.rs).
+ */
+const CONSENT_ADVICE = Object.freeze({
+  "purpose-required": "This tenant requires a purpose for each read of a vCon. State one and read again.",
+  "consent-required":
+    "No consent is in force for this vCon: it has no consent record, or the record was revoked or has expired. " +
+    "A key with the write scope can set one.",
+  "purpose-not-allowed":
+    "The vCon's consent record does not list this purpose. State a purpose it lists, " +
+    "or ask for the record to be changed.",
+  "consent-scope":
+    "The vCon's consent record allows a summary only. The masked view is allowed; " +
+    "a Reveal and Download are not.",
+});
+
+/** The name a problem type ends in (`purpose-required`), or "" when it is not text. */
+function problemName(type) {
+  return typeof type === "string" ? type.slice(type.lastIndexOf("/") + 1) : "";
+}
+
+/** Whether a refusal is one where stating another purpose may let the read through. */
+export function purposeAsked(type) {
+  const name = problemName(type);
+  return name === "purpose-required" || name === "purpose-not-allowed";
+}
+
+/** Whether `text` is one purpose token, as the server's `Purpose` header takes it. */
+export function isPurpose(text) {
+  return typeof text === "string" && /^[a-z0-9_.-]{1,64}$/.test(text);
+}
+
+/** What the console says when a purpose is not one token. */
+export const PURPOSE_INVALID =
+  "A purpose is one word of 1 to 64 characters: lower-case letters, digits, underscore, dot or hyphen.";
+
+/**
+ * A vCon's consent record, as the server keeps it, as rows of a name and a
+ * text: its state at `now` (a Date), purposes, scope, when it ends and who
+ * granted it. Anything but a record has no rows.
+ */
+export function consentRows(record, now) {
+  if (!isObject(record)) {
+    return [];
+  }
+  const purposes = items(record.purposes).filter((p) => typeof p === "string");
+  let state = "in force";
+  if (typeof record.revoked_at === "string") {
+    state = `revoked ${utc(record.revoked_at)}`;
+  } else if (typeof record.expires_at === "string" && new Date(record.expires_at) <= now) {
+    state = `expired ${utc(record.expires_at)}`;
+  }
+  const rows = [
+    ["state", state],
+    ["purposes", purposes.join(", ")],
+    ["scope", record.scope === "summary" ? "summary (the masked view only)" : String(record.scope)],
+  ];
+  if (typeof record.expires_at === "string") {
+    rows.push(["expires", utc(record.expires_at)]);
+  }
+  if (typeof record.granted_by === "string") {
+    rows.push(["granted by", record.granted_by]);
+  }
+  return rows;
+}
+
 /** What to do about a refusal, by its problem type when that says more, else its status. */
 function advice(status, type) {
   if (typeof type === "string" && type.endsWith(WRONG_LISTENER)) {
@@ -214,6 +281,10 @@ function advice(status, type) {
       "Open the console at the server's other address and sign in there: " +
       "one address serves tenant keys and the other serves operator keys."
     );
+  }
+  const name = problemName(type);
+  if (Object.hasOwn(CONSENT_ADVICE, name)) {
+    return CONSENT_ADVICE[name];
   }
   if (status === 401) {
     return "Sign in again with a key the server accepts.";

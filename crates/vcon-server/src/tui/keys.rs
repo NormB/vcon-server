@@ -24,7 +24,7 @@ pub struct Binding {
 const PLAIN: KeyModifiers = KeyModifiers::NONE;
 
 /// Every binding. A key appears once.
-pub const BINDINGS: [Binding; 18] = [
+pub const BINDINGS: [Binding; 19] = [
     Binding {
         action: Action::Down,
         keys: &[(KeyCode::Char('j'), PLAIN), (KeyCode::Down, PLAIN)],
@@ -122,6 +122,13 @@ pub const BINDINGS: [Binding; 18] = [
         label: "w",
         hint: "whole",
         does: "Reveal the whole vCon open",
+    },
+    Binding {
+        action: Action::Consent,
+        keys: &[(KeyCode::Char('c'), PLAIN)],
+        label: "c",
+        hint: "consent",
+        does: "Show the consent record of the vCon open: purposes, scope, state",
     },
     Binding {
         action: Action::Refresh,

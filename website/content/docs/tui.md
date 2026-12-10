@@ -17,7 +17,9 @@ Press Enter on a vCon to see its version, its times and its masked view:
 what it holds, with every name, subject, full number, address and content
 hidden. A reveal key then shows one part of it, and the server records each
 reveal in the tenant's audit log. [Keys](#keys) lists every key. The command
-reads and never writes.
+reads and never writes. For a tenant that requires consent for reads, the
+command asks for a purpose when the server wants one:
+[read under consent](#read-under-consent).
 
 ## Every screen
 
@@ -48,6 +50,8 @@ command draws it, what it shows and the screens that follow it.
 | [The detail after a list that was not read](#the-detail-after-a-list-that-was-not-read) | When `r` in the detail view failed. |
 | [The detail while the masked view is read](#the-detail-while-the-masked-view-is-read) | After Enter on a vCon, until the server answers for its masked view. |
 | [A masked view that was not read](#a-masked-view-that-was-not-read) | When the server refused the masked view or sent something else. |
+| [A masked view refused under consent](#a-masked-view-refused-under-consent) | When the server refused the masked view because no consent is in force for the vCon. |
+| [The consent record](#the-consent-record) | After `c` in the detail view. |
 | [A reveal being read](#a-reveal-being-read) | After a reveal key, until the server answers. |
 | [The parties revealed](#the-parties-revealed) | After `p` in the detail view. |
 | [The subject revealed](#the-subject-revealed) | After `s` in the detail view. |
@@ -378,6 +382,35 @@ parties, dialog and analysis are shown as JSON, with inline media named by
 its size in place of its bytes; the links are listed, never loaded; the
 whole vCon is its text as stored, up to 2,097,152 characters.
 
+### Read under consent
+
+A tenant whose setting `consent_required` is on refuses a read of a vCon that states no purpose, or one that the vCon's [consent record](@/docs/http-api.md#consent-records) does not list. The masked view and every reveal are such reads, and [reading under consent](@/docs/http-api.md#reading-under-consent) has the rule.
+
+When the server refuses for want of a purpose, the line above the keys becomes a prompt for one, and the last line names the keys of the prompt:
+
+```text
+vcon.example.com:8443 | tenant <id> | connected
+vCon <uuid>
+
+Version       <version>
+First stored  <stored> UTC+00:00
+Last updated  <updated> UTC+00:00
+
+The masked view was not read: the tenant requires a purpose for each read of a
+vCon (purpose-required).
+…
+Purpose of this read, then Enter: support_
+Enter read  Esc cancel  Ctrl-C quit
+```
+
+Type the purpose, one word of 1 to 64 lower-case letters, digits, underscores, dots or hyphens, and press Enter. The command reads again with it, and sends it with every read after, until you quit.
+
+Esc leaves the prompt and reads nothing, and the refusal stays on the screen.
+
+A purpose that the record does not list is refused with its own message, and the prompt asks again with the text typed so far. A refusal that a purpose does not cure is shown as it is: [a masked view refused under consent](#a-masked-view-refused-under-consent).
+
+To see a vCon's record, press `c` in the detail view: [the consent record](#the-consent-record).
+
 ### Keep revealed text off this machine
 
 The command draws on the terminal's alternate screen, which a terminal
@@ -449,7 +482,7 @@ The screen: [A terminal too small](#a-terminal-too-small).
 
 ## Screens
 
-The command draws 25 screens. Each one is shown here as the command draws
+The command draws 37 screens. Each one is shown here as the command draws
 it, with what it shows, the screens that follow it and, for a failure, what
 to do. [Keys](#keys) lists the keys once, and the screens where fewer of
 them work; a section here names a key only in a step. Every screen has the
@@ -832,6 +865,30 @@ server ([upgrading](@/docs/upgrading.md)); it has recorded the request as a
 `read`. For any other reason, find the message under [when it does not
 work](#when-it-does-not-work), then press `r`.
 
+### A masked view refused under consent
+
+**When.** The tenant requires consent for reads, and the server refused the masked view because no consent is in force for the vCon: it has no consent record, or the record was revoked or has expired.
+
+{{ <tui_screen name="consent-refused" label="The detail view of a vCon after the server refused its masked view under consent: The masked view was not read, no consent is in force for this vCon, then the reasons, then Press r to try again." /> }}
+
+**Shows.** `The masked view was not read:` and why, here `no consent is in force for this vCon: it has no consent record, or the record was revoked or has expired (consent-required)`, then `Press r to try again.` Nothing of the vCon is shown, and no reveal key works. A refusal that a purpose cures opens [the prompt for a purpose](#read-under-consent) in its place.
+
+**Leave.** To [the detail while the list is read
+again](#the-detail-while-the-list-is-read-again), back to [the
+list](#the-list), or to [help](#help).
+
+**What to do.** Have a record set for the vCon by a key with the `write` scope ([consent records](@/docs/http-api.md#consent-records)), then press `r`.
+
+### The consent record
+
+**When.** You pressed `c` in the detail view and the server answered.
+
+{{ <tui_screen name="consent" label="The detail view with the consent record shown under the masked view: Consent record, State in force, Purposes support and quality, Scope full, when it expires and who granted it." /> }}
+
+**Shows.** Below the masked view, which the view has moved past, `Consent record` and the record's members: `State` (`in force`, or `revoked` or `expired` with the time), `Purposes`, `Scope` (`full`, or `summary (the masked view only)`), and `Expires` and `Granted by` when the record has them. A vCon with no record shows `None: no consent record was set for this vCon.` The audit log holds `consent_read`.
+
+**Leave.** To [the detail of a vCon](#the-detail-of-a-vcon) without the record, when you read the list again, to a reveal such as [the parties revealed](#the-parties-revealed), back to [the list](#the-list), or to [help](#help).
+
 ### A reveal being read
 
 **When.** You pressed a reveal key and the server has not answered yet.
@@ -1094,6 +1151,7 @@ A TOML file with these keys and no others.
 | `a` | Reveal the analysis of the vCon open, transcripts among it | no | yes | no |
 | `l` | Reveal where the vCon open links to | no | yes | no |
 | `w` | Reveal the whole vCon open | no | yes | no |
+| `c` | Show the consent record of the vCon open: purposes, scope, state | no | yes | no |
 | `r` | Read the list again from the server | yes | yes | no |
 | `n` | Read the next page of vCons | yes | yes | no |
 | `?` | Show or close this help | yes | yes | yes |
@@ -1116,11 +1174,11 @@ keys of its view.
 | List | Only `r`, `?` and `q` | [A tenant with no vCons](#a-tenant-with-no-vcons), [A server that did not answer](#a-server-that-did-not-answer), [A key the server refused](#a-key-the-server-refused), [A certificate that was refused](#a-certificate-that-was-refused), [A list the server did not give](#a-list-the-server-did-not-give) |
 | List | Only `?` and `q` | [Connecting](#connecting), [Loading](#loading), [An operator key](#an-operator-key), [A key without the read scope](#a-key-without-the-read-scope) |
 | Detail | All but PgUp | [The detail of a vCon](#the-detail-of-a-vcon) |
-| Detail | Only PgDn, Esc, `p`, `s`, `d`, `a`, `l`, `w`, `r`, `?` and `q` | [The detail of the only vCon](#the-detail-of-the-only-vcon) |
+| Detail | Only PgDn, Esc, `p`, `s`, `d`, `a`, `l`, `w`, `c`, `r`, `?` and `q` | [The detail of the only vCon](#the-detail-of-the-only-vcon) |
 | Detail | Only Esc, `?` and `q` | [The detail while the list is read again](#the-detail-while-the-list-is-read-again) |
-| Detail | Only `j`, `k`, `g`, `G`, Esc, `r`, `n`, `?` and `q` | [The detail of a vCon that left the list](#the-detail-of-a-vcon-that-left-the-list), [The detail while the masked view is read](#the-detail-while-the-masked-view-is-read), [A masked view that was not read](#a-masked-view-that-was-not-read) |
+| Detail | Only `j`, `k`, `g`, `G`, Esc, `r`, `n`, `?` and `q` | [The detail of a vCon that left the list](#the-detail-of-a-vcon-that-left-the-list), [The detail while the masked view is read](#the-detail-while-the-masked-view-is-read), [A masked view that was not read](#a-masked-view-that-was-not-read), [A masked view refused under consent](#a-masked-view-refused-under-consent) |
 | Detail | Only Esc, `r`, `?` and `q` | [The detail after a list that was not read](#the-detail-after-a-list-that-was-not-read) |
-| Detail | All but PgDn | [A reveal being read](#a-reveal-being-read), [The parties revealed](#the-parties-revealed), [The subject revealed](#the-subject-revealed), [The dialog revealed](#the-dialog-revealed), [The analysis revealed](#the-analysis-revealed), [The links revealed](#the-links-revealed), [The whole vCon revealed](#the-whole-vcon-revealed), [A reveal that failed](#a-reveal-that-failed) |
+| Detail | All but PgDn | [The consent record](#the-consent-record), [A reveal being read](#a-reveal-being-read), [The parties revealed](#the-parties-revealed), [The subject revealed](#the-subject-revealed), [The dialog revealed](#the-dialog-revealed), [The analysis revealed](#the-analysis-revealed), [The links revealed](#the-links-revealed), [The whole vCon revealed](#the-whole-vcon-revealed), [A reveal that failed](#a-reveal-that-failed) |
 
 ### Environment
 
@@ -1252,6 +1310,17 @@ The screen: [An operator key](#an-operator-key).
 | `this key lacks the read scope: use a tenant key that holds it` | The key holds other scopes only, such as `write`. | The same. A key's scopes do not change after it is made. |
 | `the server answered <status> (<title>)` | The server refused the list. The title is the [problem's](@/problems/_index.md). | Follow the problem's page, then press `r`. |
 
+### A read refused under consent
+
+The screens: [A masked view refused under consent](#a-masked-view-refused-under-consent) and [A reveal that failed](#a-reveal-that-failed). The message ends with the name of the problem.
+
+| Message | Cause | Do |
+|---|---|---|
+| `the tenant requires a purpose for each read of a vCon (purpose-required)` | The tenant's setting `consent_required` is on and the read stated no purpose. | The command asks for one: [read under consent](#read-under-consent). See [purpose-required](@/problems/purpose-required.md). |
+| `the vCon's consent record does not list this purpose (purpose-not-allowed)` | The purpose stated is not one the vCon's record lists. | State one the record lists, as the prompt asks, or have the record changed. See [purpose-not-allowed](@/problems/purpose-not-allowed.md). |
+| `no consent is in force for this vCon: it has no consent record, or the record was revoked or has expired (consent-required)` | The vCon has no record, or the record was revoked, or its end has passed. | Have a record set by a key with the write scope, then press `r`. See [consent-required](@/problems/consent-required.md). |
+| `the vCon's consent record allows the masked view only (consent-scope)` | The record's scope is `summary`, and a reveal or a read of the whole vCon was asked for. | Read the masked view alone, or have the record's scope set to `full`. See [consent-scope](@/problems/consent-scope.md). |
+
 ### Other messages on the screen
 
 | Message | Cause | Do |
@@ -1260,6 +1329,9 @@ The screen: [An operator key](#an-operator-key).
 | `This vCon is no longer in the list: it was deleted, or it is past the pages read.` | After `r`, the vCon in the detail view is not among the newest 100. | Go back to the list and [read the next page](#read-the-next-page) for older vCons. |
 | `Terminal too small: 40x8 is needed. Enlarge it, or press q to quit.` | The terminal has fewer than 40 columns or 8 lines. | Enlarge the terminal. |
 | `Connecting to the server...` | The first request is out. It ends within 15 seconds. | Wait, or press `q`. |
+| `Purpose of this read, then Enter: <purpose>_` | The server refused a read for want of a purpose, and the command asks for one. What has been typed is shown before the `_`. | Type a purpose the vCon's consent record lists and press Enter: [read under consent](#read-under-consent). |
+| `A purpose is one word of 1 to 64 characters: a to z, 0 to 9, underscore, dot or hyphen.` | The text typed is not one word of those characters, so nothing was sent. | Correct it. |
+| `The consent record was not read: <reason>.` | The request for the consent record failed. The reason is one of the messages above. | Press `c` again. |
 
 ## Security
 
@@ -1268,7 +1340,7 @@ The screen: [An operator key](#an-operator-key).
 | Where is the token? | In the file `key_file` names, and in the command's locked memory while it runs. The command refuses a token file that other users can read. It never draws the token, and it takes no token from a command line or the environment. |
 | Is the server's certificate checked? | Always, against `ca`, or against the system's trusted roots without it. No setting turns the check off. |
 | What content reaches the terminal? | Until a reveal key is pressed, none. The command asks the server for the key's own description (`GET /key`), the list (`GET /vcons`: uuids, versions and times) and, for a vCon opened, its masked view (`GET /vcons/{uuid}?view=masked`), which the server sends without any name, subject, full number, address or content. A reveal key asks for the whole vCon (`GET /vcons/{uuid}?reveal=<part>`) and shows one part of it: that part is on the screen, and the whole vCon is in the command's memory until the part is drawn from it. [Keep revealed text off this machine](#keep-revealed-text-off-this-machine) says where it can stay after that. |
-| What does the audit log record? | A `key_info` record at each start, a `list` record for each page, a `read_masked` record for each vCon opened and a `reveal_<part>` record for each reveal, under the key's id, as for any client ([audit logs](@/docs/audit-logs.md#reveals)). The server's scopes and tenant bounds apply: a key sees its own tenant only. |
+| What does the audit log record? | A `key_info` record at each start, a `list` record for each page, a `read_masked` record for each vCon opened, a `reveal_<part>` record for each reveal and a `consent_read` record for each consent record shown, under the key's id, as for any client ([audit logs](@/docs/audit-logs.md#reveals)). A read the server refuses under consent is recorded as the read it was, with its status. The server's scopes and tenant bounds apply: a key sees its own tenant only. |
 | What can the key do if it leaks? | Read the tenant's vCons over the API until it is revoked. Make it with `read` alone, and revoke it as below. |
 
 ## Remove access

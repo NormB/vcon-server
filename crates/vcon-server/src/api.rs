@@ -40,7 +40,7 @@ use vcon::read::{Inspection, Rejection};
 mod consent_routes;
 mod csp_report;
 mod listen;
-mod purpose;
+pub(crate) mod purpose;
 mod renew_routes;
 mod report_gate;
 pub(crate) mod search_route;

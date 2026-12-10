@@ -541,6 +541,13 @@
               "null"
             ]
           },
+          "purpose": {
+            "description": "Why the vCon is read: one token of a-z, 0-9, underscore, dot or hyphen, 1 to 64\ncharacters, as the Purpose header of GET /vcons/{uuid}. A tenant that requires\nconsent refuses the read unless it is named and the vCon's consent record lists it\nand allows the whole vCon.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "uuid": {
             "description": "The vCon's uuid, in RFC 9562 text form.",
             "type": "string"
