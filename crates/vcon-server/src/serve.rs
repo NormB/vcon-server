@@ -19,6 +19,7 @@ use crate::datadir::{self, LockError, Work};
 use crate::envelope::{Key, KeyError};
 use crate::fs::OsFs;
 use crate::retention::Retention;
+use crate::store::ExpireReport;
 use crate::tenants::checkpoint::{StartCheck, TickReport};
 use crate::tenants::{KeyOrder, RegistryError, RotationBacklog, TenantError, Tenants, with_causes};
 use time::OffsetDateTime;
@@ -723,8 +724,10 @@ pub fn lease_for(interval: Duration) -> Duration {
     interval.saturating_mul(2).max(SHORTEST_LEASE)
 }
 
-/// One purge sweep: each tenant purges what is due under its own retention
-/// period, else `default`. A tenant that cannot be swept, such as one whose
+/// One purge sweep: each tenant that sets `live_retention` first expires
+/// the live vCons that are due under it (`Store::expire_due_until`), then
+/// purges what is due under its own retention period, else `default`. A
+/// tenant that cannot be swept, such as one whose
 /// period does not read back or that is being removed, is counted and left
 /// for the next sweep. `stopping` is asked before each tenant's step and
 /// between its items (`Store::purge_due_until`): once it answers true, the
@@ -877,13 +880,34 @@ pub fn sweep_while(
                 }
                 #[cfg(test)]
                 tenants.job_steps_for_test("purge sweep");
+                // A live vCon past its tenant's `live_retention` is deleted
+                // first, so its versions are purged below at once when the
+                // tenant's retention has passed. The setting is read afresh
+                // here and before each vCon: a change while the step runs
+                // ends it, and the next sweep applies the new one.
+                let expired = tenants.live_retention(id).and_then(|live| match live {
+                    None => Ok(Ok(ExpireReport::default())),
+                    Some(live) => {
+                        let store = tenants.store(id)?;
+                        let changed = || tenants.live_retention(id).ok() != Some(Some(live));
+                        Ok(store.expire_due_until(live, &|| stopping() || changed()))
+                    }
+                });
                 let purged = tenants.retention(id).and_then(|own| {
                     let store = tenants.store(id)?;
                     Ok(store.purge_due_until(crate::tenants::kept_for(own, default), stopping))
                 });
+                let mut swept = true;
+                match expired {
+                    Ok(Ok(done)) => report.expired += done.expired,
+                    _ => swept = false,
+                }
                 match purged {
                     Ok(Ok(done)) => report.purged += done.purged,
-                    _ => report.failed += 1,
+                    _ => swept = false,
+                }
+                if !swept {
+                    report.failed += 1;
                 }
             }
         }
@@ -891,6 +915,7 @@ pub fn sweep_while(
     }
     tracing::info!(
         purged = report.purged,
+        expired = report.expired,
         failed = report.failed,
         "purge sweep"
     );
@@ -902,6 +927,9 @@ pub fn sweep_while(
 pub struct SweepReport {
     /// Versions purged, over every tenant.
     pub purged: u64,
+    /// Live vCons expired under a tenant's `live_retention`, over every
+    /// tenant.
+    pub expired: u64,
     /// Tenants that could not be swept; they wait for the next sweep.
     pub failed: u64,
 }
@@ -1922,12 +1950,256 @@ mod tests {
                 report,
                 SweepReport {
                     purged: 2,
+                    expired: 0,
                     failed: 0
                 }
             );
             assert_eq!(kept(&f.tenants, own), 0);
             assert_eq!(kept(&f.tenants, default), 0);
             assert_eq!(kept(&f.tenants, long), 1, "seven years have not passed");
+        }
+
+        const T0: time::OffsetDateTime = datetime!(2026-10-23 12:00 UTC);
+
+        /// A vCon stored live in `id` at the clock's time.
+        fn live(tenants: &Tenants, id: TenantId, uuid: &str) -> Uuid {
+            let store = tenants.store(id).expect("its store");
+            let (found, body) = vcon(uuid, "live");
+            store.create(&CALLER, &found, &body).expect("stored");
+            found.uuid
+        }
+
+        fn is_live(tenants: &Tenants, id: TenantId, uuid: Uuid) -> bool {
+            let store = tenants.store(id).expect("its store");
+            store.get(&CALLER, uuid).is_ok()
+        }
+
+        fn set_live_retention(tenants: &Tenants, id: TenantId, period: &str) {
+            tenants
+                .set_settings(
+                    Actor::Cli,
+                    id,
+                    &serde_json::json!({ "live_retention": period }),
+                )
+                .expect("set");
+        }
+
+        fn expired_by(f: &crate::tenants::Fixture, at: time::OffsetDateTime) -> u64 {
+            f.clock.set(at);
+            let report = sweep(&f.tenants, Retention::Years(7), &|| false);
+            assert_eq!(report.failed, 0, "swept");
+            report.expired
+        }
+
+        #[test]
+        fn a_tenant_with_the_setting_off_is_never_touched() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "off", None).expect("made");
+            let uuid = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000001");
+
+            assert_eq!(
+                expired_by(&f, T0 + time::Duration::days(20_000)),
+                0,
+                "fifty years on"
+            );
+            assert!(is_live(&f.tenants, id, uuid), "a live vCon is never purged");
+
+            set_live_retention(&f.tenants, id, "off");
+            assert_eq!(
+                expired_by(&f, T0 + time::Duration::days(20_001)),
+                0,
+                "off set explicitly is off"
+            );
+            assert!(is_live(&f.tenants, id, uuid), "still live");
+        }
+
+        #[test]
+        fn turning_the_setting_on_expires_nothing_until_a_full_period_has_passed() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "on", None).expect("made");
+            let uuid = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000001");
+            // The vCon is more than a year old when the setting is set.
+            let set_at = T0 + time::Duration::days(400);
+            f.clock.set(set_at);
+            set_live_retention(&f.tenants, id, "30d");
+
+            assert_eq!(expired_by(&f, set_at), 0, "not at once");
+            assert_eq!(
+                expired_by(
+                    &f,
+                    set_at + time::Duration::days(30) - time::Duration::seconds(1)
+                ),
+                0,
+                "not a second before the period"
+            );
+            assert!(is_live(&f.tenants, id, uuid), "kept");
+            assert_eq!(
+                expired_by(&f, set_at + time::Duration::days(30)),
+                1,
+                "one period after it was set"
+            );
+            assert!(!is_live(&f.tenants, id, uuid), "expired");
+            assert_eq!(
+                expired_by(&f, set_at + time::Duration::days(31)),
+                0,
+                "a sweep again finds nothing"
+            );
+        }
+
+        #[test]
+        fn a_changed_period_restarts_the_floor_and_the_same_one_does_not() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "change", None).expect("made");
+            let uuid = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000001");
+            let set_at = T0 + time::Duration::days(400);
+            f.clock.set(set_at);
+            set_live_retention(&f.tenants, id, "30d");
+
+            // The same period again, 20 days in: no change.
+            f.clock.set(set_at + time::Duration::days(20));
+            set_live_retention(&f.tenants, id, "30d");
+            // A longer one, 25 days in: a change, from then on.
+            f.clock.set(set_at + time::Duration::days(25));
+            set_live_retention(&f.tenants, id, "60d");
+
+            assert_eq!(
+                expired_by(&f, set_at + time::Duration::days(84)),
+                0,
+                "60 days after the change are not over"
+            );
+            assert!(is_live(&f.tenants, id, uuid), "kept");
+            assert_eq!(
+                expired_by(&f, set_at + time::Duration::days(85)),
+                1,
+                "60 days after the change"
+            );
+        }
+
+        #[test]
+        fn a_held_vcon_is_kept_and_a_renewed_one_restarts() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "held", None).expect("made");
+            let held = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000001");
+            let renewed = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000002");
+            let plain = live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000003");
+            let store = f.tenants.store(id).expect("its store");
+            store.set_hold(&CALLER, held, true).expect("held");
+            set_live_retention(&f.tenants, id, "30d");
+            f.clock.set(T0 + time::Duration::days(20));
+            store.renew(&CALLER, renewed).expect("renewed");
+
+            assert_eq!(
+                expired_by(&f, T0 + time::Duration::days(30)),
+                1,
+                "only the one neither held nor renewed"
+            );
+            assert!(is_live(&f.tenants, id, held), "held");
+            assert!(is_live(&f.tenants, id, renewed), "renewed");
+            assert!(!is_live(&f.tenants, id, plain), "plain");
+            assert_eq!(
+                expired_by(&f, T0 + time::Duration::days(50)),
+                1,
+                "the renewed one, a period after its renewal"
+            );
+            assert!(is_live(&f.tenants, id, held), "held for ever");
+        }
+
+        #[test]
+        fn an_expired_vcon_is_purged_by_the_tenants_retention_in_the_same_sweep() {
+            let f = fixture();
+            let id = f
+                .tenants
+                .create(Actor::Cli, "short", Some(Retention::Days(1)))
+                .expect("made");
+            let long = f
+                .tenants
+                .create(Actor::Cli, "long", Some(Retention::Years(7)))
+                .expect("made");
+            live(&f.tenants, id, "0199e5c6-0d7a-7c11-8000-000000000001");
+            live(&f.tenants, long, "0199e5c6-0d7a-7c11-8000-000000000002");
+            set_live_retention(&f.tenants, id, "30d");
+            set_live_retention(&f.tenants, long, "30d");
+            f.clock.set(T0 + time::Duration::days(30));
+
+            let report = sweep(&f.tenants, Retention::Years(7), &|| false);
+
+            assert_eq!(
+                report,
+                SweepReport {
+                    purged: 1,
+                    expired: 2,
+                    failed: 0
+                },
+                "both expired; the version of the short retention is purged at once"
+            );
+            assert_eq!(kept(&f.tenants, id), 0, "nothing left");
+            assert_eq!(
+                kept(&f.tenants, long),
+                1,
+                "hidden until its retention passes"
+            );
+            let records = f.tenants.store(long).expect("its store").records();
+            let expire = records
+                .iter()
+                .find(|r| r["action"] == "expire")
+                .expect("an expire record");
+            assert_eq!(expire["actor"], "sweep", "by the sweep");
+        }
+
+        #[test]
+        fn a_tenant_whose_settings_do_not_read_back_expires_nothing_and_is_counted() {
+            let f = fixture();
+            let damaged = f.tenants.create(Actor::Cli, "damaged", None).expect("made");
+            let fine = f.tenants.create(Actor::Cli, "fine", None).expect("made");
+            let one = live(&f.tenants, damaged, "0199e5c6-0d7a-7c11-8000-000000000001");
+            let two = live(&f.tenants, fine, "0199e5c6-0d7a-7c11-8000-000000000002");
+            f.tenants
+                .put_setting_unseen_for_test(damaged, "live_retention", "1d");
+            set_live_retention(&f.tenants, fine, "1d");
+            f.clock.set(T0 + time::Duration::days(2));
+
+            let report = sweep(&f.tenants, Retention::Years(7), &|| false);
+
+            assert_eq!(report.failed, 1, "the damaged tenant");
+            assert_eq!(report.expired, 1, "the other tenant is swept");
+            assert!(is_live(&f.tenants, damaged, one), "nothing of it expired");
+            assert!(!is_live(&f.tenants, fine, two), "expired");
+        }
+
+        #[test]
+        fn a_change_of_the_setting_while_a_step_runs_ends_it() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "moving", None).expect("made");
+            for n in 1..=3 {
+                live(
+                    &f.tenants,
+                    id,
+                    &format!("0199e5c6-0d7a-7c11-8000-00000000000{n}"),
+                );
+            }
+            set_live_retention(&f.tenants, id, "1d");
+            f.clock.set(T0 + time::Duration::days(2));
+            let asked = AtomicUsize::new(0);
+            // The stop test is asked before the tenant, then before the
+            // second vCon: the administrator lengthens the period there.
+            let stopping = || {
+                if asked.fetch_add(1, Ordering::SeqCst) == 1 {
+                    set_live_retention(&f.tenants, id, "30d");
+                }
+                false
+            };
+
+            let report = sweep(&f.tenants, Retention::Years(7), &stopping);
+
+            assert_eq!(
+                report.expired, 1,
+                "the first vCon, judged by the old setting"
+            );
+            assert_eq!(
+                expired_by(&f, T0 + time::Duration::days(3)),
+                0,
+                "the new setting holds the rest a full period from the change"
+            );
         }
 
         #[test]
@@ -1957,6 +2229,7 @@ mod tests {
                 ),
                 Some(SweepReport {
                     purged: 1,
+                    expired: 0,
                     failed: 0
                 }),
                 "one process: it always holds the lease"
@@ -2224,6 +2497,7 @@ mod tests {
                 report,
                 SweepReport {
                     purged: 1,
+                    expired: 0,
                     failed: 1
                 }
             );

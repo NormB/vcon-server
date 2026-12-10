@@ -1,0 +1,15 @@
+-- Schema version 20: when each uuid was last renewed.
+--
+-- vcon.vcon gains renewed_at, the time (nanoseconds since the epoch, as
+-- stored_at and deleted_at are) the uuid's vCon was last renewed by
+-- POST /vcons/{uuid}/renew, or restored. It is a time and nothing a
+-- tenant wrote, so it is in the clear, as the row's other times are. NULL
+-- means the uuid was never renewed, which is every uuid there is: no row
+-- is read or rewritten, so the time of this migration does not grow with
+-- the tenant.
+--
+-- The time lives and dies with the vCon's row: a purge deletes the row
+-- and the time with it. The application role's grant on the table is the
+-- whole table's, so it reads and changes the column as it does the
+-- others; nothing else needs granting.
+ALTER TABLE vcon.vcon ADD COLUMN renewed_at bigint;

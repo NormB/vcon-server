@@ -70,6 +70,7 @@ group = "reference"
 | `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
 | `PUT /vcons/{uuid}/consent` | `write` | a JSON record: `purposes`, `scope`, optional `expires_at` and `granted_by` | `200` with the record as kept; it replaces any record and clears a revocation |
 | `DELETE /vcons/{uuid}/consent` | `write` | | `204`; the record stays, with `revoked_at` set; `404` when the vCon has none |
+| `POST /vcons/{uuid}/renew` | `write` | | `204`; the vCon's renewal time is now, see [renewing](#renewing-a-vcon); `404` for a uuid never stored, `410` for one deleted or expired |
 
 Request media types: `application/vcon`, `application/vcon+gzip`,
 `application/json`, or none. What is checked, and the refusals, are on
@@ -187,6 +188,25 @@ curl "https://vcon.example.com/vcons/$UUID?view=masked" \
 
 The check reads the record, then the vCon is read. A record revoked
 between the two does not stop the read already past the check.
+
+### Renewing a vCon
+
+`POST /vcons/{uuid}/renew` needs the `write` scope and no body, and answers
+`204`. It sets the vCon's renewal time to now, so a tenant that sets
+[`live_retention`](@/docs/retention-and-holds.md#expiry-of-live-vcons) has the
+vCon expire one full period after now at the earliest. The renewal is
+metadata beside the vCon, as a consent record is: it makes no version,
+changes no `ETag` and no sealed body, and a purge removes it with the vCon. A
+uuid never stored is [`not-found`](@/problems/not-found.md) (404); a deleted,
+expired or purged one is [`gone`](@/problems/gone.md) (410). A tenant that has
+not set `live_retention` can renew too; nothing expires for it. Each call is
+recorded as `renew`, a refused one too. The sweep's expiry of a vCon is
+recorded as `expire`, with the actor `sweep`.
+
+```sh
+# Keep a vCon for another period; the log records renew
+curl -X POST https://vcon.example.com/vcons/$UUID/renew -H "Authorization: Bearer $KEY"
+```
 
 ### Listing
 
@@ -452,7 +472,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), and `analysis_sources` (`"off"` or `"require"`) |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), and `live_retention` (`"off"` or a period such as `"90d"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |

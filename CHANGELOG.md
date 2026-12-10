@@ -56,11 +56,29 @@ All notable changes to this project are recorded here. The format follows
     `Unsourced` or, for an encrypted one, `Unreadable`.
   - Limit: A signed vCon is read, not verified.
 
+- **A tenant setting that expires live vCons: `live_retention`.**
+  - Effect: With a period set, the sweep deletes a live vCon that long after
+    its latest store, renewal or change of the setting; recorded `expire`.
+  - Do: A tenant administrator sets `live_retention` to `7y`, `18m` or
+    `90d` with `PUT /tenant/settings`; `off` is the default.
+  - Limit: Nothing expires until one full period after it is set; a held
+    vCon never does; a change applies at the next sweep.
+  - Docs:
+    [Retention](https://vcon-server.com/docs/retention-and-holds/#expiry-of-live-vcons)
+
+- **A route to renew a live vCon: `POST /vcons/{uuid}/renew`.**
+  - Effect: It starts the vCon's `live_retention` period again; no new
+    version, the same `ETag`; recorded as `renew`.
+  - Do: Call it with a `write` key; an unknown uuid is 404, a deleted or
+    expired one 410.
+  - Docs:
+    [Renewing a vCon](https://vcon-server.com/docs/http-api/#renewing-a-vcon)
+
 ### Changed
 
-- **The catalogs move to schema version 14, PostgreSQL to version 19.**
-  - Effect: Each tenant catalog gains a column for the consent record, empty
-    for every vCon there is; no row is rewritten.
+- **The catalogs move to schema version 15, PostgreSQL to version 20.**
+  - Effect: Each tenant catalog gains columns for the consent record and the
+    renewal time, empty for every vCon there is; no row is rewritten.
   - Do: On PostgreSQL, run `vcon-server migrate` before any server starts.
   - Limit: Release 0.4.22 and earlier refuse a catalog or database that this
     build has opened.

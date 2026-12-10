@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"analysis_sources":"off","consent_required":false,"masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
+{"analysis_sources":"off","consent_required":false,"live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -81,6 +81,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `session.absolute_seconds` | 300 to 28800 | 28800 | how long a session lasts at most |
 | `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists |
 | `analysis_sources` | `off` or `require` | `off` | whether storing a vCon needs each `analysis` entry to name its `dialog` and `vendor` |
+| `live_retention` | `off`, or a period such as `7y`, `18m` or `90d` | `off` | whether the purge sweep expires a live vCon that has not been renewed for that period |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -108,6 +109,23 @@ unless every entry of its `analysis` has a `dialog` and a `vendor`; see
 already stored is not changed. A change is in force at once on the server
 that took it, and within about 10 seconds on another that shares the
 registry, as for `consent_required`.
+
+`live_retention` makes live vCons expire, which no other setting does. While
+it is `off`, a live vCon is kept for ever. Set to a period such as `7y`,
+`18m` or `90d`, each live vCon expires when that period has passed since the
+latest of its current version's store time, its last renewal
+(`POST /vcons/{uuid}/renew`) and the time the setting was set or last
+changed. The last makes turning it on safe: **nothing expires until one full
+period after the setting was set**, however old the tenant's vCons are, and a
+change to another period counts from the change. The purge sweep deletes an
+expired vCon as `DELETE /vcons/{uuid}` does and records `expire`; a vCon under
+a legal hold never expires. A period of zero is refused. What it means with
+the tenant's own `retention`, the renewal and the limits are in
+[expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
+Unlike the two settings above, it is not carried in the table of limits the
+requests read: the sweep reads it from the registry, so a change is in force
+at the next sweep, up to `purge_interval` later. A tenant whose stored
+settings cannot be read expires nothing.
 
 ## Change settings
 
@@ -398,7 +416,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
 - **`422` [`bad-setting`](@/problems/bad-setting.md):** the body names a
   setting outside the table above, gives a masking setting something other
   than `true` or `false`, `analysis_sources` something other than `off` or
-  `require`, gives a limit outside its bounds, or would leave
+  `require`, `live_retention` something other than `off` or a period of
+  `1` or more followed by `y`, `m` or `d`, gives a limit outside its bounds, or would leave
   `session.idle_seconds` above `session.absolute_seconds`. To raise both
   limits, send both in one request.
 - **`422` [`bad-scopes`](@/problems/bad-scopes.md):** the key asked for
@@ -419,7 +438,7 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   JSON, or a key's body lacks `scopes` or `label`.
 - **`key create` refuses `--scope tenant_admin`:** the binary
   is release 0.4.3 or older.
-- **`the registry cannot be opened: … schema version 14 is not one this
+- **`the registry cannot be opened: … schema version 15 is not one this
   build knows`:** an older binary is reading a data directory that a newer
   one has opened; the number is the schema version the newer one wrote. See
   [go back to the old version](@/docs/upgrading.md#go-back-to-the-old-version).

@@ -2061,6 +2061,7 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "leaf", 18),
     ("admin_audit", "closes", 18),
     ("vcon", "consent_sealed", 19),
+    ("vcon", "renewed_at", 20),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2183,8 +2184,13 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        column_plant("vcon", "renewed_at"),
+        "the column of the build's last migration, version 20, which makes no table"
+    );
+    assert_eq!(
+        last_migration_plant(19),
         column_plant("vcon", "consent_sealed"),
-        "the column of the build's last migration, version 19, which makes no table"
+        "version 19's column, which makes no table either"
     );
     assert_eq!(
         last_migration_plant(18),

@@ -72,6 +72,8 @@ action through MCP is recorded as its HTTP route records it.
 | `consent_set` | a vCon's [consent record](@/docs/http-api.md#consent-records) set or replaced (`PUT /vcons/{uuid}/consent`); the record is not in the log | the tenant's |
 | `consent_revoke` | a vCon's consent record revoked (`DELETE /vcons/{uuid}/consent`) | the tenant's |
 | `consent_read` | a vCon's consent record read (`GET /vcons/{uuid}/consent`) | the tenant's |
+| `renew` | a live vCon renewed (`POST /vcons/{uuid}/renew`), so its `live_retention` period starts again; a refused call is recorded too | the tenant's |
+| `expire` | a live vCon expired by the purge sweep under the tenant's [`live_retention`](@/docs/retention-and-holds.md#expiry-of-live-vcons) and deleted as `DELETE /vcons/{uuid}` deletes it (actor `sweep`) | the tenant's |
 | `audit_read` | a page of a log read over HTTPS or MCP (`GET /audit`, `GET /admin/audit`) | the log read |
 | `retention` | the tenant's retention period changed, copied from the admin log's `tenant_retention` | the tenant's |
 | `metadata` | the tenant's metadata level changed, copied from the admin log's `tenant_metadata` | the tenant's |

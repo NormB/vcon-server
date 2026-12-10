@@ -186,7 +186,8 @@ impl Store {
         let mut tx = self.catalog.immediate()?;
         // The writes go in a part of their own, so a failure undoes them
         // and still leaves the record.
-        let answer = in_part(&mut tx, |tx| restored(tx, uuid))?;
+        let now = self.now_in(tx.as_mut())?;
+        let answer = in_part(&mut tx, |tx| restored(tx, uuid, now))?;
         let entry = Entry {
             actor: Actor::Key(who.key),
             action: Action::Restore,
@@ -235,7 +236,10 @@ fn in_part<T>(
     Ok(answer)
 }
 
-fn restored(tx: &mut Tx, uuid: Uuid) -> Result<VersionId, StoreError> {
+/// Restores `uuid`'s latest version. The restore counts as a renewal at
+/// `now`: a vCon the sweep expired is not expired again at its next run
+/// for the age its version already had.
+fn restored(tx: &mut Tx, uuid: Uuid, now: i64) -> Result<VersionId, StoreError> {
     match standing(tx, uuid)? {
         Standing::Purged => return Err(StoreError::Gone),
         Standing::Absent => return Err(StoreError::NotFound),
@@ -245,6 +249,7 @@ fn restored(tx: &mut Tx, uuid: Uuid) -> Result<VersionId, StoreError> {
     let version = latest(tx, uuid)?;
     tx.unhide(version)?;
     tx.undelete(uuid, version)?;
+    tx.set_renewed_at(uuid, now)?;
     Ok(version)
 }
 

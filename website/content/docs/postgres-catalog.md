@@ -493,7 +493,7 @@ Release 0.4.5 and the releases before it leave the schema at version 6.
 Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, releases 0.4.20 to 0.4.22 make version 18, and
-this release makes version 19, so a database that any of
+this release makes version 20, so a database that any of
 them migrated
 needs the command once more, with the new binary and before any server
 starts:
@@ -504,13 +504,13 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml
 ```
 
 ```text
-{"from":6,"message":"schema version 6 to schema version 19","migrated":true,"to":19}
+{"from":6,"message":"schema version 6 to schema version 20","migrated":true,"to":20}
 ```
 
 From version 13 the line says `"from":13`, from version 14 `"from":14`,
 from version 15 `"from":15`, from version 16 `"from":16`, and from version
 18 `"from":18`. Until then a server stops with `the database schema is
-version 6, older than this binary's 19: run vcon-server migrate`.
+version 6, older than this binary's 20: run vcon-server migrate`.
 
 ### Schema versions
 
@@ -770,6 +770,15 @@ the uuid's row: a purge deletes the row and the record with it, and a
 re-seal of the tenant's uuids (`vcon-server rekey tenant`) seals the
 record again with the row's new MAC. `vcon_app` reads and changes the
 column as it does the others of the table.
+
+Version 20 adds the column `renewed_at` to `vcon`: when the uuid was last
+renewed (`POST /vcons/{uuid}/renew`) or restored, in nanoseconds since the
+epoch as `stored_at` and `deleted_at` are, so it is in the clear, as the
+row's other times are. NULL means never renewed, which is every uuid there
+is, so the migration reads and rewrites no row, and its time does not grow
+with a tenant. The time is part of the uuid's row: a purge deletes the row
+and the time with it. `vcon_app` reads and changes the column as it does
+the others of the table.
 
 The audit key does not rotate with the tenant key: a rotation seals the
 same audit key under the new catalog key and changes no audit record.
@@ -1241,8 +1250,8 @@ primary in `hosts`; a standby before it is passed over.
 
 ```text
 vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database has no vCon schema: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 19: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 20, this binary 19): upgrade this server
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 20: run vcon-server migrate
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 21, this binary 20): upgrade this server
 ```
 
 Run `vcon-server migrate` with `vcon_migrate`'s configuration, or upgrade
@@ -1323,7 +1332,7 @@ the servers' lock for itself, and a server of a later release, which
 shares that lock with the other servers, is refused with the first
 message. In practice the version is checked first: that database is at
 schema version 14, so a server of this release is refused with
-`the database schema is version 14, older than this binary's 19: run vcon-server migrate`,
+`the database schema is version 14, older than this binary's 20: run vcon-server migrate`,
 and `migrate` is refused with the fourth message while the earlier
 server runs. Stop every server of the earlier release,
 run `migrate`, and start the servers of this release. An earlier

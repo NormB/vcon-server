@@ -25,10 +25,24 @@ use crate::envelope::Key;
 /// version 13 ([`AUDIT_TREE_VERSION`]) added to every audit log the hash
 /// tree: each record's place and leaf, the place a record closes, and the
 /// table of where the tree started; version 14 ([`CONSENT_VERSION`]) added
-/// each uuid's consent record to a tenant catalog's vcon table. A build
+/// each uuid's consent record to a tenant catalog's vcon table; version 15
+/// ([`RENEWED_VERSION`]) added when each uuid was last renewed. A build
 /// refuses every version it does not know, so a catalog this build has
 /// opened is refused by release 0.4.22 and earlier.
-pub const SCHEMA_VERSION: i64 = CONSENT_VERSION;
+pub const SCHEMA_VERSION: i64 = RENEWED_VERSION;
+
+/// The schema version that added when each uuid was last renewed. One
+/// constant, so the version can be renumbered in one place when another
+/// change takes this number first.
+pub const RENEWED_VERSION: i64 = 15;
+
+/// Brings a tenant catalog's vcon table from version 14 to 15: when each
+/// uuid was last renewed, nanoseconds since the epoch as the table's other
+/// times are, NULL for every uuid there is: none was renewed. The row's own
+/// removal, at a purge, removes the time.
+const VCON_RENEWED: &str = "
+ALTER TABLE vcon ADD COLUMN renewed_at INTEGER;
+";
 
 /// The schema version that added each uuid's consent record. One
 /// constant, so the version can be renumbered in one place when another
@@ -572,6 +586,9 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if from < CONSENT_VERSION && has("vcon")? {
                 tx.execute_batch(VCON_CONSENT)?;
             }
+            if from < RENEWED_VERSION && has("vcon")? {
+                tx.execute_batch(VCON_RENEWED)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -805,6 +822,9 @@ mod v13_tests;
 
 #[cfg(test)]
 mod v14_tests;
+
+#[cfg(test)]
+mod v15_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

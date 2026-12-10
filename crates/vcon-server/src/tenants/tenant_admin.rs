@@ -25,7 +25,8 @@ use crate::backend::TenantRow;
 use crate::clock::{from_nanos, nanos};
 use crate::ids::{KeyId, TenantId, UserId};
 use crate::roles::{Role, Roles};
-use crate::settings::{self, Settings};
+use crate::settings::{self, LiveRetention, Settings};
+use crate::store::Live;
 
 /// One membership in a tenant, as the tenant's administrator sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +176,10 @@ impl Tenants {
                 return Err(TenantError::BadSetting(error));
             }
         };
+        // A new `live_retention` counts from this write, by the registry's
+        // clock, as the stored times of a tenant's vCons count by theirs.
+        let now = self.now_in(tx.as_mut())?;
+        let (after, changes) = after.stamped(changes, now);
         for (name, value) in &changes {
             match value {
                 Some(value) => tx.put_setting(tenant, name.as_str(), &value.text())?,
@@ -190,6 +195,31 @@ impl Tenants {
             table.put_analysis_sources(tenant, after.analysis_sources());
         }
         Ok(after)
+    }
+
+    /// The tenant's `live_retention` in force, None while it is off. Read
+    /// afresh from the registry for the server's own use, the purge sweep's,
+    /// so nothing is recorded and no request pays for it.
+    ///
+    /// # Errors
+    ///
+    /// The registry could not be read, or the tenant's stored settings do
+    /// not read back: a tenant whose settings are damaged expires nothing.
+    pub fn live_retention(&self, tenant: TenantId) -> Result<Option<Live>, TenantError> {
+        let rows = self.registry.snapshot()?.settings(tenant)?;
+        let settings = Settings::stored(&rows).ok_or(TenantError::Io)?;
+        match settings.live_retention() {
+            LiveRetention::Off => Ok(None),
+            LiveRetention::After {
+                period,
+                since: Some(since),
+            } => Ok(Some(Live {
+                period,
+                since: from_nanos(since).ok_or(TenantError::Io)?,
+            })),
+            // Stored rows always carry the time.
+            LiveRetention::After { since: None, .. } => Err(TenantError::Io),
+        }
     }
 
     /// Makes a key for the tenant with the default life, as

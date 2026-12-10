@@ -36,6 +36,9 @@ mod consent;
 #[cfg(test)]
 mod consent_tests;
 mod examine;
+mod expire;
+#[cfg(test)]
+mod expire_tests;
 mod export;
 mod group;
 #[cfg(test)]
@@ -75,6 +78,7 @@ mod wrap_reserve_tests;
 
 pub use backup::{BackupError, Copied, TRIES};
 pub use examine::{Examination, ExamineError};
+pub use expire::{ExpireReport, Live};
 pub use export::KeptVersion;
 pub use legal::{Legal, VersionInfo};
 pub(crate) use list::time_bound;
