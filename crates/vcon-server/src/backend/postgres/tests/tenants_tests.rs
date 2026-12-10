@@ -977,6 +977,7 @@ mod on_a_server {
             crate::serve::lead_sweep(&first, Retention::Days(1), ttl, &|| false),
             Some(crate::serve::SweepReport {
                 purged: 1,
+                expired: 0,
                 failed: 0
             }),
             "the first leads and purges"
@@ -1604,6 +1605,7 @@ mod on_a_server {
             crate::serve::lead_sweep(&first, Retention::Days(1), ttl, &|| false),
             Some(crate::serve::SweepReport {
                 purged: 1,
+                expired: 0,
                 failed: 0
             }),
             "granted again, the sweep runs"
@@ -1778,6 +1780,7 @@ mod on_a_server {
             crate::serve::lead_sweep(&first, Retention::Days(1), ttl, &|| false),
             Some(crate::serve::SweepReport {
                 purged: 0,
+                expired: 0,
                 failed: 1
             }),
             "the recovery's failure is counted"

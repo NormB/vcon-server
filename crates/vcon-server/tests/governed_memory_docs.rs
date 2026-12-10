@@ -25,6 +25,8 @@ const ENFORCEMENT: &str = "consent_required";
 /// What the page lists as not built about consent: the purpose of a read
 /// in the audit record.
 const UNBUILT_CONSENT: &str = "purpose in the audit record";
+/// The tenant setting that makes a live vCon expire.
+const EXPIRY: &str = "live_retention";
 /// The name a mark of human review would carry. The page says nothing marks
 /// an insight as reviewed, and no source may name such a mark.
 const HUMAN_REVIEW: &str = "human_review";
@@ -230,6 +232,57 @@ fn consent_is_enforced_and_the_page_names_what_is_not_built() {
     assert!(
         sources.iter().any(|file| read(file).contains(ENFORCEMENT)),
         "no source names {ENFORCEMENT}, and the page says a read needs consent"
+    );
+}
+
+#[test]
+fn a_live_vcon_expires_only_when_a_tenant_asks_and_the_page_says_so() {
+    let page = read(&root().join(PAGE));
+    let rows = rows(&page);
+    let row = rows
+        .iter()
+        .find(|row| row[1].contains(&format!("`{EXPIRY}`")))
+        .unwrap_or_else(|| panic!("{TABLE_HEADING:?} has no row for `{EXPIRY}`"));
+    assert_eq!(
+        code_spans(&row[2]),
+        ["expire", "renew", "purge", "hold"],
+        "the audit actions of an expiry, its renewal and what bounds it"
+    );
+    let claims = row[1].to_lowercase();
+    let claims = claims.split_whitespace().collect::<Vec<_>>().join(" ");
+    for claim in [
+        "opt-in and per tenant",
+        "`post /vcons/{uuid}/renew`",
+        "expires nothing until one full period has passed",
+        "legal hold never expires",
+        "in force at the next sweep",
+    ] {
+        assert!(
+            claims.contains(claim),
+            "the row for `{EXPIRY}` no longer says {claim:?}"
+        );
+    }
+    let gaps = section(&page, GAPS_HEADING).join("\n").to_lowercase();
+    let gaps = gaps.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        !gaps.contains("has no renewal"),
+        "{GAPS_HEADING:?} still says a vCon has no renewal"
+    );
+    for claim in [
+        "expiry by default",
+        "only for a tenant that sets `live_retention`",
+        "off while unset",
+    ] {
+        assert!(
+            gaps.contains(claim),
+            "{GAPS_HEADING:?} no longer says {claim:?}"
+        );
+    }
+    let mut sources = Vec::new();
+    collect(&root().join("crates"), &mut sources);
+    assert!(
+        sources.iter().any(|file| read(file).contains(EXPIRY)),
+        "no source names {EXPIRY}, and the page says a live vCon can expire"
     );
 }
 

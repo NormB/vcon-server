@@ -505,7 +505,7 @@ ADDED = {
     "406": {("POST", "/mcp")},
     # A deleted or purged vCon is gone, for any valid uuid of the path.
     "410": {("GET", "/vcons/{uuid}/consent"), ("PUT", "/vcons/{uuid}/consent"),
-            ("DELETE", "/vcons/{uuid}/consent")},
+            ("DELETE", "/vcons/{uuid}/consent"), ("POST", "/vcons/{uuid}/renew")},
     # The 16 KiB limit of a CSP report body (csp_report.rs BODY_LIMIT).
     "413": {("POST", "/console/csp-report")},
     # A JSON-RPC message's own rules, which the MCP tests hold.
@@ -582,6 +582,16 @@ class Settings(unittest.TestCase):
             self.assertIn("410", got, f"{label}: 410 may answer valid data")
             self.assertIn("410", DOC["paths"]["/vcons/{uuid}/consent"][name.lower()]["responses"],
                           f"{label}: the document lists 410")
+
+    def test_the_renew_route_may_answer_410_for_a_vcon_that_is_gone(self):
+        # A uuid the run deleted, or that expired, is 410: the vCon's state.
+        label = "POST /vcons/{uuid}/renew"
+        entries = [e for e in self.config()["operations"] if e["include-name"] == label]
+        self.assertEqual(len(entries), 1, f"{label}: one entry")
+        got = entries[0]["checks"]["positive_data_acceptance"]["expected-statuses"]
+        self.assertIn("410", got, f"{label}: 410 may answer valid data")
+        self.assertIn("410", DOC["paths"]["/vcons/{uuid}/renew"]["post"]["responses"],
+                      f"{label}: the document lists 410")
 
     def test_every_check_is_enabled_by_the_file(self):
         self.assertIs(self.config()["checks"]["enabled"], True, "every check, as --checks all did")

@@ -35,6 +35,18 @@ impl Retention {
         }
     }
 
+    /// A span no longer than this period is after any time: a time and a
+    /// span apart by less than this is not yet a period apart. Calendar
+    /// months are at least 28 days and years at least 365.
+    #[must_use]
+    pub fn shortest(self) -> Duration {
+        match self {
+            Retention::Days(n) => Duration::days(i64::from(n)),
+            Retention::Months(n) => Duration::days(i64::from(n) * 28),
+            Retention::Years(n) => Duration::days(i64::from(n) * 365),
+        }
+    }
+
     /// The time this period after `at`, in UTC, or None if that is past
     /// the last time this build can hold.
     #[must_use]

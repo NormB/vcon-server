@@ -14,11 +14,14 @@
 //! one, `consent_required` (whether a read of a vCon needs a consent
 //! record and a purpose; off while unset), and `analysis_sources` (`off`
 //! while unset, or `require`: whether storing a vCon needs each insight to
-//! name its dialog and vendor).
+//! name its dialog and vendor), and `live_retention` (`off` while unset, or
+//! a period such as `7y`, `18m` or `90d`: how long a live vCon lives
+//! without a renewal).
 
 use std::fmt;
 use std::ops::RangeInclusive;
 
+use crate::retention::Retention;
 use crate::roles::{Role, Roles};
 
 /// The bounds of `session.idle_seconds`: one minute to 15 minutes, which
@@ -48,6 +51,89 @@ pub enum Name {
     /// dialogs it came from and its vendor (`api::check_sources`). A
     /// [`Sources`], `off` while unset.
     AnalysisSources,
+    /// How long a live vCon lives without a renewal: the purge sweep
+    /// expires one older than this (`store::expire`). A
+    /// [`LiveRetention`], `off` while unset.
+    LiveRetention,
+}
+
+/// What `live_retention` holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LiveRetention {
+    /// No live vCon expires.
+    #[default]
+    Off,
+    /// A live vCon expires one `period` after the latest of its current
+    /// version's store time, its last renewal and `since`.
+    After {
+        /// How long a live vCon lives, counted as a retention period is.
+        period: Retention,
+        /// When the period was set or last changed, nanoseconds since the
+        /// epoch by the registry's clock. None in a change not yet made:
+        /// [`Settings::stamped`] puts the time of the write in it.
+        since: Option<i64>,
+    },
+}
+
+impl LiveRetention {
+    /// The value as a body and an answer write it: `off`, or the period.
+    /// The time it was set is not part of it.
+    #[must_use]
+    fn shown(self) -> String {
+        match self {
+            LiveRetention::Off => "off".to_owned(),
+            LiveRetention::After { period, .. } => period.to_string(),
+        }
+    }
+
+    /// The value as the registry's row writes it: `off`, or the period, `@`
+    /// and the time it was set.
+    fn row(self) -> String {
+        match self {
+            LiveRetention::After {
+                period,
+                since: Some(since),
+            } => format!("{period}@{since}"),
+            _ => self.shown(),
+        }
+    }
+
+    /// The value a body writes: `off` or a period that is not zero, with
+    /// the time it was set not yet known. A period of zero would expire
+    /// every vCon at the next sweep, which no setting can ask for.
+    fn written(text: &str) -> Option<LiveRetention> {
+        if text == "off" {
+            return Some(LiveRetention::Off);
+        }
+        let period = Retention::parse(text)?;
+        let zero = matches!(
+            period,
+            Retention::Years(0) | Retention::Months(0) | Retention::Days(0)
+        );
+        (!zero).then_some(LiveRetention::After {
+            period,
+            since: None,
+        })
+    }
+
+    /// The value a stored row holds: [`LiveRetention::row`] read back.
+    fn stored(text: &str) -> Option<LiveRetention> {
+        if text == "off" {
+            return Some(LiveRetention::Off);
+        }
+        let (period, since) = text.split_once('@')?;
+        let LiveRetention::After { period, .. } = LiveRetention::written(period)? else {
+            return None;
+        };
+        let leading_zero = since.len() > 1 && since.starts_with('0');
+        if leading_zero || !since.bytes().all(|d| d.is_ascii_digit()) {
+            return None;
+        }
+        Some(LiveRetention::After {
+            period,
+            since: Some(since.parse().ok()?),
+        })
+    }
 }
 
 /// What `analysis_sources` holds.
@@ -87,6 +173,8 @@ pub enum Value {
     Seconds(u32),
     /// `analysis_sources`'s value.
     Sources(Sources),
+    /// `live_retention`'s value.
+    Live(LiveRetention),
 }
 
 /// Why a change to the settings was refused.
@@ -121,7 +209,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 10] = [
+    pub const ALL: [Name; 11] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -132,6 +220,7 @@ impl Name {
         Name::SessionAbsolute,
         Name::ConsentRequired,
         Name::AnalysisSources,
+        Name::LiveRetention,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -149,6 +238,7 @@ impl Name {
             Name::SessionAbsolute => "session.absolute_seconds",
             Name::ConsentRequired => "consent_required",
             Name::AnalysisSources => "analysis_sources",
+            Name::LiveRetention => "live_retention",
         }
     }
 
@@ -161,7 +251,10 @@ impl Name {
     /// The bounds of a limit; None for a name that is not one.
     fn bounds(self) -> Option<RangeInclusive<u32>> {
         match self {
-            Name::Masking(_) | Name::ConsentRequired | Name::AnalysisSources => None,
+            Name::Masking(_)
+            | Name::ConsentRequired
+            | Name::AnalysisSources
+            | Name::LiveRetention => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -173,6 +266,7 @@ impl Name {
     pub fn read(self, text: &str) -> Option<Value> {
         let value = match self.bounds() {
             None if self == Name::AnalysisSources => Value::Sources(Sources::parse(text)?),
+            None if self == Name::LiveRetention => Value::Live(LiveRetention::stored(text)?),
             None => Value::Flag(text.parse().ok()?),
             Some(bounds) => {
                 let seconds = text.parse().ok()?;
@@ -192,6 +286,13 @@ impl Name {
                     .as_str()
                     .and_then(Sources::parse)
                     .map(Value::Sources)
+                    .ok_or(SettingError::BadValue);
+            }
+            if self == Name::LiveRetention {
+                return value
+                    .as_str()
+                    .and_then(LiveRetention::written)
+                    .map(Value::Live)
                     .ok_or(SettingError::BadValue);
             }
             return value
@@ -216,6 +317,7 @@ impl Value {
             Value::Flag(flag) => flag.to_string(),
             Value::Seconds(seconds) => seconds.to_string(),
             Value::Sources(sources) => sources.as_str().to_owned(),
+            Value::Live(live) => live.row(),
         }
     }
 
@@ -224,6 +326,7 @@ impl Value {
             Value::Flag(flag) => flag.into(),
             Value::Seconds(seconds) => seconds.into(),
             Value::Sources(sources) => sources.as_str().into(),
+            Value::Live(live) => live.shown().into(),
         }
     }
 }
@@ -247,6 +350,8 @@ pub struct Settings {
     consent_required: bool,
     /// Whether storing a vCon needs each insight to name its source.
     analysis_sources: Sources,
+    /// How long a live vCon lives without a renewal.
+    live_retention: LiveRetention,
 }
 
 impl Default for Settings {
@@ -258,6 +363,7 @@ impl Default for Settings {
             absolute: *ABSOLUTE_SECONDS.end(),
             consent_required: false,
             analysis_sources: Sources::Off,
+            live_retention: LiveRetention::Off,
         }
     }
 }
@@ -272,6 +378,7 @@ impl Settings {
             Name::SessionAbsolute => Value::Seconds(self.absolute),
             Name::ConsentRequired => Value::Flag(self.consent_required),
             Name::AnalysisSources => Value::Sources(self.analysis_sources),
+            Name::LiveRetention => Value::Live(self.live_retention),
         }
     }
 
@@ -287,10 +394,18 @@ impl Settings {
             (Name::SessionAbsolute, Value::Seconds(seconds)) => self.absolute = seconds,
             (Name::ConsentRequired, Value::Flag(flag)) => self.consent_required = flag,
             (Name::AnalysisSources, Value::Sources(sources)) => self.analysis_sources = sources,
+            (Name::LiveRetention, Value::Live(live)) => self.live_retention = live,
             // `Name::read` and `Name::taken` give each name its own kind.
-            (Name::Masking(_) | Name::ConsentRequired, Value::Seconds(_) | Value::Sources(_))
-            | (Name::SessionIdle | Name::SessionAbsolute, Value::Flag(_) | Value::Sources(_))
-            | (Name::AnalysisSources, Value::Flag(_) | Value::Seconds(_)) => {}
+            (
+                Name::Masking(_) | Name::ConsentRequired,
+                Value::Seconds(_) | Value::Sources(_) | Value::Live(_),
+            )
+            | (
+                Name::SessionIdle | Name::SessionAbsolute,
+                Value::Flag(_) | Value::Sources(_) | Value::Live(_),
+            )
+            | (Name::AnalysisSources, Value::Flag(_) | Value::Seconds(_) | Value::Live(_))
+            | (Name::LiveRetention, Value::Flag(_) | Value::Seconds(_) | Value::Sources(_)) => {}
         }
     }
 
@@ -347,7 +462,7 @@ impl Settings {
                 settings.set(name, Settings::default().get(name));
                 None
             } else {
-                let value = name.taken(value)?;
+                let value = self.keeping_since(name.taken(value)?);
                 settings.set(name, value);
                 Some(value)
             };
@@ -355,6 +470,53 @@ impl Settings {
         }
         let settings = settings.whole().ok_or(SettingError::IdleOverAbsolute)?;
         Ok((settings, changes))
+    }
+
+    /// `value`, with the time `live_retention` was set kept when it is
+    /// the period these settings already hold: setting the same period
+    /// again is no change, and the safety floor does not move.
+    fn keeping_since(&self, value: Value) -> Value {
+        match (value, self.live_retention) {
+            (
+                Value::Live(LiveRetention::After {
+                    period,
+                    since: None,
+                }),
+                LiveRetention::After {
+                    period: held,
+                    since: Some(since),
+                },
+            ) if period == held => Value::Live(LiveRetention::After {
+                period,
+                since: Some(since),
+            }),
+            _ => value,
+        }
+    }
+
+    /// These settings and `changes` (from [`Settings::changed`]) with the
+    /// time `live_retention` was set made `now`, nanoseconds since the
+    /// epoch, where the change gave a period that is new: what the write
+    /// stores. Everything else is as it was.
+    #[must_use]
+    pub fn stamped(mut self, mut changes: Vec<Change>, now: i64) -> (Settings, Vec<Change>) {
+        let stamp = |live: LiveRetention| match live {
+            LiveRetention::After {
+                period,
+                since: None,
+            } => LiveRetention::After {
+                period,
+                since: Some(now),
+            },
+            other => other,
+        };
+        self.live_retention = stamp(self.live_retention);
+        for (_, value) in &mut changes {
+            if let Some(Value::Live(live)) = value {
+                *live = stamp(*live);
+            }
+        }
+        (self, changes)
     }
 
     /// Whether a read of a vCon needs a consent record and a purpose.
@@ -367,6 +529,12 @@ impl Settings {
     #[must_use]
     pub fn analysis_sources(&self) -> Sources {
         self.analysis_sources
+    }
+
+    /// How long a live vCon lives without a renewal: `Off` while unset.
+    #[must_use]
+    pub fn live_retention(&self) -> LiveRetention {
+        self.live_retention
     }
 
     /// One object with every name and its value.
@@ -412,6 +580,7 @@ mod tests {
                 "session.absolute_seconds",
                 "consent_required",
                 "analysis_sources",
+                "live_retention",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -467,6 +636,7 @@ mod tests {
                 "session.absolute_seconds": 28_800,
                 "consent_required": false,
                 "analysis_sources": "off",
+                "live_retention": "off",
             }),
             "every name with its value"
         );
@@ -633,6 +803,183 @@ mod tests {
             Some(SettingError::BadValue),
             "a limit takes no word"
         );
+    }
+
+    #[test]
+    fn live_retention_is_off_while_unset_and_takes_off_or_a_period() {
+        assert_eq!(
+            Settings::default().live_retention(),
+            LiveRetention::Off,
+            "off while unset"
+        );
+        let (set, changes) = Settings::default()
+            .changed(&json!({ "live_retention": "90d" }))
+            .expect("a good change");
+        let unstamped = LiveRetention::After {
+            period: Retention::Days(90),
+            since: None,
+        };
+        assert_eq!(set.live_retention(), unstamped, "taken, not yet stamped");
+        assert_eq!(
+            set.to_json()["live_retention"],
+            json!("90d"),
+            "shown as the period alone"
+        );
+        assert_eq!(
+            changes,
+            vec![(Name::LiveRetention, Some(Value::Live(unstamped)))],
+            "the row to write"
+        );
+        let (off, changes) = set
+            .changed(&json!({ "live_retention": "off" }))
+            .expect("off is a value");
+        assert_eq!(off, Settings::default(), "off is the default");
+        assert_eq!(
+            changes[0].1.map(Value::text).as_deref(),
+            Some("off"),
+            "stored as text"
+        );
+        let (unset, changes) = set
+            .changed(&json!({ "live_retention": null }))
+            .expect("a null");
+        assert_eq!(unset, Settings::default(), "the default again");
+        assert_eq!(changes, vec![(Name::LiveRetention, None)], "the row goes");
+        for period in ["7y", "18m", "1d"] {
+            assert!(
+                Settings::default()
+                    .changed(&json!({ "live_retention": period }))
+                    .is_ok(),
+                "{period} is a period"
+            );
+        }
+    }
+
+    #[test]
+    fn live_retention_refuses_a_zero_period_and_anything_that_is_not_one() {
+        for bad in [
+            json!("0d"),
+            json!("0m"),
+            json!("0y"),
+            json!("90"),
+            json!("90D"),
+            json!("-1d"),
+            json!("on"),
+            json!(""),
+            json!(90),
+            json!(true),
+            json!(["90d"]),
+        ] {
+            assert_eq!(
+                Settings::default()
+                    .changed(&json!({ "live_retention": bad }))
+                    .err(),
+                Some(SettingError::BadValue),
+                "{bad} is not off or a period of at least one"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stamp_puts_the_time_of_the_write_in_a_new_period_alone() {
+        let (set, changes) = Settings::default()
+            .changed(&json!({ "live_retention": "90d" }))
+            .expect("a good change");
+        let (stamped, rows) = set.stamped(changes, 1234);
+        let live = LiveRetention::After {
+            period: Retention::Days(90),
+            since: Some(1234),
+        };
+        assert_eq!(stamped.live_retention(), live, "stamped");
+        assert_eq!(
+            rows[0].1.map(Value::text).as_deref(),
+            Some("90d@1234"),
+            "the row holds the period and when it was set"
+        );
+        assert_eq!(
+            stamped.to_json()["live_retention"],
+            json!("90d"),
+            "the time is not shown"
+        );
+
+        // The same period again is no change: the time stays.
+        let (again, changes) = stamped
+            .changed(&json!({ "live_retention": "90d" }))
+            .expect("the same");
+        let (again, _) = again.stamped(changes, 9999);
+        assert_eq!(
+            again.live_retention(),
+            live,
+            "the same period keeps its time"
+        );
+
+        // Another period is a change: the time is the new write's.
+        let (longer, changes) = stamped
+            .changed(&json!({ "live_retention": "1y" }))
+            .expect("another");
+        let (longer, rows) = longer.stamped(changes, 9999);
+        assert_eq!(
+            longer.live_retention(),
+            LiveRetention::After {
+                period: Retention::Years(1),
+                since: Some(9999)
+            },
+            "a changed period counts from the change"
+        );
+        assert_eq!(
+            rows[0].1.map(Value::text).as_deref(),
+            Some("1y@9999"),
+            "stored with it"
+        );
+
+        // Off and then on again is a new start.
+        let (off, _) = stamped
+            .changed(&json!({ "live_retention": "off" }))
+            .expect("off");
+        let (on, changes) = off
+            .changed(&json!({ "live_retention": "90d" }))
+            .expect("on");
+        assert_eq!(
+            on.stamped(changes, 5000).0.live_retention(),
+            LiveRetention::After {
+                period: Retention::Days(90),
+                since: Some(5000)
+            },
+            "turned on again, it counts from then"
+        );
+
+        // A change of another name leaves the time alone.
+        let (other, changes) = stamped
+            .changed(&json!({ "consent_required": true }))
+            .expect("another name");
+        assert_eq!(
+            other.stamped(changes, 7777).0.live_retention(),
+            live,
+            "untouched"
+        );
+    }
+
+    #[test]
+    fn live_retention_reads_back_from_its_stored_row_and_damage_is_refused() {
+        let stored = Settings::stored(&rows(&[("live_retention", "90d@1234")])).expect("a row");
+        assert_eq!(
+            stored.live_retention(),
+            LiveRetention::After {
+                period: Retention::Days(90),
+                since: Some(1234)
+            },
+            "a period and its time"
+        );
+        let stored = Settings::stored(&rows(&[("live_retention", "off")])).expect("a row");
+        assert_eq!(stored.live_retention(), LiveRetention::Off, "off");
+        for bad in [
+            "90d", "90d@", "@5", "0d@5", "90d@-5", "90d@05", "90d@x", "off@5", "90 d@5", "on", "",
+            "90d@5 ",
+        ] {
+            assert!(
+                Settings::stored(&rows(&[("live_retention", bad)])).is_none(),
+                "{bad:?} is damage"
+            );
+        }
     }
 
     #[test]

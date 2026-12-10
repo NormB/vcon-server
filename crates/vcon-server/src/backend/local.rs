@@ -13,10 +13,10 @@ use uuid::Uuid;
 
 use super::{
     Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job,
-    KeptRow, KeyRow, ListedRow, MembershipRow, NewPackFile, NewVersion, ObjectError, ObjectPlace,
-    Objects, PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow, TenantRow,
-    TenantSpace, Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow, WrappedKek,
-    WrappedRow, kek_of,
+    KeptRow, KeyRow, ListedRow, LiveClock, MembershipRow, NewPackFile, NewVersion, ObjectError,
+    ObjectPlace, Objects, PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow,
+    TenantRow, TenantSpace, Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow,
+    WrappedKek, WrappedRow, kek_of,
 };
 use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
@@ -45,7 +45,7 @@ CREATE TABLE vcon (
     deleted_at INTEGER,
     hold INTEGER NOT NULL DEFAULT 0,
     stored_at INTEGER NOT NULL DEFAULT 0
-, consent TEXT);
+, consent TEXT, renewed_at INTEGER);
 CREATE INDEX vcon_listed ON vcon (stored_at, uuid);
 CREATE TABLE version (
     version BLOB PRIMARY KEY NOT NULL,
@@ -1258,6 +1258,65 @@ impl CatalogTx for LocalTx<'_> {
         Ok(())
     }
 
+    fn live_clock(&mut self, uuid: Uuid) -> Result<Option<LiveClock>, StoreError> {
+        let row: Option<LiveClock> = self
+            .conn
+            .cached_row(
+                "SELECT c.uuid, c.hold != 0, v.stored_at, c.renewed_at, c.stored_at
+                 FROM vcon c JOIN version v ON v.version = c.current
+                 WHERE c.uuid = ?1 AND c.deleted_at IS NULL",
+                [uuid.as_bytes()],
+                live_clock_of,
+            )
+            .optional()
+            .map_err(io)?;
+        Ok(row)
+    }
+
+    fn set_renewed_at(&mut self, uuid: Uuid, at: i64) -> Result<(), StoreError> {
+        self.conn
+            .cached_run(
+                "UPDATE vcon SET renewed_at = ?1 WHERE uuid = ?2",
+                (at, uuid.as_bytes()),
+            )
+            .map_err(io)?;
+        Ok(())
+    }
+
+    fn expirable(
+        &mut self,
+        by: i64,
+        after: Option<(i64, Uuid)>,
+        rows: i64,
+    ) -> Result<Vec<LiveClock>, StoreError> {
+        let mut found = self
+            .conn
+            .prepare_cached(
+                "SELECT c.uuid, c.hold != 0, v.stored_at, c.renewed_at, c.stored_at
+                 FROM vcon c JOIN version v ON v.version = c.current
+                 WHERE c.deleted_at IS NULL AND c.hold = 0
+                   AND c.stored_at <= ?1 AND v.stored_at <= ?1
+                   AND (c.renewed_at IS NULL OR c.renewed_at <= ?1)
+                   AND (?2 IS NULL OR c.stored_at > ?2 OR (c.stored_at = ?2 AND c.uuid > ?3))
+                 ORDER BY c.stored_at, c.uuid
+                 LIMIT ?4",
+            )
+            .map_err(io)?;
+        found
+            .query_map(
+                params![
+                    by,
+                    after.map(|(at, _)| at),
+                    after.map(|(_, uuid)| uuid.as_bytes().to_vec()),
+                    rows,
+                ],
+                live_clock_of,
+            )
+            .map_err(io)?
+            .map(|row| row.map_err(io))
+            .collect()
+    }
+
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError> {
         let mut rows = self
             .conn
@@ -1635,6 +1694,17 @@ const PLACE: &str = "v.place_file, v.place_group, v.place_row, f.date, f.bytes";
 const PLACE_JOIN: &str = "LEFT JOIN parquet_file f ON f.file_id = v.place_file";
 
 /// The `PLACE` columns of `r`, starting at column `at`.
+/// A [`LiveClock`] from a row of the columns `live_clock` selects.
+fn live_clock_of(r: &rusqlite::Row) -> rusqlite::Result<LiveClock> {
+    Ok(LiveClock {
+        uuid: Uuid::from_bytes(r.get(0)?),
+        held: r.get(1)?,
+        stored_at: r.get(2)?,
+        renewed_at: r.get(3)?,
+        listed_at: r.get(4)?,
+    })
+}
+
 fn raw_place(r: &rusqlite::Row, at: usize) -> rusqlite::Result<RawPlace> {
     Ok((
         r.get(at)?,

@@ -445,6 +445,8 @@ pub(super) mod on_a_server {
                  UPDATE vcon.pending_file SET started_at = started_at - {by}; \
                  UPDATE vcon.version SET stored_at = stored_at - {by}; \
                  UPDATE vcon.vcon SET stored_at = stored_at - {by}; \
+                 UPDATE vcon.vcon SET renewed_at = renewed_at - {by} \
+                 WHERE renewed_at IS NOT NULL; \
                  UPDATE vcon.parquet_file SET unnamed_at = unnamed_at - {by} \
                  WHERE unnamed_at IS NOT NULL; \
                  UPDATE vcon.manifest SET published_at = published_at - {by} \

@@ -203,9 +203,9 @@ mod on_a_server {
                 .await
                 .expect("a row");
         }
-        db.migrate_with(&MIGRATIONS[..=THIS])
-            .await
-            .expect("version 19");
+        // The application role connects only to a database at this binary's
+        // version, which keeps the column.
+        db.migrate().await;
         let app = db.app().await;
         in_scope(
             &app,

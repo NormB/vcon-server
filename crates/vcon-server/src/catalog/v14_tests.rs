@@ -9,7 +9,7 @@
 //! no vcon table, gains nothing.
 
 use super::v5_tests::{Old, declared, number, rows, version};
-use super::{CONSENT_VERSION, SCHEMA_VERSION};
+use super::{CONSENT_VERSION, RENEWED_VERSION, SCHEMA_VERSION};
 use crate::audit;
 use crate::backend::local::TABLES;
 
@@ -29,15 +29,21 @@ fn tenant() -> Old {
             &schema,
             "INSERT INTO vcon (uuid, current, hold, stored_at) VALUES
                  (x'01', x'a1', 1, 100), (x'02', x'a2', 0, 200);
+             ALTER TABLE vcon DROP COLUMN renewed_at;
              ALTER TABLE vcon DROP COLUMN consent;",
         ],
     )
 }
 
 #[test]
-fn the_consent_record_is_version_14_and_this_builds_last() {
+fn the_consent_record_is_version_14_before_this_builds_last() {
     assert_eq!(CONSENT_VERSION, 14, "a catalog at 14 has the column");
-    assert_eq!(SCHEMA_VERSION, CONSENT_VERSION, "the newest change");
+    assert_eq!(
+        RENEWED_VERSION,
+        CONSENT_VERSION + 1,
+        "the renewal time is the version after it"
+    );
+    assert_eq!(SCHEMA_VERSION, RENEWED_VERSION, "the newest change");
 }
 
 #[test]
@@ -125,9 +131,9 @@ fn a_registry_gains_no_vcon_table() {
     );
 }
 
-/// `with_tree`'s catalog text, as the upgrade to version 14 leaves it:
-/// the vcon table's text ends with the consent column, as SQLite writes
-/// an added column. Nothing else changes.
+/// `with_tree`'s catalog text, as the upgrades to versions 14 and 15 leave
+/// it: the vcon table's text ends with the consent column and then the
+/// renewal column, as SQLite writes an added column. Nothing else changes.
 pub(super) fn with_consent(before: Vec<String>) -> Vec<String> {
     before
         .into_iter()
@@ -136,7 +142,7 @@ pub(super) fn with_consent(before: Vec<String>) -> Vec<String> {
                 let kept = line
                     .strip_suffix("\n)")
                     .unwrap_or_else(|| panic!("the old vcon table ends so: {line}"));
-                format!("{kept}\n, consent TEXT)")
+                format!("{kept}\n, consent TEXT, renewed_at INTEGER)")
             } else {
                 line
             }

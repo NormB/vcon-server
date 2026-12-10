@@ -13,8 +13,9 @@ setting names, or that holds:
 
 - a name outside the list of settings;
 - a value of the wrong kind: a masking setting takes `true` or `false`, a
-  session limit takes a whole number of seconds, and `analysis_sources`
-  takes `off` or `require`;
+  session limit takes a whole number of seconds, `analysis_sources`
+  takes `off` or `require`, and `live_retention` takes `off` or a period of
+  one or more years, months or days, such as `7y`, `18m` or `90d`;
 - a session limit outside its bounds: `session.idle_seconds` is 60 to 900,
   and `session.absolute_seconds` is 300 to 28800;
 - limits that would leave `session.idle_seconds` above

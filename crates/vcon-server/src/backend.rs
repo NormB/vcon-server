@@ -104,6 +104,20 @@ pub struct HiddenRow {
     pub deleted: bool,
 }
 
+/// What the expiry of a live vCon reads of one uuid (store/expire.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveClock {
+    pub uuid: Uuid,
+    /// Whether the uuid is under a legal hold.
+    pub held: bool,
+    /// When the current version was stored.
+    pub stored_at: i64,
+    /// When the uuid was last renewed; None if it never was.
+    pub renewed_at: Option<i64>,
+    /// When the uuid was first stored: the order of the vCons' index.
+    pub listed_at: i64,
+}
+
 /// A kept version as a legal listing reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptRow {
@@ -437,6 +451,22 @@ pub trait CatalogTx {
     /// Replaces the consent record of the uuid's vCon row. The record
     /// lives and dies with the row, so a purge removes it.
     fn set_consent(&mut self, uuid: Uuid, record: &Consent) -> Result<(), StoreError>;
+    /// The expiry clock of a live uuid; None for a uuid with no row or a
+    /// deleted one.
+    fn live_clock(&mut self, uuid: Uuid) -> Result<Option<LiveClock>, StoreError>;
+    /// Sets when the uuid was last renewed. The time lives and dies with
+    /// the uuid's vCon row, so a purge removes it. A uuid with no row has
+    /// none.
+    fn set_renewed_at(&mut self, uuid: Uuid, at: i64) -> Result<(), StoreError>;
+    /// Up to `rows` live uuids with no hold whose current version was
+    /// stored, and which were renewed, at or before `by`, in the order of
+    /// the vCons' index (first store time, then uuid), after `after`.
+    fn expirable(
+        &mut self,
+        by: i64,
+        after: Option<(i64, Uuid)>,
+        rows: i64,
+    ) -> Result<Vec<LiveClock>, StoreError>;
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError>;
     /// Up to `limit` data keys wrapped under `key`, in version order.
     fn wrapped_under(&mut self, key: KeyId, limit: usize) -> Result<Vec<WrappedRow>, StoreError>;

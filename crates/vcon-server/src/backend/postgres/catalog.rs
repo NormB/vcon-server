@@ -49,8 +49,8 @@ use crate::audit::{self, Action, AuditError, Entry};
 use crate::backend::pack::Place;
 use crate::backend::{
     Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow,
-    ListedRow, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow, UsageChange,
-    VconRow, VersionRow, WrappedRow,
+    ListedRow, LiveClock, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow,
+    UsageChange, VconRow, VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
 use crate::consent::Consent;
@@ -3185,6 +3185,89 @@ impl CatalogTx for PgTx<'_> {
             ],
         )
         .map(drop)
+    }
+
+    fn live_clock(&mut self, uuid: Uuid) -> Result<Option<LiveClock>, StoreError> {
+        let mac = self.uuid_mac(uuid)?;
+        let rows = self.query(
+            "SELECT c.hold <> 0, v.stored_at, c.renewed_at, c.stored_at
+             FROM vcon.vcon c
+             JOIN vcon.version v ON v.tenant = c.tenant AND v.version = c.current
+             WHERE c.tenant = $1 AND c.uuid_mac = $2 AND c.deleted_at IS NULL",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&mac.as_slice(), Type::BYTEA),
+            ],
+        )?;
+        rows.first()
+            .map(|row| {
+                Ok(LiveClock {
+                    uuid,
+                    held: row.try_get(0).map_err(io)?,
+                    stored_at: row.try_get(1).map_err(io)?,
+                    renewed_at: row.try_get(2).map_err(io)?,
+                    listed_at: row.try_get(3).map_err(io)?,
+                })
+            })
+            .transpose()
+    }
+
+    fn set_renewed_at(&mut self, uuid: Uuid, at: i64) -> Result<(), StoreError> {
+        let mac = self.uuid_mac(uuid)?;
+        self.execute(
+            "UPDATE vcon.vcon SET renewed_at = $3 WHERE tenant = $1 AND uuid_mac = $2",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&mac.as_slice(), Type::BYTEA),
+                (&at, Type::INT8),
+            ],
+        )
+        .map(drop)
+    }
+
+    /// The order within one first store time is the uuid's HMAC, as the
+    /// list's is (`page`); a cursor's uuid is found by its HMAC.
+    fn expirable(
+        &mut self,
+        by: i64,
+        after: Option<(i64, Uuid)>,
+        rows: i64,
+    ) -> Result<Vec<LiveClock>, StoreError> {
+        let after_at = after.map(|(at, _)| at);
+        let after_mac = after
+            .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
+            .transpose()?;
+        let found = self.query(
+            "SELECT c.uuid_sealed, c.uuid_mac, c.hold <> 0, v.stored_at, c.renewed_at, c.stored_at
+             FROM vcon.vcon c
+             JOIN vcon.version v ON v.tenant = c.tenant AND v.version = c.current
+             WHERE c.tenant = $1 AND c.deleted_at IS NULL AND c.hold = 0
+               AND c.stored_at <= $2 AND v.stored_at <= $2
+               AND (c.renewed_at IS NULL OR c.renewed_at <= $2)
+               AND ($3::bigint IS NULL OR c.stored_at > $3
+                    OR (c.stored_at = $3 AND c.uuid_mac > $4))
+             ORDER BY c.stored_at, c.uuid_mac
+             LIMIT $5",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&by, Type::INT8),
+                (&after_at, Type::INT8),
+                (&after_mac, Type::BYTEA),
+                (&rows, Type::INT8),
+            ],
+        )?;
+        found
+            .iter()
+            .map(|row| {
+                Ok(LiveClock {
+                    uuid: self.row_uuid(row, 0, 1)?,
+                    held: row.try_get(2).map_err(io)?,
+                    stored_at: row.try_get(3).map_err(io)?,
+                    renewed_at: row.try_get(4).map_err(io)?,
+                    listed_at: row.try_get(5).map_err(io)?,
+                })
+            })
+            .collect()
     }
 
     /// The order within one `stored_at` is the uuid's HMAC, since the

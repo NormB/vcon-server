@@ -1399,6 +1399,136 @@
         }
       }
     },
+    "/vcons/{uuid}/renew": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/uuid"
+        }
+      ],
+      "post": {
+        "operationId": "renewVcon",
+        "summary": "Renew a live vCon",
+        "description": "Needs a key with the write scope. Sets the vCon's renewal time to now, so a tenant's live_retention counts its period from now. It makes no version and changes no ETag. 410 for a vCon that is deleted, which an expired vCon is. Recorded as renew.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Renewed"
+          },
+          "400": {
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: not-found, unknown-tenant or unknown-key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted or purged: gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed or a version is damaged: damaged or internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -7123,7 +7253,7 @@
       },
       "Settings": {
         "type": "object",
-        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor.",
+        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed.",
         "required": [
           "masking.reader",
           "masking.producer",
@@ -7134,7 +7264,8 @@
           "session.idle_seconds",
           "session.absolute_seconds",
           "consent_required",
-          "analysis_sources"
+          "analysis_sources",
+          "live_retention"
         ],
         "additionalProperties": false,
         "properties": {
@@ -7176,6 +7307,11 @@
               "off",
               "require"
             ]
+          },
+          "live_retention": {
+            "type": "string",
+            "pattern": "^(off|[1-9][0-9]{0,8}[ymd])$",
+            "description": "off while unset, or a period of 1 or more years, months or days (7y, 18m, 90d): a live vCon expires that long after the latest of its current version's store time, its last renewal and the time the setting was last set or changed, and is then deleted by the purge sweep. A held vCon never expires."
           }
         }
       },
@@ -7252,6 +7388,13 @@
               "require",
               null
             ]
+          },
+          "live_retention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(off|[1-9][0-9]{0,8}[ymd])$"
           }
         }
       },

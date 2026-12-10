@@ -350,11 +350,11 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 19 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 19; releases 0.4.20 to
+- **Schema version 20 of the PostgreSQL preview.** `vcon-server migrate`
+  of this release leaves the database at version 20; releases 0.4.20 to
   0.4.22 leave it at 18, release 0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
-  release 0.4.5 at 6, and their servers refuse a database at 19. Version 7
+  release 0.4.5 at 6, and their servers refuse a database at 20. Version 7
   adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
@@ -386,7 +386,8 @@ once, for every entry here:
   audit log a hash tree: each record's place and leaf, the place a record
   closes, and the tables that name the records written before the tree.
   Version 19 adds the sealed column `consent_sealed` to `vcon`, NULL for
-  every vCon there is. See
+  every vCon there is. Version 20 adds the column `renewed_at` to `vcon`,
+  NULL for every vCon there is. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the
@@ -438,9 +439,23 @@ release holds yet. Release 0.4.22 does not have these:
   `/vcons/{uuid}/consent` set, read and revoke what a vCon may be read for,
   recorded as `consent_set`, `consent_read` and `consent_revoke`. A tenant
   that sets `consent_required` enforces it. The catalogs move to schema
-  version 14, PostgreSQL to 19: on PostgreSQL run `vcon-server migrate`
+  version 15, PostgreSQL to 20: on PostgreSQL run `vcon-server migrate`
   first. See
   [consent records](@/docs/http-api.md#consent-records).
+
+- **A tenant setting `live_retention`.** A tenant administrator sets it to
+  a period (`7y`, `18m`, `90d`), and the purge sweep then deletes a live
+  vCon that period after the latest of its current version's store time,
+  its last renewal and the time the setting was set or changed, recorded as
+  `expire` by the actor `sweep`. Off while unset; nothing expires until one
+  full period after it is set; a held vCon never expires. See
+  [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
+
+- **A route to renew a live vCon.** `POST /vcons/{uuid}/renew` with a
+  `write` key sets the vCon's renewal time to now, so its `live_retention`
+  period starts again; it makes no version and no new `ETag`, and is
+  recorded as `renew`. See
+  [renewing a vCon](@/docs/http-api.md#renewing-a-vcon).
 
 - **A tenant setting `consent_required`.** While it is on,
   `GET /vcons/{uuid}` needs a `Purpose` header that the vCon's consent

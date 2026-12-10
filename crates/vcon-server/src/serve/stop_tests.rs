@@ -1096,6 +1096,7 @@ mod steps {
             report,
             SweepReport {
                 purged: 3,
+                expired: 0,
                 failed: 0
             },
             "every tenant swept"
@@ -1133,6 +1134,7 @@ mod steps {
             report,
             SweepReport {
                 purged: 0,
+                expired: 0,
                 failed: 1
             },
             "the one step under way failed and is counted"
@@ -1213,6 +1215,7 @@ mod steps {
             report,
             SweepReport {
                 purged: 1,
+                expired: 0,
                 failed: 0
             },
             "the step under way, no other"
@@ -1276,6 +1279,7 @@ mod steps {
             report,
             SweepReport {
                 purged: 1,
+                expired: 0,
                 failed: 0
             },
             "the version under way, no other"
@@ -1337,6 +1341,7 @@ mod steps {
             report,
             Some(SweepReport {
                 purged: 1,
+                expired: 0,
                 failed: 0
             }),
             "the version under way, no other"

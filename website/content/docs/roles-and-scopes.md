@@ -46,7 +46,7 @@ ACME=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.na
 | Role | Scope | The scope allows |
 |---|---|---|
 | `reader` | `read` | `GET /vcons`, `GET /vcons/{uuid}` and `GET /vcons/{uuid}/consent` |
-| `producer` | `write` | `POST /vcons`, `PUT /vcons/{uuid}`, and `PUT` and `DELETE /vcons/{uuid}/consent` |
+| `producer` | `write` | `POST /vcons`, `PUT /vcons/{uuid}`, `POST /vcons/{uuid}/renew`, and `PUT` and `DELETE /vcons/{uuid}/consent` |
 | `records` | `delete` | `DELETE /vcons/{uuid}` |
 | `legal` | `legal` | the `/legal/` routes |
 | `auditor` | `audit` | `GET /audit` |
@@ -237,7 +237,7 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
 - **`a tenant key's scopes are one or more of write, read, delete, legal,
   audit and tenant_admin, each named once`:** a key takes the scope's name,
   `tenant_admin`, not the role's, `tenant-admin`.
-- **`the registry cannot be opened: … schema version 14 is not one this
+- **`the registry cannot be opened: … schema version 15 is not one this
   build knows`:** an older binary is reading a data directory that a newer
   one has opened; the number is the schema version the newer one wrote. See
   [go back to the old version](@/docs/upgrading.md#go-back-to-the-old-version).

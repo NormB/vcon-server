@@ -97,6 +97,7 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "session.absolute_seconds": 28_800,
             "consent_required": false,
             "analysis_sources": "off",
+            "live_retention": "off",
         }),
         "every name, each with its default"
     );

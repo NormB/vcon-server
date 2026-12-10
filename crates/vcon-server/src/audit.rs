@@ -148,6 +148,11 @@ pub enum Action {
     Restore,
     Hold,
     Release,
+    /// A live vCon renewed (`POST /vcons/{uuid}/renew`).
+    Renew,
+    /// A live vCon expired by the purge sweep under the tenant's
+    /// `live_retention`: deleted as `DELETE /vcons/{uuid}` deletes it.
+    Expire,
     /// A vCon's consent record set (`PUT /vcons/{uuid}/consent`).
     ConsentSet,
     /// A vCon's consent record revoked (`DELETE /vcons/{uuid}/consent`).
@@ -278,6 +283,8 @@ impl Action {
             Action::Restore => "restore",
             Action::Hold => "hold",
             Action::Release => "release",
+            Action::Renew => "renew",
+            Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
             Action::ConsentRead => "consent_read",
@@ -1138,6 +1145,8 @@ mod tests {
             Action::Restore => "restore",
             Action::Hold => "hold",
             Action::Release => "release",
+            Action::Renew => "renew",
+            Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
             Action::ConsentRead => "consent_read",
@@ -1216,6 +1225,8 @@ mod tests {
             Action::Restore,
             Action::Hold,
             Action::Release,
+            Action::Renew,
+            Action::Expire,
             Action::ConsentSet,
             Action::ConsentRevoke,
             Action::ConsentRead,

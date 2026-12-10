@@ -20,7 +20,7 @@ use crate::ids::VersionId;
 use crate::limits::{Over, OverQuota, Quota, Usage};
 use crate::retention::Retention;
 use crate::store::pending::{WRITE_LEASE, Writers};
-use crate::store::{Caller, Created, Cursor, ExamineError, ListQuery, Store, StoreError};
+use crate::store::{Caller, Created, Cursor, ExamineError, ListQuery, Live, Store, StoreError};
 
 /// A clock a test moves by hand.
 pub(crate) struct TestClock(Mutex<OffsetDateTime>);
@@ -102,7 +102,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 36] = [
+    let checks: [Check; 37] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -117,6 +117,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "consent_lives_with_the_vcon_row",
             consent_lives_with_the_vcon_row,
+        ),
+        (
+            "expiry_and_renewal_live_with_the_vcon_row",
+            expiry_and_renewal_live_with_the_vcon_row,
         ),
         ("list_pages", list_pages),
         ("audit_records_and_pages", audit_records_and_pages),
@@ -1470,6 +1474,110 @@ fn consent_lives_with_the_vcon_row(h: &dyn Harness) {
         Err(StoreError::NotFound),
         "{name}: the other uuid is untouched"
     );
+    assert_eq!(store.check(), Ok(Vec::new()), "{name}: check");
+}
+
+fn expiry_and_renewal_live_with_the_vcon_row(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let name = "expiry_and_renewal_live_with_the_vcon_row";
+    for n in 1..=3 {
+        new_version(&f.store, &who, &uuid(n), "first");
+    }
+    let (one, two, three) = (
+        Uuid::parse_str(&uuid(1)).expect("uuid"),
+        Uuid::parse_str(&uuid(2)).expect("uuid"),
+        Uuid::parse_str(&uuid(3)).expect("uuid"),
+    );
+    // A setting made long ago: the floor is below every time the catalog
+    // keeps, whichever clock it keeps them by.
+    let live = Live {
+        period: Retention::Days(30),
+        since: START - time::Duration::days(1000),
+    };
+    let expire = |store: &Store| {
+        store
+            .expire_due_until(live, &|| false)
+            .expect("an expiry step")
+            .expired
+    };
+    let is_live = |store: &Store, uuid: Uuid| match store.get(&who, uuid) {
+        Ok(_) => true,
+        Err(StoreError::Gone) => false,
+        Err(other) => panic!("{name}: neither live nor gone: {other:?}"),
+    };
+    f.store.set_hold(&who, three, true).expect("held");
+    to(&f, &clock, START + time::Duration::days(10));
+    assert_eq!(f.store.renew(&who, two), Ok(()), "{name}: renewed");
+    assert_eq!(
+        f.store.renew(&who, Uuid::from_u128(9)),
+        Err(StoreError::NotFound),
+        "{name}: a uuid never stored"
+    );
+
+    to(
+        &f,
+        &clock,
+        START + time::Duration::days(30) - time::Duration::minutes(1),
+    );
+    assert_eq!(expire(&f.store), 0, "{name}: a minute short of the period");
+    to(
+        &f,
+        &clock,
+        START + time::Duration::days(30) + time::Duration::minutes(1),
+    );
+    assert_eq!(
+        expire(&f.store),
+        1,
+        "{name}: only the vCon neither renewed nor held"
+    );
+    assert!(!is_live(&f.store, one), "{name}: the first is gone");
+    assert!(is_live(&f.store, two), "{name}: the renewed one is live");
+    assert!(is_live(&f.store, three), "{name}: the held one is live");
+    assert_eq!(
+        f.store.renew(&who, one),
+        Err(StoreError::Gone),
+        "{name}: an expired vCon is not renewed"
+    );
+
+    // The renewal is the catalog's: a new Store on it judges by it.
+    let store = (f.reopen)();
+    to(
+        &f,
+        &clock,
+        START + time::Duration::days(40) - time::Duration::minutes(1),
+    );
+    assert_eq!(
+        expire(&store),
+        0,
+        "{name}: a minute short of the renewal's period"
+    );
+    to(
+        &f,
+        &clock,
+        START + time::Duration::days(40) + time::Duration::minutes(1),
+    );
+    assert_eq!(expire(&store), 1, "{name}: a period after the renewal");
+    assert!(is_live(&store, three), "{name}: the held vCon stays");
+    store.set_hold(&who, three, false).expect("released");
+    assert_eq!(expire(&store), 1, "{name}: due once released");
+
+    // The vCons expired are deleted: purged when their retention passes,
+    // with the rows and the renewal with them.
+    let days = Retention::Days(1);
+    assert_eq!(
+        store.purge_due(days).expect("sweeps").purged,
+        3,
+        "{name}: a version for each vCon"
+    );
+    for uuid in [one, two, three] {
+        assert_eq!(
+            store.renew(&who, uuid),
+            Err(StoreError::Gone),
+            "{name}: a purged uuid"
+        );
+    }
     assert_eq!(store.check(), Ok(Vec::new()), "{name}: check");
 }
 

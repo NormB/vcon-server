@@ -40,6 +40,7 @@ mod consent_routes;
 mod csp_report;
 mod listen;
 mod purpose;
+mod renew_routes;
 mod report_gate;
 pub(crate) mod search_route;
 mod session_routes;
@@ -103,6 +104,7 @@ pub fn router(app: Arc<App>) -> Router {
                 .put(consent_routes::set)
                 .delete(consent_routes::revoke),
         )
+        .route("/vcons/{uuid}/renew", post(renew_routes::renew))
         .route("/health", get(health))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))
