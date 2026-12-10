@@ -102,7 +102,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 37] = [
+    let checks: [Check; 38] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -124,6 +124,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         ),
         ("list_pages", list_pages),
         ("audit_records_and_pages", audit_records_and_pages),
+        (
+            "audit_records_state_purpose_and_signer",
+            audit_records_state_purpose_and_signer,
+        ),
         ("rewrap_moves_every_key", rewrap_moves_every_key),
         ("check_and_counts", check_and_counts),
         ("reopen_keeps_everything", reopen_keeps_everything),
@@ -1675,6 +1679,117 @@ fn audit_records_and_pages(h: &dyn Harness) {
         1,
         "audit_records_and_pages: String::from_utf8(page).expect(\"UTF-8\").lines().count()"
     );
+}
+
+/// A read states the purpose it named, whether it was answered or refused;
+/// a store states the signer its vCon claims when it accepts it, and a
+/// store it refuses states none; every other record states neither. The
+/// export shows the members only where there is a value, and each leaf
+/// is a leaf of the log: the one rule on every backend.
+fn audit_records_state_purpose_and_signer(h: &dyn Harness) {
+    use crate::audit::chain::{Check, Signer, leaf_hash};
+    use crate::reveal::Part;
+    use serde_json::json;
+
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let id = Uuid::parse_str(&uuid(1)).expect("uuid");
+    let signed = |check| Signer {
+        kid: "key-1".to_owned(),
+        alg: "ES256".to_owned(),
+        check,
+    };
+    let verified = signed(Some(Check::Verified));
+    let (found, body) = vcon(&uuid(1), "first");
+    let quota = Quota::default();
+    let first = match f
+        .store
+        .create_signed(&who, &found, Some(&verified), &body, quota)
+    {
+        Ok(Created::New(version)) => version,
+        other => panic!("a new vCon, got {other:?}"),
+    };
+    assert!(
+        matches!(
+            f.store
+                .create_signed(&who, &found, Some(&verified), &body, quota),
+            Ok(Created::Same(_))
+        ),
+        "the same bytes are accepted as they are current"
+    );
+    f.store.get_for(&who, id, Some("support")).expect("a read");
+    f.store.get(&who, id).expect("a read with no purpose");
+    f.store
+        .reveal_for(&who, id, Part::Subject, Some("qa.review"))
+        .expect("a reveal");
+    f.store
+        .read_masked_for(&who, id, Some("support"))
+        .expect("a masked read");
+    let other = Uuid::parse_str(&uuid(2)).expect("uuid");
+    assert_eq!(
+        f.store.get_for(&who, other, Some("support")).map(drop),
+        Err(StoreError::NotFound),
+        "a read of a vCon that is not there"
+    );
+    let (changed_found, changed) = vcon(&uuid(1), "second");
+    assert_eq!(
+        f.store
+            .create_signed(&who, &changed_found, Some(&verified), &changed, quota)
+            .map(drop),
+        Err(StoreError::Conflict),
+        "another body for a uuid that is there is refused"
+    );
+    let unverified = signed(Some(Check::Unverified));
+    f.store
+        .replace_signed(
+            &who,
+            first,
+            &changed_found,
+            Some(&unverified),
+            &changed,
+            quota,
+        )
+        .expect("a replace");
+
+    let mut out = Vec::new();
+    f.store.export(None, &mut out).expect("exports");
+    let text = String::from_utf8(out).expect("UTF-8");
+    let members: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| {
+            let record: serde_json::Value = serde_json::from_str(line).expect("JSON");
+            json!([
+                record["action"],
+                record["status"],
+                record.get("purpose"),
+                record.get("signer"),
+            ])
+        })
+        .collect();
+    let key = |check: &str| json!({"alg": "ES256", "kid": "key-1", "check": check});
+    assert_eq!(
+        members,
+        [
+            json!(["create", 201, null, key("verified")]),
+            json!(["create", 200, null, key("verified")]),
+            json!(["read", 200, "support", null]),
+            json!(["read", 200, null, null]),
+            json!(["reveal_subject", 200, "qa.review", null]),
+            json!(["read_masked", 200, "support", null]),
+            json!(["read", 404, "support", null]),
+            json!(["create", 409, null, null]),
+            json!(["replace", 200, null, key("unverified")]),
+        ],
+        "each record's action, status, purpose and signer"
+    );
+    for line in crate::audit::lines::parse(&text).expect("export lines") {
+        let (n, leaf) = (line.n.expect("a place"), line.leaf.expect("a leaf"));
+        assert_eq!(
+            leaf,
+            leaf_hash(f.store.log_id(), n, &line.record()),
+            "the leaf at {n} is the leaf of the record as exported"
+        );
+    }
 }
 
 /// Reads at once from eight threads, of three vCons, one of them deleted

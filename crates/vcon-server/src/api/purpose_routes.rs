@@ -389,3 +389,91 @@ async fn a_tenant_whose_stored_settings_do_not_read_back_is_held_to_consent_and_
     )
     .await;
 }
+
+/// The records of the tenant's log, whole.
+fn records(s: &Server) -> Vec<Value> {
+    s.tenants.store(s.tenant).expect("its store").records()
+}
+
+/// Each record of `action` as `(status, purpose)`.
+fn purposes(s: &Server, action: &str) -> Vec<(u64, Option<String>)> {
+    records(s)
+        .into_iter()
+        .filter(|r| r["action"] == action)
+        .map(|r| {
+            (
+                r["status"].as_u64().expect("a status"),
+                r.get("purpose")
+                    .map(|p| p.as_str().expect("text").to_owned()),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_read_a_masked_read_and_a_reveal_record_the_purpose_they_named() {
+    let s = server().await;
+    stored(&s).await;
+    consent(&s, &json!({"purposes": ["support"], "scope": "full"})).await;
+    require(&s, true);
+    let reader = s.key(&[Scope::Read]);
+    for view in ["plain", "masked", "subject"] {
+        let answer = read(&s, view, &reader, Some("support")).await;
+        assert_eq!(answer.status(), 200, "{view} is allowed");
+    }
+    let named = |status| (status, Some("support".to_owned()));
+    assert_eq!(purposes(&s, "read"), [named(200)], "the read");
+    assert_eq!(purposes(&s, "read_masked"), [named(200)], "the masked read");
+    assert_eq!(purposes(&s, "reveal_subject"), [named(200)], "the reveal");
+}
+
+#[tokio::test]
+async fn a_read_that_named_no_purpose_records_none() {
+    let s = server().await;
+    stored(&s).await;
+    let reader = s.key(&[Scope::Read]);
+    for view in VIEWS {
+        read(&s, view, &reader, None).await;
+    }
+    assert!(
+        records(&s).iter().all(|r| r.get("purpose").is_none()),
+        "no record states a purpose when none was sent"
+    );
+}
+
+#[tokio::test]
+async fn each_kind_of_refusal_after_the_purpose_is_admitted_records_it() {
+    let s = server().await;
+    stored(&s).await;
+    require(&s, true);
+    let reader = s.key(&[Scope::Read]);
+    // No consent record at all.
+    read(&s, "plain", &reader, Some("support")).await;
+    consent(&s, &json!({"purposes": ["support"], "scope": "summary"})).await;
+    // A purpose the record does not list.
+    read(&s, "masked", &reader, Some("marketing")).await;
+    // A scope that bars the view.
+    read(&s, "subject", &reader, Some("support")).await;
+    // Not one token: not a purpose to state.
+    read(&s, "all", &reader, Some("Two Words")).await;
+    assert_eq!(
+        purposes(&s, "read"),
+        [(403, Some("support".to_owned()))],
+        "no consent record"
+    );
+    assert_eq!(
+        purposes(&s, "read_masked"),
+        [(403, Some("marketing".to_owned()))],
+        "a purpose not listed"
+    );
+    assert_eq!(
+        purposes(&s, "reveal_subject"),
+        [(403, Some("support".to_owned()))],
+        "a scope that bars the view"
+    );
+    assert_eq!(
+        purposes(&s, "reveal_all"),
+        [(400, None)],
+        "a malformed purpose is stated by no record"
+    );
+}

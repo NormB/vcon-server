@@ -2177,7 +2177,7 @@
       "get": {
         "operationId": "readTenantAudit",
         "summary": "A page of the key's tenant audit log",
-        "description": "Needs a key with the audit scope.",
+        "description": "Needs a key with the audit scope. A record has the member purpose when the read it records named one (the Purpose header), and the member signer, an object of alg and kid and, when signature checking was on, check (verified or unverified), when it records the store of a signed vCon the server accepted; a record with neither has neither member.",
         "security": [
           {
             "bearer": []

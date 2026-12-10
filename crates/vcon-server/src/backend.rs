@@ -494,7 +494,17 @@ pub trait CatalogTx {
     fn release_part(&mut self) -> Result<(), StoreError>;
     fn rollback_part(&mut self) -> Result<(), StoreError>;
     /// Appends an audit record.
-    fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError>;
+    fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
+        self.record_with(entry, crate::audit::chain::Detail::NONE, now)
+    }
+    /// Appends an audit record with the purpose and signer `detail` holds,
+    /// when it holds any.
+    fn record_with(
+        &mut self,
+        entry: &Entry,
+        detail: crate::audit::chain::Detail<'_>,
+        now: OffsetDateTime,
+    ) -> Result<(), AuditError>;
     /// The tenant's storage counter, or None when it is not counted yet.
     fn usage(&mut self) -> Result<Option<crate::limits::Usage>, StoreError>;
     /// Changes the counter by `change`; a tenant not counted yet stays so.

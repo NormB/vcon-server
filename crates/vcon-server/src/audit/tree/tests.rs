@@ -106,6 +106,8 @@ fn line(
         counted,
         count,
         closes,
+        purpose: None,
+        signer: None,
     }
 }
 
@@ -126,6 +128,7 @@ fn record<'a>(
         counted,
         count,
         closes,
+        detail: chain::Detail::NONE,
     }
 }
 

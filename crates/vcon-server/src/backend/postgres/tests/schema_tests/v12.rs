@@ -489,10 +489,10 @@ mod on_a_server {
         let app = db.app().await;
         let after = one(&app, REGISTRY, RECORDS).await;
         assert_eq!(
-            after.replace(",,,,)", ")"),
+            after.replace(",,,,,,,,)", ")"),
             before,
-            "each record is the same, with four empty columns more at its end: version 12's \
-             key, then version 18's place, leaf and close"
+            "each record is the same, with eight empty columns more at its end: version 12's \
+             key, then version 18's place, leaf and close, then version 21's four"
         );
         assert_eq!(
             one(

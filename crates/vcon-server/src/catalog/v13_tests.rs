@@ -174,6 +174,9 @@ fn recorded(conn: &Connection) {
 
 const ADDED: [&str; 3] = ["n", "leaf", "closes"];
 
+/// The columns of version 16, which follow them.
+const DETAIL: usize = 4;
+
 // What must work.
 
 #[test]
@@ -181,14 +184,22 @@ fn a_version_12_registry_gains_the_three_columns_at_the_end() {
     let conn = registry().upgraded();
     assert_eq!(version(&conn), SCHEMA_VERSION, "upgraded");
     let audit = columns(&conn, "audit");
-    assert_eq!(&audit[audit.len() - 3..], ADDED, "n, leaf, closes, last");
+    assert_eq!(
+        &audit[audit.len() - DETAIL - 3..audit.len() - DETAIL],
+        ADDED,
+        "n, leaf, closes, before version 16's columns"
+    );
 }
 
 #[test]
 fn a_version_12_tenant_catalog_gains_the_three_columns_at_the_end() {
     let conn = tenant(TENANT_ROWS).upgraded();
     let audit = columns(&conn, "audit");
-    assert_eq!(&audit[audit.len() - 3..], ADDED, "n, leaf, closes, last");
+    assert_eq!(
+        &audit[audit.len() - DETAIL - 3..audit.len() - DETAIL],
+        ADDED,
+        "n, leaf, closes, before version 16's columns"
+    );
 }
 
 #[test]
@@ -265,7 +276,11 @@ fn a_new_catalog_is_made_at_this_version_with_the_columns() {
     .expect("a new catalog");
     assert_eq!(version(&conn), SCHEMA_VERSION, "this build's version");
     let audit = columns(&conn, "audit");
-    assert_eq!(&audit[audit.len() - 3..], ADDED, "the three columns");
+    assert_eq!(
+        &audit[audit.len() - DETAIL - 3..audit.len() - DETAIL],
+        ADDED,
+        "the three columns"
+    );
 }
 
 #[test]

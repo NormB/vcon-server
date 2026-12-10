@@ -8,6 +8,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **The purpose of a read and the signer of a store in the audit record.**
+  - Effect: A read's `purpose` and a signed store's `signer` (`kid`, `alg`,
+    `check`) are stated in their audit records.
+  - Do: Verify exported logs with this build; `check` shows once trusted
+    keys are set, whether or not `require` is on.
+  - Limit: An earlier verifier reports a break at the first such record;
+    the masked view shows only the claimed signer.
+  - Docs:
+    [Audit log records](https://vcon-server.com/docs/audit-log-records/)
+
 - **An opt-in check of signed vCons: `signatures.require = true`.**
   - Effect: A signed vCon that no key in `signatures.trusted_keys` signed is
     refused with `bad-signature` (422); unsigned vCons are not affected.
@@ -108,10 +118,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
-- **The catalogs move to schema version 15, PostgreSQL to version 20.**
-  - Effect: Each tenant catalog gains columns for the consent record and the
-    renewal time, empty for every vCon there is; no row is rewritten.
-  - Do: On PostgreSQL, run `vcon-server migrate` before any server starts.
+- **The catalogs move to schema version 16, PostgreSQL to version 21.**
+  - Effect: Each tenant catalog gains columns for the consent record, the
+    renewal time and an audit record's purpose and signer; no row changes.
+  - Do: Keep a copy of the data directory first. On PostgreSQL, run
+    `vcon-server migrate` before any server starts.
   - Limit: Release 0.4.22 and earlier refuse a catalog or database that this
     build has opened.
   - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)

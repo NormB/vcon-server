@@ -167,8 +167,10 @@ its uuid before the vCon is looked up, so for a tenant that requires
 consent a uuid with no vCon is `consent-required`, not `not-found`. A
 refusal is recorded like any other refusal, under the action of the read
 (`read`, `read_masked` or `reveal_<part>`) with the status it was answered
-with. A read that is allowed is recorded as it is for a tenant that does
-not require consent; the purpose is not in the audit record.
+with. A read that names a purpose is recorded with it, allowed or refused,
+as the member `purpose` of its record (a purpose that is not one token is
+refused and recorded with none); a read that names none carries none. See
+[audit log records](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store).
 
 ```sh
 # With the record above, a masked read for support is answered; the log records read_masked

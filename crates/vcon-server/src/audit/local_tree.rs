@@ -296,6 +296,8 @@ impl TreeTx for Local<'_> {
                 counted: row.get(7)?,
                 count: row.get(8)?,
                 closes: None,
+                purpose: None,
+                signer: None,
             });
         }
         Ok(out)

@@ -1184,8 +1184,8 @@ mod read {
         assert!(
             reads
                 .iter()
-                .any(|r| r["status"] == 200 && r["target"] == UUID),
-            "the read is recorded: {reads:?}"
+                .any(|r| r["status"] == 200 && r["target"] == UUID && r["purpose"] == "support"),
+            "the read is recorded, and states the purpose it named: {reads:?}"
         );
     }
 

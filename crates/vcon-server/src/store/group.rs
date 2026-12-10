@@ -14,6 +14,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use uuid::Uuid;
 
 use super::{State, Store, StoreError, Tx, commit, state, version_row};
+use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::Packed;
 use crate::ids::{KeyId, VersionId};
@@ -30,6 +31,8 @@ pub(super) struct Confirm {
     pub(super) opened: bool,
     /// The version's place when it was read, if it is packed.
     pub(super) place: Option<Packed>,
+    /// The purpose the read named, which its record states.
+    pub(super) purpose: Option<String>,
 }
 
 /// What the last step found.
@@ -291,6 +294,10 @@ fn in_part(
 /// One read's step: the checks and the record the read made in its own
 /// transaction before batches.
 fn one(store: &Store, tx: &mut Tx, read: &Confirm) -> Result<Confirmed, StoreError> {
+    let detail = Detail {
+        purpose: read.purpose.as_deref(),
+        signer: None,
+    };
     let entry = |status, version| Entry {
         actor: Actor::Key(read.key),
         action: read.action,
@@ -313,18 +320,18 @@ fn one(store: &Store, tx: &mut Tx, read: &Confirm) -> Result<Confirmed, StoreErr
         }
         State::Live(now) if Some(now) == read.version => {
             let status = if read.opened { 200 } else { 500 };
-            store.record(tx, &entry(status, Some(now)))?;
+            store.record_with(tx, &entry(status, Some(now)), detail)?;
             Ok(Confirmed::Answer)
         }
         // Another version, or a vCon stored since the first step found
         // none: the read starts again.
         State::Live(_) => Ok(Confirmed::Again),
         State::Gone => {
-            store.record(tx, &entry(410, None))?;
+            store.record_with(tx, &entry(410, None), detail)?;
             Ok(Confirmed::Refused(StoreError::Gone))
         }
         State::Absent => {
-            store.record(tx, &entry(404, None))?;
+            store.record_with(tx, &entry(404, None), detail)?;
             Ok(Confirmed::Refused(StoreError::NotFound))
         }
     }

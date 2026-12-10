@@ -26,6 +26,7 @@ table below to the audit actions and pages it names.
 | Share a part, not everything (9.1) | A masked view answers a vCon without names, subject, full numbers, addresses or content. A client reveals one part at a time, and each reveal is recorded under its own action. | `read_masked`, `reveal_parties`, `reveal_subject`, `reveal_dialog`, `reveal_analysis`, `reveal_links`, `reveal_all`, `reveal_audio` | [Masked view](@/docs/http-api.md#masked-view), [Reveals](@/docs/audit-logs.md#reveals) |
 | Kept private at rest | Every version's body is sealed with AES-256-GCM under its own key, wrapped by a key of its tenant. A tenant cannot open another's data. | | [Security](@/docs/security.md), [Tenants and keys](@/docs/tenants-and-keys.md) |
 | Auditable use (9.3) | Each tenant has an audit log of every request made with its keys, refused ones included. Each record is a leaf of a hash tree, and the server signs checkpoints of the tree. A record holds no vCon content. | `read`, `list`, `search`, `search_hit`, `legal_read` | [Audit logs](@/docs/audit-logs.md), [Audit log records](@/docs/audit-log-records.md) |
+| The purpose and the signer in the audit record (9.3, 9.5) | A read that names a purpose (the `Purpose` header) is recorded with it: the `read`, `read_masked` and `reveal_*` records state the purpose, and so does a refusal made once the purpose is admitted, a purpose the record does not list or a scope that bars the view among them. A read that names none carries none. A store of a signed vCon that the server accepts, by create, replace or an MCP store tool, is recorded with the `kid` and `alg` of its outermost signature, as the vCon claims them, and, when signature checking is on (trusted keys are set, or `signatures.require`), `verified` or `unverified`. An unsigned vCon, and a store the server refuses, carry no signer. A record states no signature and no key. A record with neither is hashed as it always was, so a log written before this verifies as before; one with either is a leaf of a second form that an older verifier cannot check. | `read`, `read_masked`, `reveal_all`, `create`, `replace` | [Audit log records](@/docs/audit-log-records.md), [Upgrading](@/docs/upgrading.md) |
 | A consent record for each vCon, enforced on request (9.1, 9.3) | A vCon can have a record beside it, found by its uuid: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A key with `write` sets or revokes it and one with `read` reads it. A tenant whose setting `consent_required` is on has each `GET /vcons/{uuid}` name its purpose in a `Purpose` header, and refuses it unless the record is in force, lists the purpose and has a scope that allows the view: `summary` allows the masked view only. A refusal is recorded like any other. | `consent_set`, `consent_revoke`, `consent_read`, `read`, `read_masked` | [Consent records](@/docs/http-api.md#consent-records), [Reading under consent](@/docs/http-api.md#reading-under-consent) |
 | Limited retention (9.1) | Each tenant has a retention period. A sweep erases hidden versions whose period has passed, and a legal hold stops it for one uuid. | `purge`, `hold`, `delete` | [Retention and holds](@/docs/retention-and-holds.md) |
 | Expiry of a live vCon, with explicit renewal (9.1) | A tenant that sets `live_retention` (`7y`, `18m`, `90d`) has each live vCon expire once that period has passed since its current version was stored, since its last renewal, or since the setting was last set or changed, whichever is latest. The purge sweep then deletes it as `DELETE /vcons/{uuid}` does, and the normal retention rule purges its versions. `POST /vcons/{uuid}/renew`, with `write`, renews one. Opt-in and per tenant: turning it on expires nothing until one full period has passed, a uuid under a legal hold never expires, and a change of the setting is in force at the next sweep. | `expire`, `renew`, `purge`, `hold` | [Expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons), [Tenant administration](@/docs/tenant-administration.md#read-the-tenant-s-settings) |
@@ -36,11 +37,6 @@ table below to the audit actions and pages it names.
 
 ## What the server does not do yet
 
-- **The purpose in the audit record (9.3).** An audit record names the
-  action and the key, not the reason. A read allowed for a purpose is
-  recorded as any read, and a refusal names the problem it was answered
-  with, not the purpose sent. Carrying the purpose adds a member to each
-  leaf of the log's hash tree, which is a format change.
 - **Consent where the rule does not reach (9.1, 9.3).** The rule covers
   `GET /vcons/{uuid}` and its masked view and reveals, and the MCP tool
   `vcon_get`, which takes a `purpose` argument; the console and the
@@ -53,9 +49,11 @@ table below to the audit actions and pages it names.
   trusted keys, the server refuses a signed vCon that no trusted key signed
   ([signed vCons](@/docs/configuration.md#signed-vcons)). Without it, the
   `kid` and `x5t` the masked view shows are what the vCon claims, not what
-  was proved. The server does not record the signer in the audit log, and the
-  masked view shows the first signature only. A SCITT receipt at ingest is on
-  the roadmap; today nothing issues one.
+  was proved: the masked view shows the first signature's claim only, with
+  no `verified` label, because a label needs a trusted-key lookup and a
+  signature check on every read. The audit log records the claim and, where
+  checking is on, the outcome, at storing only. A SCITT receipt at ingest is
+  on the roadmap; today nothing issues one.
 - **Expiry by default (9.1).** The paper asks that a vCon expire unless it is
   renewed. The server expires a live vCon only for a tenant that sets
   `live_retention`, which is off while unset, so a tenant that sets nothing
@@ -95,10 +93,9 @@ the vCon, keyed by its uuid, so that revoking it makes no new version. A
 tenant that sets `consent_required` has each read of a vCon name its
 purpose and be refused unless the record is in force, lists it, and has a
 scope that allows the view; the masked view and the reveals follow the
-record's scope. One piece is missing: the audit record does not carry the
-purpose, which would add a member to every leaf of the log's hash tree and
-so change a format. It is not built. The MCP tool `vcon_get` (argument
-`purpose`), the console and the terminal UI each state a purpose for a
-tenant that requires consent, as `GET /vcons/{uuid}` does; see
+record's scope. The audit record of such a read states the purpose it
+named, so the log shows what each read was for. The MCP tool `vcon_get`
+(argument `purpose`), the console and the terminal UI each state a purpose
+for a tenant that requires consent, as `GET /vcons/{uuid}` does; see
 [reading under consent](@/docs/http-api.md#reading-under-consent) for what
 each does.

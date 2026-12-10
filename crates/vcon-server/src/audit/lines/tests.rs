@@ -67,6 +67,8 @@ fn a_line_of_the_tree_gives_each_member() {
             counted: false,
             count: 1,
             closes: None,
+            purpose: None,
+            signer: None,
         }],
         "every member read"
     );
@@ -366,4 +368,70 @@ fn the_error_names_its_line_and_what_is_wrong() {
         "line 4: member leaf is missing or wrong",
         "the text"
     );
+}
+
+#[test]
+fn a_purpose_and_a_signer_are_read_when_the_line_has_them() {
+    let line = with(
+        with(chained(), "purpose", json!("support")),
+        "signer",
+        json!({"alg": "ES256", "kid": "key-1", "check": "verified"}),
+    );
+    let parsed = parse(&text(&[line])).expect("parses");
+    assert_eq!(parsed[0].purpose.as_deref(), Some("support"), "the purpose");
+    let signer = parsed[0].signer.as_ref().expect("a signer");
+    assert_eq!(
+        (signer.kid.as_str(), signer.alg.as_str(), signer.check),
+        ("key-1", "ES256", Some(crate::audit::chain::Check::Verified)),
+        "the signer"
+    );
+}
+
+#[test]
+fn a_signer_with_no_check_is_read_with_none() {
+    let line = with(chained(), "signer", json!({"alg": "EdDSA", "kid": "k"}));
+    let parsed = parse(&text(&[line])).expect("parses");
+    assert_eq!(
+        parsed[0].signer.as_ref().expect("a signer").check,
+        None,
+        "no check member, no check"
+    );
+}
+
+#[test]
+fn a_line_with_neither_has_neither() {
+    let parsed = parse(&text(&[chained(), before()])).expect("parses");
+    assert!(
+        parsed
+            .iter()
+            .all(|l| l.purpose.is_none() && l.signer.is_none()),
+        "a line an old server wrote states neither"
+    );
+}
+
+#[test]
+fn a_purpose_or_a_signer_of_the_wrong_kind_is_refused_by_name() {
+    let bad = [
+        ("purpose", json!(7), "purpose"),
+        ("signer", json!("key-1"), "signer"),
+        ("signer", json!({"alg": "ES256"}), "signer"),
+        ("signer", json!({"kid": "k"}), "signer"),
+        (
+            "signer",
+            json!({"alg": "a", "kid": "k", "check": "maybe"}),
+            "signer",
+        ),
+        (
+            "signer",
+            json!({"alg": "a", "kid": "k", "check": 1}),
+            "signer",
+        ),
+    ];
+    for (member, value, named) in bad {
+        assert_eq!(
+            refused(&[with(chained(), member, value.clone())]).what,
+            Wrong::Member(named),
+            "{member} = {value}"
+        );
+    }
 }

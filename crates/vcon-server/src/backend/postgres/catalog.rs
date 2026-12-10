@@ -1767,7 +1767,8 @@ impl<'a> PgTx<'a> {
                 &format!(
                     // A record names the audit key that sealed its target.
                     "SELECT seq, at, actor, action, target_mac, target_sealed, version, status, \
-                     count, key_id, n, leaf, counted, closes FROM {} WHERE {condition} \
+                     count, key_id, n, leaf, counted, closes, purpose, signer_kid, signer_alg, \
+                     signer_check FROM {} WHERE {condition} \
                      {of_tenant} ORDER BY seq {tail}",
                     table.sql
                 ),
@@ -1797,7 +1798,7 @@ impl<'a> PgTx<'a> {
                 (None, None) => None,
                 _ => return Err(damaged()),
             };
-            let record = serde_json::json!({
+            let mut record = serde_json::json!({
                 "seq": row.try_get::<_, i64>(0).map_err(get)?,
                 "at": row.try_get::<_, String>(1).map_err(get)?,
                 "actor": row.try_get::<_, String>(2).map_err(get)?,
@@ -1815,16 +1816,25 @@ impl<'a> PgTx<'a> {
                 "counted": row.try_get::<_, bool>(12).map_err(get)?,
                 "closes": row.try_get::<_, Option<i64>>(13).map_err(get)?,
             });
+            audit::add_detail(
+                &mut record,
+                row.try_get::<_, Option<String>>(14).map_err(get)?,
+                row.try_get::<_, Option<String>>(15).map_err(get)?,
+                row.try_get::<_, Option<String>>(16).map_err(get)?,
+                row.try_get::<_, Option<String>>(17).map_err(get)?,
+            );
             writeln!(out, "{record}").map_err(AuditError::Write)?;
         }
         Ok(())
     }
 
-    /// Appends one audit record of `entry` at `at`, counting `count`;
-    /// `counted` marks a record [`PgTx::count_record`] adds to.
+    /// Appends one audit record of `entry` at `at`, counting `count`, with
+    /// the purpose and signer `detail` holds; `counted` marks a record
+    /// [`PgTx::count_record`] adds to.
     fn insert_audit(
         &self,
         entry: &Entry,
+        detail: audit::chain::Detail<'_>,
         at: &str,
         count: i64,
         counted: bool,
@@ -1841,6 +1851,7 @@ impl<'a> PgTx<'a> {
             counted,
             count,
             closes: None,
+            detail,
         })
     }
 
@@ -1947,6 +1958,7 @@ impl<'a> PgTx<'a> {
             counted: false,
             count,
             closes: None,
+            detail: audit::chain::Detail::NONE,
         };
         let place = AuditPlace {
             n: 0,
@@ -1980,6 +1992,14 @@ impl<'a> PgTx<'a> {
         let (max_seq, count) = at.starts.unwrap_or((0, 0));
         let table = self.audit_table();
         let tenant = self.tenant.0.as_slice();
+        // The detail's columns, declared before the parameters that
+        // borrow them.
+        let signer = record.detail.signer;
+        let kid = signer.map(|s| s.kid.as_str());
+        let alg = signer.map(|s| s.alg.as_str());
+        let check = signer
+            .and_then(|s| s.check)
+            .map(audit::chain::Check::as_str);
         let mut params: Vec<Param<'_>> = vec![
             (&record.at, Type::TEXT),
             (&record.actor, Type::TEXT),
@@ -2036,13 +2056,30 @@ impl<'a> PgTx<'a> {
         } else {
             String::new()
         };
+        // A record with no detail is written by the statement it always
+        // was; one with a detail names its four columns after the rest,
+        // whose parameters come last.
+        let (detail_columns, detail_values) = if record.detail.is_none() {
+            (String::new(), String::new())
+        } else {
+            let first = params.len() + 1;
+            params.push((&record.detail.purpose, Type::TEXT));
+            params.push((&kid, Type::TEXT));
+            params.push((&alg, Type::TEXT));
+            params.push((&check, Type::TEXT));
+            (
+                ", purpose, signer_kid, signer_alg, signer_check".to_owned(),
+                format!(", ${first}, ${}, ${}, ${}", first + 1, first + 2, first + 3),
+            )
+        };
         let added = self
             .execute_checked(
                 &format!(
                     "{chain}INSERT INTO {t} (at, actor, action, target_mac, target_sealed, \
-                     version, status, count, counted, key_id, n, leaf, closes{column}) \
-                     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13{value} \
-                     WHERE {due}",
+                     version, status, count, counted, key_id, n, leaf, closes{column}\
+                     {detail_columns}) \
+                     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13{value}\
+                     {detail_values} WHERE {due}",
                     t = table.sql,
                 ),
                 &params,
@@ -2055,7 +2092,17 @@ impl<'a> PgTx<'a> {
     /// database's clock (`PgTx::clock`), the time its leaf covers: the
     /// process's clock, `_now`, is not read, so servers whose host clocks
     /// differ write their records by one clock.
-    pub(super) fn record(&self, entry: &Entry, _now: OffsetDateTime) -> Result<(), AuditError> {
+    pub(super) fn record(&self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
+        self.record_with(entry, audit::chain::Detail::NONE, now)
+    }
+
+    /// [`PgTx::record`] with the purpose and signer `detail` holds.
+    pub(super) fn record_with(
+        &self,
+        entry: &Entry,
+        detail: audit::chain::Detail<'_>,
+        _now: OffsetDateTime,
+    ) -> Result<(), AuditError> {
         let clock = || AuditError::Database("the database's clock cannot be read".to_owned());
         let nanos = self
             .clock_checked()
@@ -2063,7 +2110,7 @@ impl<'a> PgTx<'a> {
             .ok_or_else(clock)?;
         let at =
             OffsetDateTime::from_unix_timestamp_nanos(i128::from(nanos)).map_err(|_| clock())?;
-        self.insert_audit(entry, &audit::rfc3339(at), 1, false)
+        self.insert_audit(entry, detail, &audit::rfc3339(at), 1, false)
     }
 
     /// Adds `times` to the record for this actor, action, target, version
@@ -2139,7 +2186,7 @@ impl<'a> PgTx<'a> {
             .execute_checked(&more, &params)
             .map_err(|e| audit_failed(&e))?;
         if added == 0 {
-            return self.insert_audit(entry, &at, times, true);
+            return self.insert_audit(entry, audit::chain::Detail::NONE, &at, times, true);
         }
         Ok(())
     }
@@ -3466,8 +3513,13 @@ impl CatalogTx for PgTx<'_> {
         }
     }
 
-    fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
-        PgTx::record(self, entry, now)
+    fn record_with(
+        &mut self,
+        entry: &Entry,
+        detail: audit::chain::Detail<'_>,
+        now: OffsetDateTime,
+    ) -> Result<(), AuditError> {
+        PgTx::record_with(self, entry, detail, now)
     }
 
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {

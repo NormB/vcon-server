@@ -259,8 +259,8 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
-    let found = match inspect(&app, &admitted, &headers, Action::Create).await {
-        Ok(found) => found,
+    let (found, signer) = match inspect(&app, &admitted, &headers, Action::Create).await {
+        Ok(inspected) => inspected,
         Err(refused) => return refused.into_response(),
     };
     let (store, body, key) = (
@@ -270,7 +270,9 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
     );
     let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes.
-    match blocking(move || store.create_within(&StoreCaller { key }, &found, &body, quota)).await {
+    let create =
+        move || store.create_signed(&StoreCaller { key }, &found, signer.as_ref(), &body, quota);
+    match blocking(create).await {
         Ok(Created::New(version)) => (
             StatusCode::CREATED,
             [
@@ -287,25 +289,30 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
 }
 
 /// What Format makes of `body`, sent as `content_type`, within the
-/// configured inflation limit and supported extensions; the HTTP routes
-/// and the MCP tools read every vCon through this. Records nothing.
+/// configured inflation limit and supported extensions, and for a signed
+/// vCon the signer it claims, as the signature policy reads it (`found`
+/// is [`vcon::Form::Signed`], and the policy refuses it when it requires
+/// a signature no trusted key made); the HTTP routes and the MCP tools
+/// read every vCon through this. Records nothing.
 pub(crate) async fn read_vcon(
     app: &Arc<App>,
     body: Bytes,
     content_type: Option<String>,
-) -> Result<Inspection, Problem> {
+) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
     let worker = app.clone();
     blocking(move || {
         let limits = vcon::read::Limits::new(worker.limits.inflated);
         let found = vcon::read::inspect(&body, content_type.as_deref(), &limits, &worker.supported)
             .map_err(|r| rejected(&r))?;
-        if found.form == vcon::Form::Signed && worker.signatures.require {
+        let signer = if found.form == vcon::Form::Signed {
             worker
                 .signatures
-                .check(&body, found.gzip, worker.limits.inflated)
-                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?;
-        }
-        Ok(found)
+                .assess(&body, found.gzip, worker.limits.inflated)
+                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?
+        } else {
+            None
+        };
+        Ok((found, signer))
     })
     .await
 }
@@ -363,7 +370,7 @@ async fn inspect(
     admitted: &Admitted,
     headers: &HeaderMap,
     action: Action,
-) -> Result<Inspection, Problem> {
+) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
     let content_type = headers
         .get(CONTENT_TYPE)
         .map(|v| v.to_str().unwrap_or("\u{0}").to_owned());
@@ -373,9 +380,9 @@ async fn inspect(
         Err(Problem::UnsupportedMediaType)
     };
     let found = match found {
-        Ok(found) => check_stored(app, admitted.limits, admitted.body.clone(), &found)
+        Ok((found, signer)) => check_stored(app, admitted.limits, admitted.body.clone(), &found)
             .await
-            .map(|()| found),
+            .map(|()| (found, signer)),
         Err(refused) => Err(refused),
     };
     match found {
@@ -765,9 +772,13 @@ async fn read(
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
+    // The purpose the request names, if it names a good one: every refusal
+    // of the read from here on states it, as the read itself does.
+    let named = purpose::named(&headers);
+    let stated = named.as_ref().ok().copied().flatten().map(str::to_owned);
     let refuse = async |refused| {
         let entry = refusal(admitted.caller.key, action, refused);
-        app.refuse(Some(admitted.tenant), entry, refused)
+        app.refuse_for(Some(admitted.tenant), entry, stated.clone(), refused)
             .await
             .into_response()
     };
@@ -777,7 +788,7 @@ async fn read(
     let Ok(asked) = marker else {
         return refuse(Problem::BadQuery).await;
     };
-    let purpose = match purpose::named(&headers) {
+    let purpose = match named {
         Ok(purpose) => purpose,
         Err(refused) => return refuse(refused).await,
     };
@@ -791,9 +802,11 @@ async fn read(
     }
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
     let read = move || match asked {
-        Asked::Reveal(part) => store.reveal(&StoreCaller { key }, uuid, part),
-        Asked::Masked => store.read_masked(&StoreCaller { key }, uuid),
-        Asked::Plain => store.get(&StoreCaller { key }, uuid),
+        Asked::Reveal(part) => {
+            store.reveal_for(&StoreCaller { key }, uuid, part, stated.as_deref())
+        }
+        Asked::Masked => store.read_masked_for(&StoreCaller { key }, uuid, stated.as_deref()),
+        Asked::Plain => store.get_for(&StoreCaller { key }, uuid, stated.as_deref()),
     };
     match blocking(read).await {
         Ok(stored) if asked == Asked::Masked => masked_answer(&stored, app.limits.inflated, None),
@@ -845,8 +858,8 @@ async fn replace(
         Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
         Some(Some(current)) => current,
     };
-    let found = match inspect(&app, &admitted, &headers, Action::Replace).await {
-        Ok(found) => found,
+    let (found, signer) = match inspect(&app, &admitted, &headers, Action::Replace).await {
+        Ok(inspected) => inspected,
         Err(refused) => return refused.into_response(),
     };
     if found.uuid != uuid {
@@ -859,8 +872,16 @@ async fn replace(
     );
     let quota = app.quotas.of(&admitted.limits);
     // Store records its own outcomes.
-    let replaced =
-        blocking(move || store.replace_within(&StoreCaller { key }, current, &found, &body, quota));
+    let replaced = blocking(move || {
+        store.replace_signed(
+            &StoreCaller { key },
+            current,
+            &found,
+            signer.as_ref(),
+            &body,
+            quota,
+        )
+    });
     match replaced.await {
         Ok(version) => (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response(),
         Err(error) => failed(error).into_response(),
@@ -1961,9 +1982,23 @@ impl App {
         entry: Entry,
         refused: Problem,
     ) -> Problem {
+        self.refuse_for(tenant, entry, None, refused).await
+    }
+
+    /// Records a refusal as [`App::refuse`] does, for a read that named
+    /// `purpose`: the record of the refusal states it, in the tenant's
+    /// log. The admin log, where a refusal goes when the tenant's log
+    /// cannot be opened, holds none.
+    pub(crate) async fn refuse_for(
+        &self,
+        tenant: Option<TenantId>,
+        entry: Entry,
+        purpose: Option<String>,
+        refused: Problem,
+    ) -> Problem {
         let tenants = self.tenants.clone();
         let recorded = blocking(move || match tenant.and_then(|t| tenants.store(t).ok()) {
-            Some(store) => store.log(&entry).is_ok(),
+            Some(store) => store.log_for(&entry, purpose.as_deref()).is_ok(),
             None => tenants.record_alone(&entry).is_ok(),
         })
         .await;
@@ -5030,6 +5065,122 @@ pub(crate) mod tests {
                 answer.status(),
                 201,
                 "a signed vCon is taken without the check"
+            );
+        }
+
+        /// The `signer` member of the newest `create` record, if any.
+        fn signer_of_last_create(s: &Server) -> Option<serde_json::Value> {
+            s.tenant_log("create")
+                .last()
+                .expect("a create")
+                .get("signer")
+                .cloned()
+        }
+
+        #[tokio::test]
+        async fn an_accepted_signed_store_records_its_signer_as_verified() {
+            let (pair, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            let token = key(&s);
+            let first = post(&s, &token, "application/vcon", signed(&pair, "k1")).await;
+            assert_eq!(first.status(), 201, "stored");
+            let again = post(&s, &token, "application/vcon", signed(&pair, "k1")).await;
+            assert!(
+                again.status().is_success(),
+                "the same bytes are taken again"
+            );
+            let log = s.tenant_log("create");
+            let want = json!({"alg": "EdDSA", "kid": "k1", "check": "verified"});
+            assert_eq!(log[0]["signer"], want, "the first store: its signer");
+            assert_eq!(log.len(), 2, "both accepted stores are recorded");
+            assert_eq!(
+                log[1]["signer"], want,
+                "the same bytes stored again: the signer of that accepted store"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_refused_signed_store_records_no_signer() {
+            let (_, policy) = signer("k1");
+            let (stranger, _) = signer("k1");
+            let s = server_signing(policy).await;
+            let answer = post(&s, &key(&s), "application/vcon", signed(&stranger, "k1")).await;
+            assert_eq!(answer.status(), 422, "refused");
+            assert_eq!(
+                s.tenant_log("create")[0].get("signer"),
+                None,
+                "a refused store states no signer"
+            );
+        }
+
+        #[tokio::test]
+        async fn trusted_keys_without_require_label_the_signer_unverified_and_refuse_nothing() {
+            let (_, mut policy) = signer("k1");
+            policy.require = false;
+            let (stranger, _) = signer("k1");
+            let s = server_signing(policy).await;
+            let answer = post(&s, &key(&s), "application/vcon", signed(&stranger, "k1")).await;
+            assert_eq!(answer.status(), 201, "nothing is refused without require");
+            assert_eq!(
+                signer_of_last_create(&s),
+                Some(json!({"alg": "EdDSA", "kid": "k1", "check": "unverified"})),
+                "a signer no trusted key signed for is unverified"
+            );
+        }
+
+        #[tokio::test]
+        async fn with_no_check_on_the_claim_is_recorded_without_a_check() {
+            let (pair, _) = signer("k1");
+            let s = server().await;
+            post(&s, &key(&s), "application/vcon", signed(&pair, "k1")).await;
+            assert_eq!(
+                signer_of_last_create(&s),
+                Some(json!({"alg": "EdDSA", "kid": "k1"})),
+                "the claimed kid and alg, and no check member"
+            );
+        }
+
+        #[tokio::test]
+        async fn an_unsigned_store_records_no_signer() {
+            let (_, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            post(&s, &key(&s), "application/vcon", VCON.as_bytes().to_vec()).await;
+            assert_eq!(
+                s.tenant_log("create")[0].get("signer"),
+                None,
+                "an unsigned vCon has no signer"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_replace_with_a_signed_body_records_its_signer() {
+            let (pair, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            let token = key(&s);
+            let created = post(&s, &token, "application/vcon", VCON.as_bytes().to_vec()).await;
+            let tag = created.headers()["etag"].to_str().expect("tag").to_owned();
+            let two = VCON.replace("}", r#","subject":"two"}"#);
+            let protected = b64(json!({"alg": "EdDSA", "kid": "k1"}).to_string().as_bytes());
+            let payload = b64(two.as_bytes());
+            let proof = pair.sign(format!("{protected}.{payload}").as_bytes());
+            let body = json!({"payload": payload, "signatures": [
+                {"protected": protected, "signature": b64(proof.as_ref())}]})
+            .to_string();
+            let answer = s
+                .client()
+                .put(s.url(&format!("/vcons/{UUID}")))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .header("if-match", tag)
+                .body(body)
+                .send()
+                .await
+                .expect("an answer");
+            assert_eq!(answer.status(), 200, "replaced");
+            assert_eq!(
+                s.tenant_log("replace")[0]["signer"],
+                json!({"alg": "EdDSA", "kid": "k1", "check": "verified"}),
+                "the replace states its signer"
             );
         }
     }

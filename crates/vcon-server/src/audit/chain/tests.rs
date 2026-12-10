@@ -6,8 +6,8 @@
 use aws_lc_rs::digest::{SHA256, digest};
 
 use super::{
-    Decimal, Frontier, Hash, LEAF_FORM, Log, Record, empty_root, leaf_bytes, leaf_hash, leaf_input,
-    legacy_digest, node_hash, tree_hash,
+    Check, Decimal, Detail, Frontier, Hash, LEAF_FORM, LEAF_FORM_DETAIL, Log, Record, Signer,
+    empty_root, leaf_bytes, leaf_hash, leaf_input, legacy_digest, node_hash, tree_hash,
 };
 use crate::ids::TenantId;
 
@@ -46,6 +46,7 @@ const READ: Record<'static> = Record {
     counted: false,
     count: 1,
     closes: None,
+    detail: Detail::NONE,
 };
 
 /// A counted record of failed authentications, at place 0 of the admin
@@ -60,6 +61,7 @@ const COUNTED: Record<'static> = Record {
     counted: true,
     count: 17,
     closes: None,
+    detail: Detail::NONE,
 };
 
 /// The record that closes the counted record at place 2, at place 9.
@@ -73,6 +75,7 @@ const CLOSE: Record<'static> = Record {
     counted: false,
     count: 17,
     closes: Some(2),
+    detail: Detail::NONE,
 };
 
 /// A record whose target is not ASCII, at place 3.
@@ -86,6 +89,7 @@ const WIDE: Record<'static> = Record {
     counted: false,
     count: 1,
     closes: None,
+    detail: Detail::NONE,
 };
 
 /// The tree hash by RFC 9162 section 2.1.1 written out as recursion: k
@@ -162,6 +166,169 @@ fn the_leaf_of_a_close_is_the_pinned_hash() {
         leaf_hash(Log::Tenant(TENANT), 9, &CLOSE),
         hash("41c61174a31f92546597f5f842487030494f35ad6a6bf93df8218c49849443f1"),
         "a close holds its count and the place it closes"
+    );
+}
+
+/// A signer, as a store's record states it.
+fn signer(kid: &str, alg: &str, check: Option<Check>) -> Signer {
+    Signer {
+        kid: kid.to_owned(),
+        alg: alg.to_owned(),
+        check,
+    }
+}
+
+/// `READ`, a create of the same version at place 6 or 7 with a signer.
+fn create<'a>(signer: &'a Signer) -> Record<'a> {
+    Record {
+        action: "create",
+        status: Some(201),
+        detail: Detail {
+            purpose: None,
+            signer: Some(signer),
+        },
+        ..READ
+    }
+}
+
+#[test]
+fn a_read_with_a_purpose_has_the_pinned_bytes_and_leaf() {
+    let record = Record {
+        detail: Detail {
+            purpose: Some("support"),
+            signer: None,
+        },
+        ..READ
+    };
+    assert_eq!(
+        leaf_bytes(Log::Tenant(TENANT), 5, &record),
+        unhex(
+            "76636f6e2d7365727665722f61756469742d6c6561662f3200001111111111111111111111111111111100000000\
+             00000005010000001832303236\
+             2d31302d32335431323a33343a35362e3738395a0100000003636c69010000000472656164010000002d75726e3a\
+             757569643a30313938613162322d633364342d376535662d386139622d30633164326533663461356201000000203031393861316232\
+             633364343765356638613962306331643265336634613562010000000332303001000000013001000000013100010000000773757070\
+             6f7274000000"
+        ),
+        "version 2 of the form: version 1's fields, then the purpose, and three absent signer fields"
+    );
+    assert_eq!(
+        leaf_hash(Log::Tenant(TENANT), 5, &record),
+        hash("7cd1acb8b857eeabeb1c68b0ceaf094bb7b2fce54397c05aae3f441e934f4945"),
+        "the pinned leaf, computed apart from this code"
+    );
+}
+
+#[test]
+fn a_create_with_a_verified_signer_has_the_pinned_leaf() {
+    let signer = signer("key-1", "ES256", Some(Check::Verified));
+    assert_eq!(
+        leaf_hash(Log::Tenant(TENANT), 6, &create(&signer)),
+        hash("48bd63c105bc784079a3d3bb57406ac8cea35db4ded0779d1a59497e7a2120dd"),
+        "the signer's kid, alg and check follow the purpose's absent marker"
+    );
+}
+
+#[test]
+fn a_signer_with_empty_text_and_no_check_has_the_pinned_leaf() {
+    let signer = signer("", "none", None);
+    assert_eq!(
+        leaf_hash(Log::Tenant(TENANT), 7, &create(&signer)),
+        hash("2c93055ffe5992eb3261f3b4693eaed9d43e0d1ec526444392a2310501a09276"),
+        "an empty kid is present with length 0, and an unchecked signer has no check"
+    );
+}
+
+#[test]
+fn a_record_without_a_detail_is_hashed_under_version_1_and_one_with_it_under_version_2() {
+    let plain = leaf_bytes(Log::Tenant(TENANT), 5, &READ);
+    assert!(plain.starts_with(LEAF_FORM), "no detail, version 1");
+    let with = Record {
+        detail: Detail {
+            purpose: Some("support"),
+            signer: None,
+        },
+        ..READ
+    };
+    let bytes = leaf_bytes(Log::Tenant(TENANT), 5, &with);
+    assert!(bytes.starts_with(LEAF_FORM_DETAIL), "a detail, version 2");
+    assert_ne!(LEAF_FORM, LEAF_FORM_DETAIL, "the two forms are named apart");
+}
+
+#[test]
+fn a_change_of_any_member_of_the_detail_changes_the_leaf() {
+    let base_signer = signer("key-1", "ES256", Some(Check::Verified));
+    let leaf_of = |record: &Record<'_>| leaf_hash(Log::Tenant(TENANT), 5, record);
+    let with_purpose = |purpose: Option<&'static str>| Record {
+        detail: Detail {
+            purpose,
+            signer: None,
+        },
+        ..READ
+    };
+    fn signed(signer: &Signer) -> Record<'_> {
+        Record {
+            detail: Detail {
+                purpose: Some("support"),
+                signer: Some(signer),
+            },
+            ..READ
+        }
+    }
+    let mut leaves = vec![
+        ("no detail", leaf_of(&READ)),
+        ("a purpose", leaf_of(&with_purpose(Some("support")))),
+        ("another purpose", leaf_of(&with_purpose(Some("billing")))),
+        ("an empty purpose", leaf_of(&with_purpose(Some("")))),
+        ("a signer", leaf_of(&signed(&base_signer))),
+        (
+            "another kid",
+            leaf_of(&signed(&signer("key-2", "ES256", Some(Check::Verified)))),
+        ),
+        (
+            "another alg",
+            leaf_of(&signed(&signer("key-1", "ES384", Some(Check::Verified)))),
+        ),
+        (
+            "unverified",
+            leaf_of(&signed(&signer("key-1", "ES256", Some(Check::Unverified)))),
+        ),
+        (
+            "no check",
+            leaf_of(&signed(&signer("key-1", "ES256", None))),
+        ),
+    ];
+    leaves.sort_by_key(|(_, leaf)| *leaf);
+    for pair in leaves.windows(2) {
+        assert_ne!(
+            pair[0].1, pair[1].1,
+            "{} and {} have one leaf",
+            pair[0].0, pair[1].0
+        );
+    }
+}
+
+#[test]
+fn text_moved_between_the_purpose_and_the_signer_changes_the_leaf() {
+    let (first, second) = (signer("c", "d", None), signer("bc", "d", None));
+    let one = Record {
+        detail: Detail {
+            purpose: Some("ab"),
+            signer: Some(&first),
+        },
+        ..READ
+    };
+    let other = Record {
+        detail: Detail {
+            purpose: Some("a"),
+            signer: Some(&second),
+        },
+        ..READ
+    };
+    assert_ne!(
+        leaf_hash(Log::Tenant(TENANT), 5, &one),
+        leaf_hash(Log::Tenant(TENANT), 5, &other),
+        "each field is length-prefixed, so the bytes cannot slide"
     );
 }
 

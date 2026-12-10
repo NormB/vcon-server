@@ -31,6 +31,7 @@ fn tenant() -> Old {
                  (x'01', x'a1', 1, 100), (x'02', x'a2', 0, 200);
              ALTER TABLE vcon DROP COLUMN renewed_at;
              ALTER TABLE vcon DROP COLUMN consent;",
+            super::v16_tests::WITHOUT_DETAIL,
         ],
     )
 }
@@ -43,7 +44,6 @@ fn the_consent_record_is_version_14_before_this_builds_last() {
         CONSENT_VERSION + 1,
         "the renewal time is the version after it"
     );
-    assert_eq!(SCHEMA_VERSION, RENEWED_VERSION, "the newest change");
 }
 
 #[test]

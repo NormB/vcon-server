@@ -295,7 +295,7 @@ fn an_audit_export_keeps_its_page_statement() {
     f.store.export(None, &mut first).expect("exported");
     assert!(!first.is_empty(), "the log has records to export");
     let page = "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, \
-                closes FROM audit";
+                closes, purpose, signer_kid, signer_alg, signer_check FROM audit";
     let after_one = prepared(&f.store.conn());
     assert!(
         keeps(&f.store.conn(), page),
