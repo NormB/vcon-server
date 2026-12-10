@@ -1,7 +1,7 @@
 +++
 title = "Roadmap"
 description = "What vcon-server plans to do through December 2027, by target month, and what it does not plan to do."
-weight = 66
+weight = 67
 
 [extra]
 group = "project"
@@ -74,6 +74,8 @@ first for production, needs.
     server covers, and what is left to the operator.
   - Status: [Retention and holds](@/docs/retention-and-holds.md) describes
     erasure of a whole vCon and legal holds today.
+    [Per-party erasure](@/docs/per-party-erasure.md) is the design for the
+    first item, a proposal under review; nothing of it is built.
 - **August 2027: search for compliance.**
   - Work: per-tenant blind (HMAC) indexes of party phone, email and name,
     tags, subject, analysis types and extensions. An optional encrypted

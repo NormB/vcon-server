@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 65
+weight = 66
 
 [extra]
 group = "project"
@@ -491,6 +491,16 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
+
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.23 does not have these:
+
+- **A design page for erasing one party's data from a stored vCon.**
+  [Per-party erasure](@/docs/per-party-erasure.md) decides how `erase_party`
+  will work and what stays after it. Nothing on it is built: no route,
+  action, setting or format, and what release 0.4.23 does is unchanged.
 
 ## Being built
 
