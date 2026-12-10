@@ -986,6 +986,416 @@
         }
       }
     },
+    "/vcons/{uuid}/consent": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/uuid"
+        }
+      ],
+      "get": {
+        "operationId": "readConsent",
+        "summary": "Read the vCon's consent record",
+        "description": "Needs a key with the read scope. The record is shown as kept, revoked or expired or not; 404 when the vCon has none. Recorded as consent_read.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The record as kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: not-found, unknown-tenant or unknown-key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted or purged: gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed or a version is damaged: damaged or internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setConsent",
+        "summary": "Set the vCon's consent record",
+        "description": "Needs a key with the write scope. Replaces the record and clears a revocation. The record is metadata beside the vCon: it makes no version and changes no ETag. Recorded as consent_set.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The record as kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: not-found, unknown-tenant or unknown-key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted or purged: gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is refused: invalid-body, bad-scopes, bad-expiry, bad-setting, path-uuid-mismatch or a format refusal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed or a version is damaged: damaged or internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeConsent",
+        "summary": "Revoke the vCon's consent record",
+        "description": "Needs a key with the write scope. Sets revoked_at and keeps the record; 404 when the vCon has none. A record already revoked keeps its first time. Recorded as consent_revoke.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "400": {
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: not-found, unknown-tenant or unknown-key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted or purged: gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed or a version is damaged: damaged or internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -5811,6 +6221,83 @@
       }
     },
     "schemas": {
+      "ConsentRequest": {
+        "type": "object",
+        "description": "The consent record a caller sets (PUT /vcons/{uuid}/consent); revoked_at is the server's alone and is refused here",
+        "required": [
+          "purposes",
+          "scope"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "purposes": {
+            "type": "array",
+            "description": "What the vCon may be read for: 1 to 16 distinct tokens",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9_.-]{1,64}$"
+            }
+          },
+          "scope": {
+            "type": "string",
+            "description": "summary: the masked view only; full: every view",
+            "enum": [
+              "summary",
+              "full"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the grant ends, as an RFC 3339 time in UTC (Z or +00:00)"
+          },
+          "granted_by": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Who or what granted it, as its setter wrote it; the server never interprets it"
+          }
+        }
+      },
+      "Consent": {
+        "type": "object",
+        "description": "A vCon's consent record as kept. Nothing reads it to decide a request yet",
+        "required": [
+          "purposes",
+          "scope"
+        ],
+        "properties": {
+          "purposes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "granted_by": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the record was revoked, set by the server; absent for a record in force"
+          }
+        }
+      },
       "MaskedVcon": {
         "type": "object",
         "description": "A vCon's masked view (GET /vcons/{uuid}?view=masked, and view=masked on the two legal reads)",

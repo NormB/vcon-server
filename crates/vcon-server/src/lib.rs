@@ -48,6 +48,7 @@ pub mod clock;
 )]
 pub mod commands;
 pub mod config;
+pub mod consent;
 pub mod console;
 #[expect(
     missing_docs,

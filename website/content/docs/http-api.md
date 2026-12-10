@@ -67,6 +67,9 @@ group = "reference"
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
 | `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` |
 | `DELETE /vcons/{uuid}` | `delete` | | `204`, also when already deleted or purged |
+| `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
+| `PUT /vcons/{uuid}/consent` | `write` | a JSON record: `purposes`, `scope`, optional `expires_at` and `granted_by` | `200` with the record as kept; it replaces any record and clears a revocation |
+| `DELETE /vcons/{uuid}/consent` | `write` | | `204`; the record stays, with `revoked_at` set; `404` when the vCon has none |
 
 Request media types: `application/vcon`, `application/vcon+gzip`,
 `application/json`, or none. What is checked, and the refusals, are on
@@ -87,6 +90,51 @@ etag=$(curl -s -o /dev/null -D - https://vcon.example.com/vcons/$UUID -H "Author
 curl -X PUT https://vcon.example.com/vcons/$UUID \
   -H "Authorization: Bearer $KEY" -H "If-Match: $etag" \
   -H "Content-Type: application/vcon" --data-binary @call-v2.vcon
+```
+
+### Consent records
+
+A vCon can have one consent record: what it may be read for, kept by the
+server beside the vCon and found by its uuid. It is not part of the vCon.
+Setting, replacing or revoking it makes no version and changes no `ETag`,
+and a purge removes it with the vCon. A backup of the catalog holds it;
+[`export parquet`](@/docs/export-parquet.md) does not.
+
+| Member | Meaning |
+|---|---|
+| `purposes` | Required. One to 16 distinct tokens of `a` to `z`, `0` to `9`, `_`, `.` and `-`, each 1 to 64 characters. |
+| `scope` | Required. `summary`, the [masked view](#masked-view) only, or `full`. |
+| `expires_at` | Optional. An RFC 3339 time in UTC, written with `Z` or `+00:00`. |
+| `granted_by` | Optional. Text of at most 256 characters, as its setter wrote it. The server never interprets it. |
+| `revoked_at` | Set by the server when the record is revoked, and shown in the answers; a body that sends it is refused. |
+
+`PUT` needs the `write` scope and replaces the whole record, a revoked one
+too. `GET` needs `read` and shows the record as kept: it does not say
+whether the record is in force. `DELETE` needs `write` and sets
+`revoked_at` to the time of the call; revoking a record already revoked
+keeps its first time. A body that is not a record, with a missing member,
+an unknown one, a bad purpose, a bad time or a long `granted_by`, is
+[`invalid-body`](@/problems/invalid-body.md) (422). A uuid never stored is
+[`not-found`](@/problems/not-found.md) (404), and a deleted or purged one
+is [`gone`](@/problems/gone.md) (410), for all three routes, so a record
+of a deleted vCon cannot be read or changed before its purge removes it.
+A vCon with no record is `404` on `GET` and `DELETE`.
+
+Each call is recorded under its own action, a refused one too:
+`consent_set`, `consent_read` and `consent_revoke`; the record's content is
+not in the audit log. **Nothing reads a record yet.** A read of the vCon
+is the same with a record, with none and with a revoked or expired one: no
+request sends a purpose, and none is refused for want of consent. On a
+PostgreSQL catalog the record is sealed in the database; in a local
+catalog the whole file is encrypted.
+
+```sh
+# Allow a summary read for support until the end of 2027; the log records consent_set
+curl -X PUT https://vcon.example.com/vcons/$UUID/consent \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"purposes": ["support"], "scope": "summary", "expires_at": "2027-12-31T23:59:59Z", "granted_by": "ticket 4217"}'
+# Withdraw it; the record stays with revoked_at set, and the log records consent_revoke
+curl -X DELETE https://vcon.example.com/vcons/$UUID/consent -H "Authorization: Bearer $KEY"
 ```
 
 ### Listing

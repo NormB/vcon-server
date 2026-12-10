@@ -14,6 +14,7 @@ use vcon::read::{Inspection, Limits, inspect};
 
 use crate::backend::Objects;
 use crate::clock::Clock;
+use crate::consent::{Consent, Scope as ConsentScope};
 use crate::envelope::Key;
 use crate::ids::VersionId;
 use crate::limits::{Over, OverQuota, Quota, Usage};
@@ -101,7 +102,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 35] = [
+    let checks: [Check; 36] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -113,6 +114,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         ("delete_and_get", delete_and_get),
         ("purge_timing_and_hold", purge_timing_and_hold),
         ("legal_reads_and_restore", legal_reads_and_restore),
+        (
+            "consent_lives_with_the_vcon_row",
+            consent_lives_with_the_vcon_row,
+        ),
         ("list_pages", list_pages),
         ("audit_records_and_pages", audit_records_and_pages),
         ("rewrap_moves_every_key", rewrap_moves_every_key),
@@ -1365,6 +1370,107 @@ fn purge_timing_and_hold(h: &dyn Harness) {
         0,
         "purge_timing_and_hold: f.store.counts().expect(\"counts\").versions"
     );
+}
+
+fn consent_lives_with_the_vcon_row(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let name = "consent_lives_with_the_vcon_row";
+    let (first, _) = new_version(&f.store, &who, &uuid(1), "first");
+    new_version(&f.store, &who, &uuid(2), "second");
+    let (one, two) = (
+        Uuid::parse_str(&uuid(1)).expect("uuid"),
+        Uuid::parse_str(&uuid(2)).expect("uuid"),
+    );
+    let granted = Consent {
+        purposes: vec!["support".to_owned(), "qa.review".to_owned()],
+        scope: ConsentScope::Summary,
+        expires_at: Some(START + time::Duration::days(30)),
+        granted_by: Some("caller \u{e9} 1".to_owned()),
+        revoked_at: None,
+    };
+    assert_eq!(
+        f.store.consent(&who, one),
+        Err(StoreError::NotFound),
+        "{name}: a vCon with no record"
+    );
+    assert_eq!(
+        f.store.set_consent(&who, one, &granted),
+        Ok(granted.clone()),
+        "{name}: set"
+    );
+    assert_eq!(
+        f.store.consent(&who, two),
+        Err(StoreError::NotFound),
+        "{name}: another uuid's record is its own"
+    );
+    // The record is the catalog's: a new Store on it reads it back.
+    let store = (f.reopen)();
+    assert_eq!(
+        store.consent(&who, one),
+        Ok(granted.clone()),
+        "{name}: after reopening"
+    );
+    // A replace makes a new version and keeps the record; the record
+    // makes no version.
+    let (found, body) = vcon(&uuid(1), "first, replaced");
+    let second = store.replace(&who, first, &found, &body).expect("replaces");
+    assert_ne!(second, first, "{name}: a replace makes a version");
+    assert_eq!(
+        store.consent(&who, one),
+        Ok(granted.clone()),
+        "{name}: after a replace"
+    );
+    clock.set(START + time::Duration::hours(1));
+    store.revoke_consent(&who, one).expect("revokes");
+    let revoked = store.consent(&who, one).expect("reads");
+    assert!(
+        revoked.revoked_at.is_some(),
+        "{name}: revoked_at is set by the revoke"
+    );
+    assert_eq!(
+        Consent {
+            revoked_at: None,
+            ..revoked.clone()
+        },
+        granted,
+        "{name}: the rest of the record is kept"
+    );
+    let again = Consent {
+        scope: ConsentScope::Full,
+        ..granted.clone()
+    };
+    assert_eq!(
+        store.set_consent(&who, one, &again),
+        Ok(again.clone()),
+        "{name}: a set after a revoke clears it"
+    );
+    // A delete and a purge take the vCon's row, and the record with it.
+    let days = Retention::Days(1);
+    store.delete(&who, one, days).expect("deletes");
+    assert_eq!(
+        store.consent(&who, one),
+        Err(StoreError::Gone),
+        "{name}: a deleted uuid"
+    );
+    to(&f, &clock, START + time::Duration::days(3));
+    assert_eq!(
+        store.purge_due(days).expect("sweeps").purged,
+        2,
+        "{name}: both versions of the uuid"
+    );
+    assert_eq!(
+        store.revoke_consent(&who, one),
+        Err(StoreError::Gone),
+        "{name}: a purged uuid"
+    );
+    assert_eq!(
+        store.consent(&who, two),
+        Err(StoreError::NotFound),
+        "{name}: the other uuid is untouched"
+    );
+    assert_eq!(store.check(), Ok(Vec::new()), "{name}: check");
 }
 
 fn legal_reads_and_restore(h: &dyn Harness) {

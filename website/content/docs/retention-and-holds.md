@@ -24,7 +24,9 @@ A purge removes the version's catalog row, with its wrapped data key, and its
 object file. The catalog is a SQLCipher database with `secure_delete` on, so
 the row's bytes are overwritten. When a deleted uuid's last version goes, a
 tombstone keeps the uuid, so it stays [`gone`](@/problems/gone.md) and cannot
-be stored again.
+be stored again. The tombstone replaces the uuid's row, so a
+[consent record](@/docs/http-api.md#consent-records) the uuid had goes with
+it: a purge leaves none behind.
 
 ## The period
 

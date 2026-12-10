@@ -1552,7 +1552,10 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
     // put in it would not be in the way); one at 10 gains the tenants'
     // key-encryption keys; one at 11 gains first the table of the tenants'
     // own limits, so a table of that name already there is in its way, and
-    // then the audit log's hash tree.
+    // then the audit log's hash tree; one at 13 gains no table or column
+    // (its step, version 14's consent column, is for a catalog that has a
+    // vcon table, which a registry has none of), so a table of that name
+    // with a consent column, planted in the registry, is in its way.
     let column = |table: &str, column: &str| {
         (
             format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"),
@@ -1566,11 +1569,17 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
         column("audit", "counted")
     } else if old < 11 {
         column("tenant", "wrap_ref")
-    } else {
+    } else if old < 12 {
         (
             "CREATE TABLE tenant_limit (x INTEGER);".to_owned(),
             "DROP TABLE tenant_limit;".to_owned(),
             "tenant_limit".to_owned(),
+        )
+    } else {
+        (
+            "CREATE TABLE vcon (consent INTEGER);".to_owned(),
+            "DROP TABLE vcon;".to_owned(),
+            "vcon".to_owned(),
         )
     };
     case.raw_registry()
@@ -1799,9 +1808,9 @@ release!(release_0_4_16, "0.4.16", older);
 release!(release_0_4_17, "0.4.17", older);
 release!(release_0_4_18, "0.4.18", older);
 release!(release_0_4_19, "0.4.19", older);
-release!(release_0_4_20, "0.4.20");
-release!(release_0_4_21, "0.4.21");
-release!(release_0_4_22, "0.4.22");
+release!(release_0_4_20, "0.4.20", older);
+release!(release_0_4_21, "0.4.21", older);
+release!(release_0_4_22, "0.4.22", older);
 // release_list.py: end
 
 #[test]
@@ -2051,6 +2060,7 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "n", 18),
     ("admin_audit", "leaf", 18),
     ("admin_audit", "closes", 18),
+    ("vcon", "consent_sealed", 19),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2170,11 +2180,16 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 }
 
 #[test]
-fn the_build_s_last_migration_makes_a_table_a_planted_one_breaks() {
+fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        column_plant("vcon", "consent_sealed"),
+        "the column of the build's last migration, version 19, which makes no table"
+    );
+    assert_eq!(
+        last_migration_plant(18),
         table_plant("audit_chain"),
-        "the first table of the build's last migration, version 18"
+        "the first table of version 18"
     );
     assert_eq!(
         last_migration_plant(17),

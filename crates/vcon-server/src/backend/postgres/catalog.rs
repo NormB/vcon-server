@@ -53,6 +53,7 @@ use crate::backend::{
     VconRow, VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
+use crate::consent::Consent;
 use crate::envelope::{self as column, ColumnContext, ColumnKeys, Key, REGISTRY};
 use crate::ids::{FileId, KeyId, TenantId, VersionId};
 use crate::limits::Usage;
@@ -1064,9 +1065,10 @@ pub(super) fn reseal_audit_keys(tx: &PgTx<'_>, to: &ColumnKeys) -> Result<(), St
 
 /// Makes the MAC and the sealed copy of each uuid in `table`, the vCons
 /// or the tombstones, again with the keys `to`, and gives each version
-/// of such a uuid its new MAC. The rows are read through a cursor, which
-/// shows the table as it was when the cursor was made: a row this
-/// transaction has moved is not read a second time.
+/// of such a uuid its new MAC. A vCon's sealed consent record is bound to
+/// the row's MAC, so it is sealed again with the new one. The rows are
+/// read through a cursor, which shows the table as it was when the cursor
+/// was made: a row this transaction has moved is not read a second time.
 fn reseal_uuids(
     tx: &PgTx<'_>,
     table: &'static str,
@@ -1075,17 +1077,31 @@ fn reseal_uuids(
 ) -> Result<(), StoreError> {
     let tenant = tx.tenant;
     let id = tenant.0.as_slice();
+    // Only the vCons' table has a consent record.
+    let has_consent = table == "vcon";
+    let (read_consent, set_consent, consents) = if has_consent {
+        (
+            "consent_sealed",
+            ", consent_sealed = n.consent",
+            ", $5::bytea[]",
+        )
+    } else {
+        ("NULL::bytea", "", "")
+    };
     // The tenant's id is 32 hex digits, so it is written into the text
     // as it is; a DECLARE takes no parameter.
     tx.batch(&format!(
         "DECLARE reseal_rows NO SCROLL CURSOR FOR \
-         SELECT uuid_mac, uuid_sealed FROM vcon.{table} WHERE tenant = '\\x{tenant}'"
+         SELECT uuid_mac, uuid_sealed, {read_consent} FROM vcon.{table} \
+         WHERE tenant = '\\x{tenant}'"
     ))?;
     let fetch = format!("FETCH {batch} FROM reseal_rows");
     let move_rows = format!(
-        "UPDATE vcon.{table} t SET uuid_mac = n.now, uuid_sealed = n.sealed
-         FROM unnest($2::bytea[], $3::bytea[], $4::bytea[]) AS n(was, now, sealed)
-         WHERE t.tenant = $1 AND t.uuid_mac = n.was"
+        "UPDATE vcon.{table} t SET uuid_mac = n.now, uuid_sealed = n.sealed{set_consent}
+         FROM unnest($2::bytea[], $3::bytea[], $4::bytea[]{consents})
+              AS n(was, now, sealed{names})
+         WHERE t.tenant = $1 AND t.uuid_mac = n.was",
+        names = if has_consent { ", consent" } else { "" },
     );
     loop {
         let rows = tx.query(&fetch, &[])?;
@@ -1095,6 +1111,7 @@ fn reseal_uuids(
         let mut was = Vec::with_capacity(rows.len());
         let mut now = Vec::with_capacity(rows.len());
         let mut sealed = Vec::with_capacity(rows.len());
+        let mut consent: Vec<Option<Vec<u8>>> = Vec::with_capacity(rows.len());
         for row in &rows {
             let mac: Vec<u8> = row.try_get(0).map_err(io)?;
             let old: Vec<u8> = row.try_get(1).map_err(io)?;
@@ -1107,18 +1124,33 @@ fn reseal_uuids(
                 row: &new_mac,
             };
             sealed.push(column::seal_column(to, &ctx, &uuid).map_err(io)?);
+            let record: Option<Vec<u8>> = row.try_get(2).map_err(io)?;
+            consent.push(match record {
+                None => None,
+                Some(old) => {
+                    let plain = tx.unseal(table, "consent_sealed", &mac, &old)?;
+                    let ctx = ColumnContext {
+                        tenant,
+                        table,
+                        column: "consent_sealed",
+                        row: &new_mac,
+                    };
+                    Some(column::seal_column(to, &ctx, &plain).map_err(io)?)
+                }
+            });
             was.push(mac);
             now.push(new_mac);
         }
-        let changed = tx.execute(
-            &move_rows,
-            &[
-                (&id, Type::BYTEA),
-                (&was, Type::BYTEA_ARRAY),
-                (&now, Type::BYTEA_ARRAY),
-                (&sealed, Type::BYTEA_ARRAY),
-            ],
-        )?;
+        let mut params: Vec<Param<'_>> = vec![
+            (&id, Type::BYTEA),
+            (&was, Type::BYTEA_ARRAY),
+            (&now, Type::BYTEA_ARRAY),
+            (&sealed, Type::BYTEA_ARRAY),
+        ];
+        if has_consent {
+            params.push((&consent, Type::BYTEA_ARRAY));
+        }
+        let changed = tx.execute(&move_rows, &params)?;
         all_changed(changed, rows.len())?;
         // A uuid may have any number of versions, or none.
         tx.execute(
@@ -3115,6 +3147,41 @@ impl CatalogTx for PgTx<'_> {
                 (&self.tenant.0.as_slice(), Type::BYTEA),
                 (&mac.as_slice(), Type::BYTEA),
                 (&i64::from(on), Type::INT8),
+            ],
+        )
+        .map(drop)
+    }
+
+    fn consent(&mut self, uuid: Uuid) -> Result<Option<Consent>, StoreError> {
+        let mac = self.uuid_mac(uuid)?;
+        let rows = self.query(
+            "SELECT consent_sealed FROM vcon.vcon WHERE tenant = $1 AND uuid_mac = $2",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&mac.as_slice(), Type::BYTEA),
+            ],
+        )?;
+        let sealed: Option<Vec<u8>> = match rows.first() {
+            Some(row) => row.try_get(0).map_err(io)?,
+            None => None,
+        };
+        sealed
+            .map(|sealed| {
+                let json = self.unseal("vcon", "consent_sealed", &mac, &sealed)?;
+                Consent::from_stored(&json).ok_or(StoreError::Damaged)
+            })
+            .transpose()
+    }
+
+    fn set_consent(&mut self, uuid: Uuid, record: &Consent) -> Result<(), StoreError> {
+        let mac = self.uuid_mac(uuid)?;
+        let sealed = self.seal("vcon", "consent_sealed", &mac, &record.to_json())?;
+        self.execute(
+            "UPDATE vcon.vcon SET consent_sealed = $3 WHERE tenant = $1 AND uuid_mac = $2",
+            &[
+                (&self.tenant.0.as_slice(), Type::BYTEA),
+                (&mac.as_slice(), Type::BYTEA),
+                (&sealed.as_slice(), Type::BYTEA),
             ],
         )
         .map(drop)

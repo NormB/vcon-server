@@ -26,17 +26,20 @@ table below to the audit actions and pages it names.
 | Share a part, not everything (9.1) | A masked view answers a vCon without names, subject, full numbers, addresses or content. A client reveals one part at a time, and each reveal is recorded under its own action. | `read_masked`, `reveal_parties`, `reveal_subject`, `reveal_dialog`, `reveal_analysis`, `reveal_links`, `reveal_all`, `reveal_audio` | [Masked view](@/docs/http-api.md#masked-view), [Reveals](@/docs/audit-logs.md#reveals) |
 | Kept private at rest | Every version's body is sealed with AES-256-GCM under its own key, wrapped by a key of its tenant. A tenant cannot open another's data. | | [Security](@/docs/security.md), [Tenants and keys](@/docs/tenants-and-keys.md) |
 | Auditable use (9.3) | Each tenant has an audit log of every request made with its keys, refused ones included. Each record is a leaf of a hash tree, and the server signs checkpoints of the tree. A record holds no vCon content. | `read`, `list`, `search`, `search_hit`, `legal_read` | [Audit logs](@/docs/audit-logs.md), [Audit log records](@/docs/audit-log-records.md) |
+| A consent record for each vCon (9.1, 9.3) | A vCon can have a record beside it, found by its uuid: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A key with `write` sets or revokes it and one with `read` reads it. The record is stored and shown; no read consults it. | `consent_set`, `consent_revoke`, `consent_read` | [Consent records](@/docs/http-api.md#consent-records) |
 | Limited retention (9.1) | Each tenant has a retention period. A sweep erases hidden versions whose period has passed, and a legal hold stops it for one uuid. | `purge`, `hold`, `delete` | [Retention and holds](@/docs/retention-and-holds.md) |
 | Signed and encrypted vCons kept as received (9.5) | A signed (JWS) or encrypted (JWE) vCon is stored exactly as it arrived. With `signatures.require`, a signed vCon that no trusted key signed is refused. The masked view of a signed vCon names the `alg`, `kid` and `x5t` its first signature claims. A replacement is a new version, and the older one stays until it is purged. | `create`, `replace` | [Storing vCons](@/docs/storing-vcons.md), [Signed vCons](@/docs/configuration.md#signed-vcons), [Masked view](@/docs/http-api.md#masked-view), [Standards](@/standards.md) |
 | An agent recalls only what its key allows | An AI agent reads through MCP with a key whose scopes limit it, and each read is recorded under its HTTP route's action. | `read`, `mcp` | [Connect MCP](@/docs/connect-mcp.md), [Keys and scopes](@/docs/keys-and-scopes.md) |
 
 ## What the server does not do yet
 
-- **Consent and purpose (9.1, 9.3).** The server holds no consent: nothing
-  says who agreed to what, for which purpose and until when, and a read does
-  not state a purpose. An audit record names the action and the key, not the
-  reason. The roadmap plans a lawful basis stored with each vCon and checked
-  at each read.
+- **Enforcing consent and purpose (9.1, 9.3).** The server keeps a consent
+  record but does not act on it. A read does not state a purpose, and no
+  read is refused because the record is missing, revoked or expired, or
+  because its scope is `summary`: a vCon reads the same with any record or
+  none. An audit record names the action and the key, not the reason. The
+  roadmap plans a lawful basis stored with each vCon and checked at each
+  read.
 - **Who signed what (9.5).** Signature checking is off unless the operator
   turns it on, and only at storing. With `signatures.require` and a set of
   trusted keys, the server refuses a signed vCon that no trusted key signed
@@ -59,14 +62,16 @@ table below to the audit actions and pages it names.
 - **JLINC.** The paper names JLINC as its governance layer. The server has
   no JLINC integration, and nothing here describes JLINC's own format.
 
-## Where consent and purpose would fit
+## What consent and purpose still need
 
-This is a sketch, not a feature. What the paper asks of a consent record
-meets the server's parts like this: *who* may read is a key's scopes and its
-tenant, *which part* is the masked view and the reveals, and *for how long*
-is the retention period. *Why* is the missing piece, and so is *whether the
-person agreed*. A record of both would belong to the server, beside the vCon
-and keyed by its uuid, rather than inside it, so that revoking a consent
-stops later reads without making a new version of the vCon. Each read would
-name its purpose, and the audit record would carry it. Any such record has to
-be added to the audit log's hash tree like every other.
+What the paper asks of a consent record meets the server's parts like this:
+*who* may read is a key's scopes and its tenant, *which part* is the masked
+view and the reveals, *for how long* is the retention period, and *the
+person's agreement and the purposes* are the [consent
+record](@/docs/http-api.md#consent-records), which the server keeps beside
+the vCon, keyed by its uuid, so that revoking it makes no new version. Three
+pieces are missing. A read would name its purpose, and be refused unless
+the record allows it. The masked view and the reveals would follow the
+record's scope. The audit record would carry the purpose, which adds a
+member to every leaf of the log's hash tree and so changes a format. None of
+them is built.

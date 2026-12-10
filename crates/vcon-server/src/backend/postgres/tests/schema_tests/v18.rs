@@ -251,8 +251,10 @@ fn the_how_to_says_what_version_18_changes_under_schema_versions() {
         "version 18, in the section of the schema's versions"
     );
     assert!(
-        before.contains("schema version 6 to schema version 18"),
-        "the upgrade step names this version"
+        before.contains(&format!(
+            "schema version 6 to schema version {SCHEMA_VERSION}"
+        )),
+        "the upgrade step names this binary's version"
     );
 }
 

@@ -41,6 +41,7 @@ mod on_a_server {
     };
     use crate::audit::{Action, Actor, AuditError, Entry};
     use crate::backend::{Catalog, NewVersion, TenantSpace, Under, VersionRow};
+    use crate::consent::{Consent, Scope as ConsentScope};
     use crate::envelope::{self, ColumnContext, ColumnKeys, Key, REGISTRY};
     use crate::ids::{KeyId, TenantId, VersionId};
     use crate::store::OpenError;
@@ -455,6 +456,48 @@ mod on_a_server {
         for (was, is) in before.split(' ').zip(after.split(' ')) {
             assert_ne!(was, is, "a column under the old key is left");
         }
+    }
+
+    #[test]
+    fn reseal_seals_each_consent_record_again_for_its_new_mac() {
+        let (db, database) = database();
+        let (tenant, old, catalog) = tenant_catalog(&database);
+        put(&catalog, 1);
+        put(&catalog, 2);
+        let record = Consent {
+            purposes: vec!["support".to_owned(), "qa".to_owned()],
+            scope: ConsentScope::Full,
+            expires_at: Some(OffsetDateTime::UNIX_EPOCH),
+            granted_by: Some("a granter".to_owned()),
+            revoked_at: None,
+        };
+        let mut tx = catalog.immediate().expect("begins");
+        tx.set_consent(uuid(1), &record).expect("sets the record");
+        tx.commit().expect("commits");
+        drop(catalog);
+        let sealed = "SELECT coalesce(string_agg(coalesce(encode(consent_sealed, 'hex'), 'none'), ',' \
+                      ORDER BY stored_at), '') FROM vcon.vcon";
+        let before = text(&db, tenant, sealed);
+        let new = key();
+        reseal(&database, tenant, &old, &new).expect("re-seals");
+        assert_ne!(text(&db, tenant, sealed), before, "sealed again");
+        assert_eq!(
+            text(
+                &db,
+                tenant,
+                "SELECT count(*) FROM vcon.vcon WHERE consent_sealed IS NULL"
+            ),
+            "1",
+            "a vCon with no record still has none"
+        );
+        let catalog = opened(&database, tenant, &new);
+        let mut tx = catalog.snapshot().expect("begins");
+        assert_eq!(
+            tx.consent(uuid(1)),
+            Ok(Some(record)),
+            "the record opens under the new keys, for the new MAC"
+        );
+        assert_eq!(tx.consent(uuid(2)), Ok(None), "the other has none");
     }
 
     #[test]
