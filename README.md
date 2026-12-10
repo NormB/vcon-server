@@ -24,7 +24,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.4.22 released, not yet for production.** The `vcon` and
+**Status: 0.4.23 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -161,6 +161,26 @@ says which they are.
   exchange, and how to check the agreed group.
 - **The CNSA 2.0 TLS profile:** `tls.profile = "cnsa2"` holds every
   connection to TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87.
+- **A check of signed vCons, off by default:** `signatures.require`
+  refuses a signed vCon that no trusted key signed.
+- **A page on the paper "When Voice Becomes Memory":** which of its
+  guardrails the server meets, and which it does not.
+- **A consent record for each vCon:** set, read and revoke it by uuid; the
+  catalogs move to schema version 16, PostgreSQL to 21, and an earlier
+  release refuses a data directory this release has opened.
+- **The purpose and the signer in the audit record:** a read's purpose and
+  a signed store's signer, in a leaf of a second form.
+- **A tenant setting `live_retention`:** the sweep deletes a live vCon
+  that long after its latest store or renewal.
+- **A route to renew a live vCon:** `POST /vcons/{uuid}/renew` starts the
+  period again.
+- **A tenant setting `consent_required`:** a read names a purpose the
+  vCon's consent record lists, or is refused.
+- **A check that insights name their source, off by default:** the tenant
+  setting `analysis_sources`.
+- **A convention for a recording's signal and speaker, and a check of the
+  signal, off by default:** `voice_signal`, `voice_speaker` and the tenant
+  setting `voice_metadata`.
 
 ## Install
 

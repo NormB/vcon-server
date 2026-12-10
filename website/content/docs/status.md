@@ -7,7 +7,7 @@ weight = 65
 group = "project"
 +++
 
-vcon-server 0.4.22 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.4.23 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -335,6 +335,76 @@ directory under `clients/` needs a row.
   ML-DSA-87; the client file's `tls_profile` and `vcon-scale
   --tls-profile` do the same for the clients. See
   [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
+- **A check of signed vCons, off by default**, from 0.4.23. With
+  `signatures.require`, a signed vCon that no key in
+  `signatures.trusted_keys` signed is refused with
+  [`bad-signature`](@/problems/bad-signature.md). See
+  [signed vCons](@/docs/configuration.md#signed-vcons).
+- **A page on the paper "When Voice Becomes Memory"**, from 0.4.23.
+  [Governed memory](@/docs/governed-memory.md) says which of its guardrails
+  the server meets and which it does not.
+- **A consent record for each vCon**, from 0.4.23. `PUT`, `GET` and
+  `DELETE` of `/vcons/{uuid}/consent` set, read and revoke what a vCon may
+  be read for, recorded as `consent_set`, `consent_read` and
+  `consent_revoke`. A tenant that sets `consent_required` enforces it. The
+  catalogs move to schema version 16, PostgreSQL to 21: on PostgreSQL run
+  `vcon-server migrate` first. See
+  [consent records](@/docs/http-api.md#consent-records).
+- **The purpose and the signer in the audit record**, from 0.4.23. A read
+  that names a purpose is recorded with a `purpose` member, and the store
+  of a signed vCon the server accepts with a `signer` member: its `kid`,
+  its `alg` and, when signature checking is on, whether a trusted key
+  signed it. A record with neither is unchanged, and so is its leaf; one
+  with either is a leaf of a second form that an earlier verifier cannot
+  check. See
+  [audit log records](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store).
+- **A tenant setting `live_retention`**, from 0.4.23. A tenant
+  administrator sets it to a period (`7y`, `18m`, `90d`), and the purge
+  sweep then deletes a live vCon that period after the latest of its
+  current version's store time, its last renewal and the time the setting
+  was set or changed, recorded as `expire` by the actor `sweep`. Off while
+  unset; nothing expires until one full period after it is set; a held
+  vCon never expires. See
+  [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
+- **A route to renew a live vCon**, from 0.4.23. `POST
+  /vcons/{uuid}/renew` with a `write` key sets the vCon's renewal time to
+  now, so its `live_retention` period starts again; it makes no version
+  and no new `ETag`, and is recorded as `renew`. See
+  [renewing a vCon](@/docs/http-api.md#renewing-a-vcon).
+- **A tenant setting `consent_required`**, from 0.4.23. While it is on,
+  `GET /vcons/{uuid}` needs a `Purpose` header that the vCon's consent
+  record lists, a record in force and, for anything but `?view=masked`, a
+  `full` scope; a refusal is
+  [`purpose-required`](@/problems/purpose-required.md),
+  [`consent-required`](@/problems/consent-required.md),
+  [`purpose-not-allowed`](@/problems/purpose-not-allowed.md) or
+  [`consent-scope`](@/problems/consent-scope.md). See
+  [reading under consent](@/docs/http-api.md#reading-under-consent).
+- **A `purpose` for the MCP tool `vcon_get`, and a prompt for one in the
+  console and the terminal UI**, from 0.4.23. `vcon_get` takes an optional
+  `purpose`, enforced as the `Purpose` header is. The console and the
+  terminal UI ask the operator for a purpose when a read is refused as
+  `purpose-required`, keep it for the session and read again, show the
+  other refusals in words, and can show a vCon's consent record. See
+  [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent)
+  and [the terminal UI](@/docs/tui.md#read-under-consent).
+- **A check that insights name their source, off by default**, from
+  0.4.23. A tenant's setting `analysis_sources` set to `require` makes
+  create, replace and the MCP tools `vcon_store` and `vcon_replace` refuse
+  a vCon whose `analysis` has an entry without a `dialog` index and a
+  `vendor`, with [`analysis-unsourced`](@/problems/analysis-unsourced.md).
+  The `vcon` crate gives the check as `vcon::read::sourcing`. See
+  [what is checked](@/docs/storing-vcons.md#a-source-for-each-insight).
+- **A convention for a recording's signal and speaker, and a check of the
+  signal, off by default**, from 0.4.23. A dialog's `voice_signal` holds
+  its codec and sampling rate, and a party's `voice_speaker` keeps the
+  speaker apart from its `tel` or `sip`; the vCon draft has neither. A
+  tenant's setting `voice_metadata` set to `require` makes create, replace
+  and the MCP tools `vcon_store` and `vcon_replace` refuse a vCon with an
+  audio recording that lacks a `codec` and a `sampling_rate_hz`, with
+  [`voice-unspecified`](@/problems/voice-unspecified.md). The speaker is
+  not checked. The `vcon` crate gives the check as `vcon::read::voice`.
+  See [voice signal and speaker](@/docs/voice-signal.md).
 
 ## The PostgreSQL catalog preview
 
@@ -351,7 +421,7 @@ once, for every entry here:
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
 - **Schema version 21 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 21; releases 0.4.20 to
+  of release 0.4.23 leaves the database at version 21; releases 0.4.20 to
   0.4.22 leave it at 18, release 0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
   release 0.4.5 at 6, and their servers refuse a database at 21. Version 7
@@ -421,91 +491,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.22 does not have these:
-
-- **A check of signed vCons, off by default.** With `signatures.require`, a
-  signed vCon that no key in `signatures.trusted_keys` signed is refused
-  with [`bad-signature`](@/problems/bad-signature.md). See
-  [signed vCons](@/docs/configuration.md#signed-vcons).
-
-- **A page on the paper "When Voice Becomes Memory".**
-  [Governed memory](@/docs/governed-memory.md) says which of its guardrails
-  the server meets and which it does not. It describes what 0.4.22 does;
-  only the page is new.
-
-- **A consent record for each vCon.** `PUT`, `GET` and `DELETE` of
-  `/vcons/{uuid}/consent` set, read and revoke what a vCon may be read for,
-  recorded as `consent_set`, `consent_read` and `consent_revoke`. A tenant
-  that sets `consent_required` enforces it. The catalogs move to schema
-  version 16, PostgreSQL to 21: on PostgreSQL run `vcon-server migrate`
-  first. See
-  [consent records](@/docs/http-api.md#consent-records).
-
-- **The purpose and the signer in the audit record.** A read that names a
-  purpose is recorded with a `purpose` member, and the store of a signed
-  vCon the server accepts with a `signer` member: its `kid`, its `alg` and,
-  when signature checking is on, whether a trusted key signed it. A record
-  with neither is unchanged, and so is its leaf; one with either is a leaf
-  of a second form that an earlier verifier cannot check. The catalogs
-  move to schema version 16, PostgreSQL to 21: on PostgreSQL run
-  `vcon-server migrate` first. See
-  [audit log records](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store).
-
-- **A tenant setting `live_retention`.** A tenant administrator sets it to
-  a period (`7y`, `18m`, `90d`), and the purge sweep then deletes a live
-  vCon that period after the latest of its current version's store time,
-  its last renewal and the time the setting was set or changed, recorded as
-  `expire` by the actor `sweep`. Off while unset; nothing expires until one
-  full period after it is set; a held vCon never expires. See
-  [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
-
-- **A route to renew a live vCon.** `POST /vcons/{uuid}/renew` with a
-  `write` key sets the vCon's renewal time to now, so its `live_retention`
-  period starts again; it makes no version and no new `ETag`, and is
-  recorded as `renew`. See
-  [renewing a vCon](@/docs/http-api.md#renewing-a-vcon).
-
-- **A tenant setting `consent_required`.** While it is on,
-  `GET /vcons/{uuid}` needs a `Purpose` header that the vCon's consent
-  record lists, a record in force and, for anything but `?view=masked`, a
-  `full` scope; a refusal is
-  [`purpose-required`](@/problems/purpose-required.md),
-  [`consent-required`](@/problems/consent-required.md),
-  [`purpose-not-allowed`](@/problems/purpose-not-allowed.md) or
-  [`consent-scope`](@/problems/consent-scope.md). See
-  [reading under consent](@/docs/http-api.md#reading-under-consent).
-
-- **A `purpose` for the MCP tool `vcon_get`, and a prompt for one in the
-  console and the terminal UI.** `vcon_get` takes an optional `purpose`,
-  enforced as the `Purpose` header is. The console and the terminal UI ask
-  the operator for a purpose when a read is refused as `purpose-required`,
-  keep it for the session and read again, show the other refusals in
-  words, and can show a vCon's consent record. See
-  [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent)
-  and [the terminal UI](@/docs/tui.md#read-under-consent).
-
-- **A check that insights name their source, off by default.** A tenant's
-  setting `analysis_sources` set to `require` makes create, replace and the
-  MCP tools `vcon_store` and `vcon_replace` refuse a vCon whose `analysis`
-  has an entry without a `dialog` index and a `vendor`, with
-  [`analysis-unsourced`](@/problems/analysis-unsourced.md). The `vcon` crate
-  gives the check as `vcon::read::sourcing`. See
-  [what is checked](@/docs/storing-vcons.md#a-source-for-each-insight).
-
-- **A convention for a recording's signal and speaker, and a check of the
-  signal, off by default.** A dialog's `voice_signal` holds its codec and
-  sampling rate, and a party's `voice_speaker` keeps the speaker apart from
-  its `tel` or `sip`; the vCon draft has neither. A tenant's setting
-  `voice_metadata` set to `require` makes create, replace and the MCP tools
-  `vcon_store` and `vcon_replace` refuse a vCon with an audio recording that
-  lacks a `codec` and a `sampling_rate_hz`, with
-  [`voice-unspecified`](@/problems/voice-unspecified.md). The speaker is not
-  checked. The `vcon` crate gives the check as `vcon::read::voice`. See
-  [voice signal and speaker](@/docs/voice-signal.md).
 
 ## Being built
 
