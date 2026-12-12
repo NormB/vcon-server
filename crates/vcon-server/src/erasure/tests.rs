@@ -1174,3 +1174,113 @@ fn every_output_is_valid_json() {
         }
     }
 }
+
+// The fingerprint of an erased party.
+
+/// A fixed key, so a fingerprint can be pinned.
+fn fixed_key() -> crate::envelope::Key {
+    crate::envelope::fingerprint_key(&crate::envelope::Key::from_bytes([0x42; 32])).expect("a key")
+}
+
+#[test]
+fn the_party_s_span_is_the_object_erased() {
+    let erased = done(DOC_BEFORE, 0, true);
+    let span = erased.party.clone().expect("a party that was not {}");
+    assert_eq!(
+        &DOC_BEFORE[span], r#"{"tel": "+15555550100", "name": "Alice"}"#,
+        "the bytes of party 0 in the input"
+    );
+    let again = done(text(&erased), 0, true);
+    assert_eq!(again.party, None, "a party already {{}} has no span");
+}
+
+#[test]
+fn party_text_reads_the_party_and_refuses_what_has_none() {
+    assert_eq!(
+        super::party_text(DOC_BEFORE.as_bytes(), 1),
+        Ok(r#"{"tel": "+15555550101", "name": "Bob"}"#),
+        "party 1 as the body holds it"
+    );
+    assert_eq!(
+        super::party_text(DOC_BEFORE.as_bytes(), 2),
+        Err(Refusal::PartyNotFound),
+        "no party 2"
+    );
+    assert_eq!(
+        super::party_text(b"[1]", 0),
+        Err(Refusal::NotAnObject),
+        "not a vCon"
+    );
+}
+
+#[test]
+fn a_fingerprint_is_the_key_id_and_the_hmac_of_the_canonical_party() {
+    let key = fixed_key();
+    let fingerprint =
+        super::fingerprint(&key, r#"{"tel": "+15555550100", "name": "Alice"}"#).expect("JSON");
+    let (id, mac) = fingerprint.split_once(':').expect("a colon");
+    assert_eq!(id, key.id().to_string(), "the key's id first");
+    assert_eq!(mac.len(), 64, "then 64 hex digits: {fingerprint}");
+    assert_eq!(
+        mac,
+        crate::audit::chain::hex(&crate::envelope::hmac_sha256(
+            &key,
+            br#"{"name":"Alice","tel":"+15555550100"}"#
+        )),
+        "the HMAC of the members sorted, with no white space"
+    );
+}
+
+#[test]
+fn a_fingerprint_ignores_spacing_and_member_order_and_nothing_else() {
+    let key = fixed_key();
+    let of = |party: &str| super::fingerprint(&key, party).expect("JSON");
+    let alice = of(r#"{"tel": "+15555550100", "name": "Alice"}"#);
+    assert_eq!(
+        of("{ \"name\":\"Alice\",\n  \"tel\":\"+15555550100\" }"),
+        alice,
+        "the same party, spaced and ordered otherwise"
+    );
+    assert_ne!(
+        of(r#"{"tel": "+15555550101", "name": "Alice"}"#),
+        alice,
+        "another number"
+    );
+    assert_ne!(
+        of(r#"{"tel": "+15555550100", "name": "Alice", "role": "agent"}"#),
+        alice,
+        "one member more"
+    );
+    let other = crate::envelope::fingerprint_key(&crate::envelope::Key::from_bytes([0x43; 32]))
+        .expect("a key");
+    assert_ne!(
+        super::fingerprint(&other, r#"{"tel": "+15555550100", "name": "Alice"}"#),
+        Some(alice),
+        "another tenant key, another fingerprint"
+    );
+    assert_eq!(super::fingerprint(&key, "{"), None, "text that is not JSON");
+}
+
+#[test]
+fn canonical_json_sorts_nested_members_and_keeps_arrays_in_order() {
+    let mut out = String::new();
+    super::canonical(
+        &serde_json::from_str::<Value>(
+            r#"{"b": [3, {"z": null, "a": true}], "a": "\u00e9\n", "c": 1.5e0}"#,
+        )
+        .expect("JSON"),
+        &mut out,
+    );
+    assert_eq!(
+        out, "{\"a\":\"\u{e9}\\n\",\"b\":[3,{\"a\":true,\"z\":null}],\"c\":1.5}",
+        "sorted at each level, arrays kept, strings escaped as serde_json escapes them"
+    );
+}
+
+#[test]
+fn only_an_object_with_no_member_is_the_placeholder() {
+    assert!(super::is_placeholder("{}"), "{{}}");
+    assert!(super::is_placeholder("{ }"), "{{ }} spaced");
+    assert!(!super::is_placeholder(r#"{"a":1}"#), "a member");
+    assert!(!super::is_placeholder("[]"), "an array");
+}

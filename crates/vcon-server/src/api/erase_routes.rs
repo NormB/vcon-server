@@ -162,6 +162,7 @@ pub(super) async fn erase_party(
             EraseError::PartyNotFound => Problem::PartyNotFound.into_response(),
             EraseError::PartyShared(shared) => shared_problem(&shared),
             EraseError::Unsupported => Problem::ErasureUnsupported.into_response(),
+            EraseError::NotTheParty => unreachable!("only a restore names a fingerprint"),
         },
     }
 }

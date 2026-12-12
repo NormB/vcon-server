@@ -172,9 +172,10 @@ fn a_version_9_registry_gains_the_column_at_the_end() {
             "purpose",
             "signer_kid",
             "signer_alg",
-            "signer_check"
+            "signer_check",
+            "fingerprint"
         ],
-        "the audit log's columns: the mark last of version 10's, then version 13's, then 16's"
+        "the audit log's columns: the mark last of version 10's, then version 13's, 16's and 17's"
     );
 }
 

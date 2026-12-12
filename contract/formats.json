@@ -2,7 +2,7 @@
   "formats": {
     "catalog": {
       "read_back": true,
-      "version": "16"
+      "version": "17"
     },
     "envelope": {
       "read_back": true,
@@ -26,7 +26,7 @@
     },
     "postgres": {
       "read_back": true,
-      "version": "21"
+      "version": "22"
     }
   },
   "releases": {

@@ -298,6 +298,7 @@ impl TreeTx for Local<'_> {
                 closes: None,
                 purpose: None,
                 signer: None,
+                fingerprint: None,
             });
         }
         Ok(out)

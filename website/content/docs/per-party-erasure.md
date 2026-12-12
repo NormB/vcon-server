@@ -109,6 +109,20 @@ Where the code differs from the design or settles what it left open:
   rotation that completes its purge with the binary, and the how-to
   [erase one party's data from a stored
   vCon](@/docs/erase-party.md) runs each step against a live server in CI.
+- **After 0.4.25, the erasures a restore undid**
+  ([issue 378](https://github.com/NormB/vcon-server/issues/378)). The
+  record of an erasure that erased a party states a `fingerprint` of it: an
+  HMAC, under a key derived from the tenant key, of the party object in
+  canonical JSON
+  ([the fingerprint of an erased party](@/docs/audit-log-records.md#the-fingerprint-of-an-erased-party)).
+  It is a member of a third leaf form, so the catalogs move to schema
+  version 17 and PostgreSQL to 22, which items 5 and 6 of
+  [in short](#in-short) ruled out for the first version.
+  `vcon-server audit erasures-missing` reads an export of the log taken
+  before a restore and reports the erasures the restored data misses; with
+  `--apply` it runs each one again, refused where the party at the index is
+  not the one the fingerprint names. It replaces the operator's replay
+  [below](#backups-exports-and-replicas).
 
 ## What the server does today
 
@@ -582,6 +596,12 @@ vCon's records by `select(.target == $uuid)`
 `erase_party` record, which has to be found with the action or a prefix.
 The owner decides which price to pay.
 
+**Since built:** the party index stays in `target`, and the third leaf form
+came with another member, the `fingerprint` of the party erased, which an
+erasure run again after a restore needs (see
+[what was built](#what-was-built)). The catalog schema bump, the migration
+and the earlier verifier's break are the ones this paragraph names.
+
 **Does an audit record hold the party's data today?** The members above
 hold none. `actor` is a key id, a user id (never a label, issuer or
 subject), `sweep` or `cli`; `target` is a uuid, a tenant, key or user id,
@@ -592,7 +612,11 @@ values the signed vCon's own header claims, cut at 32 and 128 characters.
 A producer that signs with a key named for a person would put that name in
 the record of the store, and the log is a hash tree whose past records the
 design does not rewrite. That is a residual of the log, stated under
-[what erased means](#what-erased-means).
+[what erased means](#what-erased-means). An `erase_party` record's
+`fingerprint` is computed from the party object, under a key derived from
+the tenant key: it names no one to a reader of the log, and once the
+tenant key of its time is destroyed by a rotation, no one can test a party
+against it.
 
 ## Legal holds, retention and consent
 
@@ -673,13 +697,20 @@ What is true, then:
 - **A restore from a backup taken before an erasure brings the data back.**
   The restore brings back everything as of the backup, and the audit
   records of an erasure made after it are gone. The design cannot prevent
-  it. It will say so on the backup page, and tell the operator to keep an
-  export of the audit log made before the restore, and to run the erasures
-  it lists again after it, as that page already tells the operator to
-  revoke again the keys a restore brought back. The records name the uuid
-  and the party's index; they do not name the version that was erased, so
-  before an erasure is run again the operator reads the restored vCon to
-  see that party `i` is the party meant.
+  it. The operator keeps an export of the audit log made before the
+  restore, and runs `vcon-server audit erasures-missing` on the restored
+  data directory with the server stopped: it lists the erasures made after
+  the backup that the restored vCons miss, with the deletions and key
+  revocations the restore undid and the `export` runs whose files are
+  outside the server, and `--apply` erases each missing party again,
+  recorded with the actor `restore`
+  ([back up and restore](@/docs/backup-and-restore.md#erasures-a-restore-undid)).
+  A record names the uuid and the party's index; from the release after
+  0.4.25 it also states the party's fingerprint, so the command refuses
+  a party at that index that is not the one erased, as in a vCon replaced
+  after the backup. A record of 0.4.24 or 0.4.25 has no fingerprint: the
+  command runs it again only with `--trust-index`, once the operator has
+  read the restored vCon and seen that party `i` is the party meant.
 - **Exports are outside the server.** `export parquet` writes each version's
   sealed body, which is unreadable after the key is destroyed, and, at the
   metadata level `full`, the parties' addresses and names in clear. An
@@ -982,6 +1013,8 @@ For the owner, and for the outside review.
     erasures it lists enough, or should an erasure ledger be kept outside
     the data directory, as `audit.anchor.file` keeps checkpoints, so that a
     restore cannot remove it?
+    *Since built:* the command `audit erasures-missing` finds and repeats
+    them from an export of the log; no ledger is kept.
 12. **The draft.** This page read the redaction rules through the `vcon`
     crate's writer and the draft's examples, not through the draft's text;
     the crate's party members do not include a `timezone`. A reader who has

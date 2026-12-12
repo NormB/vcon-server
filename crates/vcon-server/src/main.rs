@@ -392,6 +392,34 @@ enum AuditCommand {
         #[arg(long)]
         since: Option<i64>,
     },
+    /// Lists what a restore from an earlier backup undid in a tenant: the
+    /// erasures, deletions and key revocations made after the backup that
+    /// the restored data is missing, and the exports made since. Reads an
+    /// export of the tenant's log taken before the restore; exits 1 when
+    /// anything is still undone. Runs only while no server does.
+    ErasuresMissing {
+        /// The tenant whose log was exported.
+        #[arg(long)]
+        tenant: String,
+        /// The export of the tenant's log, from audit export, taken before
+        /// the restore.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+        /// Only the records after this RFC 3339 time; by default, those
+        /// after the newest record the restored log still holds.
+        #[arg(long)]
+        since: Option<String>,
+        /// Run each missing erasure again, recorded with the actor restore.
+        #[arg(long)]
+        apply: bool,
+        /// With --apply, take the party at a record's index to be the one
+        /// meant when the record has no fingerprint that can be checked.
+        #[arg(long, requires = "apply")]
+        trust_index: bool,
+        /// With --apply, erase parts the party shares with another party.
+        #[arg(long, requires = "apply")]
+        erase_shared: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -533,6 +561,21 @@ fn run() -> ExitCode {
             log: tenant.map_or(Log::Admin, Log::Tenant),
             since,
         },
+        Command::Audit(AuditCommand::ErasuresMissing {
+            tenant,
+            log,
+            since,
+            apply,
+            trust_index,
+            erase_shared,
+        }) => commands::Command::AuditErasuresMissing(commands::restore::Request {
+            tenant,
+            log,
+            since,
+            apply,
+            trust_index,
+            erase_shared,
+        }),
     };
     let config = match config::load(&config) {
         Ok(config) => config,

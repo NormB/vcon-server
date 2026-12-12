@@ -69,6 +69,7 @@ fn a_line_of_the_tree_gives_each_member() {
             closes: None,
             purpose: None,
             signer: None,
+            fingerprint: None,
         }],
         "every member read"
     );

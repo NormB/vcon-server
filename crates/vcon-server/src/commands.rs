@@ -125,6 +125,10 @@ pub enum Command {
         log: Log,
         since: Option<i64>,
     },
+    /// Reports what a restore from an earlier backup undid in a tenant, from
+    /// an export of its log taken before the restore, and with `apply` runs
+    /// the missing erasures again. Runs only while no server does.
+    AuditErasuresMissing(restore::Request),
     /// Rotates a tenant's key.
     RekeyTenant {
         id: String,
@@ -191,6 +195,7 @@ impl Command {
             Command::MembershipGrant { .. } => Work::MembershipGrant,
             Command::MembershipRevoke { .. } => Work::MembershipRevoke,
             Command::AuditExport { .. } => Work::AuditExport,
+            Command::AuditErasuresMissing(_) => Work::AuditErasuresMissing,
             Command::RekeyTenant { .. } => Work::RekeyTenant,
             Command::RekeyMaster { .. } => Work::RekeyMaster,
             Command::Check => Work::Check,
@@ -230,6 +235,16 @@ pub enum CommandError {
     NoSuchBackend(String),
     /// `check` found this many problems; its report says which.
     CheckFound(usize),
+    /// `audit erasures-missing` found this many things a restore undid and
+    /// that are still undone; its report says which.
+    RestoreUndid(usize),
+    /// The exported log `audit erasures-missing` reads cannot be read.
+    LogFile {
+        path: std::path::PathBuf,
+        why: String,
+    },
+    /// No record of the exported log is in the tenant's log as restored.
+    NoSharedRecord,
     Backup(BackupError),
     /// The storage the configuration names cannot be used.
     Storage(StorageError),
@@ -311,6 +326,19 @@ impl fmt::Display for CommandError {
                  azure-key-vault, vault-transit, openbao-transit or pkcs11"
             ),
             CommandError::CheckFound(n) => write!(f, "check found {n} problem(s); see its report"),
+            CommandError::RestoreUndid(n) => write!(
+                f,
+                "{n} thing(s) the restore undid are still undone; see the report"
+            ),
+            CommandError::LogFile { path, why } => write!(
+                f,
+                "the exported log {} cannot be read: {why}",
+                path.display()
+            ),
+            CommandError::NoSharedRecord => f.write_str(
+                "no record of the exported log is in the tenant's log as restored: name the \
+                 tenant whose log was exported, or give --since",
+            ),
             CommandError::Storage(e) => write!(f, "the storage cannot be used: {e}"),
             CommandError::BadLevel(text) => write!(
                 f,
@@ -678,6 +706,9 @@ fn run_on(
         Command::RekeyTenant { id } => Ok(tenants.rekey_tenant(who, tenant_id(id)?)?),
         Command::RekeyMaster { .. } => unreachable!("rotated before the registry is opened"),
         Command::Check => check(config, &tenants, out),
+        Command::AuditErasuresMissing(request) => {
+            restore::erasures_missing(config, &tenants, request, out)
+        }
         #[cfg(feature = "s3")]
         Command::StorageMoveObjects => match bucket {
             Some(s3) => move_objects(config, &tenants, &s3, out),
@@ -1242,6 +1273,8 @@ fn limits_body(change: &[(String, String)]) -> serde_json::Value {
 fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandError> {
     writeln!(out, "{value}").map_err(CommandError::Output)
 }
+
+pub mod restore;
 
 #[cfg(test)]
 mod check_clock_tests;
@@ -2803,6 +2836,9 @@ mod tests {
             CommandError::BackendLater(_) => "only to a master key file",
             CommandError::NoSuchBackend(_) => "is not a key backend",
             CommandError::CheckFound(_) => "check found 2 problem(s)",
+            CommandError::RestoreUndid(_) => "3 thing(s) the restore undid are still undone",
+            CommandError::LogFile { .. } => "the exported log /srv/before.jsonl cannot be read",
+            CommandError::NoSharedRecord => "give --since",
             CommandError::Storage(_) => "the storage cannot be used: bucket \"vcon\"",
             CommandError::BadLevel(_) => "\"most\" is not a metadata level",
             CommandError::BadTime(_) => "\"yesterday\" is not an RFC 3339 time",
@@ -3381,6 +3417,12 @@ mod tests {
             CommandError::BackendLater(BackendKind::Pkcs11),
             CommandError::NoSuchBackend("hsm".to_owned()),
             CommandError::CheckFound(2),
+            CommandError::RestoreUndid(3),
+            CommandError::LogFile {
+                path: "/srv/before.jsonl".into(),
+                why: "No such file or directory (os error 2)".to_owned(),
+            },
+            CommandError::NoSharedRecord,
             CommandError::Storage(StorageError(
                 "bucket \"vcon\" cannot be reached or read".to_owned(),
             )),

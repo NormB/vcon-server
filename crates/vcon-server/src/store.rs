@@ -81,7 +81,7 @@ mod window_tests;
 mod wrap_reserve_tests;
 
 pub use backup::{BackupError, Copied, TRIES};
-pub use erase::{EraseError, Erasure, Shared};
+pub use erase::{EraseError, Erasure, Look, PartyAt, Shared};
 pub use examine::{Examination, ExamineError};
 pub use expire::{ExpireReport, Live};
 pub use export::KeptVersion;
@@ -1336,7 +1336,7 @@ impl Store {
         let mut tx = self.catalog.immediate()?;
         let detail = Detail {
             purpose,
-            signer: None,
+            ..Detail::NONE
         };
         self.record_with(&mut tx, entry, detail)?;
         commit(tx)
@@ -1528,8 +1528,8 @@ impl Store {
 /// `signer`, if it was signed.
 fn signed(signer: Option<&Signer>) -> Detail<'_> {
     Detail {
-        purpose: None,
         signer,
+        ..Detail::NONE
     }
 }
 

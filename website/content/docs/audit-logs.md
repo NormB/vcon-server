@@ -36,8 +36,10 @@ answered, how many requests it stands for, and four that place it in the
 log's [hash tree](#the-hash-tree-and-signed-checkpoints). A read that named
 a purpose has a thirteenth, `purpose`, and the store of a signed vCon has
 `signer`, which states the `kid`, the `alg` and whether a trusted key
-signed it; a record with neither has the twelve. It holds no vCon content,
-no token, no signature and no client address.
+signed it; an erasure of a party has `fingerprint`, a keyed hash of the
+party erased that names no one without the tenant key; a record with none
+has the twelve. It holds no vCon content, no token, no signature and no
+client address.
 [Audit log records](@/docs/audit-log-records.md#a-record) describes each
 member.
 
@@ -46,7 +48,8 @@ member.
 From 0.4.20 each new record is a leaf of its log's hash tree, at a place
 `n` that counts from 0 with no gap. The leaf is the SHA-256 of the
 record's place, its log and every member but `seq`, `n` and `leaf` (a
-record with a purpose or a signer includes them, in a form of its own:
+record with a purpose, a signer or a fingerprint includes them, in a form
+of its own:
 [the leaf of a record](@/docs/audit-log-records.md#the-leaf-of-a-record)), and
 the tree is built as RFC 9162 builds one. Every
 `audit.checkpoint_interval` (60 seconds unless configured) the server

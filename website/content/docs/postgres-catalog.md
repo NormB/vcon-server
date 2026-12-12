@@ -493,9 +493,10 @@ Release 0.4.5 and the releases before it leave the schema at version 6.
 Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
-Release 0.4.25 makes version 21, as each release from 0.4.23 does, so a
-database that a release before 0.4.23 migrated needs the command once
-more, with the new binary and before any server starts:
+Releases 0.4.23 to 0.4.25 make version 21, and
+this release makes version 22, so a database that an earlier release
+migrated needs the command once more, with the new binary and before any
+server starts:
 
 <!-- docs-test: skip the run starts from a new database, which the step above brought to this build's version -->
 ```sh
@@ -503,13 +504,14 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml
 ```
 
 ```text
-{"from":6,"message":"schema version 6 to schema version 21","migrated":true,"to":21}
+{"from":6,"message":"schema version 6 to schema version 22","migrated":true,"to":22}
 ```
 
 From version 13 the line says `"from":13`, from version 14 `"from":14`,
-from version 15 `"from":15`, from version 16 `"from":16`, and from version
-18 `"from":18`. Until then a server stops with `the database schema is
-version 6, older than this binary's 21: run vcon-server migrate`.
+from version 15 `"from":15`, from version 16 `"from":16`, from version 18
+`"from":18`, and from version 21 `"from":21`. Until then a server stops
+with
+`the database schema is version 6, older than this binary's 22: run vcon-server migrate`.
 
 ### Schema versions
 
@@ -790,6 +792,16 @@ with a log. The trigger of version 18 that refuses every change to a
 record covers the new columns as it is, and `vcon_app` reads and inserts
 them as it does the others. A record with a value is a leaf of a second
 form: see [the leaf of a record](@/docs/audit-log-records.md#the-leaf-of-a-record).
+
+Version 22 adds the column `fingerprint` to `audit` and to `admin_audit`:
+the [fingerprint of the party](@/docs/audit-log-records.md#the-fingerprint-of-an-erased-party)
+an `erase_party` record erased, the id of a key derived from the tenant
+key and an HMAC under it. It is nullable and in the clear, as `purpose`
+is: without the tenant key it names no one. NULL is every record there
+is, so the migration reads, hashes and rewrites no row. The trigger of
+version 18 covers the column as it is, and `vcon_app` reads and inserts
+it as it does the others. A record with a fingerprint is a leaf of a
+third form.
 
 The audit key does not rotate with the tenant key: a rotation seals the
 same audit key under the new catalog key and changes no audit record.
@@ -1261,8 +1273,8 @@ primary in `hosts`; a standby before it is passed over.
 
 ```text
 vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database has no vCon schema: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 21: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 22, this binary 21): upgrade this server
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 22: run vcon-server migrate
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 23, this binary 22): upgrade this server
 ```
 
 Run `vcon-server migrate` with `vcon_migrate`'s configuration, or upgrade
@@ -1343,7 +1355,7 @@ the servers' lock for itself, and a server of a later release, which
 shares that lock with the other servers, is refused with the first
 message. In practice the version is checked first: that database is at
 schema version 14, so a server of this release is refused with
-`the database schema is version 14, older than this binary's 21: run vcon-server migrate`,
+`the database schema is version 14, older than this binary's 22: run vcon-server migrate`,
 and `migrate` is refused with the fourth message while the earlier
 server runs. Stop every server of the earlier release,
 run `migrate`, and start the servers of this release. An earlier

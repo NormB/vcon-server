@@ -1,6 +1,6 @@
 +++
 title = "Erase one party's data from a stored vCon"
-description = "Erase one party's data from a stored vCon with POST /vcons/{uuid}/erase-party: If-Match and a delete key, the refusal of a shared dialog and its retry, the vCon and its versions after, the audit records, and the key rotation that completes the purge."
+description = "Erase one party's data from a stored vCon with POST /vcons/{uuid}/erase-party: If-Match and a delete key, the refusal of a shared dialog and its retry, the vCon and its versions after, the audit records, the erasure run again after a restore, and the key rotation that completes the purge."
 weight = 44
 
 [extra]
@@ -18,7 +18,9 @@ gives the route.
 
 A copy made before the erasure, such as a backup, still holds the destroyed
 versions until the tenant key and the master key are rotated and the old
-master key is destroyed. The last step of this page does that.
+master key is destroyed, and a restore from it brings them back. This page
+restores such a backup and runs the erasure again with
+`vcon-server audit erasures-missing`, then rotates the keys.
 
 CI runs every command on this page against a live server, after
 [getting started](@/docs/getting-started.md), and checks each answer.
@@ -85,6 +87,20 @@ curl -sS --cacert $CA "$URL/legal/vcons/$UUID/versions" -H "Authorization: Beare
 ```
 
 The server keeps both versions: the first is hidden, the second current.
+
+Take a backup now, before the erasure, to restore
+[below](#run-the-erasure-again-after-a-restore). `backup` runs beside the
+server:
+
+```sh
+sudo install -d -m 0700 -o vcon -g vcon /backup/vcon-server
+BEFORE=/backup/vcon-server/before-erasure-$(date -u +%Y%m%dT%H%M%SZ)
+sudo -u vcon vcon-server backup "$BEFORE" --config $CONFIG | jq -c '{tries}'
+```
+
+```text
+{"tries":1}
+```
 
 ## Erase party 1
 
@@ -174,18 +190,25 @@ sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
 ```
 
 No record holds the party's data: each names the key that asked, the vCon,
-the party's index and the version.
+the party's index and the version. The erasure's record also states a
+`fingerprint` of the party it erased: an HMAC under a key derived from the
+tenant key, which names no one without that key.
 
-## Complete the purge with a key rotation
+## Run the erasure again after a restore
 
-The destroyed versions are gone from the live system, but a copy made
-before the erasure, such as a backup, still holds them, readable with the
-tenant key and the master key of that time. Rotating both keys, then
-destroying the old master key, makes such copies unreadable.
-[Revoke and rotate keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key)
-explains each step.
+A restore from the backup taken before the erasure brings the agent's data
+back: it holds both versions and their keys, and none of the records made
+after it. `audit erasures-missing` finds the erasure in an export of the log
+taken before the restore, checks that the party at its index is the one the
+record's fingerprint names, and runs it again. Export the tenant's log
+first:
 
-The rotation commands run only with the server stopped. Stop it, under
+```sh
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
+  | sudo -u vcon tee /backup/vcon-server/erase-log.jsonl >/dev/null
+```
+
+The restore and the command run with the server stopped. Stop it, under
 systemd:
 
 <!-- docs-test: only systemd -->
@@ -201,7 +224,76 @@ sudo kill -TERM "$(pidof vcon-server)"
 while pidof vcon-server >/dev/null; do sleep 0.2; done
 ```
 
-`check` counts the erasure's two purges among those that wait for a
+Put the backup in place of the data directory, as
+[back up and restore](@/docs/backup-and-restore.md#restore-the-data-directory)
+does:
+
+```sh
+sudo mv /var/lib/vcon-server /var/lib/vcon-server.erased
+sudo cp -a "$BEFORE" /var/lib/vcon-server
+```
+
+The report names the vCon, the party at the record's index, and whether
+the record's fingerprint matches that party. It changes nothing, and exits
+1 while the erasure is missing:
+
+```sh
+sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
+  --log /backup/vcon-server/erase-log.jsonl --config $CONFIG > missing.jsonl || echo "exit $?"
+jq -c 'select(.action == "erase_party") | {index, vcon, party, fingerprint, missing}' missing.jsonl
+```
+
+```text
+vcon-server: 1 thing(s) the restore undid are still undone; see the report
+exit 1
+{"index":1,"vcon":"live","party":"present","fingerprint":"matches","missing":true}
+```
+
+`--apply` runs it again, with the refusals of the route. The record does
+not say that the erasure allowed the shared recording, so `--erase-shared`
+says it; without it the command reports the `party-shared` refusal:
+
+```sh
+sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
+  --log /backup/vcon-server/erase-log.jsonl --apply --erase-shared --config $CONFIG \
+  | jq -c 'select(.action == "erase_party") | {index, applied}'
+```
+
+```text
+{"index":1,"applied":true}
+```
+
+The restored log now holds the erasure again, made by the actor `restore`,
+with the purge of each version it destroyed:
+
+```sh
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
+  | jq -c --arg uuid "$UUID" 'select(.actor == "restore") | select(.target == $uuid or .target == ($uuid + "/1")) | {action, status, fingerprint: (.fingerprint != null)}'
+sudo rm -rf /var/lib/vcon-server.erased
+```
+
+```text
+{"action":"purge","status":200,"fingerprint":false}
+{"action":"purge","status":200,"fingerprint":false}
+{"action":"erase_party","status":200,"fingerprint":true}
+```
+
+A record written by 0.4.24 or 0.4.25 has no fingerprint. The command then
+runs it again only with `--trust-index`, once you have read the restored
+vCon and found the person meant at that index. A party whose fingerprint
+differs, as in a vCon replaced after the backup, is never erased by it.
+
+## Complete the purge with a key rotation
+
+The destroyed versions are gone from the live system, but a copy made
+before the erasure, such as a backup, still holds them, readable with the
+tenant key and the master key of that time. Rotating both keys, then
+destroying the old master key, makes such copies unreadable.
+[Revoke and rotate keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key)
+explains each step.
+
+The rotation commands run only with the server stopped, as it is since
+the restore above. `check` counts the erasure's two purges among those that wait for a
 rotation of the tenant key:
 
 ```sh
@@ -324,6 +416,12 @@ suite plays the erasure and this rotation end to end
 - **`the data directory is in use; stop the server and any other command first`:**
   a rotation command was run while the server runs. Stop it and run the
   command again.
+- **`audit erasures-missing` reports `"applied":false`:** its `refused`
+  says why. A record with no fingerprint, or one made under a tenant key
+  rotated since the backup, needs `--trust-index` once you have read the
+  party at that index; a part shared with another party needs
+  `--erase-shared`; a hold, a signed vCon or a vCon replaced after the
+  backup is not erased.
 - **`the master key is not the one server.sqlite was made under`:** after
   `rekey master`, the configuration still names the old key file. Point
   `master_key` at the new one.

@@ -673,3 +673,237 @@ fn the_catalog_s_log_is_truncated_after_an_erasure_so_no_old_key_is_left_in_it()
         "pages that held the old keys do not stay in the WAL"
     );
 }
+
+// The fingerprint in the record, and an erasure run again after a restore.
+
+/// The fingerprint of `party`, a party's JSON text, under the fixture's
+/// tenant key.
+fn fingerprint_of(f: &Fixture, party: &str) -> String {
+    let key = crate::envelope::fingerprint_key(&f.store.tenant_key).expect("a key");
+    crate::erasure::fingerprint(&key, party).expect("JSON")
+}
+
+const ALICE: &str = r#"{"tel":"+15555550100","name":"Alice"}"#;
+const BOB: &str = r#"{"tel":"+15555550101","name":"Bob"}"#;
+
+fn reapply(
+    f: &Fixture,
+    uuid: Uuid,
+    if_match: VersionId,
+    party: usize,
+    shared: bool,
+    fingerprint: Option<&str>,
+) -> Result<super::erase::Erasure, EraseError> {
+    f.store.reapply_erasure(
+        uuid,
+        if_match,
+        party,
+        shared,
+        fingerprint,
+        Quota::default(),
+        LIMIT,
+    )
+}
+
+#[test]
+fn an_erasure_states_the_fingerprint_of_the_party_it_erased_in_a_leaf_of_form_3() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    erase(&f, uuid, version, 0, false).expect("erased");
+    let erasures = records(&f, "erase_party");
+    assert_eq!(erasures.len(), 1, "one record: {erasures:?}");
+    assert_eq!(
+        erasures[0]["fingerprint"],
+        fingerprint_of(&f, ALICE),
+        "Alice's fingerprint, under the tenant's key"
+    );
+    let all = f.store.records();
+    assert!(
+        crate::audit::testing::leaves_of(&all, f.store.log_id()) > 0,
+        "every leaf, the fingerprint's included, is one of this build's forms"
+    );
+}
+
+#[test]
+fn an_erasure_with_the_party_already_erased_states_no_fingerprint() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    let done = erase(&f, uuid, version, 0, false).expect("erased");
+    erase(&f, uuid, done.version, 0, false).expect("nothing left, still answered");
+    let erasures = records(&f, "erase_party");
+    assert_eq!(erasures.len(), 2, "two records: {erasures:?}");
+    assert!(
+        erasures[1].get("fingerprint").is_none(),
+        "a party that was {{}} names no one: {erasures:?}"
+    );
+}
+
+#[test]
+fn a_refused_erasure_states_no_fingerprint() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", true);
+    assert!(
+        matches!(
+            erase(&f, uuid, version, 0, false),
+            Err(EraseError::PartyShared(_))
+        ),
+        "the shared recording refuses it"
+    );
+    let erasures = records(&f, "erase_party");
+    assert_eq!(erasures[0]["status"], 409, "the refusal: {erasures:?}");
+    assert!(
+        erasures[0].get("fingerprint").is_none(),
+        "a refusal erased no one: {erasures:?}"
+    );
+}
+
+#[test]
+fn look_says_whether_a_uuid_is_live_and_what_is_at_an_index() {
+    use super::erase::{Look, PartyAt};
+    let f = fixture();
+    let absent = Uuid::parse_str("01a07da8-c2bb-83e5-b9a2-279e0d16bc47").expect("a uuid");
+    assert_eq!(f.store.look(absent), Ok(Look::Absent), "never stored");
+    let (uuid, version) = stored(&f, "first", false);
+    assert_eq!(f.store.look(uuid), Ok(Look::Live(version)), "live");
+    assert_eq!(
+        f.store.look_party(uuid, version, 1, LIMIT),
+        Ok(PartyAt::Present {
+            fingerprint: fingerprint_of(&f, BOB)
+        }),
+        "Bob, with his fingerprint"
+    );
+    assert_eq!(
+        f.store.look_party(uuid, version, 2, LIMIT),
+        Ok(PartyAt::NotFound),
+        "no party 2"
+    );
+    let done = erase(&f, uuid, version, 1, false).expect("erased");
+    assert_eq!(
+        f.store.look_party(uuid, done.version, 1, LIMIT),
+        Ok(PartyAt::Erased),
+        "Bob erased"
+    );
+    f.store
+        .delete(&f.caller, uuid, Retention::parse("1y").expect("a period"))
+        .expect("deleted");
+    assert_eq!(f.store.look(uuid), Ok(Look::Deleted), "deleted");
+}
+
+#[test]
+fn an_erasure_run_again_with_the_party_s_fingerprint_erases_it_as_the_actor_restore() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    let done = reapply(
+        &f,
+        uuid,
+        version,
+        0,
+        false,
+        Some(&fingerprint_of(&f, ALICE)),
+    )
+    .expect("erased again");
+    assert_ne!(done.version, version, "a new version");
+    assert_eq!(
+        current_body(&f, uuid)["parties"][0],
+        json!({}),
+        "Alice erased"
+    );
+    let erasures = records(&f, "erase_party");
+    assert_eq!(
+        (&erasures[0]["actor"], &erasures[0]["status"]),
+        (&json!("restore"), &json!(200)),
+        "recorded with the actor restore: {erasures:?}"
+    );
+    assert_eq!(
+        erasures[0]["fingerprint"],
+        fingerprint_of(&f, ALICE),
+        "and the fingerprint, as any erasure states it"
+    );
+    assert!(
+        records(&f, "purge").iter().all(|r| r["actor"] == "restore"),
+        "the versions it destroyed are purged as the actor restore too"
+    );
+}
+
+#[test]
+fn an_erasure_run_again_on_another_party_is_refused_and_recorded() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    let refused = reapply(&f, uuid, version, 0, false, Some(&fingerprint_of(&f, BOB)));
+    assert_eq!(
+        refused,
+        Err(EraseError::NotTheParty),
+        "Bob's fingerprint, Alice at 0"
+    );
+    assert_eq!(
+        current_body(&f, uuid)["parties"][0]["name"],
+        "Alice",
+        "nothing erased"
+    );
+    let erasures = records(&f, "erase_party");
+    assert_eq!(
+        (&erasures[0]["actor"], &erasures[0]["status"]),
+        (&json!("restore"), &json!(409)),
+        "the refusal is recorded: {erasures:?}"
+    );
+}
+
+#[test]
+fn an_erasure_run_again_on_an_erased_party_is_refused_as_another_party() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    let done = erase(&f, uuid, version, 0, false).expect("erased");
+    assert_eq!(
+        reapply(
+            &f,
+            uuid,
+            done.version,
+            0,
+            false,
+            Some(&fingerprint_of(&f, ALICE))
+        ),
+        Err(EraseError::NotTheParty),
+        "{{}} is not Alice"
+    );
+}
+
+#[test]
+fn an_erasure_run_again_keeps_every_refusal_of_an_erasure() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", true);
+    let alice = fingerprint_of(&f, ALICE);
+    assert!(
+        matches!(
+            reapply(&f, uuid, version, 0, false, Some(&alice)),
+            Err(EraseError::PartyShared(_))
+        ),
+        "a shared recording, refused without the shared choice"
+    );
+    f.store.set_hold(&f.caller, uuid, true).expect("held");
+    assert_eq!(
+        reapply(&f, uuid, version, 0, true, Some(&alice)),
+        Err(EraseError::UnderHold),
+        "a hold"
+    );
+    f.store.set_hold(&f.caller, uuid, false).expect("released");
+    let next = replaced(&f, version, "second", true);
+    assert_eq!(
+        reapply(&f, uuid, version, 0, true, Some(&alice)),
+        Err(EraseError::Store(StoreError::PreconditionFailed)),
+        "a version no longer current"
+    );
+    let done = reapply(&f, uuid, next, 0, true, Some(&alice)).expect("allowed, erased");
+    assert_eq!(done.dialog, vec![0, 2], "the text and the shared recording");
+}
+
+#[test]
+fn an_erasure_run_again_with_no_fingerprint_takes_the_index_as_the_party() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    reapply(&f, uuid, version, 1, false, None).expect("erased");
+    assert_eq!(
+        current_body(&f, uuid)["parties"][1],
+        json!({}),
+        "party 1 erased"
+    );
+}

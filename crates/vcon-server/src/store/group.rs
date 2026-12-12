@@ -296,7 +296,7 @@ fn in_part(
 fn one(store: &Store, tx: &mut Tx, read: &Confirm) -> Result<Confirmed, StoreError> {
     let detail = Detail {
         purpose: read.purpose.as_deref(),
-        signer: None,
+        ..Detail::NONE
     };
     let entry = |status, version| Entry {
         actor: Actor::Key(read.key),

@@ -1,0 +1,21 @@
+-- Schema version 22: the fingerprint of the party an erasure erased.
+--
+-- vcon.audit and vcon.admin_audit gain the member an erase_party record
+-- has when the erasure changed the vCon: fingerprint, the id of the key
+-- and the HMAC-SHA256, under a key derived from the tenant key, of the
+-- erased party object in canonical JSON. It is in the clear, as the
+-- record's purpose and signer are: without the tenant key it names no
+-- one, and a party cannot be found from it. The server writes it with the
+-- record, in the INSERT that writes it, and it is part of the record's
+-- leaf, version 3 of its form (a record that has none is hashed as it
+-- was).
+--
+-- Every record there is keeps NULL in the new column: none had a
+-- fingerprint to record. No row is read, hashed or rewritten, so the time
+-- of this migration does not grow with a log. The trigger of version 18
+-- already refuses every change to a record but a larger count of a counted
+-- one, and compares whole rows, so it covers the new column as it is.
+-- The application role's grant on each table is the whole table's, so it
+-- reads and inserts the column as it does the others.
+ALTER TABLE vcon.audit ADD COLUMN fingerprint text;
+ALTER TABLE vcon.admin_audit ADD COLUMN fingerprint text;

@@ -13,13 +13,39 @@ and brings its catalogs up to its own schema version the first time it
 opens them, each in one transaction. An older binary refuses a catalog with
 a newer schema version than its own. Releases after 0.4.18 name that
 version in `check`, in the refused start and in a command on the tenant,
-for example `its catalog cannot be opened: schema version 16 is not one this
+for example `its catalog cannot be opened: schema version 17 is not one this
 build knows`; 0.4.18 and earlier print `Io` there. So the way back from an
 upgrade is the copy of the data directory taken just before it.
 
 CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
+
+## A log that states an erased party's fingerprint
+
+On `main`, and in the release that follows 0.4.25, the record of an
+erasure states a `fingerprint` of the party it erased (see
+[the fingerprint of an erased party](@/docs/audit-log-records.md#the-fingerprint-of-an-erased-party)),
+and `vcon-server audit erasures-missing` finds the erasures, deletions and
+key revocations a restore undid. The catalogs move to schema version 17
+and a PostgreSQL database to schema version 22: one empty column on each
+audit log, added when the catalog is first opened (`vcon-server migrate`
+on PostgreSQL, before any server starts). No row is read or rewritten, so
+it takes no longer for a large log.
+
+- **Every record written before stays valid.** A record with no
+  fingerprint keeps its line and its leaf, byte for byte, so a log and its
+  checkpoints verify as they did.
+- **A record that states a fingerprint is a leaf of a third form**
+  (`vcon-server/audit-leaf/3`). A verifier from 0.4.25 or earlier reads
+  such a line without the member, computes the leaf of form 1 or 2, and
+  reports a break at the first erasure made after the upgrade. Export the
+  log and verify it with a build that knows the member; do not take the
+  break for tampering by itself.
+- **The way back is the copy.** An earlier binary refuses the newer
+  catalog (`schema version 17 is not one this build knows`), so take the
+  copy of the data directory, or a backup of the database, before the
+  upgrade. Everything stored since that copy is lost on going back.
 
 ## From 0.4.24 to 0.4.25
 
@@ -1139,7 +1165,7 @@ CI runs this page with the objects in the data directory only.
   a secret file that other users may read, that its group may change, or
   that another user owns stops the server; see
   [from 0.4.0 to 0.4.1](#from-0-4-0-to-0-4-1-the-secret-file-rule).
-- **The old binary stops with `schema version 16 is not one this build knows`,
+- **The old binary stops with `schema version 17 is not one this build knows`,
   or the same with a lower number:** a newer binary has opened the data
   directory, and the number is the schema version it wrote. The old one
   reads only the copy taken before the upgrade; see

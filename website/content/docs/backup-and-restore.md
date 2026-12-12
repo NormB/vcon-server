@@ -1,6 +1,6 @@
 +++
 title = "Back up and restore"
-description = "Back up the master key and the data directory while the server runs, restore the data directory, check it, and see what a restore brings back, revoked keys included."
+description = "Back up the master key and the data directory while the server runs, restore the data directory, check it, find what the restore undid, and see what a restore brings back, revoked keys and erasures included."
 weight = 24
 
 [extra]
@@ -162,6 +162,15 @@ sudo kill -TERM "$(pidof vcon-server)"
 while pidof vcon-server >/dev/null; do sleep 0.2; done
 ```
 
+Before anything is restored, export the audit log of each tenant whose data
+you restore. The restore takes the records made since the backup with it,
+and this export is what tells you what it undid:
+
+```sh
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG \
+  | sudo -u vcon tee /backup/vcon-server/before-restore.jsonl >/dev/null
+```
+
 Move the current data directory aside and copy the backup into its place.
 `cp -a`, run as root, keeps the files' owner and modes:
 
@@ -204,6 +213,38 @@ its report says which. Under any master key other than the backup's, it
 refuses with
 `vcon-server: the master key is not the one server.sqlite was made under`.
 
+## Find what the restore undid
+
+`audit erasures-missing` reads the export and the restored data directory,
+with the server stopped. It finds the newest record the restored log still
+holds, and reports each record after it that the restore undid: a party
+erased, a vCon deleted or expired, a key revoked, and an `export` run, whose
+files are outside the server. It exits 1 while anything is still undone:
+
+```sh
+sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
+  --log /backup/vcon-server/before-restore.jsonl --config $CONFIG > undone.jsonl || echo "exit $?"
+jq -c 'select(.action != null) | {action, missing}' undone.jsonl
+```
+
+```text
+vcon-server: 2 thing(s) the restore undid are still undone; see the report
+exit 1
+{"action":"delete","missing":true}
+{"action":"key_revoke","missing":true}
+```
+
+Each line names the record (`record`, its `seq` in the export, and `at`)
+and what the restored data holds now: the vCon is `live` again, and the key
+is `active` again. The last line counts them. `--since` with an RFC 3339
+time takes the records after that time instead, for a log that shares no
+record with the restored one.
+
+The report changes nothing. With `--apply` the command runs each missing
+[erasure](@/docs/per-party-erasure.md#backups-exports-and-replicas) again,
+as the next section says. The keys and the vCons are for you to revoke and
+delete again once the server runs, as this page does below.
+
 Start the server, under systemd:
 
 <!-- docs-test: only systemd -->
@@ -244,46 +285,65 @@ cmp restored.vcon backup.vcon && echo "the same bytes"
 the same bytes
 ```
 
-Revoke such a key again at once. The admin log records each revocation as
-`key_revoke`, so an `audit export --admin` lists the keys to revoke:
+Revoke such a key again at once. The report of
+[the step above](#find-what-the-restore-undid) names each one by its id, in
+`key`, with `key_state` `active`. Here it is the key this page revoked:
 
 ```sh
-sudo -u vcon vcon-server audit export --admin --config $CONFIG | jq -r 'select(.action == "key_revoke") | .target' | sort -u
-```
-
-```text
-…
-```
-
-That export is read from the restored data, so it lists only the
-revocations made before the backup. The keys revoked after it are in an
-export taken before the restore, or in your own records. Here it is the key
-this page revoked:
-
-```sh
+jq -r 'select(.action == "key_revoke" and .missing) | .key' undone.jsonl
 sudo -u vcon vcon-server key revoke "$KEY_ID" --config $CONFIG
 curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 ```
 
 ```text
+<key id>
 401
 ```
 
-Also gone after a restore: the vCons, tenants and keys made after the
-backup, with their audit records. Versions in the backup that are due for
-purge are purged again by the sweep at start.
-
-An [erasure of one party's data](@/docs/per-party-erasure.md#backups-exports-and-replicas)
-is undone in the same way: a backup made before it still holds the erased
-versions and their keys, so a restore from it brings the data back. Erase the
-party again after such a restore, and destroy the old backups or rotate the
-keys as that page says.
+Delete again each vCon the report lists as `live`, with a key that has the
+`delete` scope. Also gone after a restore: the vCons, tenants and keys made
+after the backup, with their audit records. Versions in the backup that are
+due for purge are purged again by the sweep at start.
 
 Once the restored server is checked, remove the old data directory:
 
 ```sh
 sudo rm -rf /var/lib/vcon-server.old
 ```
+
+## Erasures a restore undid
+
+An [erasure of one party's data](@/docs/per-party-erasure.md#backups-exports-and-replicas)
+is undone in the same way: a backup made before it still holds the erased
+versions and their keys, so a restore from it brings the data back. The
+report lists each `erase_party` record after the backup, with the vCon
+(`live`, `deleted` or `absent`), the party at the record's index (`present`,
+`erased`, `not_found`, or `sealed` for a signed or encrypted vCon), and
+whether the record's `fingerprint` `matches` that party. Run it with the
+server stopped and `--apply`, and it erases each missing party again, as
+`POST /vcons/{uuid}/erase-party` would, recorded as `erase_party` with the
+actor `restore`:
+
+```text
+sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
+  --log /backup/vcon-server/before-restore.jsonl --apply --config $CONFIG
+```
+
+- **The party must be the one erased.** A record made after 0.4.25 states
+  a keyed `fingerprint` of the party it erased. A party at that index whose
+  fingerprint differs, because the vCon was replaced after the backup, is
+  not erased. A record from 0.4.24 or 0.4.25 has no fingerprint; it is run
+  again only with `--trust-index`, after you have read the restored vCon
+  and found the person meant at that index. So is a fingerprint made under
+  a tenant key rotated between the backup and the erasure.
+- **The erasure's refusals stay.** A legal hold, a signed or encrypted
+  vCon, an `amended` member, and a part shared with another party are
+  refused as the route refuses them, and recorded. The record does not say
+  whether the erasure allowed shared parts, so `--erase-shared` says it.
+- **Then complete the purge again.** Rotate the keys and destroy the old
+  backups as [per-party erasure](@/docs/per-party-erasure.md#backups-exports-and-replicas)
+  says. [Erase one party's data](@/docs/erase-party.md#run-the-erasure-again-after-a-restore)
+  shows a run.
 
 ## Copy it with the server stopped
 

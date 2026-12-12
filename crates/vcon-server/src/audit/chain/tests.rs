@@ -6,8 +6,9 @@
 use aws_lc_rs::digest::{SHA256, digest};
 
 use super::{
-    Check, Decimal, Detail, Frontier, Hash, LEAF_FORM, LEAF_FORM_DETAIL, Log, Record, Signer,
-    empty_root, leaf_bytes, leaf_hash, leaf_input, legacy_digest, node_hash, tree_hash,
+    Check, Decimal, Detail, Frontier, Hash, LEAF_FORM, LEAF_FORM_DETAIL, LEAF_FORM_FINGERPRINT,
+    Log, Record, Signer, empty_root, leaf_bytes, leaf_hash, leaf_input, legacy_digest, node_hash,
+    tree_hash,
 };
 use crate::ids::TenantId;
 
@@ -186,6 +187,7 @@ fn create<'a>(signer: &'a Signer) -> Record<'a> {
         detail: Detail {
             purpose: None,
             signer: Some(signer),
+            fingerprint: None,
         },
         ..READ
     }
@@ -197,6 +199,7 @@ fn a_read_with_a_purpose_has_the_pinned_bytes_and_leaf() {
         detail: Detail {
             purpose: Some("support"),
             signer: None,
+            fingerprint: None,
         },
         ..READ
     };
@@ -247,6 +250,7 @@ fn a_record_without_a_detail_is_hashed_under_version_1_and_one_with_it_under_ver
         detail: Detail {
             purpose: Some("support"),
             signer: None,
+            fingerprint: None,
         },
         ..READ
     };
@@ -263,6 +267,7 @@ fn a_change_of_any_member_of_the_detail_changes_the_leaf() {
         detail: Detail {
             purpose,
             signer: None,
+            fingerprint: None,
         },
         ..READ
     };
@@ -271,6 +276,7 @@ fn a_change_of_any_member_of_the_detail_changes_the_leaf() {
             detail: Detail {
                 purpose: Some("support"),
                 signer: Some(signer),
+                fingerprint: None,
             },
             ..READ
         }
@@ -315,6 +321,7 @@ fn text_moved_between_the_purpose_and_the_signer_changes_the_leaf() {
         detail: Detail {
             purpose: Some("ab"),
             signer: Some(&first),
+            fingerprint: None,
         },
         ..READ
     };
@@ -322,6 +329,7 @@ fn text_moved_between_the_purpose_and_the_signer_changes_the_leaf() {
         detail: Detail {
             purpose: Some("a"),
             signer: Some(&second),
+            fingerprint: None,
         },
         ..READ
     };
@@ -329,6 +337,115 @@ fn text_moved_between_the_purpose_and_the_signer_changes_the_leaf() {
         leaf_hash(Log::Tenant(TENANT), 5, &one),
         leaf_hash(Log::Tenant(TENANT), 5, &other),
         "each field is length-prefixed, so the bytes cannot slide"
+    );
+}
+
+/// A fingerprint as an erasure's record states it.
+const FINGERPRINT: &str =
+    "0123456789abcdef:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+/// `READ` made an erasure of party 0, at place 8, with `detail`.
+fn erasure(detail: Detail<'_>) -> Record<'_> {
+    Record {
+        actor: "cli",
+        action: "erase_party",
+        target: Some("urn:uuid:0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b/0"),
+        detail,
+        ..READ
+    }
+}
+
+#[test]
+fn an_erasure_with_a_fingerprint_has_the_pinned_bytes_and_leaf() {
+    let record = erasure(Detail {
+        fingerprint: Some(FINGERPRINT),
+        ..Detail::NONE
+    });
+    assert_eq!(
+        leaf_bytes(Log::Tenant(TENANT), 8, &record),
+        unhex(
+            "76636f6e2d7365727665722f61756469742d6c6561662f3300001111111111111111111111111111111100000000\
+             000000080100000018323032362d31302d32335431323a33343a35362e3738395a0100000003636c69010000000b\
+             65726173655f7061727479010000002f75726e3a757569643a30313938613162322d633364342d376535662d3861\
+             39622d3063316432653366346135622f30010000002030313938613162326333643437653566386139623063316432\
+             653366346135620100000003323030010000000130010000000131000000000001000000513031323334353637383961\
+             62636465663a30303131323233333434353536363737383839396161626263636464656566663030313132323333\
+             343435353636373738383939616162626363646465656666"
+        ),
+        "version 3 of the form: version 2's fields, four of them absent, then the fingerprint"
+    );
+    assert_eq!(
+        leaf_hash(Log::Tenant(TENANT), 8, &record),
+        hash("fd797c35e696e0a06f6c8db803a1539aca1fc827df73d96a67582a431f0b2a23"),
+        "the pinned leaf, computed apart from this code"
+    );
+}
+
+#[test]
+fn a_fingerprint_with_a_purpose_has_the_pinned_leaf() {
+    let record = erasure(Detail {
+        purpose: Some("support"),
+        fingerprint: Some(FINGERPRINT),
+        ..Detail::NONE
+    });
+    assert_eq!(
+        leaf_hash(Log::Tenant(TENANT), 8, &record),
+        hash("677cf2a367cba6a73164ef7259ab15bc4de4b758ec3e656a6ca1f310c26a5896"),
+        "the purpose keeps its place before the fingerprint"
+    );
+}
+
+#[test]
+fn only_a_record_with_a_fingerprint_is_hashed_under_version_3() {
+    let with = erasure(Detail {
+        fingerprint: Some(FINGERPRINT),
+        ..Detail::NONE
+    });
+    assert!(
+        leaf_bytes(Log::Tenant(TENANT), 8, &with).starts_with(LEAF_FORM_FINGERPRINT),
+        "a fingerprint, version 3"
+    );
+    let purpose = erasure(Detail {
+        purpose: Some("support"),
+        ..Detail::NONE
+    });
+    assert!(
+        leaf_bytes(Log::Tenant(TENANT), 8, &purpose).starts_with(LEAF_FORM_DETAIL),
+        "a purpose and no fingerprint, still version 2"
+    );
+    assert!(
+        leaf_bytes(Log::Tenant(TENANT), 8, &erasure(Detail::NONE)).starts_with(LEAF_FORM),
+        "nothing, still version 1"
+    );
+}
+
+#[test]
+fn a_change_of_the_fingerprint_changes_the_leaf() {
+    let leaf_of = |fingerprint| {
+        leaf_hash(
+            Log::Tenant(TENANT),
+            8,
+            &erasure(Detail {
+                fingerprint,
+                ..Detail::NONE
+            }),
+        )
+    };
+    let other = FINGERPRINT.replace(":00", ":01");
+    assert_ne!(
+        leaf_of(Some(FINGERPRINT)),
+        leaf_of(Some(&other)),
+        "another fingerprint, another leaf"
+    );
+    assert_ne!(
+        leaf_of(Some(FINGERPRINT)),
+        leaf_of(None),
+        "a fingerprint taken off changes the leaf"
+    );
+    assert_ne!(
+        leaf_of(Some("")),
+        leaf_of(None),
+        "an empty fingerprint is not an absent one"
     );
 }
 

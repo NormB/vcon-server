@@ -108,6 +108,7 @@ fn line(
         closes,
         purpose: None,
         signer: None,
+        fingerprint: None,
     }
 }
 

@@ -1555,7 +1555,8 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
     // then the audit log's hash tree; one at 13 gains no table or column
     // (its step, version 14's consent column, is for a catalog that has a
     // vcon table, which a registry has none of), so a table of that name
-    // with a consent column, planted in the registry, is in its way.
+    // with a consent column, planted in the registry, is in its way; one at
+    // 16 gains the audit log's fingerprint.
     let column = |table: &str, column: &str| {
         (
             format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"),
@@ -1575,6 +1576,8 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
             "DROP TABLE tenant_limit;".to_owned(),
             "tenant_limit".to_owned(),
         )
+    } else if old >= 16 {
+        column("audit", "fingerprint")
     } else {
         (
             "CREATE TABLE vcon (consent INTEGER);".to_owned(),
@@ -1743,8 +1746,8 @@ fn every_leaf_the_release_wrote_is_still_the_leaf_of_its_record(release: &str) {
         let text = String::from_utf8(out).expect("UTF-8");
         for line in vcon_server::audit::lines::parse(&text).expect("the export parses") {
             assert!(
-                line.purpose.is_none() && line.signer.is_none(),
-                "{release}: a record the release wrote states no purpose or signer"
+                line.purpose.is_none() && line.signer.is_none() && line.fingerprint.is_none(),
+                "{release}: a record the release wrote states no purpose, signer or fingerprint"
             );
             if let (Some(n), Some(leaf)) = (line.n, line.leaf) {
                 assert_eq!(
@@ -1861,9 +1864,9 @@ release!(release_0_4_19, "0.4.19", older);
 release!(release_0_4_20, "0.4.20", older);
 release!(release_0_4_21, "0.4.21", older);
 release!(release_0_4_22, "0.4.22", older);
-release!(release_0_4_23, "0.4.23");
-release!(release_0_4_24, "0.4.24");
-release!(release_0_4_25, "0.4.25");
+release!(release_0_4_23, "0.4.23", older);
+release!(release_0_4_24, "0.4.24", older);
+release!(release_0_4_25, "0.4.25", older);
 // release_list.py: end
 
 #[test]
@@ -2123,6 +2126,8 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "signer_kid", 21),
     ("admin_audit", "signer_alg", 21),
     ("admin_audit", "signer_check", 21),
+    ("audit", "fingerprint", 22),
+    ("admin_audit", "fingerprint", 22),
 ];
 
 /// What a test puts in the way of the migration to `build_schema` so that
@@ -2245,8 +2250,13 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
 fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        column_plant("audit", "fingerprint"),
+        "the column of the build's last migration, version 22, which makes no table"
+    );
+    assert_eq!(
+        last_migration_plant(21),
         column_plant("audit", "purpose"),
-        "the column of the build's last migration, version 21, which makes no table"
+        "version 21's first column"
     );
     assert_eq!(
         last_migration_plant(20),

@@ -50,6 +50,75 @@
         }
       }
     },
+    "vcon-server audit erasures-missing": {
+      "arguments": [],
+      "flags": {
+        "--apply": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--erase-shared": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--log": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--since": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SINCE>",
+          "values": null
+        },
+        "--tenant": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<TENANT>",
+          "values": null
+        },
+        "--trust-index": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        }
+      }
+    },
     "vcon-server audit export": {
       "arguments": [],
       "flags": {

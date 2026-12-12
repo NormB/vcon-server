@@ -1,0 +1,646 @@
+//! `audit erasures-missing` against a data directory restored from a
+//! backup taken before the erasures it must find: the backup is made by
+//! `vcon-server backup`, the log exported by `audit export`, and the
+//! restored directory is the backup itself.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+use vcon::read::{Limits, inspect};
+
+use super::Request;
+use crate::clock::SystemClock;
+use crate::commands::{Command, CommandError, Log, run};
+use crate::config::Config;
+use crate::envelope::Key;
+use crate::fs::OsFs;
+use crate::ids::{KeyId, TenantId, VersionId};
+use crate::limits::Quota;
+use crate::retention::Retention;
+use crate::store::{Caller, Created, Store};
+use crate::tenants::Tenants;
+
+const LIMIT: u64 = 1 << 20;
+const FIRST: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+const SECOND: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc47";
+
+/// A data directory with one tenant, and the place its backup goes.
+struct Setup {
+    dir: tempfile::TempDir,
+    config: Config,
+    tenant: String,
+}
+
+fn config_for(data: &Path, master: &Path) -> Config {
+    crate::config::parse(&format!(
+        "listen = \"127.0.0.1:1\"\ndata_dir = {data:?}\nmaster_key = {master:?}\n\
+         [tls]\ncert = \"c\"\nkey = \"k\"\n"
+    ))
+    .expect("a configuration")
+}
+
+fn setup() -> Setup {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("data dir");
+    let master = dir.path().join("master.key");
+    std::fs::write(&master, [0x5a; 32]).expect("master key file");
+    std::fs::set_permissions(&master, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let config = config_for(&data, &master);
+    let mut out = Vec::new();
+    run(
+        &config,
+        &Command::TenantCreate {
+            name: "acme".to_owned(),
+            retention: None,
+        },
+        &mut out,
+    )
+    .expect("a tenant");
+    let made: Value = serde_json::from_slice(&out).expect("a JSON line");
+    let tenant = made["id"].as_str().expect("an id").to_owned();
+    Setup {
+        dir,
+        config,
+        tenant,
+    }
+}
+
+impl Setup {
+    /// The registry of the directory `config` names, opened as a test
+    /// reads it, with no command's lock held.
+    fn tenants(config: &Config) -> Tenants {
+        Tenants::open_beside(
+            &config.data_dir,
+            Key::load_master(&config.master_key).expect("master"),
+            Arc::new(OsFs),
+            Arc::new(SystemClock),
+        )
+        .expect("opens")
+    }
+
+    fn store(&self, config: &Config) -> Arc<Store> {
+        Setup::tenants(config)
+            .store(TenantId::parse(&self.tenant).expect("an id"))
+            .expect("the tenant's store")
+    }
+
+    /// Takes the backup, and answers the configuration of the directory
+    /// restored from it: the backup itself, under the same master key.
+    fn backup(&self) -> Config {
+        let to = self.dir.path().join("backup");
+        let mut out = Vec::new();
+        run(&self.config, &Command::Backup { to: to.clone() }, &mut out).expect("backed up");
+        config_for(&to, &self.config.master_key)
+    }
+
+    /// Exports the tenant's log of the live directory to a file.
+    fn export(&self) -> PathBuf {
+        let mut out = Vec::new();
+        run(
+            &self.config,
+            &Command::AuditExport {
+                log: Log::Tenant(self.tenant.clone()),
+                since: None,
+            },
+            &mut out,
+        )
+        .expect("exported");
+        let path = self.dir.path().join("before.jsonl");
+        std::fs::write(&path, out).expect("written");
+        path
+    }
+
+    fn request(&self, log: &Path) -> Request {
+        Request {
+            tenant: self.tenant.clone(),
+            log: log.to_owned(),
+            since: None,
+            apply: false,
+            trust_index: false,
+            erase_shared: false,
+        }
+    }
+}
+
+/// Runs the command on `restored`: its lines, and its error.
+fn missing(restored: &Config, request: Request) -> (Vec<Value>, Result<(), CommandError>) {
+    let mut out = Vec::new();
+    let done = run(restored, &Command::AuditErasuresMissing(request), &mut out);
+    let lines = String::from_utf8(out)
+        .expect("text")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a JSON line"))
+        .collect();
+    (lines, done)
+}
+
+/// The lines of one action, and the last line, the counts.
+fn of<'a>(lines: &'a [Value], action: &str) -> Vec<&'a Value> {
+    lines.iter().filter(|l| l["action"] == action).collect()
+}
+
+fn counts(lines: &[Value]) -> &Value {
+    lines.last().expect("the line of counts")
+}
+
+fn caller() -> Caller {
+    Caller { key: KeyId([1; 8]) }
+}
+
+/// Stores a vCon of `parties` under `uuid`, with a text of party 0 and,
+/// when `shared`, a recording of parties 0 and 1.
+fn stored(store: &Store, uuid: &str, parties: &Value, shared: bool) -> VersionId {
+    let mut dialog = vec![json!({"type": "text", "start": "2026-10-23T12:00:01Z",
+        "parties": 0, "mediatype": "text/plain", "body": "hello", "encoding": "none"})];
+    if shared {
+        dialog.push(json!({"type": "text", "start": "2026-10-23T12:00:02Z",
+            "parties": [0, 1], "mediatype": "text/plain", "body": "both", "encoding": "none"}));
+    }
+    let body = serde_json::to_vec(&json!({
+        "uuid": uuid,
+        "created_at": "2026-10-23T12:00:00Z",
+        "parties": parties,
+        "dialog": dialog,
+        "analysis": [],
+        "attachments": []
+    }))
+    .expect("JSON");
+    let found = inspect(&body, None, &Limits::new(LIMIT), &BTreeSet::new()).expect("a vCon");
+    match store.create(&caller(), &found, &body) {
+        Ok(Created::New(version)) => version,
+        other => panic!("a new vCon: {other:?}"),
+    }
+}
+
+fn alice_and_bob() -> Value {
+    json!([{"tel": "+15555550100", "name": "Alice"}, {"tel": "+15555550101", "name": "Bob"}])
+}
+
+fn uuid(text: &str) -> Uuid {
+    Uuid::parse_str(text).expect("a uuid")
+}
+
+fn erase(store: &Store, uuid: Uuid, version: VersionId, party: usize) -> VersionId {
+    store
+        .erase_party(
+            &caller(),
+            uuid,
+            version,
+            party,
+            false,
+            Quota::default(),
+            LIMIT,
+        )
+        .expect("erased")
+        .version
+}
+
+/// The parties of `uuid` in the directory `config` names.
+fn parties(s: &Setup, config: &Config, uuid: Uuid) -> Value {
+    let read = s.store(config).get(&caller(), uuid).expect("reads");
+    serde_json::from_slice::<Value>(&read.body).expect("JSON")["parties"].clone()
+}
+
+/// The records of `action` in the tenant's log in `config`'s directory.
+fn records(s: &Setup, config: &Config, action: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    s.store(config).export(None, &mut out).expect("exported");
+    String::from_utf8(out)
+        .expect("text")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("JSON"))
+        .filter(|r| r["action"] == action)
+        .collect()
+}
+
+/// A restore that lost one erasure, of Alice from `FIRST`.
+fn lost_one(s: &Setup) -> (Config, PathBuf) {
+    let store = s.store(&s.config);
+    let version = stored(&store, FIRST, &alice_and_bob(), false);
+    let restored = s.backup();
+    erase(&store, uuid(FIRST), version, 0);
+    (restored, s.export())
+}
+
+// What must work.
+
+#[test]
+fn an_erasure_made_after_the_backup_is_found_missing() {
+    let s = setup();
+    let (restored, log) = lost_one(&s);
+    let (lines, done) = missing(&restored, s.request(&log));
+    let erasures = of(&lines, "erase_party");
+    assert_eq!(erasures.len(), 1, "one erasure after the backup: {lines:?}");
+    let e = erasures[0];
+    assert_eq!(
+        (
+            &e["uuid"],
+            &e["index"],
+            &e["vcon"],
+            &e["party"],
+            &e["fingerprint"],
+            &e["missing"]
+        ),
+        (
+            &json!(FIRST),
+            &json!(0),
+            &json!("live"),
+            &json!("present"),
+            &json!("matches"),
+            &json!(true)
+        ),
+        "the restored vCon still holds the party the record names: {e}"
+    );
+    assert_eq!(counts(&lines)["erasures_missing"], 1, "{lines:?}");
+    assert!(
+        matches!(done, Err(CommandError::RestoreUndid(1))),
+        "the command fails while one is missing: {done:?}"
+    );
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0]["name"],
+        "Alice",
+        "the report changes nothing"
+    );
+}
+
+#[test]
+fn apply_erases_the_party_again_as_the_actor_restore_and_then_nothing_is_missing() {
+    let s = setup();
+    let (restored, log) = lost_one(&s);
+    let mut request = s.request(&log);
+    request.apply = true;
+    let (lines, done) = missing(&restored, request.clone());
+    assert!(done.is_ok(), "nothing left undone: {done:?} {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(e["applied"], true, "run again: {e}");
+    assert_eq!(counts(&lines)["erasures_applied"], 1, "{lines:?}");
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0],
+        json!({}),
+        "Alice erased in the restored directory"
+    );
+    let erasures = records(&s, &restored, "erase_party");
+    assert_eq!(
+        (&erasures[0]["actor"], &erasures[0]["status"]),
+        (&json!("restore"), &json!(200)),
+        "recorded with the actor restore: {erasures:?}"
+    );
+    // The command's own records are not in the export, so the backup's
+    // place is found again, and the erasure is now applied.
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "a second run finds nothing: {done:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["party"], &e["missing"]),
+        (&json!("erased"), &json!(false)),
+        "already applied, skipped: {e}"
+    );
+    assert!(e.get("applied").is_none(), "not run again: {e}");
+}
+
+#[test]
+fn an_erasure_the_restored_data_already_has_is_not_missing() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let version = stored(&store, FIRST, &alice_and_bob(), false);
+    erase(&store, uuid(FIRST), version, 0);
+    let restored = s.backup();
+    let log = s.export();
+    let mut request = s.request(&log);
+    request.since = Some("2000-01-01T00:00:00Z".to_owned());
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "nothing missing: {done:?} {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["party"], &e["missing"]),
+        (&json!("erased"), &json!(false)),
+        "the backup already has it: {e}"
+    );
+    assert_eq!(counts(&lines)["since"], "2000-01-01T00:00:00Z", "{lines:?}");
+}
+
+#[test]
+fn a_deletion_and_a_key_revocation_after_the_backup_are_listed_as_undone() {
+    let s = setup();
+    let store = s.store(&s.config);
+    stored(&store, SECOND, &alice_and_bob(), false);
+    let mut out = Vec::new();
+    run(
+        &s.config,
+        &Command::KeyCreate {
+            owner: crate::commands::Owner::Tenant {
+                id: s.tenant.clone(),
+                scopes: vec!["read".to_owned()],
+            },
+            label: "reader".to_owned(),
+            life: crate::tenants::KeyLife::Default,
+        },
+        &mut out,
+    )
+    .expect("a key");
+    let key: Value = serde_json::from_slice(&out).expect("JSON");
+    let key = key["id"].as_str().expect("an id").to_owned();
+    let restored = s.backup();
+    store
+        .delete(
+            &caller(),
+            uuid(SECOND),
+            Retention::parse("1y").expect("a period"),
+        )
+        .expect("deleted");
+    run(
+        &s.config,
+        &Command::KeyRevoke { id: key.clone() },
+        &mut Vec::new(),
+    )
+    .expect("revoked");
+    let (lines, done) = missing(&restored, s.request(&s.export()));
+    let deletion = of(&lines, "delete");
+    assert_eq!(
+        (
+            &deletion[0]["uuid"],
+            &deletion[0]["vcon"],
+            &deletion[0]["missing"]
+        ),
+        (&json!(SECOND), &json!("live"), &json!(true)),
+        "the restore brought the vCon back: {lines:?}"
+    );
+    let revocation = of(&lines, "key_revoke");
+    assert_eq!(
+        (
+            &revocation[0]["key"],
+            &revocation[0]["key_state"],
+            &revocation[0]["missing"]
+        ),
+        (&json!(key), &json!("active"), &json!(true)),
+        "and the key: {lines:?}"
+    );
+    assert_eq!(
+        (
+            &counts(&lines)["deletions_undone"],
+            &counts(&lines)["revocations_undone"]
+        ),
+        (&json!(1), &json!(1)),
+        "{lines:?}"
+    );
+    assert!(
+        matches!(done, Err(CommandError::RestoreUndid(2))),
+        "two things undone: {done:?}"
+    );
+}
+
+// What must be refused.
+
+#[test]
+fn apply_refuses_a_party_whose_fingerprint_is_not_the_record_s() {
+    let s = setup();
+    let store = s.store(&s.config);
+    // The backup holds Carol at 0; after it the vCon is replaced with
+    // Alice at 0, and Alice is erased.
+    let carol = json!([{"tel": "+15555550102", "name": "Carol"}, {"tel": "+15555550100"}]);
+    let first = stored(&store, FIRST, &carol, false);
+    let restored = s.backup();
+    let body = serde_json::to_vec(&json!({
+        "uuid": FIRST,
+        "created_at": "2026-10-23T12:00:00Z",
+        "parties": alice_and_bob(),
+        "dialog": [],
+        "analysis": [],
+        "attachments": []
+    }))
+    .expect("JSON");
+    let found = inspect(&body, None, &Limits::new(LIMIT), &BTreeSet::new()).expect("a vCon");
+    let second = store
+        .replace(&caller(), first, &found, &body)
+        .expect("replaced");
+    erase(&store, uuid(FIRST), second, 0);
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    request.trust_index = true;
+    let (lines, done) = missing(&restored, request);
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["fingerprint"], &e["applied"]),
+        (&json!("differs"), &json!(false)),
+        "not Alice, so not erased, even with --trust-index: {e}"
+    );
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("not the one the record's fingerprint names")),
+        "and says why: {e}"
+    );
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0]["name"],
+        "Carol",
+        "Carol is kept"
+    );
+    assert!(
+        matches!(done, Err(CommandError::RestoreUndid(1))),
+        "still missing: {done:?}"
+    );
+}
+
+/// The export at `log` with every `fingerprint` taken off, as a release
+/// before fingerprints wrote it.
+fn without_fingerprints(log: &Path) -> PathBuf {
+    let text = std::fs::read_to_string(log).expect("the export");
+    let old: String = text
+        .lines()
+        .map(|line| {
+            let mut record: Value = serde_json::from_str(line).expect("JSON");
+            record
+                .as_object_mut()
+                .expect("an object")
+                .remove("fingerprint");
+            format!("{record}\n")
+        })
+        .collect();
+    let path = log.with_extension("old.jsonl");
+    std::fs::write(&path, old).expect("written");
+    path
+}
+
+#[test]
+fn apply_refuses_a_record_with_no_fingerprint_unless_the_index_is_trusted() {
+    let s = setup();
+    let (restored, log) = lost_one(&s);
+    let old = without_fingerprints(&log);
+    let mut request = s.request(&old);
+    request.apply = true;
+    let (lines, done) = missing(&restored, request.clone());
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["fingerprint"], &e["applied"]),
+        (&json!("none"), &json!(false)),
+        "an old record is not run again by itself: {e}"
+    );
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("by its index alone") && why.contains("--trust-index")),
+        "it says why, and what to add: {e}"
+    );
+    assert!(done.is_err(), "still missing: {done:?}");
+    assert!(
+        records(&s, &restored, "erase_party").is_empty(),
+        "nothing was asked of the store, so nothing was recorded"
+    );
+    request.trust_index = true;
+    let (lines, done) = missing(&restored, request);
+    assert!(
+        done.is_ok(),
+        "applied with --trust-index: {done:?} {lines:?}"
+    );
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0],
+        json!({}),
+        "party 0 erased"
+    );
+}
+
+#[test]
+fn a_fingerprint_made_under_a_tenant_key_rotated_after_the_backup_needs_the_index_trusted() {
+    let s = setup();
+    let version = stored(&s.store(&s.config), FIRST, &alice_and_bob(), false);
+    let restored = s.backup();
+    run(
+        &s.config,
+        &Command::RekeyTenant {
+            id: s.tenant.clone(),
+        },
+        &mut Vec::new(),
+    )
+    .expect("rotated");
+    erase(&s.store(&s.config), uuid(FIRST), version, 0);
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    let (lines, done) = missing(&restored, request.clone());
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["fingerprint"], &e["applied"]),
+        (&json!("another_key"), &json!(false)),
+        "the restored tenant key is not the one the fingerprint was made under: {e}"
+    );
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("another tenant key") && why.contains("--trust-index")),
+        "it says why: {e}"
+    );
+    assert!(done.is_err(), "still missing: {done:?}");
+    request.trust_index = true;
+    let (_, done) = missing(&restored, request);
+    assert!(done.is_ok(), "applied with --trust-index: {done:?}");
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0],
+        json!({}),
+        "party 0 erased"
+    );
+}
+
+#[test]
+fn apply_keeps_the_refusals_of_an_erasure() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let first = stored(&store, FIRST, &alice_and_bob(), true);
+    let restored = s.backup();
+    store
+        .erase_party(
+            &caller(),
+            uuid(FIRST),
+            first,
+            0,
+            true,
+            Quota::default(),
+            LIMIT,
+        )
+        .expect("erased, shared parts too");
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    let (lines, _) = missing(&restored, request.clone());
+    let e = of(&lines, "erase_party")[0];
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("--erase-shared")),
+        "a shared part, refused without --erase-shared: {e}"
+    );
+    let held = s.store(&restored);
+    held.set_hold(&caller(), uuid(FIRST), true).expect("held");
+    request.erase_shared = true;
+    let (lines, _) = missing(&restored, request.clone());
+    let e = of(&lines, "erase_party")[0];
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("legal hold")),
+        "a hold: {e}"
+    );
+    let refusals = records(&s, &restored, "erase_party");
+    assert!(
+        refusals
+            .iter()
+            .all(|r| r["actor"] == "restore" && r["status"] == 409),
+        "each refusal recorded as the actor restore: {refusals:?}"
+    );
+    held.set_hold(&caller(), uuid(FIRST), false)
+        .expect("released");
+    let (_, done) = missing(&restored, request);
+    assert!(done.is_ok(), "applied once allowed and released: {done:?}");
+}
+
+#[test]
+fn a_log_that_shares_no_record_with_the_restored_one_is_refused() {
+    let s = setup();
+    let (restored, _) = lost_one(&s);
+    let other = s.dir.path().join("other.jsonl");
+    std::fs::write(
+        &other,
+        "{\"seq\":1,\"at\":\"2026-01-01T00:00:00Z\",\"actor\":\"cli\",\"action\":\"read\",\
+         \"target\":null,\"version\":null,\"status\":200,\"count\":1,\"n\":null,\"leaf\":null,\
+         \"counted\":false,\"closes\":null}\n",
+    )
+    .expect("written");
+    let (_, done) = missing(&restored, s.request(&other));
+    assert!(
+        matches!(done, Err(CommandError::NoSharedRecord)),
+        "the wrong tenant's log, or another directory's: {done:?}"
+    );
+}
+
+#[test]
+fn a_log_that_is_not_an_export_is_refused_by_its_path() {
+    let s = setup();
+    let (restored, _) = lost_one(&s);
+    let bad = s.dir.path().join("bad.jsonl");
+    std::fs::write(&bad, "not json\n").expect("written");
+    let (_, done) = missing(&restored, s.request(&bad));
+    assert!(
+        matches!(&done, Err(CommandError::LogFile { path, .. }) if *path == bad),
+        "{done:?}"
+    );
+}
+
+#[test]
+fn the_command_runs_only_while_no_server_does() {
+    assert_eq!(
+        Command::AuditErasuresMissing(Request {
+            tenant: String::new(),
+            log: PathBuf::new(),
+            since: None,
+            apply: false,
+            trust_index: false,
+            erase_shared: false,
+        })
+        .work()
+        .sharing(),
+        crate::datadir::Sharing::Alone,
+        "a report of a restored directory, and its erasures, made alone"
+    );
+}

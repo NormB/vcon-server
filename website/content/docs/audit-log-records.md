@@ -18,7 +18,7 @@ shows how to read them.
 |---|---|
 | `seq` | the record's number in its log, rising |
 | `at` | when, RFC 3339 in UTC |
-| `actor` | the key id; `user:` and the user id for a request by session; `sweep` for the purge sweep; `cli` for a command on the host; empty for a token that did not parse or names no known key, and for a request by session refused before its session is known |
+| `actor` | the key id; `user:` and the user id for a request by session; `sweep` for the purge sweep; `cli` for a command on the host; `restore` for an erasure that `audit erasures-missing --apply` ran again after a restore; empty for a token that did not parse or names no known key, and for a request by session refused before its session is known |
 | `action` | what was asked: one of the [actions](#every-action) below |
 | `target` | the uuid, tenant id, key id or user id acted on, if any; for `listener_full`, the configuration key of the listener, `listen` or `operator.listen`; for `membership_grant` and `membership_revoke`, the user id, then the tenant id or `operator`, then the roles the command named if it named any, joined by `/`; for `role_cap_set`, the tenant id, then the cap's roles or `all`, joined by `/`; for `settings_set`, the tenant id, then after a `/` the names of the settings changed, joined by `,`, and never a value |
 | `version` | the version id involved, if any |
@@ -30,6 +30,29 @@ shows how to read them.
 | `closes` | the place `n` of the counted record this record closes; `null` for every other record |
 | `purpose` | the purpose a read named; absent unless the record is of a read that named one. See [what a record states](#what-a-record-states-about-a-read-and-a-store) |
 | `signer` | an object of `alg`, `kid` and, when signature checking is on, `check`; absent unless the record is of an accepted store of a signed vCon |
+| `fingerprint` | the [fingerprint of the party](#the-fingerprint-of-an-erased-party) an `erase_party` record erased; absent from every other record, from a refusal, and from an erasure of a party that was already `{}` |
+
+## The fingerprint of an erased party
+
+An `erase_party` record that erased a party states which party it was,
+without naming it: `fingerprint` is the id of a key (16 hex digits), a
+colon, and the HMAC-SHA256 under that key (64 hex digits) of the party
+object as it was before the erasure, in canonical JSON. The key is derived
+from the tenant key by HKDF-SHA256 with no salt and the info
+`vcon-server/v1 party fingerprint`, is never stored, and its id is the
+first 8 bytes of its SHA-256. Canonical JSON has no white space, the
+members of each object sorted by the bytes of their names, strings with
+only `"`, `\` and the control characters escaped, and numbers as the
+shortest text that reads back as the same number. So the same party gives
+the same fingerprint however its text was spaced or ordered.
+
+Without the tenant key the fingerprint names no one: a party cannot be
+found from it, nor tried against it. With the key, `vcon-server audit
+erasures-missing` compares it with the party at the record's index in a
+restored vCon, so that an erasure run again
+[after a restore](@/docs/backup-and-restore.md#erasures-a-restore-undid)
+erases the party meant. A rotation of the tenant key changes the key, and
+the key's id in the fingerprint says which key made it.
 
 A record holds no vCon content, no token and no client address, and nothing
 of a user but its id: no label, issuer or subject.
@@ -80,17 +103,21 @@ in big-endian, and then each of the members `at`, `actor`, `action`,
 order. A member that is there is the byte 1, its length as 4 bytes in
 big-endian, and its bytes (a number as its decimal digits, `counted` as
 `1` or `0`, a counted record's `count` as `0`); one that is absent is the
-byte 0. There are two forms:
+byte 0. There are three forms:
 
 | Form name | Used for | After `closes` |
 |---|---|---|
 | `vcon-server/audit-leaf/1` followed by a zero byte | a record with no purpose and no signer: every record written before 0.4.23, and every record written since that has none | nothing |
-| `vcon-server/audit-leaf/2` followed by a zero byte | a record with a purpose, a signer or both | four members as above: `purpose`, the signer's `kid`, the signer's `alg`, the signer's `check` |
+| `vcon-server/audit-leaf/2` followed by a zero byte | a record with a purpose, a signer or both, and no fingerprint | four members as above: `purpose`, the signer's `kid`, the signer's `alg`, the signer's `check` |
+| `vcon-server/audit-leaf/3` followed by a zero byte | a record with a fingerprint: an `erase_party` record written after 0.4.25 | the four members of form 2, then `fingerprint` |
 
 A verifier that knows only form 1 reads a record with a `purpose` or a
 `signer` as one that has neither, computes a different leaf, and reports a
 break at the first such record. It does not skip the member. See
-[upgrading](@/docs/upgrading.md#from-0-4-22-to-0-4-23).
+[upgrading](@/docs/upgrading.md#from-0-4-22-to-0-4-23). A verifier that
+knows forms 1 and 2 reports a break, in the same way, at the first record
+with a `fingerprint`; see
+[upgrading](@/docs/upgrading.md#a-log-that-states-an-erased-party-s-fingerprint).
 
 ## Every action
 
@@ -133,7 +160,7 @@ action through MCP is recorded as its HTTP route records it.
 | `consent_revoke` | a vCon's consent record revoked (`DELETE /vcons/{uuid}/consent`) | the tenant's |
 | `consent_read` | a vCon's consent record read (`GET /vcons/{uuid}/consent`) | the tenant's |
 | `renew` | a live vCon renewed (`POST /vcons/{uuid}/renew`), so its `live_retention` period starts again; a refused call is recorded too | the tenant's |
-| `erase_party` | one party's data erased from a live vCon (`POST /vcons/{uuid}/erase-party`); the `target` is the uuid, a slash and the party's index (`<uuid>/0`), and the `version` is the new version, or the current one when nothing was left to erase; a refused call is recorded too, with its status. Each version the erasure destroys also gets a `purge` record, before this one | the tenant's |
+| `erase_party` | one party's data erased from a live vCon (`POST /vcons/{uuid}/erase-party`); the `target` is the uuid, a slash and the party's index (`<uuid>/0`), and the `version` is the new version, or the current one when nothing was left to erase; a refused call is recorded too, with its status. An erasure that erased a party states its [`fingerprint`](#the-fingerprint-of-an-erased-party); one that `audit erasures-missing --apply` ran again after a restore has the actor `restore`. Each version the erasure destroys also gets a `purge` record, before this one | the tenant's |
 | `expire` | a live vCon expired by the purge sweep under the tenant's [`live_retention`](@/docs/retention-and-holds.md#expiry-of-live-vcons) and deleted as `DELETE /vcons/{uuid}` deletes it (actor `sweep`) | the tenant's |
 | `audit_read` | a page of a log read over HTTPS or MCP (`GET /audit`, `GET /admin/audit`) | the log read |
 | `retention` | the tenant's retention period changed, copied from the admin log's `tenant_retention` | the tenant's |

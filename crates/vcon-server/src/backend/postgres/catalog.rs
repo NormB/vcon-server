@@ -1768,7 +1768,7 @@ impl<'a> PgTx<'a> {
                     // A record names the audit key that sealed its target.
                     "SELECT seq, at, actor, action, target_mac, target_sealed, version, status, \
                      count, key_id, n, leaf, counted, closes, purpose, signer_kid, signer_alg, \
-                     signer_check FROM {} WHERE {condition} \
+                     signer_check, fingerprint FROM {} WHERE {condition} \
                      {of_tenant} ORDER BY seq {tail}",
                     table.sql
                 ),
@@ -1822,6 +1822,7 @@ impl<'a> PgTx<'a> {
                 row.try_get::<_, Option<String>>(15).map_err(get)?,
                 row.try_get::<_, Option<String>>(16).map_err(get)?,
                 row.try_get::<_, Option<String>>(17).map_err(get)?,
+                row.try_get::<_, Option<String>>(18).map_err(get)?,
             );
             writeln!(out, "{record}").map_err(AuditError::Write)?;
         }
@@ -2057,7 +2058,7 @@ impl<'a> PgTx<'a> {
             String::new()
         };
         // A record with no detail is written by the statement it always
-        // was; one with a detail names its four columns after the rest,
+        // was; one with a detail names its five columns after the rest,
         // whose parameters come last.
         let (detail_columns, detail_values) = if record.detail.is_none() {
             (String::new(), String::new())
@@ -2067,9 +2068,16 @@ impl<'a> PgTx<'a> {
             params.push((&kid, Type::TEXT));
             params.push((&alg, Type::TEXT));
             params.push((&check, Type::TEXT));
+            params.push((&record.detail.fingerprint, Type::TEXT));
             (
-                ", purpose, signer_kid, signer_alg, signer_check".to_owned(),
-                format!(", ${first}, ${}, ${}, ${}", first + 1, first + 2, first + 3),
+                ", purpose, signer_kid, signer_alg, signer_check, fingerprint".to_owned(),
+                format!(
+                    ", ${first}, ${}, ${}, ${}, ${}",
+                    first + 1,
+                    first + 2,
+                    first + 3,
+                    first + 4
+                ),
             )
         };
         let added = self

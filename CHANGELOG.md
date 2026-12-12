@@ -18,6 +18,25 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
 
+- **Find and redo what a restore undid: `audit erasures-missing`.**
+  - Effect: Lists the erasures, deletions, key revocations and exports made
+    after a backup that a restored data directory misses.
+  - Do: Export the tenant's log before restoring, run the command with the
+    server stopped, and add `--apply` to erase again.
+  - Limit: Only erasures are redone; a record with no `fingerprint` needs
+    `--trust-index`, and a shared part `--erase-shared`.
+  - Docs:
+    [Back up and restore](https://vcon-server.com/docs/backup-and-restore/)
+
+- **The fingerprint of the erased party in the `erase_party` record.**
+  - Effect: An erasure's record states an HMAC of the party it erased,
+    under a key derived from the tenant key.
+  - Do: Verify exported logs with this build.
+  - Limit: An earlier verifier reports a break at the first such record;
+    rotating the tenant key changes the fingerprint's key.
+  - Docs:
+    [Audit log records](https://vcon-server.com/docs/audit-log-records/)
+
 ### Changed
 
 - **The backup how-to restores a server whose objects are in a bucket.**
@@ -25,6 +44,15 @@ All notable changes to this project are recorded here. The format follows
     server starts; CI runs it with MinIO, and with Parquet storage on RustFS.
   - Docs: [Back up and
     restore](https://vcon-server.com/docs/backup-and-restore/#restore-the-data-directory)
+
+- **The catalogs move to schema version 17, PostgreSQL to version 22.**
+  - Effect: Each audit log gains a column for an erasure's fingerprint,
+    empty for every record there is; no row changes.
+  - Do: Keep a copy of the data directory first. On PostgreSQL, run
+    `vcon-server migrate` before any server starts.
+  - Limit: Release 0.4.25 and earlier refuse a catalog or database that
+    this build has opened.
+  - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)
 
 ## [0.4.25] - 2026-12-12
 

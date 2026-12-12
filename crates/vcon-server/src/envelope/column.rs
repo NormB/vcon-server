@@ -252,7 +252,7 @@ pub fn mac(keys: &ColumnKeys, value: &[u8]) -> [u8; 32] {
     hmac_sha256(keys.index.bytes(), value)
 }
 
-fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32] {
+pub(super) fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32] {
     let key = hmac::Key::new(hmac::HMAC_SHA256, key);
     hmac::sign(&key, value)
         .as_ref()

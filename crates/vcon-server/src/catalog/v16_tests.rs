@@ -11,7 +11,7 @@
 //! the leaves of the same records after it.
 
 use super::v5_tests::{Old, declared, number, rows, version};
-use super::{AUDIT_DETAIL_VERSION, SCHEMA_VERSION};
+use super::{AUDIT_DETAIL_VERSION, AUDIT_FINGERPRINT_VERSION, SCHEMA_VERSION};
 use crate::audit::{self, Action, Actor, Entry, chain};
 use crate::backend::local::TABLES;
 use crate::ids::{KeyId, VersionId};
@@ -26,8 +26,9 @@ const CREATE_LEAF: &str = "5f29c4cf86b88b6d329074148e587bd7a3ecaef8125149bf07816
 const TARGET: &str = "urn:uuid:0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 
 /// The audit table as version 15 declared it: a new catalog's, less the
-/// four columns of version 16.
-pub(super) const WITHOUT_DETAIL: &str = "ALTER TABLE audit DROP COLUMN signer_check;
+/// column of version 17 and the four columns of version 16.
+pub(super) const WITHOUT_DETAIL: &str = "ALTER TABLE audit DROP COLUMN fingerprint;
+ALTER TABLE audit DROP COLUMN signer_check;
 ALTER TABLE audit DROP COLUMN signer_alg;
 ALTER TABLE audit DROP COLUMN signer_kid;
 ALTER TABLE audit DROP COLUMN purpose;";
@@ -72,9 +73,13 @@ fn entry(action: Action, status: u16) -> Entry {
 }
 
 #[test]
-fn the_audit_detail_is_version_16_and_this_builds_last() {
+fn the_audit_detail_is_version_16_before_the_fingerprint() {
     assert_eq!(AUDIT_DETAIL_VERSION, 16, "a catalog at 16 has the columns");
-    assert_eq!(SCHEMA_VERSION, AUDIT_DETAIL_VERSION, "the newest change");
+    assert_eq!(
+        AUDIT_FINGERPRINT_VERSION,
+        AUDIT_DETAIL_VERSION + 1,
+        "the fingerprint is the version after it"
+    );
 }
 
 #[test]
@@ -135,7 +140,7 @@ fn a_record_written_after_the_upgrade_states_its_purpose_and_signer_and_has_its_
         &entry(Action::Read, 200),
         chain::Detail {
             purpose: Some("support"),
-            signer: None,
+            ..chain::Detail::NONE
         },
         now,
     )
@@ -145,8 +150,8 @@ fn a_record_written_after_the_upgrade_states_its_purpose_and_signer_and_has_its_
         audit::testing::LOG,
         &entry(Action::Create, 201),
         chain::Detail {
-            purpose: None,
             signer: Some(&signer),
+            ..chain::Detail::NONE
         },
         now,
     )
