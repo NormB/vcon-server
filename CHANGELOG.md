@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.25] - 2026-12-12
+
 ### Added
 
 - **A how-to: erase one party's data from a stored vCon.**
@@ -1849,7 +1851,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.24...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.25...HEAD
+[0.4.25]: https://github.com/NormB/vcon-server/releases/tag/v0.4.25
 [0.4.24]: https://github.com/NormB/vcon-server/releases/tag/v0.4.24
 [0.4.23]: https://github.com/NormB/vcon-server/releases/tag/v0.4.23
 [0.4.22]: https://github.com/NormB/vcon-server/releases/tag/v0.4.22
