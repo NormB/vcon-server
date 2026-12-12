@@ -165,6 +165,10 @@ pub enum Action {
     Release,
     /// A live vCon renewed (`POST /vcons/{uuid}/renew`).
     Renew,
+    /// One party's data erased from a live vCon
+    /// (`POST /vcons/{uuid}/erase-party`); its target is the uuid, a
+    /// slash and the party's index.
+    EraseParty,
     /// A live vCon expired by the purge sweep under the tenant's
     /// `live_retention`: deleted as `DELETE /vcons/{uuid}` deletes it.
     Expire,
@@ -299,6 +303,7 @@ impl Action {
             Action::Hold => "hold",
             Action::Release => "release",
             Action::Renew => "renew",
+            Action::EraseParty => "erase_party",
             Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
@@ -1243,6 +1248,7 @@ mod tests {
             Action::Hold => "hold",
             Action::Release => "release",
             Action::Renew => "renew",
+            Action::EraseParty => "erase_party",
             Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
@@ -1323,6 +1329,7 @@ mod tests {
             Action::Hold,
             Action::Release,
             Action::Renew,
+            Action::EraseParty,
             Action::Expire,
             Action::ConsentSet,
             Action::ConsentRevoke,

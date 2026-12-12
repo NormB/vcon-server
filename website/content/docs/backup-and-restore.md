@@ -244,6 +244,12 @@ Also gone after a restore: the vCons, tenants and keys made after the
 backup, with their audit records. Versions in the backup that are due for
 purge are purged again by the sweep at start.
 
+An [erasure of one party's data](@/docs/per-party-erasure.md#backups-exports-and-replicas)
+is undone in the same way: a backup made before it still holds the erased
+versions and their keys, so a restore from it brings the data back. Erase the
+party again after such a restore, and destroy the old backups or rotate the
+keys as that page says.
+
 Once the restored server is checked, remove the old data directory:
 
 ```sh

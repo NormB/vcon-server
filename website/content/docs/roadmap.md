@@ -67,13 +67,15 @@ first for production, needs.
   - Status: [Standards](@/standards.md) gains a row for each draft as it
     ships.
 - **June 2027: answers for compliance.**
-  - Work: erasure of one party's data by crypto-shredding, refused under a
-    legal hold. Redaction of card numbers and US Social Security numbers,
+  - Work: Redaction of card numbers and US Social Security numbers,
     recorded as a vCon redaction. Pages that map the server to GDPR, CCPA,
     HIPAA, PCI DSS, SOC 2 and the US two-party consent laws: what the
     server covers, and what is left to the operator.
-  - Status: [Retention and holds](@/docs/retention-and-holds.md) describes
-    erasure of a whole vCon and legal holds today.
+  - Status: erasure of one party's data is built, by rewriting the current
+    version and destroying the keys of the older ones
+    ([per-party erasure](@/docs/per-party-erasure.md)); [Retention and
+    holds](@/docs/retention-and-holds.md) describes erasure of a whole vCon
+    and legal holds.
     [Per-party erasure](@/docs/per-party-erasure.md) is the design for the
     first item, a proposal under review; nothing of it is built.
 - **August 2027: search for compliance.**

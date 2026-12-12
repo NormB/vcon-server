@@ -1,0 +1,528 @@
+//! The erasure route of a vCon: `POST /vcons/{uuid}/erase-party`. A key
+//! with `delete` erases one party's data from the current version, named
+//! by `If-Match`: the server writes a new version without it and destroys
+//! the data keys of every older version, in one commit
+//! (src/store/erase.rs; website/content/docs/per-party-erasure.md). The
+//! answer holds indices and counts only, never content.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Path as UriPath, State};
+use axum::http::header::{CONTENT_TYPE, ETAG};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+
+use super::{
+    App, Problem, StoreCaller, StoreError, admit, blocking, entity_tag, failed, if_match, refusal,
+};
+use crate::access::Scope;
+use crate::audit::Action;
+use crate::store::{EraseError, Erasure, Shared};
+
+/// The party and the `shared` choice of a request body: one JSON object
+/// whose only members are `party`, a whole number, and optionally
+/// `shared`, the one value `"erase"`. None for anything else.
+fn parse(body: &[u8]) -> Option<(usize, bool)> {
+    let Value::Object(members) = serde_json::from_slice(body).ok()? else {
+        return None;
+    };
+    let mut party = None;
+    let mut shared = false;
+    for (name, value) in &members {
+        match name.as_str() {
+            "party" => party = Some(usize::try_from(value.as_u64()?).ok()?),
+            "shared" if value == "erase" => shared = true,
+            _ => return None,
+        }
+    }
+    Some((party?, shared))
+}
+
+/// The answer's body: indices and counts.
+fn answer(done: &Erasure) -> Value {
+    json!({
+        "version": done.version.to_string(),
+        "party": done.party,
+        "erased": {
+            "dialog": done.dialog,
+            "analysis": done.analysis,
+            "attachments": done.attachments,
+        },
+        "not_attributed": {
+            "analysis": done.not_attributed_analysis,
+            "attachments": done.not_attributed_attachments,
+        },
+        "external": done.external,
+        "versions_purged": done.versions_purged,
+    })
+}
+
+/// The problem of `party-shared`, which also lists the parts the request
+/// would erase and that another party shares.
+fn shared_problem(shared: &Shared) -> Response {
+    let mut document = Problem::PartyShared.document();
+    document["shared"] = json!({
+        "dialog": shared.dialog,
+        "analysis": shared.analysis,
+        "attachments": shared.attachments,
+    });
+    (
+        StatusCode::CONFLICT,
+        [(CONTENT_TYPE, "application/problem+json")],
+        document.to_string(),
+    )
+        .into_response()
+}
+
+/// `POST /vcons/{uuid}/erase-party`: erases party `party` of the current
+/// version, which `If-Match` names. Answers 200 with the new `ETag` and the
+/// indices erased; 404 for a uuid never stored or a party that is not
+/// there, 410 for a deleted or purged one, 409 for a signed or encrypted
+/// vCon, a legal hold, or a shared part, 412 for a tag that is not
+/// current, 422 for a vCon that cannot be rewritten.
+pub(super) async fn erase_party(
+    State(app): State<Arc<App>>,
+    UriPath(uuid): UriPath<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let action = Action::EraseParty;
+    let admitted = match admit(&app, &headers, body, Scope::Delete, action).await {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused.into_response(),
+    };
+    let (shared, key, tenant) = (&app, admitted.caller.key, admitted.tenant);
+    let refuse = |refused| async move {
+        let entry = refusal(key, action, refused);
+        shared
+            .refuse(Some(tenant), entry, refused)
+            .await
+            .into_response()
+    };
+    let Some(uuid) = vcon::parse_uuid(&uuid) else {
+        return refuse(Problem::BadPathUuid).await;
+    };
+    let current = match if_match(&headers) {
+        None => return refuse(Problem::PreconditionRequired).await,
+        Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
+        Some(Some(current)) => current,
+    };
+    let Some((party, allow_shared)) = parse(&admitted.body) else {
+        return refuse(Problem::InvalidBody).await;
+    };
+    let (store, quota, limit) = (
+        admitted.store.clone(),
+        app.quotas.of(&admitted.limits),
+        app.limits.inflated,
+    );
+    // Store records its own outcomes.
+    let erased = blocking(move || {
+        store.erase_party(
+            &StoreCaller { key },
+            uuid,
+            current,
+            party,
+            allow_shared,
+            quota,
+            limit,
+        )
+    })
+    .await;
+    match erased {
+        Ok(done) => (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, "application/json".to_owned()),
+                (ETAG, entity_tag(done.version)),
+            ],
+            answer(&done).to_string(),
+        )
+            .into_response(),
+        Err(error) => match error {
+            EraseError::Store(error) => failed(error).into_response(),
+            EraseError::UnderHold => Problem::UnderHold.into_response(),
+            EraseError::PartyNotFound => Problem::PartyNotFound.into_response(),
+            EraseError::PartyShared(shared) => shared_problem(&shared),
+            EraseError::Unsupported => Problem::ErasureUnsupported.into_response(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::Method;
+    use serde_json::{Value, json};
+
+    use super::super::reveal_routes::{call, get, recorded, stored_as};
+    use super::super::tests::pipeline::{Server, problem, server};
+    use crate::access::Scope;
+
+    const ERASE: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+    const OTHER: &str = "0199e5c6-0d7a-7c11-8000-000000000001";
+
+    fn path(uuid: &str) -> String {
+        format!("/vcons/{uuid}/erase-party")
+    }
+
+    /// Alice (party 0) and Bob (party 1); a text of each and, when
+    /// `with_call`, a recording of both.
+    fn body(with_call: bool) -> Vec<u8> {
+        let mut dialog = vec![
+            json!({"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0,
+                   "mediatype": "text/plain", "body": "hello from alice", "encoding": "none"}),
+            json!({"type": "text", "start": "2026-10-23T12:00:02Z", "parties": 1,
+                   "mediatype": "text/plain", "body": "hello from bob", "encoding": "none"}),
+        ];
+        if with_call {
+            dialog.push(json!({"type": "recording", "start": "2026-10-23T12:00:03Z",
+                               "duration": 3.5, "parties": [0, 1], "mediatype": "audio/x-mp3",
+                               "url": "https://media.example.com/call.mp3",
+                               "content_hash": "sha512-abc"}));
+        }
+        serde_json::to_vec(&json!({
+            "uuid": ERASE, "created_at": "2026-10-23T12:00:00Z", "subject": "s",
+            "parties": [{"tel": "+15555550100", "name": "Alice"},
+                        {"tel": "+15555550101", "name": "Bob"}],
+            "dialog": dialog, "analysis": [], "attachments": []
+        }))
+        .expect("json")
+    }
+
+    async fn stored(s: &Server, with_call: bool) -> String {
+        stored_as(s, "application/vcon", body(with_call)).await
+    }
+
+    async fn post(
+        s: &Server,
+        uuid: &str,
+        token: &str,
+        tag: &str,
+        body: &Value,
+    ) -> reqwest::Response {
+        s.client()
+            .post(s.url(&path(uuid)))
+            .bearer_auth(token)
+            .header("if-match", tag)
+            .json(body)
+            .send()
+            .await
+            .expect("an answer")
+    }
+
+    async fn current(s: &Server, reader: &str) -> Value {
+        let read = get(s, &format!("/vcons/{ERASE}"), reader).await;
+        serde_json::from_slice(&read.bytes().await.expect("body")).expect("json")
+    }
+
+    #[tokio::test]
+    async fn a_key_with_delete_erases_a_party_and_gets_indices_back() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let (deleter, reader) = (s.key(&[Scope::Delete]), s.key(&[Scope::Read]));
+
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+
+        assert_eq!(answer.status(), 200, "answer.status() == 200");
+        let new_tag = answer.headers()["etag"].to_str().expect("tag").to_owned();
+        assert_ne!(new_tag, tag, "a new version, a new tag");
+        let text = answer.text().await.expect("body");
+        let said: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(said["party"], 0, "said[\"party\"] == 0");
+        assert_eq!(
+            said["erased"]["dialog"],
+            json!([0]),
+            "said[\"erased\"][\"dialog\"] == json!([0])"
+        );
+        assert_eq!(said["versions_purged"], 1, "said[\"versions_purged\"] == 1");
+        assert_eq!(
+            said["version"],
+            new_tag.trim_matches('"'),
+            "said[\"version\"] == new_tag.trim_matches('\"')"
+        );
+        assert!(
+            !text.contains("Alice") && !text.contains("alice") && !text.contains("+1555555"),
+            "no content in the answer: {text}"
+        );
+        let now = current(&s, &reader).await;
+        assert_eq!(
+            now["parties"][0],
+            json!({}),
+            "now[\"parties\"][0] == json!({{}})"
+        );
+        assert_eq!(
+            now["parties"][1]["name"], "Bob",
+            "now[\"parties\"][1][\"name\"] == \"Bob\""
+        );
+        assert_eq!(
+            now["redacted"]["type"], "party-erasure",
+            "now[\"redacted\"][\"type\"] == \"party-erasure\""
+        );
+        let log = recorded(&s);
+        assert!(
+            log.iter()
+                .any(|(action, status, target, version)| action == "erase_party"
+                    && *status == 200
+                    && *target == json!(format!("{ERASE}/0"))
+                    && *version == json!(new_tag.trim_matches('"'))),
+            "recorded: {log:?}"
+        );
+        assert!(
+            log.iter().any(|(action, _, _, _)| action == "purge"),
+            "log.iter().any(|(action, _, _, _)| action == \"purge\")"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_key_with_delete_erases() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let others = s.key(&[Scope::Read, Scope::Write, Scope::Legal]);
+
+        let answer = post(&s, ERASE, &others, &tag, &json!({"party": 0})).await;
+
+        assert_eq!(answer.status(), 403, "answer.status() == 403");
+        assert!(
+            !recorded(&s)
+                .iter()
+                .any(|(action, status, _, _)| action == "erase_party" && *status == 200),
+            "!recorded(&s) .iter() .any(|(action, status, _, _)| action == \"eras..."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_key_is_401_and_a_bad_uuid_is_400() {
+        let s = server().await;
+        let answer = s
+            .client()
+            .post(s.url(&path(ERASE)))
+            .json(&json!({"party": 0}))
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(answer.status(), 401, "answer.status() == 401");
+        let deleter = s.key(&[Scope::Delete]);
+        let answer = post(&s, "not-a-uuid", &deleter, "\"x\"", &json!({"party": 0})).await;
+        assert_eq!(answer.status(), 400, "answer.status() == 400");
+        assert_eq!(
+            problem(answer).await,
+            "bad-path-uuid",
+            "problem(answer).await == \"bad-path-uuid\""
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tag_is_required_and_must_be_the_current_one() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let deleter = s.key(&[Scope::Delete]);
+        let none = s
+            .client()
+            .post(s.url(&path(ERASE)))
+            .bearer_auth(&deleter)
+            .json(&json!({"party": 0}))
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(none.status(), 428, "none.status() == 428");
+        assert_eq!(
+            problem(none).await,
+            "precondition-required",
+            "problem(none).await == \"precondition-required\""
+        );
+
+        for wrong in ["*", "W/\"x\"", "\"01a07da8c2bb83e5b9a2279e0d16bc46\""] {
+            let answer = post(&s, ERASE, &deleter, wrong, &json!({"party": 0})).await;
+            assert_eq!(answer.status(), 412, "{wrong}");
+            assert_eq!(
+                problem(answer).await,
+                "precondition-failed",
+                "problem(answer).await == \"precondition-failed\""
+            );
+        }
+        let reader = s.key(&[Scope::Read]);
+        assert_eq!(
+            current(&s, &reader).await["parties"][0]["name"],
+            "Alice",
+            "current(&s, &reader).await[\"parties\"][0][\"name\"] == \"Alice\""
+        );
+        let right = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+        assert_eq!(right.status(), 200, "right.status() == 200");
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_not_the_one_the_route_takes_is_422() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let deleter = s.key(&[Scope::Delete]);
+        for bad in [
+            json!({}),
+            json!({"party": "0"}),
+            json!({"party": 0.5}),
+            json!({"party": 1.0}),
+            json!({"party": -1}),
+            json!({"party": null}),
+            json!({"party": 0, "shared": "yes"}),
+            json!({"party": 0, "shared": true}),
+            json!({"party": 0, "extra": 1}),
+            json!([0]),
+        ] {
+            let answer = post(&s, ERASE, &deleter, &tag, &bad).await;
+            assert_eq!(answer.status(), 422, "{bad}");
+            assert_eq!(problem(answer).await, "invalid-body", "{bad}");
+        }
+        let raw = s
+            .client()
+            .post(s.url(&path(ERASE)))
+            .bearer_auth(&deleter)
+            .header("if-match", &tag)
+            .body("not json")
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(raw.status(), 422, "raw.status() == 422");
+        let reader = s.key(&[Scope::Read]);
+        assert_eq!(
+            current(&s, &reader).await["parties"][0]["name"],
+            "Alice",
+            "current(&s, &reader).await[\"parties\"][0][\"name\"] == \"Alice\""
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shared_part_is_listed_and_the_request_may_be_sent_again_allowing_it() {
+        let s = server().await;
+        let tag = stored(&s, true).await;
+        let deleter = s.key(&[Scope::Delete]);
+
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+
+        assert_eq!(answer.status(), 409, "answer.status() == 409");
+        let said: Value = answer.json().await.expect("json");
+        assert!(
+            said["type"]
+                .as_str()
+                .expect("type")
+                .ends_with("/party-shared"),
+            "said[\"type\"] .as_str() .expect(\"type\") .ends_with(\"/party-shared\")"
+        );
+        assert_eq!(
+            said["shared"]["dialog"],
+            json!([2]),
+            "said[\"shared\"][\"dialog\"] == json!([2])"
+        );
+
+        let again = post(
+            &s,
+            ERASE,
+            &deleter,
+            &tag,
+            &json!({"party": 0, "shared": "erase"}),
+        )
+        .await;
+        assert_eq!(again.status(), 200, "again.status() == 200");
+        let said: Value = again.json().await.expect("json");
+        assert_eq!(
+            said["erased"]["dialog"],
+            json!([0, 2]),
+            "said[\"erased\"][\"dialog\"] == json!([0, 2])"
+        );
+        assert_eq!(
+            said["external"],
+            json!([2]),
+            "said[\"external\"] == json!([2])"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_party_that_is_not_there_is_404_and_a_legal_hold_is_409() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let (deleter, legal) = (s.key(&[Scope::Delete]), s.key(&[Scope::Legal]));
+
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 9})).await;
+        assert_eq!(answer.status(), 404, "answer.status() == 404");
+        assert_eq!(
+            problem(answer).await,
+            "party-not-found",
+            "problem(answer).await == \"party-not-found\""
+        );
+
+        let held = call(
+            &s,
+            Method::PUT,
+            &format!("/legal/vcons/{ERASE}/hold"),
+            &legal,
+        )
+        .await;
+        assert_eq!(held.status(), 204, "held.status() == 204");
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+        assert_eq!(answer.status(), 409, "answer.status() == 409");
+        assert_eq!(
+            problem(answer).await,
+            "under-hold",
+            "problem(answer).await == \"under-hold\""
+        );
+        let reader = s.key(&[Scope::Read]);
+        assert_eq!(
+            current(&s, &reader).await["parties"][0]["name"],
+            "Alice",
+            "current(&s, &reader).await[\"parties\"][0][\"name\"] == \"Alice\""
+        );
+        let log = recorded(&s);
+        for status in [404, 409] {
+            assert!(
+                log.iter()
+                    .any(|(action, got, _, _)| action == "erase_party" && *got == status),
+                "an erase_party of {status} is recorded: {log:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_uuid_never_stored_is_404_and_a_deleted_one_is_410() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let deleter = s.key(&[Scope::Delete]);
+
+        let answer = post(&s, OTHER, &deleter, &tag, &json!({"party": 0})).await;
+        assert_eq!(answer.status(), 404, "answer.status() == 404");
+        assert_eq!(
+            problem(answer).await,
+            "not-found",
+            "problem(answer).await == \"not-found\""
+        );
+
+        let gone = call(&s, Method::DELETE, &format!("/vcons/{ERASE}"), &deleter).await;
+        assert_eq!(gone.status(), 204, "gone.status() == 204");
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+        assert_eq!(answer.status(), 410, "answer.status() == 410");
+        assert_eq!(
+            problem(answer).await,
+            "gone",
+            "problem(answer).await == \"gone\""
+        );
+    }
+
+    #[tokio::test]
+    async fn a_vcon_with_an_amended_member_is_422() {
+        let s = server().await;
+        let text = String::from_utf8(body(false)).expect("text").replacen(
+            "\"analysis\"",
+            "\"amended\":{\"uuid\":\"11111111-2222-3333-4444-555555555555\"},\"analysis\"",
+            1,
+        );
+        let tag = stored_as(&s, "application/vcon", text.into_bytes()).await;
+        let deleter = s.key(&[Scope::Delete]);
+
+        let answer = post(&s, ERASE, &deleter, &tag, &json!({"party": 0})).await;
+
+        assert_eq!(answer.status(), 422, "answer.status() == 422");
+        assert_eq!(
+            problem(answer).await,
+            "erasure-unsupported",
+            "problem(answer).await == \"erasure-unsupported\""
+        );
+    }
+}

@@ -1,31 +1,32 @@
 +++
 title = "Per-party erasure"
-description = "A design, not a feature: how the server will erase one party's data from a stored vCon, the six questions it settles, what stays after an erasure, and the pull requests that will build it. Nothing on the page is built."
+description = "How the server erases one party's data from a stored vCon: the design, the six questions it settles, what stays after an erasure, and what was built from it."
 weight = 55
 
 [extra]
 group = "concepts"
 +++
 
-**This page is a proposal. Nothing on it is built.** Release 0.4.23 has no
-route, setting, audit action or format for erasing one party's data. It
-erases a vCon whole: a delete, then a purge once the tenant's retention
-period has passed, and a legal hold stops the purge
-([retention and holds](@/docs/retention-and-holds.md)). The roadmap's
-June 2027 item, "erasure of one party's data by crypto-shredding, refused
-under a legal hold" ([roadmap](@/docs/roadmap.md)), is the work this page
-designs, and
-[issue 368](https://github.com/NormB/vcon-server/issues/368) asks six
-questions about it that must be answered before any code. The owner agreed
-to start with this page and no code.
+**This page is the design of the erasure of one party's data, and what was
+built from it.** The route `POST /vcons/{uuid}/erase-party` is on `main` and
+in no release yet; release 0.4.23 has no route, setting, audit action or
+format for it and erases a vCon whole: a delete, then a purge once the
+tenant's retention period has passed, and a legal hold stops the purge
+([retention and holds](@/docs/retention-and-holds.md)). The roadmap's June
+2027 item, "erasure of one party's data by crypto-shredding, refused under a
+legal hold" ([roadmap](@/docs/roadmap.md)), is this work, and
+[issue 368](https://github.com/NormB/vcon-server/issues/368) asked the six
+questions it answers. The owner approved building the design as written, with
+its recommendations for the open questions. [What was built](#what-was-built)
+says where the code differs from the design.
 
-A design page decides, with reasons, what the implementation pull requests
-will build, so that a reviewer can say no before the code exists. Every
-sentence below about the future says "will" or "the design is". Every
-sentence about today's server is in the present tense, was checked against
-the code and the pages it links, and holds for release 0.4.23. The list
-[what this page does not claim](#what-this-page-does-not-claim) is the
-last section.
+The sections from [In short](#in-short) to
+[The pull requests](#the-pull-requests) keep the design's wording, written
+before the code, so a sentence in the future tense ("will") describes what the
+code now does unless [What was built](#what-was-built) says otherwise.
+The sentences about "today's server" were checked against release 0.4.23.
+The list [what this page does not claim](#what-this-page-does-not-claim) is
+the last section.
 
 ## In short
 
@@ -58,6 +59,54 @@ If the owner wants a per-party key in the body, as the issue's first option
 says, items 1, 2 and 6 change, and the body format and the key hierarchy
 change with them. [Open questions for review](#open-questions-for-review)
 says what is needed to decide that.
+
+## What was built
+
+All four pull requests of the plan are built, in one change, with these
+answers to the open questions: rewrite-and-destroy is the meaning of
+crypto-shredding (1), every older version is destroyed (2), `target` is
+`<uuid>/<index>` (3), the scope is `delete` (4), a signed or encrypted vCon is
+refused (5), `"shared": "erase"` is the way to erase a shared part (6), a
+deleted vCon is `gone` (7), no acknowledgement of a `url` is asked (8), no
+list of references to other vCons is given (9), the residuals in records are
+left (10), no erasure ledger is kept apart from the data directory (11), and
+the body's text is edited, not parsed and written again (13). Question 12, a
+reading of the draft's text, is still open.
+
+Where the code differs from the design or settles what it left open:
+
+- **The module is `erasure.rs`** (the rewrite, apart from the store),
+  `store/erase.rs` (the transaction) and `api/erase_routes.rs` (the route).
+  The answer's lists name only what this call erased.
+- **A part that has nothing left to lose is not shared.** A dialog that
+  names two parties and already holds only the members the table keeps is not
+  refused with `party-shared` and is not listed as erased. The problem's
+  `shared` member lists the shared parts that still hold content, whether or
+  not the request allows them.
+- **Nothing erased, no placeholder.** When the party is already `{}` and no
+  part is left to erase, the body is not changed and no `redacted` member is
+  added; the call writes no version, still records `erase_party`, and answers
+  with the current version.
+- **Duplicate member names** in the vCon, in the top-level object or in a
+  dialog, an analysis or an attachment, make the rewrite refuse with
+  `erasure-unsupported`: the server cannot tell which one is meant.
+- **The quota is checked on the net bytes**, the new body less the bodies
+  of every version destroyed, at both transactions, so a full tenant can
+  erase.
+- **The masked view is unchanged.** An erased party is `{}`, which the masked
+  view shows as "no number, address or name", the line it shows for any party
+  that holds none of those. A party a producer stored as `{}` cannot be told
+  from an erased one, so the view does not label it.
+- **Tests.** The rewrite has 59 unit tests, each fault of a list of 25
+  injected one at a time. The store has tests for each refusal, the races
+  with a hold and a replace, the counter, a cut before the commit and at the
+  file step, and the truncated write-ahead log. The conformance suite has one
+  check that runs on the local, Parquet-storage, S3 and PostgreSQL
+  combinations. The rewrite is compared with the shape of the draft's
+  examples and `vcon::read::inspect`, not with `vcon::write`'s output for the
+  same removals. The rotation test of
+  `crates/vcon-server/tests/rotation.rs` and a how-to that runs against a
+  live server in CI do not cover the erasure yet.
 
 ## What the server does today
 
@@ -760,11 +809,11 @@ each with a page and a status, none repeating any part of the vCon:
 **MCP.** No tool, as no tool sets a consent record. The destruction of data
 is for a person who sent an HTTP request.
 
-### Names this design proposes
+### Names it adds
 
-None of these is in the code, the contract files, the OpenAPI document or
-the problem pages today. A test holds the page to that, so a change that
-builds one fails until this page says so.
+Each of these is in the code, the contract files, the OpenAPI document and
+the problem pages. A test holds the page to that, so a name the page lists
+that no file has fails.
 
 | Kind | Name | What it is |
 |---|---|---|
@@ -942,9 +991,9 @@ For the owner, and for the outside review.
 
 ## What this page does not claim
 
-- **Nothing on this page is built.** There is no route, action, problem,
-  setting or format for it in release 0.4.23, and a test holds the names
-  that the design proposes to being absent.
+- **It is not in a release yet.** The route and the action are on `main`;
+  release 0.4.23 has neither, and a test holds the names this page lists to
+  being in the code.
 - **It does not say a law is met.** It says nothing about what GDPR, CCPA,
   HIPAA or any other rule requires, and no compliance follows from it.
 - **It does not claim data leaves backups, exports or replicas.** It says
@@ -952,12 +1001,11 @@ For the owner, and for the outside review.
   copy or its keys are destroyed.
 - **It does not claim an erased person cannot be found again.** A time, a
   duration, the other parties and the counts stay.
-- **It does not claim the placeholder validates against the draft.** It
-  claims a design that a conformance test must hold, and the page's author
+- **It does not claim the placeholder validates against the draft.** The
+  tests check the shape the draft's examples show, and the page's author
   read the draft through its examples and the `vcon` crate, not its text.
 - **It does not erase a person across vCons**, find the party in content
   the vCon does not attribute to a party, separate one voice from a shared
   recording, reach a file at a `url`, or touch a signed or encrypted vCon.
-- **It has not been reviewed from outside the project.** The owner agreed
-  to a design page and no code. The September 2027 review of the
-  cryptography has not read it.
+- **It has not been reviewed from outside the project.** The September 2027
+  review of the cryptography has not read it.

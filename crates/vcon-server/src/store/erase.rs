@@ -1,0 +1,382 @@
+//! Erasing one party's data from a live vCon: the rewrite of the current
+//! version with the party's parts as a placeholder, and the destruction of
+//! every older version's data key, in one commit, as a purge destroys it
+//! (website/content/docs/per-party-erasure.md).
+
+use std::io::{Read, Write};
+
+use uuid::Uuid;
+
+use super::between::{self, Between};
+use super::{
+    Caller, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io, kept,
+    over_quota, state, version_row,
+};
+use crate::audit::{Action, Actor, Entry};
+use crate::backend::{NewVersion, ObjectError, UsageChange};
+use crate::clock::nanos;
+use crate::erasure::{self, Refusal, Request};
+use crate::limits::Quota;
+
+/// The parts of a vCon that a request would erase and that are shared
+/// with another party: the request is refused unless it allows them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Shared {
+    pub dialog: Vec<usize>,
+    pub analysis: Vec<usize>,
+    pub attachments: Vec<usize>,
+}
+
+/// Why an erasure was refused or failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EraseError {
+    /// A refusal or failure any Store call has.
+    Store(StoreError),
+    /// The uuid is under a legal hold.
+    UnderHold,
+    /// The current version has no party at that index.
+    PartyNotFound,
+    /// A dialog, analysis or attachment the erasure would touch is shared
+    /// with another party.
+    PartyShared(Shared),
+    /// The vCon cannot be rewritten: it is not one JSON object, or it has
+    /// an `amended` member.
+    Unsupported,
+}
+
+impl From<StoreError> for EraseError {
+    fn from(error: StoreError) -> EraseError {
+        EraseError::Store(error)
+    }
+}
+
+/// What an erasure did: indices and counts only, never content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Erasure {
+    /// The version now current: the new one, or the current one when
+    /// there was nothing left to erase.
+    pub version: VersionId,
+    pub party: usize,
+    pub dialog: Vec<usize>,
+    pub analysis: Vec<usize>,
+    pub attachments: Vec<usize>,
+    pub not_attributed_analysis: Vec<usize>,
+    pub not_attributed_attachments: Vec<usize>,
+    /// Erased dialogs that had a `url`: the files stay where they are.
+    pub external: Vec<usize>,
+    /// How many older versions were destroyed.
+    pub versions_purged: u64,
+}
+
+impl Store {
+    /// Erases party `party` of the current version of `uuid`, if it is
+    /// `if_match`, unsigned and unencrypted, and the uuid is live and not
+    /// under a legal hold: the new version is the current one with the
+    /// party's parts removed (`crate::erasure`), takes the replaced
+    /// version's store time, and every other version of the uuid is
+    /// deleted with its wrapped data key in the same commit. The audit log
+    /// gets one `purge` for each version destroyed, then one
+    /// `erase_party`; a refusal is recorded too. `quota` is checked on the
+    /// bytes the erasure adds less those it frees, and `limit` bounds the
+    /// inflated size of a gzipped body.
+    ///
+    /// An erasure with nothing left to erase writes nothing and answers
+    /// with the current version, still recorded.
+    ///
+    /// # Errors
+    ///
+    /// An [`EraseError`] naming the refusal; the catalog is unchanged
+    /// unless the error comes from the cleaning after the commit.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one transaction protocol, kept whole beside replace"
+    )]
+    pub fn erase_party(
+        &self,
+        who: &Caller,
+        uuid: Uuid,
+        if_match: VersionId,
+        party: usize,
+        shared: bool,
+        quota: Quota,
+        limit: u64,
+    ) -> Result<Erasure, EraseError> {
+        let entry = |status, version| Entry {
+            actor: Actor::Key(who.key),
+            action: Action::EraseParty,
+            target: Some(format!("{uuid}/{party}")),
+            version,
+            status,
+        };
+        let key_id = self.tenant_key.id();
+        let version = VersionId::generate();
+        // Why the state does not allow this erasure, if it does not.
+        let refusal = |tx: &mut Tx| -> Result<Option<(u16, EraseError)>, StoreError> {
+            Ok(match state(tx, uuid)? {
+                State::Absent => Some((404, StoreError::NotFound.into())),
+                State::Gone => Some((410, StoreError::Gone.into())),
+                State::Live(current) if version_row(tx, current)?.form != vcon::Form::Unsigned => {
+                    Some((409, StoreError::Immutable.into()))
+                }
+                State::Live(current) if current != if_match => {
+                    Some((412, StoreError::PreconditionFailed.into()))
+                }
+                State::Live(_) if tx.live_clock(uuid)?.is_some_and(|clock| clock.held) => {
+                    Some((409, EraseError::UnderHold))
+                }
+                State::Live(_) => None,
+            })
+        };
+
+        // Read the current version outside any write lock. It is `if_match`
+        // and versions never change, so what is read stays right as long
+        // as the first transaction below finds it still current.
+        let read = self.read(|tx| {
+            if let Some(refused) = refusal(tx)? {
+                return Ok(Err(refused));
+            }
+            let row = version_row(tx, if_match)?;
+            let stored_at = tx.live_clock(uuid)?.ok_or(StoreError::Damaged)?.stored_at;
+            let others = other_sizes(tx, uuid, if_match)?;
+            Ok(Ok((
+                self.open_version(uuid, if_match, &row)?,
+                row.gzip,
+                stored_at,
+                others,
+            )))
+        })?;
+        let (sealed, gzip, stored_at, freed) = match read {
+            Ok(read) => read,
+            Err((status, error)) => return Err(self.refused(&entry(status, None), error)),
+        };
+        let plain = if gzip {
+            inflate(&sealed, limit)?
+        } else {
+            sealed
+        };
+
+        let erased = match erasure::erase_party(&plain, Request { party, shared }) {
+            Ok(erased) => erased,
+            Err(refusal) => {
+                let (status, error) = match refusal {
+                    Refusal::NotAnObject | Refusal::Amended => (422, EraseError::Unsupported),
+                    Refusal::PartyNotFound => (404, EraseError::PartyNotFound),
+                    Refusal::Shared {
+                        dialog,
+                        analysis,
+                        attachments,
+                    } => (
+                        409,
+                        EraseError::PartyShared(Shared {
+                            dialog,
+                            analysis,
+                            attachments,
+                        }),
+                    ),
+                };
+                return Err(self.refused(&entry(status, None), error));
+            }
+        };
+        let report = |version, purged| Erasure {
+            version,
+            party,
+            dialog: erased.dialog.clone(),
+            analysis: erased.analysis.clone(),
+            attachments: erased.attachments.clone(),
+            not_attributed_analysis: erased.not_attributed_analysis.clone(),
+            not_attributed_attachments: erased.not_attributed_attachments.clone(),
+            external: erased.external.clone(),
+            versions_purged: purged,
+        };
+        if !erased.changed {
+            // Nothing left to erase: recorded, and nothing written.
+            let mut tx = self.catalog.immediate()?;
+            if let Some((status, error)) = refusal(&mut tx)? {
+                self.record(&mut tx, &entry(status, None))?;
+                commit(tx)?;
+                return Err(error);
+            }
+            self.record(&mut tx, &entry(200, Some(if_match)))?;
+            commit(tx)?;
+            return Ok(report(if_match, 0));
+        }
+        let body = if gzip {
+            deflate(&erased.body)?
+        } else {
+            erased.body.clone()
+        };
+        let size = u64::try_from(body.len()).map_err(io)?;
+        let net = size.saturating_sub(freed);
+
+        {
+            let mut tx = self.catalog.immediate()?;
+            let next = match refusal(&mut tx)? {
+                None => match over_quota(&mut tx, quota, net, 0)? {
+                    Some(over) => Err((507, StoreError::OverQuota(over).into())),
+                    None => self
+                        .wrap(&mut tx, key_id)?
+                        .ok_or((503, StoreError::LimitReached.into())),
+                },
+                Some(refused) => Err(refused),
+            };
+            let wrap = match next {
+                Ok(wrap) => wrap,
+                Err((status, error)) => {
+                    self.record(&mut tx, &entry(status, None))?;
+                    commit(tx)?;
+                    return Err(error);
+                }
+            };
+            tx.add_pending(version, nanos(self.clock.now()))?;
+            self.begin_write(tx, key_id, wrap)?;
+        }
+        self.begun();
+
+        let wrapped = self.write_version(uuid, version, &body)?;
+        self.pause();
+
+        let unknown = std::cell::Cell::new(false);
+        let committed = (|| -> Result<Vec<(VersionId, bool)>, EraseError> {
+            let mut tx = self.catalog.immediate()?;
+            let mine = tx.drop_pending(version)?;
+            if let Some((status, error)) = refusal(&mut tx)? {
+                self.record(&mut tx, &entry(status, None))?;
+                commit(tx)?;
+                return Err(error);
+            }
+            if !mine {
+                // As in `replace`: recovery removed the object.
+                self.record(&mut tx, &entry(500, None))?;
+                commit(tx)?;
+                return Err(StoreError::Io.into());
+            }
+            // The quota is checked again, on what is freed now.
+            let freed_now = other_sizes(&mut tx, uuid, version)?;
+            if let Some(over) = over_quota(&mut tx, quota, size.saturating_sub(freed_now), 0)? {
+                self.record(&mut tx, &entry(507, None))?;
+                commit(tx)?;
+                return Err(StoreError::OverQuota(over).into());
+            }
+            tx.insert_counted_version(
+                &NewVersion {
+                    version,
+                    uuid,
+                    form: form_name(vcon::Form::Unsigned),
+                    gzip,
+                    size: i64::try_from(body.len()).map_err(io)?,
+                    stored_at,
+                    key: key_id,
+                    wrapped: &wrapped,
+                },
+                added(size, 0)?,
+            )?;
+            tx.set_current(uuid, version)?;
+            // Every other version of the uuid goes, with its wrapped key:
+            // a pack file that held one is listed to be rewritten without
+            // it, as a purge lists it.
+            let mut gone = Vec::new();
+            let mut files = Vec::new();
+            for old in tx.kept(uuid)? {
+                if old.version == version {
+                    continue;
+                }
+                let packed = tx
+                    .version_row(old.version)?
+                    .and_then(|row| row.place)
+                    .map(|place| place.file);
+                if let Some(file) = packed
+                    && !files.contains(&file)
+                {
+                    files.push(file);
+                    tx.add_purge_pending(file)?;
+                }
+                let freed = tx
+                    .delete_version_sized(old.version)?
+                    .ok_or(StoreError::Damaged)?;
+                tx.add_usage(UsageChange {
+                    bytes: -i64::try_from(freed).map_err(|_| StoreError::Damaged)?,
+                    versions: -1,
+                    vcons: 0,
+                })?;
+                self.record(
+                    &mut tx,
+                    &Entry {
+                        actor: Actor::Key(who.key),
+                        action: Action::Purge,
+                        target: Some(uuid.to_string()),
+                        version: Some(old.version),
+                        status: 200,
+                    },
+                )?;
+                gone.push((old.version, packed.is_some()));
+            }
+            self.record(&mut tx, &entry(200, Some(version)))?;
+            kept(tx.commit(), &unknown)?;
+            Ok(gone)
+        })();
+        self.drop_unless_kept(committed.is_err(), unknown.get(), version);
+        let gone = committed?;
+
+        // After the commit no wrapped key of an old version is left: what
+        // follows removes ciphertext that no key opens, as a purge does.
+        for &(old, packed) in &gone {
+            if packed {
+                continue;
+            }
+            match self.objects.remove(old) {
+                Ok(()) | Err(ObjectError::Missing) => {}
+                Err(e) => return Err(io(e).into()),
+            }
+        }
+        self.finish_purges_until(&Between::new(&between::never))?;
+        self.checkpoint_after_purge(&Between::new(&between::never))?;
+        Ok(report(version, gone.len() as u64))
+    }
+
+    /// Records a refusal in a transaction of its own and answers `error`,
+    /// or the failure to record it.
+    fn refused(&self, entry: &Entry, error: EraseError) -> EraseError {
+        let recorded = (|| {
+            let mut tx = self.catalog.immediate()?;
+            self.record(&mut tx, entry)?;
+            commit(tx)
+        })();
+        match recorded {
+            Ok(()) => error,
+            Err(failure) => failure.into(),
+        }
+    }
+}
+
+/// The sizes, summed, of every version of `uuid` but `keep`.
+fn other_sizes(tx: &mut Tx, uuid: Uuid, keep: VersionId) -> Result<u64, StoreError> {
+    let mut sum = 0u64;
+    for old in tx.kept(uuid)? {
+        if old.version != keep {
+            sum = sum.saturating_add(tx.version_size(old.version)?.unwrap_or(0));
+        }
+    }
+    Ok(sum)
+}
+
+/// `sealed` inflated, at most `limit` bytes.
+fn inflate(sealed: &[u8], limit: u64) -> Result<Vec<u8>, StoreError> {
+    let mut plain = Vec::new();
+    flate2::read::MultiGzDecoder::new(sealed)
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut plain)
+        .map_err(|_| StoreError::Damaged)?;
+    // A body was stored within the same limit; one past it is damage.
+    if plain.len() as u64 > limit {
+        return Err(StoreError::Damaged);
+    }
+    Ok(plain)
+}
+
+/// `plain` gzipped.
+fn deflate(plain: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(plain).map_err(io)?;
+    z.finish().map_err(io)
+}

@@ -39,6 +39,7 @@ use vcon::read::{Inspection, Rejection};
 
 mod consent_routes;
 mod csp_report;
+mod erase_routes;
 mod listen;
 pub(crate) mod purpose;
 mod renew_routes;
@@ -106,6 +107,7 @@ pub fn router(app: Arc<App>) -> Router {
                 .delete(consent_routes::revoke),
         )
         .route("/vcons/{uuid}/renew", post(renew_routes::renew))
+        .route("/vcons/{uuid}/erase-party", post(erase_routes::erase_party))
         .route("/health", get(health))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))
@@ -2150,6 +2152,17 @@ pub(crate) enum Problem {
     PurposeNotAllowed,
     /// The consent record's scope does not allow the view read.
     ConsentScope,
+    /// The vCon is under a legal hold, which refuses an erasure of part of
+    /// it.
+    UnderHold,
+    /// The vCon's current version has no party at the index.
+    PartyNotFound,
+    /// A dialog, analysis or attachment an erasure would touch is shared
+    /// with another party (the answer lists them).
+    PartyShared,
+    /// The vCon cannot be rewritten: it is not one JSON object, or has an
+    /// `amended` member.
+    ErasureUnsupported,
 }
 
 /// Why Format refused a body, one problem type each.
@@ -2242,6 +2255,9 @@ impl Problem {
             Problem::ConsentRequired | Problem::PurposeNotAllowed | Problem::ConsentScope => {
                 StatusCode::FORBIDDEN
             }
+            Problem::UnderHold | Problem::PartyShared => StatusCode::CONFLICT,
+            Problem::PartyNotFound => StatusCode::NOT_FOUND,
+            Problem::ErasureUnsupported => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Problem::Invalid(_) | Problem::InvalidBody => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::Store(error) => match error {
@@ -2406,6 +2422,19 @@ impl Problem {
             Problem::ConsentScope => (
                 "consent-scope",
                 "The consent record's scope does not allow this view",
+            ),
+            Problem::UnderHold => ("under-hold", "A vCon of the tenant is under a legal hold"),
+            Problem::PartyNotFound => (
+                "party-not-found",
+                "The vCon's current version has no party at this index",
+            ),
+            Problem::PartyShared => (
+                "party-shared",
+                "A part the erasure would touch is shared with another party",
+            ),
+            Problem::ErasureUnsupported => (
+                "erasure-unsupported",
+                "The vCon cannot be rewritten: it is amended or is not one JSON object",
             ),
             Problem::UnknownKey => ("unknown-key", "No key has the id"),
             Problem::InvalidBody | Problem::Tenant(TenantError::BadName) => {
@@ -6829,6 +6858,10 @@ mod site_pages {
             Problem::ConsentRequired,
             Problem::PurposeNotAllowed,
             Problem::ConsentScope,
+            Problem::UnderHold,
+            Problem::PartyNotFound,
+            Problem::PartyShared,
+            Problem::ErasureUnsupported,
         ];
         for problem in &all {
             match problem {
@@ -6864,6 +6897,10 @@ mod site_pages {
                 | Problem::ConsentRequired
                 | Problem::PurposeNotAllowed
                 | Problem::ConsentScope
+                | Problem::UnderHold
+                | Problem::PartyNotFound
+                | Problem::PartyShared
+                | Problem::ErasureUnsupported
                 | Problem::Invalid(_)
                 | Problem::Store(_)
                 | Problem::Tenant(_) => {}

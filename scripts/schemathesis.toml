@@ -117,3 +117,9 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403",
 [[operations]]
 include-name = "POST /vcons/{uuid}/renew"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "410", "412", "429", "5xx"]
+
+# 410: the vCon of the uuid was deleted or purged: the vCon's state, as 404
+# is, and a path uuid the run itself deleted is valid data.
+[[operations]]
+include-name = "POST /vcons/{uuid}/erase-party"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "410", "412", "429", "5xx"]

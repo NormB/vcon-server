@@ -20,7 +20,9 @@ use crate::ids::VersionId;
 use crate::limits::{Over, OverQuota, Quota, Usage};
 use crate::retention::Retention;
 use crate::store::pending::{WRITE_LEASE, Writers};
-use crate::store::{Caller, Created, Cursor, ExamineError, ListQuery, Live, Store, StoreError};
+use crate::store::{
+    Caller, Created, Cursor, EraseError, ExamineError, ListQuery, Live, Store, StoreError,
+};
 
 /// A clock a test moves by hand.
 pub(crate) struct TestClock(Mutex<OffsetDateTime>);
@@ -102,7 +104,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 38] = [
+    let checks: [Check; 39] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -112,6 +114,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         ("forms_read_back", forms_read_back),
         ("replace_rules", replace_rules),
         ("delete_and_get", delete_and_get),
+        (
+            "an_erasure_keeps_one_version_and_destroys_the_rest",
+            an_erasure_keeps_one_version_and_destroys_the_rest,
+        ),
         ("purge_timing_and_hold", purge_timing_and_hold),
         ("legal_reads_and_restore", legal_reads_and_restore),
         (
@@ -1320,6 +1326,135 @@ fn delete_and_get(h: &dyn Harness) {
         f.store.delete(&who, never, Retention::Years(7)),
         Err(StoreError::NotFound),
         "delete_and_get: f.store.delete(&who, never, Retention::Years(7))"
+    );
+}
+
+/// A vCon of two parties, Alice (0) and Bob (1), with a text of each.
+fn parties_vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
+    let body = format!(
+        r#"{{"uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}",
+        "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}],
+        "dialog": [{{"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0, "mediatype": "text/plain", "body": "from alice", "encoding": "none"}},
+                   {{"type": "text", "start": "2026-10-23T12:00:02Z", "parties": 1, "mediatype": "text/plain", "body": "from bob", "encoding": "none"}}],
+        "analysis": [], "attachments": []}}"#
+    )
+    .into_bytes();
+    (found(&body), body)
+}
+
+/// An erasure writes one new version, destroys every other version of the
+/// uuid with its sealed bytes, keeps the counter right, is refused under a
+/// hold and for a stale tag, and leaves the rest of the tenant alone.
+fn an_erasure_keeps_one_version_and_destroys_the_rest(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let (found, body) = parties_vcon(&uuid(1), "first");
+    let Ok(Created::New(first)) = f.store.create(&who, &found, &body) else {
+        panic!("a new vCon")
+    };
+    let (_, other) = new_version(&f.store, &who, &uuid(2), "untouched");
+    let _ = other;
+    let (again, second_body) = parties_vcon(&uuid(1), "second");
+    let second = f
+        .store
+        .replace(&who, first, &again, &second_body)
+        .expect("replaces");
+    let id = found.uuid;
+    let erase = |tag: VersionId, party: usize| {
+        f.store
+            .erase_party(&who, id, tag, party, false, Quota::default(), 1 << 20)
+    };
+
+    assert_eq!(
+        erase(first, 0),
+        Err(EraseError::Store(StoreError::PreconditionFailed)),
+        "a tag that is not current"
+    );
+    f.store.set_hold(&who, id, true).expect("held");
+    assert_eq!(erase(second, 0), Err(EraseError::UnderHold), "a hold");
+    f.store.set_hold(&who, id, false).expect("released");
+    assert_eq!(
+        erase(second, 7),
+        Err(EraseError::PartyNotFound),
+        "a party that is not there"
+    );
+
+    let done = erase(second, 0).expect("erases");
+    assert_ne!(done.version, second, "a new version");
+    assert_eq!(
+        (done.dialog, done.versions_purged),
+        (vec![0], 2),
+        "what the erasure says it did"
+    );
+    let read = f.store.get(&who, id).expect("reads");
+    assert_eq!(read.version, done.version, "the new version is current");
+    let text = String::from_utf8(read.body).expect("text");
+    assert!(
+        !text.contains("Alice") && !text.contains("from alice"),
+        "{text}"
+    );
+    assert!(text.contains("Bob") && text.contains("from bob"), "{text}");
+    assert_eq!(
+        f.store
+            .legal_versions(&who, id)
+            .expect("lists")
+            .iter()
+            .map(|v| v.version)
+            .collect::<Vec<_>>(),
+        [done.version],
+        "no older version is kept"
+    );
+    let mut kept = vec![done.version.to_string()];
+    kept.push(
+        f.store
+            .get(&who, Uuid::parse_str(&uuid(2)).expect("uuid"))
+            .expect("reads")
+            .version
+            .to_string(),
+    );
+    kept.sort();
+    assert_eq!((f.held)(), kept, "only the live versions' bytes are kept");
+    assert_eq!(f.store.check(), Ok(vec![]), "no damage");
+    assert_eq!(
+        f.store.usage().expect("usage"),
+        f.store.recount().expect("recount"),
+        "the counter follows the erasure"
+    );
+    let mut out = Vec::new();
+    f.store.export(None, &mut out).expect("exports");
+    let log: Vec<(String, String)> = String::from_utf8(out)
+        .expect("UTF-8")
+        .lines()
+        .map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).expect("JSON");
+            (
+                v["action"].as_str().expect("action").to_owned(),
+                v["status"].to_string(),
+            )
+        })
+        .filter(|(action, _)| action == "erase_party" || action == "purge")
+        .collect();
+    let want = [
+        ("erase_party", "412"),
+        ("erase_party", "409"),
+        ("erase_party", "404"),
+        ("purge", "200"),
+        ("purge", "200"),
+        ("erase_party", "200"),
+    ]
+    .map(|(a, c)| (a.to_owned(), c.to_owned()));
+    assert_eq!(log, want, "each call is recorded, refusals too");
+    assert_eq!(
+        erase(second, 0),
+        Err(EraseError::Store(StoreError::PreconditionFailed)),
+        "the version erased from is gone"
+    );
+    let reopened = (f.reopen)();
+    assert_eq!(
+        reopened.get(&who, id).expect("reads").version,
+        done.version,
+        "the erasure survives a reopen"
     );
 }
 
