@@ -90,7 +90,7 @@ tokio-rustls = "0.26.6"
 # The PostgreSQL catalog (cargo feature postgres): the client, without its
 # default features, and its rustls connector on the rustls and AWS-LC stack
 # above. The pool is the crate's own (backend/postgres/pool.rs).
-tokio-postgres = { version = "=0.7.18", default-features = false, features = ["runtime"], optional = true }
+tokio-postgres = { version = "=0.7.19", default-features = false, features = ["runtime"], optional = true }
 tokio-postgres-rustls = { version = "=0.14.0", default-features = false, optional = true }
 # The system's certificate authorities, for a PostgreSQL server without a
 # catalog.postgres.ca_file; already in the build through the S3 client.
