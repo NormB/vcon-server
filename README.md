@@ -181,7 +181,7 @@ says which they are.
 - **A convention for a recording's signal and speaker, and a check of the
   signal, off by default:** `voice_signal`, `voice_speaker` and the tenant
   setting `voice_metadata`.
-- **Erasure of one party's data from a stored vCon:**
+- **Erasing one party's data from a stored vCon:**
   `POST /vcons/{uuid}/erase-party` keeps a new version without the party and
   destroys every older one with its key.
 
