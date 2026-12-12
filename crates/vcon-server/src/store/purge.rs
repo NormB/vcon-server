@@ -156,7 +156,7 @@ impl Store {
     /// `between` while a reader holds the WAL and waiting at most
     /// `checkpoint_patience`. One it does not make is owed, logged with
     /// counts only, and made by the next purge, purged or not.
-    fn checkpoint_after_purge(&self, between: &Between<'_>) -> Result<(), StoreError> {
+    pub(super) fn checkpoint_after_purge(&self, between: &Between<'_>) -> Result<(), StoreError> {
         let wanted = self.checkpoint.want();
         let outcome = self
             .catalog

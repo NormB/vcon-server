@@ -1,19 +1,18 @@
-//! The page `website/content/docs/per-party-erasure.md` is a design: it says
-//! how the server will erase one party's data from a stored vCon, and that
-//! none of it is built. Two facts of it are held to the repository:
+//! The page `website/content/docs/per-party-erasure.md` is the design of the
+//! erasure of one party's data and what was built from it. Two facts of it
+//! are held to the repository:
 //!
-//! - each name in its table "Names this design proposes" (the route, the
-//!   audit action, the problem types and the type of the placeholder) is
-//!   still in no `src` directory, no `contract/` file, no problem page and
-//!   not in `openapi.json`, so a change that builds one of them fails here
-//!   until the page says it is built;
+//! - each name in its table "Names it adds" (the route, the audit action, the
+//!   problem types and the type of the placeholder) is in a `src` directory,
+//!   a `contract/` file, a problem page or `openapi.json`, so a rename
+//!   fails here until the page says so;
 //! - the page keeps the section "What this page does not claim", the one
 //!   place that lists what a reader must not take from it.
 
 use std::path::{Path, PathBuf};
 
 const PAGE: &str = "website/content/docs/per-party-erasure.md";
-const NAMES_HEADING: &str = "Names this design proposes";
+const NAMES_HEADING: &str = "Names it adds";
 const LIMITS_HEADING: &str = "What this page does not claim";
 /// The kinds of name the table lists, and how many of each the design adds.
 const KINDS: [(&str, usize); 4] = [("route", 1), ("action", 1), ("problem", 3), ("type", 1)];
@@ -120,7 +119,7 @@ fn built_things() -> Vec<PathBuf> {
 }
 
 #[test]
-fn the_page_lists_what_the_design_would_add() {
+fn the_page_lists_what_the_design_adds() {
     let names = proposed(&read(&root().join(PAGE)));
     for (kind, count) in KINDS {
         let found = names.iter().filter(|(k, _)| k == kind).count();
@@ -137,7 +136,7 @@ fn the_page_lists_what_the_design_would_add() {
 }
 
 #[test]
-fn nothing_the_design_proposes_is_built_yet() {
+fn every_name_the_page_lists_is_built() {
     let names = proposed(&read(&root().join(PAGE)));
     let files = built_things();
     assert!(
@@ -145,17 +144,18 @@ fn nothing_the_design_proposes_is_built_yet() {
         "the walk reached the sources, the contract and the problems: {} files",
         files.len()
     );
-    for file in files {
-        let text = read(&file);
-        let name = file.to_string_lossy();
-        for (kind, word) in &names {
-            assert!(
-                !text.contains(word.as_str()) && !name.contains(word.as_str()),
-                "{} has the {kind} {word:?} that {PAGE} proposes: if the server now does it, \
-                 say so in {PAGE} and move it out of {NAMES_HEADING:?}",
-                file.display()
-            );
-        }
+    let texts: Vec<(String, String)> = files
+        .iter()
+        .map(|file| (file.to_string_lossy().into_owned(), read(file)))
+        .collect();
+    for (kind, word) in &names {
+        assert!(
+            texts
+                .iter()
+                .any(|(name, text)| text.contains(word.as_str()) || name.contains(word.as_str())),
+            "no source, contract file, problem page or openapi.json has the {kind} {word:?} \
+             that {PAGE} lists in {NAMES_HEADING:?}"
+        );
     }
 }
 
@@ -164,12 +164,7 @@ fn the_page_says_what_it_does_not_claim() {
     let page = read(&root().join(PAGE));
     let limits = section(&page, LIMITS_HEADING).join("\n").to_lowercase();
     let limits = limits.split_whitespace().collect::<Vec<_>>().join(" ");
-    for claim in [
-        "nothing on this page is built",
-        "backups",
-        "exports",
-        "compliance",
-    ] {
+    for claim in ["not in a release yet", "backups", "exports", "compliance"] {
         assert!(
             limits.contains(claim),
             "{LIMITS_HEADING:?} no longer says {claim:?}"

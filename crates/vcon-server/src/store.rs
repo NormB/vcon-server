@@ -36,6 +36,9 @@ mod compact;
 mod consent;
 #[cfg(test)]
 mod consent_tests;
+mod erase;
+#[cfg(test)]
+mod erase_tests;
 mod examine;
 mod expire;
 #[cfg(test)]
@@ -78,6 +81,7 @@ mod window_tests;
 mod wrap_reserve_tests;
 
 pub use backup::{BackupError, Copied, TRIES};
+pub use erase::{EraseError, Erasure, Shared};
 pub use examine::{Examination, ExamineError};
 pub use expire::{ExpireReport, Live};
 pub use export::KeptVersion;

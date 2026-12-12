@@ -1529,6 +1529,216 @@
         }
       }
     },
+    "/vcons/{uuid}/erase-party": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/uuid"
+        }
+      ],
+      "post": {
+        "operationId": "eraseParty",
+        "summary": "Erase one party's data from the current version",
+        "description": "Needs a key with the delete scope. Writes a new version of the vCon in which the named party's parts are a placeholder (the party becomes {}, its dialogs, analyses and attachments keep their shape and lose their content, and the vCon gains a redacted member of type party-erasure), and in the same commit destroys every older version with its data key. If-Match must name the current version. A signed or encrypted vCon, a vCon with an amended member and a vCon under a legal hold are refused. A part shared with another party is refused unless the body says \"shared\": \"erase\". The answer holds indices and counts only. Erasing a party that is already erased writes nothing and answers with the current version. Recorded as erase_party, with the target the uuid, a slash and the party index, and as a purge for each version destroyed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ifMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasePartyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Erased: the new current version, and the indices of what was erased; no content",
+            "headers": {
+              "ETag": {
+                "description": "The new version id as a strong entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasedParty"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not allow this, or this listener does not serve this kind of key: forbidden, wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found: not-found, party-not-found, unknown-tenant or unknown-key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive in time: timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: immutable (a signed or encrypted vCon), under-hold (a legal hold), or party-shared (a dialog, analysis or attachment shared with another party; the problem's shared member lists their indices)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Deleted or purged: gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match does not name the current version: precondition-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the size limit: too-large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is refused: invalid-body, or erasure-unsupported (the vCon has an amended member or is not one JSON object)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing: precondition-required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed or a version is damaged: damaged or internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health",
@@ -6442,6 +6652,127 @@
           }
         }
       },
+      "ErasePartyRequest": {
+        "type": "object",
+        "description": "POST /vcons/{uuid}/erase-party: the party to erase, by its index in the current version's parties array",
+        "required": [
+          "party"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "party": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The party's index in parties"
+          },
+          "shared": {
+            "type": "string",
+            "enum": [
+              "erase"
+            ],
+            "description": "Allow the erasure of a dialog, analysis or attachment that another party shares: the other party's content in it is lost too"
+          }
+        }
+      },
+      "ErasedParty": {
+        "type": "object",
+        "description": "What an erasure did: indices and counts, never content",
+        "required": [
+          "version",
+          "party",
+          "erased",
+          "not_attributed",
+          "external",
+          "versions_purged"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The version now current, as the ETag names it"
+          },
+          "party": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "erased": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dialog",
+              "analysis",
+              "attachments"
+            ],
+            "properties": {
+              "dialog": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "analysis": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              }
+            }
+          },
+          "not_attributed": {
+            "type": "object",
+            "description": "Analyses and attachments that name no dialog or party, which the server does not erase",
+            "additionalProperties": false,
+            "required": [
+              "analysis",
+              "attachments"
+            ],
+            "properties": {
+              "analysis": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              }
+            }
+          },
+          "external": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uniqueItems": true,
+            "description": "Erased dialogs that had a url: the files stay where they are"
+          },
+          "versions_purged": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many older versions were destroyed"
+          }
+        }
+      },
       "MaskedVcon": {
         "type": "object",
         "description": "A vCon's masked view (GET /vcons/{uuid}?view=masked, and view=masked on the two legal reads)",
@@ -6607,7 +6938,10 @@
               "https://vcon-server.com/problems/consent-scope",
               "https://vcon-server.com/problems/damaged",
               "https://vcon-server.com/problems/duplicate-member",
+              "https://vcon-server.com/problems/erasure-unsupported",
               "https://vcon-server.com/problems/forbidden",
+              "https://vcon-server.com/problems/party-not-found",
+              "https://vcon-server.com/problems/party-shared",
               "https://vcon-server.com/problems/wrong-listener",
               "https://vcon-server.com/problems/key-and-session",
               "https://vcon-server.com/problems/key-expired",
@@ -6681,6 +7015,33 @@
           "quota": {
             "type": "integer",
             "description": "quota-exceeded only: the quota"
+          },
+          "shared": {
+            "type": "object",
+            "description": "party-shared only: the indices of the dialogs, analyses and attachments the erasure would touch and another party shares",
+            "properties": {
+              "dialog": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "analysis": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
           }
         }
       },

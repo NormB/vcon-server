@@ -58,6 +58,7 @@ pub mod console;
 )]
 pub mod datadir;
 pub mod envelope;
+pub mod erasure;
 pub(crate) mod export;
 pub mod formats;
 pub mod fs;

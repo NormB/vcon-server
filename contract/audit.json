@@ -12,6 +12,7 @@
     "create",
     "csp_report",
     "delete",
+    "erase_party",
     "expire",
     "export",
     "health",

@@ -8,10 +8,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- **A design page for erasing one party's data from a stored vCon.**
-  - Effect: It decides how `erase_party` will work and what stays; nothing
-    is built, and no route, setting or format changes.
-  - Limit: A proposal for review; the server still erases a whole vCon only.
+- **Erase one party's data: `POST /vcons/{uuid}/erase-party`.**
+  - Effect: A new version holds a placeholder for the party, and every older
+    version of the vCon is destroyed with its key, in one commit.
+  - Do: Send `{"party": 0}` with `If-Match` and a `delete` key; add
+    `"shared": "erase"` to erase a part another party shares.
+  - Limit: Signed, encrypted, amended and held vCons are refused; backups
+    keep the data; a file at a `url` stays; no MCP tool.
   - Docs:
     [Per-party erasure](https://vcon-server.com/docs/per-party-erasure/)
 

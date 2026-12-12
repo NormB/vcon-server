@@ -497,10 +497,12 @@ once, for every entry here:
 The site is built from the `main` branch, so a page can describe what no
 release holds yet. Release 0.4.23 does not have these:
 
-- **A design page for erasing one party's data from a stored vCon.**
-  [Per-party erasure](@/docs/per-party-erasure.md) decides how `erase_party`
-  will work and what stays after it. Nothing on it is built: no route,
-  action, setting or format, and what release 0.4.23 does is unchanged.
+- **Erasing one party's data from a stored vCon.**
+  `POST /vcons/{uuid}/erase-party` writes a new version without the party's
+  parts and destroys the data keys of every older version in one commit; a
+  legal hold, a signed or encrypted vCon and a shared part are refused.
+  [Per-party erasure](@/docs/per-party-erasure.md) says what stays. Release
+  0.4.23 has no such route.
 
 ## Being built
 

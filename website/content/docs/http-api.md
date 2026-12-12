@@ -70,6 +70,7 @@ group = "reference"
 | `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
 | `PUT /vcons/{uuid}/consent` | `write` | a JSON record: `purposes`, `scope`, optional `expires_at` and `granted_by` | `200` with the record as kept; it replaces any record and clears a revocation |
 | `DELETE /vcons/{uuid}/consent` | `write` | | `204`; the record stays, with `revoked_at` set; `404` when the vCon has none |
+| `POST /vcons/{uuid}/erase-party` | `delete` | `If-Match: "<current version>"` and a JSON body: `party`, optional `"shared": "erase"`; see [erasing one party's data](#erasing-one-party-s-data) | `200` with the new `ETag` and the indices erased; `409` for a signed or encrypted vCon, a legal hold or a part another party shares, `412` for a tag that is not current |
 | `POST /vcons/{uuid}/renew` | `write` | | `204`; the vCon's renewal time is now, see [renewing](#renewing-a-vcon); `404` for a uuid never stored, `410` for one deleted or expired |
 
 Request media types: `application/vcon`, `application/vcon+gzip`,
@@ -211,6 +212,58 @@ recorded as `expire`, with the actor `sweep`.
 # Keep a vCon for another period; the log records renew
 curl -X POST https://vcon.example.com/vcons/$UUID/renew -H "Authorization: Bearer $KEY"
 ```
+
+### Erasing one party's data
+
+`POST /vcons/{uuid}/erase-party` needs the `delete` scope, an `If-Match`
+that names the current version, and a body of one JSON object: `party`, the
+index of the party in `parties`, and optionally `"shared": "erase"`. It writes
+a new version of the vCon in which that party's parts are a placeholder, and
+in the same commit destroys every older version of the uuid with its data
+key. The new version takes the replaced version's store time, so the vCon is
+not renewed. [Per-party erasure](@/docs/per-party-erasure.md) says what is
+erased and what is not.
+
+```sh
+# Erase party 0; the log records purge for each old version, then erase_party
+curl -X POST https://vcon.example.com/vcons/$UUID/erase-party \
+  -H "Authorization: Bearer $KEY" -H "If-Match: $ETAG" \
+  -H "Content-Type: application/json" -d '{"party": 0}'
+```
+
+The answer is `200` with the new `ETag` and indices and counts only, never
+content:
+
+```json
+{
+  "version": "0f3c9a6e2b1d4e5f8a7b6c5d4e3f2a1b",
+  "party": 0,
+  "erased": {"dialog": [0, 1], "analysis": [], "attachments": []},
+  "not_attributed": {"analysis": [2], "attachments": []},
+  "external": [1],
+  "versions_purged": 2
+}
+```
+
+`external` lists erased dialogs that had a `url`: the server drops the link,
+and the file stays where it is. `not_attributed` lists analyses and
+attachments that name no dialog or party, which the server does not erase.
+
+The refusals, each recorded as `erase_party`:
+[`immutable`](@/problems/immutable.md) (409) for a signed or encrypted
+vCon, [`under-hold`](@/problems/under-hold.md) (409) for a legal hold,
+[`party-shared`](@/problems/party-shared.md) (409) when a dialog, analysis or
+attachment the erasure would touch is shared with another party, with the
+indices in the problem's `shared` member,
+[`party-not-found`](@/problems/party-not-found.md) (404),
+[`erasure-unsupported`](@/problems/erasure-unsupported.md) (422) for a vCon
+with an `amended` member, [`precondition-required`](@/problems/precondition-required.md)
+(428) and [`precondition-failed`](@/problems/precondition-failed.md) (412),
+[`invalid-body`](@/problems/invalid-body.md) (422), and
+[`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
+is already erased writes nothing and answers with the current version.
+No MCP tool erases: the destruction of data is for a person who sends an
+HTTP request.
 
 ### Listing
 

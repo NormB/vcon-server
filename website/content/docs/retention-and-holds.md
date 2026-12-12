@@ -30,9 +30,11 @@ be stored again. The tombstone replaces the uuid's row, so a
 [consent record](@/docs/http-api.md#consent-records) the uuid had goes with
 it: a purge leaves none behind.
 
-A purge erases a whole version. Nothing erases one party's data from a vCon
-and keeps the rest; [per-party erasure](@/docs/per-party-erasure.md) is a
-design for it, a proposal that is not built.
+A purge erases a whole version. To erase one party's data and keep the vCon,
+`POST /vcons/{uuid}/erase-party` writes a new version without the party's
+parts and destroys the data keys of every older version in one commit, as a
+purge does ([per-party erasure](@/docs/per-party-erasure.md)). It does not
+wait for the retention period, and a legal hold refuses it.
 
 ## The period
 
@@ -127,6 +129,9 @@ curl -X DELETE https://vcon.example.com/legal/vcons/$UUID/hold -H "Authorization
 While it is held, none of its versions is purged, by the sweep or by a delete.
 A hold does not stop a delete: the vCon is hidden from ordinary reads, and kept.
 A tenant with a held uuid cannot be removed over HTTP, even with `force`.
+A hold also refuses an erasure of one party's data from the uuid
+([`under-hold`](@/problems/under-hold.md)), which would destroy its older
+versions.
 A uuid already purged answers [`gone`](@/problems/gone.md) (410).
 
 ## Legal reads

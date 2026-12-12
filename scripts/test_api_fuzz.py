@@ -505,7 +505,8 @@ ADDED = {
     "406": {("POST", "/mcp")},
     # A deleted or purged vCon is gone, for any valid uuid of the path.
     "410": {("GET", "/vcons/{uuid}/consent"), ("PUT", "/vcons/{uuid}/consent"),
-            ("DELETE", "/vcons/{uuid}/consent"), ("POST", "/vcons/{uuid}/renew")},
+            ("DELETE", "/vcons/{uuid}/consent"), ("POST", "/vcons/{uuid}/renew"),
+            ("POST", "/vcons/{uuid}/erase-party")},
     # The 16 KiB limit of a CSP report body (csp_report.rs BODY_LIMIT).
     "413": {("POST", "/console/csp-report")},
     # A JSON-RPC message's own rules, which the MCP tests hold.
