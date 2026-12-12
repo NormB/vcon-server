@@ -164,7 +164,12 @@ fn the_page_says_what_it_does_not_claim() {
     let page = read(&root().join(PAGE));
     let limits = section(&page, LIMITS_HEADING).join("\n").to_lowercase();
     let limits = limits.split_whitespace().collect::<Vec<_>>().join(" ");
-    for claim in ["not in a release yet", "backups", "exports", "compliance"] {
+    for claim in [
+        "not in a release before 0.4.24",
+        "backups",
+        "exports",
+        "compliance",
+    ] {
         assert!(
             limits.contains(claim),
             "{LIMITS_HEADING:?} no longer says {claim:?}"
