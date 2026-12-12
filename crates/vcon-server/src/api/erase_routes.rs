@@ -21,8 +21,24 @@ use crate::access::Scope;
 use crate::audit::Action;
 use crate::store::{EraseError, Erasure, Shared};
 
+/// A whole number at least 0, as JSON Schema's `integer` takes it: `1.0`
+/// is the integer 1. A float is whole only up to 2^53.
+fn index(value: &Value) -> Option<usize> {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    let whole = value.as_u64().or_else(|| {
+        let f = value.as_f64()?;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "f is whole and in 0..=2^53, so the cast is exact"
+        )]
+        (f.fract() == 0.0 && (0.0..=EXACT).contains(&f)).then_some(f as u64)
+    })?;
+    usize::try_from(whole).ok()
+}
+
 /// The party and the `shared` choice of a request body: one JSON object
-/// whose only members are `party`, a whole number, and optionally
+/// whose only members are `party`, a whole number (`index`), and optionally
 /// `shared`, the one value `"erase"`. None for anything else.
 fn parse(body: &[u8]) -> Option<(usize, bool)> {
     let Value::Object(members) = serde_json::from_slice(body).ok()? else {
@@ -32,7 +48,7 @@ fn parse(body: &[u8]) -> Option<(usize, bool)> {
     let mut shared = false;
     for (name, value) in &members {
         match name.as_str() {
-            "party" => party = Some(usize::try_from(value.as_u64()?).ok()?),
+            "party" => party = Some(index(value)?),
             "shared" if value == "erase" => shared = true,
             _ => return None,
         }
@@ -352,7 +368,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_body_that_is_not_the_one_the_route_takes_is_422() {
+    async fn a_body_that_is_not_the_one_the_route_takes_is_422_but_a_whole_float_is_a_party() {
         let s = server().await;
         let tag = stored(&s, false).await;
         let deleter = s.key(&[Scope::Delete]);
@@ -360,8 +376,9 @@ mod tests {
             json!({}),
             json!({"party": "0"}),
             json!({"party": 0.5}),
-            json!({"party": 1.0}),
             json!({"party": -1}),
+            json!({"party": -0.5}),
+            json!({"party": 1e300}),
             json!({"party": null}),
             json!({"party": 0, "shared": "yes"}),
             json!({"party": 0, "shared": true}),
@@ -387,6 +404,13 @@ mod tests {
             current(&s, &reader).await["parties"][0]["name"],
             "Alice",
             "current(&s, &reader).await[\"parties\"][0][\"name\"] == \"Alice\""
+        );
+        let whole = post(&s, ERASE, &deleter, &tag, &json!({"party": 0.0})).await;
+        assert_eq!(whole.status(), 200, "0.0 is the integer 0 to JSON Schema");
+        assert_eq!(
+            current(&s, &reader).await["parties"][0],
+            json!({}),
+            "party 0.0 erased party 0"
         );
     }
 
