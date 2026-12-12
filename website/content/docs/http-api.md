@@ -70,7 +70,7 @@ group = "reference"
 | `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
 | `PUT /vcons/{uuid}/consent` | `write` | a JSON record: `purposes`, `scope`, optional `expires_at` and `granted_by` | `200` with the record as kept; it replaces any record and clears a revocation |
 | `DELETE /vcons/{uuid}/consent` | `write` | | `204`; the record stays, with `revoked_at` set; `404` when the vCon has none |
-| `POST /vcons/{uuid}/erase-party` | `delete` | `If-Match: "<current version>"` and a JSON body: `party`, optional `"shared": "erase"`; see [erasing one party's data](#erasing-one-partys-data) | `200` with the new `ETag` and the indices erased; `409` for a signed or encrypted vCon, a legal hold or a part another party shares, `412` for a tag that is not current |
+| `POST /vcons/{uuid}/erase-party` | `delete` | `If-Match: "<current version>"` and a JSON body: `party`, optional `"shared": "erase"`; see [erasing one party's data](#erasing-one-party-s-data) | `200` with the new `ETag` and the indices erased; `409` for a signed or encrypted vCon, a legal hold or a part another party shares, `412` for a tag that is not current |
 | `POST /vcons/{uuid}/renew` | `write` | | `204`; the vCon's renewal time is now, see [renewing](#renewing-a-vcon); `404` for a uuid never stored, `410` for one deleted or expired |
 
 Request media types: `application/vcon`, `application/vcon+gzip`,
