@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A how-to: erase one party's data from a stored vCon.**
+  - Effect: Every step of an erasure, a shared dialog's refusal and the
+    key rotation that completes the purge included, with its output.
+  - Docs:
+    [Erase one party's data](https://vcon-server.com/docs/erase-party/)
+
 ## [0.4.24] - 2026-12-12
 
 ### Added

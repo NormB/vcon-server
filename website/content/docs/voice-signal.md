@@ -1,7 +1,7 @@
 +++
 title = "Voice signal and speaker"
 description = "How to record, in a vCon, the codec and sampling rate of an audio recording and who spoke, apart from the line the call came in on, and the tenant setting that refuses a recording that does not say."
-weight = 54
+weight = 55
 
 [extra]
 group = "concepts"
