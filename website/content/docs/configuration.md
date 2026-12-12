@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every key of the configuration file, its default, and why the default is what it is."
-weight = 61
+weight = 62
 
 [extra]
 group = "reference"

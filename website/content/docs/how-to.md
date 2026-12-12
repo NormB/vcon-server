@@ -78,6 +78,10 @@ shows. `scripts/docs_test.py` runs them. See
 - [Read the audit logs](@/docs/read-audit-logs.md): a tenant's log and the
   admin log, with a command on the host and over HTTPS a page at a time,
   and who revealed which part of a vCon.
+- [Erase one party's data from a stored vCon](@/docs/erase-party.md):
+  `POST /vcons/{uuid}/erase-party` with `If-Match` and a `delete` key, a
+  shared dialog refused and then erased, the vCon and its versions after,
+  the audit records, and the key rotation that completes the purge.
 - [Search vCon text](@/docs/search-text.md): turn search on, find the
   vCons of a time window whose parties, subject, dialog or analysis hold a
   text, over HTTPS and MCP, follow the cursor, and read the audit records.

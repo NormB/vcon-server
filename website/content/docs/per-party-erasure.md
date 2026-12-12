@@ -1,7 +1,7 @@
 +++
 title = "Per-party erasure"
 description = "How the server erases one party's data from a stored vCon: the design, the six questions it settles, what stays after an erasure, and what was built from it."
-weight = 55
+weight = 56
 
 [extra]
 group = "concepts"
@@ -105,8 +105,10 @@ Where the code differs from the design or settles what it left open:
   combinations. The rewrite is compared with the shape of the draft's
   examples and `vcon::read::inspect`, not with `vcon::write`'s output for the
   same removals. The rotation test of
-  `crates/vcon-server/tests/rotation.rs` and a how-to that runs against a
-  live server in CI do not cover the erasure yet.
+  `crates/vcon-server/tests/rotation.rs` plays an erasure and the key
+  rotation that completes its purge with the binary, and the how-to
+  [erase one party's data from a stored
+  vCon](@/docs/erase-party.md) runs each step against a live server in CI.
 
 ## What the server does today
 
