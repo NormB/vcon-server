@@ -21,6 +21,26 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.23 to 0.4.24
+
+The upgrade is the binary alone: the catalogs stay at schema version 16, a
+PostgreSQL database at schema version 21, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.4.24 and start it.
+
+To go back, install 0.4.23 again and start it on the same data directory;
+it opens the data 0.4.24 wrote. An erasure 0.4.24 made stays: 0.4.23 reads
+the new version and has no route to erase again. Its audit log keeps the
+`erase_party` records, and a 0.4.23 verifier checks them, since an action
+is text in the record and its leaf form is unchanged.
+
+What is different in 0.4.24:
+
+- **A new route, `POST /vcons/{uuid}/erase-party`**, for a key with
+  `delete` (see [per-party erasure](@/docs/per-party-erasure.md)). Nothing
+  is erased unless it is called.
+
 ## From 0.4.22 to 0.4.23
 
 The upgrade is not the binary alone: the catalogs move to schema version
@@ -877,7 +897,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.23
+NEW_VERSION=0.4.24
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

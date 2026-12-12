@@ -8,9 +8,9 @@ group = "concepts"
 +++
 
 **This page is the design of the erasure of one party's data, and what was
-built from it.** The route `POST /vcons/{uuid}/erase-party` is on `main` and
-in no release yet; release 0.4.23 has no route, setting, audit action or
-format for it and erases a vCon whole: a delete, then a purge once the
+built from it.** The route `POST /vcons/{uuid}/erase-party` is in releases
+from 0.4.24; release 0.4.23 and earlier have no route, setting, audit action
+or format for it and erase a vCon whole: a delete, then a purge once the
 tenant's retention period has passed, and a legal hold stops the purge
 ([retention and holds](@/docs/retention-and-holds.md)). The roadmap's June
 2027 item, "erasure of one party's data by crypto-shredding, refused under a
@@ -991,9 +991,9 @@ For the owner, and for the outside review.
 
 ## What this page does not claim
 
-- **It is not in a release yet.** The route and the action are on `main`;
-  release 0.4.23 has neither, and a test holds the names this page lists to
-  being in the code.
+- **It is not in a release before 0.4.24.** Release 0.4.23 has neither the
+  route nor the action, and a test holds the names this page lists to being
+  in the code.
 - **It does not say a law is met.** It says nothing about what GDPR, CCPA,
   HIPAA or any other rule requires, and no compliance follows from it.
 - **It does not claim data leaves backups, exports or replicas.** It says
