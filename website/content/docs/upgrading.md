@@ -21,6 +21,23 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.24 to 0.4.25
+
+The upgrade is the binary alone: the catalogs stay at schema version 16, a
+PostgreSQL database at schema version 21, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.4.25 and start it.
+
+To go back, install 0.4.24 again and start it on the same data directory;
+it opens the data 0.4.25 wrote.
+
+What is different in 0.4.25:
+
+- **Nothing in the API, the configuration or the data.** The server is
+  built with tokio-postgres 0.7.19, and the site has a how-to,
+  [erase one party's data](@/docs/erase-party.md).
+
 ## From 0.4.23 to 0.4.24
 
 The upgrade is the binary alone: the catalogs stay at schema version 16, a
@@ -897,7 +914,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.24
+NEW_VERSION=0.4.25
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

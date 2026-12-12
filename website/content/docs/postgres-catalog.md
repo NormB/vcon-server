@@ -493,7 +493,7 @@ Release 0.4.5 and the releases before it leave the schema at version 6.
 Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
-Release 0.4.24 makes version 21, as 0.4.23 does, so a database that a
+Releases 0.4.24 and 0.4.25 make version 21, as 0.4.23 does, so a database a
 release before 0.4.23 migrated needs the command once more, with the new
 binary and before any server starts:
 
