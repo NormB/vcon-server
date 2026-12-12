@@ -1,6 +1,7 @@
 //! The key rotation an operator runs, end to end, with the binary: a vCon
 //! purged before the rotation cannot be recovered from a copy of the data
-//! directory taken before the purge, once the old master key is gone.
+//! directory taken before the purge, once the old master key is gone. The
+//! same holds for the versions an erasure of one party destroys.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,8 +14,9 @@ use vcon_server::clock::SystemClock;
 use vcon_server::envelope::{self, Context, Key};
 use vcon_server::fs::OsFs;
 use vcon_server::ids::{KeyId, TenantId, VersionId};
+use vcon_server::limits::Quota;
 use vcon_server::retention::Retention;
-use vcon_server::store::{Caller, Created};
+use vcon_server::store::{Caller, Created, StoreError};
 use vcon_server::tenants::Tenants;
 
 const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -139,8 +141,15 @@ struct Copied {
 }
 
 /// Reads the copy with the old master key, as anyone who still had it
-/// could, and checks that it does give the vCon back.
-fn read_copy_with(copy: &Path, old_master: &Key, tenant: TenantId, version: VersionId) -> Copied {
+/// could, and checks that it does give the vCon back: its body holds
+/// `holds`.
+fn read_copy_with(
+    copy: &Path,
+    old_master: &Key,
+    tenant: TenantId,
+    version: VersionId,
+    holds: &str,
+) -> Copied {
     let server = catalog::open(
         &copy.join("server.sqlite"),
         &envelope::catalog_key(old_master).expect("key"),
@@ -179,8 +188,8 @@ fn read_copy_with(copy: &Path, old_master: &Key, tenant: TenantId, version: Vers
     let sealed = std::fs::read(dir.join("objects").join(version.to_string())).expect("sealed");
     let body = envelope::open(&data_key, &ctx, &sealed).expect("the body opens");
     assert!(
-        String::from_utf8_lossy(&body).contains("to be purged"),
-        "the copy really holds the vCon"
+        String::from_utf8_lossy(&body).contains(holds),
+        "the copy really holds the vCon: {holds}"
     );
     Copied {
         wrapped_data_key,
@@ -229,6 +238,7 @@ fn a_vcon_purged_before_a_rotation_cannot_be_recovered_from_an_old_copy() {
         &Key::load_master(&s.key_file("old.key")).expect("old"),
         tenant,
         version,
+        "to be purged",
     );
 
     // The rotation, as the operator guide gives it.
@@ -331,6 +341,271 @@ fn a_vcon_purged_before_a_rotation_cannot_be_recovered_from_an_old_copy() {
             .exists(),
         "the purge removed the version's object file"
     );
+}
+
+/// The tenant's Store, opened under the master key file `master`.
+fn open_tenants(s: &Setup, master: &str) -> Tenants {
+    Tenants::open(
+        &s.data(),
+        Key::load_master(&s.key_file(master)).expect("master"),
+        Arc::new(OsFs),
+        Arc::new(SystemClock),
+    )
+    .expect("opens")
+}
+
+/// A vCon of two parties, Alice (0) and Bob (1), with a text of each; the
+/// subject names the version.
+fn two_parties(subject: &str) -> (vcon::read::Inspection, Vec<u8>) {
+    let body = format!(
+        r#"{{"uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "{subject}", "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}], "dialog": [{{"type": "text", "start": "2026-10-25T12:00:01Z", "parties": 0, "mediatype": "text/plain", "body": "hello from alice", "encoding": "none"}}, {{"type": "text", "start": "2026-10-25T12:00:02Z", "parties": 1, "mediatype": "text/plain", "body": "hello from bob", "encoding": "none"}}]}}"#
+    );
+    let found = vcon::read::inspect(
+        body.as_bytes(),
+        None,
+        &vcon::read::Limits::new(1 << 20),
+        &Default::default(),
+    )
+    .expect("a vCon");
+    (found, body.into_bytes())
+}
+
+#[test]
+fn the_versions_an_erasure_destroyed_await_the_rotation_and_cannot_be_recovered_after_it() {
+    let s = setup();
+    let tenant = s.ok(&["tenant", "create", "acme"])[0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let tenant = TenantId::parse(&tenant).expect("tenant id");
+    let caller = Caller { key: KeyId([1; 8]) };
+    let uuid = Uuid::parse_str(UUID).expect("uuid");
+
+    // Two versions of a vCon of Alice and Bob.
+    let (first, second) = {
+        let tenants = open_tenants(&s, "old.key");
+        let store = tenants.store(tenant).expect("store");
+        let (found, body) = two_parties("first");
+        let Ok(Created::New(first)) = store.create(&caller, &found, &body) else {
+            panic!("a new vCon")
+        };
+        let (found, body) = two_parties("second");
+        let second = store
+            .replace(&caller, first, &found, &body)
+            .expect("replaced");
+        (first, second)
+    };
+
+    // A backup, taken while both versions were kept.
+    let copy = s.dir.path().join("backup");
+    copy_dir(&s.data(), &copy);
+
+    // Alice is erased from the current version; both versions are destroyed.
+    let (erased, erased_body) = {
+        let tenants = open_tenants(&s, "old.key");
+        let store = tenants.store(tenant).expect("store");
+        let done = store
+            .erase_party(&caller, uuid, second, 0, false, Quota::default(), 1 << 20)
+            .expect("erased");
+        assert_eq!(done.versions_purged, 2, "both older versions are destroyed");
+        assert_eq!(done.dialog, vec![0], "Alice's text is erased");
+        let read = store.get(&caller, uuid).expect("reads");
+        assert_eq!(
+            read.version, done.version,
+            "the erasure's version is current"
+        );
+        (done.version, read.body)
+    };
+    let current: Value = serde_json::from_slice(&erased_body).expect("json");
+    assert_eq!(
+        current["parties"][0],
+        serde_json::json!({}),
+        "Alice is a placeholder"
+    );
+    assert_eq!(current["parties"][1]["name"], "Bob", "Bob stays");
+    assert!(
+        !String::from_utf8_lossy(&erased_body).contains("Alice"),
+        "the current version holds nothing of Alice"
+    );
+
+    // The log has a purge for each version destroyed, then the erasure.
+    let records: Vec<(String, String, String)> = s
+        .ok(&["audit", "export", "--tenant", &tenant.to_string()])
+        .into_iter()
+        .filter(|r| r["action"] == "purge" || r["action"] == "erase_party")
+        .map(|r| {
+            (
+                r["action"].as_str().expect("action").to_owned(),
+                r["target"].as_str().expect("target").to_owned(),
+                r["version"].as_str().expect("version").to_owned(),
+            )
+        })
+        .collect();
+    let mut purged: Vec<String> = records[..2].iter().map(|r| r.2.clone()).collect();
+    purged.sort();
+    let mut destroyed = vec![first.to_string(), second.to_string()];
+    destroyed.sort();
+    assert_eq!(records.len(), 3, "two purges and one erasure: {records:?}");
+    assert!(
+        records[..2].iter().all(|r| r.0 == "purge" && r.1 == UUID),
+        "the purges come first, on the uuid: {records:?}"
+    );
+    assert_eq!(purged, destroyed, "one purge for each version destroyed");
+    assert_eq!(
+        records[2],
+        (
+            "erase_party".to_owned(),
+            format!("{UUID}/0"),
+            erased.to_string()
+        ),
+        "then the erasure, with the party and the new version"
+    );
+
+    // Until the rotation, anyone with the old master key reads the copy.
+    let old_master = Key::load_master(&s.key_file("old.key")).expect("old");
+    let copied = [first, second].map(|version| {
+        (
+            version,
+            read_copy_with(&copy, &old_master, tenant, version, "hello from alice"),
+        )
+    });
+    drop(old_master);
+
+    // The rotation, as the operator guide gives it.
+    assert_eq!(
+        s.ok(&["check"])[0]["purges_awaiting_rotation"],
+        2,
+        "the erasure's purges await a rotation of the tenant key"
+    );
+    s.ok(&["rekey", "tenant", &tenant.to_string()]);
+    assert_eq!(
+        s.ok(&["check"])[0]["purges_awaiting_rotation"],
+        0,
+        "rekeying the tenant ends the wait"
+    );
+    std::fs::write(s.key_file("new.key"), [0x62; 32]).expect("new master");
+    std::fs::set_permissions(
+        s.key_file("new.key"),
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+    )
+    .expect("chmod 0600");
+    let new_master_path = s.key_file("new.key");
+    s.ok(&[
+        "rekey",
+        "master",
+        "--new-master",
+        new_master_path.to_str().expect("path"),
+    ]);
+    s.use_master("new.key");
+    std::fs::remove_file(s.key_file("old.key")).expect("the old master key destroyed");
+    assert_eq!(
+        s.ok(&["check"]).last().expect("summary")["problems"],
+        0,
+        "after the rotation the data directory checks clean under the new master alone"
+    );
+
+    // The erased version reads back the same bytes under the new keys, and
+    // it is the only version kept: the destroyed ones are not found.
+    {
+        let tenants = open_tenants(&s, "new.key");
+        let store = tenants.store(tenant).expect("store");
+        let read = store.get(&caller, uuid).expect("reads");
+        assert_eq!(
+            read.version, erased,
+            "the erasure's version is still current"
+        );
+        assert_eq!(
+            read.body, erased_body,
+            "the same bytes as before the rotation"
+        );
+        let kept: Vec<(VersionId, bool)> = store
+            .legal_versions(&caller, uuid)
+            .expect("the versions kept")
+            .into_iter()
+            .map(|v| (v.version, v.current))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![(erased, true)],
+            "only the erased version is kept"
+        );
+        for version in [first, second] {
+            assert_eq!(
+                store.legal_get(&caller, uuid, Some(version)),
+                Err(StoreError::NotFound),
+                "a legal read of the destroyed {version} finds nothing"
+            );
+        }
+    }
+
+    // The destroyed versions: no row and no object in the live data, and no
+    // key that still exists opens them in the copy.
+    let new_master = Key::load_master(&s.key_file("new.key")).expect("new master");
+    let live_server = catalog::open(
+        &s.data().join("server.sqlite"),
+        &envelope::catalog_key(&new_master).expect("key"),
+        "",
+    )
+    .expect("the live registry opens under the new master");
+    let live_wrapped: Vec<u8> = live_server
+        .query_row(
+            "SELECT wrapped_tenant_key FROM tenant WHERE id = ?1",
+            [tenant.0],
+            |r| r.get(0),
+        )
+        .expect("the tenant's row");
+    drop(live_server);
+    let tenant_key = envelope::unwrap(&new_master, &Context::Tenant { tenant }, &live_wrapped)
+        .expect("the current tenant key");
+    let live_dir = s.data().join("tenants").join(tenant.to_string());
+    let live_catalog = catalog::open(
+        &live_dir.join("catalog.sqlite"),
+        &envelope::catalog_key(&tenant_key).expect("key"),
+        "",
+    )
+    .expect("the live tenant catalog");
+    let old_catalog = copy
+        .join("tenants")
+        .join(tenant.to_string())
+        .join("catalog.sqlite");
+    for key in [&new_master, &tenant_key] {
+        assert!(
+            matches!(
+                catalog::open(&old_catalog, &envelope::catalog_key(key).expect("key"), ""),
+                Err(CatalogError::WrongKey)
+            ),
+            "no key that still exists opens the copy's tenant catalog"
+        );
+    }
+    for (version, copied) in &copied {
+        let rows: i64 = live_catalog
+            .query_row(
+                "SELECT count(*) FROM version WHERE version = ?1",
+                [version.0],
+                |r| r.get(0),
+            )
+            .expect("a count");
+        assert_eq!(rows, 0, "the live catalog holds no row of {version}");
+        assert!(
+            !live_dir.join("objects").join(version.to_string()).exists(),
+            "the erasure removed the object of {version}"
+        );
+        let ctx = Context::Version {
+            tenant,
+            uuid,
+            version: *version,
+        };
+        for key in [&new_master, &tenant_key] {
+            assert!(
+                envelope::unwrap(key, &ctx, &copied.wrapped_data_key).is_err(),
+                "no key that still exists unwraps the data key of {version}"
+            );
+            assert!(
+                envelope::open(key, &ctx, &copied.sealed).is_err(),
+                "no key that still exists opens {version}"
+            );
+        }
+    }
 }
 
 #[cfg(all(feature = "backend-tests", feature = "postgres"))]
