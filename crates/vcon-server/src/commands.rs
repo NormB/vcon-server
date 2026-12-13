@@ -149,11 +149,12 @@ pub enum Command {
     },
 }
 
-/// Whose key `key create` makes.
+/// Whose key `key create` makes. An operator key's scopes are `admin`
+/// when the command names none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owner {
     Tenant { id: String, scopes: Vec<String> },
-    Operator,
+    Operator { scopes: Vec<String> },
 }
 
 /// Where a membership is: in a tenant, with the roles the command names,
@@ -389,7 +390,7 @@ impl fmt::Display for CommandError {
                     "a vCon of the tenant is under a legal hold; only --override-holds removes it"
                 }
                 TenantError::BadScopes => {
-                    "a tenant key's scopes are one or more of write, read, delete, legal, audit and tenant_admin, each named once"
+                    "a tenant key's scopes are one or more of write, read, delete, legal, audit and tenant_admin, each named once; an operator key holds admin or metrics, one of them"
                 }
                 TenantError::BadExpiry => {
                     "a key expires in 1 to 365 days, or never where keys.no_expiry allows it"
@@ -573,7 +574,13 @@ fn run_on(
                     Some(tenant_id(id)?),
                     Scopes::named(scopes).ok_or(CommandError::Tenant(TenantError::BadScopes))?,
                 ),
-                Owner::Operator => (None, Scopes::of(&[Scope::Admin])),
+                Owner::Operator { scopes } if scopes.is_empty() => {
+                    (None, Scopes::of(&[Scope::Admin]))
+                }
+                Owner::Operator { scopes } => (
+                    None,
+                    Scopes::named(scopes).ok_or(CommandError::Tenant(TenantError::BadScopes))?,
+                ),
             };
             let made = tenants.create_key_for(who, tenant, scopes, label, *life)?;
             let shown = made
@@ -1349,7 +1356,7 @@ mod tests {
     #[test]
     fn a_key_create_opens_beside_a_server() {
         let command = Command::KeyCreate {
-            owner: Owner::Operator,
+            owner: Owner::Operator { scopes: Vec::new() },
             label: "ops".to_owned(),
             life: KeyLife::default(),
         };
@@ -1545,7 +1552,7 @@ mod tests {
             "a tenant key"
         );
         let operator = s.run(Command::KeyCreate {
-            owner: Owner::Operator,
+            owner: Owner::Operator { scopes: Vec::new() },
             label: "ops".to_owned(),
             life: KeyLife::Never,
         });
@@ -1564,7 +1571,7 @@ mod tests {
         let s = setup();
         let made = s
             .run(Command::KeyCreate {
-                owner: Owner::Operator,
+                owner: Owner::Operator { scopes: Vec::new() },
                 label: "ops".to_owned(),
                 life: KeyLife::Never,
             })
@@ -1772,7 +1779,7 @@ mod tests {
         );
         let operator = s
             .run(Command::KeyCreate {
-                owner: Owner::Operator,
+                owner: Owner::Operator { scopes: Vec::new() },
                 label: "ops".to_owned(),
                 life: KeyLife::Default,
             })
@@ -2424,7 +2431,7 @@ mod tests {
         s.run(Command::KeyList { tenant: None }).expect("beside");
         let made = s
             .run(Command::KeyCreate {
-                owner: Owner::Operator,
+                owner: Owner::Operator { scopes: Vec::new() },
                 label: "l".to_owned(),
                 life: KeyLife::Default,
             })

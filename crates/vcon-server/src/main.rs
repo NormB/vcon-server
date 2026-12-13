@@ -241,11 +241,13 @@ enum KeyCommand {
             conflicts_with = "operator"
         )]
         tenant: Option<String>,
-        /// A scope the tenant key holds: write, read, delete, legal, audit or
-        /// tenant_admin. Repeat it for each scope.
-        #[arg(long = "scope", requires = "tenant", conflicts_with = "operator")]
+        /// A scope the key holds. A tenant key: write, read, delete, legal,
+        /// audit or tenant_admin; repeat it for each scope. An operator
+        /// key: admin, the default, or metrics, one of them.
+        #[arg(long = "scope")]
         scopes: Vec<String>,
-        /// Makes an operator key, holding the admin scope.
+        /// Makes an operator key, holding the admin scope, or the one
+        /// --scope names.
         #[arg(long)]
         operator: bool,
         /// Who holds the key.
@@ -661,7 +663,7 @@ fn key(command: KeyCommand) -> commands::Command {
         } => {
             let owner = match tenant {
                 Some(id) => Owner::Tenant { id, scopes },
-                None => Owner::Operator,
+                None => Owner::Operator { scopes },
             };
             let life = key_life(expires_days, no_expiry);
             commands::Command::KeyCreate { owner, label, life }

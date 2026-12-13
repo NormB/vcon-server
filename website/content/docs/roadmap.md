@@ -57,7 +57,12 @@ first for production, needs.
     rotation, sent to HMAC-signed webhooks, NATS JetStream and Kafka, with
     identifiers and metadata only, never content. Prometheus metrics,
     OpenTelemetry traces, and a Grafana dashboard with alert rules.
-  - Status: no page yet.
+  - Status: a first slice of the metrics is on `main`, in no release yet:
+    [`GET /metrics`](@/docs/http-api.md#metrics) serves the erasures by
+    outcome and each tenant's purges, those a key rotation completed and
+    those awaiting one, in Prometheus's text format, to an operator key
+    that holds the `metrics` scope alone. No events, traces or dashboard
+    yet.
 - **June 2027: the companion drafts.**
   - Work, in this order: a SCITT transparency receipt at ingest, redaction
     and purge; a lawful basis stored with each vCon and checked at each

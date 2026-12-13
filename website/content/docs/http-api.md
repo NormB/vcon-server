@@ -657,3 +657,49 @@ curl https://vcon.example.com/key -H "Authorization: Bearer $KEY"
 
 Health requests are counted in the audit log, one record per key, status and
 minute. A health check that cannot be counted is answered as unhealthy.
+
+## Metrics
+
+| Route | Scope | Answers |
+|---|---|---|
+| `GET /metrics` | `metrics` (an operator key) | `200`: the metrics below in Prometheus's text format, `text/plain; version=0.0.4; charset=utf-8` |
+
+| Metric | Type | Label | Counts |
+|---|---|---|---|
+| `vcon_erase_party_total` | counter | `outcome` | the answers of `POST /vcons/{uuid}/erase-party` by this server process since it started: `done`, always present, or the problem type of a refusal, such as `party-not-found`, `party-shared`, `under-hold` or `precondition-failed` |
+| `vcon_purges_total` | counter | `tenant` | the purges the tenant's audit log records: the purge sweep's, a delete's under a period of `0d`, and each version an erasure destroys |
+| `vcon_purges_rotated_total` | counter | `tenant` | those made before the tenant key's last rotation, which destroyed their copies |
+| `vcon_purges_awaiting_rotation` | gauge | `tenant` | those made since, whose copies stay readable on backups until the next `rekey tenant`: the `purges_awaiting_rotation` of [`check`](@/docs/command-line.md) |
+| `vcon_metrics_tenants_unread` | gauge | | the tenants whose catalog the reading could not open or read, such as one being removed, which have no purge lines |
+
+A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
+metric holds a uuid, a party or any content of a vCon.
+
+- **The key.** An operator key that holds `metrics` holds nothing else,
+  and reaches this route alone: no `/admin/` route and no vCon. It is made
+  on the server's host only, with
+  `vcon-server key create --operator --scope metrics --label <label>`. A
+  key without the scope, an `admin` key and every tenant key included, gets
+  [`forbidden`](@/problems/forbidden.md) (403). On a server with an
+  [operator listener](@/docs/operator-listener.md), the route is served
+  there.
+- **Where each count comes from.** The erasure counts are the process's:
+  they start at 0 when it starts, and each server sharing a catalog counts
+  its own. The purge counts are read from each tenant's catalog, as `check`
+  reads them, so every server answers the same and a restart or a
+  `rekey tenant`, which runs with no server, changes nothing but the
+  counts. The reading opens every tenant's catalog, so the server keeps it
+  for 60 seconds: scrapes within a minute of a reading answer the purge
+  counts it read.
+- **The audit log.** A scraper asks every few seconds, and a record of each
+  scrape would fill the admin log, so scrapes are not recorded one by one.
+  Each answer is [counted](@/docs/audit-logs.md#counted-records) instead,
+  as action `metrics`: one record per key, status and minute, in the admin
+  log, or a tenant key's refusal in its tenant's log. An answer that cannot
+  be counted is [`audit-failed`](@/problems/audit-failed.md) (503).
+
+```sh
+# Each tenant's purges that wait for a key rotation
+curl https://vcon.example.com/metrics -H "Authorization: Bearer $METRICS_KEY" \
+  | grep '^vcon_purges_awaiting_rotation'
+```

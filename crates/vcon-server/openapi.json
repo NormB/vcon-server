@@ -1821,6 +1821,88 @@
         }
       }
     },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "summary": "The server's metrics, in Prometheus's text format",
+        "description": "Needs an operator key with the metrics scope. Each answer is counted in the admin log as metrics, one record per key, status and minute. The purge counts are read from the catalogs at most once a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The metrics: vcon_erase_party_total, vcon_purges_total, vcon_purges_rotated_total, vcon_purges_awaiting_rotation and vcon_metrics_tenants_unread",
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request carries both a key and a session cookie: key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not hold the metrics scope: forbidden; or this listener does not serve this kind of key: wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service cannot answer now: unavailable, audit-failed, limit-reached or master-key-limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "openapi",

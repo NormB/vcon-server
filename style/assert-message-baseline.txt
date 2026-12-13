@@ -19,7 +19,7 @@
 135	crates/vcon-server/src/tenants.rs
 11	crates/vcon-server/src/tenants/backup.rs
 16	crates/vcon-server/src/tenants/examine.rs
-46	crates/vcon-server/src/tenants/keys.rs
+45	crates/vcon-server/src/tenants/keys.rs
 22	crates/vcon-server/src/tenants/rekey.rs
 1	crates/vcon-server/tests/catalog_temp.rs
 34	crates/vcon-server/tests/commands.rs

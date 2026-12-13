@@ -102,14 +102,17 @@ counter `check` reports as differing. See
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `key create --tenant <id> --scope <s> [--scope <s>...] --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
-| `key create --operator --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
+| `key create --operator [--scope metrics] --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
 | `key list [--tenant <id>]` | `{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}` per key, oldest first | yes |
 | `key revoke <id>` | nothing | yes |
 
 A token is printed once and never again; the server keeps only its hash.
 `key create --operator` is the only way to make an operator key, which is
-what the admin routes need. `key list` without `--tenant` lists every key,
-operator keys included (their `tenant` is `null`).
+what the admin routes need. With `--scope metrics` the key holds `metrics`
+alone, which reaches [`GET /metrics`](@/docs/http-api.md#metrics) and no
+other route; an operator key holds `admin` or `metrics`, one of them.
+`key list` without `--tenant` lists every key, operator keys included
+(their `tenant` is `null`).
 
 ## Users and memberships
 

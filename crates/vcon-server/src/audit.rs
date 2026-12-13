@@ -233,6 +233,10 @@ pub enum Action {
     /// sent to the console (`POST /console/csp-report`), under the status
     /// that answered it; counted (`count`), not recorded.
     CspReport,
+    /// A scrape of the server's metrics (`GET /metrics`), under the status
+    /// that answered it; counted (`count`), not recorded, since a scraper
+    /// asks every few seconds.
+    Metrics,
     /// Requests of a key refused by a rate of `[limits.rate]`, the key's or
     /// its tenant's: counted by the minute, as one record that says how
     /// many, in the key's tenant log or, for an operator key, the admin
@@ -348,6 +352,7 @@ impl Action {
             Action::WrongListener => "wrong_listener",
             Action::ListenerFull => "listener_full",
             Action::CspReport => "csp_report",
+            Action::Metrics => "metrics",
             Action::RateLimited => "rate_limited",
             Action::UserAdd => "user_add",
             Action::UserList => "user_list",
@@ -1301,6 +1306,7 @@ mod tests {
             Action::WrongListener => "wrong_listener",
             Action::ListenerFull => "listener_full",
             Action::CspReport => "csp_report",
+            Action::Metrics => "metrics",
             Action::RateLimited => "rate_limited",
             Action::UserAdd => "user_add",
             Action::UserList => "user_list",
@@ -1382,6 +1388,7 @@ mod tests {
             Action::WrongListener,
             Action::ListenerFull,
             Action::CspReport,
+            Action::Metrics,
             Action::RateLimited,
             Action::UserAdd,
             Action::UserList,

@@ -97,30 +97,46 @@ fn shared_problem(shared: &Shared) -> Response {
 /// indices erased; 404 for a uuid never stored or a party that is not
 /// there, 410 for a deleted or purged one, 409 for a signed or encrypted
 /// vCon, a legal hold, or a shared part, 412 for a tag that is not
-/// current, 422 for a vCon that cannot be rewritten.
+/// current, 422 for a vCon that cannot be rewritten. Each answer is
+/// counted in the process's metrics by its outcome ([`crate::metrics`]).
 pub(super) async fn erase_party(
     State(app): State<Arc<App>>,
     UriPath(uuid): UriPath<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    let (outcome, answer) = erase(&app, &uuid, &headers, body).await;
+    app.tenants.metrics().erase_party(outcome);
+    answer
+}
+
+/// The outcome of a problem's answer: its type's name.
+fn refused(problem: Problem) -> (&'static str, Response) {
+    (problem.name().0, problem.into_response())
+}
+
+/// The route's work: its answer, with its outcome, `done` or the type of
+/// the problem it is refused with.
+async fn erase(
+    app: &Arc<App>,
+    uuid: &str,
+    headers: &HeaderMap,
+    body: Body,
+) -> (&'static str, Response) {
     let action = Action::EraseParty;
-    let admitted = match admit(&app, &headers, body, Scope::Delete, action).await {
+    let admitted = match admit(app, headers, body, Scope::Delete, action).await {
         Ok(admitted) => admitted,
-        Err(refused) => return refused.into_response(),
+        Err(problem) => return refused(problem),
     };
-    let (shared, key, tenant) = (&app, admitted.caller.key, admitted.tenant);
-    let refuse = |refused| async move {
-        let entry = refusal(key, action, refused);
-        shared
-            .refuse(Some(tenant), entry, refused)
-            .await
-            .into_response()
+    let (shared, key, tenant) = (app, admitted.caller.key, admitted.tenant);
+    let refuse = |problem| async move {
+        let entry = refusal(key, action, problem);
+        refused(shared.refuse(Some(tenant), entry, problem).await)
     };
-    let Some(uuid) = vcon::parse_uuid(&uuid) else {
+    let Some(uuid) = vcon::parse_uuid(uuid) else {
         return refuse(Problem::BadPathUuid).await;
     };
-    let current = match if_match(&headers) {
+    let current = match if_match(headers) {
         None => return refuse(Problem::PreconditionRequired).await,
         Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
         Some(Some(current)) => current,
@@ -148,20 +164,25 @@ pub(super) async fn erase_party(
     .await;
     match erased {
         Ok(done) => (
-            StatusCode::OK,
-            [
-                (CONTENT_TYPE, "application/json".to_owned()),
-                (ETAG, entity_tag(done.version)),
-            ],
-            answer(&done).to_string(),
-        )
-            .into_response(),
+            "done",
+            (
+                StatusCode::OK,
+                [
+                    (CONTENT_TYPE, "application/json".to_owned()),
+                    (ETAG, entity_tag(done.version)),
+                ],
+                answer(&done).to_string(),
+            )
+                .into_response(),
+        ),
         Err(error) => match error {
-            EraseError::Store(error) => failed(error).into_response(),
-            EraseError::UnderHold => Problem::UnderHold.into_response(),
-            EraseError::PartyNotFound => Problem::PartyNotFound.into_response(),
-            EraseError::PartyShared(shared) => shared_problem(&shared),
-            EraseError::Unsupported => Problem::ErasureUnsupported.into_response(),
+            EraseError::Store(error) => refused(failed(error)),
+            EraseError::UnderHold => refused(Problem::UnderHold),
+            EraseError::PartyNotFound => refused(Problem::PartyNotFound),
+            EraseError::PartyShared(shared) => {
+                (Problem::PartyShared.name().0, shared_problem(&shared))
+            }
+            EraseError::Unsupported => refused(Problem::ErasureUnsupported),
             EraseError::NotTheParty => unreachable!("only a restore names a fingerprint"),
         },
     }

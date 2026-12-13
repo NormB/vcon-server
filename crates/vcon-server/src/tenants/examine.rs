@@ -219,6 +219,55 @@ impl Tenants {
         Ok(backlog)
     }
 
+    /// Each tenant's purges for `GET /metrics`: those its log records and
+    /// those since its key's rotation, as `check` counts them. A tenant
+    /// whose catalog cannot be opened or read is counted as unread, so one
+    /// such tenant does not hide the others.
+    ///
+    /// # Errors
+    ///
+    /// The registry cannot be read.
+    pub fn purges(&self) -> Result<crate::metrics::Purges, TenantError> {
+        let rows = self.registry.snapshot()?.tenants()?;
+        let mut purges = crate::metrics::Purges::default();
+        for row in rows {
+            let key_since = from_nanos(row.key_since).ok_or(TenantError::Io)?;
+            let counted = self
+                .store(row.id)
+                .ok()
+                .and_then(|store| store.purge_counts(key_since).ok());
+            match counted {
+                Some((recorded, awaiting_rotation)) => {
+                    purges.tenants.push(crate::metrics::TenantPurges {
+                        tenant: row.id,
+                        recorded,
+                        awaiting_rotation,
+                    });
+                }
+                None => purges.unread += 1,
+            }
+        }
+        Ok(purges)
+    }
+
+    /// The process's metrics, which every listener counts in.
+    #[must_use]
+    pub fn metrics(&self) -> &crate::metrics::Metrics {
+        &self.metrics
+    }
+
+    /// The text `GET /metrics` answers: the process's counts and each
+    /// tenant's [`purges`](Tenants::purges), read again once the last
+    /// reading is [`READ_AGAIN`](crate::metrics::READ_AGAIN) old.
+    ///
+    /// # Errors
+    ///
+    /// The registry cannot be read.
+    pub fn metrics_text(&self) -> Result<String, TenantError> {
+        let purges = self.metrics.purges(|| self.purges())?;
+        Ok(self.metrics.text(&purges))
+    }
+
     /// Tenant removals since the master key's rotation, and the oldest.
     fn removals_since_master(&self) -> Result<(u64, Option<OffsetDateTime>), TenantError> {
         let (since, removals) = {

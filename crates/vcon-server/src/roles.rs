@@ -277,7 +277,9 @@ mod tests {
                 .into_iter()
                 .filter(|role| role.scopes().contains(scope))
                 .collect();
-            assert_eq!(givers.len(), 1, "{scope:?} is given by {givers:?}");
+            // metrics is a scraper's key's scope; no user holds it.
+            let given = usize::from(scope != Scope::Metrics);
+            assert_eq!(givers.len(), given, "{scope:?} is given by {givers:?}");
         }
         for (role, scope) in TABLE {
             assert_eq!(role.scopes(), scopes(&[scope]), "{role:?}");
@@ -333,10 +335,10 @@ mod tests {
     }
 
     #[test]
-    fn every_tenant_role_together_gives_every_scope_but_admin() {
+    fn every_tenant_role_together_gives_every_scope_but_the_operators() {
         let all = Roles::TENANT.scopes();
         for scope in Scope::ALL {
-            assert_eq!(all.contains(scope), scope != Scope::Admin, "{scope:?}");
+            assert_eq!(all.contains(scope), !scope.of_operator(), "{scope:?}");
         }
     }
 

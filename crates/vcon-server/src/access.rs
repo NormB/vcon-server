@@ -35,11 +35,14 @@ pub enum Scope {
     /// Administers the key's own tenant; held only by a tenant key. The
     /// role `tenant-admin` gives it ([`crate::roles`]).
     TenantAdmin,
+    /// Reads the server's metrics, `GET /metrics`, and nothing else; held
+    /// only by an operator key, which then holds no other scope.
+    Metrics,
 }
 
 impl Scope {
     /// Every scope, in the order a key's scopes are written.
-    pub const ALL: [Scope; 7] = [
+    pub const ALL: [Scope; 8] = [
         Scope::Write,
         Scope::Read,
         Scope::Delete,
@@ -47,7 +50,15 @@ impl Scope {
         Scope::Audit,
         Scope::Admin,
         Scope::TenantAdmin,
+        Scope::Metrics,
     ];
+
+    /// Whether the scope is an operator key's: only a key with no tenant
+    /// may use it.
+    #[must_use]
+    pub fn of_operator(self) -> bool {
+        matches!(self, Scope::Admin | Scope::Metrics)
+    }
 
     /// The scope with this exact name.
     #[must_use]
@@ -68,6 +79,7 @@ impl Scope {
             Scope::Audit => "audit",
             Scope::Admin => "admin",
             Scope::TenantAdmin => "tenant_admin",
+            Scope::Metrics => "metrics",
         }
     }
 }
@@ -324,15 +336,16 @@ fn check(
     Ok((caller, (key.last_used_at, key.read_at)))
 }
 
-/// Refuses a caller whose key does not hold `scope`. Admin belongs only to
-/// an operator key, and the vCon, legal and audit scopes only to a tenant
-/// key, so a key holding a scope of the other kind is still refused it.
+/// Refuses a caller whose key does not hold `scope`. Admin and metrics
+/// belong only to an operator key, and the vCon, legal and audit scopes
+/// only to a tenant key, so a key holding a scope of the other kind is
+/// still refused it.
 ///
 /// # Errors
 ///
 /// [`AuthError::Forbidden`] naming `scope`.
 pub fn require(caller: &Caller, scope: Scope) -> Result<(), AuthError> {
-    let of_its_kind = (scope == Scope::Admin) == caller.tenant.is_none();
+    let of_its_kind = scope.of_operator() == caller.tenant.is_none();
     if of_its_kind && caller.scopes.contains(scope) {
         Ok(())
     } else {
@@ -555,7 +568,7 @@ mod tests {
         );
         assert_eq!(
             Scopes::of(&Scope::ALL).to_string(),
-            "write,read,delete,legal,audit,admin,tenant_admin",
+            "write,read,delete,legal,audit,admin,tenant_admin,metrics",
             "every scope, in the fixed order"
         );
         assert_eq!(
@@ -625,9 +638,14 @@ mod tests {
                 "the fixed order ends with tenant_admin"
             );
             assert_eq!(
-                Scope::ALL.last(),
-                Some(&Scope::TenantAdmin),
+                Scope::ALL[6],
+                Scope::TenantAdmin,
                 "the scopes of every earlier release keep their places"
+            );
+            assert_eq!(
+                Scope::ALL.last(),
+                Some(&Scope::Metrics),
+                "metrics, added after it, comes last"
             );
         }
 
@@ -1196,6 +1214,13 @@ mod tests {
                 (caller(Some(TENANT), &[Scope::Legal]), vec![Scope::Legal]),
                 (caller(Some(TENANT), &vcon), vcon.to_vec()),
                 (caller(None, &[Scope::Admin]), vec![Scope::Admin]),
+                (caller(None, &[Scope::Metrics]), vec![Scope::Metrics]),
+                // metrics is an operator key's: a tenant key that holds it,
+                // as only a damaged table could, is refused it.
+                (
+                    caller(Some(TENANT), &[Scope::Metrics, Scope::Read]),
+                    vec![Scope::Read],
+                ),
                 // A key of one kind holding a scope of the other, as only a
                 // damaged table could, is refused it.
                 (

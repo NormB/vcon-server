@@ -41,6 +41,7 @@ mod consent_routes;
 mod csp_report;
 mod erase_routes;
 mod listen;
+mod metrics_route;
 pub(crate) mod purpose;
 mod renew_routes;
 mod report_gate;
@@ -109,6 +110,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/vcons/{uuid}/renew", post(renew_routes::renew))
         .route("/vcons/{uuid}/erase-party", post(erase_routes::erase_party))
         .route("/health", get(health))
+        .route("/metrics", get(metrics_route::metrics))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))
         .route("/audit/checkpoints", get(tenant_checkpoints_read))

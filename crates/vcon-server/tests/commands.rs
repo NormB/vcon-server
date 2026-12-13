@@ -233,6 +233,48 @@ fn key_create_with_days_and_no_expiry_or_days_that_are_no_number_exits_2() {
     }
 }
 
+/// A scraper's key: `--operator --scope metrics` makes an operator key that
+/// holds metrics alone. An operator key with another scope, or with two,
+/// and a tenant key with metrics are refused, and no key is made.
+#[test]
+fn key_create_makes_an_operator_key_for_metrics_and_no_other_scope() {
+    let s = setup();
+    let made = s.ok(&[
+        "key",
+        "create",
+        "--operator",
+        "--scope",
+        "metrics",
+        "--label",
+        "prometheus",
+    ]);
+    assert!(made[0]["token"].is_string(), "a token: {made:?}");
+    let listed = s.ok(&["key", "list"]);
+    assert_eq!(
+        listed[0]["scopes"],
+        serde_json::json!(["metrics"]),
+        "metrics alone"
+    );
+    assert_eq!(listed[0]["tenant"], Value::Null, "an operator key");
+    for scopes in [vec!["read"], vec!["metrics", "admin"], vec!["tenant_admin"]] {
+        let mut args = vec!["key", "create", "--operator", "--label", "x"];
+        for scope in &scopes {
+            args.extend(["--scope", *scope]);
+        }
+        let why = s.refused(&args);
+        assert!(
+            why.contains("an operator key holds admin or metrics"),
+            "{scopes:?}: {why}"
+        );
+    }
+    let tenant = id_of(&s.ok(&["tenant", "create", "acme"]));
+    let why = s.refused(&[
+        "key", "create", "--tenant", &tenant, "--scope", "metrics", "--label", "x",
+    ]);
+    assert!(why.contains("a tenant key's scopes"), "a tenant key: {why}");
+    assert_eq!(s.ok(&["key", "list"]).len(), 1, "no other key was made");
+}
+
 #[test]
 fn key_create_refuses_no_expiry_where_the_configuration_says_so() {
     let s = setup();
@@ -323,17 +365,6 @@ fn a_command_line_that_does_not_parse_exits_2() {
             "--operator",
             "--tenant",
             "t",
-            "--label",
-            "l",
-            "--config",
-            "c",
-        ],
-        vec![
-            "key",
-            "create",
-            "--operator",
-            "--scope",
-            "read",
             "--label",
             "l",
             "--config",
