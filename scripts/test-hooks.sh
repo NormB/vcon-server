@@ -22,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 
 repo="$work/repo"
-mkdir -p "$repo/crates/vcon-server/src"
+mkdir -p "$repo/crates/vcon-server/src" "$repo/crates/vcon/src"
 cd "$repo"
 git init -q -b main
 case "$(git rev-parse --absolute-git-dir)" in
@@ -52,7 +52,7 @@ cp "$src/website/content/_index.md" website/content/
 cat > Cargo.toml <<'TOML'
 [workspace]
 resolver = "3"
-members = ["crates/vcon-server"]
+members = ["crates/vcon-server", "crates/vcon"]
 
 # The version release.yml and scripts/advertised_release.py read, as the
 # real manifest holds it.
@@ -85,6 +85,19 @@ autotests = false
 backend-tests = []
 postgres = []
 TOML
+# The rows of .github/clippy-feature-sets.txt for the vcon library lint a
+# crate of that name, unpublished, with each feature those rows name.
+cat > crates/vcon/Cargo.toml <<'TOML'
+[package]
+name = "vcon"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+aws-lc = []
+TOML
+printf '//! The library the hook tests lint with its features.\n' > crates/vcon/src/lib.rs
 # The hook lints each feature set of .github/clippy-feature-sets.txt. The
 # fixture keeps the list's rows, for its own package, which has each feature
 # the rows name; a feature added to the list is added above.

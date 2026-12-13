@@ -1296,6 +1296,44 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  jose-interop:
+    # The vcon crate's aws-lc feature (RS256, RSA-OAEP, A256CBC-HS512),
+    # which the rust job's default build leaves out: its lint, its tests and
+    # doc tests, then its output checked with jwcrypto, a JOSE library the
+    # crate does not use (scripts/jose_interop.py), pinned with its whole
+    # tree by hash in scripts/jose-requirements.txt.
+    name: vcon's JOSE algorithms, checked with jwcrypto
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-nextest
+        uses: ./.github/actions/nextest
+      - name: Clippy with the aws-lc feature
+        run: python3 -I scripts/clippy_features.py run vcon-aws-lc
+      - name: Tests with the aws-lc feature
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          scripts/nextest.sh run -p vcon --locked --features aws-lc --no-fail-fast
+          cargo test -p vcon --locked --features aws-lc --no-fail-fast --doc
+      - name: Install the pinned jwcrypto
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/jose"
+          "$RUNNER_TEMP/jose/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r scripts/jose-requirements.txt
+      - name: Build the example
+        run: cargo build --locked -p vcon --features aws-lc --example jose_interop
+      - name: Check its output with jwcrypto
+        run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/jose_interop.py run target/debug/examples/jose_interop'
+
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every job above, so the how-to scenarios and the fuzz targets,
   # whose check names change with their matrices and which start only after
@@ -1306,7 +1344,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, ci-images]
+    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, jose-interop, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

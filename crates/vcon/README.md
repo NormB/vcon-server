@@ -12,7 +12,9 @@ exactly as received.
 It also writes vCons, in `vcon::write`: an object model of the
 vCon core draft, written unsigned, gzipped, signed (a JWS) or encrypted (a
 JWE). The cryptography is the caller's, through the `Signer`,
-`ContentEncrypter` and `KeyEncrypter` traits. What the draft does not allow
+`ContentEncrypter` and `KeyEncrypter` traits, or, with the `aws-lc`
+feature, the draft's recommended algorithms: `Rs256`, `RsaOaep` and
+`A256CbcHs512`, made with AWS-LC. What the draft does not allow
 is refused, with the JSON path at fault, and `read::inspect` reads every
 output back. The examples are in the
 [`vcon::write` documentation](https://docs.rs/vcon/latest/vcon/write/).

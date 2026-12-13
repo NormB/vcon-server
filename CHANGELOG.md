@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The draft's recommended algorithms in the `vcon` library: `aws-lc`.**
+  - Effect: `vcon::write` signs with RS256 and encrypts with RSA-OAEP and
+    A256CBC-HS512 through `Rs256`, `RsaOaep` and `A256CbcHs512`.
+  - Do: Turn on the `vcon` crate's `aws-lc` feature; load keys from PKCS #8
+    and SubjectPublicKeyInfo DER.
+  - Limit: Off by default; RSA keys of 2048 to 8192 bits; reading verifies
+    and decrypts nothing, as before.
+  - Docs:
+    [The vcon library](https://vcon-server.com/docs/library/)
+
 ### Changed
 
 - **The backup how-to restores a server whose objects are in a bucket.**

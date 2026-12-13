@@ -13,3 +13,4 @@ backend: -p vcon-server --all-targets --locked --features backend-tests
 backend: -p vcon-server --all-targets --locked --no-default-features
 postgres: -p vcon-server --all-targets --locked --features postgres
 postgres: -p vcon-server --all-targets --locked --features postgres,backend-tests
+vcon-aws-lc: -p vcon --all-targets --locked --features aws-lc
