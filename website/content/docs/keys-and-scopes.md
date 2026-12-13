@@ -46,8 +46,9 @@ done
 ```
 
 That sets `KEY_WRITE`, `KEY_READ`, `KEY_DELETE`, `KEY_LEGAL` and `KEY_AUDIT`.
-An operator key belongs to no tenant and holds only `admin`. It is made on
-the server's host only, never over HTTP:
+An operator key belongs to no tenant and holds `admin`, or, for a metrics
+scraper, `metrics` alone (see [metrics](@/docs/http-api.md#metrics)). It is
+made on the server's host only, never over HTTP:
 
 ```sh
 KEY_ADMIN=$(sudo -u vcon vcon-server key create --operator --label scopes-admin --config $CONFIG | jq -r .token)

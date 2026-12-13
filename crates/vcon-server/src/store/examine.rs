@@ -175,6 +175,20 @@ impl Store {
         }
         Ok((count, oldest))
     }
+
+    /// How many purges the log records, and how many of them were recorded
+    /// since `since`: the counts of `GET /metrics` ([`crate::metrics`]).
+    pub fn purge_counts(&self, since: OffsetDateTime) -> Result<(u64, u64), StoreError> {
+        let purged = self.read(|tx| tx.purge_times())?;
+        let mut recent = 0;
+        for at in &purged {
+            let at = OffsetDateTime::parse(at, &Rfc3339).map_err(|_| StoreError::Damaged)?;
+            if at >= since {
+                recent += 1;
+            }
+        }
+        Ok((purged.len() as u64, recent))
+    }
 }
 
 #[cfg(test)]

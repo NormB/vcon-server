@@ -52,9 +52,11 @@ A **tenant key** belongs to one tenant and holds any of six scopes:
 | `audit` | `GET /audit`: the tenant's own [audit log](@/docs/audit-logs.md), and `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`: its signed checkpoints and their keys |
 | `tenant_admin` | the `/tenant/` routes: a tenant's settings, its keys and its memberships, for the tenant's administrator; the role `tenant-admin` gives it; see [administer a tenant with a key](@/docs/tenant-administration.md) |
 
-An **operator key** belongs to no tenant and holds only `admin`, which allows
-the `/admin/` routes: tenants, their keys and the admin audit log. A tenant key can never hold
-`admin`, and an operator key can never reach a tenant's vCons.
+An **operator key** belongs to no tenant and holds one scope: `admin`, which
+allows the `/admin/` routes: tenants, their keys and the admin audit log; or
+`metrics`, which allows [`GET /metrics`](@/docs/http-api.md#metrics) and
+nothing else, for a metrics scraper. A tenant key can never hold `admin` or
+`metrics`, and an operator key can never reach a tenant's vCons.
 
 Any valid key may ask `GET /key`, which answers with the key's own id,
 tenant and scopes, `GET /health` and `GET /openapi.json`.
@@ -66,8 +68,9 @@ is refused with [`forbidden`](@/problems/forbidden.md) and recorded.
 ## Making and revoking keys
 
 - **Operator keys** are made only on the server's host, with
-  `vcon-server key create --operator`, never over HTTP. A leaked operator key
-  cannot be used to make another. See the [command line](@/docs/command-line.md).
+  `vcon-server key create --operator`, or a scraper's with
+  `--scope metrics` added, never over HTTP. A leaked operator key cannot be
+  used to make another. See the [command line](@/docs/command-line.md).
 - **Tenant keys** are made with `POST /admin/tenants/{id}/keys` (or
   `vcon-server key create --tenant`), or by the tenant's administrator with
   `POST /tenant/keys`. The answer carries the token once, with

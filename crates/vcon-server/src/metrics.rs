@@ -1,0 +1,259 @@
+//! The server's metrics, which `GET /metrics` serves in Prometheus's text
+//! format (website/content/docs/metrics.md): the erasures this process
+//! answered, by outcome, and each tenant's purges, read from its audit log.
+//!
+//! The erasure counts are this process's, from its start. The purge counts
+//! are read from the catalogs, as `check` reads them, so they hold across
+//! restarts, across the servers that share a catalog, and across a
+//! `rekey tenant`, which runs with no server. That reading opens every
+//! tenant's catalog, so it is made at most once each [`READ_AGAIN`].
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::ids::TenantId;
+
+/// How long a reading of the purges is served before the next scrape reads
+/// the catalogs again.
+pub const READ_AGAIN: Duration = Duration::from_secs(60);
+
+/// The content type of the text format, version 0.0.4.
+pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
+
+/// One tenant's purges, as its audit log records them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TenantPurges {
+    /// The tenant.
+    pub tenant: TenantId,
+    /// Every purge its log records (action `purge`, status 200).
+    pub recorded: u64,
+    /// Those made since its key was last rotated: their copies are
+    /// destroyed only by the next `rekey tenant`.
+    pub awaiting_rotation: u64,
+}
+
+/// The purges of every tenant whose catalog could be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Purges {
+    /// Each tenant read, in the registry's order.
+    pub tenants: Vec<TenantPurges>,
+    /// The tenants whose catalog could not be opened or read, which have no
+    /// line of their own.
+    pub unread: u64,
+}
+
+/// The metrics a process keeps. One is shared by every listener.
+#[derive(Debug, Default)]
+pub struct Metrics {
+    /// The answers of `POST /vcons/{uuid}/erase-party`, by outcome.
+    erasures: Mutex<BTreeMap<&'static str, u64>>,
+    /// The last reading of the purges, and when it was made.
+    purges: Mutex<Option<(Instant, Arc<Purges>)>>,
+}
+
+impl Metrics {
+    /// Counts one answer of `POST /vcons/{uuid}/erase-party`: `done`, or
+    /// the type of the problem it was refused with.
+    pub fn erase_party(&self, outcome: &'static str) {
+        let mut erasures = self
+            .erasures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *erasures.entry(outcome).or_insert(0) += 1;
+    }
+
+    /// The purges as `read` reads them, or as a reading younger than
+    /// [`READ_AGAIN`] read them. A reading that fails is not kept. The
+    /// lock is held while `read` runs, so scrapes at once read once.
+    ///
+    /// # Errors
+    ///
+    /// The error of `read`.
+    pub fn purges<E>(&self, read: impl FnOnce() -> Result<Purges, E>) -> Result<Arc<Purges>, E> {
+        let mut kept = self
+            .purges
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, purges)) = kept.as_ref()
+            && at.elapsed() < READ_AGAIN
+        {
+            return Ok(purges.clone());
+        }
+        let purges = Arc::new(read()?);
+        *kept = Some((Instant::now(), purges.clone()));
+        Ok(purges)
+    }
+
+    /// The metrics in the text format, with `purges`.
+    #[must_use]
+    pub fn text(&self, purges: &Purges) -> String {
+        let erasures = self
+            .erasures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        render(&erasures, purges)
+    }
+}
+
+/// Writes one metric's `HELP` and `TYPE` lines.
+fn head(out: &mut String, name: &str, kind: &str, help: &str) {
+    // A String's writes do not fail.
+    let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} {kind}");
+}
+
+/// The text format of `erasures` and `purges`. Every label value is a
+/// problem type's name or a tenant's id in hex, so none needs escaping.
+fn render(erasures: &BTreeMap<&'static str, u64>, purges: &Purges) -> String {
+    let mut out = String::new();
+    head(
+        &mut out,
+        "vcon_erase_party_total",
+        "counter",
+        "Answers of POST /vcons/{uuid}/erase-party by this process since it started, by outcome: done, or the problem type of the refusal.",
+    );
+    let _ = writeln!(
+        out,
+        "vcon_erase_party_total{{outcome=\"done\"}} {}",
+        erasures.get("done").copied().unwrap_or(0)
+    );
+    for (outcome, count) in erasures.iter().filter(|(o, _)| **o != "done") {
+        let _ = writeln!(
+            out,
+            "vcon_erase_party_total{{outcome=\"{outcome}\"}} {count}"
+        );
+    }
+    let per_tenant = [
+        (
+            "vcon_purges_total",
+            "counter",
+            "Purges the tenant's audit log records.",
+            (|p: &TenantPurges| p.recorded) as fn(&TenantPurges) -> u64,
+        ),
+        (
+            "vcon_purges_rotated_total",
+            "counter",
+            "Purges made before the tenant key's last rotation, which destroyed their copies.",
+            |p| p.recorded.saturating_sub(p.awaiting_rotation),
+        ),
+        (
+            "vcon_purges_awaiting_rotation",
+            "gauge",
+            "Purges made since the tenant key's last rotation: their copies stay readable on backups until the next rekey tenant.",
+            |p| p.awaiting_rotation,
+        ),
+    ];
+    for (name, kind, help, value) in per_tenant {
+        head(&mut out, name, kind, help);
+        for tenant in &purges.tenants {
+            let _ = writeln!(
+                out,
+                "{name}{{tenant=\"{}\"}} {}",
+                tenant.tenant,
+                value(tenant)
+            );
+        }
+    }
+    head(
+        &mut out,
+        "vcon_metrics_tenants_unread",
+        "gauge",
+        "Tenants whose catalog the last reading could not open or read, and which have no purge lines.",
+    );
+    let _ = writeln!(out, "vcon_metrics_tenants_unread {}", purges.unread);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: TenantId = TenantId([0xa1; 16]);
+    const B: TenantId = TenantId([0xb2; 16]);
+
+    fn purges() -> Purges {
+        Purges {
+            tenants: vec![
+                TenantPurges {
+                    tenant: A,
+                    recorded: 5,
+                    awaiting_rotation: 2,
+                },
+                TenantPurges {
+                    tenant: B,
+                    recorded: 0,
+                    awaiting_rotation: 0,
+                },
+            ],
+            unread: 1,
+        }
+    }
+
+    /// The lines a scraper reads: each sample once, `done` first and
+    /// present at 0, the refusals by problem type, each tenant's three.
+    #[test]
+    fn the_text_has_every_sample_with_its_type() {
+        let metrics = Metrics::default();
+        metrics.erase_party("under-hold");
+        metrics.erase_party("done");
+        metrics.erase_party("under-hold");
+        let text = metrics.text(&purges());
+        let samples: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        let (a, b) = (A.to_string(), B.to_string());
+        assert_eq!(
+            samples,
+            [
+                "vcon_erase_party_total{outcome=\"done\"} 1".to_owned(),
+                "vcon_erase_party_total{outcome=\"under-hold\"} 2".to_owned(),
+                format!("vcon_purges_total{{tenant=\"{a}\"}} 5"),
+                format!("vcon_purges_total{{tenant=\"{b}\"}} 0"),
+                format!("vcon_purges_rotated_total{{tenant=\"{a}\"}} 3"),
+                format!("vcon_purges_rotated_total{{tenant=\"{b}\"}} 0"),
+                format!("vcon_purges_awaiting_rotation{{tenant=\"{a}\"}} 2"),
+                format!("vcon_purges_awaiting_rotation{{tenant=\"{b}\"}} 0"),
+                "vcon_metrics_tenants_unread 1".to_owned(),
+            ],
+            "the samples, in order"
+        );
+        for (name, kind) in [
+            ("vcon_erase_party_total", "counter"),
+            ("vcon_purges_total", "counter"),
+            ("vcon_purges_rotated_total", "counter"),
+            ("vcon_purges_awaiting_rotation", "gauge"),
+            ("vcon_metrics_tenants_unread", "gauge"),
+        ] {
+            assert_eq!(
+                text.matches(&format!("# TYPE {name} {kind}\n")).count(),
+                1,
+                "{name} is typed {kind}, once"
+            );
+        }
+    }
+
+    #[test]
+    fn a_process_that_erased_nothing_says_zero_done() {
+        let text = Metrics::default().text(&Purges::default());
+        assert!(
+            text.contains("\nvcon_erase_party_total{outcome=\"done\"} 0\n"),
+            "{text}"
+        );
+    }
+
+    /// A reading is served again until it is READ_AGAIN old; a failed one
+    /// is not kept, so the next scrape reads.
+    #[test]
+    fn a_reading_is_kept_and_a_failure_is_not() {
+        let metrics = Metrics::default();
+        let failed: Result<_, &str> = metrics.purges(|| Err("unread"));
+        assert_eq!(failed.err(), Some("unread"), "the error is the answer");
+        let first = metrics
+            .purges::<()>(|| Ok(purges()))
+            .expect("the first reading");
+        let again = metrics
+            .purges::<()>(|| panic!("read again within READ_AGAIN"))
+            .expect("the kept reading");
+        assert_eq!(again, first, "the same reading");
+    }
+}

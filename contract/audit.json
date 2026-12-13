@@ -39,6 +39,7 @@
     "membership_list",
     "membership_revoke",
     "metadata",
+    "metrics",
     "openapi",
     "purge",
     "rate_limited",

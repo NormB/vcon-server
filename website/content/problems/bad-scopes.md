@@ -8,7 +8,9 @@ problem_title = "A tenant key cannot hold these scopes"
 
 ## When
 
-A key request names an unknown scope, a scope twice, no scope, or `admin`.
+A key request names an unknown scope, a scope twice, no scope, `admin` or
+`metrics`: those two are an operator key's, which only the server's host
+makes.
 
 At `POST /tenant/keys`, where a tenant's administrator makes a key, it is
 also the answer for `tenant_admin` and for a scope outside the tenant's

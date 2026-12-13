@@ -37,6 +37,15 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Audit log records](https://vcon-server.com/docs/audit-log-records/)
 
+- **Metrics for erasures and purges: `GET /metrics`.**
+  - Effect: Prometheus text format: erasures by outcome, and each tenant's
+    purges, those rotated and those awaiting a key rotation.
+  - Do: Make a scraper's key with `key create --operator --scope metrics`;
+    it reaches this route and nothing else.
+  - Limit: Erasure counts are per process; purge counts are read at most
+    once a minute; release 0.4.25 cannot read a `metrics` key.
+  - Docs: [Metrics](https://vcon-server.com/docs/http-api/#metrics)
+
 ### Changed
 
 - **The backup how-to restores a server whose objects are in a bucket.**

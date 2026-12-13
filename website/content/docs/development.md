@@ -25,6 +25,7 @@ crates/
         ├── api.rs         HTTP routes, the request pipeline, problem documents
         ├── console.rs     serves the console's files with their headers
         ├── mcp.rs         the MCP server at /mcp; mcp/stdio.rs, the stdio command
+        ├── metrics.rs     the metrics GET /metrics serves, in Prometheus's text format
         ├── tui.rs         the terminal UI, a client of a running server
         ├── reveal.rs      the reveal marker on a read, for the audit log
         ├── masked.rs      a vCon's masked view: the one masking rule, for the console and the TUI

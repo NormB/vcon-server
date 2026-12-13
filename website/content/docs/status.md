@@ -527,6 +527,18 @@ release holds yet. Release 0.4.25 does not have these:
   `fingerprint` to `audit` and `admin_audit`, NULL for every record there
   is; on PostgreSQL run `vcon-server migrate` first. See
   [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-undid).
+- **Metrics for erasures and purges, `GET /metrics`.** An operator key
+  that holds the new scope `metrics`, and nothing else, reads in
+  Prometheus's text format the erasures this process answered by outcome
+  and each tenant's purges, those a key rotation completed and those
+  awaiting one. Make the key with
+  `vcon-server key create --operator --scope metrics`. Each scrape is
+  counted in the admin log as action `metrics`, one record per key, status
+  and minute. Release 0.4.25 reads the scope `metrics` as damage: it
+  answers such a key 503, and its `key list` with no `--tenant` fails while
+  the key's row is kept, revoked or not. Go back to 0.4.25 from the copy of
+  the data directory taken before the first such key was made. See
+  [metrics](@/docs/http-api.md#metrics).
 
 ## Being built
 

@@ -572,6 +572,8 @@ pub struct Tenants {
     /// Each tenant's own limits, read from the registry on first use and
     /// shared by every listener's requests.
     limits: std::sync::OnceLock<Arc<crate::limits::Table>>,
+    /// The process's metrics, shared by every listener's requests.
+    metrics: crate::metrics::Metrics,
     #[cfg(test)]
     hooks: tests::Hooks,
 }
@@ -718,6 +720,7 @@ impl Tenants {
             start_parallel: std::sync::atomic::AtomicUsize::new(8),
             bounds: Mutex::new(CacheBounds::default()),
             limits: std::sync::OnceLock::new(),
+            metrics: crate::metrics::Metrics::default(),
             #[cfg(test)]
             hooks: tests::Hooks::default(),
         }

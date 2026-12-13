@@ -58,6 +58,8 @@ one role of an operator membership. The role is spelled `tenant-admin` and
 its scope `tenant_admin`. A tenant key may hold `tenant_admin` too
 (`key create --scope tenant_admin`), and such a key reaches the `/tenant/`
 routes: see [administer a tenant with a key](@/docs/tenant-administration.md).
+No role gives `metrics`, the scope of an operator key that a metrics
+scraper holds alone: see [metrics](@/docs/http-api.md#metrics).
 
 ## Read a membership's scopes
 

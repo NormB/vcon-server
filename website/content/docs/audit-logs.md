@@ -180,6 +180,14 @@ answered whether or not the count could be written. See
 [reports of a broken policy](@/docs/console.md#reports-of-a-broken-policy).
 The action is new in 0.4.3.
 
+A request to [`GET /metrics`](@/docs/http-api.md#metrics) is counted as
+action `metrics`, under the key's id and the status that answered it, in
+the admin log, or a tenant key's refusal in its tenant's log. A scraper
+asks every few seconds, so a record of each scrape would fill the admin
+log; the count says how often each key scraped in each minute and how it
+was answered. A request whose count cannot be written is answered 503
+audit-failed.
+
 ## Reading the logs
 
 `vcon-server audit export (--tenant <id> | --admin) [--since <seq>]` writes a

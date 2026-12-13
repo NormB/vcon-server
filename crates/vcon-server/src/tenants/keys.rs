@@ -234,10 +234,11 @@ impl Tenants {
         self.create_key_for(who, tenant, scopes, label, KeyLife::Default)
     }
 
-    /// Makes a key. A tenant key holds any of write, read, delete, legal
-    /// and audit; a key with no tenant is an operator key, holds only admin,
-    /// and only the command line may make one. The key expires as `life`
-    /// says; a life the key cannot have is refused after its scopes are.
+    /// Makes a key. A tenant key holds any of write, read, delete, legal,
+    /// audit and tenant_admin; a key with no tenant is an operator key,
+    /// holds admin alone or metrics alone, and only the command line may
+    /// make one. The key expires as `life` says; a life the key cannot have
+    /// is refused after its scopes are.
     pub fn create_key_for(
         &self,
         who: Actor,
@@ -255,8 +256,17 @@ impl Tenants {
         };
         let shape = match tenant {
             None if who != Actor::Cli => Some((403, TenantError::CliOnly)),
-            None if scopes != Scopes::of(&[Scope::Admin]) => Some((422, TenantError::BadScopes)),
-            Some(_) if scopes.is_empty() || scopes.contains(Scope::Admin) => {
+            None if scopes != Scopes::of(&[Scope::Admin])
+                && scopes != Scopes::of(&[Scope::Metrics]) =>
+            {
+                Some((422, TenantError::BadScopes))
+            }
+            Some(_)
+                if scopes.is_empty()
+                    || Scope::ALL
+                        .iter()
+                        .any(|s| s.of_operator() && scopes.contains(*s)) =>
+            {
                 Some((422, TenantError::BadScopes))
             }
             _ => None,
@@ -494,6 +504,7 @@ mod tests {
         for scopes in [
             Scopes::of(&[]),
             Scopes::of(&[Scope::Admin, Scope::Read]),
+            Scopes::of(&[Scope::Admin, Scope::Metrics]),
             vcon_scopes(),
         ] {
             assert_eq!(
@@ -507,7 +518,11 @@ mod tests {
             .into_iter()
             .map(|r| r["status"].clone())
             .collect();
-        assert_eq!(statuses, [201, 403, 422, 422, 422]);
+        assert_eq!(
+            statuses,
+            [201, 403, 422, 422, 422, 422],
+            "each try recorded"
+        );
         assert_eq!(
             f.tenants.list_keys(Actor::Cli, None).map(|k| k.len()),
             Ok(1)
@@ -537,6 +552,38 @@ mod tests {
             let listed = f.tenants.list_keys(Actor::Cli, Some(t)).expect("listed");
             let row = listed.iter().find(|k| k.id == key.id).expect("the new key");
             assert_eq!(row.scopes, scopes, "the scopes read back");
+        }
+    }
+
+    /// A scraper's key: an operator key that holds metrics and nothing
+    /// else, made by the command line only.
+    #[test]
+    fn an_operator_key_may_hold_metrics_alone() {
+        let f = fixture();
+        let metrics = Scopes::of(&[Scope::Metrics]);
+        let key = f
+            .tenants
+            .create_key(Actor::Cli, None, metrics, "scraper")
+            .expect("made");
+        let listed = f.tenants.list_keys(Actor::Cli, None).expect("listed");
+        assert_eq!(listed[0].id, key.id, "the new key is listed");
+        assert_eq!(listed[0].scopes, metrics, "with metrics alone");
+        assert_eq!(
+            f.tenants
+                .create_key(Actor::Key(key.id), None, metrics, "another")
+                .err(),
+            Some(TenantError::CliOnly),
+            "only the command line makes an operator key"
+        );
+        for scopes in [
+            Scopes::of(&[Scope::Metrics, Scope::Read]),
+            Scopes::of(&[Scope::Metrics, Scope::TenantAdmin]),
+        ] {
+            assert_eq!(
+                f.tenants.create_key(Actor::Cli, None, scopes, "x").err(),
+                Some(TenantError::BadScopes),
+                "{scopes}"
+            );
         }
     }
 
@@ -586,6 +633,8 @@ mod tests {
             Scopes::of(&[]),
             admin(),
             Scopes::of(&[Scope::Write, Scope::Admin]),
+            Scopes::of(&[Scope::Metrics]),
+            Scopes::of(&[Scope::Read, Scope::Metrics]),
         ] {
             assert_eq!(
                 f.tenants.create_key(Actor::Cli, Some(t), scopes, "x").err(),
