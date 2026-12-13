@@ -192,6 +192,7 @@ stopped: every container would draw the same answer. Start it:
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now sipnab-forward
+timeout 15 sh -c 'until journalctl -u sipnab-forward -o cat | grep -q "forwarder watching"; do sleep 1; done'
 systemctl is-active sipnab-forward
 ```
 
@@ -312,6 +313,46 @@ delivered
 {"delivered":2,"failed":0}
 ```
 
+## When the server refuses the key
+
+A revoked or expired key stops the forwarder, and the calls wait in the
+spool. Revoke the forwarder's key and make a call:
+
+```sh
+KEY_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
+  | jq -r 'select(.label == "sipnab" and .revoked_at == null) | .id')
+sudo -u vcon vcon-server key revoke "$KEY_ID" --config $CONFIG
+sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
+sipp -sn uac -i 127.0.0.1 -p 5061 -m 1 -d 1000 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
+pkill -x sipp
+timeout 60 sh -c 'until systemctl is-failed -q sipnab-forward; do sleep 1; done' && echo stopped
+systemctl show -p ExecMainStatus -p NRestarts sipnab-forward
+sudo sipnab -F --vcon-spool-status /var/lib/sipnab/vcon | jq -c '{pending: (.pending | length), delivered: (.delivered | length)}'
+```
+
+```text
+1 call made
+stopped
+NRestarts=0
+ExecMainStatus=3
+{"pending":1,"delivered":2}
+```
+
+The forwarder exited 3 after the server's `401`, and systemd left it
+stopped. Write a new key and restart it; the call waiting is delivered:
+
+```sh
+sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --label sipnab --config $CONFIG \
+  | jq -r '"Authorization: Bearer " + .token' \
+  | sudo install -m 0600 -o sipnab -g sipnab /dev/stdin /etc/sipnab/vcon-forward.auth
+sudo systemctl restart sipnab-forward
+timeout 60 sh -c 'until [ "$(sudo find /var/lib/sipnab/vcon/delivered -name "*.vcon.json" | wc -l)" -ge 3 ]; do sleep 1; done' && echo delivered
+```
+
+```text
+delivered
+```
+
 ## When a step fails
 
 - **`sipnab.deb: FAILED`:** the download is not the release's package.
@@ -338,5 +379,5 @@ delivered
 
 ```sh
 rm -f sipnab.deb sipnab.toml stored.vcon
-unset SIPNAB_RELEASE SIPNAB_ARCH SIPNAB_SHA256 SENT READER OLD_ID
+unset SIPNAB_RELEASE SIPNAB_ARCH SIPNAB_SHA256 SENT READER OLD_ID KEY_ID
 ```
