@@ -442,9 +442,13 @@ SCENARIOS = [
     # Objects in an S3 bucket: RustFS, or MinIO, and the server, each under
     # systemd, in one container, after the server is set up. The RustFS run
     # also exports to a bucket of its own (export-parquet.md), then turns
-    # Parquet storage on over the server's bucket (parquet-storage.md).
-    Scenario("s3", "systemd", frozenset({"debian", "apt", "systemd", "rustfs"}), ("getting-started.md", "s3-storage.md", "export-parquet.md", "parquet-storage.md"), image=DOCS_SYSTEMD),
-    Scenario("s3-minio", "systemd", frozenset({"debian", "apt", "systemd", "minio"}), ("getting-started.md", "s3-storage.md"), image=DOCS_SYSTEMD),
+    # Parquet storage on over the server's bucket (parquet-storage.md). Each
+    # run then backs the server up and restores it (backup-and-restore.md):
+    # the MinIO run with its objects in the bucket, the RustFS run with them
+    # packed in Parquet files. The tag `s3` marks a server whose objects are
+    # in a bucket.
+    Scenario("s3", "systemd", frozenset({"debian", "apt", "systemd", "rustfs", "s3"}), ("getting-started.md", "s3-storage.md", "export-parquet.md", "parquet-storage.md", "backup-and-restore.md"), image=DOCS_SYSTEMD),
+    Scenario("s3-minio", "systemd", frozenset({"debian", "apt", "systemd", "minio", "s3"}), ("getting-started.md", "s3-storage.md", "backup-and-restore.md"), image=DOCS_SYSTEMD),
     # The PostgreSQL catalog preview: a PostgreSQL server from Debian's own
     # packages beside the server and RustFS, each under systemd, in one
     # container. The page needs the objects in a bucket and a server built
@@ -453,7 +457,7 @@ SCENARIOS = [
     Scenario(
         "postgres",
         "systemd",
-        frozenset({"debian", "apt", "systemd", "rustfs", "postgres"}),
+        frozenset({"debian", "apt", "systemd", "rustfs", "s3", "postgres"}),
         ("getting-started.md", "s3-storage.md", "postgres-catalog.md"),
         features=("postgres",),
         image=DOCS_POSTGRES,
