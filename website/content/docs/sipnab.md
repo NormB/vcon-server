@@ -171,7 +171,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-StateDirectory=sipnab
+StateDirectory=sipnab sipnab/vcon
 StateDirectoryMode=0700
 Restart=on-failure
 RestartSec=5
@@ -183,9 +183,11 @@ WantedBy=multi-user.target
 
 `-F` reads no configuration file: every setting is on the command line. The
 unit shares `/var/lib/sipnab` with the capture's, and may write nowhere
-else. When the server answers `401` or `403`, the forwarder sends nothing
-more and exits 3, and `RestartPreventExitStatus=3` leaves it stopped: every
-container would draw the same answer. Start it:
+else. The forwarder exits when the spool is missing, so `StateDirectory`
+makes `/var/lib/sipnab/vcon` before it starts, whether or not the capture
+has made it yet. When the server answers `401` or `403`, the forwarder sends
+nothing more and exits 3, and `RestartPreventExitStatus=3` leaves it
+stopped: every container would draw the same answer. Start it:
 
 ```sh
 sudo systemctl daemon-reload
