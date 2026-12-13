@@ -1,7 +1,7 @@
 +++
 title = "Roadmap"
 description = "What vcon-server plans to do through December 2027, by target month, and what it does not plan to do."
-weight = 68
+weight = 69
 
 [extra]
 group = "project"
@@ -94,7 +94,9 @@ first for production, needs.
     vcon-server, PostgreSQL, RustFS, a local whisper.cpp transcription
     worker and queries over MCP. A five-minute walkthrough from a placed
     call to questions about it, and talk submissions to conferences.
-  - Status: no page yet.
+  - Status: sipnab's capture stores each call in vcon-server, as
+    [store sipnab's calls](@/docs/sipnab.md) shows and CI runs; the stack
+    and the walkthrough are not built.
 - **September 2027: an outside review of the cryptography, then release 1.0.**
   - Work: a review, from outside the project, of the envelope format, the
     key hierarchy, key rotation and purge, published with each finding

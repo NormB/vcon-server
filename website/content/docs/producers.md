@@ -1,7 +1,7 @@
 +++
 title = "Producers"
 description = "Sending vCons to vcon-server from a recorder, a conserver or any other producer: keys, retries, and what each answer means."
-weight = 51
+weight = 52
 
 [extra]
 group = "concepts"
@@ -12,6 +12,8 @@ platform, a conserver pipeline, a capture tool. vcon-server takes them over
 one route, `POST /vcons`, with a bearer key. The vCon Conserver, at
 [github.com/vcon-dev/vcon-server](https://github.com/vcon-dev/vcon-server),
 is one such pipeline and a separate project from this server.
+[Store sipnab's calls](@/docs/sipnab.md) sets up one capture tool,
+sipnab, from its package to a stored vCon.
 
 ## Give each producer its own key
 

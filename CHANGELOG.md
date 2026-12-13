@@ -54,6 +54,11 @@ All notable changes to this project are recorded here. The format follows
     opened.
   - Docs: [Metrics](https://vcon-server.com/docs/http-api/#metrics)
 
+- **A how-to: store the calls sipnab captures.**
+  - Effect: sipnab's capture and `--vcon-forward` forwarder under systemd,
+    with a key that may only write, a test call, and the vCon read back.
+  - Docs: [Store sipnab's calls](https://vcon-server.com/docs/sipnab/)
+
 ### Changed
 
 - **The backup how-to restores a server whose objects are in a bucket.**

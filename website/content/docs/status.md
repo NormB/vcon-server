@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 67
+weight = 68
 
 [extra]
 group = "project"
@@ -539,6 +539,10 @@ release holds yet. Release 0.4.25 does not have these:
   go back to 0.4.25 from the copy of the data directory, or the dump of the
   database, taken before the upgrade. See
   [metrics](@/docs/http-api.md#metrics).
+- **A how-to for storing sipnab's calls.**
+  [Store sipnab's calls](@/docs/sipnab.md) runs sipnab's capture and its
+  `--vcon-forward` forwarder with a key that may only write. It describes
+  what 0.4.25 does; only the page is new.
 
 ## Being built
 

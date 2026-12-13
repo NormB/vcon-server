@@ -350,6 +350,7 @@ PINNED_IMAGES = (
     "ghcr.io/normb/vcon-server/ci-docs-systemd@sha256:5ba7fa0d70096acab5f665a37dcba7d1eb5ecc4d8df311e149591dd5a83ff808",
     "ghcr.io/normb/vcon-server/ci-docs-acme@sha256:34a7d2c7739144b70168ebbd4716442733ba819727cbe4aa6a2146ac32784abf",
     "ghcr.io/normb/vcon-server/ci-docs-postgres@sha256:8fcb9e087c86f282a1864310484a4f85f2525773a969a897c03317d9ed6f3bc8",
+    "ghcr.io/normb/vcon-server/ci-docs-sipnab@sha256:41066aa663e573959de9cdf3256c19648aaef6f4d44d98a5bc106d987f49fd21",
 )
 IMAGES = dict(ref.split("@", 1) for ref in PINNED_IMAGES)
 
@@ -367,6 +368,7 @@ DOCS_FEDORA = _ci_image("ci-docs-fedora")
 DOCS_SYSTEMD = _ci_image("ci-docs-systemd")
 DOCS_ACME = _ci_image("ci-docs-acme")
 DOCS_POSTGRES = _ci_image("ci-docs-postgres")
+DOCS_SIPNAB = _ci_image("ci-docs-sipnab")
 
 
 def pinned_image(name: str) -> str:
@@ -465,6 +467,11 @@ SCENARIOS = [
     # The Parquet export to a directory, read with DuckDB, after the server
     # is set up with its objects in the data directory.
     Scenario("parquet", "systemd", frozenset({"debian", "apt", "systemd"}), ("getting-started.md", "export-parquet.md"), image=DOCS_SYSTEMD),
+    # sipnab's capture and its forwarder, each under systemd beside the
+    # server, storing a call SIPp makes on the loopback interface. The image
+    # holds libpcap and SIPp; the page installs sipnab's package from its
+    # release, through the mirror.
+    Scenario("sipnab", "systemd", frozenset({"debian", "apt", "systemd"}), ("getting-started.md", "sipnab.md"), image=DOCS_SIPNAB),
     # A Let's Encrypt certificate in place of the self-signed one, once by
     # HTTP-01 and once by DNS-01, from Pebble (ACME_SETUP), under systemd,
     # whose unit the page's deploy hook restarts.

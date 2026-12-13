@@ -65,6 +65,10 @@ shows. `scripts/docs_test.py` runs them. See
 - [Add a second tenant](@/docs/second-tenant.md): a tenant made over the
   admin API, its key, its data kept apart, its retention period, and its
   removal.
+- [Store sipnab's calls](@/docs/sipnab.md): sipnab's capture and its
+  forwarder as systemd services, with a key that may only write, a test
+  call made with SIPp, the stored vCon read back, and the key replaced
+  without a gap.
 - [Browse vCons in a terminal](@/docs/tui.md): `vcon-server tui` on the
   server's machine or another one, each task with its screen, and every
   key, setting and message.
