@@ -1,0 +1,13 @@
+{
+  "payload": "eyJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5ZTBkMTZiYzI0IiwiY3JlYXRlZF9hdCI6IjIwMjYtMTAtMjNUMTI6MDA6MDBaIiwicGFydGllcyI6W3sidGVsIjoiKzE1NTU1NTUwMTAwIiwibmFtZSI6IkFsaWNlIn0seyJtYWlsdG8iOiJib2JAZXhhbXBsZS5jb20iLCJuYW1lIjoiQm9iIn1dfQ",
+  "signatures": [
+    {
+      "header": {
+        "alg": "RS256",
+        "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc24"
+      },
+      "protected": "eyJjdHkiOiJhcHBsaWNhdGlvbi92Y29uIn0",
+      "signature": "T8M1OLpOLMVM3e7F96MyxlWI1IEsYyLfYB4U-pv6ZYvOAaikkjPMK1Ixpw34KpQL0uHjm7_IYH9Cr183Zkwf1qbsoTt4v9jWul4IFbMq19W-4-sbKIKQojfuynuVTtl76o92Wkg-5L9XD390ym32FiDNHTI5oTFsiZ6RxCE8m6JoPMXNgE7YfIRRqCIapMFPEOSPwR3QMJFh-f4nmFqUHEIMUZcnVtzm8yP0MNJtG2NDm2jaTalbX9bowoRLbrobEyggt5kym2RzIJ52xBpgV6MaDSRdpkEzCQ232bnxbQti1s_-LOIB9F9dwDEtwV_E0NWRkQL8ZxdoKlQkAF5_Dg"
+    }
+  ]
+}

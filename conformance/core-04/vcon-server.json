@@ -1,0 +1,13 @@
+{
+  "implementation": "vcon-server",
+  "gaps": [
+    {
+      "id": "created-at-not-a-date",
+      "why": "created_at is checked for presence only; its value is stored as sent."
+    },
+    {
+      "id": "signed-without-chain",
+      "why": "A signed vCon's headers are not checked for x5c or x5u."
+    }
+  ]
+}

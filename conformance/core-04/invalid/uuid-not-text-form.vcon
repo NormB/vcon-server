@@ -1,0 +1,14 @@
+{
+  "uuid": "01a07da8c2bb83e5b9a2279e0d16bc14",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    }
+  ]
+}

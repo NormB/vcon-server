@@ -40,6 +40,7 @@ below open each page's source in the repository.
 - [The vcon library](../website/content/docs/library.md): Read, check and write vCons in your own Rust code with the vcon crate.
 - [Command line](../website/content/docs/command-line.md): Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server.
 - [Configuration](../website/content/docs/configuration.md): Every key of the configuration file, its default, and why the default is what it is.
+- [Conformance vectors](../website/content/docs/conformance.md): The vCons that test a reader of the vCon core draft: valid ones it must take, invalid ones it must refuse, each citing the draft's section, and how vcon-server answers each.
 
 ## Operating
 

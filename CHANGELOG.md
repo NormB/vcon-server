@@ -17,6 +17,13 @@ All notable changes to this project are recorded here. The format follows
     and decrypts nothing, as before.
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
+- **Conformance vectors for the vCon core draft: `conformance/core-04/`.**
+  - Effect: 31 valid and invalid vCons, each citing its section, with a
+    `manifest.json` that any implementation can run; CI runs them here.
+  - Limit: The three forms, gzip, uuid, created_at and critical only; two
+    invalid vectors are still stored, and the page lists them.
+  - Docs:
+    [Conformance vectors](https://vcon-server.com/docs/conformance/)
 
 - **Find and redo what a restore undid: `audit erasures-missing`.**
   - Effect: Lists the erasures, deletions, key revocations and exports made

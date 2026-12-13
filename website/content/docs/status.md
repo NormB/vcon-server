@@ -543,6 +543,11 @@ release holds yet. Release 0.4.25 does not have these:
   [Store sipnab's calls](@/docs/sipnab.md) runs sipnab's capture and its
   `--vcon-forward` forwarder with a key that may only write. It describes
   what 0.4.25 does; only the page is new.
+- **Conformance vectors for the vCon core draft.** `conformance/core-04/`
+  holds 31 vCons, valid and invalid, each citing its section of the core
+  draft, with a `manifest.json` any implementation can read; CI sends each
+  to the server's `POST /vcons`. See
+  [conformance vectors](@/docs/conformance.md).
 
 ## Being built
 
