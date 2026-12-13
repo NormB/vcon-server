@@ -1,7 +1,7 @@
 //! The algorithms core-04 recommends, behind the `aws-lc` feature: RS256,
 //! RSA-OAEP and A256CBC-HS512 (RFC 7518), checked against RFC 7515's
 //! example and by opening what they make. scripts/jose_interop.py checks
-//! the same output with joserfc, a JOSE library this crate does not use.
+//! the same output with jwcrypto, a JOSE library this crate does not use.
 #![cfg(feature = "aws-lc")]
 
 use std::collections::BTreeSet;
@@ -329,6 +329,58 @@ fn rsa_keys_under_2048_bits_are_refused() {
             .starts_with("RSA-OAEP: the public key is refused")),
         "RFC 7518 4.3: a 1024-bit recipient key"
     );
+}
+
+/// RSA keys at the largest size taken, 8192 bits, and one bit outside the
+/// sizes taken, 2048 to 8192 bits: PKCS #8 and SubjectPublicKeyInfo DER,
+/// made with OpenSSL (the 8193-bit modulus from a 4097-bit and a 4096-bit
+/// prime, since `openssl genpkey` rounds that size down). Read from files,
+/// since making an 8192-bit key took 85 s in a test.
+const RSA_2047_PKCS8: &[u8] = include_bytes!("fixtures/rsa/rsa-2047.pk8");
+const RSA_2047_SPKI: &[u8] = include_bytes!("fixtures/rsa/rsa-2047.spki");
+const RSA_8192_PKCS8: &[u8] = include_bytes!("fixtures/rsa/rsa-8192.pk8");
+const RSA_8192_SPKI: &[u8] = include_bytes!("fixtures/rsa/rsa-8192.spki");
+const RSA_8193_PKCS8: &[u8] = include_bytes!("fixtures/rsa/rsa-8193.pk8");
+const RSA_8193_SPKI: &[u8] = include_bytes!("fixtures/rsa/rsa-8193.spki");
+
+#[test]
+fn rsa_keys_one_bit_outside_2048_to_8192_are_refused() {
+    for (bits, pkcs8, spki) in [
+        (2047, RSA_2047_PKCS8, RSA_2047_SPKI),
+        (8193, RSA_8193_PKCS8, RSA_8193_SPKI),
+    ] {
+        let chain = Chain::X5u("https://example.com/chain.pem".to_owned());
+        let signer = Rs256::from_pkcs8(pkcs8, chain).map(|_| ());
+        assert!(
+            signer.is_err_and(|e| e
+                .to_string()
+                .starts_with("RS256: the private key is refused")),
+            "a {bits}-bit signing key"
+        );
+        let recipient = RsaOaep::from_spki(spki).map(|_| ());
+        assert!(
+            recipient.is_err_and(|e| e
+                .to_string()
+                .starts_with("RSA-OAEP: the public key is refused")),
+            "a {bits}-bit recipient key"
+        );
+    }
+}
+
+#[test]
+fn rsa_keys_of_8192_bits_sign_and_wrap() {
+    let signer = Rs256::from_pkcs8(RSA_8192_PKCS8, Chain::X5c(vec![CERT.to_vec()]))
+        .expect("an 8192-bit signing key is taken");
+    let signature = signer.sign(b"input").expect("a signature");
+    let signing = RsaKeyPair::from_pkcs8(RSA_8192_PKCS8).expect("the fixture");
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, signing.public_key().as_ref())
+        .verify(b"input", &signature)
+        .expect("it verifies");
+    let recipient = RsaOaep::from_spki(RSA_8192_SPKI).expect("an 8192-bit recipient key is taken");
+    let wrapped = recipient.encrypt_key(&[7; 64]).expect("a wrapped key");
+    let private = PrivateDecryptingKey::from_pkcs8(RSA_8192_PKCS8).expect("the fixture");
+    let private = OaepPrivateDecryptingKey::new(private).expect("an OAEP key");
+    assert_eq!(unwrap(&private, &wrapped), vec![7; 64], "it unwraps");
 }
 
 #[test]
