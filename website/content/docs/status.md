@@ -65,8 +65,9 @@ directory under `clients/` needs a row.
   keeps each version's sealed object, with path-style or virtual-hosted
   addressing, a key from a file or from the AWS credential chain, a private
   certificate authority, versioned buckets refused, and one data directory
-  for each bucket and prefix. The store's conformance suite and the how-to
-  run against RustFS 1.0.4 and MinIO RELEASE.2025-09-07T16-13-09Z in CI;
+  for each bucket and prefix. The store's conformance suite, the how-to and
+  the backup and restore how-to run against RustFS 1.0.4 and MinIO
+  RELEASE.2025-09-07T16-13-09Z in CI;
   AWS S3 is checked against its documented API only. See
   [keep vCons in an S3 bucket](@/docs/s3-storage.md).
 - **Parquet storage in the bucket**, from 0.4.0: the
@@ -78,7 +79,8 @@ directory under `clients/` needs a row.
   merged, and a merged file stays for a reader grace that a purge overrides.
   The files hold no clear column; queryable columns come from the export.
   The store's conformance suite
-  runs on it against RustFS and MinIO in CI, and the how-to against RustFS.
+  runs on it against RustFS and MinIO in CI, and the how-to and the backup
+  and restore how-to against RustFS.
   See [keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md).
 - **Parquet export**, from 0.4.0: `vcon-server export parquet` writes a
   copy of a tenant's kept versions as Parquet files, to a directory or a
@@ -246,7 +248,8 @@ directory under `clients/` needs a row.
   backups, restores and key rotation. CI runs every step of the
   [how-to guides](@/docs/how-to.md) on each change, in fresh Debian 13 and
   Fedora 44 containers with the server in the foreground, and on Debian 13
-  under systemd.
+  under systemd; the backup and restore how-to also with the objects in a
+  MinIO bucket and in Parquet files in a RustFS bucket.
 - **Fuzzing.** Every parser of outside input has a
   [fuzz target](@/docs/development.md#fuzzing), run in CI and by
   ClusterFuzzLite.

@@ -47,7 +47,10 @@ has it, before the purge is done.
   [packed versions without the table](#packed-versions-without-the-table)):
   without it the server would pack no more, and its start would no longer
   refuse a bucket with Object Lock or versioning, either of which keeps the
-  bytes of a pack file that a purge rewrote.
+  bytes of a pack file that a purge rewrote. A
+  [backup](@/docs/backup-and-restore.md#objects-in-an-s3-bucket) holds each
+  packed version as an object file, and a server restored from it keeps its
+  objects in the data directory.
 
 This page was run on Debian 13 under systemd, after
 [keep vCons in an S3 bucket](@/docs/s3-storage.md) with RustFS 1.0.4 and

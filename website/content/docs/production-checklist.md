@@ -57,21 +57,23 @@ Evidence:
 
 **State:** Partly done.
 
-CI follows the backup how-to on a live server whose objects are in the
-data directory: it backs the data directory up, changes it, restores the
-backup, checks the restored copy and serves it. A test takes a backup while
-vCons are being written, checks it and serves it.
+CI follows the backup how-to on a live server three times: with its
+objects in the data directory, in a MinIO bucket, and packed in Parquet
+files in a RustFS bucket. Each time it backs the data directory up, changes
+it, restores the backup with the objects in the data directory, checks the
+restored copy, serves it and reads the page's vCon back byte for byte. A
+test takes a backup while vCons are being written, checks it and serves it.
 
-Left: the same in CI with the objects in an S3 bucket, with Parquet
-storage and with the catalogs in PostgreSQL; a backup taken before a
-master key rotation; a backup made by the previous release; and, in each,
-a comparison of every restored vCon with what was stored.
+Left: the same in CI with the catalogs in PostgreSQL; a backup taken
+before a master key rotation; a backup made by the previous release; and,
+in each, a comparison of every restored vCon with what was stored.
 
 Evidence:
 
 - [restore the data directory](@/docs/backup-and-restore.md#restore-the-data-directory)
 - [objects in an S3 bucket](@/docs/backup-and-restore.md#objects-in-an-s3-bucket),
-  which CI does not run yet
+  which CI runs in its scenarios `s3` (RustFS, Parquet storage) and
+  `s3-minio`
 - CI job `docs` in
   [ci.yml](https://github.com/NormB/vcon-server/blob/main/.github/workflows/ci.yml),
   which runs each how-to against a live server

@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The backup how-to restores a server whose objects are in a bucket.**
+  - Effect: A step takes the `[storage]` tables out before the restored
+    server starts; CI runs it with MinIO, and with Parquet storage on RustFS.
+  - Docs: [Back up and
+    restore](https://vcon-server.com/docs/backup-and-restore/#restore-the-data-directory)
+
 ## [0.4.25] - 2026-12-12
 
 ### Added

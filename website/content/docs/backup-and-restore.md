@@ -17,7 +17,11 @@ the data directory and shows what the restore brings back.
 rotation does to old backups.
 
 CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer.
+[getting started](@/docs/getting-started.md), and checks each answer. It
+runs them again on a server whose objects are in an S3 bucket: in MinIO,
+after [keep vCons in an S3 bucket](@/docs/s3-storage.md), and packed in
+Parquet files in RustFS, after
+[keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md).
 
 ## Before you start
 
@@ -158,13 +162,36 @@ sudo kill -TERM "$(pidof vcon-server)"
 while pidof vcon-server >/dev/null; do sleep 0.2; done
 ```
 
-Move the current data directory aside, copy the backup into its place, and
-check it before starting. `cp -a`, run as root, keeps the files' owner and
-modes:
+Move the current data directory aside and copy the backup into its place.
+`cp -a`, run as root, keeps the files' owner and modes:
 
 ```sh
 sudo mv /var/lib/vcon-server /var/lib/vcon-server.old
 sudo cp -a "$BACKUP" /var/lib/vcon-server
+```
+
+With the objects in an S3 bucket, the backup holds them as files in the
+data directory, and holds no claim on the bucket (see
+[objects in an S3 bucket](#objects-in-an-s3-bucket)). Take the `[storage]`
+table and the tables under it out of the configuration, so the restored
+server reads its objects from the data directory. On
+[keep vCons in an S3 bucket](@/docs/s3-storage.md#add-the-storage-table)
+they are the last tables of the file, so this removes them and every line
+after them:
+
+<!-- docs-test: only s3 -->
+```sh
+sudo sed -i '/^\[storage/,$d' $CONFIG
+sudo grep -q '^\[storage' $CONFIG || echo "no storage table"
+```
+
+```text
+no storage table
+```
+
+Check the restored data directory before starting:
+
+```sh
 sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
 ```
 
@@ -204,15 +231,17 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 ## What the restore brings back
 
 The data directory is as it was when the backup was taken. The vCon deleted
-after the backup is back, and **the key revoked after the backup is valid
-again**:
+after the backup is back, byte for byte, and **the key revoked after the
+backup is valid again**:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+curl -sS -o restored.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+cmp restored.vcon backup.vcon && echo "the same bytes"
 ```
 
 ```text
 200
+the same bytes
 ```
 
 Revoke such a key again at once. The admin log records each revocation as
@@ -333,8 +362,9 @@ runs.
 ## Objects in an S3 bucket
 
 This section applies to a server whose objects are in an S3 bucket (see
-[keep vCons in an S3 bucket](@/docs/s3-storage.md)). CI runs the steps above
-with the objects in the data directory only.
+[keep vCons in an S3 bucket](@/docs/s3-storage.md)), packed in Parquet files
+or not. CI runs the steps above with the objects in the data directory, in
+a MinIO bucket, and in Parquet files in a RustFS bucket.
 
 - **`backup` copies the objects out of the bucket.** It writes the same
   layout as for local objects: each object a copied catalog names is read
@@ -344,6 +374,10 @@ with the objects in the data directory only.
   objects; any other error from the bucket stops `backup` with exit 1. A
   version whose object is missing from the bucket makes `backup` copy that
   tenant again, as a purge during the copy does.
+- **A packed version is copied as an object file.** With
+  [Parquet storage](@/docs/parquet-storage.md), `backup` reads each packed
+  version's row from its Parquet file and writes it as a file in
+  `objects/`. The backup's catalogs name no Parquet file.
 - **The backup holds no `storage.claim`.** A server started from a restored
   backup with the same `[storage]` table refuses the prefix, with
   [the prefix holds objects but no claim](@/docs/s3-storage.md#the-prefix-holds-objects-but-no-claim)
@@ -351,10 +385,12 @@ with the objects in the data directory only.
   This is on purpose: its start-up recovery would remove every object of a
   version stored after the backup.
 - **Restore it with the objects in the data directory.** Restore the backup
-  as above, and leave the `[storage]` table out of the configuration: the
-  restored server reads its objects from the files the backup wrote. Moving
-  them into a bucket again is a change of storage, which vcon-server has no
-  command for.
+  as above, and take the `[storage]` table out of the configuration, as
+  [restore the data directory](#restore-the-data-directory) does: the
+  restored server reads its objects from the files the backup wrote. To
+  keep them in a bucket again, move them with
+  [`storage move-objects`](@/docs/s3-storage.md#move-objects-stored-in-the-data-directory)
+  to an empty bucket or prefix.
 - **A copy of the bucket made by the storage service** (replication, a
   snapshot, versioning) is not a vcon-server backup: it has no catalog, so
   nothing in it opens without one. It also keeps the bytes of every version
