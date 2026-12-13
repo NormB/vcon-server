@@ -1,6 +1,7 @@
 //! The server's metrics, which `GET /metrics` serves in Prometheus's text
-//! format (website/content/docs/metrics.md): the erasures this process
-//! answered, by outcome, and each tenant's purges, read from its audit log.
+//! format (website/content/docs/http-api.md, section Metrics): the erasures
+//! this process answered, by outcome, and each tenant's purges, read from
+//! its audit log.
 //!
 //! The erasure counts are this process's, from its start. The purge counts
 //! are read from the catalogs, as `check` reads them, so they hold across
@@ -255,5 +256,29 @@ mod tests {
             .purges::<()>(|| panic!("read again within READ_AGAIN"))
             .expect("the kept reading");
         assert_eq!(again, first, "the same reading");
+    }
+
+    /// A reading as old as [`READ_AGAIN`] is not served again: the next
+    /// scrape reads the catalogs.
+    #[test]
+    fn a_reading_a_minute_old_is_read_again() {
+        let metrics = Metrics::default();
+        metrics
+            .purges::<()>(|| Ok(purges()))
+            .expect("the first reading");
+        let a_minute_ago = Instant::now()
+            .checked_sub(READ_AGAIN)
+            .expect("the host has run a minute");
+        metrics
+            .purges
+            .lock()
+            .expect("the lock")
+            .as_mut()
+            .expect("the reading kept")
+            .0 = a_minute_ago;
+        let read = metrics
+            .purges::<()>(|| Ok(Purges::default()))
+            .expect("the second reading");
+        assert_eq!(*read, Purges::default(), "read again, not the kept one");
     }
 }

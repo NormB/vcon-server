@@ -41,9 +41,10 @@ All notable changes to this project are recorded here. The format follows
   - Effect: Prometheus text format: erasures by outcome, and each tenant's
     purges, those rotated and those awaiting a key rotation.
   - Do: Make a scraper's key with `key create --operator --scope metrics`;
-    it reaches this route and nothing else.
+    it reaches this route and no admin route or vCon.
   - Limit: Erasure counts are per process; purge counts are read at most
-    once a minute; release 0.4.25 cannot read a `metrics` key.
+    once a minute; release 0.4.25 cannot open the data this release has
+    opened.
   - Docs: [Metrics](https://vcon-server.com/docs/http-api/#metrics)
 
 ### Changed

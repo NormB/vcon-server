@@ -42,9 +42,12 @@ from the tenant key by HKDF-SHA256 with no salt and the info
 `vcon-server/v1 party fingerprint`, is never stored, and its id is the
 first 8 bytes of its SHA-256. Canonical JSON has no white space, the
 members of each object sorted by the bytes of their names, strings with
-only `"`, `\` and the control characters escaped, and numbers as the
-shortest text that reads back as the same number. So the same party gives
-the same fingerprint however its text was spaced or ordered.
+only `"`, `\` and the control characters escaped, an integer that fits in
+64 bits as its decimal digits, and any other number as the shortest text
+that reads back as the same double. So the same party gives the same
+fingerprint however its text was spaced or ordered, but `1` and `1.0` are
+two texts (`1.0` and `1e0` are one), and a party whose numbers were
+rewritten in another form has another fingerprint.
 
 Without the tenant key the fingerprint names no one: a party cannot be
 found from it, nor tried against it. With the key, `vcon-server audit
