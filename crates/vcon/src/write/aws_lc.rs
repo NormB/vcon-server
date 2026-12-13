@@ -219,9 +219,10 @@ impl ContentEncrypter for A256CbcHs512 {
     }
 
     fn seal(&self, cek: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Sealed, CryptoError> {
-        let mut iv = [0; IV_LEN];
-        fill(&mut iv).map_err(|_| no_random())?;
-        seal_with_iv(cek, iv, plaintext, aad)
+        // AWS-LC draws the vector itself, so no buffer of zeros stands in
+        // for it first.
+        let iv = FixedLength::<IV_LEN>::new().map_err(|_| no_random())?;
+        seal_with_iv(cek, *iv.as_ref(), plaintext, aad)
     }
 }
 
