@@ -37,3 +37,10 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbo
 FROM systemd-base AS postgres
 RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql >/dev/null \
  && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list /etc/apt/sources.list.d/*
+
+# The sipnab scenario (sipnab.md): libpcap, which sipnab's Debian package
+# depends on, and SIPp, which makes the page's test call. The page installs
+# sipnab's own package from its GitHub release, through the runner's mirror.
+FROM systemd-base AS sipnab
+RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libpcap0.8t64 sip-tester >/dev/null \
+ && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list /etc/apt/sources.list.d/*

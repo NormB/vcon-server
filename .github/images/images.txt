@@ -10,6 +10,7 @@ ci-docs-debian    docs-debian.Dockerfile    foreground
 ci-docs-systemd   docs-debian.Dockerfile    systemd
 ci-docs-acme      docs-debian.Dockerfile    acme
 ci-docs-postgres  docs-debian.Dockerfile    postgres
+ci-docs-sipnab    docs-debian.Dockerfile    sipnab    unpublished
 ci-docs-fedora    docs-fedora.Dockerfile    -
 ci-release-build  release-build.Dockerfile  -
 ci-smoke-debian12     smoke-debian12.Dockerfile     -
