@@ -19,10 +19,13 @@ refs=""
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue              # deleting a ref: nothing outgoing
+  # The commits the remote lacks. A branch rebased onto a main that gained
+  # another pull request's merge, which GitHub made and no allowed key
+  # signs, sends only its own commits: that merge is on the remote already.
   if [ "$remote_sha" = "$zero" ]; then
-    range=("$local_sha" --not "--remotes=$remote")    # new ref: commits the remote lacks
+    range=("$local_sha" --not "--remotes=$remote")    # new ref
   else
-    range=("$remote_sha..$local_sha")
+    range=("$local_sha" --not "$remote_sha" "--remotes=$remote")
   fi
   # Captured first, so a failing rev-list stops the push instead of
   # silently yielding no commits to check.

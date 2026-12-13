@@ -166,6 +166,22 @@ why='cannot list the commits going to' expect refuse "force push over commits ne
 git fetch -q origin
 git reset -q --hard origin/main
 
+# A branch rebased onto a main that gained a commit made elsewhere and
+# signed by no allowed key (GitHub's merge of another pull request), then
+# pushed with force: that commit is on the remote already, so only the
+# branch's own commits go out. On 2026-12-12 the hook refused such a push.
+git checkout -q -b rebased
+commit -S
+expect accept "a topic branch" origin rebased
+(cd "$work/other" && git -c user.name="Test User" -c user.email="test@example.com" commit -q --allow-empty --no-gpg-sign -m "Merged elsewhere" && git push -q --no-verify origin main)
+git fetch -q origin
+git -c commit.gpgSign=true rebase -q origin/main
+expect accept "a branch rebased onto a main that gained a commit made elsewhere" --force-with-lease origin rebased
+git commit -q --allow-empty --no-gpg-sign -m "Unsigned on the rebased branch"
+why='has no good signature from an allowed signer' expect refuse "an unsigned commit on a rebased branch" --force-with-lease origin rebased
+git checkout -q main
+git reset -q --hard origin/main
+
 # The hook tests: run once a push changes a file they read, never otherwise.
 # called <names...>: the stand-ins that ran since the last check, in order.
 called() {
