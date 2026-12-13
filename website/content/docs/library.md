@@ -127,6 +127,37 @@ Signing (a JWS) and encrypting (a JWE) take a `Signer`, or a
 examples are in the
 [`vcon::write` documentation](https://docs.rs/vcon/latest/vcon/write/).
 
+## Sign and encrypt with the draft's algorithms
+
+The core draft recommends `RS256` for the signature, `RSA-OAEP` for each
+recipient's copy of the content key and `A256CBC-HS512` for the content.
+On `main` and in no release yet, the crate's `aws-lc` feature, off by
+default, provides all three, made with AWS-LC:
+
+```toml
+[dependencies]
+vcon = { version = "0.4", features = ["aws-lc"] }
+```
+
+- `vcon::write::Rs256::from_pkcs8(key, chain)` signs with an RSA private
+  key in PKCS #8 DER, named in each signature's header by its certificate
+  chain (`x5c` or an https `x5u`).
+- `vcon::write::RsaOaep::from_spki(key)` wraps the content key for one
+  recipient, from an RSA public key in SubjectPublicKeyInfo DER.
+- `vcon::write::A256CbcHs512::new()` makes a new 64-byte content key and a
+  new initialization vector for each vCon.
+
+Each is one of the traits `sign` and `encrypt` take. An RSA key under 2048
+bits, or over 8192, is refused when it is loaded. These are the only part
+of the crate that draws random numbers. Reading is unchanged:
+`vcon::read::inspect` reads the signed and encrypted forms whatever their
+algorithms, and verifies or decrypts nothing.
+
+CI checks the output with [jwcrypto](https://github.com/latchset/jwcrypto),
+a JOSE library this crate does not use: it verifies each signature, opens
+each recipient's copy of the encrypted vCon, and refuses each with one byte
+changed.
+
 The whole API, with each `Rejection` and what causes it, is on
 [docs.rs](https://docs.rs/vcon). The crate's page is
 [crates.io/crates/vcon](https://crates.io/crates/vcon).

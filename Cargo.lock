@@ -3910,6 +3910,7 @@ dependencies = [
 name = "vcon"
 version = "0.4.25"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "flate2",
  "proptest",

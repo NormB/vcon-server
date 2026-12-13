@@ -1381,6 +1381,43 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   `scripts/test_api_fuzz.py`, run by the commit hook, tests the rules and
   the hooks without schemathesis.
 
+### The JOSE cross-check
+
+- **Purpose.** The `vcon's JOSE algorithms, checked with jwcrypto` job of
+  `.github/workflows/ci.yml` lints and tests the `vcon` crate's `aws-lc`
+  feature (`RS256`, `RSA-OAEP`, `A256CBC-HS512`), which the default build
+  leaves out, and checks what it writes with
+  [jwcrypto](https://github.com/latchset/jwcrypto), a JOSE library the
+  crate does not use.
+- **What it runs.** `scripts/jose_interop.py run` makes an RS256 key with
+  a certificate and two RSA-OAEP recipient keys, runs the crate's
+  `jose_interop` example on them, and checks with jwcrypto: each signature
+  verifies under the certificate's key, with a payload that is the vCon;
+  jwcrypto's own RS256 of the same input is the same bytes; each
+  recipient's key opens the encrypted vCon to the signed one; and each
+  output with one byte changed is refused. joserfc is not used: it reads
+  no JWE without a `protected` member, and the draft's encrypted form has
+  none.
+- **Prerequisites.** Python 3.12 and the pinned jwcrypto tree: every
+  package by version and sha256 in `scripts/jose-requirements.txt`
+  (Dependabot's `pip` entry for `/scripts` proposes its updates).
+- **Steps.** From the top of the clone:
+
+  ```sh
+  python3 -m venv .jose
+  .jose/bin/pip install --require-hashes --no-deps --only-binary :all: -r scripts/jose-requirements.txt
+  cargo build --locked -p vcon --features aws-lc --example jose_interop
+  .jose/bin/python -I scripts/jose_interop.py run target/debug/examples/jose_interop
+  ```
+
+- **Verify.** Each output prints `jose_interop: <file>: jwcrypto agrees`,
+  exit 0.
+- **Troubleshoot.** Exit 1 names each output and the check it failed; a
+  failure is a defect of the crate until a test in
+  `crates/vcon/tests/write_aws_lc.rs` shows otherwise. Exit 2: the example
+  did not run. `scripts/test_jose_interop.py`, run by the commit hook,
+  tests the rules without jwcrypto.
+
 ### Runner images
 
 Every job names a fixed runner image: `ubuntu-24.04`, or

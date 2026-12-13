@@ -71,6 +71,7 @@ CI_ONLY = {
     "scripts/perf_gate.py measure":"runs eight release servers under valgrind (x86_64 counts; the baseline is CI's arch); the hook runs scripts/test_perf_gate.py, which tests every rule",
     "scripts/perf_gate.py compare": "compares the counts `measure` wrote in the same job with the baseline; the hook runs scripts/test_perf_gate.py, which tests the comparison",
     "scripts/api_fuzz.py run": "runs the pinned schemathesis against a live server for each key; the hook runs scripts/test_api_fuzz.py, which tests every rule and the hooks",
+    "scripts/jose_interop.py run": "needs the Python packages of scripts/jose-requirements.txt and a build of the vcon crate's jose_interop example; the hook runs scripts/test_jose_interop.py, which tests its rules",
     "scripts/docs_test.py run": "runs a how-to scenario in a container, against a built server",
     # The test suites: CI's job "fmt, clippy, tests" runs them on every pull
     # request and CI success needs it. The hook ran them too until the gate

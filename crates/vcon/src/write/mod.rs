@@ -4,7 +4,10 @@
 //! with the same form, gzip flag and uuid.
 //!
 //! The module does no I/O, reads no clock and draws no random numbers: the
-//! caller passes every time and uuid. What core-04 requires of an object
+//! caller passes every time and uuid. The exception is behind the `aws-lc`
+//! feature: `Rs256`, `RsaOaep` and `A256CbcHs512`, the algorithms core-04
+//! recommends for the signed and encrypted forms, draw their keys and
+//! vectors from the operating system. What core-04 requires of an object
 //! is an argument of its constructor, and a closed set of values is an
 //! enum; everything else is checked when the vCon is written, and a
 //! refusal names the JSON path of the object at fault.
@@ -59,9 +62,13 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+#[cfg(feature = "aws-lc")]
+mod aws_lc;
 mod emit;
 mod jose;
 
+#[cfg(feature = "aws-lc")]
+pub use aws_lc::{A256CbcHs512, Rs256, RsaOaep};
 use emit::{Node, Obj};
 pub use jose::{
     Chain, Compression, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing,

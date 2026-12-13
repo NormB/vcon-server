@@ -108,8 +108,6 @@ first for production, needs.
   [the limits of the preview](@/docs/postgres-catalog.md#the-limits-of-the-preview)).
   Several servers on one database is
   [an item of the 1.0 checklist](@/docs/production-checklist.md#several-servers-on-one-postgresql-database).
-- **The draft's recommended algorithms** for `vcon::write` (RS256,
-  RSA-OAEP and A256CBC-HS512), as an option of the `vcon` crate.
 
 ## Not planned
 

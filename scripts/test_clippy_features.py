@@ -489,7 +489,7 @@ class Repository(unittest.TestCase):
         selections = sorted(" ".join(args[args.index("--locked") + 1 :]) for _, args in rows)
         self.assertEqual(
             selections,
-            ["--features backend-tests", "--features postgres", "--features postgres,backend-tests", "--no-default-features"],
+            ["--features aws-lc", "--features backend-tests", "--features postgres", "--features postgres,backend-tests", "--no-default-features"],
         )
 
 

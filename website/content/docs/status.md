@@ -32,6 +32,7 @@ directory under `clients/` needs a row.
 | Feature | Status | Code |
 |---|---|---|
 | Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
+| The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/aws_lc.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
@@ -500,6 +501,18 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.25 does not have these:
+
+- **The draft's recommended algorithms in the `vcon` library.** The
+  `aws-lc` cargo feature of the `vcon` crate, off by default, signs with
+  `RS256` and encrypts with `RSA-OAEP` and `A256CBC-HS512` in
+  `vcon::write`, made with AWS-LC; CI checks the output with jwcrypto, a
+  JOSE library the crate does not use. See
+  [sign and encrypt with the draft's algorithms](@/docs/library.md#sign-and-encrypt-with-the-draft-s-algorithms).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
@@ -513,9 +526,6 @@ once, for every entry here:
   0.4.6 on it serves (see [the PostgreSQL catalog preview](#the-postgresql-catalog-preview)). `vcon-server migrate` makes the schema, with every
   table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 16 and 18 in CI, and its how-to against Debian 13's PostgreSQL 17. See
   [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md).
-- **The draft's recommended algorithms** for `vcon::write` (RS256,
-  RSA-OAEP and A256CBC-HS512) as an option of the `vcon` crate, and a check
-  of its output with another JOSE library, for a release after vcon 0.4.0.
 - **Review:** a review of the code against its design, a review of every
   feature against its tests, and a full fault-injection run.
 
