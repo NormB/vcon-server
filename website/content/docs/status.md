@@ -534,10 +534,10 @@ release holds yet. Release 0.4.25 does not have these:
   awaiting one. Make the key with
   `vcon-server key create --operator --scope metrics`. Each scrape is
   counted in the admin log as action `metrics`, one record per key, status
-  and minute. Release 0.4.25 reads the scope `metrics` as damage: it
-  answers such a key 503, and its `key list` with no `--tenant` fails while
-  the key's row is kept, revoked or not. Go back to 0.4.25 from the copy of
-  the data directory taken before the first such key was made. See
+  and minute. Release 0.4.25 never reads such a key: it refuses the
+  catalogs this release has opened (schema version 17, PostgreSQL 22), so
+  go back to 0.4.25 from the copy of the data directory, or the dump of the
+  database, taken before the upgrade. See
   [metrics](@/docs/http-api.md#metrics).
 
 ## Being built

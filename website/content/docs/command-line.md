@@ -109,8 +109,9 @@ counter `check` reports as differing. See
 A token is printed once and never again; the server keeps only its hash.
 `key create --operator` is the only way to make an operator key, which is
 what the admin routes need. With `--scope metrics` the key holds `metrics`
-alone, which reaches [`GET /metrics`](@/docs/http-api.md#metrics) and no
-other route; an operator key holds `admin` or `metrics`, one of them.
+alone, which reaches [`GET /metrics`](@/docs/http-api.md#metrics) and,
+of the other routes, only those any valid key reaches; an operator key
+holds `admin` or `metrics`, one of them.
 `key list` without `--tenant` lists every key, operator keys included
 (their `tenant` is `null`).
 

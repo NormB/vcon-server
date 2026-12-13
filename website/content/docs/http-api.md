@@ -675,8 +675,10 @@ minute. A health check that cannot be counted is answered as unhealthy.
 A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
 metric holds a uuid, a party or any content of a vCon.
 
-- **The key.** An operator key that holds `metrics` holds nothing else,
-  and reaches this route alone: no `/admin/` route and no vCon. It is made
+- **The key.** An operator key that holds `metrics` holds nothing else.
+  It reaches this route and the routes any valid key reaches
+  (`GET /health`, `GET /key`, `GET /openapi.json`, and `POST /mcp`, which
+  lists it no tool): no `/admin/` route and no vCon. It is made
   on the server's host only, with
   `vcon-server key create --operator --scope metrics --label <label>`. A
   key without the scope, an `admin` key and every tenant key included, gets

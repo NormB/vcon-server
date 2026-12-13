@@ -394,6 +394,77 @@ fn a_deletion_and_a_key_revocation_after_the_backup_are_listed_as_undone() {
     );
 }
 
+#[test]
+fn an_erasure_of_a_vcon_the_restored_data_holds_deleted_is_missing_and_refused() {
+    let s = setup();
+    let store = s.store(&s.config);
+    stored(&store, FIRST, &alice_and_bob(), false);
+    store
+        .delete(
+            &caller(),
+            uuid(FIRST),
+            Retention::parse("1y").expect("a period"),
+        )
+        .expect("deleted");
+    let restored = s.backup();
+    let version = store.restore(&caller(), uuid(FIRST)).expect("restored");
+    erase(&store, uuid(FIRST), version, 0);
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    let (lines, done) = missing(&restored, request);
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["vcon"], &e["missing"], &e["applied"]),
+        (&json!("deleted"), &json!(true), &json!(false)),
+        "a deleted vCon keeps its versions, Alice's among them, until its purge: {e}"
+    );
+    assert!(
+        e["refused"]
+            .as_str()
+            .is_some_and(|why| why.contains("deleted")),
+        "an erasure refuses a deleted vCon: {e}"
+    );
+    assert!(
+        matches!(done, Err(CommandError::RestoreUndid(1))),
+        "still undone: {done:?}"
+    );
+}
+
+#[test]
+fn a_refused_erasure_after_the_backup_is_not_run_again() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let version = stored(&store, SECOND, &alice_and_bob(), true);
+    let restored = s.backup();
+    store
+        .erase_party(
+            &caller(),
+            uuid(SECOND),
+            version,
+            1,
+            false,
+            Quota::default(),
+            LIMIT,
+        )
+        .expect_err("Bob shares a dialog with Alice");
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    request.trust_index = true;
+    request.erase_shared = true;
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "nothing undone: {done:?} {lines:?}");
+    assert!(
+        of(&lines, "erase_party").is_empty(),
+        "a refusal erased nothing, so there is nothing to run again: {lines:?}"
+    );
+    assert_eq!(counts(&lines)["erasures"], 0, "{lines:?}");
+    assert_eq!(
+        parties(&s, &restored, uuid(SECOND))[1]["name"],
+        "Bob",
+        "Bob is not erased"
+    );
+}
+
 // What must be refused.
 
 #[test]
