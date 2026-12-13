@@ -12,6 +12,8 @@ use uuid::Uuid;
 use vcon::read::{Limits, inspect};
 
 use super::Request;
+use crate::audit::chain::{hex, leaf_hash};
+use crate::audit::{Log as AuditLog, lines};
 use crate::clock::SystemClock;
 use crate::commands::{Command, CommandError, Log, run};
 use crate::config::Config;
@@ -518,17 +520,23 @@ fn apply_refuses_a_party_whose_fingerprint_is_not_the_record_s() {
 }
 
 /// The export at `log` with every `fingerprint` taken off, as a release
-/// before fingerprints wrote it.
-fn without_fingerprints(log: &Path) -> PathBuf {
+/// before fingerprints wrote it: each leaf is that of the record without
+/// it, so the chain holds.
+fn without_fingerprints(log: &Path, tenant: &str) -> PathBuf {
+    let tenant = TenantId::parse(tenant).expect("an id");
     let text = std::fs::read_to_string(log).expect("the export");
     let old: String = text
         .lines()
         .map(|line| {
             let mut record: Value = serde_json::from_str(line).expect("JSON");
-            record
-                .as_object_mut()
-                .expect("an object")
-                .remove("fingerprint");
+            let object = record.as_object_mut().expect("an object");
+            object.remove("fingerprint");
+            let mut parsed = lines::parse(line).expect("a line").remove(0);
+            parsed.fingerprint = None;
+            if let Some(n) = parsed.n {
+                let leaf = leaf_hash(AuditLog::Tenant(tenant), n, &parsed.record());
+                object.insert("leaf".to_owned(), hex(&leaf).into());
+            }
             format!("{record}\n")
         })
         .collect();
@@ -541,7 +549,7 @@ fn without_fingerprints(log: &Path) -> PathBuf {
 fn apply_refuses_a_record_with_no_fingerprint_unless_the_index_is_trusted() {
     let s = setup();
     let (restored, log) = lost_one(&s);
-    let old = without_fingerprints(&log);
+    let old = without_fingerprints(&log, &s.tenant);
     let mut request = s.request(&old);
     request.apply = true;
     let (lines, done) = missing(&restored, request.clone());
@@ -558,9 +566,14 @@ fn apply_refuses_a_record_with_no_fingerprint_unless_the_index_is_trusted() {
         "it says why, and what to add: {e}"
     );
     assert!(done.is_err(), "still missing: {done:?}");
-    assert!(
-        records(&s, &restored, "erase_party").is_empty(),
-        "nothing was asked of the store, so nothing was recorded"
+    let refusals: Vec<_> = records(&s, &restored, "erase_party")
+        .iter()
+        .map(|r| (r["actor"].clone(), r["status"].clone(), r["target"].clone()))
+        .collect();
+    assert_eq!(
+        refusals,
+        vec![(json!("restore"), json!(409), json!(format!("{FIRST}/0")))],
+        "the refusal is recorded as the store records its own"
     );
     request.trust_index = true;
     let (lines, done) = missing(&restored, request);
@@ -682,6 +695,54 @@ fn a_log_that_shares_no_record_with_the_restored_one_is_refused() {
     assert!(
         matches!(done, Err(CommandError::NoSharedRecord)),
         "the wrong tenant's log, or another directory's: {done:?}"
+    );
+}
+
+/// The export at `log`, each line passed through `change`, written beside
+/// it as `name`; a line `change` answers None for is left out.
+fn changed(log: &Path, name: &str, change: impl Fn(Value) -> Option<Value>) -> PathBuf {
+    let text = std::fs::read_to_string(log).expect("the export");
+    let out: String = text
+        .lines()
+        .filter_map(|line| change(serde_json::from_str(line).expect("JSON")))
+        .map(|record| format!("{record}\n"))
+        .collect();
+    let path = log.with_file_name(name);
+    std::fs::write(&path, out).expect("written");
+    path
+}
+
+#[test]
+fn an_export_whose_chain_does_not_hold_is_refused() {
+    let s = setup();
+    let (restored, log) = lost_one(&s);
+    let erasure = records(&s, &s.config, "erase_party")[0]["seq"].clone();
+    let retargeted = changed(&log, "retargeted.jsonl", |mut r| {
+        if r["seq"] == erasure {
+            r["target"] = json!(format!("{SECOND}/0"));
+        }
+        Some(r)
+    });
+    let purge = records(&s, &s.config, "purge")[0]["seq"].clone();
+    let cut = changed(&log, "cut.jsonl", |r| (r["seq"] != purge).then_some(r));
+    for (what, path) in [
+        ("a record changed", retargeted),
+        ("a record taken out", cut),
+    ] {
+        let mut request = s.request(&path);
+        request.apply = true;
+        request.trust_index = true;
+        let (lines, done) = missing(&restored, request);
+        assert!(
+            matches!(&done, Err(CommandError::LogFile { why, .. }) if why.contains("hash chain")),
+            "{what}: {done:?}"
+        );
+        assert!(lines.is_empty(), "{what}: nothing reported: {lines:?}");
+    }
+    assert_eq!(
+        parties(&s, &restored, uuid(FIRST))[0]["name"],
+        "Alice",
+        "nothing erased"
     );
 }
 

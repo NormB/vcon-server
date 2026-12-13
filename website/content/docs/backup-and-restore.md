@@ -339,10 +339,29 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   again only with `--trust-index`, after you have read the restored vCon
   and found the person meant at that index. So is a fingerprint made under
   a tenant key rotated between the backup and the erasure.
+- **The export must be the log, whole.** The command checks the export's
+  hash chain before it reads a record: each record's `leaf`, each place
+  from the first, and, up to the newest record the restored log still
+  holds, the restored log's own records. An export changed, with a record
+  taken out, cut at its start, or of another tenant is refused with
+  `its hash chain breaks at place <n>`, and nothing is run. An export cut
+  at its end cannot be told from a log that ended there: export the log
+  just before the restore.
 - **The erasure's refusals stay.** A legal hold, a signed or encrypted
   vCon, an `amended` member, and a part shared with another party are
   refused as the route refuses them, and recorded. The record does not say
   whether the erasure allowed shared parts, so `--erase-shared` says it.
+  A refusal of the fingerprint check is recorded the same way: an
+  `erase_party` record of the actor `restore` with status 409.
+- **A party whose fingerprint differs stays in the report.** The command
+  cannot tell whether the person erased is in the restored vCon under
+  other details, so it counts the record as undone on every run. Read the
+  party at that index: if it is the person meant, erase it with
+  `POST /vcons/{uuid}/erase-party`, and the next run finds it erased. If it
+  is not, nothing of that person is left to erase there; run again with
+  `--since` a time after that record, which leaves out every record before
+  that time, so take it from the line of the record and check the lines
+  before it first.
 - **Then complete the purge again.** Rotate the keys and destroy the old
   backups as [per-party erasure](@/docs/per-party-erasure.md#backups-exports-and-replicas)
   says. [Erase one party's data](@/docs/erase-party.md#run-the-erasure-again-after-a-restore)
