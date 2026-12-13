@@ -355,6 +355,14 @@ impl Tenants {
         Ok(keys)
     }
 
+    /// Whether key `id` is revoked: None for a key the registry does not
+    /// hold. Read for the server's own use and recorded nowhere, as
+    /// `audit erasures-missing` reads what a restore undid.
+    pub fn key_revoked(&self, id: KeyId) -> Result<Option<bool>, TenantError> {
+        let row = self.registry.snapshot()?.key(id)?;
+        Ok(row.map(|row| row.revoked_at.is_some()))
+    }
+
     /// Revokes a key; revoking it again changes nothing.
     pub fn revoke_key(&self, who: Actor, id: KeyId) -> Result<(), TenantError> {
         let mut tx = self.registry.immediate()?;

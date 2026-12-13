@@ -28,10 +28,18 @@ use crate::envelope::Key;
 /// each uuid's consent record to a tenant catalog's vcon table; version 15
 /// ([`RENEWED_VERSION`]) added when each uuid was last renewed; version 16
 /// ([`AUDIT_DETAIL_VERSION`]) added to every audit log the purpose and the
-/// signer a record may hold. A build
-/// refuses every version it does not know, so a catalog this build has
-/// opened is refused by release 0.4.22 and earlier.
-pub const SCHEMA_VERSION: i64 = AUDIT_DETAIL_VERSION;
+/// signer a record may hold; version 17 ([`AUDIT_FINGERPRINT_VERSION`])
+/// added to every audit log the fingerprint of the party an erasure
+/// erased. A build refuses every version it does not know, so a catalog
+/// this build has opened is refused by release 0.4.25 and earlier.
+pub const SCHEMA_VERSION: i64 = AUDIT_FINGERPRINT_VERSION;
+
+/// The schema version that added the fingerprint of the party an erasure
+/// erased, to every audit log: one column, NULL for every record there is
+/// (`FINGERPRINT_COLUMN` of the audit module). One constant, so the
+/// version can be renumbered in one place when another change takes this
+/// number first.
+pub const AUDIT_FINGERPRINT_VERSION: i64 = 17;
 
 /// The schema version that added the purpose and the signer of an audit
 /// record, to every audit log: four columns, NULL for every record there
@@ -602,6 +610,9 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             if (5..AUDIT_DETAIL_VERSION).contains(&from) && has("audit")? {
                 tx.execute_batch(crate::audit::DETAIL_COLUMNS)?;
             }
+            if (5..AUDIT_FINGERPRINT_VERSION).contains(&from) && has("audit")? {
+                tx.execute_batch(crate::audit::FINGERPRINT_COLUMN)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -841,6 +852,9 @@ mod v15_tests;
 
 #[cfg(test)]
 mod v16_tests;
+
+#[cfg(test)]
+mod v17_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

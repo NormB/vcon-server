@@ -174,8 +174,8 @@ fn recorded(conn: &Connection) {
 
 const ADDED: [&str; 3] = ["n", "leaf", "closes"];
 
-/// The columns of version 16, which follow them.
-const DETAIL: usize = 4;
+/// The columns of versions 16 and 17, which follow them.
+const DETAIL: usize = 5;
 
 // What must work.
 
@@ -187,7 +187,7 @@ fn a_version_12_registry_gains_the_three_columns_at_the_end() {
     assert_eq!(
         &audit[audit.len() - DETAIL - 3..audit.len() - DETAIL],
         ADDED,
-        "n, leaf, closes, before version 16's columns"
+        "n, leaf, closes, before the columns of versions 16 and 17"
     );
 }
 
@@ -198,7 +198,7 @@ fn a_version_12_tenant_catalog_gains_the_three_columns_at_the_end() {
     assert_eq!(
         &audit[audit.len() - DETAIL - 3..audit.len() - DETAIL],
         ADDED,
-        "n, leaf, closes, before version 16's columns"
+        "n, leaf, closes, before the columns of versions 16 and 17"
     );
 }
 

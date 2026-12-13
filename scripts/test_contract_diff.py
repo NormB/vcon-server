@@ -2015,13 +2015,14 @@ class AuditPasses(unittest.TestCase):
         d = json.loads(AUDIT_SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(cd.audit_changes(d, copy.deepcopy(d)), [], "contract/audit.json with itself")
 
-    def test_the_snapshot_in_the_tree_holds_the_fourteen_members(self):
+    def test_the_snapshot_in_the_tree_holds_the_fifteen_members(self):
         # The eight every release wrote, the hash tree's four (n, leaf,
-        # counted, closes), additive since schema version 13, and the two a
-        # record has only with a value (purpose, signer), additive since 16.
+        # counted, closes), additive since schema version 13, the two a
+        # record has only with a value (purpose, signer), additive since 16,
+        # and the erasure's fingerprint, additive since 17.
         d = json.loads(AUDIT_SNAPSHOT.read_text(encoding="utf-8"))
-        self.assertEqual(d["members"], ["action", "actor", "at", "closes", "count", "counted", "leaf", "n",
-                                        "purpose", "seq", "signer", "status", "target", "version"],
+        self.assertEqual(d["members"], ["action", "actor", "at", "closes", "count", "counted", "fingerprint",
+                                        "leaf", "n", "purpose", "seq", "signer", "status", "target", "version"],
                          "audit-log-records.md's A record table")
         self.assertIn("read", d["actions"], "the actions are there")
 

@@ -12,9 +12,11 @@ use super::{
     Caller, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io, kept,
     over_quota, state, version_row,
 };
+use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::{NewVersion, ObjectError, UsageChange};
 use crate::clock::nanos;
+use crate::envelope;
 use crate::erasure::{self, Refusal, Request};
 use crate::limits::Quota;
 
@@ -42,12 +44,41 @@ pub enum EraseError {
     /// The vCon cannot be rewritten: it is not one JSON object, or it has
     /// an `amended` member.
     Unsupported,
+    /// The party at the index is not the one the erasure being run again
+    /// erased: its fingerprint is not the record's ([`Store::reapply_erasure`]).
+    NotTheParty,
 }
 
 impl From<StoreError> for EraseError {
     fn from(error: StoreError) -> EraseError {
         EraseError::Store(error)
     }
+}
+
+/// Whether a uuid is live, as a restored data directory holds it
+/// ([`Store::look`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// No version of the uuid was ever stored here.
+    Absent,
+    /// The uuid was deleted, or purged.
+    Deleted,
+    /// The uuid is live, at this current version.
+    Live(VersionId),
+}
+
+/// The party at an index of a live vCon's version ([`Store::look_party`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartyAt {
+    /// The vCon is signed or encrypted: its parties are not read here, and
+    /// an erasure refuses it.
+    Sealed,
+    /// The body is not one JSON object, or has no party at the index.
+    NotFound,
+    /// The party is `{}`, as an erasure leaves it.
+    Erased,
+    /// A party, with its fingerprint under the tenant's key of now.
+    Present { fingerprint: String },
 }
 
 /// What an erasure did: indices and counts only, never content.
@@ -83,14 +114,17 @@ impl Store {
     /// An erasure with nothing left to erase writes nothing and answers
     /// with the current version, still recorded.
     ///
+    /// The record of an erasure that changed the vCon states the
+    /// fingerprint of the party it erased ([`erasure::fingerprint`]),
+    /// under the tenant's key of the time.
+    ///
     /// # Errors
     ///
     /// An [`EraseError`] naming the refusal; the catalog is unchanged
     /// unless the error comes from the cleaning after the commit.
     #[allow(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "one transaction protocol, kept whole beside replace"
+        reason = "the request's four values and the limits, as replace takes them"
     )]
     pub fn erase_party(
         &self,
@@ -102,8 +136,138 @@ impl Store {
         quota: Quota,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
+        let request = Request { party, shared };
+        self.erase(
+            Actor::Key(who.key),
+            uuid,
+            if_match,
+            request,
+            None,
+            quota,
+            limit,
+        )
+    }
+
+    /// Runs again, as the actor `restore`, an erasure that a restore from
+    /// an earlier backup undid: [`Store::erase_party`] of party `party` of
+    /// `uuid` at `if_match`, with the same refusals, and refused with
+    /// [`EraseError::NotTheParty`] when `fingerprint`, the one the
+    /// erasure's record states, is not that of the party now at the index.
+    /// With no fingerprint (a record written before there was one) the
+    /// party at the index is taken to be the one meant.
+    ///
+    /// # Errors
+    ///
+    /// An [`EraseError`] naming the refusal, as [`Store::erase_party`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "erase_party's values and the fingerprint to match"
+    )]
+    pub fn reapply_erasure(
+        &self,
+        uuid: Uuid,
+        if_match: VersionId,
+        party: usize,
+        shared: bool,
+        fingerprint: Option<&str>,
+        quota: Quota,
+        limit: u64,
+    ) -> Result<Erasure, EraseError> {
+        let request = Request { party, shared };
+        self.erase(
+            Actor::Restore,
+            uuid,
+            if_match,
+            request,
+            fingerprint,
+            quota,
+            limit,
+        )
+    }
+
+    /// Whether `uuid` is live, and at which version, read and recorded
+    /// nowhere.
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the catalog cannot be read.
+    pub fn look(&self, uuid: Uuid) -> Result<Look, StoreError> {
+        self.read(|tx| {
+            Ok(match state(tx, uuid)? {
+                State::Absent => Look::Absent,
+                State::Gone => Look::Deleted,
+                State::Live(current) => Look::Live(current),
+            })
+        })
+    }
+
+    /// The party at index `party` of version `version` of `uuid`, read
+    /// and recorded nowhere, with its fingerprint under the tenant's key
+    /// of now. `limit` bounds the inflated size of a gzipped body.
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the catalog or the version cannot be read.
+    pub fn look_party(
+        &self,
+        uuid: Uuid,
+        version: VersionId,
+        party: usize,
+        limit: u64,
+    ) -> Result<PartyAt, StoreError> {
+        let read = self.read(|tx| {
+            let row = version_row(tx, version)?;
+            (row.form == vcon::Form::Unsigned)
+                .then(|| {
+                    self.open_version(uuid, version, &row)
+                        .map(|body| (body, row.gzip))
+                })
+                .transpose()
+        })?;
+        let Some((sealed, gzip)) = read else {
+            return Ok(PartyAt::Sealed);
+        };
+        let plain = if gzip {
+            inflate(&sealed, limit)?
+        } else {
+            sealed
+        };
+        Ok(match erasure::party_text(&plain, party) {
+            Err(_) => PartyAt::NotFound,
+            Ok(text) if erasure::is_placeholder(text) => PartyAt::Erased,
+            Ok(text) => PartyAt::Present {
+                fingerprint: self.fingerprint(text)?,
+            },
+        })
+    }
+
+    /// The fingerprint of `party`, a party's JSON text, under the tenant's
+    /// key of now.
+    fn fingerprint(&self, party: &str) -> Result<String, StoreError> {
+        let key = envelope::fingerprint_key(&self.tenant_key).map_err(|_| StoreError::Io)?;
+        erasure::fingerprint(&key, party).ok_or(StoreError::Damaged)
+    }
+
+    /// [`Store::erase_party`] as `actor`, refused when `expect` is not the
+    /// fingerprint of the party at the index.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one transaction protocol, kept whole beside replace"
+    )]
+    fn erase(
+        &self,
+        actor: Actor,
+        uuid: Uuid,
+        if_match: VersionId,
+        request: Request,
+        expect: Option<&str>,
+        quota: Quota,
+        limit: u64,
+    ) -> Result<Erasure, EraseError> {
+        let party = request.party;
         let entry = |status, version| Entry {
-            actor: Actor::Key(who.key),
+            actor,
             action: Action::EraseParty,
             target: Some(format!("{uuid}/{party}")),
             version,
@@ -156,7 +320,16 @@ impl Store {
             sealed
         };
 
-        let erased = match erasure::erase_party(&plain, Request { party, shared }) {
+        // The party the record names, before anything about the rest of
+        // the vCon is said: a party that is not found is the erasure's
+        // refusal below.
+        if let Some(expected) = expect
+            && let Ok(text) = erasure::party_text(&plain, party)
+            && (erasure::is_placeholder(text) || self.fingerprint(text)? != expected)
+        {
+            return Err(self.refused(&entry(409, None), EraseError::NotTheParty));
+        }
+        let erased = match erasure::erase_party(&plain, request) {
             Ok(erased) => erased,
             Err(refusal) => {
                 let (status, error) = match refusal {
@@ -178,6 +351,21 @@ impl Store {
                 return Err(self.refused(&entry(status, None), error));
             }
         };
+        // The fingerprint of the party erased, for the record; none when
+        // it was already `{}`.
+        let fingerprint = erased
+            .party
+            .clone()
+            .map(|span| {
+                std::str::from_utf8(&plain[span])
+                    .map_err(|_| StoreError::Damaged)
+                    .and_then(|text| self.fingerprint(text))
+            })
+            .transpose()?;
+        let detail = Detail {
+            fingerprint: fingerprint.as_deref(),
+            ..Detail::NONE
+        };
         let report = |version, purged| Erasure {
             version,
             party,
@@ -197,7 +385,7 @@ impl Store {
                 commit(tx)?;
                 return Err(error);
             }
-            self.record(&mut tx, &entry(200, Some(if_match)))?;
+            self.record_with(&mut tx, &entry(200, Some(if_match)), detail)?;
             commit(tx)?;
             return Ok(report(if_match, 0));
         }
@@ -302,7 +490,7 @@ impl Store {
                 self.record(
                     &mut tx,
                     &Entry {
-                        actor: Actor::Key(who.key),
+                        actor,
                         action: Action::Purge,
                         target: Some(uuid.to_string()),
                         version: Some(old.version),
@@ -311,7 +499,7 @@ impl Store {
                 )?;
                 gone.push((old.version, packed.is_some()));
             }
-            self.record(&mut tx, &entry(200, Some(version)))?;
+            self.record_with(&mut tx, &entry(200, Some(version)), detail)?;
             kept(tx.commit(), &unknown)?;
             Ok(gone)
         })();

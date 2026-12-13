@@ -163,6 +163,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
     &["membership", "grant"],
     &["membership", "revoke"],
     &["audit", "export"],
+    &["audit", "erasures-missing"],
     &["rekey", "tenant"],
     &["rekey", "master"],
     &["export", "parquet"],
@@ -191,6 +192,7 @@ server_command!(user_deactivate: ["user", "deactivate"] ["u1"]);
 server_command!(membership_grant: ["membership", "grant"] ["u1", "--operator"]);
 server_command!(membership_revoke: ["membership", "revoke"] ["u1", "--operator"]);
 server_command!(audit_export: ["audit", "export"] ["--admin"]);
+server_command!(audit_erasures_missing: ["audit", "erasures-missing"] ["--tenant", "t1", "--log", "log.jsonl"]);
 server_command!(rekey_tenant: ["rekey", "tenant"] ["t1"]);
 server_command!(rekey_master: ["rekey", "master"] ["--new-master", "new.key"]);
 server_command!(export_parquet: ["export", "parquet"] ["--tenant", "t1", "--to", "out"]);

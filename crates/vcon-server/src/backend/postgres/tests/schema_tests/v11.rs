@@ -417,10 +417,10 @@ mod on_a_server {
         let app = db.app().await;
         let after = one(&app, TENANT_A, RECORDS).await;
         assert_eq!(
-            after.replace(",,,,,,,,)", ")"),
+            after.replace(",,,,,,,,,)", ")"),
             before,
-            "each record is the same, with eight empty columns more at its end: version 11's \
-             key, then version 18's place, leaf and close, then version 21's four"
+            "each record is the same, with nine empty columns more at its end: version 11's \
+             key, then version 18's place, leaf and close, version 21's four and 22's one"
         );
         assert_eq!(
             one(
@@ -802,12 +802,12 @@ mod on_a_server {
                  coalesce(column_default, 'none'), ', ' ORDER BY ordinal_position) \
                  FROM (SELECT * FROM information_schema.columns \
                  WHERE table_schema = 'vcon' AND table_name = 'audit' \
-                 ORDER BY ordinal_position DESC OFFSET 4 LIMIT 4) c"
+                 ORDER BY ordinal_position DESC OFFSET 5 LIMIT 4) c"
             )
             .await,
             "key_id bytea YES none, n bigint YES none, leaf bytea YES none, closes bigint YES none",
-            "a column a record of version 10 has no value in, last before version 18's three \
-             and version 21's four"
+            "a column a record of version 10 has no value in, last before version 18's three, \
+             version 21's four and 22's one"
         );
     }
 }

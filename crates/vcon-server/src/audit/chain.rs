@@ -29,6 +29,13 @@ const LEAF_FORM: &[u8] = b"vcon-server/audit-leaf/1\0";
 /// not know a detail finds the leaf wrong and does not skip the member.
 const LEAF_FORM_DETAIL: &[u8] = b"vcon-server/audit-leaf/2\0";
 
+/// The start of the bytes of a record that has a fingerprint: version 3 of
+/// the form, which is version 2 with the fingerprint after the signer's
+/// check. A record without a fingerprint is never hashed under this name,
+/// and one with it never under the names above, so a verifier that knows
+/// only versions 1 and 2 finds the leaf wrong and does not skip the member.
+const LEAF_FORM_FINGERPRINT: &[u8] = b"vcon-server/audit-leaf/3\0";
+
 /// Whether the signature of a signed vCon was checked against the keys
 /// the operator trusts when the vCon was stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,12 +77,16 @@ pub struct Signer {
 }
 
 /// The members of a record that exist only when they have a value: the
-/// purpose a read named, and the signer of the vCon a store accepted. A
-/// record with neither is the record it was before they existed.
+/// purpose a read named, the signer of the vCon a store accepted, and the
+/// fingerprint of the party an erasure erased. A record with none is the
+/// record it was before they existed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Detail<'a> {
     pub purpose: Option<&'a str>,
     pub signer: Option<&'a Signer>,
+    /// The keyed fingerprint of the party an `erase_party` record erased
+    /// (`crate::erasure::Fingerprint`), as the export writes it.
+    pub fingerprint: Option<&'a str>,
 }
 
 impl Detail<'_> {
@@ -83,11 +94,12 @@ impl Detail<'_> {
     pub const NONE: Detail<'static> = Detail {
         purpose: None,
         signer: None,
+        fingerprint: None,
     };
 
     /// Whether the record has no detail.
     pub fn is_none(&self) -> bool {
-        self.purpose.is_none() && self.signer.is_none()
+        self.purpose.is_none() && self.signer.is_none() && self.fingerprint.is_none()
     }
 }
 
@@ -149,7 +161,8 @@ pub struct Record<'a> {
 /// after `closes` four fields more, as the others are written: `purpose`,
 /// the signer's `kid` and `alg` (both absent when there is no signer),
 /// and the signer's check, `verified` or `unverified`, absent when
-/// checking was off.
+/// checking was off. A record with a fingerprint has the form's version 3
+/// for its name, and after those four fields a fifth, the fingerprint.
 ///
 /// # Panics
 ///
@@ -183,7 +196,9 @@ fn leaf_input(prefix: &[u8], log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
         closes.as_ref().map(Decimal::as_bytes),
     ];
     // The detail's four fields, only for a record that has a detail: one
-    // without it has the bytes it always had.
+    // without it has the bytes it always had. The fingerprint is a fifth,
+    // only for a record that has one: one with a purpose or a signer and
+    // no fingerprint has the bytes of version 2.
     let detail = record.detail;
     let extra = (!detail.is_none()).then(|| {
         [
@@ -196,12 +211,16 @@ fn leaf_input(prefix: &[u8], log: Log, n: u64, record: &Record<'_>) -> Vec<u8> {
                 .map(|check| check.as_str().as_bytes()),
         ]
     });
-    let form = if extra.is_some() {
-        LEAF_FORM_DETAIL
-    } else {
-        LEAF_FORM
+    let fingerprint = detail.fingerprint.map(|f| Some(f.as_bytes()));
+    let form = match (&extra, &fingerprint) {
+        (_, Some(_)) => LEAF_FORM_FINGERPRINT,
+        (Some(_), None) => LEAF_FORM_DETAIL,
+        (None, None) => LEAF_FORM,
     };
-    let fields = fields.iter().chain(extra.iter().flatten());
+    let fields = fields
+        .iter()
+        .chain(extra.iter().flatten())
+        .chain(fingerprint.iter());
     // The name, the kind (1), the id (16) and n (8); then each field's
     // marker (1), and for a field that is there its length (4) and bytes.
     let length = prefix.len()

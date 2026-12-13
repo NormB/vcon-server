@@ -47,8 +47,8 @@ key, the data directory, the certificate or the storage cannot be used.
   read line by line. A command with nothing to report prints nothing.
 - **0:** done.
 - **1:** refused or failed. Nothing is printed on standard output (except by
-  `check`, which prints its report first); standard error says why, as
-  `vcon-server: <reason>`.
+  `check` and `audit erasures-missing`, which print their report first);
+  standard error says why, as `vcon-server: <reason>`.
 - **2:** the command line does not parse, such as a missing `--config` or
   `--override-holds` without `--force`.
 
@@ -148,11 +148,25 @@ of those of its roles that the tenant's role cap allows.
 |---|---|---|
 | `audit export --admin [--since <seq>]` | the admin log's records | yes |
 | `audit export --tenant <id> [--since <seq>]` | the tenant's log's records | yes |
+| `audit erasures-missing --tenant <id> --log <file> [--since <time>] [--apply [--trust-index] [--erase-shared]]` | one line per record a restore undid, then the counts | no |
 
 Records are written oldest first, after `--since` if given; keep the last
 `seq` you read and pass it next time. See
 [audit log records](@/docs/audit-log-records.md) for the fields, and
 [read the audit logs](@/docs/read-audit-logs.md) for the steps.
+
+`audit erasures-missing` reads `--log`, an `audit export --tenant` of the
+tenant's log taken before a restore, and the restored data directory. It
+takes the export's records after the newest one the restored log still
+holds, or after `--since`, an RFC 3339 time, and reports each `erase_party`,
+`delete`, `expire`, `key_revoke` and `export` among them with what the
+restored data holds now. It exits 1 while an erasure, a deletion or a
+revocation is still undone. `--apply` erases each missing party again,
+recorded as `erase_party` by the actor `restore`, with the refusals of
+`POST /vcons/{uuid}/erase-party`; it refuses a party whose fingerprint is
+not the record's, and one whose record has no fingerprint unless
+`--trust-index` is given. `--erase-shared` erases parts the party shares.
+See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-undid).
 
 ## Key rotation
 

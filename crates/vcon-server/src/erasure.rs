@@ -16,6 +16,11 @@
 //! so member order, spacing and the text of numbers are kept.
 
 use std::borrow::Cow;
+use std::ops::Range;
+
+use serde_json::Value;
+
+use crate::envelope::{self, Key};
 
 #[cfg(test)]
 mod tests;
@@ -77,6 +82,9 @@ pub struct Request {
 pub struct Erased {
     /// The new plaintext JSON body.
     pub body: Vec<u8>,
+    /// Where the party was in the input, the bytes of the object erased;
+    /// None when it was already `{}`.
+    pub party: Option<Range<usize>>,
     /// The dialogs whose content was erased, ascending.
     pub dialog: Vec<usize>,
     /// The analyses erased, ascending.
@@ -146,7 +154,9 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
 
     let mut edits = Vec::new();
     // The party is replaced in place, whatever it holds.
-    if !matches!(&party.kind, Kind::Object(members) if members.is_empty()) {
+    let span = (!matches!(&party.kind, Kind::Object(members) if members.is_empty()))
+        .then_some(party.start..party.end);
+    if span.is_some() {
         edits.push(Edit::replace(party, "{}"));
     }
 
@@ -266,6 +276,7 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
     let body = apply(body, edits)?;
     Ok(Erased {
         body,
+        party: span,
         dialog: dialog.erased,
         analysis: analysis.erased,
         attachments: attachments.erased,
@@ -274,6 +285,92 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
         external,
         changed,
     })
+}
+
+/// The text of party `index` of the vCon in `body`, as the body holds it.
+///
+/// # Errors
+///
+/// [`Refusal::NotAnObject`] when the body is not one JSON object, and
+/// [`Refusal::PartyNotFound`] when it has no such party.
+pub fn party_text(body: &[u8], index: usize) -> Result<&str, Refusal> {
+    let src = std::str::from_utf8(body).map_err(|_| Refusal::NotAnObject)?;
+    let root = Parser::parse(src).ok_or(Refusal::NotAnObject)?;
+    let Kind::Object(top) = &root.kind else {
+        return Err(Refusal::NotAnObject);
+    };
+    let party = match find(src, top, "parties").map(|m| &m.value.kind) {
+        Some(Kind::Array(items)) => items.get(index),
+        _ => None,
+    }
+    .ok_or(Refusal::PartyNotFound)?;
+    Ok(&src[party.start..party.end])
+}
+
+/// Whether `party`, a party's JSON text, is the placeholder an erasure
+/// leaves: an object with no member.
+#[must_use]
+pub fn is_placeholder(party: &str) -> bool {
+    matches!(serde_json::from_str::<Value>(party), Ok(Value::Object(members)) if members.is_empty())
+}
+
+/// The keyed fingerprint of an erased party, as an `erase_party` record
+/// states it: the id of `key` (16 hex digits), a colon, and the
+/// HMAC-SHA256 under `key` of the party's canonical JSON (64 hex digits).
+/// `key` is the tenant's fingerprint key (`envelope::fingerprint_key`), so
+/// the fingerprint names no one to a reader without the tenant key, and
+/// the same party gives the same fingerprint however its text is spaced
+/// or its members ordered. None when `party` is not JSON.
+#[must_use]
+pub fn fingerprint(key: &Key, party: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(party).ok()?;
+    let mut text = String::with_capacity(party.len());
+    canonical(&value, &mut text);
+    let mac = envelope::hmac_sha256(key, text.as_bytes());
+    Some(format!("{}:{}", key.id(), crate::audit::chain::hex(&mac)))
+}
+
+/// `value` as canonical JSON, appended to `out`: no white space, the
+/// members of each object sorted by their names' UTF-8 bytes, a string as
+/// serde_json escapes it (`"`, `\` and control characters only), and a
+/// number as serde_json writes it (an integer in decimal, any other number
+/// in the shortest form that reads back as the same double).
+fn canonical(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => string(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonical(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(members) => {
+            let mut sorted: Vec<_> = members.iter().collect();
+            sorted.sort_unstable_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            out.push('{');
+            for (i, (name, item)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                string(name, out);
+                out.push(':');
+                canonical(item, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// `s` as a JSON string, as serde_json writes one.
+fn string(s: &str, out: &mut String) {
+    out.push_str(&serde_json::to_string(s).expect("a string always serializes"));
 }
 
 /// The parts of one kind that the rewrite erased, and which of them are

@@ -98,8 +98,8 @@ fn two_entries() -> [Entry; 2] {
 }
 
 /// The members of a record this build writes, sorted: those of every
-/// record, and the two a record has only when it has a value, `purpose`
-/// and `signer`.
+/// record, and the three a record has only when it has a value,
+/// `purpose`, `signer` and `fingerprint`.
 fn members_now() -> Vec<String> {
     let mut members = exported_members(&two_entries()[..1])
         .pop()
@@ -110,7 +110,8 @@ fn members_now() -> Vec<String> {
     members
 }
 
-/// The members of a record that states a purpose and a signer.
+/// The members of a record that states a purpose, a signer and a
+/// fingerprint.
 fn detailed_members() -> Vec<String> {
     let log = rusqlite::Connection::open_in_memory().expect("an in-memory log");
     log.execute_batch(audit::SCHEMA).expect("the audit table");
@@ -122,6 +123,7 @@ fn detailed_members() -> Vec<String> {
     let detail = audit::chain::Detail {
         purpose: Some("support"),
         signer: Some(&signer),
+        fingerprint: Some("0123456789abcdef:00"),
     };
     audit::record_with(
         &log,

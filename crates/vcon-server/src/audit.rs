@@ -56,9 +56,12 @@ CREATE TABLE audit_signing_key (
 /// `signer_check` are the record's [`chain::Detail`], NULL for a record
 /// that has none (every record before version 16): `signer_kid` and
 /// `signer_alg` are both set or both NULL, and `signer_check` is NULL
-/// when checking was off. The columns after `count` are declared as
-/// `COUNTED_COLUMN`, `TREE_COLUMNS` and `DETAIL_COLUMNS` add them to an
-/// older log, so a new log and an upgraded one are declared alike.
+/// when checking was off. `fingerprint` is the keyed fingerprint of the
+/// party an `erase_party` record erased, NULL for every other record (and
+/// every record before version 17). The columns after `count` are
+/// declared as `COUNTED_COLUMN`, `TREE_COLUMNS`, `DETAIL_COLUMNS` and
+/// `FINGERPRINT_COLUMN` add them to an older log, so a new log and an
+/// upgraded one are declared alike.
 pub const SCHEMA: &str = concat!(
     "
 CREATE TABLE audit (
@@ -70,7 +73,7 @@ CREATE TABLE audit (
     version TEXT,
     status INTEGER,
     count INTEGER NOT NULL
-, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER, purpose TEXT, signer_kid TEXT, signer_alg TEXT, signer_check TEXT CHECK (signer_check IN ('verified', 'unverified')));
+, counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER, purpose TEXT, signer_kid TEXT, signer_alg TEXT, signer_check TEXT CHECK (signer_check IN ('verified', 'unverified')), fingerprint TEXT);
 CREATE INDEX audit_counted ON audit (actor, action, status, at);
 ",
     tree_text!()
@@ -99,6 +102,12 @@ ALTER TABLE audit ADD COLUMN signer_kid TEXT;
 ALTER TABLE audit ADD COLUMN signer_alg TEXT;
 ALTER TABLE audit ADD COLUMN signer_check TEXT CHECK (signer_check IN ('verified', 'unverified'));
 ";
+
+/// Brings an audit log of catalog schema version 5 to 16 (one older than
+/// 5 is made again from [`SCHEMA`], the column included) to version 17:
+/// the column of a record's fingerprint, NULL for every record there is.
+/// No record is changed, and none is hashed again.
+pub(crate) const FINGERPRINT_COLUMN: &str = "ALTER TABLE audit ADD COLUMN fingerprint TEXT;";
 
 /// Brings an audit log from catalog schema version 9 or earlier (5 to 9:
 /// a log made before 5 is made again from [`SCHEMA`], column included) to
@@ -133,6 +142,9 @@ pub enum Actor {
     Sweep,
     /// A command run on the host.
     Cli,
+    /// `vcon-server audit erasures-missing --apply`, running again an
+    /// erasure that a restore from an earlier backup undid.
+    Restore,
     /// A user who signed in, by a session.
     User(UserId),
     /// A caller with no known key: its token did not parse, or names a key
@@ -421,7 +433,7 @@ impl From<rusqlite::Error> for AuditError {
 }
 
 impl Actor {
-    /// The name written in the log: the key id, `sweep`, `cli`,
+    /// The name written in the log: the key id, `sweep`, `cli`, `restore`,
     /// `user:<id>`, or empty.
     pub(crate) fn name(self) -> String {
         match self {
@@ -429,6 +441,7 @@ impl Actor {
             Actor::Key(id) => id.to_string(),
             Actor::Sweep => "sweep".to_owned(),
             Actor::Cli => "cli".to_owned(),
+            Actor::Restore => "restore".to_owned(),
             Actor::Unparsed => String::new(),
         }
     }
@@ -531,8 +544,8 @@ fn insert(tx: &Connection, log: Log, n: u64, record: &chain::Record<'_>) -> Resu
     let signer = record.detail.signer;
     tx.cached_run(
         "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf,
-                            closes, purpose, signer_kid, signer_alg, signer_check)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                            closes, purpose, signer_kid, signer_alg, signer_check, fingerprint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             record.at,
             record.actor,
@@ -549,6 +562,7 @@ fn insert(tx: &Connection, log: Log, n: u64, record: &chain::Record<'_>) -> Resu
             signer.map(|s| s.kid.as_str()),
             signer.map(|s| s.alg.as_str()),
             signer.and_then(|s| s.check).map(chain::Check::as_str),
+            record.detail.fingerprint,
         ],
     )?;
     Ok(())
@@ -706,7 +720,7 @@ pub fn export(log: &Connection, since: Option<i64>, out: &mut dyn Write) -> Resu
 fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Result<(), AuditError> {
     let mut rows = log.prepare_cached(
         "SELECT seq, at, actor, action, target, version, status, count, n, leaf, counted, closes,
-                purpose, signer_kid, signer_alg, signer_check
+                purpose, signer_kid, signer_alg, signer_check, fingerprint
          FROM audit WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let mut rows = rows.query(params![after, limit])?;
@@ -734,6 +748,7 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
             row.get::<_, Option<String>>(13)?,
             row.get::<_, Option<String>>(14)?,
             row.get::<_, Option<String>>(15)?,
+            row.get::<_, Option<String>>(16)?,
         );
         writeln!(out, "{record}").map_err(AuditError::Write)?;
     }
@@ -741,8 +756,9 @@ fn lines(log: &Connection, after: i64, limit: i64, out: &mut dyn Write) -> Resul
 }
 
 /// Adds to an exported record the members it has only when they have a
-/// value: `purpose`, and `signer`, an object of `alg` and `kid` and, when
-/// checking was on, `check`. A record with neither is left as it is, so
+/// value: `purpose`, `signer`, an object of `alg` and `kid` and, when
+/// checking was on, `check`, and `fingerprint`, the keyed fingerprint of
+/// the party an erasure erased. A record with none is left as it is, so
 /// every record written before they existed is exported byte for byte as
 /// it was. A signer column that is NULL while its partner is not reads as
 /// empty text, so a row that was changed is shown, not hidden, and its
@@ -753,10 +769,14 @@ pub(crate) fn add_detail(
     kid: Option<String>,
     alg: Option<String>,
     check: Option<String>,
+    fingerprint: Option<String>,
 ) {
     let Some(object) = record.as_object_mut() else {
         return;
     };
+    if let Some(fingerprint) = fingerprint {
+        object.insert("fingerprint".to_owned(), fingerprint.into());
+    }
     if let Some(purpose) = purpose {
         object.insert("purpose".to_owned(), purpose.into());
     }

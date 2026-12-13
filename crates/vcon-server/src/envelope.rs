@@ -36,6 +36,9 @@ const LABEL: &[u8] = b"vcon-server/v1";
 /// The HKDF info that makes a catalog key.
 const CATALOG_LABEL: &[u8] = b"vcon-server/v1 catalog";
 
+/// The HKDF info that makes the key of an erased party's fingerprint.
+const FINGERPRINT_LABEL: &[u8] = b"vcon-server/v1 party fingerprint";
+
 /// A 256-bit key. Its bytes live only in a page of their own that is locked
 /// in memory, so they never reach swap, and that core dumps leave out; they
 /// are zeroed when the key is dropped. A key cannot be copied, and Debug
@@ -116,6 +119,14 @@ impl Key {
             return Err(KeyError::WrongSize);
         }
         Ok(Key { page })
+    }
+
+    /// A key with the given bytes, for tests that need a known key.
+    #[cfg(test)]
+    pub(crate) fn from_bytes(bytes: [u8; KEY_LEN]) -> Key {
+        let mut page = LockedPage::new().expect("page");
+        page.bytes_mut()[..KEY_LEN].copy_from_slice(&bytes);
+        Key { page }
     }
 
     /// The key's id: the first 8 bytes of its SHA-256 hash.
@@ -426,6 +437,32 @@ pub fn catalog_key(parent: &Key) -> Result<Key, KeyError> {
         &mut page.bytes_mut()[..KEY_LEN],
     );
     Ok(Key { page })
+}
+
+/// The key that fingerprints an erased party for a tenant whose key is
+/// `tenant`: HKDF-SHA256 of the tenant key with no salt and the info
+/// `vcon-server/v1 party fingerprint`, made in a locked page of its own
+/// and never stored. It changes when the tenant key is rotated.
+///
+/// # Errors
+///
+/// [`KeyError::Memory`] if the key's page cannot be locked or kept out
+/// of core dumps.
+pub fn fingerprint_key(tenant: &Key) -> Result<Key, KeyError> {
+    let mut page = LockedPage::new().map_err(KeyError::Memory)?;
+    hkdf_sha256(
+        &[],
+        tenant.bytes(),
+        FINGERPRINT_LABEL,
+        &mut page.bytes_mut()[..KEY_LEN],
+    );
+    Ok(Key { page })
+}
+
+/// HMAC-SHA256 of `value` under `key`.
+#[must_use]
+pub(crate) fn hmac_sha256(key: &Key, value: &[u8]) -> [u8; 32] {
+    column::hmac_sha256(key.bytes(), value)
 }
 
 /// HKDF (RFC 5869) with SHA-256, filling `out`.
@@ -809,13 +846,6 @@ mod tests {
         assert_eq!(key.bytes(), [7; KEY_LEN], "the key is the 32 bytes sealed");
     }
 
-    /// A key with the given bytes, for tests that need a known key.
-    fn key_of(bytes: [u8; KEY_LEN]) -> Key {
-        let mut page = LockedPage::new().expect("page");
-        page.bytes_mut()[..KEY_LEN].copy_from_slice(&bytes);
-        Key { page }
-    }
-
     /// RFC 5869, appendix A, test cases 1 to 3 (SHA-256).
     #[test]
     fn hkdf_sha256_matches_rfc_5869() {
@@ -874,11 +904,31 @@ mod tests {
     /// label or the salt would lock every catalog out, so this pins both.
     #[test]
     fn a_catalog_key_is_hkdf_of_its_parent_with_the_catalog_label() {
-        let catalog = catalog_key(&key_of([0x44; KEY_LEN])).expect("derives");
+        let catalog = catalog_key(&Key::from_bytes([0x44; KEY_LEN])).expect("derives");
         assert_eq!(
             catalog.bytes(),
             hex("c0df4ea4f63e64687ca93c494fff4ca00b3ae13112766d8ea24cca35c6b1031b"),
             "the value Python's HKDF gives for this parent and label"
+        );
+    }
+
+    /// The expected key was computed with Python's hmac and hashlib: HKDF
+    /// with no salt and the info "vcon-server/v1 party fingerprint".
+    /// Changing either would make every fingerprint in the audit logs
+    /// unmatchable, so this pins both.
+    #[test]
+    fn a_fingerprint_key_is_hkdf_of_the_tenant_key_with_its_own_label() {
+        let tenant = Key::from_bytes([0x44; KEY_LEN]);
+        let key = fingerprint_key(&tenant).expect("derives");
+        assert_eq!(
+            key.bytes(),
+            hex("8ad6784248788a3fabcf0f1e2c46a1e872c0328d661fdad56c083b7dd4a066b8"),
+            "the value Python's HKDF gives for this parent and label"
+        );
+        assert_ne!(
+            key.bytes(),
+            catalog_key(&tenant).expect("derives").bytes(),
+            "not the catalog key of the same tenant key"
         );
     }
 
@@ -965,7 +1015,7 @@ mod tests {
         let mut bytes = [0; KEY_LEN];
         bytes[0] = 0x0a;
         bytes[31] = 0xff;
-        let literal = key_of(bytes).sqlcipher_raw();
+        let literal = Key::from_bytes(bytes).sqlcipher_raw();
         let expected = format!("x'0a{}ff'", "00".repeat(30));
         assert_eq!(
             *literal, expected,
@@ -978,7 +1028,7 @@ mod tests {
     fn debug_of_the_sqlcipher_literal_is_the_redaction_text() {
         let mut bytes = [0u8; KEY_LEN];
         bytes[0] = 0x0a;
-        let literal = key_of(bytes).sqlcipher_raw();
+        let literal = Key::from_bytes(bytes).sqlcipher_raw();
         // No assertion prints what it formatted (secret_file.rs's tests).
         assert!(
             format!("{literal:?}") == crate::secret_file::REDACTED,
@@ -991,7 +1041,7 @@ mod tests {
     #[test]
     fn a_keys_debug_shows_its_id_and_none_of_its_bytes() {
         let bytes: [u8; KEY_LEN] = std::array::from_fn(|i| 0xa0 ^ (5 * i as u8));
-        let key = key_of(bytes);
+        let key = Key::from_bytes(bytes);
         let shown = format!("{key:?}");
         assert!(
             shown.contains(&key.id().to_string()),

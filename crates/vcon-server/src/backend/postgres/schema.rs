@@ -42,11 +42,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("schema_v19.sql"),
     // When each uuid was last renewed.
     include_str!("schema_v20.sql"),
-    // The purpose and the signer of an audit record, version
+    // The purpose and the signer of an audit record.
+    include_str!("schema_v21.sql"),
+    // The fingerprint of the party an erasure erased, version
     // formats::POSTGRES_SCHEMA: when another change takes this number
     // first, this file is renamed and moved last, and that constant
     // follows.
-    include_str!("schema_v21.sql"),
+    include_str!("schema_v22.sql"),
 ];
 
 /// The schema version this binary makes and reads:
