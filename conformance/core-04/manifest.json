@@ -123,7 +123,8 @@
       "requirement": "Before its certificate expires, a signed vCon is verified and then signed as the payload of a new JWS.",
       "media_type": "application/vcon",
       "expect": "accept",
-      "form": "signed"
+      "form": "signed",
+      "level_inferred": true
     },
     {
       "id": "encrypted",
@@ -200,10 +201,10 @@
       "file": "invalid/no-form.vcon",
       "section": "5.4",
       "level": "SHOULD",
-      "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with the members of no form is in none.",
+      "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with a uuid and the members of no form is in none.",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "no-form"
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
     },
     {
       "id": "signed-and-encrypted",
@@ -223,7 +224,8 @@
       "requirement": "The JSON form of a vCon is contained in a JSON object.",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "not-json"
+      "problem": "not-json",
+      "level_inferred": true
     },
     {
       "id": "not-json",
@@ -233,7 +235,8 @@
       "requirement": "The JSON form of a vCon is contained in a JSON object.",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "not-json"
+      "problem": "not-json",
+      "level_inferred": true
     },
     {
       "id": "duplicate-member",
@@ -243,7 +246,8 @@
       "requirement": "A vCon is a JSON object, whose member names SHOULD be unique (RFC 8259, section 4).",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "duplicate-member"
+      "problem": "duplicate-member",
+      "level_inferred": true
     },
     {
       "id": "gzip-media-type-not-gzip",
@@ -253,7 +257,8 @@
       "requirement": "A gzip format vCon is a JSON format vCon compressed with gzip.",
       "media_type": "application/vcon+gzip",
       "expect": "refuse",
-      "problem": "bad-gzip"
+      "problem": "bad-gzip",
+      "level_inferred": true
     },
     {
       "id": "signed-payload-not-a-vcon",
@@ -273,7 +278,8 @@
       "requirement": "The uuid of the header SHOULD be verified against the UUID in the signed vCon.",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "uuid-mismatch"
+      "problem": "uuid-mismatch",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
     },
     {
       "id": "signed-vcon-missing-created-at",
@@ -293,7 +299,8 @@
       "requirement": "The unprotected uuid SHOULD be provided, to identify the encrypted vCon without the key to decrypt it.",
       "media_type": "application/vcon",
       "expect": "refuse",
-      "problem": "missing-uuid"
+      "problem": "missing-uuid",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
     },
     {
       "id": "created-at-not-a-date",

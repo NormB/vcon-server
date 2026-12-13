@@ -1333,6 +1333,8 @@ jobs:
         run: cargo build --locked -p vcon --features aws-lc --example jose_interop
       - name: Check its output with jwcrypto
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/jose_interop.py run target/debug/examples/jose_interop'
+      - name: Check the conformance vectors' signatures and encryption with jwcrypto
+        run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
 
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every job above, so the how-to scenarios and the fuzz targets,

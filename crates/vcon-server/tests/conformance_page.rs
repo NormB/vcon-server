@@ -121,6 +121,26 @@ fn every_entry_is_complete() {
             "{id}: a requirement keyword"
         );
         assert!(!text(&v, "requirement").is_empty(), "{id}: its requirement");
+        assert!(
+            v.get("level_inferred")
+                .is_none_or(|inferred| inferred == &Value::Bool(true)),
+            "{id}: level_inferred is true or absent"
+        );
+        assert!(
+            v.get("note")
+                .is_none_or(|note| note.as_str().is_some_and(|n| !n.is_empty())),
+            "{id}: a note is text"
+        );
+        // A vector sent with no media type tests the gzip magic numbers, so
+        // it is gzipped; one sent as application/vcon+gzip is gzipped when
+        // it is to be taken. No other vector is.
+        let media_type = v["media_type"].as_str();
+        assert_eq!(
+            v["gzip"] == Value::Bool(true),
+            media_type.is_none()
+                || (media_type == Some("application/vcon+gzip") && expect == "accept"),
+            "{id}: gzipped as its media type and expectation ask"
+        );
         if expect == "accept" {
             assert!(
                 ["unsigned", "signed", "encrypted"].contains(&text(&v, "form").as_str()),
@@ -166,10 +186,15 @@ fn the_page_lists_every_vector_as_the_manifest_does() {
             (_, Some(problem)) => format!("refused, `{problem}`"),
             (_, None) => "refused".to_owned(),
         };
+        let level = if v["level_inferred"] == Value::Bool(true) {
+            format!("{} (inferred)", text(v, "level"))
+        } else {
+            text(v, "level")
+        };
         vec![
             format!("`{}`", text(v, "id")),
             text(v, "section"),
-            text(v, "level"),
+            level,
             outcome,
         ]
     }))

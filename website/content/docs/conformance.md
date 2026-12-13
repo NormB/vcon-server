@@ -53,12 +53,14 @@ has these members:
 | `file` | The file, relative to the manifest |
 | `section` | The section of the draft that the vector tests |
 | `level` | The requirement's keyword: `MUST`, `SHOULD` or `MAY` |
+| `level_inferred` | When `true`, the section has no keyword for this rule; `level` is inferred from what the section says |
 | `requirement` | The requirement, quoted or summarized from the section |
 | `media_type` | The `Content-Type` to send the vector with; when it is absent, send none |
 | `gzip` | When `true`, gzip the file before sending it |
 | `expect` | `accept` or `refuse` |
 | `form` | For a vector to accept: `unsigned`, `signed` or `encrypted` |
 | `problem` | For a vector to refuse: the problem type vcon-server answers with |
+| `note` | What a reader may do otherwise and still conform |
 
 A `problem` names one of vcon-server's
 [problem types](@/problems/_index.md). Another
@@ -68,7 +70,8 @@ implementation maps them to its own errors. A vector to refuse with no
 ## The vectors
 
 Expected is `stored` for a vector to accept. For a vector to refuse, it is
-`refused` and the problem type.
+`refused` and the problem type. A level marked inferred has no keyword in
+its section.
 
 | Vector | Section | Level | Expected |
 |---|---|---|---|
@@ -83,7 +86,7 @@ Expected is `stored` for a vector to accept. For a vector to refuse, it is
 | `unsigned-extension-not-critical` | 4.1.3 | SHOULD | stored |
 | `signed` | 5.2 | MUST | stored |
 | `signed-gzip-payload` | 5.2 | MUST | stored |
-| `signed-again` | 5.2.3 | MAY | stored |
+| `signed-again` | 5.2.3 | MAY (inferred) | stored |
 | `encrypted` | 5.3 | MUST | stored |
 | `missing-uuid` | 4.1.2 | MUST | refused, `missing-uuid` |
 | `uuid-not-text-form` | 4.1.2 | MUST | refused, `bad-uuid` |
@@ -91,12 +94,12 @@ Expected is `stored` for a vector to accept. For a vector to refuse, it is
 | `missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `critical-unsupported` | 4.1.4 | MUST | refused, `unsupported-extension` |
 | `critical-not-names` | 4.1.4 | MUST | refused, `bad-critical` |
-| `no-form` | 5.4 | SHOULD | refused, `no-form` |
+| `no-form` | 5.4 | SHOULD | refused |
 | `signed-and-encrypted` | 5.4 | SHOULD | refused, `ambiguous-form` |
-| `not-an-object` | 3 | MUST | refused, `not-json` |
-| `not-json` | 3 | MUST | refused, `not-json` |
-| `duplicate-member` | 3 | SHOULD | refused, `duplicate-member` |
-| `gzip-media-type-not-gzip` | 6.2 | MUST | refused, `bad-gzip` |
+| `not-an-object` | 3 | MUST (inferred) | refused, `not-json` |
+| `not-json` | 3 | MUST (inferred) | refused, `not-json` |
+| `duplicate-member` | 3 | SHOULD (inferred) | refused, `duplicate-member` |
+| `gzip-media-type-not-gzip` | 6.2 | MUST (inferred) | refused, `bad-gzip` |
 | `signed-payload-not-a-vcon` | 5.2 | MUST | refused, `bad-payload` |
 | `signed-header-uuid-mismatch` | 5.2.2 | SHOULD | refused, `uuid-mismatch` |
 | `signed-vcon-missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
@@ -104,11 +107,12 @@ Expected is `stored` for a vector to accept. For a vector to refuse, it is
 | `created-at-not-a-date` | 2.2 | MUST | refused |
 | `signed-without-chain` | 5.2.2 | MUST | refused |
 
-Three of the refusals go further than the draft's SHOULD. A body in no form
-cannot be stored, so `no-form` is refused. An encrypted vCon with no
-unprotected `uuid` cannot be filed, so `encrypted-without-uuid` is
-refused. A header `uuid` that differs from the vCon's is refused as soon
-as it is read (`signed-header-uuid-mismatch`).
+Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
+`encrypted-without-uuid`. Refusing them is this suite's choice, and their
+entries say so in `note`: a reader that takes them still conforms.
+vcon-server refuses an encrypted vCon with no unprotected `uuid`, which it
+cannot file, and a header `uuid` that differs from the vCon's. It stores
+`no-form`, as the last section says.
 
 ## Run the vectors against vcon-server
 
@@ -146,6 +150,7 @@ invalid. Each is listed in `conformance/core-04/vcon-server.json`.
 |---|---|---|
 | `created-at-not-a-date` | 2.2 | created_at is checked for presence only; its value is stored as sent. |
 | `signed-without-chain` | 5.2.2 | A signed vCon's headers are not checked for x5c or x5u. |
+| `no-form` | 5.4 | A body with a uuid and created_at, but none of the members of a form, is stored as an unsigned vCon. |
 
 Refusing them would change which vCons the server takes, and some
 producers may already send such vCons. That change waits for a decision of
