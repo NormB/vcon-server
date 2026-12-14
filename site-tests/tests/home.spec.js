@@ -92,6 +92,24 @@ test.describe("what the home page shows", () => {
     await expect(note.getByRole("link", { name: "what is built" })).toHaveAttribute("href", /\/docs\/status\/$/);
   });
 
+  test("the note on recording law is under the hero and links its page", async ({ page }) => {
+    const note = page.getByRole("note", { name: "Check that you may record and keep these conversations" });
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("you are responsible for determining");
+    await expect(note).toContainText("not legal advice");
+    await expect(note.getByRole("link", { name: "Recording and data-protection law" })).toHaveAttribute(
+      "href",
+      /\/docs\/recording-law\/$/,
+    );
+    // After the hero, before the introduction.
+    const order = await page.evaluate(() => {
+      const at = (s) => document.querySelector(s).getBoundingClientRect().top;
+      return [at(".hero"), at(".legal-notice"), at(".intro")];
+    });
+    expect(order[0]).toBeLessThan(order[1]);
+    expect(order[1]).toBeLessThan(order[2]);
+  });
+
   test("the frames around the code blocks do not cut a block's focus ring", async ({ page }) => {
     for (const block of await page.locator(".code-frame pre").all()) {
       await block.focus();

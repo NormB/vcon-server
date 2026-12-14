@@ -72,9 +72,30 @@ const NON_US_SPELLINGS: [&str; 29] = [
     "learnt",
 ];
 
-/// The words of `NON_US_SPELLINGS` that `text` holds, in any case.
+/// `text` without the addresses of its Markdown links to other sites,
+/// `](https://...)`: another site's address is spelled as that site spells
+/// it (ico.org.uk/for-organisations). An address on this site, and a path,
+/// stay: their words are ours.
+fn without_other_sites(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("](https://") {
+        let address = &rest[at + 2..];
+        let end = address.find(')').unwrap_or(address.len());
+        out.push_str(&rest[..at + 2]);
+        if address.starts_with(SITE) {
+            out.push_str(&address[..end]);
+        }
+        rest = &address[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The words of `NON_US_SPELLINGS` that `text` holds, in any case, outside
+/// the addresses of its links to other sites.
 fn non_us_spellings(text: &str) -> Vec<&'static str> {
-    let lower = text.to_lowercase();
+    let lower = without_other_sites(text).to_lowercase();
     NON_US_SPELLINGS
         .iter()
         .copied()
@@ -722,6 +743,19 @@ fn the_spelling_reader_finds_each_word_in_any_case() {
         )
         .is_empty(),
         "the US forms of the listed words are not reported"
+    );
+    assert!(
+        non_us_spellings("[Guidance](https://ico.example/for-organisations/x) for organizations.")
+            .is_empty(),
+        "another site's address is spelled as that site spells it"
+    );
+    assert_eq!(
+        non_us_spellings(
+            "[The organisation](https://ico.example/x), [ours](https://vcon-server.com/docs/licence/) \
+             and [a path](../licence.md) in colour."
+        ),
+        ["licence", "colour", "organisation"],
+        "a link's words, an address on this site and a path are still read"
     );
 }
 

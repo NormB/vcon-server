@@ -16,6 +16,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/)
 
+- **A page on recording and data-protection law, and a home-page notice.**
+  - Effect: The rules for recording and keeping conversations, by
+    jurisdiction, each with its source; not legal advice.
+  - Do: Determine that capturing and storing your conversations is lawful
+    where you and each party are.
+  - Limit: Laws change, and many jurisdictions are not covered; the
+    server's features are tools, not compliance.
+  - Docs: [Recording and data-protection
+    law](https://vcon-server.com/docs/recording-law/)
+
 ### Changed
 
 - **`vcon::write` signs with `alg` in the protected header and refuses `none`.**

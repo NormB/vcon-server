@@ -1,7 +1,7 @@
 +++
 title = "Conformance vectors"
 description = "The vCons that test a reader of the vCon core draft: valid ones it must take, invalid ones it must refuse, each citing the draft's section, and how vcon-server answers each."
-weight = 69
+weight = 70
 
 [extra]
 group = "reference"

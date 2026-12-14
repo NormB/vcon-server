@@ -1,7 +1,7 @@
 +++
 title = "On-disk formats"
 description = "Every format vcon-server writes to disk or to a bucket, with its version; what each release since 0.4.0 wrote; the rule a new build keeps for the data of an older one; and how a release's data is kept in the repository and tested."
-weight = 67
+weight = 68
 
 [extra]
 group = "reference"

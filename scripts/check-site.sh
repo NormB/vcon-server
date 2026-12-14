@@ -46,6 +46,16 @@ grep -qF 'https://github.com/NormB/vcon-server' "$home" || fail "the home page d
 # Zola writes rel="external" on a markdown link to another site.
 grep -qP '<p class="notice">This vcon-server, [^<]*<a [^>]*href="https://github\.com/vcon-dev/vcon-server"[^>]*>' "$home" \
   || fail "the home page has no note under the lead linking to the vCon Conserver"
+# The note under the hero: recording and keeping conversations is regulated,
+# and whoever runs the server answers for it. It is a note of its own, named
+# by its heading, and links the page that lists the rules, which is built
+# (crates/vcon-server/tests/recording_law_docs.rs holds its words).
+grep -qF '<aside class="home-section legal-notice" role="note" aria-labelledby="legal-notice-title">' "$home" \
+  || fail "the home page has no note on recording law"
+grep -qP '<h2 id="legal-notice-title">[^<]+</h2>' "$home" || fail "the home page's note on recording law has no heading"
+grep -qP '<p>Recording conversations, [^<]*<a href="https://vcon-server\.com/docs/recording-law/">[^<]+</a>[^<]*not legal advice\.</p>' "$home" \
+  || fail "the home page's note on recording law does not link its page"
+[ -s "$site/docs/recording-law/index.html" ] || fail "the build has no page on recording law"
 [ "$(cat "$site/CNAME" 2>/dev/null)" = "vcon-server.com" ] || fail "CNAME is not vcon-server.com"
 grep -qF 'https://www.linkedin.com/in/nbrandinger' "$home" || fail "the home page lacks the author's credit"
 grep -qF 'https://github.com/sponsors/NormB' "$home" || fail "the home page lacks the sponsor link"
