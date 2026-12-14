@@ -329,8 +329,9 @@ fn played_within(dialog: &Map<String, Value>, limit: u64) -> Option<&'static str
     (characters * 3 / 4 <= limit).then_some(played)
 }
 
-/// The fields of a signature's protected header the view names; each is
-/// empty when the header does not hold it as text.
+/// The fields of a signature's headers the view names, each read from the
+/// protected header or else from `header` (core-05 6.2.2 allows either);
+/// each is empty when neither holds it as text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     /// The signing algorithm, such as `ES256`.
@@ -379,14 +380,18 @@ pub fn summary(text: &str) -> Summary {
         return empty(ENCRYPTED, NOT_READABLE);
     }
     if vcon.contains_key("payload") && vcon.contains_key("signatures") {
-        let header = items(vcon.get("signatures"))
+        let first = items(vcon.get("signatures"))
             .first()
-            .and_then(Value::as_object)
-            .and_then(|first| decoded(first.get("protected")));
+            .and_then(Value::as_object);
+        let protected = first.and_then(|first| decoded(first.get("protected")));
+        let header = first
+            .and_then(|first| first.get("header"))
+            .and_then(Value::as_object);
         let field = |name: &str| {
-            header
+            protected
                 .as_ref()
-                .and_then(|header| text_field(header, name))
+                .and_then(|protected| text_field(protected, name))
+                .or_else(|| header.and_then(|header| text_field(header, name)))
                 .unwrap_or_default()
                 .to_owned()
         };
@@ -885,6 +890,42 @@ mod tests {
             }),
             "the header"
         );
+    }
+
+    /// core-05 6.2.2: `alg` is in either header, and the chain's `x5t`
+    /// beside `x5c` in `header`.
+    #[test]
+    fn a_signature_is_named_from_either_header() {
+        let cases = cases();
+        for (name, signature) in [
+            (
+                "a signed vCon with alg protected and the rest in its header",
+                ("RS256", "key-3", "x5t-example"),
+            ),
+            (
+                "a signed vCon with no protected header",
+                ("RS256", "key-4", ""),
+            ),
+            (
+                "a signed vCon whose protected header is preferred to its header",
+                ("ES256", "key-5", "x5t-example"),
+            ),
+        ] {
+            let (_, body, _) = cases
+                .iter()
+                .find(|(case, _, _)| case == name)
+                .unwrap_or_else(|| panic!("the case {name:?}"));
+            let (alg, kid, x5t) = signature;
+            assert_eq!(
+                summary(body).signature,
+                Some(Signature {
+                    alg: alg.to_owned(),
+                    kid: kid.to_owned(),
+                    x5t: x5t.to_owned()
+                }),
+                "{name}"
+            );
+        }
     }
 
     #[test]

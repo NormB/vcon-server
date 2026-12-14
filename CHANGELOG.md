@@ -26,6 +26,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Recording and data-protection
     law](https://vcon-server.com/docs/recording-law/)
 
+- **Signed vCons verify with `RS256`, and with `alg` in either header.**
+  - Effect: `signatures.trusted_keys` takes `RSA` keys; `alg` and `kid` are
+    read from the protected header or `header`, as core-05 6.2.2 allows.
+  - Do: Add the signer's `RSA` public key, 2048 to 8192 bits, to the JWK
+    Set and restart.
+  - Limit: A signature object with no `header`, or with a name in both
+    headers, never verifies.
+  - Docs:
+    [Signed vCons](https://vcon-server.com/docs/configuration/#signed-vcons)
+
 ### Changed
 
 - **`vcon::write` signs with `alg` in the protected header and refuses `none`.**

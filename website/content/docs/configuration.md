@@ -557,16 +557,34 @@ With `signatures.require = true`, it checks the signatures of each signed
 vCon it is asked to store, over HTTP or MCP, and refuses one that no trusted
 key signed with [`bad-signature`](@/problems/bad-signature.md) (422).
 
-`signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `EC`
-keys on `P-256` or `P-384`, and `OKP` keys on `Ed25519`, used with `ES256`,
-`ES384` and `EdDSA`. A vCon verifies when one of its signatures names an
-algorithm and a `kid` that a trusted key has, or no `kid` and an algorithm
-that a trusted key has, and the signature is that key's own. The algorithm
-and `kid` are read from the protected header, which the signature covers.
-A signature that names another algorithm, `none` included, never verifies.
+`signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `RSA`
+keys of 2048 to 8192 bits, `EC` keys on `P-256` or `P-384`, and `OKP` keys
+on `Ed25519`, used with `RS256`, `ES256`, `ES384` and `EdDSA`. `RS256` is
+the algorithm the vCon core draft recommends. A vCon verifies when one of
+its signatures names an algorithm and a `kid` that a trusted key has, or no
+`kid` and an algorithm that a trusted key has, and the signature is that
+key's own. A signature that names another algorithm, `none` included, never
+verifies.
+
+A signature is read as
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
+writes it (sections 6.2.1 and 6.2.2):
+
+- The algorithm and `kid` are read from the protected header, which the
+  signature covers, or else from `header`. A trusted key is used with its
+  own algorithm only, so an `alg` in `header` selects among the trusted
+  keys and can do no more.
+- A signature with no `protected` member, or with one that is empty text,
+  is verified over an empty protected header: every parameter is then in
+  `header`.
+- A signature object with no `header` or no `signature`, with a `protected`
+  member that decodes to an empty object, or with a name in both headers,
+  never verifies.
+
 Only the outermost signature layer of a vCon signed more than once is
 checked, and the stored body stays exactly as received. A start refuses a
-key file that cannot be read or holds an unusable key.
+key file that cannot be read or holds an unusable key: an `RSA` key outside
+2048 to 8192 bits, or one whose `n` or `e` starts with a zero octet.
 
 The check is on storing only: a signed vCon stored before it was turned on is
 read as before, and the key set is read at start, so changing it takes a

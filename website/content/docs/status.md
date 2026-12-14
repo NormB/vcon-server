@@ -557,6 +557,14 @@ release holds yet. Release 0.4.26 does not have these:
   to each duty. It is not legal advice, and it describes what 0.4.26
   does; only the page and the notice are new.
 
+- **Signed vCons verify with `RS256`, and with `alg` in either header.**
+  `signatures.trusted_keys` takes `RSA` keys of 2048 to 8192 bits. The
+  algorithm and `kid` of a signature are read from its protected header or
+  else from `header`, and a signature with no `protected` member is
+  verified, as draft-ietf-vcon-vcon-core-05 allows. A signature object
+  with no `header`, or with a name in both headers, never verifies. See
+  [signed vCons](@/docs/configuration.md#signed-vcons).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

@@ -4,17 +4,24 @@
 //! trusts. The server stores a signed vCon exactly as received; this module
 //! only says whether one of its signatures was made by a trusted key.
 //!
-//! The keys are a JWK Set (RFC 7517) of public keys: `EC` on `P-256` or
-//! `P-384`, and `OKP` on `Ed25519`, used with `ES256`, `ES384` and `EdDSA`
-//! (RFC 7518, RFC 8037). A signature whose header names any other
-//! algorithm, `none` included, never verifies.
+//! The keys are a JWK Set (RFC 7517) of public keys: `RSA` of 2048 to 8192
+//! bits, `EC` on `P-256` or `P-384`, and `OKP` on `Ed25519`, used with
+//! `RS256`, `ES256`, `ES384` and `EdDSA` (RFC 7518, RFC 8037). A signature
+//! whose header names any other algorithm, `none` included, never verifies.
+//!
+//! A signature is read as draft-ietf-vcon-vcon-core-05 writes it (6.2.1,
+//! 6.2.2): it has a `header` and a `signature`; it has a `protected` member
+//! exactly when its JWS Protected Header is not empty; `alg` is in either
+//! header, and no name is in both. A trusted key is used with its own
+//! algorithm only, so an `alg` read from `header`, which the signature does
+//! not cover, selects among the trusted keys and can do no more.
 
 use std::fmt;
 use std::io::Read;
 
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, UnparsedPublicKey,
-    VerificationAlgorithm,
+    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, RSA_PKCS1_2048_8192_SHA256,
+    RsaPublicKeyComponents, UnparsedPublicKey, VerificationAlgorithm,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -50,6 +57,7 @@ impl fmt::Display for KeyError {
 /// An algorithm of a JWS header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Alg {
+    Rs256,
     Es256,
     Es384,
     EdDsa,
@@ -58,20 +66,28 @@ enum Alg {
 impl Alg {
     fn named(name: &str) -> Option<Alg> {
         match name {
+            "RS256" => Some(Alg::Rs256),
             "ES256" => Some(Alg::Es256),
             "ES384" => Some(Alg::Es384),
             "EdDSA" => Some(Alg::EdDsa),
             _ => None,
         }
     }
+}
 
-    fn verifier(self) -> &'static dyn VerificationAlgorithm {
-        match self {
-            Alg::Es256 => &ECDSA_P256_SHA256_FIXED,
-            Alg::Es384 => &ECDSA_P384_SHA384_FIXED,
-            Alg::EdDsa => &ED25519,
-        }
-    }
+/// The fewest and the most bits of a trusted `RSA` key's modulus: what
+/// `RS256` is verified with, and what the `vcon` crate signs with.
+const RSA_BITS: std::ops::RangeInclusive<usize> = 2048..=8192;
+
+/// A public key as its verifier takes it.
+#[derive(Debug, Clone)]
+enum Public {
+    /// The modulus and the exponent of an `RSA` key, big-endian with no
+    /// leading zero.
+    Rsa { n: Vec<u8>, e: Vec<u8> },
+    /// The uncompressed point of an `EC` key, or the 32 bytes of an
+    /// `Ed25519` key.
+    Curve(Vec<u8>),
 }
 
 /// One trusted public key.
@@ -79,9 +95,83 @@ impl Alg {
 struct Trusted {
     kid: Option<String>,
     alg: Alg,
-    /// The key as the verifier takes it: the uncompressed point for `EC`,
-    /// the 32 bytes for `Ed25519`.
-    public: Vec<u8>,
+    public: Public,
+}
+
+impl Trusted {
+    /// Whether `proof` is this key's signature of `input`, with the key's
+    /// own algorithm.
+    fn signed(&self, input: &[u8], proof: &[u8]) -> bool {
+        let curve: Option<&dyn VerificationAlgorithm> = match self.alg {
+            Alg::Rs256 => None,
+            Alg::Es256 => Some(&ECDSA_P256_SHA256_FIXED),
+            Alg::Es384 => Some(&ECDSA_P384_SHA384_FIXED),
+            Alg::EdDsa => Some(&ED25519),
+        };
+        match (&self.public, curve) {
+            (Public::Rsa { n, e }, None) => RsaPublicKeyComponents { n, e }
+                .verify(&RSA_PKCS1_2048_8192_SHA256, input, proof)
+                .is_ok(),
+            (Public::Curve(key), Some(verifier)) => UnparsedPublicKey::new(verifier, key)
+                .verify(input, proof)
+                .is_ok(),
+            // `trusted` pairs each algorithm with its own kind of key.
+            _ => false,
+        }
+    }
+}
+
+/// The two headers of one Signature Object (core-05 6.2.1, 6.2.2).
+struct Headers<'a> {
+    /// The `protected` member as written, the first part of the signing
+    /// input; empty when the object has none (RFC 7515, section 5.1).
+    encoded: &'a str,
+    /// The JWS Protected Header, which the signature covers.
+    protected: Map<String, Value>,
+    /// The Header Object, which it does not.
+    header: &'a Map<String, Value>,
+}
+
+impl<'a> Headers<'a> {
+    /// The headers of `signature`. None when it has no `header` object,
+    /// when its `protected` is text other than base64url of a JSON object
+    /// with a member, or when a name is in both headers ("MUST NOT be
+    /// present in both"). A `protected` that is empty text is an empty
+    /// protected header, as an absent one is: core-04 asked for the member
+    /// in every signature, and the reader (`vcon::read`) holds each vCon
+    /// to the rule of its own version.
+    fn of(signature: &'a Map<String, Value>) -> Option<Headers<'a>> {
+        let Some(Value::Object(header)) = signature.get("header") else {
+            return None;
+        };
+        let (encoded, protected) = match signature.get("protected") {
+            None => ("", Map::new()),
+            Some(Value::String(encoded)) if encoded.is_empty() => ("", Map::new()),
+            Some(Value::String(encoded)) => {
+                let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+                match serde_json::from_slice::<Value>(&bytes).ok()? {
+                    Value::Object(protected) if !protected.is_empty() => {
+                        (encoded.as_str(), protected)
+                    }
+                    _ => return None,
+                }
+            }
+            Some(_) => return None,
+        };
+        if protected.keys().any(|name| header.contains_key(name)) {
+            return None;
+        }
+        Some(Headers {
+            encoded,
+            protected,
+            header,
+        })
+    }
+
+    /// The value of the parameter `name`, from whichever header holds it.
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.protected.get(name).or_else(|| self.header.get(name))
+    }
 }
 
 /// The public keys whose signatures the server accepts.
@@ -96,9 +186,10 @@ impl TrustedKeys {
     /// # Errors
     ///
     /// A [`KeyError`] when the text is not a JSON object with a non-empty
-    /// `keys` array, or a key is not an `EC` key on `P-256` or `P-384` or an
-    /// `OKP` key on `Ed25519`, has a coordinate of the wrong length, or
-    /// names with `alg` an algorithm it is not for.
+    /// `keys` array, or a key is not an `RSA` key of 2048 to 8192 bits, an
+    /// `EC` key on `P-256` or `P-384` or an `OKP` key on `Ed25519`, has a
+    /// modulus, exponent or coordinate that cannot be used, or names with
+    /// `alg` an algorithm it is not for.
     pub fn from_jwks(text: &str) -> Result<TrustedKeys, KeyError> {
         let Ok(Value::Object(set)) = serde_json::from_str::<Value>(text) else {
             return Err(KeyError("the key set is not a JSON object".to_owned()));
@@ -160,20 +251,14 @@ impl TrustedKeys {
     }
 
     /// One signature of the JWS whose payload is `payload`, as written.
-    /// The algorithm and `kid` are read from the protected header only: the
-    /// unprotected header is not covered by the signature.
+    /// The algorithm and `kid` are read from the protected header, which
+    /// the signature covers, or else from `header` (core-05 6.2.2). With no
+    /// `protected` member the signing input starts with an empty protected
+    /// part (RFC 7515, section 5.1).
     fn check(&self, signature: &Value, payload: &str) -> Result<String, Failure> {
         let object = signature.as_object().ok_or(Failure::Malformed)?;
-        let Some(Value::String(protected)) = object.get("protected") else {
-            return Err(Failure::Malformed);
-        };
-        let header = URL_SAFE_NO_PAD
-            .decode(protected)
-            .map_err(|_| Failure::Malformed)?;
-        let Ok(Value::Object(header)) = serde_json::from_slice::<Value>(&header) else {
-            return Err(Failure::Malformed);
-        };
-        let Some(Value::String(name)) = header.get("alg") else {
+        let headers = Headers::of(object).ok_or(Failure::Malformed)?;
+        let Some(Value::String(name)) = headers.get("alg") else {
             return Err(Failure::Malformed);
         };
         let proof = match object.get("signature") {
@@ -183,8 +268,8 @@ impl TrustedKeys {
             _ => return Err(Failure::Malformed),
         };
         let alg = Alg::named(name).ok_or(Failure::UnsupportedAlg)?;
-        let kid = header.get("kid").and_then(Value::as_str);
-        let input = format!("{protected}.{payload}");
+        let kid = headers.get("kid").and_then(Value::as_str);
+        let input = format!("{}.{payload}", headers.encoded);
         let mut tried = false;
         for key in self
             .keys
@@ -192,10 +277,7 @@ impl TrustedKeys {
             .filter(|k| k.alg == alg && kid.is_none_or(|wanted| k.kid.as_deref() == Some(wanted)))
         {
             tried = true;
-            if UnparsedPublicKey::new(alg.verifier(), &key.public)
-                .verify(input.as_bytes(), &proof)
-                .is_ok()
-            {
+            if key.signed(input.as_bytes(), &proof) {
                 return Ok(key.kid.clone().unwrap_or_default());
             }
         }
@@ -231,9 +313,10 @@ impl Policy {
     /// signatures when the policy [checks](Policy::checking), and returns
     /// the signer it claims for the audit record of its store.
     ///
-    /// The signer is the `kid` and `alg` of the protected header of the
-    /// first signature that verified, or of the first signature when none
-    /// did or nothing was checked, each cut to what an audit record holds
+    /// The signer is the `kid` and `alg` of the headers of the first
+    /// signature that verified, or of the first signature when none did or
+    /// nothing was checked, each read from the protected header or else
+    /// from `header`, and cut to what an audit record holds
     /// (`KID_MOST` and `ALG_MOST` characters). Its check is `verified` or
     /// `unverified` when checking is on, and none when it is off. A body
     /// that cannot be read as a JWS with a signature has no signer.
@@ -298,19 +381,15 @@ fn read_jws(body: &[u8], gzip: bool, limit: u64) -> Option<Map<String, Value>> {
     }
 }
 
-/// The `kid` and `alg` the protected header of signature `at` of `jws`
-/// claims, as text (empty when the header has none as text), each cut to
-/// its most. None when there is no such signature or its header cannot be
-/// read, so a record never names a signer it could not read.
+/// The `kid` and `alg` the headers of signature `at` of `jws` claim, as
+/// text (empty when neither header has one as text), each cut to its most.
+/// None when there is no such signature or its headers cannot be read, so
+/// a record never names a signer it could not read.
 fn claimed(jws: &Map<String, Value>, at: usize) -> Option<(String, String)> {
     let signature = jws.get("signatures")?.as_array()?.get(at)?.as_object()?;
-    let protected = signature.get("protected")?.as_str()?;
-    let header = URL_SAFE_NO_PAD.decode(protected).ok()?;
-    let Value::Object(header) = serde_json::from_slice::<Value>(&header).ok()? else {
-        return None;
-    };
+    let headers = Headers::of(signature)?;
     let field = |name: &str, most: usize| {
-        header
+        headers
             .get(name)
             .and_then(Value::as_str)
             .unwrap_or_default()
@@ -327,38 +406,30 @@ fn trusted(jwk: &Value) -> Result<Trusted, String> {
         return Err("is not a JSON object".to_owned());
     };
     let text = |member: &str| jwk.get(member).and_then(Value::as_str);
-    let (alg, half) = match (text("kty"), text("crv")) {
-        (Some("EC"), Some("P-256")) => (Alg::Es256, 32),
-        (Some("EC"), Some("P-384")) => (Alg::Es384, 48),
-        (Some("OKP"), Some("Ed25519")) => (Alg::EdDsa, 32),
-        _ => return Err("is not an EC key on P-256 or P-384, or an OKP key on Ed25519".to_owned()),
+    let octets = |member: &str| -> Result<Vec<u8>, String> {
+        text(member)
+            .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok())
+            .ok_or_else(|| format!("has no base64url `{member}`"))
+    };
+    let (alg, public) = match (text("kty"), text("crv")) {
+        (Some("RSA"), _) => (Alg::Rs256, rsa(octets("n")?, octets("e")?)?),
+        (Some("EC"), Some("P-256")) => (Alg::Es256, point(&octets, 32)?),
+        (Some("EC"), Some("P-384")) => (Alg::Es384, point(&octets, 48)?),
+        (Some("OKP"), Some("Ed25519")) => {
+            (Alg::EdDsa, Public::Curve(coordinate(&octets, "x", 32)?))
+        }
+        _ => {
+            return Err(
+                "is not an RSA key, an EC key on P-256 or P-384, or an OKP key on Ed25519"
+                    .to_owned(),
+            );
+        }
     };
     if let Some(named) = jwk.get("alg")
         && named.as_str().and_then(Alg::named) != Some(alg)
     {
-        return Err("names an `alg` that its curve does not use".to_owned());
+        return Err("names an `alg` that its key type or curve does not use".to_owned());
     }
-    let coordinate = |member: &str| -> Result<Vec<u8>, String> {
-        let bytes = text(member)
-            .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok())
-            .ok_or_else(|| format!("has no base64url `{member}`"))?;
-        if bytes.len() == half {
-            Ok(bytes)
-        } else {
-            Err(format!(
-                "has an `{member}` of {} bytes, not {half}",
-                bytes.len()
-            ))
-        }
-    };
-    let public = if alg == Alg::EdDsa {
-        coordinate("x")?
-    } else {
-        let mut point = vec![0x04];
-        point.extend(coordinate("x")?);
-        point.extend(coordinate("y")?);
-        point
-    };
     Ok(Trusted {
         kid: text("kid").map(str::to_owned),
         alg,
@@ -366,13 +437,67 @@ fn trusted(jwk: &Value) -> Result<Trusted, String> {
     })
 }
 
+/// The member `member` of a JWK, which is `size` bytes.
+fn coordinate(
+    octets: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+    member: &str,
+    size: usize,
+) -> Result<Vec<u8>, String> {
+    let bytes = octets(member)?;
+    if bytes.len() == size {
+        Ok(bytes)
+    } else {
+        Err(format!(
+            "has an `{member}` of {} bytes, not {size}",
+            bytes.len()
+        ))
+    }
+}
+
+/// The uncompressed point of an `EC` JWK whose coordinates are `half`
+/// bytes each.
+fn point(octets: &dyn Fn(&str) -> Result<Vec<u8>, String>, half: usize) -> Result<Public, String> {
+    let mut point = vec![0x04];
+    point.extend(coordinate(octets, "x", half)?);
+    point.extend(coordinate(octets, "y", half)?);
+    Ok(Public::Curve(point))
+}
+
+/// An `RSA` JWK's modulus `n` and exponent `e` as a key `RS256` verifies
+/// with. RFC 7518, section 6.3.1: each is written big-endian in the fewest
+/// octets that hold it, so one that starts with a zero octet is refused.
+fn rsa(n: Vec<u8>, e: Vec<u8>) -> Result<Public, String> {
+    for (member, bytes) in [("n", &n), ("e", &e)] {
+        if bytes.first().is_none_or(|first| *first == 0) {
+            return Err(format!(
+                "has an `{member}` that is empty or starts with a zero octet"
+            ));
+        }
+    }
+    let unused = n.first().map_or(0, |first| first.leading_zeros() as usize);
+    let bits = n.len() * 8 - unused;
+    if !RSA_BITS.contains(&bits) {
+        return Err(format!(
+            "has an `n` of {bits} bits, not {} to {}",
+            RSA_BITS.start(),
+            RSA_BITS.end()
+        ));
+    }
+    let odd = |bytes: &[u8]| bytes.last().is_some_and(|last| last & 1 == 1);
+    if !odd(&n) || !odd(&e) || e == [1] {
+        return Err("has an `n` or an `e` that no RSA key has".to_owned());
+    }
+    Ok(Public::Rsa { n, e })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::rsa::KeySize;
     use aws_lc_rs::signature::{
         ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair,
-        Ed25519KeyPair, KeyPair,
+        Ed25519KeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
     };
     use serde_json::json;
 
@@ -418,17 +543,57 @@ mod tests {
         }
     }
 
+    fn rs256(kid: &str) -> Signer {
+        let pair = RsaKeyPair::generate(KeySize::Rsa2048).expect("generate");
+        let public = pair.public_key();
+        let jwk = json!({"kty": "RSA", "kid": kid,
+            "n": b64(public.modulus().big_endian_without_leading_zero()),
+            "e": b64(public.exponent().big_endian_without_leading_zero())});
+        let rng = SystemRandom::new();
+        Signer {
+            alg: "RS256",
+            jwk,
+            sign: Box::new(move |m| {
+                let mut proof = vec![0; pair.public_modulus_len()];
+                pair.sign(&RSA_PKCS1_SHA256, &rng, m, &mut proof)
+                    .expect("sign");
+                proof
+            }),
+        }
+    }
+
     fn keys_of(signers: &[&Signer]) -> TrustedKeys {
         let set = json!({"keys": signers.iter().map(|s| s.jwk.clone()).collect::<Vec<_>>()});
         TrustedKeys::from_jwks(&set.to_string()).expect("a key set")
     }
 
+    /// The Header Object of a test signature: where its certificates are.
+    fn chain() -> Value {
+        json!({"x5u": "https://example.com/chain.pem"})
+    }
+
     /// One signature of `payload` (JSON text) by `signer`, with the
-    /// protected header `header`.
+    /// protected header `header` and the Header Object [`chain`].
     fn signature(signer: &Signer, header: &Value, payload: &str) -> Value {
-        let protected = b64(header.to_string().as_bytes());
-        let input = format!("{protected}.{}", b64(payload.as_bytes()));
-        json!({"protected": protected, "signature": b64(&(signer.sign)(input.as_bytes()))})
+        split(signer, Some(header), &chain(), payload)
+    }
+
+    /// One signature of `payload` by `signer` with the protected header
+    /// `protected`, or no `protected` member for none, and the Header
+    /// Object `header`.
+    fn split(signer: &Signer, protected: Option<&Value>, header: &Value, payload: &str) -> Value {
+        let encoded = protected.map(|p| b64(p.to_string().as_bytes()));
+        let input = format!(
+            "{}.{}",
+            encoded.as_deref().unwrap_or_default(),
+            b64(payload.as_bytes())
+        );
+        let mut made =
+            json!({"header": header, "signature": b64(&(signer.sign)(input.as_bytes()))});
+        if let Some(encoded) = encoded {
+            made["protected"] = json!(encoded);
+        }
+        made
     }
 
     fn jws(payload: &str, signatures: Vec<Value>) -> Map<String, Value> {
@@ -456,7 +621,12 @@ mod tests {
 
     #[test]
     fn each_algorithm_verifies_its_own_signature_and_returns_the_kid() {
-        for signer in [ec("ES256", "k1"), ec("ES384", "k1"), eddsa("k1")] {
+        for signer in [
+            rs256("k1"),
+            ec("ES256", "k1"),
+            ec("ES384", "k1"),
+            eddsa("k1"),
+        ] {
             let trusted = keys_of(&[&signer]);
             assert_eq!(
                 trusted.verify(&signed_by(&signer, "k1")),
@@ -525,7 +695,7 @@ mod tests {
     #[test]
     fn none_and_other_algorithms_never_verify() {
         let signer = ec("ES256", "k1");
-        for alg in ["none", "HS256", "RS256", ""] {
+        for alg in ["none", "None", "HS256", "RS384", "PS256", ""] {
             let object = jws(
                 VCON,
                 vec![signature(&signer, &json!({"alg": alg, "kid": "k1"}), VCON)],
@@ -533,8 +703,368 @@ mod tests {
             assert_eq!(
                 keys_of(&[&signer]).verify(&object),
                 Err(Failure::UnsupportedAlg),
-                "{alg:?}"
+                "{alg:?} in the protected header"
             );
+            let object = jws(
+                VCON,
+                vec![split(
+                    &signer,
+                    None,
+                    &json!({"alg": alg, "kid": "k1", "x5u": "https://example.com/c.pem"}),
+                    VCON,
+                )],
+            );
+            assert_eq!(
+                keys_of(&[&signer]).verify(&object),
+                Err(Failure::UnsupportedAlg),
+                "{alg:?} in the header"
+            );
+        }
+    }
+
+    /// core-05 6.2.2: "The alg parameter MUST be present in either the JWS
+    /// Protected Header or the Header Object."
+    #[test]
+    fn alg_and_kid_are_read_from_either_header() {
+        for signer in [rs256("k1"), ec("ES256", "k1"), eddsa("k1")] {
+            let trusted = keys_of(&[&signer]);
+            let alg = signer.alg;
+            for (case, protected, header) in [
+                (
+                    "alg protected, kid in the header",
+                    json!({"alg": alg, "cty": "application/vcon"}),
+                    json!({"kid": "k1", "x5u": "https://example.com/c.pem"}),
+                ),
+                (
+                    "alg in the header, as core-04 wrote it",
+                    json!({"cty": "application/vcon"}),
+                    json!({"alg": alg, "kid": "k1", "x5u": "https://example.com/c.pem"}),
+                ),
+                (
+                    "alg in the header and no kid",
+                    json!({"cty": "application/vcon"}),
+                    json!({"alg": alg, "x5u": "https://example.com/c.pem"}),
+                ),
+            ] {
+                let object = jws(VCON, vec![split(&signer, Some(&protected), &header, VCON)]);
+                assert_eq!(
+                    trusted.verify(&object),
+                    Ok("k1".to_owned()),
+                    "{alg}: {case}"
+                );
+                let body = Value::Object(object).to_string();
+                let kid = if header.get("kid").is_some() {
+                    "k1"
+                } else {
+                    ""
+                };
+                assert_eq!(
+                    policy(&signer).assess(body.as_bytes(), false, 1 << 20),
+                    verified(kid, alg),
+                    "{alg}: {case}: the record names what either header claims"
+                );
+            }
+        }
+    }
+
+    /// core-05 6.2.1: "The protected parameter MUST be present when the JWS
+    /// Protected Header is not empty and MUST be absent otherwise". RFC
+    /// 7515, section 5.1: the signing input then starts with ".".
+    #[test]
+    fn a_signature_without_protected_is_verified_over_dot_payload() {
+        for signer in [rs256("k1"), ec("ES256", "k1")] {
+            let header =
+                json!({"alg": signer.alg, "kid": "k1", "x5u": "https://example.com/c.pem"});
+            let object = jws(VCON, vec![split(&signer, None, &header, VCON)]);
+            assert!(
+                object["signatures"][0].get("protected").is_none(),
+                "the signature has no protected member"
+            );
+            assert_eq!(
+                keys_of(&[&signer]).verify(&object),
+                Ok("k1".to_owned()),
+                "{}: every parameter in the header",
+                signer.alg
+            );
+            let mut other = object.clone();
+            other.insert("payload".to_owned(), json!(b64(br#"{"uuid":"x"}"#)));
+            assert_eq!(
+                keys_of(&[&signer]).verify(&other),
+                Err(Failure::Mismatch),
+                "{}: the signature still covers the payload",
+                signer.alg
+            );
+            // core-04 5.2.1 asked for the member in every signature, so a
+            // 0.4.0 vCon writes an empty protected header as empty text.
+            let mut empty = object.clone();
+            empty["signatures"][0]["protected"] = json!("");
+            assert_eq!(
+                keys_of(&[&signer]).verify(&empty),
+                Ok("k1".to_owned()),
+                "{}: an empty protected member is an empty protected header",
+                signer.alg
+            );
+        }
+    }
+
+    /// core-05 6.2.2: "a header parameter MUST NOT be present in both the
+    /// JWS Protected Header and the Header Object."
+    #[test]
+    fn a_name_in_both_headers_is_malformed() {
+        let signer = ec("ES256", "k1");
+        let trusted = keys_of(&[&signer]);
+        for (case, protected, header) in [
+            (
+                "alg, the same value",
+                json!({"alg": "ES256"}),
+                json!({"alg": "ES256"}),
+            ),
+            (
+                "alg, another value",
+                json!({"alg": "ES256"}),
+                json!({"alg": "none"}),
+            ),
+            (
+                "kid",
+                json!({"alg": "ES256", "kid": "k1"}),
+                json!({"kid": "k1"}),
+            ),
+            (
+                "a name this module does not read",
+                json!({"alg": "ES256", "uuid": "u"}),
+                json!({"uuid": "u"}),
+            ),
+        ] {
+            let object = jws(VCON, vec![split(&signer, Some(&protected), &header, VCON)]);
+            assert_eq!(trusted.verify(&object), Err(Failure::Malformed), "{case}");
+            assert_eq!(
+                Policy::default().assess(
+                    Value::Object(object).to_string().as_bytes(),
+                    false,
+                    1 << 20
+                ),
+                Ok(None),
+                "{case}: no signer is claimed from headers that cannot be read"
+            );
+        }
+    }
+
+    /// core-05 6.2.1: "The Signature Object MUST contain a header and
+    /// signature parameter", and an empty protected header "MUST be absent".
+    #[test]
+    fn a_signature_object_that_core_05_does_not_allow_is_malformed() {
+        let signer = ec("ES256", "k1");
+        let trusted = keys_of(&[&signer]);
+        let good = signature(&signer, &json!({"alg": "ES256", "kid": "k1"}), VCON);
+        assert_eq!(
+            trusted.verify(&jws(VCON, vec![good.clone()])),
+            Ok("k1".to_owned()),
+            "the signature verifies before it is changed"
+        );
+        let without = |member: &str| {
+            let mut made = good.clone();
+            made.as_object_mut().expect("an object").remove(member);
+            made
+        };
+        let with = |member: &str, value: Value| {
+            let mut made = good.clone();
+            made[member] = value;
+            made
+        };
+        // A signature of ".payload" under an empty protected header, which
+        // would verify if `protected` were taken as written.
+        let empty = |protected: &str| {
+            let input = format!("{protected}.{}", b64(VCON.as_bytes()));
+            json!({"protected": protected, "header": {"alg": "ES256", "kid": "k1"},
+                "signature": b64(&(signer.sign)(input.as_bytes()))})
+        };
+        for (case, changed) in [
+            ("no header", without("header")),
+            ("a header that is not an object", with("header", json!("x"))),
+            ("no signature", without("signature")),
+            ("a signature that is not text", with("signature", json!(7))),
+            ("a protected that is not text", with("protected", json!({}))),
+            (
+                "a protected that is not base64url",
+                with("protected", json!("!!")),
+            ),
+            (
+                "a protected that is not JSON",
+                with("protected", json!(b64(b"alg"))),
+            ),
+            (
+                "a protected that is an array",
+                with("protected", json!(b64(b"[]"))),
+            ),
+            ("a protected that is an empty object", empty(&b64(b"{}"))),
+            ("not an object", json!("signature")),
+        ] {
+            assert_eq!(
+                trusted.verify(&jws(VCON, vec![changed])),
+                Err(Failure::Malformed),
+                "{case}"
+            );
+        }
+    }
+
+    /// An `alg` in the header is not covered by the signature. Changing it
+    /// selects other keys and nothing more: each key verifies with its own
+    /// algorithm only.
+    #[test]
+    fn an_unprotected_alg_cannot_move_a_key_to_another_algorithm() {
+        let (rsa, es, ed) = (rs256("k1"), ec("ES256", "k1"), eddsa("k1"));
+        let trusted = keys_of(&[&rsa, &es, &ed]);
+        for (signer, claims) in [
+            (&es, ["RS256", "EdDSA"]),
+            (&rsa, ["ES256", "EdDSA"]),
+            (&ed, ["RS256", "ES256"]),
+        ] {
+            let header =
+                |alg: &str| json!({"alg": alg, "kid": "k1", "x5u": "https://example.com/c.pem"});
+            let made = split(signer, None, &header(signer.alg), VCON);
+            assert_eq!(
+                trusted.verify(&jws(VCON, vec![made.clone()])),
+                Ok("k1".to_owned()),
+                "{}: as signed",
+                signer.alg
+            );
+            for claim in claims {
+                let mut changed = made.clone();
+                changed["header"] = header(claim);
+                assert_eq!(
+                    trusted.verify(&jws(VCON, vec![changed])),
+                    Err(Failure::Mismatch),
+                    "{} signed, {claim} claimed",
+                    signer.alg
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rs256_needs_a_trusted_rsa_key() {
+        let (rsa, es) = (rs256("k1"), ec("ES256", "k1"));
+        let object = signed_by(&rsa, "k1");
+        assert_eq!(
+            keys_of(&[&es]).verify(&object),
+            Err(Failure::UnknownKey),
+            "no RSA key is trusted"
+        );
+        assert_eq!(
+            keys_of(&[&rs256("k1")]).verify(&object),
+            Err(Failure::Mismatch),
+            "another RSA key with the same kid"
+        );
+        let mut changed = object.clone();
+        changed.insert("payload".to_owned(), json!(b64(br#"{"uuid":"x"}"#)));
+        assert_eq!(
+            keys_of(&[&rsa]).verify(&changed),
+            Err(Failure::Mismatch),
+            "a changed payload"
+        );
+    }
+
+    #[test]
+    fn an_rsa_key_must_be_of_2048_to_8192_bits_and_well_formed() {
+        let good = rs256("k1").jwk;
+        let with = |jwk: Value| TrustedKeys::from_jwks(&json!({"keys": [jwk]}).to_string());
+        assert_eq!(with(good.clone()).map(|k| k.len()), Ok(1), "a 2048-bit key");
+        let mut named = good.clone();
+        named["alg"] = json!("RS256");
+        assert!(with(named).is_ok(), "a key that names RS256");
+        // An odd number of exactly `bits` bits.
+        let odd = |bits: usize| {
+            let mut n = vec![0xff; bits.div_ceil(8)];
+            n[0] = 0xff >> ((8 - bits % 8) % 8);
+            b64(&n)
+        };
+        let n = |text: String| {
+            let mut jwk = good.clone();
+            jwk["n"] = json!(text);
+            jwk
+        };
+        let e = |bytes: &[u8]| {
+            let mut jwk = good.clone();
+            jwk["e"] = json!(b64(bytes));
+            jwk
+        };
+        let mut other_alg = good.clone();
+        other_alg["alg"] = json!("ES256");
+        let mut no_e = good.clone();
+        no_e.as_object_mut().expect("an object").remove("e");
+        let padded = [
+            vec![0],
+            URL_SAFE_NO_PAD
+                .decode(good["n"].as_str().expect("n"))
+                .expect("base64url"),
+        ]
+        .concat();
+        for (case, jwk, why) in [
+            (
+                "1024 bits",
+                n(odd(1024)),
+                "has an `n` of 1024 bits, not 2048 to 8192",
+            ),
+            (
+                "2047 bits",
+                n(odd(2047)),
+                "has an `n` of 2047 bits, not 2048 to 8192",
+            ),
+            (
+                "8193 bits",
+                n(odd(8193)),
+                "has an `n` of 8193 bits, not 2048 to 8192",
+            ),
+            (
+                "a leading zero octet",
+                n(b64(&padded)),
+                "has an `n` that is empty or starts with a zero octet",
+            ),
+            (
+                "an empty n",
+                n(String::new()),
+                "has an `n` that is empty or starts with a zero octet",
+            ),
+            (
+                "an n that is not base64url",
+                n("!!".to_owned()),
+                "has no base64url `n`",
+            ),
+            (
+                "an even n",
+                n(b64(&[0xfe; 256])),
+                "has an `n` or an `e` that no RSA key has",
+            ),
+            (
+                "an even e",
+                e(&[4]),
+                "has an `n` or an `e` that no RSA key has",
+            ),
+            (
+                "e of 1",
+                e(&[1]),
+                "has an `n` or an `e` that no RSA key has",
+            ),
+            (
+                "e with a zero octet",
+                e(&[0, 1, 0, 1]),
+                "has an `e` that is empty or starts with a zero octet",
+            ),
+            ("no e", no_e, "has no base64url `e`"),
+            (
+                "alg of another key type",
+                other_alg,
+                "names an `alg` that its key type or curve does not use",
+            ),
+        ] {
+            assert_eq!(
+                with(jwk).map(|k| k.len()),
+                Err(KeyError(format!("key 1: {why}"))),
+                "{case}"
+            );
+        }
+        for bits in [2048, 8192] {
+            assert!(with(n(odd(bits))).is_ok(), "{bits} bits is allowed");
         }
     }
 
@@ -592,7 +1122,7 @@ mod tests {
         let mut object = good;
         object.insert(
             "signatures".to_owned(),
-            json!([{"protected": "!!", "signature": "!!"}]),
+            json!([{"protected": "!!", "header": {}, "signature": "!!"}]),
         );
         assert_eq!(
             trusted.verify(&object),
@@ -620,11 +1150,14 @@ mod tests {
         wrong_curve["crv"] = json!("P-521");
         let mut rsa = good.clone();
         rsa["kty"] = json!("RSA");
+        let mut oct = good.clone();
+        oct["kty"] = json!("oct");
         for (what, jwk) in [
             ("short x", short),
             ("alg of another curve", wrong_alg),
             ("curve", wrong_curve),
-            ("kty", rsa),
+            ("an EC key named RSA, which has no n", rsa),
+            ("kty", oct),
         ] {
             assert!(with(jwk).is_err(), "{what}");
         }

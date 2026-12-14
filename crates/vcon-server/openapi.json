@@ -6931,7 +6931,7 @@
             "description": "Links to outside the server in the dialog, attachments and analysis"
           },
           "signature": {
-            "description": "A signed vCon's first protected header; null for any other form",
+            "description": "A signed vCon's first signature, each field from its protected header or else its header; null for any other form",
             "oneOf": [
               {
                 "type": "null"
