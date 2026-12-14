@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The repository's `README.md` is the page GitHub shows first, and the site
 //! at vcon-server.com is the documentation. The README states only what the
 //! site and the code state, and each shared fact is read from one source:

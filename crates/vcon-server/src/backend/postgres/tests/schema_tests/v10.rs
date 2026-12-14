@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 10: a registry transaction reads the lock rows of every
 //! tenant, and writes none. A server lists with it the tenants that have a
 //! catalog, to remove one a cut-off create or removal left with no row in

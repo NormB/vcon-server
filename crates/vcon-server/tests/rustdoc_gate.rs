@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The documentation is built with rustdoc's warnings denied, by the commit
 //! hook and by CI, with one command. A link that does not resolve, or one
 //! from public documentation to a private item, fails both. Until this

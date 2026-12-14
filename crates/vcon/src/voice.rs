@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Whether each audio recording of a vCon says how it was captured: the
 //! `voice_signal` convention's codec and sampling rate (the page
 //! `voice-signal` of the website).

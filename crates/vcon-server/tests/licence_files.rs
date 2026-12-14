@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The licence texts sit in the repository root as `LICENSE-APACHE` and
 //! `LICENSE-MIT`, and again in `LICENSES/` named by SPDX identifier, the
 //! layout of the REUSE specification. The copies must stay the same texts,

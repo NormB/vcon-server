@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading `vcon-server <path> --help` in a test, in one place:
 //! tests/documented_commands.rs (the pages against the binary) and
 //! tests/cli_contract.rs (the snapshot contract/cli.json) include this file.

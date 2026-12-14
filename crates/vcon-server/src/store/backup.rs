@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! One tenant's Store copied into a backup while a server may be writing
 //! to it: the catalog with SQLite's online backup API, then the object file
 //! of every version row that copy holds.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The wrap reserve on the local catalog: a write's wrap is covered by a
 //! synced reservation in `key_use` before it is made, so a crash at any
 //! point can leave wraps counted and never made, never one made and not

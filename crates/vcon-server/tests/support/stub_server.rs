@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A TCP server on the loopback address for a test, whose threads are all
 //! joined when it is dropped.
 //!

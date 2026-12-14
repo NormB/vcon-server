@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Legal access: reading a deleted or replaced vCon, and listing what is
 //! kept of a uuid, for a legal key. Access decides who holds a legal key;
 //! these calls trust their caller and record each answer.

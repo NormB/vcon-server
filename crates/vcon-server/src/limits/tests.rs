@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rate and quota rules, driven with their own clock.
 
 use std::sync::{Arc, Barrier};

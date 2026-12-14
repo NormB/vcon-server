@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Group commit of reads' audit records. A read ends with a transaction
 //! that checks its version is still current and records the read, or, when
 //! its first step found the vCon deleted or not there, checks that again

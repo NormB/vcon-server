@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The WAL checkpoint that follows a purge, while a reader holds the WAL:
 //! a stop ends its wait, and so does its bound, and a checkpoint not made
 //! is owed to the next purge.

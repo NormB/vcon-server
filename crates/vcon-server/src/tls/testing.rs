@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 
 //! Test helpers for the key-exchange tests: a private CA and a leaf for
 //! `localhost` and `127.0.0.1`, and one handshake in memory between two

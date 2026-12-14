@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Per-key and per-tenant request rates, and the storage-quota rule.
 //!
 //! A rate is a token bucket, kept in its GCRA form: each bucket is one

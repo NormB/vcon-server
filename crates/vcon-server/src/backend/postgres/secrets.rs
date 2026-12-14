@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The files `[catalog.postgres]` names, read once at start: the password,
 //! the client certificate and its key, and the certificate authorities.
 //! Nothing here is read again; the pool reconnects from what is held.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-scale run ...`: stores synthetic vCons in a live server over HTTPS,
 //! reads some back, follows list pages, and writes a result file. The rules
 //! it applies are in the library, where tests drive them; this file makes

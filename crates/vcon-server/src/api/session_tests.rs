@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Requests by session over HTTPS: `GET /session`, `POST /session/logout`,
 //! and what every other route does with a session cookie. No sign-in
 //! method is built yet, so each session here is started through

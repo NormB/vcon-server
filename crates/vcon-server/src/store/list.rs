@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Listing a tenant's live vCons, newest stored first, a page at a time.
 //! The HTTP route, the MCP tools and the console all list through here,
 //! so they take the same parameters and leave the same audit record.

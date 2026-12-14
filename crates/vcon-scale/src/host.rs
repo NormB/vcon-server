@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Facts about the host and the server process, read from text the caller
 //! supplies (lscpu, /proc), so each parser is tested on fixed input.
 

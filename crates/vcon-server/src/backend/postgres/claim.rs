@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The claim of the bucket prefix for catalogs in PostgreSQL: the one row
 //! of `vcon.storage_claim` (schema version 13), where a data directory
 //! has the file `storage.claim`. Every server on the database reads the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The terminal UI's page, website/content/docs/tui.md, against the code:
 //! its keys table, its client file table, its sizes and limits, each
 //! message it quotes and each screen it shows. A page that says what the

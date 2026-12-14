@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The erasure of one party's data from a live vCon (store/erase.rs).
 
 use std::collections::BTreeSet;

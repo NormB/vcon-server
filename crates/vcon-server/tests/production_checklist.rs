@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The 1.0 checklist (`website/content/docs/production-checklist.md`) says
 //! what vcon-server needs before release 1.0, item by item, and links each
 //! item to its evidence. These tests hold every claim on the page to the

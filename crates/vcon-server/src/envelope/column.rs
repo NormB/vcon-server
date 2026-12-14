@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The codec of the PostgreSQL catalog's sensitive columns. A stored
 //! value is sealed under a key of its own, bound to the tenant, table,
 //! column and row, so a value copied to another row, column or tenant does

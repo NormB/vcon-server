@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Every `vcon-server` command the documentation shows exists in the
 //! binary: each subcommand, and each `--flag` it is shown with, is in that
 //! subcommand's `--help`. A command in a shell block is one the reader

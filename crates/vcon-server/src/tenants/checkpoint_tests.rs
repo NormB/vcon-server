@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The checkpoint job's tick over every log of a local server, and the
 //! check of each tenant's log against the newest server checkpoint.
 

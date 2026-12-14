@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Recovery judges every pending row by one reading of the catalog's
 //! clock. It deletes the rows no write can still be under way for in one
 //! transaction and lists what to keep in a later one; a row judged under

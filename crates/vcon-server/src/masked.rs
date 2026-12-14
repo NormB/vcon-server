@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The masked view of a vCon (`GET /vcons/{uuid}?view=masked`, and
 //! `?view=masked` on the two legal reads): what it holds, without any name,
 //! subject, full number, address or content, so a client can show a vCon

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The PostgreSQL tenant space's tests: where a tenant's catalog rows and
 //! its objects in the bucket are made, opened, listed and removed. They
 //! need a PostgreSQL server and an S3-compatible service.

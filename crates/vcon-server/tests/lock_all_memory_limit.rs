@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Locking all memory fails, and says why, when the lock limit is too low.
 //! This lowers the process's lock limit, so this file is its own test
 //! binary. It needs a user without CAP_IPC_LOCK, which ignores the limit.

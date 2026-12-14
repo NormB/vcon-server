@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The admin tools, for operator keys: the same work as the `/admin/`
 //! routes. Tenants records each outcome, and a refusal before Tenants is
 //! recorded in the admin log by the gate, as the routes record theirs.

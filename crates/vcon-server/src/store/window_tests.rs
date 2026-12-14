@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The window a write's first commit opens. A create or replace commits its
 //! wrap count and pending row first, and that commit is written and seen by
 //! every later transaction but not waited for. The version's commit after

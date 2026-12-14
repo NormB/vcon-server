@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The site's library page shows the same examples the crate runs as doc
 //! tests: the README's reading example, and the writing example of the
 //! `vcon::write` module's documentation, so each example on the page runs

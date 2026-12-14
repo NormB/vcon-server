@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The byte budget a result is held to: the call's `max_bytes`, clamped to
 //! `mcp.response_bytes`, counted as the length of the result's JSON text.
 //! A list drops whole rows from its end; a vCon's text is cut on a

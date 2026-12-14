@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any text as a uuid in a request path. Only the RFC 9562 text form is
 //! taken, and it is taken back as written, in either case.
 #![no_main]

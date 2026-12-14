@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The governance documents: GOVERNANCE.md, MAINTAINERS.md,
 //! .github/CODEOWNERS, the starter-task issue form, AI_POLICY.md and the
 //! pages that link them.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The player's page over HTTPS: the one console answer whose policy lets
 //! a recording play, and proof that no other answer's policy changed.
 

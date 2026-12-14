@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Works through the HTTP API with reqwest's blocking client: stores a
 //! vCon, finds it in the list, reads it back, stores and reads back a
 //! gzipped vCon (made with flate2), pages through both with a cursor,

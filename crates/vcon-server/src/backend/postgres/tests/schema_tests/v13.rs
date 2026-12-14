@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 13: the database holds the claim of the bucket prefix,
 //! in the one row of the table `storage_claim`. With the catalogs in a
 //! data directory that id is in the file `storage.claim`

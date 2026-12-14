@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The key bindings: one table, read by the key reader, the footer and the
 //! help view, so what is shown is what is bound.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The PostgreSQL registry's tests: the text its transactions begin with
 //! and the bytes its row keys are made of, which need no server, and on a
 //! server the registry conformance suite and what only this backend has

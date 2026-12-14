@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's catalog in PostgreSQL: [`Catalog`] and [`CatalogTx`] as
 //! statements on the tables `vcon-server migrate` makes.
 //!

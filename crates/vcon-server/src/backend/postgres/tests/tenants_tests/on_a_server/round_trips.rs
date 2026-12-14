@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The round trips to the database of each call whose transactions read
 //! the database's clock (`PgTx::clock`): the reading comes in the batch
 //! that begins a transaction, with its first statement, so it adds none.

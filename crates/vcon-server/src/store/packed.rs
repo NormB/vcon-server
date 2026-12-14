@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading a version's sealed blob where it is kept: its own object, or its
 //! row in a pack file.
 //!

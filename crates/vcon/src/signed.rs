@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The signed (JWS) form: the vCon is the base64url payload, possibly
 //! gzipped, possibly itself a JWS when a vCon has been signed again.
 

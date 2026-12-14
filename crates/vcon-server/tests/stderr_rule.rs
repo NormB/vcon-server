@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rule of src/stderr.rs, held over the source of every crate: nothing
 //! writes to stderr in a way that panics when the write fails. That is,
 //! no `eprintln!` or `eprint!` (they panic on a closed stderr; use

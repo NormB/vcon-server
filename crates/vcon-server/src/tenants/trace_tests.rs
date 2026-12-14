@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The trace recorder (`trace.rs`): what it records, how it names
 //! tenants, how it renders events, and how a traced test writes or
 //! compares its trace.

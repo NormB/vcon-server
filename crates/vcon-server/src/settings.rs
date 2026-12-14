@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's settings: the fixed list of names a tenant administrator may
 //! set, what each may hold, and what each is while unset.
 //!

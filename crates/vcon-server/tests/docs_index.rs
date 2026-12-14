@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `docs/README.md` is the documentation index for people browsing the
 //! repository. It links every page of the site's documentation,
 //! `website/content/docs/*.md`, so it cannot fall behind when a page is

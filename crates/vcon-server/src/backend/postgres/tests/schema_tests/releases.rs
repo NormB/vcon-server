@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The releases the message and the pages name, read from the release
 //! fixtures. These tests need no server.
 //!

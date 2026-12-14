@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The one deadline the live tests give a test server: the PostgreSQL
 //! servers `scripts/pg-test-server.sh` starts (`VCON_TEST_PG_*`) and the
 //! S3-compatible service of `VCON_TEST_S3_*`.

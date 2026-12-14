@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Moving a tenant's sealed objects from one storage to another, as
 //! `vcon-server storage move-objects` does from the data directory to a
 //! bucket. Each object is written to the new storage, read back and

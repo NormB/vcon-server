@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The members of an unsigned vCon, or of the vCon inside a signed one,
 //! that an export may copy into clear columns: its times, its subject, its
 //! parties' addresses and names, and how many dialogs it has. An encrypted

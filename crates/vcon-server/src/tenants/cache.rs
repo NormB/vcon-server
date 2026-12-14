@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Bounds on the tenants whose Stores stay open. An open Store holds its
 //! tenant's key and its catalog key (SQLCipher keeps the latter while the
 //! connection is open), so a Store closed is a tenant's keys out of memory;

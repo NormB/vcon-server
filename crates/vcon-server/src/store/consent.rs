@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A vCon's consent record: set, read and revoked by uuid. The record is
 //! catalog metadata beside the vCon: none of these calls adds a version,
 //! changes the current one or touches the sealed object. Each call is

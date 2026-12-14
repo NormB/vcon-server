@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! No answer, and nothing done after a read, before every commit it
 //! depends on is synced (backend/local/durable.rs): the Store's side of the
 //! tenant catalog's group sync, driven through the crash filesystem's

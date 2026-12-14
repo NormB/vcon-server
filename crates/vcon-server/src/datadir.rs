@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Who may use the data directory at once. `serve` runs alone among
 //! servers; a command that rewrites the registry or the tenants' catalogs
 //! runs alone; the other commands run beside a server and beside each

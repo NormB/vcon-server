@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The routes of a tenant's administrator over HTTPS: `/tenant/settings`,
 //! `/tenant/keys` and `/tenant/memberships`. Each needs a key of a tenant
 //! that holds `tenant_admin`, works in that key's tenant alone, and is

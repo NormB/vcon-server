@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Locking all memory covers every page the process has and every page it
 //! gets later. Locked memory is counted for the whole process, so this file
 //! is its own test binary with one test.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The roadmap (`website/content/docs/roadmap.md`) states what vcon-server
 //! plans to do up to a horizon month, and what it does not plan to do.
 //! OpenSSF's silver criterion `documentation_roadmap` asks for both, for at

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The scale harness: it prints the uuids of the vCons it synthesizes.
 
 pub fn random_uuid() -> String {

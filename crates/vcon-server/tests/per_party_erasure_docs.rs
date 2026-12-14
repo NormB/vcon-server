@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The page `website/content/docs/per-party-erasure.md` is the design of the
 //! erasure of one party's data and what was built from it. Two facts of it
 //! are held to the repository:

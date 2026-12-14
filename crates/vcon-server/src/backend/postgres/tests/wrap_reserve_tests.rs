@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The wrap reserve on a PostgreSQL catalog that more than one server
 //! shares. Each server's Store holds a reserve of its own, and each
 //! reservation adds its wraps to `vcon.key_use` under the tenant's lock

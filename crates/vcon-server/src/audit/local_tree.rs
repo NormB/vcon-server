@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The statements of a local log's checkpoint ([`super::tree::TreeTx`] on
 //! SQLite), and the reads of its checkpoints and keys. The tables are
 //! part of the log's schema (`super::SCHEMA`, `super::TREE_COLUMNS`).

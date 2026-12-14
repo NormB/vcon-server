@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! One connection to PostgreSQL: TLS verified by rustls, the login, and the
 //! checks made on the server before the connection is used.
 

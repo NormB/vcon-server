@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server tui` as a process with no terminal: it needs one, says so
 //! in words a reader can act on, and reads no secret and draws nothing
 //! before it finds out.

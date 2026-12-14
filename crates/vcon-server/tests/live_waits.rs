@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The gate on live waits: in code that only the `backend-tests` feature
 //! compiles (the tests against real PostgreSQL servers and S3 services),
 //! a wait for something to happen takes its bound from

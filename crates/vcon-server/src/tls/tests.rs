@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 
 //! The key exchange every TLS connection agrees on: X25519MLKEM768 with a
 //! peer that has it, a classical group with one that does not, and a

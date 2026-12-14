@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Turns the bearer token on a request into a caller, or refuses it.
 
 use std::fmt;

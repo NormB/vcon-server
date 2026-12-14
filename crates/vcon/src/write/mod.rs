@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Writing a vCon: an object model of the vCon core draft
 //! (draft-ietf-vcon-vcon-core-04, section 4) and its unsigned and gzip
 //! forms. [`crate::read::inspect`] reads back whatever this module writes,

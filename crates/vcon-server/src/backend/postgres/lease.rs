@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The leases of the work one server does for every server of a
 //! database ([`Job`]): the purge sweep and the pack run. A lease is a row
 //! of `vcon.lease` (schema version 15): the job's name, the holder, when

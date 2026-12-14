@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The README is the crate's page on crates.io and docs.rs, and its example
 //! runs as a doc test. A line rustdoc hides (one starting with `# `) would
 //! show on crates.io, which renders the README as plain markdown, so the

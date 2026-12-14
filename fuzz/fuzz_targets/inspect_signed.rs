@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any bytes as the payload of a JWS: the base64url decoding, a gzipped
 //! payload, nested signed layers and the header uuids. The first byte says
 //! which header uuid the signature carries. A payload must be read as it

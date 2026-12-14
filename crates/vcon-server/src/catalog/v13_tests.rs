@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 13, tested from catalogs made as schema
 //! version 12 made them: server.sqlite as `v11_tests` builds version 10
 //! with the key-wrap columns and the tenant limits' table added, and a

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The numbered manifests of Parquet storage, for readers outside the
 //! server. Each commit that changes which files hold which rows (a pack, a
 //! purge's rewrite, a compaction) takes the next manifest number in its

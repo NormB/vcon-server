@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Whether each `analysis` entry of a vCon says where it came from: the
 //! `dialog` it was derived from and the `vendor` that made it.
 

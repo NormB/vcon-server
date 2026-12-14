@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry and the tenants a server or a command opens with the
 //! catalogs in PostgreSQL (`Tenants::open_in`, `Tenants::open_beside_in`
 //! with `Catalogs::Postgres`): the rows are in the database, the objects

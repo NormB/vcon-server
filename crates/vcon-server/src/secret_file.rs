@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The one rule for a secret file the configuration names: the master key
 //! (`master_key`, and `rekey master --new-master`), the TLS private key
 //! (`tls.key`), the S3 secret access keys (`storage.s3` and `export.s3`

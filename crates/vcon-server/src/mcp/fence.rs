@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Text the server did not write, marked for a language model: each value
 //! between [`OPEN`] and [`CLOSE`], rewritten so that no fence character
 //! stands inside it.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Writes under way: the rule by which recovery tells a write's object
 //! that is not yet named by a row from a leftover, apart from the objects
 //! and rows it reads, so its boundaries can be tested directly.

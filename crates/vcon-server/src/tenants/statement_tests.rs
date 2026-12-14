@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! server.sqlite's connection keeps the statements it prepares: every
 //! request reads its key there, so a kept statement is parsed once, not
 //! once per request.

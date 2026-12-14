@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The routes of a session: `GET /session` and `POST /session/logout`.
 //!
 //! A request by session carries the cookie `__Host-vcs_session` and no

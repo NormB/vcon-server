@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Pack files under way: a pack run and a purge's rewrite record a
 //! pending row for a new file before they put it, and recovery keeps a
 //! file whose writing may still be under way (store/pending.rs), so with

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading CHANGELOG.md in a test, in one place: tests/release_features.rs
 //! and the schema tests of the PostgreSQL catalog include this file.
 //!

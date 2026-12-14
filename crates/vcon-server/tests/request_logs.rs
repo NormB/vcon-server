@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Each request is logged by its route template, with no id in the log.
 //! tracing decides per call site whether anyone listens, process-wide, so
 //! this test is alone in its binary and installs a global subscriber

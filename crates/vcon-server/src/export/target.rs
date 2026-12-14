@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Where an export is written: a directory, or (in `s3`) a bucket. A name
 //! is written whole or not at all and never replaces another, so a reader
 //! that goes by the manifests never sees a part of a file, and two exports

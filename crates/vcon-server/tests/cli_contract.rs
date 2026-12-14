@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The command line's part of the contract (website/content/docs/stability.md):
 //! contract/cli.json holds every command, each flag and argument it takes,
 //! whether it is required, the value it takes, its default and its possible

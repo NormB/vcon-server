@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Identifiers, written in lowercase hex: a tenant or a version is 128
 //! random bits, a key 64 bits.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The `key-wrap` format: a key as a key backend wrapped it, with the
 //! backend's kind and the reference of the key that wrapped it, so a reader
 //! knows which backend and key opens it before it calls any backend.

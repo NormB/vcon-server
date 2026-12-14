@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The signed form (a General JWS JSON Serialization, core-04 5.2) and the
 //! encrypted form (a General JWE JSON Serialization, core-04 5.3) of a
 //! vCon. The cryptography is the caller's: it comes through [`Signer`],

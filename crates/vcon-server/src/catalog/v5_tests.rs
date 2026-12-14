@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 5, tested from catalogs made as release
 //! 0.4.2 made them (schema version 4): the tables below are that release's
 //! text, kept here so the upgrade is always run on what it will meet.

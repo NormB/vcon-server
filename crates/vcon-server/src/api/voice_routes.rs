@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `voice_metadata` over HTTPS: while a tenant's setting is `require`, a
 //! vCon is stored only when every audio recording dialog carries the
 //! `voice_signal` entry with a codec and a sampling rate; otherwise it is

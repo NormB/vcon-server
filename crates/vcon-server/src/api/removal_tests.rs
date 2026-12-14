@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant removal under a bounded blocking pool (`limits.blocking_threads`).
 //!
 //! A removal drains the tenant: it waits until every request that holds the

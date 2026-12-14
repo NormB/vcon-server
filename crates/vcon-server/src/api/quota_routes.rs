@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The storage quota over HTTPS (`[limits.quota]`): a store or a replace
 //! past it is answered 507 `quota-exceeded`, with the quota and the usage,
 //! and keeps nothing; every other route works at the quota.

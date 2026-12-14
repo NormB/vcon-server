@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What `check` reads of the registry: each tenant's Store examined under
 //! its own retention period, rotations left part way, and tenant removals
 //! since the master key was last rotated. Reading changes nothing.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The master key file's backend: what it writes is what the envelope wrote
 //! before the trait, it opens what older releases wrote, and anything it
 //! did not wrap for this tenant under this master key is refused.

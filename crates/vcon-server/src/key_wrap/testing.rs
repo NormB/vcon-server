@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A key backend for tests: it holds a key of its own, which never leaves
 //! it, wraps under it with the envelope's AES-256-GCM bound to the context
 //! asked, logs every call, and gives failures in the order a test queues

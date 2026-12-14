@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The checkpoint job's tick over every log a server keeps, and the
 //! start's check of each tenant's log against the newest server
 //! checkpoint (design 3.2, 3.4). Kept apart from `tenants.rs`, which only

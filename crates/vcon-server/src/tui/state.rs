@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The terminal UI's state machine: a state and an event give the next
 //! state and the requests to make. It draws nothing, reads no clock and
 //! calls no server, so every transition can be tested as a value.

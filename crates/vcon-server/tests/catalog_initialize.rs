@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon_server::catalog::initialize`: SQLite's (and so SQLCipher's)
 //! one-time set-up, which the binary runs on its main thread before any
 //! other thread starts.

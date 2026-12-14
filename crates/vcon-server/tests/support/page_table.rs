@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The reader of a table on a docs page, in one place: tests/formats.rs
 //! (on-disk-format.md), tests/env_contract.rs (stability.md) and
 //! tests/audit_contract.rs (audit-log-records.md) bring it in by `#[path]`.

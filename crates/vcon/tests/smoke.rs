@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The crate's public names: what is at the root, what is under `read`.
 
 use std::collections::BTreeSet;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Export lines read back: each member of a record of the tree and of a
 //! record from before it, and each way a line is refused.
 

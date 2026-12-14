@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The master key is read from a file that must hold exactly 32 bytes.
 //! The expected ids were computed with sha256sum.
 

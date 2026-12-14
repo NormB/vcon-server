@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rule of search.rs: the request, the text matched, the gate.
 
 use std::io::Write;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Every `actions/checkout` keeps the job's token out of `.git/config`.
 //! checkout leaves the token there for later git commands
 //! unless the step sets `persist-credentials: false`, and every later step

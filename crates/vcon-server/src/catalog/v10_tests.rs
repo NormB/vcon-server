@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 10, tested from catalogs made as schema
 //! version 9 made them: server.sqlite as `v9_tests` builds version 8 with
 //! the access keys' two columns added, and a tenant catalog as release

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A checkpoint of an audit log: its root at n records, in a fixed
 //! binary form (the payload) that one key signs with Ed25519 (RFC 8032),
 //! and that a time stamp or a transparency receipt can carry later.

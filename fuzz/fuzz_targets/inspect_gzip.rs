@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any body sent as `application/vcon+gzip`: the inflater meets hostile
 //! streams (bad headers, bad checksums, several members, bombs) and must
 //! stop at the limit.

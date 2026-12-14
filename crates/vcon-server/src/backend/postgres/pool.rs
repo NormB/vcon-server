@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A small pool of connections: at most `pool` open at once, each made by
 //! the connector and checked as it was made, handed out one caller at a
 //! time and kept for the next while it stays sound.

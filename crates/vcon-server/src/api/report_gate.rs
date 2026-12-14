@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! How many reports of a content-security-policy violation a listener
 //! takes in a minute (`limits.csp_reports`, and from one address
 //! `limits.csp_reports_per_address`).

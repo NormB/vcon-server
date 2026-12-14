@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The server's metrics, which `GET /metrics` serves in Prometheus's text
 //! format (website/content/docs/http-api.md, section Metrics): the erasures
 //! this process answered, by outcome, and each tenant's purges, read from

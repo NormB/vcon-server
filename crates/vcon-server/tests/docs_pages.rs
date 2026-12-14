@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Facts on documentation pages that a test can read from the code.
 //!
 //! The S3 page's AWS configuration and policies cannot be run in CI (no

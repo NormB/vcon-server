@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 12: the database names the catalog key the registry's
 //! columns are sealed under, in the one row of the table `registry_key`,
 //! and the registry's audit log has a key of its own, as each tenant's log

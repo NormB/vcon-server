@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `GET /metrics`: the server's metrics in Prometheus's text format
 //! (src/metrics.rs), for an operator key that holds the `metrics` scope.
 //!

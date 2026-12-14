@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Per-tenant values: the change an operator sends, the rows the
 //! registry keeps, the values in force, and the table every request reads
 //! with its one refresh at a time.

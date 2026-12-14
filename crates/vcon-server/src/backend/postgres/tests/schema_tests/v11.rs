@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 11: each tenant's audit log has a key of its own. The
 //! table `audit_key` holds it sealed under the tenant's catalog key, and a
 //! record names the key that sealed its target. A rotation of the tenant

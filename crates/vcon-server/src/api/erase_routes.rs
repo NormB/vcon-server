@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The erasure route of a vCon: `POST /vcons/{uuid}/erase-party`. A key
 //! with `delete` erases one party's data from the current version, named
 //! by `If-Match`: the server writes a new version without it and destroys

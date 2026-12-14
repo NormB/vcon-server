@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The console: a web page served on the TLS listener at `/console/`. It
 //! is a client of the HTTP API and nothing more. Its files are built
 //! into the binary and need no key: they are the same for every caller,

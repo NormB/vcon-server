@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A measurement, run by hand: how long a stop waits inside one tenant's
 //! purge or pack step, on a real filesystem. It is ignored by default,
 //! because it stores many vCons and reports times rather than checking

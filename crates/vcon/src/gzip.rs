@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Gzip detection and bounded inflation, for inspection only. The stored
 //! body always stays exactly as received.
 

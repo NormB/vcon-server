@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The vcon-server program. The binary in `main.rs` is a thin front end;
 //! everything it runs lives here so tests can drive it.
 //!

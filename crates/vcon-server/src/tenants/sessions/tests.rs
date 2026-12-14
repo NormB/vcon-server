@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Sessions in the registry, by kind: what must work, what must be refused,
 // and the limits and odd inputs. A session is started here through
 // `Tenants::start_session`, the seam a sign-in method will call.

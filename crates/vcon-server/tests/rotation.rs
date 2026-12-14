@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The key rotation an operator runs, end to end, with the binary: a vCon
 //! purged before the rotation cannot be recovered from a copy of the data
 //! directory taken before the purge, once the old master key is gone. The

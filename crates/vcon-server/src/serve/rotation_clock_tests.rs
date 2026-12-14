@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rotation warning judges the backlog by the registry's clock, the
 //! clock that wrote the times it judges (backlog
 //! CLOCK-SEAM-ROTATION-WARNING-AND-CHECK). On a data directory that clock

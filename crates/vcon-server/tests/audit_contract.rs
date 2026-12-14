@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The audit records' part of the contract (website/content/docs/stability.md):
 //! contract/audit.json holds the members of an audit record and every
 //! action a record can name. `scripts/contract_diff.py --kind audit`

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 use std::path::{Path, PathBuf};
 
 use super::{Chosen, Kind, choose, kind_of, misplaced_client, repeated_config, wrong_kind};

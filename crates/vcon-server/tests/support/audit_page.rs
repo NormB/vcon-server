@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading website/content/docs/audit-log-records.md, in one place:
 //! tests/docs_pages.rs holds the page's actions to the code, and
 //! tests/audit_contract.rs writes contract/audit.json from its members and

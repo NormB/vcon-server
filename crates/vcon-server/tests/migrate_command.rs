@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server migrate` as a process, where no PostgreSQL server is
 //! needed: the command line, the configuration it reads, and each refusal
 //! that comes before a schema is touched. The migrations themselves run

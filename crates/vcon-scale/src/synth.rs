@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Synthetic vCons: made from a seed and an index, with reserved values only
 //! (example.com mail addresses, 555-01xx numbers).
 

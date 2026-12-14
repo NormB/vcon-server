@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The connector's and the pool's tests, by kind: what must work
 //! (`success`), what must be refused (`failure`), and the limits and odd
 //! inputs (`edge`).

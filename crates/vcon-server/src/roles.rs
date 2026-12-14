@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The roles a membership holds: what a user is in a tenant, or as an
 //! operator. This is the one list of role names; a membership's row keeps
 //! its roles as [`Roles`] writes them.

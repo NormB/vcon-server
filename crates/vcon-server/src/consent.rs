@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A vCon's consent record: what the vCon may be read for, kept in the
 //! tenant catalog beside the vCon and keyed by its uuid. It is metadata
 //! of the server, not a member of the vCon: setting, replacing or

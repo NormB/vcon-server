@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The users in server.sqlite and their memberships: made, listed,
 //! deactivated, granted and revoked here. A user is a person who signs in;
 //! a membership gives the user roles in one tenant, or as an operator.

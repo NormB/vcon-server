@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `POST /vcons/search` over HTTPS: who may search, every bound and
 //! refusal, and what is recorded. The scan itself is tested in
 //! store/search_tests.rs, the request rule in search/tests.rs.

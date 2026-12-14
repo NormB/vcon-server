@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 21: the purpose and the signer of an audit record, four
 //! columns of `vcon.audit` and of `vcon.admin_audit`. Each live test of the
 //! migration starts from a database at version 20.

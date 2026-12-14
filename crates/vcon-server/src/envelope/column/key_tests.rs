@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A key sealed as a column value: what must work, what must be refused,
 //! and the limits. An audit log's key is stored this way, under the keys
 //! of the catalog it belongs to.

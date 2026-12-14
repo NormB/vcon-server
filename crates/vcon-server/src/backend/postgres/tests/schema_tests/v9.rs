@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 9: the count of a counted audit record takes any larger
 //! number in one statement, where version 8 took one more. Nothing else
 //! of a record changes, and no record is deleted, for the application

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The catalog connection keeps the statements it prepares and reuses
 //! them: SQLite's parser was a sixth of the server's time on a read
 //! (vcon-scale, 2026-11-21), and a kept statement is parsed once.

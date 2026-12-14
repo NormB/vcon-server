@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The start guard and the cost projection, for a shared host: no run starts
 //! above the load cap, and none whose projected disk use passes its cap.
 

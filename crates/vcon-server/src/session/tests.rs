@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The parts of a session a request carries, by kind: what must work, what
 // must be refused, and the limits and odd inputs.
 

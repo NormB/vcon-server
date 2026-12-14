@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What a tenant's administrator does in its own tenant: read and change
 //! the tenant's settings, make, list and revoke the tenant's keys, and
 //! list the tenant's memberships.

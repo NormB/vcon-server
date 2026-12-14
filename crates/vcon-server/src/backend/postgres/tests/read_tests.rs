@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's reads on a PostgreSQL catalog while writes of the same tenant
 //! run. A read's first step reads in a snapshot and takes no lock on the
 //! tenant; its last step takes the tenant's lock, checks the version again

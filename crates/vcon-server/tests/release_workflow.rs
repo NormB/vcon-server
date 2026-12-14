@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The crates.io job in .github/workflows/release.yml: what it may publish,
 //! when, and with which credential. crates.io versions can never be
 //! replaced, so these hold the parts a careless edit could break.

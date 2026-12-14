@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant key's rotation, as the Store sees it: every version's data
 //! key, wrapped under the old tenant key, is rewrapped under the new one.
 //! Bodies are never re-encrypted.

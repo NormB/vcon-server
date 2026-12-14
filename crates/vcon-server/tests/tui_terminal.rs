@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server tui` on a terminal: a pseudo-terminal this test opens, with
 //! the process as its session leader, as a shell starts a program.
 //!

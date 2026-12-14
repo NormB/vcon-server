@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The on-disk formats: the page that lists each one and its version, and
 //! the data each released binary wrote, opened by this build.
 //!

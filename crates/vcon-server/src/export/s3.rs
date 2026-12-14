@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! An export target in an S3-compatible bucket: each file one PutObject
 //! with `If-None-Match: *`, which writes it whole or not at all and never
 //! replaces an object, so of two exports racing for one manifest name one

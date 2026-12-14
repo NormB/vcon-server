@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The PostgreSQL catalog (cargo feature `postgres`), a preview: the
 //! connector, the pool, and the registry and tenant catalogs kept in a
 //! database, which several servers serve, one of them doing the purge

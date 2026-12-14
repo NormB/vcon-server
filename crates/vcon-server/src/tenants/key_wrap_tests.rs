@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry reaches tenant keys only through its key-wrapping backend:
 //! it derives server.sqlite's key from the backend's root, counts wraps
 //! against the backend's key id, and asks the backend to wrap and unwrap

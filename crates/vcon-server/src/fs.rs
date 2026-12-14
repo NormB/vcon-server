@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The filesystem calls Store makes for object files, behind an interface
 //! so tests can simulate a crash. The catalog is SQLite, which does its own
 //! I/O and is durable once a commit returns.

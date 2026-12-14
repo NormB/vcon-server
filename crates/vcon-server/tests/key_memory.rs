@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Each key lives in its own locked page that core dumps leave out, and the
 //! page is released when the key is dropped. Locked memory is counted for
 //! the whole process, so this file is its own test binary with one test.

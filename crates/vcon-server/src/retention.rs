@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A retention period: a calendar period of whole years, months or days,
 //! added to a time in UTC.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A rotation of the master key over the registry in PostgreSQL: what
 //! must work, what must be refused, and the edges. The tests in
 //! `on_a_server` need a PostgreSQL server.

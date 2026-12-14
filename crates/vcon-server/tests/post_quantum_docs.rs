@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The post-quantum key-exchange claims of the home page, the README and the
 //! page `website/content/docs/post-quantum-tls.md` are held to the code:
 //!

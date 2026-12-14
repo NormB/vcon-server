@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The server: a vCon's uuid is sealed in the catalogs and never reaches a
 // log (check_style.py's uuid-in-message rule), so the query still follows
 // it here.

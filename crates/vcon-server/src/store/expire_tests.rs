@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The expiry of a live vCon and its renewal, against a store of its own.
 
 use time::macros::datetime;

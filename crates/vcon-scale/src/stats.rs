@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Latency summaries: exact nearest-rank percentiles over every sample.
 
 /// The summary of one phase's latencies, in microseconds.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The message of a contract snapshot that differs from what the code gives,
 // in one place: tests/cli_contract.rs (contract/cli.json) and the lib test
 // config::tests::contract (contract/config.json) include this file's text

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any text as a key, tenant or version id, as request paths carry them.
 //! An id that parses is written back exactly as it was read.
 #![no_main]

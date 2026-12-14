@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The order of a start: the `serving` line (and, with an operator
 //! listener, the line that it is bound) is logged before any background
 //! job (the purge sweep, the pack run, the rotation warning) exists, so a

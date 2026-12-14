@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The dispatch gate's rules, each a plain function or type a test can
 //! drive: the scope a tool needs, the per-key rate, the concurrency cap and
 //! the refusal sent when one says no.

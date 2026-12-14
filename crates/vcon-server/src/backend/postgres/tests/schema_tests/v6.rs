@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 6: an access key's expiry and last-used time, the
 //! columns `expires_at` and `last_used_at` of the registry's key table.
 //! Each live test starts from a database at version 5, as a build of

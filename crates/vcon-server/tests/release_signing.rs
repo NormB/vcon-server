@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Every release carries a signature and a provenance file AS ASSETS.
 //!
 //! OpenSSF Scorecard's Signed-Releases check scored 0 on every release

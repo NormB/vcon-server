@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A stop inside one tenant's step: the purge sweep and the pack run ask
 //! the server's stop test between the items of a tenant's step, and end
 //! after the item under way, so a stop waits for one item's work and not

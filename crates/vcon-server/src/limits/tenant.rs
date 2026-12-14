@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Per-tenant values: an operator's own rates and quota for one tenant, in
 //! place of the server's `[limits]`.
 //!

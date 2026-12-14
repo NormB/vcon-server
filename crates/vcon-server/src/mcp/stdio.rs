@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server mcp`: MCP on stdin and stdout, for an agent that starts the
 //! server as a command. Each request is forwarded to a running server's
 //! `/mcp` with the one key the client file names, so stdio passes the same

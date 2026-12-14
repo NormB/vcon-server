@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What `check` reads of one tenant's Store: every kept version opened,
 //! the files no row names, versions due for purge, and purges since the
 //! tenant key was last rotated. Reading changes nothing.

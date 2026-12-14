@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any JSON text as the `unprotected` member of an encrypted vCon, the
 //! only part of a JWE the server reads.
 #![no_main]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The checkpoint payload and its signature. The pinned payload was
 //! computed by a separate program written from the design's description
 //! of the form; the key and signature are RFC 8032's test 1 (section

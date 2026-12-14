@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! SplitMix64: a small seeded generator, so a run's vCons can be made again.
 
 /// SplitMix64's step, the 64-bit golden ratio.

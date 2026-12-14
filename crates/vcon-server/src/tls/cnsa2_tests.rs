@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 
 //! The `cnsa2` TLS profile (draft-becker-cnsa2-tls-profile-06): TLS 1.3,
 //! TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, with no

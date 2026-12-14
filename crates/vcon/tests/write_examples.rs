@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The vCon core draft's own examples, built with `vcon::write`: A.4 with
 //! the builder, A.8 by redacting it and A.9 by amending it. Each output
 //! equals the draft's file as a JSON value; member order and whitespace

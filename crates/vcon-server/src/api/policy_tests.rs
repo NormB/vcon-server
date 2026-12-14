@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The policy of every route for every role, generated from the one
 //! table of roles to scopes (`crate::roles`): a role reaches a route if
 //! and only if its scopes hold the scope the route needs.

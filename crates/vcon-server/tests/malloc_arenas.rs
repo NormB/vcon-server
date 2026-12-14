@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon_server::runtime::limit_malloc_arenas` and the rule for when the
 //! binary sets it.
 //!

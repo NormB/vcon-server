@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 14, tested from catalogs made as schema
 //! version 13 made them: a tenant catalog as this build makes one, with
 //! the consent column taken off the vcon table and the version put back

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Where each tenant's catalog and objects are, with the catalogs in
 //! PostgreSQL: a tenant's catalog is its rows in the shared tables, and
 //! its objects are in the bucket (a PostgreSQL catalog is configured only

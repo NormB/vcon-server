@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The claim of the bucket prefix that a database keeps (schema version
 //! 13, `backend/postgres/claim.rs`): the row a server reads and makes,
 //! and a start on a real bucket with the claim in a database. They need a

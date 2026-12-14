@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A count adds only to a record a count made: never to a plain record,
 //! whatever its time. A plain record is written at the request's time and
 //! a counted one at the start of its minute, so a request whose time falls

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A PostgreSQL database of a test's own, on the servers
 //! `scripts/pg-test-server.sh` starts (`VCON_TEST_PG_*`), for the tests
 //! that run the `vcon-server` binary with its catalogs in PostgreSQL. One

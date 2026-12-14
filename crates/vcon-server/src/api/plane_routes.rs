@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The two planes over HTTPS: on a server with an operator listener, the
 //! tenant listener serves tenant keys only and the operator listener
 //! operator keys only. A valid key of the other kind is refused with

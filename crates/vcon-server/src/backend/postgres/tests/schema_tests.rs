@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The schema's tests: the migrations, `migrate` itself, the version and
 //! role refusals, and row-level security. The pure rules run with no
 //! server; the others are marked live, as in the parent module, and run

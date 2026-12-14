@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The catalog's schema: the migrations that make it, the command that
 //! applies them (`vcon-server migrate`), and the checks a new connection
 //! makes against what is installed.
