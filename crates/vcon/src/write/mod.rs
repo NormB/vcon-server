@@ -3001,6 +3001,9 @@ pub enum WriteError {
     NoRecipient,
     /// A signer's chain is an empty `x5c` or an `x5u` that is not https.
     BadChain,
+    /// A signer's `alg` is `none`, which a signed vCon never uses
+    /// (core-05 6.2.2).
+    AlgNone,
     /// A signer or encrypter failed.
     Crypto(CryptoError),
 }
@@ -3047,6 +3050,9 @@ impl fmt::Display for WriteError {
             WriteError::NoRecipient => f.write_str("no recipient was given"),
             WriteError::BadChain => {
                 f.write_str("a signer's chain is an empty x5c or an x5u that is not https")
+            }
+            WriteError::AlgNone => {
+                f.write_str("a signer's alg is none, which a signed vCon never uses")
             }
             WriteError::Crypto(e) => write!(f, "a signer or encrypter failed: {e}"),
         }

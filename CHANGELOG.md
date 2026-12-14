@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **`vcon::write` signs with `alg` in the protected header and refuses `none`.**
+  - Effect: A signature covers its own `alg`, as core-05 section 6.2.2
+    advises; `header` keeps `x5c` or `x5u` and `uuid`.
+  - Do: Read `alg` from the protected header of a vCon this library signed.
+  - Limit: A signed vCon's bytes differ from 0.4.26's; a signer whose `alg`
+    is `none` fails with `WriteError::AlgNone`.
+  - Docs:
+    [The vcon library](https://vcon-server.com/docs/library/)
+
 ## [0.4.26] - 2026-12-14
 
 ### Added

@@ -80,6 +80,28 @@ class Flattened(unittest.TestCase):
         )
 
 
+class Headers(unittest.TestCase):
+    def test_alg_protected_and_no_name_in_both_passes(self):
+        self.assertIsNone(
+            ji.check_headers("s", {"alg": "RS256", "cty": "application/vcon"}, {"x5c": ["MA=="]}),
+            "the layout core-05 6.2.2 recommends",
+        )
+
+    def test_alg_only_in_the_unprotected_header_fails(self):
+        with self.assertRaises(ji.Failed, msg="alg is not covered by the signature"):
+            ji.check_headers("s", {"cty": "application/vcon"}, {"alg": "RS256"})
+
+    def test_another_alg_fails(self):
+        for alg in ("none", "HS256", None):
+            with self.assertRaises(ji.Failed, msg=repr(alg)):
+                ji.check_headers("s", {"alg": alg}, {})
+
+    def test_a_name_in_both_headers_fails_and_is_named(self):
+        with self.assertRaises(ji.Failed, msg="alg repeats") as caught:
+            ji.check_headers("s", {"alg": "RS256", "uuid": "u"}, {"alg": "RS256", "uuid": "u"})
+        self.assertIn("alg, uuid", str(caught.exception), "both names are reported")
+
+
 class Usage(unittest.TestCase):
     def test_anything_but_run_and_one_path_is_refused(self):
         for argv in ([], ["run"], ["check", "x"], ["run", "x", "y"]):

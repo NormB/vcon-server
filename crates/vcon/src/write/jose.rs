@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! The signed form (a General JWS JSON Serialization, core-04 5.2) and the
-//! encrypted form (a General JWE JSON Serialization, core-04 5.3) of a
+//! The signed form (a General JWS JSON Serialization, core-05 6.2) and the
+//! encrypted form (a General JWE JSON Serialization, core-05 6.3) of a
 //! vCon. The cryptography is the caller's: it comes through [`Signer`],
 //! [`KeyEncrypter`] and [`ContentEncrypter`], so this module holds no key
 //! beyond the content key of one JWE and draws no random numbers itself.
+//!
+//! A signature's `alg` is written in its JWS Protected Header, beside
+//! `cty`, so the signature covers it (core-05 6.2.2: "SHOULD be present in
+//! the JWS Protected Header so that it is integrity protected"); `x5c` or
+//! `x5u` and `uuid` are written in `header`, and no name is in both. A
+//! signer whose `alg` is `none` is refused (core-05 6.2.2: "MUST NOT have
+//! the value "none"").
 
 use std::fmt;
 
@@ -44,7 +51,7 @@ pub enum Compression {
     Gzip,
 }
 
-/// The certificates that identify a signer (core-04 5.2.2): DER
+/// The certificates that identify a signer (core-05 6.2.2): DER
 /// certificates written in `x5c`, or an https URL written in `x5u`.
 ///
 /// # Examples
@@ -134,7 +141,7 @@ impl fmt::Display for CryptoError {
 
 impl std::error::Error for CryptoError {}
 
-/// Signs JWS signing input with the caller's key (core-04 5.2.1).
+/// Signs JWS signing input with the caller's key (core-05 6.2.1).
 ///
 /// # Examples
 ///
@@ -160,13 +167,15 @@ impl std::error::Error for CryptoError {}
 /// assert_eq!(s.alg(), "RS256", "the algorithm written in the header");
 /// ```
 pub trait Signer {
-    /// The JWS `alg` of the signatures it makes, such as `RS256`.
+    /// The JWS `alg` of the signatures it makes, such as `RS256`; never
+    /// `none`, which [`sign`] refuses.
     fn alg(&self) -> &str;
 
     /// The certificates that identify it.
     fn chain(&self) -> &Chain;
 
-    /// The signature of `input`, ASCII(protected) "." ASCII(payload).
+    /// The signature of `input`, ASCII(protected) "." ASCII(payload),
+    /// where the protected header names this signer's `alg`.
     ///
     /// # Errors
     ///
@@ -174,7 +183,7 @@ pub trait Signer {
     fn sign(&self, input: &[u8]) -> Result<Vec<u8>, CryptoError>;
 }
 
-/// Wraps a JWE's content key for one recipient (core-04 5.3.2).
+/// Wraps a JWE's content key for one recipient (core-05 6.3.2).
 ///
 /// # Examples
 ///
@@ -207,7 +216,7 @@ pub trait KeyEncrypter {
     fn encrypt_key(&self, cek: &[u8]) -> Result<Vec<u8>, CryptoError>;
 }
 
-/// Encrypts a JWE's plaintext under a content key it makes (core-04 5.3).
+/// Encrypts a JWE's plaintext under a content key it makes (core-05 6.3).
 ///
 /// # Examples
 ///
@@ -250,16 +259,18 @@ pub trait ContentEncrypter {
     fn seal(&self, cek: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Sealed, CryptoError>;
 }
 
-/// The signed form of `vcon` (core-04 5.2): a General JWS JSON
+/// The signed form of `vcon` (core-05 6.2): a General JWS JSON
 /// Serialization whose payload is the vCon with `updated_at` set to
 /// `signed_at`, gzipped first if `compression` says so, with one signature
-/// per signer. The caller's model is not changed.
+/// per signer. Each signature's protected header holds its signer's `alg`
+/// and the payload's `cty`. The caller's model is not changed.
 ///
 /// # Errors
 ///
 /// [`WriteError::NoSigner`] if `signers` is empty, [`WriteError::BadChain`]
-/// if a signer's chain is empty or not https, [`WriteError::Crypto`] if a
-/// signer fails, and the errors of [`Vcon::to_json`].
+/// if a signer's chain is empty or not https, [`WriteError::AlgNone`] if a
+/// signer's `alg` is `none`, [`WriteError::Crypto`] if a signer fails, and
+/// the errors of [`Vcon::to_json`].
 ///
 /// # Examples
 ///
@@ -307,7 +318,7 @@ pub fn sign(
 }
 
 /// A signed vCon signed again, as the payload of a new JWS, for archives
-/// kept longer than their signing certificates (core-04 5.2.3). The new
+/// kept longer than their signing certificates (core-05 6.2.3). The new
 /// header's `uuid` is the innermost vCon's. The inner signatures are not
 /// verified: that is the caller's step before signing again.
 ///
@@ -316,7 +327,8 @@ pub fn sign(
 /// [`WriteError::NotSigned`] if `signed` is not a signed vCon read under
 /// `limits`, [`WriteError::TooManyLayers`] if the result would have more
 /// than [`crate::read::MAX_SIGNED_LAYERS`] signed layers,
-/// [`WriteError::BadChain`] and [`WriteError::Crypto`] as for [`sign`].
+/// [`WriteError::BadChain`], [`WriteError::AlgNone`] and
+/// [`WriteError::Crypto`] as for [`sign`].
 ///
 /// # Examples
 ///
@@ -366,7 +378,7 @@ pub fn sign_again(
     jws(&payload, inner.uuid, &[signer])
 }
 
-/// The encrypted form of a signed vCon (core-04 5.3): a General JWE JSON
+/// The encrypted form of a signed vCon (core-05 6.3): a General JWE JSON
 /// Serialization whose plaintext is `signed`, gzipped first if
 /// `compression` says so, under one new content key wrapped for each
 /// recipient. There is no protected header, so the additional
@@ -503,13 +515,19 @@ fn packed(bytes: Vec<u8>, compression: Compression) -> Packed {
     }
 }
 
-/// At least one signer, each with a usable chain, before anything is
-/// signed.
+/// At least one signer, each with an algorithm other than `none` and a
+/// usable chain, before anything is signed.
 fn check_signers(signers: &[&dyn Signer]) -> Result<(), WriteError> {
     if signers.is_empty() {
         return Err(WriteError::NoSigner);
     }
     for signer in signers {
+        // core-05 6.2.2 forbids the value "none". Any other case of it is
+        // refused too: no registered algorithm has such a name, and a
+        // reader that compares without regard to case takes it as unsigned.
+        if signer.alg().eq_ignore_ascii_case("none") {
+            return Err(WriteError::AlgNone);
+        }
         match signer.chain() {
             Chain::X5c(certificates) if certificates.is_empty() => {
                 return Err(WriteError::BadChain);
@@ -522,18 +540,20 @@ fn check_signers(signers: &[&dyn Signer]) -> Result<(), WriteError> {
 }
 
 /// A General JWS JSON Serialization of `payload`, one signature per
-/// signer, each header naming `uuid` (core-04 5.2.1, 5.2.2).
+/// signer (core-05 6.2.1, 6.2.2). Each signature's protected header holds
+/// its signer's `alg` and the payload's `cty`, so the signature covers
+/// both; its `header` holds the chain and `uuid`, and no name is in both.
 fn jws(payload: &Packed, uuid: Uuid, signers: &[&dyn Signer]) -> Result<Vec<u8>, WriteError> {
-    let mut cty = Obj::default();
-    cty.put("cty", Node::str(payload.cty()));
-    let protected = URL_SAFE_NO_PAD.encode(render(&cty.done())?);
     let encoded = URL_SAFE_NO_PAD.encode(&payload.0);
-    let input = format!("{protected}.{encoded}");
     let mut signatures = Vec::new();
     for signer in signers {
+        let mut protected = Obj::default();
+        protected.put("alg", Node::str(signer.alg()));
+        protected.put("cty", Node::str(payload.cty()));
+        let protected = URL_SAFE_NO_PAD.encode(render(&protected.done())?);
+        let input = format!("{protected}.{encoded}");
         let signature = signer.sign(input.as_bytes()).map_err(WriteError::Crypto)?;
         let mut header = Obj::default();
-        header.put("alg", Node::str(signer.alg()));
         match signer.chain() {
             Chain::X5c(certificates) => header.put(
                 "x5c",
@@ -548,7 +568,7 @@ fn jws(payload: &Packed, uuid: Uuid, signers: &[&dyn Signer]) -> Result<Vec<u8>,
         }
         header.put("uuid", Node::str(&uuid.hyphenated().to_string()));
         let mut entry = Obj::default();
-        entry.put("protected", Node::str(&protected));
+        entry.put("protected", Node::Str(protected));
         entry.put("header", header.done());
         entry.put("signature", Node::Str(URL_SAFE_NO_PAD.encode(signature)));
         signatures.push(entry.done());
