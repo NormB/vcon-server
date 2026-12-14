@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 70
+weight = 71
 
 [extra]
 group = "project"
@@ -550,6 +550,12 @@ release holds yet. Release 0.4.26 does not have these:
   the `vcon` library's reader with it. The reader itself is unchanged: it
   checks the same things as in 0.4.26. See the
   [Lean model of the vCon draft](@/docs/formal-model.md).
+- **A page on recording and data-protection law, and a notice on the home
+  page.** [Recording and data-protection law](@/docs/recording-law.md)
+  lists, by jurisdiction, what the cited law asks of whoever records
+  conversations and keeps them, and which features of the server relate
+  to each duty. It is not legal advice, and it describes what 0.4.26
+  does; only the page and the notice are new.
 
 ## Being built
 

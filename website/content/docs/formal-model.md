@@ -1,7 +1,7 @@
 +++
 title = "Lean model of the vCon draft"
 description = "A Lean 4 model of the structural rules of draft-ietf-vcon-vcon-core-05: what it models, what is proved of it, the vectors it judges, how the reader is compared with it, and what it does not cover."
-weight = 76
+weight = 77
 
 [extra]
 group = "project"

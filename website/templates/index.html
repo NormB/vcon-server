@@ -35,6 +35,15 @@
   </ul>
 </section>
 
+{# The public notice on recording and keeping conversations: its heading and
+   its text are set in _index.md's front matter, and README.md carries the
+   same words (crates/vcon-server/tests/recording_law_docs.rs). A note, not a
+   landmark; its heading names it. #}
+<aside class="home-section legal-notice" role="note" aria-labelledby="legal-notice-title">
+  <h2 id="legal-notice-title">{{ x.recording_title }}</h2>
+  <p>{{ x.recording_notice | markdown(inline=true) | safe }}</p>
+</aside>
+
 <section class="intro home-section">
 {{ <prose html={section.content} /> }}
 </section>
