@@ -186,10 +186,13 @@ table and the tables under it out of the configuration, so the restored
 server reads its objects from the data directory. On
 [keep vCons in an S3 bucket](@/docs/s3-storage.md#add-the-storage-table)
 they are the last tables of the file, so this removes them and every line
-after them:
+after them. It keeps the configuration as it was in `$CONFIG.s3`, to
+[move the objects to a bucket again](#move-the-objects-to-a-bucket-again)
+later:
 
 <!-- docs-test: only s3 -->
 ```sh
+sudo cp -p $CONFIG $CONFIG.s3
 sudo sed -i '/^\[storage/,$d' $CONFIG
 sudo grep -q '^\[storage' $CONFIG || echo "no storage table"
 ```
@@ -460,6 +463,45 @@ a MinIO bucket, and in Parquet files in a RustFS bucket.
 
 [Operations](@/docs/operations.md#objects-in-an-s3-bucket) describes what
 else the server does with the bucket.
+
+### Move the objects to a bucket again
+
+The restored server keeps its objects as files until they are moved. The
+prefix the backed-up server used still holds that server's claim, so the
+restored data directory is refused there with
+[another server holds the prefix](@/docs/s3-storage.md#another-server-holds-the-prefix).
+Give the `[storage.s3]` table a prefix of its own, here `restored/`, and
+move the objects to it with the server stopped. `storage move-objects`
+claims the new prefix, and no object file is left in the data directory:
+
+<!-- docs-test: only s3 -->
+```sh
+sudo systemctl stop vcon-server
+sudo sed '/^\[storage\.s3\]/a prefix = "restored/"' $CONFIG.s3 | sudo install -m 0400 -o vcon -g vcon /dev/stdin $CONFIG
+sudo -u vcon vcon-server storage move-objects --config $CONFIG | jq -c 'select(.tenant != null) | {missing}'
+sudo find /var/lib/vcon-server/tenants -path '*/objects/*' -type f | wc -l
+```
+
+```text
+{"missing":0}
+0
+```
+
+Start the server and read the vCon back from the bucket:
+
+<!-- docs-test: only s3 -->
+```sh
+sudo systemctl start vcon-server
+timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $MONITOR"
+cmp moved.vcon backup.vcon && echo "the same bytes"
+```
+
+```text
+answering
+200
+the same bytes
+```
 
 ## Catalogs in PostgreSQL
 
