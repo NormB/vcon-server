@@ -543,6 +543,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot start another program, here mkfifo")]
     fn a_fifo_is_refused_without_blocking() {
         let dir = tempfile::tempdir().expect("dir");
         let fifo = dir.path().join("fifo");
