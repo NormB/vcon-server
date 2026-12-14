@@ -63,7 +63,7 @@ group = "reference"
 |---|---|---|---|
 | `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
-| `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` while search is off |
+| `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` to a `read` key while search is off |
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view); the header `Purpose`, needed when the tenant requires consent, see [reading under consent](#reading-under-consent) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
 | `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` |
 | `DELETE /vcons/{uuid}` | `delete` | | `204`, also when already deleted or purged |
@@ -666,7 +666,7 @@ minute. A health check that cannot be counted is answered as unhealthy.
 
 | Metric | Type | Label | Counts |
 |---|---|---|---|
-| `vcon_erase_party_total` | counter | `outcome` | the answers of `POST /vcons/{uuid}/erase-party` by this server process since it started: `done`, always present, or the problem type of a refusal, such as `party-not-found`, `party-shared`, `under-hold` or `precondition-failed` |
+| `vcon_erase_party_total` | counter | `outcome` | the answers of `POST /vcons/{uuid}/erase-party` to a key that may delete, by this server process since it started: `done`, always present, or the problem type of a refusal, such as `party-not-found`, `party-shared`, `under-hold` or `precondition-failed`; a request with no valid key, or a key without `delete`, is not counted |
 | `vcon_purges_total` | counter | `tenant` | the purges the tenant's audit log records: the purge sweep's, a delete's under a period of `0d`, and each version an erasure destroys |
 | `vcon_purges_rotated_total` | counter | `tenant` | those made before the tenant key's last rotation, which destroyed their copies |
 | `vcon_purges_awaiting_rotation` | gauge | `tenant` | those made since, whose copies stay readable on backups until the next `rekey tenant`: the `purges_awaiting_rotation` of [`check`](@/docs/command-line.md) |

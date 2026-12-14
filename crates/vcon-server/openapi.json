@@ -356,7 +356,7 @@
       "post": {
         "operationId": "searchVcons",
         "summary": "Search the text of the tenant's live vCons first stored in a time window",
-        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
+        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404 to such a key, after the key and its scope are checked. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
         "security": [
           {
             "bearer": []
