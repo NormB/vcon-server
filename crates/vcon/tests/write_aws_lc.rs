@@ -191,9 +191,13 @@ fn a_vcon_signed_with_rs256_verifies_under_the_signers_public_key() {
     let jws = json(&signed);
     let entry = &jws["signatures"][0];
     assert_eq!(
-        entry["header"]["alg"],
-        json!("RS256"),
-        "the header names RS256"
+        json(&unb64(&entry["protected"])),
+        json!({"alg": "RS256", "cty": "application/vcon"}),
+        "the protected header names RS256, so the signature covers it"
+    );
+    assert!(
+        entry["header"].get("alg").is_none(),
+        "alg is not also in the unprotected header"
     );
     let input = format!(
         "{}.{}",

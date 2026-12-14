@@ -72,6 +72,7 @@ fn found(body: &[u8]) -> (Form, bool, Uuid) {
 /// Signs with a signature that names the input's length, and records each
 /// input it was given.
 struct TestSigner {
+    alg: &'static str,
     chain: Chain,
     inputs: Mutex<Vec<Vec<u8>>>,
     fails: bool,
@@ -80,9 +81,17 @@ struct TestSigner {
 impl TestSigner {
     fn new(chain: Chain) -> TestSigner {
         TestSigner {
+            alg: "RS256",
             chain,
             inputs: Mutex::new(Vec::new()),
             fails: false,
+        }
+    }
+
+    fn named(alg: &'static str) -> TestSigner {
+        TestSigner {
+            alg,
+            ..TestSigner::x5c()
         }
     }
 
@@ -107,7 +116,7 @@ impl TestSigner {
 
 impl Signer for TestSigner {
     fn alg(&self) -> &str {
-        "RS256"
+        self.alg
     }
 
     fn chain(&self) -> &Chain {
@@ -222,14 +231,14 @@ fn signed_base() -> Vec<u8> {
 
 /// Computed with Python from RFC 7515's rules, not with this crate: the
 /// payload is base64url of the unsigned JSON with updated_at = signed_at,
-/// protected is base64url of {"cty":"application/vcon"}, the signing input
-/// is 283 bytes, and x5c is standard base64 of the DER bytes.
+/// protected is base64url of {"alg":"RS256","cty":"application/vcon"}, the
+/// signing input is 302 bytes, and x5c is standard base64 of the DER bytes.
 const GOLDEN_JWS: &str = concat!(
     r#"{"payload":"eyJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5ZTBkMTZiYzQ2IiwiY3JlYXRlZF9hdCI6"#,
     r#"IjIwMjItMDYtMjFUMTM6NTM6MDAtMDQ6MDAiLCJ1cGRhdGVkX2F0IjoiMjAyMi0wNi0yMVQxNDowMDowMC0wNDowMCIs"#,
     r#"InBhcnRpZXMiOltdLCJkaWFsb2ciOltdLCJhbmFseXNpcyI6W10sImF0dGFjaG1lbnRzIjpbXX0","signatures":"#,
-    r#"[{"protected":"eyJjdHkiOiJhcHBsaWNhdGlvbi92Y29uIn0","header":{"alg":"RS256","x5c":["MAMCAQU="],"#,
-    r#""uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46"},"signature":"c2lnbmVkIDI4MyBieXRlcw"}]}"#
+    r#"[{"protected":"eyJhbGciOiJSUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL3Zjb24ifQ","header":{"x5c":["MAMCAQU="],"#,
+    r#""uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46"},"signature":"c2lnbmVkIDMwMiBieXRlcw"}]}"#
 );
 
 #[test]
@@ -301,7 +310,7 @@ fn a_gzip_payload_inflates_to_the_vcon_and_is_marked_gzip() {
     );
     assert_eq!(
         unb64(&jws["signatures"][0]["protected"]),
-        br#"{"cty":"application/vcon+gzip"}"#,
+        br#"{"alg":"RS256","cty":"application/vcon+gzip"}"#,
         "the protected header marks it gzip"
     );
     assert_eq!(
@@ -317,8 +326,8 @@ fn an_x5u_chain_is_written_as_its_url() {
     let bytes = sign(&base(), date(SIGNED_AT), Compression::None, &[&signer]).expect("signed");
     assert_eq!(
         json(&bytes)["signatures"][0]["header"],
-        json!({"alg": "RS256", "x5u": "https://example.com/chain.pem", "uuid": ID}),
-        "alg, x5u and uuid in the header"
+        json!({"x5u": "https://example.com/chain.pem", "uuid": ID}),
+        "x5u and uuid in the header, and no alg"
     );
 }
 
@@ -334,28 +343,40 @@ fn several_certificates_are_written_in_order_in_standard_base64() {
     );
 }
 
+/// core-05 6.2.2: `alg` "SHOULD be present in the JWS Protected Header so
+/// that it is integrity protected", and "a header parameter MUST NOT be
+/// present in both the JWS Protected Header and the Header Object".
 #[test]
-fn the_protected_header_holds_only_cty_so_no_name_repeats() {
-    let bytes = signed_base();
-    let jws = json(&bytes);
-    let protected = json(&unb64(&jws["signatures"][0]["protected"]));
-    let header = &jws["signatures"][0]["header"];
-    assert_eq!(
-        protected,
-        json!({"cty": "application/vcon"}),
-        "only cty is protected"
-    );
-    for name in ["alg", "x5c", "uuid"] {
-        assert!(header.get(name).is_some(), "{name} is in the header");
-        assert!(
-            protected.get(name).is_none(),
-            "{name} is not also protected"
+fn alg_and_cty_are_protected_and_no_name_is_in_both_headers() {
+    let x5u = TestSigner::new(Chain::X5u("https://example.com/chain.pem".into()));
+    for (case, signer, chain) in [("x5c", TestSigner::x5c(), "x5c"), ("x5u", x5u, "x5u")] {
+        let bytes = sign(&base(), date(SIGNED_AT), Compression::None, &[&signer]).expect("signed");
+        let jws = json(&bytes);
+        let protected = json(&unb64(&jws["signatures"][0]["protected"]));
+        let header = jws["signatures"][0]["header"]
+            .as_object()
+            .expect("a header object");
+        assert_eq!(
+            protected,
+            json!({"alg": "RS256", "cty": "application/vcon"}),
+            "{case}: alg and cty are protected, and nothing else"
         );
+        assert_eq!(
+            header.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from([chain, "uuid"]),
+            "{case}: the header holds the chain and uuid, and no alg"
+        );
+        for name in header.keys() {
+            assert!(
+                protected.get(name).is_none(),
+                "{case}: {name} is not in both headers"
+            );
+        }
     }
 }
 
 #[test]
-fn each_signer_adds_a_signature_over_the_same_input() {
+fn signers_of_one_algorithm_sign_the_same_input() {
     let a = TestSigner::x5c();
     let b = TestSigner::new(Chain::X5u("https://example.com/b.pem".into()));
     let bytes = sign(&base(), date(SIGNED_AT), Compression::None, &[&a, &b]).expect("signed");
@@ -368,6 +389,70 @@ fn each_signer_adds_a_signature_over_the_same_input() {
         "one signature per signer"
     );
     assert_eq!(a.inputs(), b.inputs(), "both signed the same input");
+}
+
+/// The protected header is each signature's own, so each signer signs the
+/// input that names its algorithm.
+#[test]
+fn each_signer_signs_a_protected_header_that_names_its_own_alg() {
+    let rs = TestSigner::x5c();
+    let es = TestSigner::named("ES256");
+    let bytes = sign(&base(), date(SIGNED_AT), Compression::Gzip, &[&rs, &es]).expect("signed");
+    let jws = json(&bytes);
+    let payload = jws["payload"].as_str().expect("payload");
+    for (at, signer, alg) in [(0, &rs, "RS256"), (1, &es, "ES256")] {
+        let entry = &jws["signatures"][at];
+        assert_eq!(
+            json(&unb64(&entry["protected"])),
+            json!({"alg": alg, "cty": "application/vcon+gzip"}),
+            "signature {at} protects its signer's alg"
+        );
+        assert!(
+            entry["header"].get("alg").is_none(),
+            "signature {at} has no alg in its header"
+        );
+        let input = format!("{}.{payload}", entry["protected"].as_str().expect("text"));
+        assert_eq!(
+            signer.inputs(),
+            vec![input.into_bytes()],
+            "signer {at} signed its own protected header and the payload"
+        );
+    }
+}
+
+/// core-05 6.2.2: "The alg parameter MUST NOT have the value "none"."
+#[test]
+fn a_signer_whose_alg_is_none_is_refused_before_anything_is_signed() {
+    for alg in ["none", "None", "NONE", "nOnE"] {
+        let none = TestSigner::named(alg);
+        let good = TestSigner::x5c();
+        assert_eq!(
+            sign(&base(), date(SIGNED_AT), Compression::None, &[&none]),
+            Err(WriteError::AlgNone),
+            "{alg} is refused"
+        );
+        assert_eq!(
+            sign(&base(), date(SIGNED_AT), Compression::None, &[&good, &none]),
+            Err(WriteError::AlgNone),
+            "{alg} is refused beside a signer that is not"
+        );
+        assert_eq!(
+            sign_again(&signed_base(), Compression::None, &none, LIMITS),
+            Err(WriteError::AlgNone),
+            "{alg} is refused for signing again"
+        );
+        assert!(
+            none.inputs().is_empty() && good.inputs().is_empty(),
+            "{alg}: nothing was signed"
+        );
+    }
+    for alg in ["nonexistent", "none ", "RS256"] {
+        let signer = TestSigner::named(alg);
+        assert!(
+            sign(&base(), date(SIGNED_AT), Compression::None, &[&signer]).is_ok(),
+            "{alg:?} is another name, and is written"
+        );
+    }
 }
 
 #[test]
@@ -457,7 +542,7 @@ fn a_gzip_layer_is_marked_gzip() {
     );
     assert_eq!(
         unb64(&jws["signatures"][0]["protected"]),
-        br#"{"cty":"application/vcon+gzip"}"#,
+        br#"{"alg":"RS256","cty":"application/vcon+gzip"}"#,
         "marked gzip"
     );
 }
@@ -813,6 +898,10 @@ fn the_new_refusals_say_what_is_wrong() {
         (
             WriteError::BadChain,
             "a signer's chain is an empty x5c or an x5u that is not https",
+        ),
+        (
+            WriteError::AlgNone,
+            "a signer's alg is none, which a signed vCon never uses",
         ),
         (
             WriteError::Crypto(CryptoError::new("the key is not loaded")),

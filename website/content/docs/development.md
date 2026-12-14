@@ -1398,7 +1398,8 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 - **What it runs.** `scripts/jose_interop.py run` makes an RS256 key with
   a certificate and two RSA-OAEP recipient keys, runs the crate's
   `jose_interop` example on them, and checks with jwcrypto: each signature
-  verifies under the certificate's key, with a payload that is the vCon;
+  names `RS256` in its protected header and repeats no name in `header`,
+  and verifies under the certificate's key, with a payload that is the vCon;
   jwcrypto's own RS256 of the same input is the same bytes; each
   recipient's key opens the encrypted vCon to the signed one; and each
   output with one byte changed is refused. joserfc is not used: it reads

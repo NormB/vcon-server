@@ -5,14 +5,17 @@ not use.
   jose_interop.py run EXAMPLE
 
 The `aws-lc` feature of the vcon crate signs with RS256 and encrypts with
-RSA-OAEP and A256CBC-HS512 (core-04 5.2.2, 5.3.1, 5.3.3), made with AWS-LC.
+RSA-OAEP and A256CBC-HS512 (core-05 6.2.2, 6.3.1, 6.3.3), made with AWS-LC.
 This script makes, with the `cryptography` package, a 2048-bit RS256 key
 with a self-signed certificate for vcon.example.com and two 2048-bit
 RSA-OAEP recipient keys, alice and bob; runs EXAMPLE (the crate's
 `jose_interop` example) on a directory holding them; and checks what it
 wrote with jwcrypto:
 
-  signed.json, signed-gzip.json   jwcrypto verifies the RS256 signature
+  signed.json, signed-gzip.json   alg is RS256 in the protected header and
+                                  in no other (core-05 6.2.2), and no
+                                  name is in both headers; jwcrypto
+                                  verifies the RS256 signature
                                   under the key of the certificate in x5c,
                                   which is the one made here; the payload
                                   is vcon.json (gunzipped when cty is
@@ -31,7 +34,7 @@ wrote with jwcrypto:
                                   payload, the ciphertext and the tag
 
 joserfc is not used: it reads no General JWE JSON Serialization without a
-`protected` member, and core-04's encrypted form has none (RFC 7516 7.2.1:
+`protected` member, and the crate's encrypted form has none (RFC 7516 7.2.1:
 the member is absent when the protected header is empty).
 
 Exit 0 when every check passed; 1 naming each check that failed; 2 when
@@ -132,6 +135,16 @@ def make_keys(directory: pathlib.Path):
     return signer, cert, {"alice": alice, "bob": bob}
 
 
+def check_headers(name: str, protected: dict, header: dict) -> None:
+    """core-05 6.2.2 of one signature: `alg` is RS256 in the protected
+    header, where the signature covers it, and no name is in both."""
+    if protected.get("alg") != "RS256":
+        raise Failed(f"{name}: the protected alg is {protected.get('alg')!r}")
+    both = sorted(set(protected) & set(header))
+    if both:
+        raise Failed(f"{name}: in both headers: {', '.join(both)}")
+
+
 def refused(attempt) -> bool:
     """Whether jwcrypto raised on `attempt`."""
     try:
@@ -152,8 +165,7 @@ def check_signed(directory, name, signer, cert, vcon) -> None:
     (entry,) = body["signatures"]
     header = entry["header"]
     protected = json.loads(b64url_decode(entry["protected"]))
-    if header.get("alg") != "RS256":
-        raise Failed(f"{name}: alg is {header.get('alg')!r}")
+    check_headers(name, protected, header)
     x5c = header.get("x5c") or []
     if [base64.b64decode(c) for c in x5c] != [cert.public_bytes(s.Encoding.DER)]:
         raise Failed(f"{name}: x5c is not the signer's certificate")

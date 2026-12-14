@@ -127,6 +127,14 @@ Signing (a JWS) and encrypting (a JWE) take a `Signer`, or a
 examples are in the
 [`vcon::write` documentation](https://docs.rs/vcon/latest/vcon/write/).
 
+A signature's `alg` is written in its protected header, beside `cty`, so
+the signature covers it; `x5c` or `x5u` and `uuid` are in `header`, and no
+name is in both
+([draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/),
+section 6.2.2). Releases up to 0.4.26 wrote `alg` in `header`. A `Signer`
+whose `alg` is `none`, in any letter case, is refused with
+`WriteError::AlgNone`.
+
 ## Sign and encrypt with the draft's algorithms
 
 The core draft recommends `RS256` for the signature, `RSA-OAEP` for each
