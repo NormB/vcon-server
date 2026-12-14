@@ -433,7 +433,7 @@ as the plain read, and this body:
 | `parties` | for each party: the last four digits of a number of at least 8 digits, the domain of an address, and `name hidden` when it has a name |
 | `dialogs`, `dialog`, `seconds` | how many dialogs, one line for each (type, start, length, parties, whether it has content), and the sum of their lengths |
 | `attachments`, `analyses`, `links` | how many of each; a link is a `url` in the dialog, attachments or analysis |
-| `signature` | a signed vCon's `alg`, `kid` and `x5t`, each empty when the header does not hold it; `null` otherwise |
+| `signature` | a signed vCon's `alg`, `kid` and `x5t`, each from the first signature's protected header or else its `header`, and empty when neither holds it; `null` otherwise |
 | `recordings` | the dialogs that hold, inside the vCon, a recording the [console plays](@/docs/console.md#play-a-recording): each dialog's number, counted from one, and the type it plays as (`audio/wav`, `audio/mpeg`, `audio/ogg` or `audio/opus`); new in 0.4.8, absent from 0.4.7's answer |
 
 A dialog is listed in `recordings` when its `body` is text encoded as

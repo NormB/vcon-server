@@ -406,6 +406,60 @@
     }
   },
   {
+    "name": "a signed vCon with alg protected and the rest in its header",
+    "body": "{\"payload\":\"eyJjcmVhdGVkX2F0IjoiMjAyNi0xMS0xMFQwOToxNTowMFoiLCJwYXJ0aWVzIjpbeyJ0ZWwiOiIrMTIxMjU1NTAxNTAifV0sInN1YmplY3QiOiJSZW5ld2FsIn0\",\"signatures\":[{\"protected\":\"eyJhbGciOiJSUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL3Zjb24ifQ\",\"header\":{\"kid\":\"key-3\",\"x5t\":\"x5t-example\",\"x5u\":\"https://example.com/chain.pem\"},\"signature\":\"c2ln\"}]}",
+    "summary": {
+      "form": "signed (JWS)",
+      "created": "2026-11-10 09:15:00 UTC+00:00",
+      "subject": "present, hidden",
+      "parties": ["Party 1: number ending 0150"],
+      "dialogs": 0,
+      "dialog": [],
+      "recordings": [],
+      "seconds": 0,
+      "attachments": 0,
+      "analyses": 0,
+      "links": 0,
+      "signature": {"alg": "RS256", "kid": "key-3", "x5t": "x5t-example"}
+    }
+  },
+  {
+    "name": "a signed vCon with no protected header",
+    "body": "{\"payload\":\"eyJjcmVhdGVkX2F0IjoiMjAyNi0xMS0xMFQwOToxNTowMFoiLCJwYXJ0aWVzIjpbeyJ0ZWwiOiIrMTIxMjU1NTAxNTAifV0sInN1YmplY3QiOiJSZW5ld2FsIn0\",\"signatures\":[{\"header\":{\"alg\":\"RS256\",\"kid\":\"key-4\",\"x5u\":\"https://example.com/chain.pem\"},\"signature\":\"c2ln\"}]}",
+    "summary": {
+      "form": "signed (JWS)",
+      "created": "2026-11-10 09:15:00 UTC+00:00",
+      "subject": "present, hidden",
+      "parties": ["Party 1: number ending 0150"],
+      "dialogs": 0,
+      "dialog": [],
+      "recordings": [],
+      "seconds": 0,
+      "attachments": 0,
+      "analyses": 0,
+      "links": 0,
+      "signature": {"alg": "RS256", "kid": "key-4", "x5t": ""}
+    }
+  },
+  {
+    "name": "a signed vCon whose protected header is preferred to its header",
+    "body": "{\"payload\":\"eyJjcmVhdGVkX2F0IjoiMjAyNi0xMS0xMFQwOToxNTowMFoiLCJwYXJ0aWVzIjpbeyJ0ZWwiOiIrMTIxMjU1NTAxNTAifV0sInN1YmplY3QiOiJSZW5ld2FsIn0\",\"signatures\":[{\"protected\":\"eyJhbGciOiJFUzI1NiIsImtpZCI6ImtleS01In0\",\"header\":{\"alg\":\"none\",\"kid\":\"other\",\"x5t\":\"x5t-example\"},\"signature\":\"c2ln\"}]}",
+    "summary": {
+      "form": "signed (JWS)",
+      "created": "2026-11-10 09:15:00 UTC+00:00",
+      "subject": "present, hidden",
+      "parties": ["Party 1: number ending 0150"],
+      "dialogs": 0,
+      "dialog": [],
+      "recordings": [],
+      "seconds": 0,
+      "attachments": 0,
+      "analyses": 0,
+      "links": 0,
+      "signature": {"alg": "ES256", "kid": "key-5", "x5t": "x5t-example"}
+    }
+  },
+  {
     "name": "a payload with bits after its last byte",
     "body": "{\"payload\":\"e31\",\"signatures\":[]}",
     "summary": {

@@ -68,8 +68,8 @@ impl Check {
 }
 
 /// The signer a signed vCon claims, as the record of its store says: the
-/// `kid` and `alg` of the signature's protected header, as the vCon wrote
-/// them (a header that has none gives empty text), and the outcome of
+/// `kid` and `alg` of the signature's protected header, or else of its
+/// `header`, as the vCon wrote them (none gives empty text), and the outcome of
 /// the check when checking was on. Never the signature, and never a key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signer {

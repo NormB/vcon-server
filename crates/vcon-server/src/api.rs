@@ -4975,10 +4975,181 @@ pub(crate) mod tests {
             let protected = b64(json!({"alg": "EdDSA", "kid": kid}).to_string().as_bytes());
             let payload = b64(VCON.as_bytes());
             let proof = pair.sign(format!("{protected}.{payload}").as_bytes());
-            json!({"payload": payload, "signatures": [
-                {"protected": protected, "signature": b64(proof.as_ref())}]})
+            json!({"payload": payload, "signatures": [{"protected": protected,
+                "header": {"x5u": "https://example.com/chain.pem", "uuid": UUID},
+                "signature": b64(proof.as_ref())}]})
             .to_string()
             .into_bytes()
+        }
+
+        /// Signs with RS256 as `vcon::write` asks, with a key made here.
+        struct Rs256 {
+            pair: aws_lc_rs::signature::RsaKeyPair,
+            chain: vcon::write::Chain,
+        }
+
+        impl Rs256 {
+            fn new() -> Rs256 {
+                Rs256 {
+                    pair: aws_lc_rs::signature::RsaKeyPair::generate(
+                        aws_lc_rs::rsa::KeySize::Rsa2048,
+                    )
+                    .expect("generate"),
+                    chain: vcon::write::Chain::X5u("https://example.com/chain.pem".to_owned()),
+                }
+            }
+
+            /// The policy that requires a signature and trusts this key.
+            fn policy(&self) -> Policy {
+                let public = self.pair.public_key();
+                let set = json!({"keys": [{"kty": "RSA", "kid": "rsa-1",
+                    "n": b64(public.modulus().big_endian_without_leading_zero()),
+                    "e": b64(public.exponent().big_endian_without_leading_zero())}]});
+                Policy {
+                    require: true,
+                    keys: TrustedKeys::from_jwks(&set.to_string()).expect("a key set"),
+                }
+            }
+        }
+
+        impl vcon::write::Signer for Rs256 {
+            fn alg(&self) -> &str {
+                "RS256"
+            }
+
+            fn chain(&self) -> &vcon::write::Chain {
+                &self.chain
+            }
+
+            fn sign(&self, input: &[u8]) -> Result<Vec<u8>, vcon::write::CryptoError> {
+                let mut proof = vec![0; self.pair.public_modulus_len()];
+                self.pair
+                    .sign(
+                        &aws_lc_rs::signature::RSA_PKCS1_SHA256,
+                        &aws_lc_rs::rand::SystemRandom::new(),
+                        input,
+                        &mut proof,
+                    )
+                    .map_err(|_| vcon::write::CryptoError::new("the test key did not sign"))?;
+                Ok(proof)
+            }
+        }
+
+        /// A vCon `uuid` signed by the `vcon` library with `signer`.
+        fn library_signed(signer: &Rs256, uuid: &str) -> Vec<u8> {
+            let v = vcon::write::Vcon::new(
+                uuid.parse().expect("a uuid"),
+                "2026-01-01T00:00:00Z".parse().expect("a date"),
+            );
+            vcon::write::sign(
+                &v,
+                "2026-01-02T00:00:00Z".parse().expect("a date"),
+                vcon::write::Compression::None,
+                &[signer],
+            )
+            .expect("signed")
+        }
+
+        /// core-05 6.2.2: RS256 is the algorithm a signed vCon "SHOULD"
+        /// use, with `alg` in either header.
+        #[tokio::test]
+        async fn a_vcon_the_library_signed_with_rs256_is_stored_in_each_header_layout() {
+            let signer = Rs256::new();
+            let s = server_signing(signer.policy()).await;
+            let token = key(&s);
+            let proof = |input: String| {
+                b64(&vcon::write::Signer::sign(&signer, input.as_bytes()).expect("signed"))
+            };
+            let written = |uuid: &str| -> serde_json::Value {
+                serde_json::from_slice(&library_signed(&signer, uuid)).expect("JSON")
+            };
+            // As the library writes it: alg in the protected header.
+            let protected = written(UUID);
+            // The layout core-04 asked for, and vector signed-alg-in-header.
+            let from = written("01a07da8-c2bb-83e5-b9a2-279e0d16bc47");
+            let payload = from["payload"].as_str().expect("payload");
+            let cty = b64(br#"{"cty":"application/vcon"}"#);
+            let mut header = from["signatures"][0]["header"].clone();
+            header["alg"] = json!("RS256");
+            let in_header = json!({"payload": payload, "signatures": [{"protected": cty,
+                "header": header, "signature": proof(format!("{cty}.{payload}"))}]});
+            // Every parameter in the header: vector signed-no-protected.
+            let from = written("01a07da8-c2bb-83e5-b9a2-279e0d16bc48");
+            let payload = from["payload"].as_str().expect("payload");
+            let mut header = from["signatures"][0]["header"].clone();
+            header["alg"] = json!("RS256");
+            header["cty"] = json!("application/vcon");
+            let no_protected = json!({"payload": payload, "signatures": [
+                {"header": header, "signature": proof(format!(".{payload}"))}]});
+            for (case, body, alg_in_header, has_protected) in [
+                ("alg protected", protected, false, true),
+                ("alg in the header", in_header, true, true),
+                ("no protected member", no_protected, true, false),
+            ] {
+                let entry = &body["signatures"][0];
+                assert_eq!(
+                    (
+                        entry["header"]["alg"].is_string(),
+                        entry.get("protected").is_some()
+                    ),
+                    (alg_in_header, has_protected),
+                    "{case}: the layout sent"
+                );
+                let answer = post(
+                    &s,
+                    &token,
+                    "application/vcon",
+                    body.to_string().into_bytes(),
+                );
+                assert_eq!(
+                    answer.await.status(),
+                    201,
+                    "{case}: a trusted RSA key signed it"
+                );
+            }
+            let signers: Vec<serde_json::Value> = s
+                .tenant_log("create")
+                .iter()
+                .map(|record| record["signer"].clone())
+                .collect();
+            assert_eq!(
+                signers,
+                vec![json!({"alg": "RS256", "kid": "", "check": "verified"}); 3],
+                "each record names RS256, verified"
+            );
+            let stranger = Rs256::new();
+            let other = library_signed(&stranger, "01a07da8-c2bb-83e5-b9a2-279e0d16bc49");
+            let answer = post(&s, &token, "application/vcon", other).await;
+            assert_eq!(answer.status(), 422, "another RSA key signed it");
+            assert_eq!(problem(answer).await, "bad-signature", "the problem type");
+        }
+
+        /// core-05 6.2.1: "The Signature Object MUST contain a header and
+        /// signature parameter".
+        #[tokio::test]
+        async fn a_signature_object_without_a_header_is_refused() {
+            let (pair, policy) = signer("k1");
+            let s = server_signing(policy).await;
+            let mut body: serde_json::Value =
+                serde_json::from_slice(&signed(&pair, "k1")).expect("JSON");
+            body["signatures"][0]
+                .as_object_mut()
+                .expect("an object")
+                .remove("header");
+            let token = key(&s);
+            let answer = post(
+                &s,
+                &token,
+                "application/vcon",
+                body.to_string().into_bytes(),
+            )
+            .await;
+            assert_eq!(
+                answer.status(),
+                422,
+                "the trusted key signed it, with no header"
+            );
+            assert_eq!(problem(answer).await, "bad-signature", "the problem type");
         }
 
         fn key(s: &Server) -> String {
@@ -5196,8 +5367,9 @@ pub(crate) mod tests {
             let protected = b64(json!({"alg": "EdDSA", "kid": "k1"}).to_string().as_bytes());
             let payload = b64(two.as_bytes());
             let proof = pair.sign(format!("{protected}.{payload}").as_bytes());
-            let body = json!({"payload": payload, "signatures": [
-                {"protected": protected, "signature": b64(proof.as_ref())}]})
+            let body = json!({"payload": payload, "signatures": [{"protected": protected,
+                "header": {"x5u": "https://example.com/chain.pem", "uuid": UUID},
+                "signature": b64(proof.as_ref())}]})
             .to_string();
             let answer = s
                 .client()

@@ -133,7 +133,7 @@ console the whole vCon, and the console masks it in the browser.
      A telephone number shows its last four digits, and one of fewer than
      eight digits is hidden whole. An email address shows its domain only.
    - for a signed vCon, the `alg`, `kid` and `x5t` of its first signature's
-     header, and `not verified by the console`. The summary is read from
+     headers, and `not verified by the console`. The summary is read from
      the signed payload. An encrypted vCon is not decoded.
 3. To see one part, choose **Reveal parties**, **Reveal subject**,
    **Reveal dialog** or **Reveal analysis**. The console reads the vCon

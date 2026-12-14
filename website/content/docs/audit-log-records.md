@@ -76,12 +76,16 @@ what every earlier release wrote.
   purpose that is not a token is refused and stated by no record.
 - **`signer`** is an object that states who a signed vCon says signed it:
   `alg` and `kid`, the values of the outermost signature's protected
-  header as the vCon wrote them (cut at 32 and 128 characters; a value
-  that is not text is empty), and `check`, `verified` or `unverified`,
+  header, or else of its `header`, as the vCon wrote them (cut at 32 and
+  128 characters; a value that is not text is empty), and `check`,
+  `verified` or `unverified`,
   when signature checking is on, which is when trusted keys are set or
   `signatures.require` is on. It is on a `create` or `replace` record
   that the server accepted, including a store of the bytes already
   current. The signer is the first signature that verified, else the first.
+  A signature object with no `header`, with a `protected` member that
+  cannot be read or decodes to an empty object, or with a name in both
+  headers states no signer.
   `unverified` is a claim no trusted key bore out, accepted because
   `signatures.require` is off; with it on, such a store is refused and its
   record states no signer. A record never holds the signature or a key.
