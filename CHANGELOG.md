@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Conformance vectors for core-05, in `conformance/core-05/`.**
+  - Effect: 135 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
+    sends each to `POST /vcons`, with the core-04 suite.
+  - Do: Read `manifest.json` and run the vectors against your own reader.
+  - Limit: The server still stores 66 invalid vectors; `vcon-server.json`
+    lists each with the work that closes it.
+  - Docs:
+    [Conformance vectors](https://vcon-server.com/docs/conformance/)
+
 ### Changed
 
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
