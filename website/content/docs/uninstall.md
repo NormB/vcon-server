@@ -36,7 +36,8 @@ and after each install path (release archive, cargo, source) on Debian 13.
 
 ## Stop the server
 
-Under systemd, stop it and keep it from starting at boot:
+Under systemd, stop it and keep it from starting at boot. `systemctl`
+names the link it removes, then reports the unit inactive:
 
 <!-- docs-test: only systemd -->
 ```sh
@@ -45,6 +46,7 @@ systemctl is-active vcon-server || true
 ```
 
 ```text
+Removed '/etc/systemd/system/multi-user.target.wants/vcon-server.service'.
 inactive
 ```
 
