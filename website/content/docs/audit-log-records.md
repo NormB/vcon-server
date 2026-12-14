@@ -120,7 +120,7 @@ break at the first such record. It does not skip the member. See
 [upgrading](@/docs/upgrading.md#from-0-4-22-to-0-4-23). A verifier that
 knows forms 1 and 2 reports a break, in the same way, at the first record
 with a `fingerprint`; see
-[upgrading](@/docs/upgrading.md#a-log-that-states-an-erased-party-s-fingerprint).
+[upgrading](@/docs/upgrading.md#from-0-4-25-to-0-4-26).
 
 ## Every action
 

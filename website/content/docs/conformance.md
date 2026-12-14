@@ -22,7 +22,7 @@ This is the first part of the
 April 2027. It covers what a reader checks before it stores a vCon: the
 three forms, gzip, `uuid`, `created_at` and `critical`. It does not yet
 have a vector for each MUST and SHOULD of the draft, or a table of results
-from other implementations. It is on `main` only, in no release yet.
+from other implementations. The vectors are in the repository from 0.4.26.
 
 ## What the directory holds
 

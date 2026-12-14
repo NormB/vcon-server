@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.26] - 2026-12-14
+
 ### Added
 
 - **The draft's recommended algorithms in the `vcon` library: `aws-lc`.**
@@ -89,14 +91,17 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Back up and
     restore](https://vcon-server.com/docs/backup-and-restore/#restore-the-data-directory)
 
-- **The catalogs move to schema version 17, PostgreSQL to version 22.**
+- **Upgrading from 0.4.25: the catalogs move to schema version 17,
+  PostgreSQL to schema version 22.**
   - Effect: Each audit log gains a column for an erasure's fingerprint,
     empty for every record there is; no row changes.
-  - Do: Keep a copy of the data directory first. On PostgreSQL, run
-    `vcon-server migrate` before any server starts.
+  - Do: Stop every server and back up the data directory, and on
+    PostgreSQL the database; there, run `vcon-server migrate` with 0.4.26
+    before any server starts.
   - Limit: Release 0.4.25 and earlier refuse a catalog or database that
-    this build has opened.
-  - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)
+    0.4.26 has opened.
+  - Docs: [From 0.4.25 to
+    0.4.26](https://vcon-server.com/docs/upgrading/#from-0-4-25-to-0-4-26)
 
 ### Fixed
 
@@ -1960,7 +1965,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.25...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.26...HEAD
+[0.4.26]: https://github.com/NormB/vcon-server/releases/tag/v0.4.26
 [0.4.25]: https://github.com/NormB/vcon-server/releases/tag/v0.4.25
 [0.4.24]: https://github.com/NormB/vcon-server/releases/tag/v0.4.24
 [0.4.23]: https://github.com/NormB/vcon-server/releases/tag/v0.4.23
