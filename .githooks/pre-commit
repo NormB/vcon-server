@@ -119,6 +119,7 @@ isolated python3 -I scripts/test_check_dependabot.py
 isolated python3 -I scripts/test_deny_config.py
 isolated python3 -I scripts/test_ci_success.py
 isolated scripts/test-nextest.sh
+isolated scripts/test-kani.sh
 isolated scripts/test-cc-lld.sh
 isolated python3 -I scripts/test_check_test_runner.py
 isolated python3 -I scripts/test_check_required_checks.py

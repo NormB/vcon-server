@@ -38,6 +38,7 @@ updates:
     directories:
       - "/"
       - "/.github/actions/fuzz-setup"
+      - "/.github/actions/kani"
       - "/.github/actions/nextest"
       - "/.github/actions/pinned-download"
     schedule:

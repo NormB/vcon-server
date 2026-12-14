@@ -19,6 +19,8 @@ mod ietf_examples;
 mod jose;
 mod json;
 pub mod migrate;
+#[cfg(kani)]
+mod proofs;
 pub mod read;
 mod redacted;
 pub mod rules;

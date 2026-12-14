@@ -50,7 +50,8 @@ proptest = "1.12.0"
 unsafe_code = "forbid"
 missing_docs = "deny"
 missing_debug_implementations = "deny"
-unexpected_cfgs = "deny"
+# Only `cargo kani` sets kani (the proof harnesses, src/proofs.rs).
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(kani)"] }
 
 [lints.clippy]
 borrowed_box = "deny"

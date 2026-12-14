@@ -108,6 +108,11 @@ each stolen part gives.
   ([`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml);
   [Development](@/docs/development.md#unsafe-code-under-miri-and-addresssanitizer)
   lists what Miri cannot run, and why).
+- Bounded proofs, by the Kani model checker, of the scope check, of the
+  reader's form and `critical` decisions and of the offsets a sealed blob
+  is read by, each checked to fail on a planted fault
+  ([Development](@/docs/development.md#proofs) says what each covers and
+  what it does not).
 - Twelve fuzz targets, over the vCon reader, the request and query parsers,
   the configuration, tokens, ids, retention and the sealed format, in CI and in
   ClusterFuzzLite

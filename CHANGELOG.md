@@ -72,6 +72,15 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Metrics](https://vcon-server.com/docs/http-api/#metrics)
 
+- **Bounded proofs of three decisions, checked by Kani: `scripts/kani.sh`.**
+  - Effect: The scope check, the reader's form and `critical` decisions and
+    a sealed blob's offsets hold for every input within stated bounds.
+  - Do: Run `scripts/kani.sh install`, then `scripts/kani.sh prove`.
+  - Limit: Proofs start after the JSON is read; the cipher is a model;
+    blobs over 64 bytes are not covered.
+  - Docs:
+    [Development](https://vcon-server.com/docs/development/#proofs)
+
 ### Changed
 
 - **A tenant that requires a content check no longer stores encrypted vCons.**

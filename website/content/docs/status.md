@@ -637,6 +637,14 @@ release holds yet. Release 0.4.27 does not have these:
   skipped by a search, shown unread in a masked view), and each store
   writes a log line that says its lawful basis was not checked. See
   [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+- **Bounded proofs of three decisions.** `scripts/kani.sh` runs ten proofs
+  under the Kani model checker: the scope check passes no key for a scope
+  it lacks, the reader tells every combination of form members to be one
+  form or refuses it and refuses every unsupported `critical` name, and
+  opening a sealed blob of up to 64 bytes reads and writes only inside its
+  buffers. CI runs them, and plants a fault for each to see it fail. See
+  [proofs](@/docs/development.md#proofs) for the bounds and for what no
+  proof covers.
 
 - **`vcon-server convert`, and `vcon::migrate` in the library.** The
   command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as

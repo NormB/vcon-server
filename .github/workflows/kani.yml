@@ -1,0 +1,105 @@
+name: Kani
+
+# Bounded proofs of three decisions, by the Kani model checker: the scope
+# check (crates/vcon-server/src/access/proofs.rs), the form and `critical`
+# decisions of the vCon reader (crates/vcon/src/proofs.rs), and the lengths
+# and offsets of the sealed blob's layout
+# (crates/vcon-server/src/envelope/proofs.rs). Where a test tries the inputs
+# someone thought of, a proof covers every input within its bound; the
+# development page (website/content/docs/development.md, "Proofs") says for
+# each what is proved, the bound, and what is not covered.
+#
+# Kani builds the crates with its own compiler, a nightly its release
+# names, used here as a tool: the release stays on the stable version
+# rust-toolchain.toml names, and the proofs are compiled only under
+# cfg(kani), which only `cargo kani` sets. scripts/kani.sh pins Kani's
+# version, its bundle's sha256 and that nightly.
+#
+# Two jobs. `prove` runs every proof and fails unless Kani verified as many
+# as the source holds. `plants` checks the proofs themselves: for each line
+# of scripts/kani-plants.txt it changes one line of the code under proof to
+# a fault, runs the proofs the line names, and fails unless each of them
+# fails; then it puts the code back. A proof that passes on broken code
+# proves nothing.
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/kani.sh'
+      - 'scripts/kani-plants.txt'
+      - '.github/actions/kani/**'
+      - '.github/workflows/kani.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/kani.sh'
+      - 'scripts/kani-plants.txt'
+      - '.github/actions/kani/**'
+      - '.github/workflows/kani.yml'
+  schedule:
+    # Saturdays 03:43 UTC, clear of the other weekly runs (clusterfuzzlite.yml
+    # and scorecard.yml Mondays, codeql.yml Tuesdays, osv-scanner.yml
+    # Wednesdays, sanitizers.yml Thursdays, branch-coverage.yml Fridays).
+    - cron: '43 3 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kani-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  prove:
+    name: Kani proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        # rust-toolchain.toml names the version: its cargo starts cargo
+        # kani, which then builds with Kani's own nightly.
+        run: scripts/retry.sh rustup toolchain install
+      - name: Install the pinned Kani
+        uses: ./.github/actions/kani
+      - name: Run every proof
+        run: scripts/kani.sh prove
+
+  plants:
+    name: Kani proofs fail on planted faults (${{ matrix.package }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The packages that hold proofs, as `scripts/kani.sh list` names
+        # them; scripts/test-kani.sh fails when the two differ. The plant
+        # command fails for a proof with no plant.
+        package: [vcon, vcon-server]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - name: Install the pinned Kani
+        uses: ./.github/actions/kani
+      - name: Plant each fault and expect its proofs to fail
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: scripts/kani.sh plant "$PACKAGE"

@@ -786,6 +786,10 @@ jobs:
           scripts/test-nextest.sh
           python3 -I scripts/test_check_test_runner.py
           python3 -I scripts/check_test_runner.py
+      - name: The Kani proofs run at one version, and each has a planted fault
+        # scripts/kani.sh with a stand-in for Kani; the proofs themselves
+        # run in kani.yml.
+        run: scripts/test-kani.sh
       - name: The commit hook and CI lint the same feature sets
         # One list, .github/clippy-feature-sets.txt: a feature set linted
         # here and not by the hook lets a lint fail first in CI.

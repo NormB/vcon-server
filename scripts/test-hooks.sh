@@ -137,6 +137,14 @@ cp "$src/crates/vcon-server/openapi.json" crates/vcon-server/
 # the fuzz server's search rates. No module of the fixture's lib.rs names
 # it, so it is not built.
 cp "$src/crates/vcon-server/src/search.rs" crates/vcon-server/src/
+# The files scripts/kani-plants.txt plants its faults in and the files that
+# hold the Kani proofs, which scripts/test-kani.sh holds that list to. No
+# module of the fixture names them either.
+(cd "$src" && { grep -vE '^(#|$)' scripts/kani-plants.txt | cut -f2; grep -rl --include='*.rs' -F '#[kani::proof' crates; } | sort -u) \
+  | while read -r file; do
+    mkdir -p "$(dirname "$file")"
+    cp "$src/$file" "$file"
+  done
 mkdir -p contract
 cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json" \
   "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" \
