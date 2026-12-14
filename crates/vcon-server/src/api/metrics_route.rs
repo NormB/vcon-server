@@ -211,6 +211,43 @@ mod tests {
         );
     }
 
+    /// A request the pipeline refuses, with no key, a bad key or a key
+    /// that may not delete, is answered and not counted: only a caller
+    /// with a delete key moves the erasure count.
+    #[tokio::test]
+    async fn an_erasure_refused_before_its_caller_is_admitted_is_not_counted() {
+        let s = server().await;
+        let tag = stored_as(&s, "application/vcon", vcon()).await;
+        let metrics = operator(&s, &[Scope::Metrics]);
+        for (token, status, who) in [
+            ("bogus".to_owned(), 401, "a bad key"),
+            (metrics.clone(), 403, "a metrics key"),
+            (s.key(&[Scope::Read]), 403, "a read key"),
+        ] {
+            assert_eq!(erase(&s, &token, &tag, 0).await, status, "{who}");
+        }
+        let unkeyed = s
+            .client()
+            .post(s.url(&format!("/vcons/{UUID}/erase-party")))
+            .header("if-match", &tag)
+            .header("content-type", "application/json")
+            .body(r#"{"party":0}"#)
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(unkeyed.status(), 401, "no key");
+        let text = scrape(&s, &metrics).await.text().await.expect("text");
+        let erasures: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("vcon_erase_party_total{"))
+            .collect();
+        assert_eq!(
+            erasures,
+            ["vcon_erase_party_total{outcome=\"done\"} 0"],
+            "no refusal before admission is counted: {text}"
+        );
+    }
+
     /// The erasures of this process by outcome, and the tenant's purges,
     /// which wait for a rotation: an erasure purges every older version.
     #[tokio::test]

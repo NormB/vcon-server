@@ -15,7 +15,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::{
-    App, Problem, StoreCaller, StoreError, admit, blocking, entity_tag, failed, if_match, refusal,
+    Admitted, App, Problem, StoreCaller, StoreError, admit, blocking, entity_tag, failed, if_match,
+    refusal,
 };
 use crate::access::Scope;
 use crate::audit::Action;
@@ -98,14 +99,22 @@ fn shared_problem(shared: &Shared) -> Response {
 /// there, 410 for a deleted or purged one, 409 for a signed or encrypted
 /// vCon, a legal hold, or a shared part, 412 for a tag that is not
 /// current, 422 for a vCon that cannot be rewritten. Each answer is
-/// counted in the process's metrics by its outcome ([`crate::metrics`]).
+/// counted in the process's metrics by its outcome ([`crate::metrics`]),
+/// once the pipeline has admitted it: a request with no valid key, or
+/// with a key that may not delete, is answered and not counted, so no one
+/// without a delete key moves the count.
 pub(super) async fn erase_party(
     State(app): State<Arc<App>>,
     UriPath(uuid): UriPath<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let (outcome, answer) = erase(&app, &uuid, &headers, body).await;
+    let action = Action::EraseParty;
+    let admitted = match admit(&app, &headers, body, Scope::Delete, action).await {
+        Ok(admitted) => admitted,
+        Err(problem) => return problem.into_response(),
+    };
+    let (outcome, answer) = erase(&app, &uuid, &headers, admitted).await;
     app.tenants.metrics().erase_party(outcome);
     answer
 }
@@ -121,13 +130,9 @@ async fn erase(
     app: &Arc<App>,
     uuid: &str,
     headers: &HeaderMap,
-    body: Body,
+    admitted: Admitted,
 ) -> (&'static str, Response) {
     let action = Action::EraseParty;
-    let admitted = match admit(app, headers, body, Scope::Delete, action).await {
-        Ok(admitted) => admitted,
-        Err(problem) => return refused(problem),
-    };
     let (shared, key, tenant) = (app, admitted.caller.key, admitted.tenant);
     let refuse = |problem| async move {
         let entry = refusal(key, action, problem);

@@ -83,6 +83,23 @@ All notable changes to this project are recorded here. The format follows
     this build has opened.
   - Docs: [On-disk formats](https://vcon-server.com/docs/on-disk-format/)
 
+### Fixed
+
+- **With search off, a key that may not search is refused as with it on.**
+  - Was: While search was off, `POST /vcons/search` answered 404 before
+    checking the key, so a request with no key learned whether search was
+    on.
+  - Effect: No key or a bad key is answered 401, a key without `read` 403;
+    only a key that may search gets the 404.
+  - Docs: [Search vCon text](https://vcon-server.com/docs/search-text/)
+
+- **`vcon_erase_party_total` counts only the answers to a key that may
+  delete.**
+  - Was: A request with no valid key, or one without `delete`, was counted
+    under `unauthorized` or `forbidden`; anyone could raise the count.
+  - Effect: Such a request is answered as before and not counted.
+  - Docs: [Metrics](https://vcon-server.com/docs/http-api/#metrics)
+
 ## [0.4.25] - 2026-12-12
 
 ### Added

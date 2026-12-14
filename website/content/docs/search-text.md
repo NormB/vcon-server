@@ -33,7 +33,9 @@ CI runs every command on this page against a live server, after
 ## Turn search on
 
 Search is off until the configuration turns it on. Off, `POST /vcons/search`
-answers `404` and the MCP tool `vcon_search` is not listed.
+answers `404` to a key that may read, and the MCP tool `vcon_search` is not
+listed. A request with no valid key, or a key without `read`, is refused
+`401` or `403` whether search is on or off.
 
 1. Set the variables, and make a key that stores and reads vCons:
 

@@ -55,8 +55,8 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Counts one answer of `POST /vcons/{uuid}/erase-party`: `done`, or
-    /// the type of the problem it was refused with.
+    /// Counts one answer of `POST /vcons/{uuid}/erase-party` to an admitted
+    /// caller: `done`, or the type of the problem it was refused with.
     pub fn erase_party(&self, outcome: &'static str) {
         let mut erasures = self
             .erasures
@@ -113,7 +113,7 @@ fn render(erasures: &BTreeMap<&'static str, u64>, purges: &Purges) -> String {
         &mut out,
         "vcon_erase_party_total",
         "counter",
-        "Answers of POST /vcons/{uuid}/erase-party by this process since it started, by outcome: done, or the problem type of the refusal.",
+        "Answers of POST /vcons/{uuid}/erase-party to a key that may delete, by this process since it started, by outcome: done, or the problem type of the refusal.",
     );
     let _ = writeln!(
         out,

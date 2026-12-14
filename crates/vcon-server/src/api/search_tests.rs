@@ -690,6 +690,35 @@ async fn search_turned_off_is_not_found_and_records_nothing() {
     assert!(s.tenant_log("search").is_empty(), "no record");
 }
 
+#[tokio::test]
+async fn search_off_or_on_refuses_a_key_that_may_not_search_alike() {
+    let on = Settings {
+        enabled: true,
+        ..Settings::DEFAULT
+    };
+    for (search, state) in [(Settings::DEFAULT, "off"), (on, "on")] {
+        let s = server_searching(search).await;
+        let answer = s
+            .client()
+            .post(s.url("/vcons/search"))
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(
+            (answer.status().as_u16(), problem(answer).await),
+            (401, "unauthorized".to_owned()),
+            "search {state}: no key is refused before the route is told"
+        );
+        let writer = s.key(&[Scope::Write]);
+        let answer = post(&s, &writer, &body("refund", &json!({}))).await;
+        assert_eq!(
+            (answer.status().as_u16(), problem(answer).await),
+            (403, "forbidden".to_owned()),
+            "search {state}: a key without read is refused before the route is told"
+        );
+    }
+}
+
 // Edge.
 
 #[tokio::test]

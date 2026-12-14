@@ -159,20 +159,22 @@ pub(super) fn retry_seconds(retry: Duration) -> u64 {
 }
 
 /// `POST /vcons/search`: a search of the key's tenant's vCon text. While
-/// search is off, every request answers 404 with no body and no record, as
-/// a path no route serves.
+/// search is off, a request the pipeline admits answers 404 with no body
+/// and no record, as a path no route serves. The key and its scope are
+/// checked first, so a key that may not search is refused alike whether
+/// search is on or off, and learns nothing of the route.
 pub(super) async fn search(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if !app.search.settings.enabled {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let admitted = match admit(&app, &headers, body, Scope::Read, Action::Search).await {
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
+    if !app.search.settings.enabled {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let (key, tenant) = (admitted.caller.key, admitted.tenant);
     let asked = if !is_json(&headers) {
         Err(Problem::UnsupportedMediaType)
