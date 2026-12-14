@@ -28,6 +28,13 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Back up and restore](https://vcon-server.com/docs/backup-and-restore/)
 
+- **`audit erasures-missing` checks the export's hash chain first.**
+  - Effect: A changed, cut or foreign export is refused before use; a
+    fingerprint refusal is recorded as `erase_party` 409 by `restore`.
+  - Limit: An export cut at its end cannot be told from a shorter log.
+  - Docs:
+    [Back up and restore](https://vcon-server.com/docs/backup-and-restore/)
+
 - **The fingerprint of the erased party in the `erase_party` record.**
   - Effect: An erasure's record states an HMAC of the party it erased,
     under a key derived from the tenant key.

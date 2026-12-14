@@ -12,8 +12,10 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use super::{CommandError, line, tenant_id};
-use crate::audit::AuditError;
+use crate::audit::chain::tree_hash;
 use crate::audit::lines::{self, Line};
+use crate::audit::verify::{self, Input, Witness};
+use crate::audit::{Action, Actor, AuditError, Entry, Log};
 use crate::config::Config;
 use crate::ids::KeyId;
 use crate::limits::Quota;
@@ -73,13 +75,15 @@ pub(crate) fn erasures_missing(
     let id = tenant_id(&request.tenant)?;
     let exported = read_log(&request.log)?;
     let store = tenants.store(id)?;
+    let restored = restored_log(&store)?;
     let after = match &request.since {
         Some(text) => After::Time(
             OffsetDateTime::parse(text, &Rfc3339)
                 .map_err(|_| CommandError::BadTime(text.clone()))?,
         ),
-        None => After::Record(newest_shared(&store, &exported)?),
+        None => After::Record(newest_shared(&restored, &exported)?),
     };
+    check_chain(&request.log, Log::Tenant(id), &exported, &restored, &after)?;
     let mut counts = Counts::default();
     for record in &exported {
         if !is_after(record, &after)? || !record.status.is_some_and(|s| (200..300).contains(&s)) {
@@ -190,9 +194,8 @@ fn read_log(path: &Path) -> Result<Vec<Line>, CommandError> {
     lines::parse(&text).map_err(|e| bad(e.to_string()))
 }
 
-/// The seq of the newest record of the restored log that the export holds
-/// too: the export's records after it are the ones the restore undid.
-fn newest_shared(store: &Store, exported: &[Line]) -> Result<i64, CommandError> {
+/// The tenant's log as restored, read.
+fn restored_log(store: &Store) -> Result<Vec<Line>, CommandError> {
     let mut text = Vec::new();
     store.export(None, &mut text).map_err(|e| match e {
         AuditError::Write(e) => CommandError::Output(e),
@@ -201,7 +204,70 @@ fn newest_shared(store: &Store, exported: &[Line]) -> Result<i64, CommandError> 
         }
     })?;
     let text = String::from_utf8(text).map_err(|_| CommandError::Tenant(TenantError::Io))?;
-    let restored = lines::parse(&text).map_err(|_| CommandError::Tenant(TenantError::Io))?;
+    lines::parse(&text).map_err(|_| CommandError::Tenant(TenantError::Io))
+}
+
+/// Refuses an export whose hash chain does not hold: a record whose fields
+/// do not give its leaf (a record changed, or the log of another tenant),
+/// a place missing or repeated (a record taken out, or the file cut at its
+/// start or in its middle), or a seq that does not rise. After the newest
+/// record the two logs share, the export must also hold the restored
+/// log's records up to it, leaf for leaf: the restored log's root there is
+/// a witness. A file cut at its end cannot be told from a log that ended
+/// there.
+fn check_chain(
+    path: &Path,
+    log: Log,
+    exported: &[Line],
+    restored: &[Line],
+    after: &After,
+) -> Result<(), CommandError> {
+    let witness = match after {
+        After::Record(shared) => {
+            let leaves: Vec<_> = restored
+                .iter()
+                .filter(|r| r.seq <= *shared)
+                .filter_map(|r| r.leaf)
+                .collect();
+            (!leaves.is_empty()).then(|| Witness {
+                n: leaves.len() as u64,
+                root: tree_hash(&leaves),
+            })
+        }
+        After::Time(_) => None,
+    };
+    let entries = lines::entries(exported);
+    let legacy = lines::legacy(exported);
+    let report = verify::verify(&Input {
+        log,
+        entries: &entries,
+        checkpoints: &[],
+        keys: &[],
+        trusted: None,
+        witnesses: witness.as_slice(),
+        legacy: &legacy,
+        from: None,
+    });
+    match report.broken {
+        None => Ok(()),
+        Some(broken) => Err(CommandError::LogFile {
+            path: path.to_owned(),
+            why: format!(
+                "its hash chain breaks at place {}{} ({}): it is not this tenant's log as \
+                 the server wrote it, whole, or the restored log is not a part of it",
+                broken.n,
+                broken
+                    .seq
+                    .map_or_else(String::new, |seq| format!(", record {seq}")),
+                broken.kind.as_str()
+            ),
+        }),
+    }
+}
+
+/// The seq of the newest record of the restored log that the export holds
+/// too: the export's records after it are the ones the restore undid.
+fn newest_shared(restored: &[Line], exported: &[Line]) -> Result<i64, CommandError> {
     let same = |a: &Line, b: &Line| {
         a.seq == b.seq
             && a.at == b.at
@@ -360,7 +426,19 @@ fn erasure(
                     _ => Ok(None),
                 };
                 match expect {
-                    Err(why) => Err(why),
+                    Err(why) => {
+                        // Recorded as the store records its own refusals.
+                        store
+                            .log(&Entry {
+                                actor: Actor::Restore,
+                                action: Action::EraseParty,
+                                target: Some(format!("{uuid}/{index}")),
+                                version: None,
+                                status: 409,
+                            })
+                            .map_err(store_failed)?;
+                        Err(why)
+                    }
                     Ok(expect) => store
                         .reapply_erasure(
                             uuid,

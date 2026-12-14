@@ -160,7 +160,8 @@ Records are written oldest first, after `--since` if given; keep the last
 [read the audit logs](@/docs/read-audit-logs.md) for the steps.
 
 `audit erasures-missing` reads `--log`, an `audit export --tenant` of the
-tenant's log taken before a restore, and the restored data directory. It
+tenant's log taken before a restore, and the restored data directory,
+and refuses an export whose hash chain does not hold. It
 takes the export's records after the newest one the restored log still
 holds, or after `--since`, an RFC 3339 time, and reports each `erase_party`,
 `delete`, `expire`, `key_revoke` and `export` among them with what the
