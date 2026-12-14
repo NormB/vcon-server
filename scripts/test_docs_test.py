@@ -2736,6 +2736,7 @@ class CiImages(unittest.TestCase):
             "s3-minio": dt.DOCS_SYSTEMD,
             "parquet": dt.DOCS_SYSTEMD,
             "postgres": dt.DOCS_POSTGRES,
+            "sipnab": dt.DOCS_SIPNAB,
             "lets-encrypt-http": dt.DOCS_ACME,
             "lets-encrypt-dns": dt.DOCS_ACME,
         }
@@ -2748,7 +2749,7 @@ class CiImages(unittest.TestCase):
             self.assertEqual(dt.scenario_image(s), s.where, name)
 
     def test_the_ci_images_are_pinned_by_digest(self):
-        for image in (dt.DOCS_DEBIAN, dt.DOCS_FEDORA, dt.DOCS_SYSTEMD, dt.DOCS_ACME, dt.DOCS_POSTGRES):
+        for image in (dt.DOCS_DEBIAN, dt.DOCS_FEDORA, dt.DOCS_SYSTEMD, dt.DOCS_ACME, dt.DOCS_POSTGRES, dt.DOCS_SIPNAB):
             self.assertRegex(dt.pinned_image(image), r"^ghcr\.io/normb/vcon-server/ci-[a-z-]+@sha256:[0-9a-f]{64}$")
 
     def test_the_real_scenarios_have_no_image_problem(self):
