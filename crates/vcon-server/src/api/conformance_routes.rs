@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The conformance vectors of the vCon core draft
 //! (`conformance/core-04/`, website/content/docs/conformance.md), each
 //! sent to `POST /vcons` of a server as a client sends it: a valid vector
