@@ -290,6 +290,59 @@ plain `cc` for aarch64, so the binaries released are linked as before.
   VCON_SERVER_WRITE_CONTRACT=1 cargo test -p vcon-server --test audit_contract
   ```
 
+## Unsafe code under Miri and AddressSanitizer
+
+The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
+call into C: the system's, or SQLCipher's.
+[`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
+runs that code two ways, when a pull request or a push to `main` changes
+`crates/` and each Thursday. It is not a required check, since a workflow
+filtered by path cannot be one.
+
+[Miri](https://github.com/rust-lang/miri) interprets the Rust and checks
+every pointer, borrow and read of memory. It runs no C, and it knows only
+some of the system's calls. It runs the tests of the three modules whose
+unsafe code it can run:
+
+| Module | Unsafe code | Under Miri |
+| --- | --- | --- |
+| `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
+| `datadir.rs` | `flock` on the data directory's lock file. | Every test, on real files. |
+| `secret_file.rs` | `geteuid`, for the owner a secret file must have. | The tests of the rule and of each refusal; one, on a directory, reaches the call. Miri does not ask the system for the user: its `geteuid` is always 1000, while a file's owner is the real one, so the ten tests that read a file the process must own are ignored. So are the one that makes a FIFO (Miri cannot start another program, here `mkfifo`) and the one of a missing file's text (under Miri the text of an OS error holds its number twice). |
+
+The last two read real files, so Miri's isolation from the system is off
+for them (`-Zmiri-disable-isolation`) and only for them.
+
+Miri cannot run the rest. Each was tried on the pinned nightly, on
+2026-12-14, with a test of the one call:
+
+| Unsafe code | In | Why Miri does not run it |
+| --- | --- | --- |
+| `mlockall`, `setrlimit` | `envelope.rs` | Miri does not know the call: "can't call foreign function". |
+| `prctl(PR_SET_DUMPABLE)` | `envelope.rs` | "Miri does not support `prctl` syscall with op=4". |
+| `mallopt` | `runtime.rs` | Miri does not know the call. |
+| `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
+| `faccessat` | `catalog.rs` | Miri does not know the call. |
+| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
+| `gethostname` | `backend/postgres/lease.rs` | Miri runs the call, but the file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C. |
+
+AddressSanitizer covers what Miri cannot: the crate's tests, the
+library's and the binary's, run against a standard library built with the
+sanitizer. It checks the Rust side of every call above and what the C
+libraries copy and compare through the sanitizer's own `memcpy`, `strlen`
+and the like. SQLCipher, OpenSSL and AWS-LC themselves are not built with
+it. The workflow lists the tests left out, each with its reason.
+
+To run Miri as CI does, with the nightly `fuzz/rust-toolchain.toml` names:
+
+```sh
+nightly="$(sed -n 's/^channel = "\(nightly-[0-9-]*\)"$/\1/p' fuzz/rust-toolchain.toml)"
+rustup toolchain install "$nightly" --profile minimal --component miri,rust-src
+cargo "+$nightly" miri test -p vcon-server --lib -- 'envelope::locked::'
+MIRIFLAGS=-Zmiri-disable-isolation \
+  cargo "+$nightly" miri test -p vcon-server --lib -- 'datadir::' 'secret_file::'
+```
+
 ## Fuzzing
 
 Each target in `fuzz/fuzz_targets/` feeds random input, grown from its seeds,
