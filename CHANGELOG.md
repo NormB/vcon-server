@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A Lean model of the vCon core draft -05, with proofs: `formal/lean`.**
+  - Effect: 74 structural rules of an unsigned 0.5.0 vCon are stated in
+    Lean 4 with checked proofs; about 3,500 vectors compare the reader.
+  - Limit: A model, not the reader: the reader still checks five of the
+    rules; no JOSE, media or string syntax.
+  - Docs:
+    [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/)
+
 ### Changed
 
 - **`vcon::write` signs with `alg` in the protected header and refuses `none`.**

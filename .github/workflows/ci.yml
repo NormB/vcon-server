@@ -1296,6 +1296,80 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  lean:
+    # formal/lean: a Lean 4 model of the structural rules of
+    # draft-ietf-vcon-vcon-core-05, with proofs, and the executable that
+    # judges the vectors of formal/lean/vectors/core-05.jsonl, which
+    # crates/vcon/tests/lean_oracle.rs replays through the reader. `lake
+    # build` checks every proof and runs VconCore05/Audit.lean, which fails
+    # the build on a `sorry`, a `native_decide` or an axiom of our own.
+    # Lean is the release's own archive, pinned by sha256, so no elan and
+    # no toolchain lookup run here; formal/lean/lean-toolchain names the
+    # same version for a developer's elan, and the first step holds the two
+    # together.
+    name: Lean model of the vCon core draft (proofs, vectors)
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    env:
+      LEAN_VERSION: '4.36.0'
+      # The digest GitHub publishes for the release asset.
+      LEAN_SHA256: '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: The pinned Lean is the one lean-toolchain names
+        run: |
+          set -euo pipefail
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(cat formal/lean/lean-toolchain)"
+          [ "$have" = "$want" ] || { echo "::error::formal/lean/lean-toolchain names $have, ci.yml pins $want"; exit 1; }
+      - name: Get the pinned Lean
+        id: lean
+        uses: ./.github/actions/pinned-download
+        with:
+          name: lean
+          version: ${{ env.LEAN_VERSION }}
+          sha256: ${{ env.LEAN_SHA256 }}
+          url: https://github.com/leanprover/lean4/releases/download/v${{ env.LEAN_VERSION }}/lean-${{ env.LEAN_VERSION }}-linux.tar.zst
+          file: lean.tar.zst
+      - name: Unpack it
+        env:
+          ARCHIVE: ${{ steps.lean.outputs.path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lean"
+          tar --zstd -xf "$ARCHIVE" -C "$RUNNER_TEMP/lean" --strip-components=1
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/lean/bin/lean" --version | grep -F "version ${LEAN_VERSION},"
+      # Lake rebuilds a module when the hash of its source or of an import
+      # changed, so a restored build directory is checked, not trusted.
+      - name: Restore the build directory
+        id: lake
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: formal/lean/.lake
+          key: lake-${{ env.LEAN_VERSION }}-${{ hashFiles('formal/lean/lakefile.toml', 'formal/lean/lake-manifest.json', 'formal/lean/**/*.lean') }}
+      - name: Check every proof; refuse sorry and axioms
+        working-directory: formal/lean
+        run: lake build
+      - name: The committed vectors are the ones the model prints
+        working-directory: formal/lean
+        run: |
+          set -euo pipefail
+          lake exe oracle > "$RUNNER_TEMP/core-05.jsonl"
+          if ! cmp -s vectors/core-05.jsonl "$RUNNER_TEMP/core-05.jsonl"; then
+            diff <(head -c 2000000 vectors/core-05.jsonl) <(head -c 2000000 "$RUNNER_TEMP/core-05.jsonl") | head -20 || true
+            echo "::error::formal/lean/vectors/core-05.jsonl is not what the model prints; run: cd formal/lean && lake exe oracle > vectors/core-05.jsonl"
+            exit 1
+          fi
+      - name: Save the build directory
+        if: steps.lake.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: formal/lean/.lake
+          key: lake-${{ env.LEAN_VERSION }}-${{ hashFiles('formal/lean/lakefile.toml', 'formal/lean/lake-manifest.json', 'formal/lean/**/*.lean') }}
+
   jose-interop:
     # The vcon crate's aws-lc feature (RS256, RSA-OAEP, A256CBC-HS512),
     # which the rust job's default build leaves out: its lint, its tests and
@@ -1346,7 +1420,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, jose-interop, ci-images]
+    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, lean, jose-interop, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

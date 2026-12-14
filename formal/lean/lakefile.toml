@@ -1,0 +1,10 @@
+name = "vcon-core05"
+version = "0.1.0"
+defaultTargets = ["VconCore05", "oracle"]
+
+[[lean_lib]]
+name = "VconCore05"
+
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"

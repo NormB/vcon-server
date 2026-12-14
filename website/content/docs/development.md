@@ -59,6 +59,8 @@ crates/
         ├── ids.rs         tenant, version and key ids
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         └── query.rs       query strings, read by one rule for every route
+formal/lean/        a Lean 4 model of the vCon core draft's structural rules, with proofs,
+                    and the vectors that compare the reader with it
 fuzz/               cargo fuzz targets for everything the server reads from outside
 ```
 
@@ -1425,6 +1427,46 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   did not run. `scripts/test_jose_interop.py`, run by the commit hook,
   tests the rules without jwcrypto.
 
+### The Lean model
+
+- **Purpose.** The `Lean model of the vCon core draft (proofs, vectors)`
+  job of `.github/workflows/ci.yml` checks the proofs of `formal/lean` and
+  that the committed vectors are the ones the model prints. The
+  [Lean model](@/docs/formal-model.md) page says what the model covers.
+- **What it runs.** `lake build` checks every proof and builds
+  `VconCore05/Audit.lean`, which fails on a `sorry`, a `native_decide` or
+  an axiom outside Lean's core. `lake exe oracle` prints the vectors, and
+  the job compares them byte for byte with
+  `formal/lean/vectors/core-05.jsonl`. The rust job replays that file
+  through the reader (`crates/vcon/tests/lean_oracle.rs`).
+- **Prerequisites.** [elan](https://github.com/leanprover/elan), which
+  reads the version from `formal/lean/lean-toolchain`. CI does not use elan:
+  it unpacks the same version's release archive, pinned by sha256
+  (`LEAN_VERSION` and `LEAN_SHA256` in the job), and its first step fails
+  when the two versions differ.
+- **Steps.** From the top of the clone:
+
+  ```sh
+  cd formal/lean
+  lake build
+  lake exe oracle > vectors/core-05.jsonl
+  cd ../..
+  scripts/nextest.sh run -p vcon --test lean_oracle
+  ```
+
+- **Verify.** `lake build` ends with `Build completed successfully` and
+  prints the audit's line: the number of theorems, `no sorry, no axiom
+  beyond` the three of Lean's core. `git diff --stat formal/lean/vectors`
+  shows no change unless the rules or the generator changed.
+- **Troubleshoot.** A failed proof names its file and line. The audit names
+  each declaration that rests on a refused axiom. When the vectors differ,
+  commit the new file with the change that caused it. When the replay test
+  fails, its message names the rule ids: add or remove the entry of
+  `DISAGREEMENTS` it names, with the reason.
+- **Updating Lean.** Change `formal/lean/lean-toolchain`, `LEAN_VERSION`
+  and `LEAN_SHA256` together; the digest is the one GitHub shows for
+  `lean-<version>-linux.tar.zst` on the release.
+
 ### Runner images
 
 Every job names a fixed runner image: `ubuntu-24.04`, or
@@ -1706,7 +1748,7 @@ pin again. `scripts/test_check_changelog_released.py` tests the script.
 ## Pinned tool downloads
 
 CI installs cargo-nextest, DuckDB, MinIO, cargo-llvm-cov, cargo-deny, Zola,
-resvg, cargo-fuzz and cargo-cyclonedx from GitHub release assets, and the
+resvg, cargo-fuzz, cargo-cyclonedx and Lean from GitHub release assets, and the
 how-to scenarios download vcon-server releases, cosign, RustFS, MinIO, mc and
 DuckDB. Each one is pinned by version and by sha256.
 
