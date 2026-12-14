@@ -6767,6 +6767,9 @@ mod analysis_routes;
 mod voice_routes;
 
 #[cfg(test)]
+mod conformance_routes;
+
+#[cfg(test)]
 mod reveal_routes;
 
 #[cfg(test)]

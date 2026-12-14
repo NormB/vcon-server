@@ -65,6 +65,7 @@
 - [The vcon library](https://vcon-server.com/docs/library/): reading, checking and writing vCons in Rust with the vcon crate
 - [On-disk formats](https://vcon-server.com/docs/on-disk-format/): every on-disk format and its version, what each release wrote, and the data of each release the tests open
 - [Stability](https://vcon-server.com/docs/stability/): what a release keeps compatible, which changes break a client, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request
+- [Conformance vectors](https://vcon-server.com/docs/conformance/): vCons valid and invalid under the vCon core draft, each citing its section, for any implementation to run, and how vcon-server answers each
 
 ## Project
 

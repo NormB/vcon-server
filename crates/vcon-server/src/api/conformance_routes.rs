@@ -1,0 +1,137 @@
+//! The conformance vectors of the vCon core draft
+//! (`conformance/core-04/`, website/content/docs/conformance.md), each
+//! sent to `POST /vcons` of a server as a client sends it: a valid vector
+//! is stored (201), an invalid one refused 422 with the problem type its
+//! entry names. The draft requirements this server does not check yet are
+//! listed, each with the reason, in `conformance/core-04/vcon-server.json`:
+//! their vectors must still be stored, so that list cannot claim a gap that
+//! is closed, nor hide a refusal that is new.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::tests::pipeline::{Server, problem, server};
+use crate::access::Scope;
+
+/// The suite's directory.
+fn suite() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/core-04")
+}
+
+fn json_file(name: &str) -> Value {
+    let path = suite().join(name);
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is JSON: {e}", path.display()))
+}
+
+/// The ids of the vectors this server does not answer as the draft asks.
+fn gaps() -> BTreeSet<String> {
+    json_file("vcon-server.json")["gaps"]
+        .as_array()
+        .expect("vcon-server.json lists its gaps")
+        .iter()
+        .map(|gap| gap["id"].as_str().expect("a gap's id").to_owned())
+        .collect()
+}
+
+/// The bytes a client sends for `vector`: its file, gzipped when it says so.
+fn body(vector: &Value) -> Vec<u8> {
+    let file = vector["file"].as_str().expect("a vector's file");
+    let path = suite().join(file);
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    if vector["gzip"] == Value::Bool(true) {
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&bytes).expect("gzip");
+        z.finish().expect("gzip")
+    } else {
+        bytes
+    }
+}
+
+async fn post(s: &Server, token: &str, vector: &Value) -> reqwest::Response {
+    let mut request = s.client().post(s.url("/vcons")).bearer_auth(token);
+    if let Some(media_type) = vector["media_type"].as_str() {
+        request = request.header("content-type", media_type);
+    }
+    request.body(body(vector)).send().await.expect("an answer")
+}
+
+/// What the server answered: `accept` for a store, or the refusal's status
+/// and problem type.
+async fn outcome(answer: reqwest::Response) -> String {
+    match answer.status().as_u16() {
+        201 => "accept".to_owned(),
+        status => format!("{status} {}", problem(answer).await),
+    }
+}
+
+/// What the manifest asks of the answer to `vector`.
+fn expected(vector: &Value, gaps: &BTreeSet<String>) -> String {
+    let id = vector["id"].as_str().expect("a vector's id");
+    match vector["expect"].as_str() {
+        Some("accept") => "accept".to_owned(),
+        Some("refuse") if gaps.contains(id) => "accept".to_owned(),
+        Some("refuse") => format!(
+            "422 {}",
+            vector["problem"]
+                .as_str()
+                .expect("a refused vector names its problem")
+        ),
+        other => panic!("{id}: expect is accept or refuse, not {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn every_vector_is_answered_as_the_draft_asks_but_the_listed_gaps() {
+    let manifest = json_file("manifest.json");
+    let vectors = manifest["vectors"].as_array().expect("a list of vectors");
+    let gaps = gaps();
+    let s = server().await;
+    let writer = s.key(&[Scope::Write]);
+    let mut wrong = BTreeMap::new();
+    for vector in vectors {
+        let id = vector["id"].as_str().expect("a vector's id");
+        let want = expected(vector, &gaps);
+        let got = outcome(post(&s, &writer, vector).await).await;
+        if got != want {
+            wrong.insert(id.to_owned(), format!("expected {want}, got {got}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "vectors answered otherwise than conformance/core-04 says: {wrong:#?}"
+    );
+}
+
+#[test]
+fn an_accepted_vector_is_read_in_the_form_its_entry_names() {
+    let manifest = json_file("manifest.json");
+    let limits = vcon::read::Limits::new(1 << 24);
+    for vector in manifest["vectors"].as_array().expect("a list of vectors") {
+        if vector["expect"] != "accept" {
+            continue;
+        }
+        let id = vector["id"].as_str().expect("a vector's id");
+        let found = vcon::read::inspect(
+            &body(vector),
+            vector["media_type"].as_str(),
+            &limits,
+            &BTreeSet::new(),
+        )
+        .unwrap_or_else(|e| panic!("{id}: read: {e:?}"));
+        assert_eq!(
+            Some(found.form.as_str()),
+            vector["form"].as_str(),
+            "{id}: its form"
+        );
+        assert_eq!(
+            found.gzip,
+            vector["gzip"] == Value::Bool(true),
+            "{id}: gzipped as its entry says"
+        );
+    }
+}

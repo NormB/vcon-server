@@ -1,0 +1,324 @@
+{
+  "suite": "vcon-server's conformance vectors for the vCon core draft",
+  "draft": "draft-ietf-vcon-vcon-core-04",
+  "draft_url": "https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/",
+  "docs": "https://vcon-server.com/docs/conformance/",
+  "vectors": [
+    {
+      "id": "unsigned-parties",
+      "file": "valid/unsigned-parties.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "All vCon documents MUST have the uuid parameter and value set.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-created-at",
+      "file": "valid/unsigned-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter provides the creation time of this vcon, which MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-dialog-only",
+      "file": "valid/unsigned-dialog-only.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "The presence of one or more of parties, dialog, analysis or attachments indicates the unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-analysis-only",
+      "file": "valid/unsigned-analysis-only.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "The presence of one or more of parties, dialog, analysis or attachments indicates the unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-attachments-only",
+      "file": "valid/unsigned-attachments-only.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "The presence of one or more of parties, dialog, analysis or attachments indicates the unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-gzip-media-type",
+      "file": "valid/unsigned-gzip-media-type.vcon",
+      "section": "6.2",
+      "level": "SHOULD",
+      "requirement": "Applications SHOULD support the receiving of gzip format vCons.",
+      "media_type": "application/vcon+gzip",
+      "gzip": true,
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-gzip-magic",
+      "file": "valid/unsigned-gzip-magic.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "When no media type is available, a gzip compressed vCon can be identified by the gzip member header magic numbers.",
+      "gzip": true,
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-critical-empty",
+      "file": "valid/unsigned-critical-empty.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "A vCon whose critical parameter lists no extension needs no extension support.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-extension-not-critical",
+      "file": "valid/unsigned-extension-not-critical.vcon",
+      "section": "4.1.3",
+      "level": "SHOULD",
+      "requirement": "The extensions parameter SHOULD contain the names of all vCon extensions used; one not listed in critical needs no support.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "signed",
+      "file": "valid/signed.vcon",
+      "section": "5.2",
+      "level": "MUST",
+      "requirement": "A signed vCon takes the General JWS JSON Serialization, with x5c or x5u in the unprotected header.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-gzip-payload",
+      "file": "valid/signed-gzip-payload.vcon",
+      "section": "5.2",
+      "level": "MUST",
+      "requirement": "The payload is the unsigned form of the JSON vCon, or the gzipped unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-again",
+      "file": "valid/signed-again.vcon",
+      "section": "5.2.3",
+      "level": "MAY",
+      "requirement": "Before its certificate expires, a signed vCon is verified and then signed as the payload of a new JWS.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed",
+      "level_inferred": true
+    },
+    {
+      "id": "encrypted",
+      "file": "valid/encrypted.vcon",
+      "section": "5.3",
+      "level": "MUST",
+      "requirement": "A vCon MUST be signed first, then encrypted using the General JWE JSON Serialization.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted"
+    },
+    {
+      "id": "missing-uuid",
+      "file": "invalid/missing-uuid.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "All vCon documents MUST have the uuid parameter and value set.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-uuid"
+    },
+    {
+      "id": "uuid-not-text-form",
+      "file": "invalid/uuid-not-text-form.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "The uuid is a [UUID] string, in its text form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid"
+    },
+    {
+      "id": "uuid-not-a-string",
+      "file": "invalid/uuid-not-a-string.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "uuid: String.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid"
+    },
+    {
+      "id": "missing-created-at",
+      "file": "invalid/missing-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter provides the creation time of this vcon, which MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-created-at"
+    },
+    {
+      "id": "critical-unsupported",
+      "file": "invalid/critical-unsupported.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "An implementation that does not support the extensions listed in critical MUST NOT process the vCon, except to reject it.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "unsupported-extension"
+    },
+    {
+      "id": "critical-not-names",
+      "file": "invalid/critical-not-names.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "critical: String[].",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-critical"
+    },
+    {
+      "id": "no-form",
+      "file": "invalid/no-form.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with a uuid and the members of no form is in none.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "signed-and-encrypted",
+      "file": "invalid/signed-and-encrypted.vcon",
+      "section": "5.4",
+      "level": "SHOULD",
+      "requirement": "payload and signatures indicate the signed form; ciphertext and recipients the encrypted form; a vCon is in one form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "ambiguous-form"
+    },
+    {
+      "id": "not-an-object",
+      "file": "invalid/not-an-object.vcon",
+      "section": "3",
+      "level": "MUST",
+      "requirement": "The JSON form of a vCon is contained in a JSON object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "not-json",
+      "level_inferred": true
+    },
+    {
+      "id": "not-json",
+      "file": "invalid/not-json.vcon",
+      "section": "3",
+      "level": "MUST",
+      "requirement": "The JSON form of a vCon is contained in a JSON object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "not-json",
+      "level_inferred": true
+    },
+    {
+      "id": "duplicate-member",
+      "file": "invalid/duplicate-member.vcon",
+      "section": "3",
+      "level": "SHOULD",
+      "requirement": "A vCon is a JSON object, whose member names SHOULD be unique (RFC 8259, section 4).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "duplicate-member",
+      "level_inferred": true
+    },
+    {
+      "id": "gzip-media-type-not-gzip",
+      "file": "invalid/gzip-media-type-not-gzip.vcon",
+      "section": "6.2",
+      "level": "MUST",
+      "requirement": "A gzip format vCon is a JSON format vCon compressed with gzip.",
+      "media_type": "application/vcon+gzip",
+      "expect": "refuse",
+      "problem": "bad-gzip",
+      "level_inferred": true
+    },
+    {
+      "id": "signed-payload-not-a-vcon",
+      "file": "invalid/signed-payload-not-a-vcon.vcon",
+      "section": "5.2",
+      "level": "MUST",
+      "requirement": "The payload is the unsigned form of the JSON vCon, or the gzipped unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-payload"
+    },
+    {
+      "id": "signed-header-uuid-mismatch",
+      "file": "invalid/signed-header-uuid-mismatch.vcon",
+      "section": "5.2.2",
+      "level": "SHOULD",
+      "requirement": "The uuid of the header SHOULD be verified against the UUID in the signed vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "uuid-mismatch",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "signed-vcon-missing-created-at",
+      "file": "invalid/signed-vcon-missing-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter MUST be present, in the vCon a signed vCon holds too.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-created-at"
+    },
+    {
+      "id": "encrypted-without-uuid",
+      "file": "invalid/encrypted-without-uuid.vcon",
+      "section": "5.3.1",
+      "level": "SHOULD",
+      "requirement": "The unprotected uuid SHOULD be provided, to identify the encrypted vCon without the key to decrypt it.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-uuid",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "created-at-not-a-date",
+      "file": "invalid/created-at-not-a-date.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "A Date is a string that MUST have the form of an RFC 3339 date.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "signed-without-chain",
+      "file": "invalid/signed-without-chain.vcon",
+      "section": "5.2.2",
+      "level": "MUST",
+      "requirement": "The Header Object for a signed vCon MUST include the alg and either the x5c or x5u arrays.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    }
+  ]
+}

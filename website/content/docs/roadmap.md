@@ -1,7 +1,7 @@
 +++
 title = "Roadmap"
 description = "What vcon-server plans to do through December 2027, by target month, and what it does not plan to do."
-weight = 69
+weight = 70
 
 [extra]
 group = "project"
@@ -50,8 +50,11 @@ first for production, needs.
   - Work: a test for each MUST and SHOULD of the core draft, published for
     other implementations to run, and a public pass and fail matrix of runs
     against other vCon implementations.
-  - Status: [Standards](@/standards.md) lists the drafts the server
-    follows today, and how far.
+  - Status: the first part is on `main` only, in no release yet:
+    [conformance vectors](@/docs/conformance.md) for the three forms,
+    gzip, `uuid`, `created_at` and `critical`, each citing its section,
+    which CI runs against the server. [Standards](@/standards.md) lists the
+    drafts the server follows today, and how far.
 - **April 2027: events, metrics and traces.**
   - Work: events for ingest, redaction, hold, release, purge and key
     rotation, sent to HMAC-signed webhooks, NATS JetStream and Kafka, with
