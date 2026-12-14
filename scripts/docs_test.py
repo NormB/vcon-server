@@ -416,6 +416,7 @@ HOWTO = (
     "post-quantum-tls.md",
     "cnsa2-tls.md",
     "upgrading.md",
+    "uninstall.md",
 )
 # docs/upgrading.md installs the binary it names as NEW: the one under test.
 UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
@@ -424,12 +425,13 @@ PREVIOUS = "0.4.24"
 
 SCENARIOS = [
     # The how-tos, on a Debian and a Fedora with no systemd: the server runs
-    # in the foreground.
-    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_DEBIAN),
-    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_FEDORA),
+    # in the foreground. `service`: getting-started.md made the service
+    # account and its files, which uninstall.md removes at the end.
+    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_DEBIAN),
+    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_FEDORA),
     # The same, under systemd. No memory-lock option: the unit and the
     # limits file are what allow it, as on a host.
-    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd"}), HOWTO, UNDER_TEST, image=DOCS_SYSTEMD),
+    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd", "service"}), HOWTO, UNDER_TEST, image=DOCS_SYSTEMD),
     # An upgrade from the previous release, installed as the install page
     # says, to the server under test, and back.
     Scenario(
@@ -480,13 +482,14 @@ SCENARIOS = [
     # The container how-to, with this host's Docker: it builds an image from
     # the release the page names, and removes what it made at the end.
     Scenario("container", "host", frozenset({"docker"}), ("container.md",), binary=False),
-    # Each install path, from a system with nothing installed.
-    Scenario("release-debian", "debian:trixie-slim", frozenset({"debian", "apt", "release"}), ("install.md",), binary=False),
+    # Each install path, from a system with nothing installed. On Debian,
+    # each is then taken off again (uninstall.md).
+    Scenario("release-debian", "debian:trixie-slim", frozenset({"debian", "apt", "release"}), ("install.md", "uninstall.md"), binary=False),
     Scenario("release-ubuntu", "ubuntu:24.04", frozenset({"ubuntu", "apt", "release"}), ("install.md",), binary=False),
     Scenario("release-fedora", "fedora:44", frozenset({"dnf", "release"}), ("install.md",), binary=False),
-    Scenario("cargo-debian", "debian:trixie-slim", frozenset({"debian", "apt", "cargo"}), ("install.md",), binary=False, timeout=3600),
+    Scenario("cargo-debian", "debian:trixie-slim", frozenset({"debian", "apt", "cargo"}), ("install.md", "uninstall.md"), binary=False, timeout=3600),
     Scenario("cargo-fedora", "fedora:44", frozenset({"dnf", "cargo"}), ("install.md",), binary=False, timeout=3600),
-    Scenario("source-debian", "debian:trixie-slim", frozenset({"debian", "apt", "source"}), ("install.md",), binary=False, timeout=3600),
+    Scenario("source-debian", "debian:trixie-slim", frozenset({"debian", "apt", "source"}), ("install.md", "uninstall.md"), binary=False, timeout=3600),
     Scenario("source-fedora", "fedora:44", frozenset({"dnf", "source"}), ("install.md",), binary=False, timeout=3600),
 ]
 

@@ -97,6 +97,9 @@ shows. `scripts/docs_test.py` runs them. See
   release, volumes, the memory-lock limit, Docker and Docker Compose.
 - [Upgrade](@/docs/upgrading.md): a new binary over a running server, the
   data checked with it, and the way back.
+- [Uninstall vcon-server](@/docs/uninstall.md): the server stopped, the
+  program, its unit and its service account removed, and what to do on
+  purpose with the data, the master key and the backups that stay.
 - [Limit each tenant's requests and storage](@/docs/tenant-limits.md): a
   rate for each key and each tenant, a storage quota for each tenant, the
   refusals a client sees, and each tenant's usage in `check`.

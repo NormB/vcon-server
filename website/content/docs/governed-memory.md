@@ -1,7 +1,7 @@
 +++
 title = "Governed memory"
 description = "Which guardrails of the vCon Foundation paper \"When Voice Becomes Memory\" the server meets today, which it does not meet yet, and where the roadmap covers the rest."
-weight = 55
+weight = 56
 
 [extra]
 group = "concepts"

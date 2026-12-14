@@ -103,6 +103,7 @@ python3 -I scripts/check_action_pins.py
 isolated scripts/test-retry.sh
 isolated python3 -I scripts/test_check_repo_links.py
 isolated python3 -I scripts/test_published_metrics.py
+isolated python3 -I scripts/test_check_security_txt.py
 isolated python3 -I scripts/test_release_notes.py
 isolated python3 -I scripts/test_contend_writes.py
 isolated python3 -I scripts/test_perf_gate.py

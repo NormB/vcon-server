@@ -1,0 +1,8 @@
+# vcon-server security contact (RFC 9116).
+# Report a vulnerability privately through GitHub, as SECURITY.md describes.
+# Renew before Expires: scripts/check_security_txt.py fails 30 days ahead.
+Contact: https://github.com/NormB/vcon-server/security/advisories/new
+Expires: 2027-11-01T00:00:00Z
+Policy: https://github.com/NormB/vcon-server/blob/main/SECURITY.md
+Preferred-Languages: en
+Canonical: https://vcon-server.com/.well-known/security.txt

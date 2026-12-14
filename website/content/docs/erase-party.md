@@ -1,7 +1,7 @@
 +++
 title = "Erase one party's data from a stored vCon"
 description = "Erase one party's data from a stored vCon with POST /vcons/{uuid}/erase-party: If-Match and a delete key, the refusal of a shared dialog and its retry, the vCon and its versions after, the audit records, the erasure run again after a restore, and the key rotation that completes the purge."
-weight = 44
+weight = 45
 
 [extra]
 group = "how-to"

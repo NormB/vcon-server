@@ -183,10 +183,14 @@ jobs:
         env:
           TREE: ${{ needs.decide.outputs.tree }}
         run: printf '%s\n' "$TREE" > website/public/advertised-release.txt
+      # RFC 9116 places security.txt under /.well-known/, and the upload
+      # leaves out every path that starts with a dot unless told otherwise.
+      # check-site.sh above refused any other hidden path in the build.
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: website/public
+          include-hidden-files: true
 
   deploy:
     timeout-minutes: 25

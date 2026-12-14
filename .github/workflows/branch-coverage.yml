@@ -1,0 +1,108 @@
+name: Branch coverage
+
+# The share of branches the tests take, measured weekly and on demand, and
+# published in the run's summary (OpenSSF Gold test_branch_coverage80).
+#
+# CI's coverage job (ci.yml) measures lines on the pinned stable toolchain.
+# Branches need rustc's `-Z coverage-options=branch`, which only nightly has,
+# so this run builds with the nightly fuzz/rust-toolchain.toml names, as
+# sanitizers.yml does: one nightly for the repository, used as a tool and
+# never to build what ships. Same tests, same cargo-llvm-cov pin and same
+# nextest as the coverage job, so the two figures describe one suite.
+#
+# It holds no floor yet: a run fails only when the tests fail or when the
+# summary counts no branch at all (a build where the option did not take
+# effect; scripts/published_metrics.py --branch-coverage refuses it).
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/branch-coverage.yml'
+      - 'scripts/published_metrics.py'
+  schedule:
+    # Fridays 04:41 UTC, clear of the other weekly runs (codeql.yml
+    # Tuesdays, osv-scanner.yml Wednesdays, sanitizers.yml Thursdays,
+    # clusterfuzzlite.yml and scorecard.yml Mondays).
+    - cron: '41 4 * * 5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  branches:
+    name: branch coverage (nightly)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      LLVM_COV_VERSION: '0.9.1'
+      LLVM_COV_SHA256: 'b3f68e625481fed9b16444174f3fa5ebcdbde4a1878803a35eabe2dcefcdc41a'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get the pinned cargo-llvm-cov
+        id: llvm-cov
+        uses: ./.github/actions/pinned-download
+        with:
+          name: cargo-llvm-cov
+          version: ${{ env.LLVM_COV_VERSION }}
+          sha256: ${{ env.LLVM_COV_SHA256 }}
+          url: https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${{ env.LLVM_COV_VERSION }}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+          file: cargo-llvm-cov.tar.gz
+      - name: Install the pinned nightly and cargo-llvm-cov
+        env:
+          ARCHIVE: ${{ steps.llvm-cov.outputs.path }}
+        run: |
+          set -euo pipefail
+          nightly="$(sed -n 's/^channel = "\(nightly-[0-9-]*\)"$/\1/p' fuzz/rust-toolchain.toml)"
+          [ -n "$nightly" ] || { echo "::error::no nightly in fuzz/rust-toolchain.toml"; exit 1; }
+          echo "NIGHTLY=$nightly" >> "$GITHUB_ENV"
+          scripts/retry.sh rustup toolchain install "$nightly" --profile minimal --component llvm-tools
+          tar xzf "$ARCHIVE" -C "$HOME/.cargo/bin" cargo-llvm-cov
+      - name: Install the pinned cargo-nextest
+        # The tests run under it, for the per-test deadline in
+        # .config/nextest.toml; scripts/nextest.sh pins it by SHA-256, and
+        # the action fetches it through the one pinned-download rule.
+        uses: ./.github/actions/nextest
+      - name: Measure
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          # As in ci.yml's coverage job: the binary locks its memory, the
+          # tests run it.
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          # llvm-cov starts cargo nextest itself, so the version is checked
+          # first; nextest reads .config/nextest.toml from the workspace.
+          scripts/nextest.sh check
+          cargo "+$NIGHTLY" llvm-cov nextest --branch --workspace --locked --no-report
+          cargo "+$NIGHTLY" llvm-cov report --json --summary-only --output-path branch-summary.json
+      - name: Publish the figure
+        run: |
+          set -euo pipefail
+          figure="$(python3 -I scripts/published_metrics.py --branch-coverage branch-summary.json)"
+          echo "$figure"
+          {
+            echo '### Branch coverage'
+            echo
+            echo "$figure, on $GITHUB_SHA with $NIGHTLY."
+            echo
+            echo '```'
+            cargo "+$NIGHTLY" llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the branch coverage summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: branch-coverage-summary
+          path: branch-summary.json
+          retention-days: 90
+          if-no-files-found: error

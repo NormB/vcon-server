@@ -1,7 +1,7 @@
 +++
 title = "Keep vCons in an S3 bucket"
 description = "Keep each version's sealed object in an S3-compatible bucket (RustFS, MinIO or AWS S3) instead of the data directory: the bucket and its keys on the storage side, the configuration, a check that the objects go there and that a purge removes them, what each refusal means, and how to clean up."
-weight = 27
+weight = 28
 
 [extra]
 group = "how-to"

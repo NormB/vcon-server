@@ -16,6 +16,7 @@ below open each page's source in the repository.
 - [CNSA 2.0 TLS profile](../website/content/docs/cnsa2-tls.md): Hold every TLS connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 with tls.profile = "cnsa2": when to use it and when not, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the configuration and restart, the checks with curl, OpenSSL and wolfSSL, the way back, and what each refusal means.
 - [Run it in a container](../website/content/docs/container.md): Build a container image from a checked release, keep the configuration and the data in volumes, allow the server to lock its memory, make the first keys, run it, back it up, and stop it, with Docker or Docker Compose.
 - [Upgrade](../website/content/docs/upgrading.md): Move a running server to a newer release: check the new binary, stop the server, copy the data directory, install the binary, check the data with it, start it, and go back to the old version if you need to.
+- [Uninstall vcon-server](../website/content/docs/uninstall.md): Take vcon-server off a host: stop the server, remove the program, its systemd unit and its service account, and decide on purpose what becomes of the data, the master key, the configuration and the backups, which stay until you remove them.
 - [How-to guides](../website/content/docs/how-to.md): Step-by-step guides for installing and running vcon-server. Each shows every command and its output, and CI runs each against a live server.
 
 ## Using
@@ -72,6 +73,7 @@ below open each page's source in the repository.
 - [Security](../website/content/docs/security.md): The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal.
 - [Use keys and scopes](../website/content/docs/keys-and-scopes.md): Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown.
 - [Assurance case](../website/content/docs/assurance-case.md): Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered.
+- [Security reviews](../website/content/docs/security-review.md): The security reviews made of vcon-server, each with its date, what was reviewed, how it was tested, what it found and the pull requests that fixed it, and the checks that review every change.
 
 ## Developing
 
