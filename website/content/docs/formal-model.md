@@ -12,7 +12,7 @@ The directory
 holds a model of the structural rules of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
 written in [Lean 4](https://lean-lang.org/), with proofs that Lean checks.
-It is on `main` only: no release holds it yet.
+It is in the repository from 0.4.27.
 
 The model has two uses:
 

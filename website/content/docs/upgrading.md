@@ -21,6 +21,30 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.26 to 0.4.27
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.4.27 and start it.
+
+To go back, install 0.4.26 again and start it on the same data directory;
+it opens the data 0.4.27 wrote. Release 0.4.26 refuses a
+`signatures.trusted_keys` file that holds an `RSA` key: take such keys out
+before going back.
+
+What is different in 0.4.27:
+
+- **Signed vCons verify with `RS256`, and with `alg` in either header**
+  (see [signed vCons](@/docs/configuration.md#signed-vcons)):
+  `signatures.trusted_keys` takes `RSA` keys. Under `signatures.require`,
+  a signed vCon whose signature object has no `header` member, or names a
+  member in both headers, no longer verifies and is refused.
+- **The `vcon` library writes a signature's `alg` in its protected
+  header**, and refuses a signer whose `alg` is `none` (see
+  [the vcon library](@/docs/library.md)).
+
 ## From 0.4.25 to 0.4.26
 
 The upgrade is not the binary alone: the catalogs move to schema version
@@ -971,7 +995,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.26
+NEW_VERSION=0.4.27
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

@@ -13,7 +13,7 @@ signed or encrypted), whether it is gzipped, its uuid, and whether it needs
 extensions the caller does not support. Reading does no I/O and returns no
 bytes. The API may change in any release before 1.0.
 
-This page describes vcon 0.4.26. In 0.1.0, the first release,
+This page describes vcon 0.4.27. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -131,9 +131,9 @@ A signature's `alg` is written in its protected header, beside `cty`, so
 the signature covers it; `x5c` or `x5u` and `uuid` are in `header`, and no
 name is in both
 ([draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/),
-section 6.2.2). Releases up to 0.4.26 wrote `alg` in `header`. A `Signer`
-whose `alg` is `none`, in any letter case, is refused with
-`WriteError::AlgNone`.
+section 6.2.2), from 0.4.27; releases up to 0.4.26 wrote `alg` in
+`header`. A `Signer` whose `alg` is `none`, in any letter case, is refused
+with `WriteError::AlgNone`.
 
 ## Sign and encrypt with the draft's algorithms
 

@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.27] - 2026-12-14
+
 ### Added
 
 - **A Lean model of the vCon core draft -05, with proofs: `formal/lean`.**
@@ -2006,7 +2008,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.26...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.27...HEAD
+[0.4.27]: https://github.com/NormB/vcon-server/releases/tag/v0.4.27
 [0.4.26]: https://github.com/NormB/vcon-server/releases/tag/v0.4.26
 [0.4.25]: https://github.com/NormB/vcon-server/releases/tag/v0.4.25
 [0.4.24]: https://github.com/NormB/vcon-server/releases/tag/v0.4.24
