@@ -47,6 +47,14 @@ cp -R "$src/.githooks" "$src/scripts" "$src/.config" "$src/.cargo" "$src/.github
 mkdir -p website/content
 cp -R "$src/website/content/docs" website/content/
 cp "$src/website/content/_index.md" website/content/
+# The site's security.txt and what scripts/test_check_security_txt.py holds
+# it to: the site's configuration (base_url, repo) and SECURITY.md. The
+# configuration's author line is left out here, for the case below that
+# adds it.
+mkdir -p website/static/.well-known
+cp "$src/website/static/.well-known/security.txt" website/static/.well-known/
+grep -v '^author = ' "$src/website/config.toml" > website/config.toml
+cp "$src/SECURITY.md" .
 # A workspace shaped like the real one: one crate under crates/, ready to
 # publish, so the hook's package check has a package to read.
 cat > Cargo.toml <<'TOML'
@@ -336,7 +344,7 @@ expect_accepted_together \
   "loopback IPv4" loopback.txt "bind 127.0.0.1" \
   "RFC 3849 IPv6" rfc3849.txt "host 2001:db8::5" \
   "owner's credit in the README" README.md "Copyright 2026 Norm ${sur^}" \
-  "owner's credit in the site config" website/config.toml "author = \"Norm ${sur^}\"" \
+  "owner's credit in the site config" website/config.toml "$(sed "/^\[extra\]\$/a author = \"Norm ${sur^}\"" website/config.toml)" \
   "Best Practices answer linking to a file in the tree" .bestpractices.json "{\"a\": \"$links/crates/vcon-server/src/lib.rs\"}" \
   "word ending in a rule prefix" crates/x/src/b.rs "let restore_2 = histo_3;" \
   "crate README with absolute links" crates/vcon-server/README.md "# hook-fixture
