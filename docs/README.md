@@ -82,3 +82,4 @@ below open each page's source in the repository.
 - [Roadmap](../website/content/docs/roadmap.md): What vcon-server plans to do through December 2027, by target month, and what it does not plan to do.
 - [The 1.0 checklist](../website/content/docs/production-checklist.md): What vcon-server needs before release 1.0, the first release for production: each item's state, what is left, and the evidence.
 - [Scale numbers](../website/content/docs/scale.md): Measured ingest rates, read latencies and disk use, each with the machine, the commit and the vCon count, and how to run the harness that measures them.
+- [Lean model of the vCon draft](../website/content/docs/formal-model.md): A Lean 4 model of the structural rules of draft-ietf-vcon-vcon-core-05: what it models, what is proved of it, the vectors it judges, how the reader is compared with it, and what it does not cover.

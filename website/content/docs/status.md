@@ -539,6 +539,18 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.26 does not have these:
+
+- **A Lean model of the vCon core draft.** `formal/lean` holds a Lean 4
+  model of the structural rules of draft-ietf-vcon-vcon-core-05 for an
+  unsigned vCon, with proofs that CI checks, and the vectors that compare
+  the `vcon` library's reader with it. The reader itself is unchanged: it
+  checks the same things as in 0.4.26. See the
+  [Lean model of the vCon draft](@/docs/formal-model.md).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
