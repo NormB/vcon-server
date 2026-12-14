@@ -5,7 +5,10 @@ refused rather than published.
 Run with: python3 -I scripts/test_published_metrics.py
 """
 
+import contextlib
 import importlib.util
+import io
+import json
 import pathlib
 import sys
 import tempfile
@@ -18,6 +21,7 @@ published_metrics = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(published_metrics)
 count_tests = published_metrics.count_tests
 line_coverage = published_metrics.line_coverage
+branch_coverage = published_metrics.branch_coverage
 Refused = published_metrics.Refused
 
 PASSED = """
@@ -131,6 +135,53 @@ class Coverage(unittest.TestCase):
     def test_more_covered_than_counted_is_refused(self):
         with self.assertRaisesRegex(Refused, "more"):
             line_coverage(summary(10, 11))
+
+
+def branch_summary(lines, branches, covered):
+    doc = summary(lines, lines)
+    doc["data"][0]["totals"]["branches"] = {"count": branches, "covered": covered, "percent": 0}
+    return doc
+
+
+class BranchCoverage(unittest.TestCase):
+    def test_branches_covered_and_counted_come_from_the_totals(self):
+        self.assertEqual(
+            branch_coverage(branch_summary(1000, 400, 251)), (251, 400, "62.8"),
+            "the branch totals, not the line totals",
+        )
+
+    def test_a_run_that_counted_no_branch_is_refused(self):
+        # A build without -Z coverage-options=branch reports 0 of 0: no figure.
+        with self.assertRaisesRegex(Refused, "no branches were counted"):
+            branch_coverage(branch_summary(1000, 0, 0))
+
+    def test_a_summary_with_no_branch_totals_is_refused(self):
+        with self.assertRaisesRegex(Refused, "no counts of branches"):
+            branch_coverage(summary(1000, 873))
+
+    def test_more_branches_covered_than_counted_is_refused(self):
+        with self.assertRaisesRegex(Refused, "more branches covered"):
+            branch_coverage(branch_summary(10, 4, 5))
+
+    def test_the_command_prints_the_figure_and_refuses_an_empty_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "branch.json"
+            path.write_text(json.dumps(branch_summary(1000, 400, 251)))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                rc = published_metrics.main(["--branch-coverage", str(path)])
+            self.assertEqual(rc, 0, "a summary with branches passes")
+            self.assertEqual(printed.getvalue(), "branches covered: 251 of 400 (62.8%)\n", "the figure printed")
+            path.write_text(json.dumps(branch_summary(1000, 0, 0)))
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(published_metrics.main(["--branch-coverage", str(path)]), 1, "0 of 0 fails the run")
+
+    def test_the_branch_summary_is_given_alone(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                published_metrics.main(["--branch-coverage", "b.json", "--coverage", "c.json"]), 1,
+                "the branch run is another run than the line run",
+            )
 
 
 class Write(unittest.TestCase):

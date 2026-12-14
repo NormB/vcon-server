@@ -72,6 +72,17 @@ All notable changes to this project are recorded here. The format follows
   - Effect: Each `.rs` file opens with SPDX lines for MIT OR Apache-2.0
     and The vcon-server contributors; a test refuses a file without them.
 
+- **A how-to takes the server off a host, and says what stays.**
+  - Effect: Stop the server, remove the program, unit and service account;
+    the data, master key and backups stay until removed on purpose.
+  - Docs: [Uninstall vcon-server](https://vcon-server.com/docs/uninstall/)
+
+- **The site publishes a security.txt (RFC 9116).**
+  - Effect: `/.well-known/security.txt` names the private report form and
+    the security policy; the site check fails 30 days before it expires.
+  - Docs:
+    [Security](https://vcon-server.com/docs/security/#reporting-a-vulnerability)
+
 - **The backup how-to restores a server whose objects are in a bucket.**
   - Effect: A step takes the `[storage]` tables out before the restored
     server starts; CI runs it with MinIO, and with Parquet storage on RustFS.

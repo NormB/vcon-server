@@ -1,7 +1,7 @@
 +++
 title = "Administer a tenant with a key"
 description = "Give a tenant's administrator a key, then read and change the tenant's settings, issue and revoke the tenant's keys within its role cap, list its memberships, and find each call in the tenant's audit log."
-weight = 38
+weight = 39
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Retention and legal holds"
 description = "How long a deleted vCon is kept, when it is erased, how a legal hold stops that, and what the legal routes can read and restore."
-weight = 48
+weight = 49
 
 [extra]
 group = "concepts"

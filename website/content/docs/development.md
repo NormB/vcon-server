@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 71
+weight = 72
 
 [extra]
 group = "project"
@@ -1037,7 +1037,12 @@ and fails if the test output cannot be counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
 data over every tracked file; the `.bestpractices.json` link check; `scripts/check-site.sh`;
 and `scripts/icons.py --check`. A coverage job runs the same tests under
-`cargo llvm-cov` and sends the result to Codecov. The how-to jobs run `scripts/docs_test.py`
+`cargo llvm-cov` and sends the result to Codecov. Each Friday, and by
+hand, `.github/workflows/branch-coverage.yml` runs them again on the
+nightly `fuzz/rust-toolchain.toml` pins, with branch coverage on, and
+writes the share of branches the tests take to the run's summary
+(`scripts/published_metrics.py --branch-coverage`); it holds no floor yet,
+and fails only when a test fails or no branch was counted. The how-to jobs run `scripts/docs_test.py`
 for each scenario it lists, against the server built from the commit (see
 [the how-to pages are tested](#the-how-to-pages-are-tested)). One fuzz job per target
 runs it for 60 seconds, then `scripts/fuzz.sh plant` for it; the targets are

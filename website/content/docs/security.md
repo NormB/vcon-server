@@ -1,7 +1,7 @@
 +++
 title = "Security"
 description = "The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal."
-weight = 50
+weight = 51
 
 [extra]
 group = "concepts"
@@ -120,4 +120,6 @@ keys, and the old ones are destroyed.
 
 Please report it privately through
 [GitHub's security advisories](https://github.com/NormB/vcon-server/security/advisories/new)
-for the repository, not in a public issue.
+for the repository, not in a public issue. The site's
+[security.txt](https://vcon-server.com/.well-known/security.txt)
+(RFC 9116) names the same place.

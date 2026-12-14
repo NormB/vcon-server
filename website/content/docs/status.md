@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 69
+weight = 70
 
 [extra]
 group = "project"
@@ -563,7 +563,9 @@ release holds yet. Release 0.4.25 does not have these:
   table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 16 and 18 in CI, and its how-to against Debian 13's PostgreSQL 17. See
   [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md).
 - **Review:** a review of the code against its design, a review of every
-  feature against its tests, and a full fault-injection run.
+  feature against its tests, and a full fault-injection run. The reviews
+  made so far, each of some changes, are recorded on
+  [security reviews](@/docs/security-review.md).
 
 The [commit history](https://github.com/NormB/vcon-server/commits/main)
 records each change as it lands, with the reason in its message.

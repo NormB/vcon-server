@@ -18,6 +18,7 @@
 - [Back up and restore](https://vcon-server.com/docs/backup-and-restore/): the master key and the data directory, a restore, and what the restore brings back
 - [Upgrade](https://vcon-server.com/docs/upgrading/): a new binary over a running server, the data checked with it, the way back, and the steps for each release
 - [Run it in a container](https://vcon-server.com/docs/container/): an image built from a checked release, volumes, the memory-lock limit, Docker and Docker Compose
+- [Uninstall vcon-server](https://vcon-server.com/docs/uninstall/): the server stopped, the program, unit and service account removed, and what to do with the data, the master key and the backups
 - [Keep vCons in an S3 bucket](https://vcon-server.com/docs/s3-storage/): RustFS, MinIO or AWS S3 for the sealed objects, the configuration, and what each refusal at start means
 - [Keep vCons as Parquet files in a bucket](https://vcon-server.com/docs/parquet-storage/): the objects packed into Parquet files, what a purge removes, and what each refusal means
 - [Export to Parquet](https://vcon-server.com/docs/export-parquet/): a copy of a tenant's vCons as Parquet files, the clear columns of each metadata level, a read with DuckDB
@@ -73,6 +74,7 @@
 - [Roadmap](https://vcon-server.com/docs/roadmap/): the milestones through December 2027 by target month, and what is not planned
 - [The 1.0 checklist](https://vcon-server.com/docs/production-checklist/): what release 1.0, the first for production, needs, with the evidence for each item
 - [Scale numbers](https://vcon-server.com/docs/scale/): measured ingest rates, read latencies and disk use, with the machine and commit of each run, and how to run the harness
+- [Security reviews](https://vcon-server.com/docs/security-review/): each security review made, what it tested, what it found and the pull requests that fixed it
 - [Development](https://vcon-server.com/docs/development/): the code's layout, tests and gates
 
 ## Optional

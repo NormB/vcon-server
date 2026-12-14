@@ -165,4 +165,9 @@ zola --root "$root/website" check >/dev/null || fail "zola check found a broken 
 # in openapi.json against the built problem pages; nothing is fetched.
 python3 -I "$root/scripts/check_site_links.py" "$site" "https://vcon-server.com" \
   || fail "the built site has a broken internal link or problem type (listed above)"
+# The built site serves /.well-known/security.txt (RFC 9116), valid, naming
+# this site and the private report route, and not within 30 days of its
+# Expires; and no other hidden path, since pages.yml uploads hidden paths.
+python3 -I "$root/scripts/check_security_txt.py" --site "$site" >/dev/null \
+  || fail "the built site's security.txt fails (listed above)"
 echo "check-site: ok ($pages problem pages)"
