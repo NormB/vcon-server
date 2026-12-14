@@ -24,7 +24,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.4.25 released, not yet for production.** The `vcon` and
+**Status: 0.4.26 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -184,6 +184,16 @@ says which they are.
 - **Erasing one party's data from a stored vCon:**
   `POST /vcons/{uuid}/erase-party` keeps a new version without the party and
   destroys every older one with its key.
+- **The draft's recommended algorithms in the `vcon` library:** RS256,
+  RSA-OAEP and A256CBC-HS512 behind the `aws-lc` feature, off by default.
+- **What a restore undid, found and redone, and the erased party's
+  fingerprint:** `audit erasures-missing`; the catalogs move to schema
+  version 17, PostgreSQL to 22, and an earlier release refuses a data
+  directory this release has opened.
+- **Metrics for erasures and purges, `GET /metrics`:** Prometheus text for
+  an operator key that holds the `metrics` scope alone.
+- **Conformance vectors for the vCon core draft:** 31 vCons in
+  `conformance/core-04/`, which CI sends to the server.
 
 ## Install
 

@@ -50,7 +50,7 @@ first for production, needs.
   - Work: a test for each MUST and SHOULD of the core draft, published for
     other implementations to run, and a public pass and fail matrix of runs
     against other vCon implementations.
-  - Status: the first part is on `main` only, in no release yet:
+  - Status: the first part is in 0.4.26:
     [conformance vectors](@/docs/conformance.md) for the three forms,
     gzip, `uuid`, `created_at` and `critical`, each citing its section,
     which CI runs against the server. [Standards](@/standards.md) lists the
@@ -60,7 +60,7 @@ first for production, needs.
     rotation, sent to HMAC-signed webhooks, NATS JetStream and Kafka, with
     identifiers and metadata only, never content. Prometheus metrics,
     OpenTelemetry traces, and a Grafana dashboard with alert rules.
-  - Status: a first slice of the metrics is on `main`, in no release yet:
+  - Status: a first slice of the metrics is in 0.4.26:
     [`GET /metrics`](@/docs/http-api.md#metrics) serves the erasures by
     outcome and each tenant's purges, those a key rotation completed and
     those awaiting one, in Prometheus's text format, to an operator key

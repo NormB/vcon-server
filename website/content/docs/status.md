@@ -7,7 +7,7 @@ weight = 70
 group = "project"
 +++
 
-vcon-server 0.4.25 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.4.26 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -414,6 +414,41 @@ directory under `clients/` needs a row.
   parts and destroys the data keys of every older version in one commit; a
   legal hold, a signed or encrypted vCon and a shared part are refused.
   [Per-party erasure](@/docs/per-party-erasure.md) says what stays.
+- **The draft's recommended algorithms in the `vcon` library**, from
+  0.4.26. The `aws-lc` cargo feature of the `vcon` crate, off by default,
+  signs with `RS256` and encrypts with `RSA-OAEP` and `A256CBC-HS512` in
+  `vcon::write`, made with AWS-LC; CI checks the output with jwcrypto, a
+  JOSE library the crate does not use. See
+  [sign and encrypt with the draft's algorithms](@/docs/library.md#sign-and-encrypt-with-the-draft-s-algorithms).
+- **What a restore undid, found and redone, and the erased party's
+  fingerprint**, from 0.4.26. `vcon-server audit erasures-missing` reads an
+  export of a tenant's log taken before a restore, and reports the
+  erasures, deletions, key revocations and exports made after the backup
+  that the restored data directory misses; with `--apply` it erases each
+  missing party again, recorded as `erase_party` with the actor `restore`.
+  An `erase_party` record states a `fingerprint` of the party it erased, a
+  leaf of a third form that an earlier verifier cannot check. The catalogs
+  move to schema version 17, PostgreSQL to 22: Version 22 adds the column
+  `fingerprint` to `audit` and `admin_audit`, NULL for every record there
+  is; on PostgreSQL run `vcon-server migrate` first. See
+  [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-undid).
+- **Metrics for erasures and purges, `GET /metrics`**, from 0.4.26. An
+  operator key that holds the scope `metrics`, and nothing else, reads in
+  Prometheus's text format the erasures this process answered by outcome
+  and each tenant's purges, those a key rotation completed and those
+  awaiting one. Make the key with
+  `vcon-server key create --operator --scope metrics`. Each scrape is
+  counted in the admin log as action `metrics`, one record per key, status
+  and minute. Release 0.4.25 never reads such a key: it refuses the
+  catalogs 0.4.26 has opened (schema version 17, PostgreSQL 22), so go
+  back to 0.4.25 from the copy of the data directory, or the dump of the
+  database, taken before the upgrade. See
+  [metrics](@/docs/http-api.md#metrics).
+- **Conformance vectors for the vCon core draft**, from 0.4.26.
+  `conformance/core-04/` holds 31 vCons, valid and invalid, each citing its
+  section of the core draft, with a `manifest.json` any implementation can
+  read; CI sends each to the server's `POST /vcons`. See
+  [conformance vectors](@/docs/conformance.md).
 
 ## The PostgreSQL catalog preview
 
@@ -430,7 +465,7 @@ once, for every entry here:
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
 - **Schema version 22 of the PostgreSQL preview.** `vcon-server migrate`
-  of this release leaves the database at version 22; releases 0.4.23 to
+  of release 0.4.26 leaves the database at version 22; releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
@@ -503,51 +538,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.25 does not have these:
-
-- **The draft's recommended algorithms in the `vcon` library.** The
-  `aws-lc` cargo feature of the `vcon` crate, off by default, signs with
-  `RS256` and encrypts with `RSA-OAEP` and `A256CBC-HS512` in
-  `vcon::write`, made with AWS-LC; CI checks the output with jwcrypto, a
-  JOSE library the crate does not use. See
-  [sign and encrypt with the draft's algorithms](@/docs/library.md#sign-and-encrypt-with-the-draft-s-algorithms).
-- **What a restore undid, found and redone, and the erased party's
-  fingerprint.** `vcon-server audit erasures-missing` reads an export of a
-  tenant's log taken before a restore, and reports the erasures, deletions,
-  key revocations and exports made after the backup that the restored data
-  directory misses; with `--apply` it erases each missing party again,
-  recorded as `erase_party` with the actor `restore`. An `erase_party`
-  record now states a `fingerprint` of the party it erased, a leaf of a
-  third form that an earlier verifier cannot check. The catalogs move to
-  schema version 17, PostgreSQL to 22: Version 22 adds the column
-  `fingerprint` to `audit` and `admin_audit`, NULL for every record there
-  is; on PostgreSQL run `vcon-server migrate` first. See
-  [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-undid).
-- **Metrics for erasures and purges, `GET /metrics`.** An operator key
-  that holds the new scope `metrics`, and nothing else, reads in
-  Prometheus's text format the erasures this process answered by outcome
-  and each tenant's purges, those a key rotation completed and those
-  awaiting one. Make the key with
-  `vcon-server key create --operator --scope metrics`. Each scrape is
-  counted in the admin log as action `metrics`, one record per key, status
-  and minute. Release 0.4.25 never reads such a key: it refuses the
-  catalogs this release has opened (schema version 17, PostgreSQL 22), so
-  go back to 0.4.25 from the copy of the data directory, or the dump of the
-  database, taken before the upgrade. See
-  [metrics](@/docs/http-api.md#metrics).
-- **A how-to for storing sipnab's calls.**
-  [Store sipnab's calls](@/docs/sipnab.md) runs sipnab's capture and its
-  `--vcon-forward` forwarder with a key that may only write. It describes
-  what 0.4.25 does; only the page is new.
-- **Conformance vectors for the vCon core draft.** `conformance/core-04/`
-  holds 31 vCons, valid and invalid, each citing its section of the core
-  draft, with a `manifest.json` any implementation can read; CI sends each
-  to the server's `POST /vcons`. See
-  [conformance vectors](@/docs/conformance.md).
 
 ## Being built
 
