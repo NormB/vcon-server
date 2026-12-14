@@ -22,8 +22,13 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # The commits the remote lacks. A branch rebased onto a main that gained
   # another pull request's merge, which GitHub made and no allowed key
   # signs, sends only its own commits: that merge is on the remote already.
+  # A push to main checks every commit new to main, also one another
+  # remote branch holds: a commit fetched from another's branch lands on
+  # main only signed by an allowed key and made by the pusher.
   if [ "$remote_sha" = "$zero" ]; then
     range=("$local_sha" --not "--remotes=$remote")    # new ref
+  elif [ "$remote_ref" = refs/heads/main ]; then
+    range=("$local_sha" --not "$remote_sha")
   else
     range=("$local_sha" --not "$remote_sha" "--remotes=$remote")
   fi

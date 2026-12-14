@@ -182,6 +182,15 @@ why='has no good signature from an allowed signer' expect refuse "an unsigned co
 git checkout -q main
 git reset -q --hard origin/main
 
+# A commit made and pushed elsewhere to a branch of its own, unsigned,
+# fetched here and pushed onto an existing branch: the remote holds it
+# already, so a topic branch takes it, but main does not: every commit new
+# to main is checked.
+(cd "$work/other" && git fetch -q origin && git checkout -q -b stranger origin/main && git -c user.name="Someone Else" -c user.email="someone@example.com" commit -q --allow-empty --no-gpg-sign -m "A stranger's commit" && git push -q --no-verify origin stranger)
+git fetch -q origin
+expect accept "a stranger's commit the remote holds, onto a topic branch" --force origin origin/stranger:refs/heads/rebased
+why='has no good signature from an allowed signer' expect refuse "a stranger's commit the remote holds, onto main" origin origin/stranger:refs/heads/main
+
 # The hook tests: run once a push changes a file they read, never otherwise.
 # called <names...>: the stand-ins that ran since the last check, in order.
 called() {
