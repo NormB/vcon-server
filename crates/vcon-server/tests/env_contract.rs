@@ -75,9 +75,37 @@ fn test_only(attr: &str) -> bool {
         .is_some_and(|inner| inner.split(',').any(|part| part == "test"))
 }
 
-/// The code of a line: the text before a `//` comment.
+/// The code of a line: the text before a `//` comment. A `//` in a string
+/// or a character literal, as in a URL, starts no comment.
 fn code(line: &str) -> &str {
-    line.split("//").next().unwrap_or_default()
+    let mut chars = line.char_indices().peekable();
+    let mut in_string = false;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                chars.next();
+            }
+            '"' => in_string = !in_string,
+            '\'' if !in_string => {
+                // A character literal such as '"' or '\''.
+                let mut ahead = chars.clone();
+                let first = ahead.next().map(|(_, c)| c);
+                let first = if first == Some('\\') {
+                    ahead.next().map(|(_, c)| c)
+                } else {
+                    first
+                };
+                if first.is_some() && ahead.next().map(|(_, c)| c) == Some('\'') {
+                    chars = ahead;
+                }
+            }
+            '/' if !in_string && chars.peek().is_some_and(|&(_, next)| next == '/') => {
+                return &line[..at];
+            }
+            _ => {}
+        }
+    }
+    line
 }
 
 /// The `{` and the `}` of the code `line`, those in a string or a
@@ -677,6 +705,27 @@ fn a_one_line_test_function_and_a_test_field_end_on_their_line() {
         test_lines(text),
         [true, true, false, false, true, true, false, false],
         "the item ends where its braces close, or at its comma"
+    );
+}
+
+#[test]
+fn a_comment_starts_at_slashes_outside_a_string() {
+    assert_eq!(code("a(); // why"), "a(); ", "a comment after code");
+    assert_eq!(code("/// \"doc\""), "", "a doc comment");
+    assert_eq!(
+        code("{\"u\": \"https://example.com/k\"}, // {"),
+        "{\"u\": \"https://example.com/k\"}, ",
+        "the slashes of a URL start no comment"
+    );
+    assert_eq!(
+        code("if c == '\"' { // \""),
+        "if c == '\"' { ",
+        "a quote character"
+    );
+    assert_eq!(
+        braces(code("x({\"u\": \"https://example.com/k\"});")),
+        (1, 1),
+        "the brace after a URL closes its line"
     );
 }
 
