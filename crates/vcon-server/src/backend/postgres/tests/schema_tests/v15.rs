@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 15: the registry records its tenant creates under way,
 //! in the table `pending_tenant`, so recovery keeps the space of a create
 //! that has not yet added its tenant's row (store/pending.rs); each tenant

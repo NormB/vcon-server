@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A start, and `check`, unwraps the tenant keys with at most
 //! `key_wrap.start_parallel` unwraps in flight: a backend that holds each
 //! unwrap until as many as a test asks for are in flight shows how many

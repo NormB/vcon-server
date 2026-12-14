@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Search of a tenant's vCon text (`POST /vcons/search`, MCP `vcon_search`):
 //! THE ONE RULE for what a search asks, what text of a vCon it matches,
 //! and how many searches run. The scan itself is `Store::search`

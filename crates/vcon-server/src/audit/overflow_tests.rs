@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A count never passes the largest number a record's count holds
 //! (i64::MAX). SQLite's `+` does not fail on an integer overflow: it gives
 //! a REAL, so `UPDATE audit SET count = count + ?` past i64::MAX stored a

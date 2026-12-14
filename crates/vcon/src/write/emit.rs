@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Compact JSON with members in a fixed order, and the depth bound that
 //! `read::inspect` applies.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The leaf, the tree hash and the frontier. The pinned bytes and hashes
 //! were computed by a separate program written from the design's
 //! description of the form (Python's hashlib and struct), not from this

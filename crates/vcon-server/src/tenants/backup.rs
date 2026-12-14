@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A copy of the whole data directory, made while a server may be running:
 //! server.sqlite with SQLite's online backup API, then each tenant it lists,
 //! as `Store::backup_to` copies one.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Where the server's data is kept: each tenant's catalog of rows and its
 //! sealed objects, the registry of tenants and keys, and the places
 //! tenants are made in.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The legal tools, for tenant keys with the legal scope: the same work as
 //! the `/legal/` routes.
 

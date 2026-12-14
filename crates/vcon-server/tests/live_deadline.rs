@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The live-test deadline of tests/support/live_deadline.rs, and the
 //! helpers that use it, without a live server: the configuration tables
 //! the live integration tests write for the binary, read back by the

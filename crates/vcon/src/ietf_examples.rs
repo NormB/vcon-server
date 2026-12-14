@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The IETF core draft's own examples, kept byte for byte in
 //! tests/fixtures/ietf, must read as the form and uuid the draft gives them.
 

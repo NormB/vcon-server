@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 17, tested from catalogs made as schema
 //! version 16 made them: a tenant catalog as this build makes one, with
 //! the column of an audit record's fingerprint taken off the audit table

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The server's configuration: one TOML file. A configuration error stops
 //! the start and names its key, and an unknown key is an error.
 

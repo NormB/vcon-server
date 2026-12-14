@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The scale harness's logic, kept apart from the HTTP calls in `main.rs` so
 //! each rule can be tested without a server: the seeded generator of
 //! synthetic vCons, the size mix, the latency summary, the start guard and

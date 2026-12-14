@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! An SQLite catalog, encrypted with SQLCipher under its catalog key.
 
 use std::ffi::c_int;

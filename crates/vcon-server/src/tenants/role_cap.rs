@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's role cap: the roles a membership in the tenant may be given,
 //! set by the operator on the host. A tenant with no cap allows every
 //! tenant role.

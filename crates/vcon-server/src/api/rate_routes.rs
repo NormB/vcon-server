@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The request rates over HTTPS (`[limits.rate]`): a key past its rate,
 //! or a tenant past its, is answered 429 `rate-limited` before its body is
 //! read or its route runs, and the refusals of a minute are counted as one

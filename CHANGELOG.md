@@ -68,6 +68,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **Every Rust source file names its licence and copyright holder.**
+  - Effect: Each `.rs` file opens with SPDX lines for MIT OR Apache-2.0
+    and The vcon-server contributors; a test refuses a file without them.
+
 - **The backup how-to restores a server whose objects are in a bucket.**
   - Effect: A step takes the `[storage]` tables out before the restored
     server starts; CI runs it with MinIO, and with Parquet storage on RustFS.

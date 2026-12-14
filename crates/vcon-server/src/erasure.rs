@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rewrite behind per-party erasure: a function of bytes that takes the
 //! plaintext body of one vCon and the index of a party, and returns the body
 //! with that party's data removed, or a refusal. It touches no store, no

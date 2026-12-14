@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry in PostgreSQL: tenants, access keys, users, memberships,
 //! sessions, settings, master-key use and the admin log, as the tables of
 //! schema versions 1 to 6 hold them.

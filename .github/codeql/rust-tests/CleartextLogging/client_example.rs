@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // An example client: it prints the uuids of the vCons it makes, which are
 // public. Every other sensitive name is still followed.
 

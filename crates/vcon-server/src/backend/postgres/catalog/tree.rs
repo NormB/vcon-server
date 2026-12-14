@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The statements of a PostgreSQL log's checkpoint
 //! ([`audit::tree::TreeTx`] on a transaction of a tenant or of the
 //! registry), the reads of its checkpoints and keys, and the registry's

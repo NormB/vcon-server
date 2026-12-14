@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The consent routes of a vCon: `PUT`, `GET` and `DELETE`
 //! `/vcons/{uuid}/consent`. A key with `write` sets or revokes the record,
 //! a key with `read` reads it. The record is metadata beside the vCon

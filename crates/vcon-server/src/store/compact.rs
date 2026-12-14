@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Compaction: each pack run merges a date's small pack files into one, so
 //! the many small files that frequent pack runs write become few. A file
 //! is small below the plan's `merge_below`. The rows are copied byte for

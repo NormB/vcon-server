@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What a vcon-server build holds is two rules, each written in one place.
 //!
 //! The package's default features (the manifest's `default` list) are what

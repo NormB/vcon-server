@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Which of the three vCon forms a parsed body is in.
 
 use serde_json::{Map, Value};

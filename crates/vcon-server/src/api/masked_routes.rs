@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The masked view on the tenant read route: `?view=masked` answers the
 //! vCon's summary (src/masked.rs) in place of the vCon, recorded as
 //! `read_masked`, with the read's scope, tag and refusals.

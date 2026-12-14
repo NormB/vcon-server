@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's catalog in PostgreSQL: the store conformance suite, with the
 //! objects in a bucket as a PostgreSQL catalog needs, and the rules that
 //! are the PostgreSQL catalog's own. The tests run against the servers

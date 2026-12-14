@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A recorder of the audit chain's observable steps, for tests only.
 //!
 //! `tenants.rs` declares this module under `#[cfg(test)]`, so a normal

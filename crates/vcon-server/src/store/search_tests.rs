@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `Store::search`: the window, the bounds, the records, and that a hit
 //! is answered only as the uuid's current version, once recorded.
 

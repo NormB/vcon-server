@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The line `vcon-server migrate` prints, made from what the migration
 //! did. These tests need no server.
 

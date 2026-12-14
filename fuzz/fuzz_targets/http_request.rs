@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any request to the API's routes, served in-process without TLS; the
 //! server, the input's layout and the checks are in `vcon_fuzz::http`.
 #![no_main]

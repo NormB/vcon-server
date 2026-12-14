@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server serve`: the server, run from its configuration.
 
 use std::future::Future;

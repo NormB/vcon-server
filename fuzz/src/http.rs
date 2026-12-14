@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The `http_request` target's server and checks, here so unit tests can
 //! drive the same world through a sequence of inputs.
 //!

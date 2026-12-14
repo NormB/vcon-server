@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The scale page (website/content/docs/scale.md) shows exactly the result
 //! files committed in website/static/scale/, in file-name order, and links
 //! each one.

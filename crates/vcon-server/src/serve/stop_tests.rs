@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A stop while a background job's run is under way: `run_opened` waits
 //! for the run to end before it gives up the data directory's lock and
 //! returns, so no purge, pack or manifest write of the old server goes on

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Row-level security under a cached plan. A prepared statement is planned
 //! with a tenant set, the server keeps a generic plan for it, and the plan
 //! is then run with no tenant, or with another.

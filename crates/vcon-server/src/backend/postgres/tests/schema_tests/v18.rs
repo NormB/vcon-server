@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 18: every audit log is a hash tree. Each record has its
 //! place, its leaf and the place it closes; a log's first record of the
 //! tree writes its chain row; a count is added only to an open counted

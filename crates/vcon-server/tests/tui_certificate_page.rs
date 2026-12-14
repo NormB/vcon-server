@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The certificate the getting-started page makes is one the terminal UI
 //! accepts. `openssl req -x509` marks a certificate as a certificate
 //! authority unless told otherwise, and the UI's TLS library refuses such

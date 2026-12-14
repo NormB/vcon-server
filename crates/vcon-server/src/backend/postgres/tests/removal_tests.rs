@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's reads on a PostgreSQL catalog while another server removes
 //! the tenant: its objects first, then its rows, the lock row last. No
 //! read is answered as damaged: a read answers the whole version, or is

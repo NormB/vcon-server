@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The checkpoint rule over a log held in memory: the fake below runs the
 //! statements as a catalog does (the next place, the chain's start before
 //! the first record of a log with older records), and each checkpoint it

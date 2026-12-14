@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The signature of a signed (JWS) vCon, checked against keys the operator
 //! trusts. The server stores a signed vCon exactly as received; this module
 //! only says whether one of its signatures was made by a trusted key.

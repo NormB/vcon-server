@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The server's HTTP API as the terminal UI uses it: `GET /key`,
 //! `GET /vcons`, a vCon's masked view (`?view=masked`) and its reveals
 //! (`?reveal=<part>`), with one bearer key over TLS. The requests are behind

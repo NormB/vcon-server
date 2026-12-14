@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! How long an access key lives, and when it was last used.
 //!
 //! A new key expires 90 days after it is made unless its maker asks for

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The masked view on the legal read routes: `?view=masked` on
 //! `GET /legal/vcons/{uuid}` and `/versions/{version}` answers the read
 //! version's summary (src/masked.rs) in place of the vCon, with its tag and

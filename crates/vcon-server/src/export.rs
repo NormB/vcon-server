@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `export parquet`: a copy of one tenant's kept versions as Parquet files,
 //! written beside a running server, which it never changes but for one
 //! audit record.

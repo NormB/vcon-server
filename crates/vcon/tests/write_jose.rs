@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The signed and encrypted forms written by `vcon::write`, with test-side
 //! signers and encrypters: deterministic, and simple enough that a test
 //! can open what they make. The real algorithms are tested with the

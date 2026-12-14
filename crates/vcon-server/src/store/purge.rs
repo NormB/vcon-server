@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! When a kept version is erased: the purge rule, apart from the files and
 //! rows it touches, so its boundaries can be tested directly.
 

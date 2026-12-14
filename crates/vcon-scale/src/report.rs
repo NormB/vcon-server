@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The result file of a run, the verdict on it, and the table the scale page
 //! shows of it.
 

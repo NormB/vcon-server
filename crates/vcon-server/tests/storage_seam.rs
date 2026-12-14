@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The storage rules live in Store and Tenants, written once; the SQL and
 //! the object files they need live behind the backend traits. Nothing
 //! outside the local backend, the catalog and the audit log's rendering

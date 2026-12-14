@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The hash tree as a local log stores it: each record appended with its
 //! place and leaf in the transaction that writes it, a log from before the
 //! tree started by a record that counts its earlier records, and counts

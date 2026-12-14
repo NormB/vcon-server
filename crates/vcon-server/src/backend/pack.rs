@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A pack file: sealed versions of one tenant and one store date, written
 //! in the export's Parquet format (`export::columns`, level `none`), and
 //! read back one row at a time.

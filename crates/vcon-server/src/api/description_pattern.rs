@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A matcher for the `pattern`s of openapi.json, so a test can hold a
 //! pattern to the rule the server applies (the crate has no regex
 //! dependency, and one is not added for tests). It reads the part of

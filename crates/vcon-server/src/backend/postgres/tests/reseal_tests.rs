@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Moving a tenant's catalog in PostgreSQL to a new catalog key, and the
 //! key of a tenant's audit log: what must work, what must be refused, and
 //! the edges. They need a PostgreSQL server; the tests through a tenant

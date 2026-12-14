@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! More cases of the version-0 rule (`unversioned_tests` says why it
 //! exists): every version a catalog can be at still opens, a file whose
 //! only tables are SQLite's own is new, and the refusal's edges.

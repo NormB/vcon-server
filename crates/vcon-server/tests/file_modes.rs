@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Every file vcon-server writes into a data directory or a backup is 0600
 //! and every directory it makes is 0700, whatever the umask of the process
 //! that runs it: the modes are the server's choice, not the caller's.

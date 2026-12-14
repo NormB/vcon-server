@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! An HTTP/1 answer given before the request's body is read: it says the
 //! connection ends, and the rest of the body is read and dropped first, so
 //! the connection ends cleanly.

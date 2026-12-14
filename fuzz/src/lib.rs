@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What the fuzz targets share: the limits and supported extensions they
 //! inspect with, the ways they wrap an input, and the result each wrapping
 //! must give. The targets are in `fuzz_targets/`.

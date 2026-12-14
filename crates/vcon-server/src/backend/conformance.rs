@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The store conformance suite: every outcome of every Store call that a
 //! caller can see, written once against Store's public interface, and run
 //! on every backend combination. A backend passes when this suite does;

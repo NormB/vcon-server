@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The lines `audit export` and `GET /audit` write, read back: what a
 //! check of the hash tree needs from each record. A line is a JSON object
 //! with the members the export writes; a record of the tree has its place

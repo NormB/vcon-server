@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant key's rotation: a new tenant key replaces the old one, every
 //! data key is rewrapped under it, and the tenant's catalog is re-encrypted
 //! under its catalog key, so the old key opens nothing that is kept. A run

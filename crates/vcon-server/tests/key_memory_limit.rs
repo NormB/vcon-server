@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A key that cannot be locked in memory is refused, not handed out in
 //! memory that could reach swap, whether it is generated or unwrapped. This
 //! lowers the process's lock limit, so this file is its own test binary.

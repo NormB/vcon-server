@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 3: a tenant's role cap, the column `role_cap_sealed` of
 //! the registry's tenant table. Each live test starts from a database at
 //! version 2, as a build of `main` before the role cap left one.

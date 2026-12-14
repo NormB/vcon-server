@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! No registry transaction opens a Store or reads the registry while it
 //! is held. Opening a Store reads the registry, and a registry's
 //! transaction holds its connection, so such a call waits on its own

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 8, tested from a server.sqlite made as
 //! schema version 7 made it: version 5's text (kept in `v6_tests`) with
 //! the role cap's column and the settings table added as those versions'

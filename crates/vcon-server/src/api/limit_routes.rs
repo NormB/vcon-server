@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's own limits over HTTPS: `PUT` and `GET
 //! /admin/tenants/{id}/limits` for an operator, and `GET /tenant/usage`
 //! for the tenant's administrator. A change is in force on this server at

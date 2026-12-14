@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 17: each tenant's storage counter, the table
 //! `tenant_usage`, for the storage quota, and the registry's table of each
 //! tenant's own limits, `tenant_limit`. Each live test of the migration

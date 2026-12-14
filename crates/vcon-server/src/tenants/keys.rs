@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The access keys in server.sqlite: made, listed and revoked here, and
 //! read by `access` on every request.
 

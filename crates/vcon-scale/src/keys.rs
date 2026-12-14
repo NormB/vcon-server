@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The API keys a run sends with: one key file for one tenant, or a
 //! directory of key files, one tenant each, read in file-name order. vCon
 //! `i` goes to tenant `i` mod the number of keys, and a read of it is sent

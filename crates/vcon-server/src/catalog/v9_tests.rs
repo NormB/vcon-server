@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 9, tested from a server.sqlite made as
 //! schema version 8 made it: version 7's text (as `v8_tests` builds it)
 //! with the session table added as that version's upgrade added it. No

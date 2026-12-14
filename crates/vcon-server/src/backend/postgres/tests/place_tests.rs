@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Where a start finds its catalogs and binds its bucket
 //! (`backend::catalog_for`, `backend::objects_for`): the database a
 //! PostgreSQL catalog names, connected with the locks of the work, and the

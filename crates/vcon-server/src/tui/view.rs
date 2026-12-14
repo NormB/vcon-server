@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Drawing: a state and a theme give a frame. It reads nothing but its
 //! arguments, so every screen is tested on ratatui's `TestBackend` at the
 //! size the test chooses.

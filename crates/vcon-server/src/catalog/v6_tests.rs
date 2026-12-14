@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The upgrade to schema version 6, tested from a server.sqlite made as
 //! schema version 5 made it: the tables below are that version's text,
 //! kept here so the upgrade is always run on what it will meet. No

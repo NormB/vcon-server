@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Erasing one party's data from a live vCon: the rewrite of the current
 //! version with the party's parts as a placeholder, and the destruction of
 //! every older version's data key, in one commit, as a purge destroys it

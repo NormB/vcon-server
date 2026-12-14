@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The sessions of users who signed in.
 //!
 //! A session is one row of the registry's `session` table, found by the

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server audit erasures-missing`: what a restore from an earlier
 //! backup undid in one tenant, read from an export of the tenant's audit
 //! log taken before the restore, and, with `--apply`, the erasures it

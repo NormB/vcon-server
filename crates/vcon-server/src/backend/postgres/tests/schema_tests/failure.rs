@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What must be refused.
 
 use super::super::super::schema::{SCHEMA_VERSION, role_refusal, version_refusal};

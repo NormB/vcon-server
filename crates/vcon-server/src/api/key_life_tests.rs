@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A key's expiry and last-used time over HTTPS: set where a key is made
 //! (`POST /tenant/keys` and `POST /admin/tenants/{id}/keys`), shown where
 //! keys are listed, and an expired key refused with 401 `key-expired`.

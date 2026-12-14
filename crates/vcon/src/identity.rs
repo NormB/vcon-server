@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The identity every unsigned vCon must carry: `uuid` and `created_at`.
 
 use serde_json::{Map, Value};

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Writes a vCon signed with RS256 and encrypted with RSA-OAEP and
 //! A256CBC-HS512, for scripts/jose_interop.py to open with jwcrypto, a JOSE
 //! library this crate does not use.

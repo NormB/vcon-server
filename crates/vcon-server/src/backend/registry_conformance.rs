@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry conformance suite: what a caller of [`Registry`] and
 //! [`RegistryTx`] can see, written once against the two traits and run on
 //! every registry backend. A backend passes when every check does. Each

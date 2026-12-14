@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The early-answer rule and the drain, driven by their arguments.
 
 use std::collections::VecDeque;

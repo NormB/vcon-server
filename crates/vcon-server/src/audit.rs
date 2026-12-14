@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The audit log: one record per request, written in the same transaction
 //! as the change it describes. A record holds no vCon content, no token
 //! and no client address.

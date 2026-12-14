@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! One export file: the rows of one tenant and one store date, written as
 //! Parquet with the column writer and no compression. The `sealed` column
 //! holds each version's object byte for byte, so it opens with the version's

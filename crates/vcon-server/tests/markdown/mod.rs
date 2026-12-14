@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! How the documentation tests read Markdown links and headings: one reader
 //! of each, shared by every test that checks where a page's links lead.
 

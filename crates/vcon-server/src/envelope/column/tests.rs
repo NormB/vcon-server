@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The column codec's tests: what must work, what must be refused, and
 //! the limits. The vectors were computed independently with Python's hmac,
 //! hashlib and the cryptography package's AESGCM.

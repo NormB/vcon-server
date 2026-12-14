@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 7: the order versions were stored in (`seq` of the
 //! version table), and the application role's leave to vacuum the tables a
 //! purge deletes from. Each live test starts from a database at version

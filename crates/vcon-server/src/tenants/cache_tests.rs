@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The bounds on open Stores: the rule that names the Stores to close
 //! (`cache::to_close`, driven with no registry), and `Tenants` keeping to
 //! it as requests open Stores and as `close_idle` runs.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The routes of a tenant's administrator: `/tenant/settings`,
 //! `/tenant/keys`, `/tenant/memberships` and `/tenant/usage`.
 //!

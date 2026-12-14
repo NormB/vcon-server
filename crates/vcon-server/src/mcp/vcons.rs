@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The vCon tools, for tenant keys: the same work as the `/vcons` routes.
 
 use rmcp::model::JsonObject;

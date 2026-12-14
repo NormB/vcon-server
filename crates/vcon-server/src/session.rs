@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What a request by session carries: the cookie, the CSRF token and the
 //! origin it must come from.
 //!

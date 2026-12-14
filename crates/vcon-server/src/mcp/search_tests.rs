@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The MCP tool `vcon_search`: the route's search (api/search_route.rs),
 //! listed only while search is on.
 

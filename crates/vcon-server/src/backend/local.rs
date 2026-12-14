@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The local backend: a tenant's catalog is a SQLCipher file,
 //! `catalog.sqlite`, and its objects are files in `objects/`, each written
 //! to a temporary name, synced, renamed to its version id and its directory

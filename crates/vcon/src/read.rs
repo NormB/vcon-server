@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading and checking a vCon: which form it is in, whether it is
 //! gzipped, its uuid, and whether it needs extensions the caller does not
 //! support. [`inspect`] does no I/O and returns no bytes.

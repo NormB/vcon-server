@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The key-wrapping backend: what holds the root of the key hierarchy and
 //! wraps each tenant key under it. The registry asks it for the root, from
 //! which the server catalog key is derived, and has it wrap and unwrap

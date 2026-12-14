@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry of tenants: each one's id, name, retention period and
 //! wrapped tenant key, kept in `server.sqlite` under a catalog key derived
 //! from the master key, with the admin audit log beside them. Each tenant's

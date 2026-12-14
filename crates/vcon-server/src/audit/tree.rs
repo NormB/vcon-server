@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The checkpoint of one log: what the checkpoint job does in one write
 //! transaction of a log, the one rule both catalogs run. It closes the
 //! counted records whose minute ended `close_after` ago, makes the log's

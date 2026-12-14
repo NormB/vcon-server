@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The one way the binary writes to stderr: its log lines and its refusals.
 //!
 //! A reader of stderr can go away while the process runs (a `serve 2>&1 |

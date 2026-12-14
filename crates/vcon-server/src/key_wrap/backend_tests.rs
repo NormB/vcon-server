@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The backend over a key backend: the root is a random key the backend
 //! wraps, each tenant key is wrapped locally under a key-encryption key of
 //! its own, bound to the tenant, and the backend wraps that key. A row

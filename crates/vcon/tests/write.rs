@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon::write` through the crate's public API: each rule of the writer,
 //! and every output read back with `read::inspect`.
 

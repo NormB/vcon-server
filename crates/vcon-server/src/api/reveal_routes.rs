@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The reveal marker on the routes that read a vCon: `?reveal=<part>`
 //! changes the action a read is recorded under, and nothing a key may
 //! read.

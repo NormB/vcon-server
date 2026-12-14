@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Checkpoints of a local log: the rule of `tree` run on SQLite's own
 //! statements, each checkpoint read back and checked by the verifier from
 //! the log's export, and each tamper made the way a holder of the file and

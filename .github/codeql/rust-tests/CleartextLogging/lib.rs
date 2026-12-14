@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // `codeql test run` extracts the files of this directory only, not of its
 // subdirectories, so each place of the repository is one file here:
 // ext/test-directories.model.yml names client_example.rs and

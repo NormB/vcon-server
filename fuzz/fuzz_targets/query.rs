@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any text as a query string, read as `GET /vcons` reads it (names,
 //! percent decoding, limit, cursor, time bounds) and as the audit routes
 //! read it (after, limit). A query that is taken holds a limit in range,

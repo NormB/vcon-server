@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The hash tree as the PostgreSQL catalog stores it: each record appended
 //! at the log's next place with its leaf, by the guarded INSERT, in the
 //! transaction that writes it; the hint of the next place corrected when

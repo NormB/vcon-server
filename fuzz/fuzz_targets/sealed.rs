@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any bytes as a sealed vCon or a wrapped key read back from disk. A blob
 //! not made by `seal` or `wrap` with this key and context never opens.
 #![no_main]

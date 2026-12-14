@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The vcon-server command: parses the command line and runs the
 //! subcommand from the vcon_server library.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The site's library page shows the same examples the crate runs as doc
 //! tests: the README's reading example, and the writing example of the
 //! `vcon::write` module's documentation, so each example on the page runs
@@ -31,11 +33,16 @@ fn read(relative: &str) -> String {
 }
 
 /// The first example of a module's `//!` documentation: the lines of its
-/// first fenced block, without the `//! ` before each.
+/// first fenced block, without the `//! ` before each. Plain `//` comments
+/// before the documentation, such as the SPDX lines every file opens with,
+/// are not part of it.
 fn module_example(source: &str) -> String {
     let mut example = String::new();
     let mut open = false;
-    for line in source.lines() {
+    let lines = source
+        .lines()
+        .skip_while(|line| line.starts_with("//") && !line.starts_with("//!"));
+    for line in lines {
         let Some(doc) = line.strip_prefix("//!") else {
             break;
         };
@@ -65,6 +72,16 @@ fn the_library_page_examples_are_the_doc_tests() {
         page,
         [readme[0].clone(), write],
         "the site shows the README's example, then vcon::write's, as their doc tests run them"
+    );
+}
+
+#[test]
+fn module_example_skips_the_comments_before_the_documentation() {
+    let source = "// SPDX-License-Identifier: MIT OR Apache-2.0\n// Holder.\n//! Text.\n//! ```\n//! let a = 1;\n//! ```\nuse x;\n";
+    assert_eq!(
+        module_example(source),
+        "let a = 1;\n",
+        "the SPDX lines come before the module documentation"
     );
 }
 

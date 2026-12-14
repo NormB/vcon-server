@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `POST /vcons/search`, and the search both it and the MCP tool
 //! `vcon_search` run: one gate, one request rule (search.rs), one scan
 //! (store/search.rs).

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The algorithms core-04 recommends for the signed and encrypted forms,
 //! made with AWS-LC (the `aws-lc-rs` crate) behind the `aws-lc` feature:
 //! [`Rs256`] signs (5.2.2: `alg` SHOULD be `RS256`), [`RsaOaep`] wraps the

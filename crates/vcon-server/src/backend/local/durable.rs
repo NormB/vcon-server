@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Which of a tenant catalog's commits are durable, and the one sync that
 //! makes them so (a group sync).
 //!

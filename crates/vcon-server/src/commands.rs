@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The commands other than `serve`: tenants, keys and the audit logs. Each
 //! takes the data directory as its work shares it, opens the registry with
 //! recovery when it runs alone and without when it may run beside a server,

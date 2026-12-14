@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The verifier over logs held in memory: every kind of tamper an
 //! attacker with the rows can make, made here on the entries directly,
 //! and the logs that must pass. The catalogs' own tests make the same

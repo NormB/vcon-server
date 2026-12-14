@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The server checkpoint: one signed root over the newest checkpoint of
 //! every log a server keeps, the admin log's included, made after each
 //! tick's checkpoints and kept in the registry. A tenant log rolled back

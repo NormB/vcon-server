@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The server checkpoint's form, its making from the logs' newest
 //! checkpoints, a log's standing against it, and the inclusion proofs
 //! that show one log's checkpoint in it.

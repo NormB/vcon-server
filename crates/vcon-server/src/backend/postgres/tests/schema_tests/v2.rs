@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 2: the registry's users and memberships, and audit
 //! logs that hold no status. Each test starts from a database at version
 //! 1, as the first preview release left one.

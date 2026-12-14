@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The async runtimes of the long-lived commands, with a bounded number of
 //! threads.
 //!

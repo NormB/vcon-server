@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A test's helper thread that is always joined, in one place: the test
 //! crates that read a child process's output on a thread bring it in by
 //! `#[path]` (tests/file_modes.rs, formats.rs, mcp_stdio.rs, rotation.rs,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The hash tree of an audit log: each record is a leaf, and the tree
 //! hash of the first n leaves is the log's root at n.
 //!

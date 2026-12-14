@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Each tenant's own limits, as an operator sets them: kept in the
 //! registry's `tenant_limit`, served from one [`Table`] that both
 //! listeners' requests read, and changed only through

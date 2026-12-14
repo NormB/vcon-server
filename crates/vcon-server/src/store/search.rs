@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A search's scan of the tenant's live vCons (search.rs holds the rule
 //! for what is matched). Three steps, as a read takes two:
 //!

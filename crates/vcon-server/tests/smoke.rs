@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The binary starts: it prints its version and refuses an unknown flag.
 
 use std::process::Command;

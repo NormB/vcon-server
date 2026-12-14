@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The conformance vectors (`conformance/core-04/`) and their page
 //! (`website/content/docs/conformance.md`): every file has its manifest
 //! entry and every entry its file, each entry is complete, and the page's

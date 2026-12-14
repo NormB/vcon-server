@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 8: the server numbers every row that has a `seq`,
 //! whatever the statement says, and the two audit logs take new records
 //! and one more in the count of a counted record, and nothing else, from

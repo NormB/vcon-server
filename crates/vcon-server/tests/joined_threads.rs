@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The tests of tests/support/joined.rs, the helper thread every test crate
 //! that reads a child process's output joins.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The registry over a key backend: tenants made, opened and rotated
 //! through `BackendWrap` keep their key-encryption keys in their rows, and
 //! a registry opened with the master key file refuses a data directory

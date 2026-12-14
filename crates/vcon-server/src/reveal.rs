@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A reveal: a read of a vCon that says which part of it the caller is
 //! about to show, so the audit log tells it from any other read. The
 //! marker changes the record's action and nothing else: the route, the

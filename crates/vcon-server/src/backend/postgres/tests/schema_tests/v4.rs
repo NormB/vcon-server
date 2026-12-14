@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 4: the settings a tenant's administrator sets, the
 //! registry's table `tenant_setting`. Each live test starts from a
 //! database at version 3, as a build of `main` before the settings left

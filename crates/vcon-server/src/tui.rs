@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server tui`: a terminal UI for a running server (cargo feature
 //! `tui`, on by default).
 //!

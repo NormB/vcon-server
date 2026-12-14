@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The purpose of a read of a vCon: the `Purpose` header, and the check
 //! that a tenant requiring consent makes before `GET /vcons/{uuid}`
 //! answers (src/consent.rs, [`decide`](crate::consent::decide)).

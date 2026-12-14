@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The MCP server over streamable HTTP, served in process on a free port
 //! with a test certificate and driven by a real HTTPS client.
 

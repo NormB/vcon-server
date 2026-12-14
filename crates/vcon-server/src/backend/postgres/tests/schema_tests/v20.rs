@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 20: when each uuid was last renewed, the column
 //! `renewed_at` of `vcon.vcon`. Each live test of the migration starts
 //! from a database at version 19.

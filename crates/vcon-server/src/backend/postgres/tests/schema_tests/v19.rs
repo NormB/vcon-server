@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 19: each uuid's consent record, the column
 //! `consent_sealed` of `vcon.vcon`. Each live test of the migration starts
 //! from a database at version 18.

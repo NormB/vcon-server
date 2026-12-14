@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The leases of the work one server does for every server of a database
 //! (lease.rs): the holder's name and the statements, which need no
 //! server, and then, live, what two holders on one database see.

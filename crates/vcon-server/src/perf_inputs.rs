@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The fixed inputs of the performance gate's measurement build.
 //!
 //! The gate (scripts/perf_gate.py) counts the instructions, syscalls and

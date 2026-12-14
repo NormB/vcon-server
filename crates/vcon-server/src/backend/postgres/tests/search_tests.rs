@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A text search on a PostgreSQL catalog: the scan's snapshots, the last
 //! step's check of each hit and the records it commits, on a real server.
 //! The live tests need a PostgreSQL server.

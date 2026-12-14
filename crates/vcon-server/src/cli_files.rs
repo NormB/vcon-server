@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The two files the command line names, one flag each. `--config` is the
 //! server configuration file, for every command but `mcp` and `tui`;
 //! `--client` is the client file those two read. For one release `--config`

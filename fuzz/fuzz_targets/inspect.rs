@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Any body, read as a vCon with no media type: the gzip check by magic
 //! number, the JSON reader and all three forms. It must give an answer,
 //! never a panic, and the same answer once gzipped.

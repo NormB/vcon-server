@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The renewal route of a vCon: `POST /vcons/{uuid}/renew`. A key with
 //! `write` renews a live vCon, so a tenant's `live_retention` counts its
 //! period from now. The renewal is metadata beside the vCon: the route

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 5: the sessions of the users who signed in, the
 //! registry's table `session`. Each live test starts from a database at
 //! version 4, as a build of `main` before sessions left one. No version

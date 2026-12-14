@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The first step of reading a vCon: the body must be one JSON object.
 
 use std::cell::Cell;

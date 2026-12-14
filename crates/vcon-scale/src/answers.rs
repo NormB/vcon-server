@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A digest of the answers a phase received: each answer's `ETag` and
 //! body, hashed (64-bit FNV-1a) and summed, so the digest does not depend
 //! on the order the answers came in (several clients) and an answer

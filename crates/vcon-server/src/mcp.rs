@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The MCP server: the HTTP API's operations as MCP tools for AI agents.
 //!
 //! It is served at `/mcp` on the TLS listener, in rmcp's stateless mode with

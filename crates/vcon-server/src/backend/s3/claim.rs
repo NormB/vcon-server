@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Which data directory a bucket prefix belongs to. Start-up recovery
 //! removes every object and every tenant under the prefix that this data
 //! directory's catalogs do not name, so a second data directory on the

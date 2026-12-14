@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `.bestpractices.json` in the repository root proposes answers to the
 //! OpenSSF Best Practices criteria. The site skips the whole file when it is
 //! not a JSON object or is over 100,000 bytes, and skips any status it does

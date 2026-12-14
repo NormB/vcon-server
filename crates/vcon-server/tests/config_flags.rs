@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The two files the command line names, each with one flag of its own:
 //! `--config` is always the server configuration file and is taken before
 //! or after any subcommand; `--client` is the client file of `mcp` and

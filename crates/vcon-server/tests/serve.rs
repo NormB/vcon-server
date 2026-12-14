@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server serve`, run as its own process: it starts from its
 //! configuration, stores and reads, holds its memory locked and out of core
 //! dumps, and stops on SIGTERM. Each way it refuses to start is tried too.

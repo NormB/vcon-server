@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Sealed objects in an S3-compatible bucket (RustFS, MinIO, AWS S3): the
 //! blob of each version, byte for byte as the local backend writes it, at
 //! `<prefix>tenants/<tenant id>/objects/<version id>`. A PUT that returns

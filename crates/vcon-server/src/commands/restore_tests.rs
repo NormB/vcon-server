@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `audit erasures-missing` against a data directory restored from a
 //! backup taken before the erasures it must find: the backup is made by
 //! `vcon-server backup`, the log exported by `audit export`, and the

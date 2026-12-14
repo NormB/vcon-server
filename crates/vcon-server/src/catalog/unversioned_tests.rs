@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A catalog that holds tables but reads schema version 0. SQLite keeps
 //! `PRAGMA user_version` in 32 bits, so a value outside them, written by
 //! damage or by another program, reads back as another: 2^32, i64::MIN and

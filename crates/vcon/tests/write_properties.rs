@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Properties of `vcon::write` over generated object models: every output
 //! reads back with `read::inspect` as the form, gzip flag and uuid it was
 //! written with, and the unsigned JSON parsed back equals the model.

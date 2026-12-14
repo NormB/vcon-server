@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Reads that reach their last step together commit their records in one
 //! transaction (store/group.rs), and none is answered before that commit.
 

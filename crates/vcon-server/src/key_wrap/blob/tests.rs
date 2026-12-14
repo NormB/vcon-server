@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The `key-wrap` format: what a blob holds comes back from its bytes, the
 //! layout is fixed byte for byte, and every malformed blob is refused with
 //! the first thing wrong named, the format first.

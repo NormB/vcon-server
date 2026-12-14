@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Checkpoints as the PostgreSQL catalog and registry store them: the
 //! rule of `audit::tree` run on the database's own statements, each
 //! checkpoint read back and checked by the verifier from the log's lines;

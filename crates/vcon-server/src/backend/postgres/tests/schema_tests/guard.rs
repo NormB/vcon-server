@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A live test's database is its own, and is dropped when the test ends,
 //! pass or fail. A server that tests ran on for hours once held thousands
 //! of such databases: PostgreSQL keeps statistics for each in shared

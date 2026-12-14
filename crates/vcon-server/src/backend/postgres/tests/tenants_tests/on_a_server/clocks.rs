@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Times one server writes and another judges, on one database. Each is
 //! the database's clock in the transaction that writes or judges it
 //! (`PgTx::clock`), so the host clocks of the servers do not matter. The

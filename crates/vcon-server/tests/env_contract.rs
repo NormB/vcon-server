@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The environment variables' part of the contract
 //! (website/content/docs/stability.md): contract/env.json holds each
 //! variable the server reads, who reads it and what its value means, as the

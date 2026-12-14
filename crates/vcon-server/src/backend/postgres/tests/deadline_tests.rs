@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The live-test deadline (tests/support/live_deadline.rs) in the live
 //! helpers' settings: `live_settings` without a server, against small
 //! servers on the loopback address, and `as_user`, `with_certificate` and

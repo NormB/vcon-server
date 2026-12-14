@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The audit tool, for tenant keys with the audit scope: the same work as
 //! `GET /audit`.
 

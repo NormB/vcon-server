@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A page of memory of its own: locked so it never reaches swap, left out
 //! of core dumps, and zeroed before it is released. Locks are per page and
 //! are not counted, so sharing a page would let one owner's release unlock

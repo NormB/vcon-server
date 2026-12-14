@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `GET /vcons/{uuid}` of a tenant that requires consent: the `Purpose`
 //! header, the refusals and the views a record's scope allows.
 

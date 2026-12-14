@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Schema version 14: a tenant's catalog records its writes under way, in
 //! the table `pending_write`, so recovery keeps the object of a write
 //! that has not yet added its version's row (store/pending.rs). Each live

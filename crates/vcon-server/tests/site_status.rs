@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The site's status statements name this build's version, so a version
 //! bump cannot leave them describing an older release.
 

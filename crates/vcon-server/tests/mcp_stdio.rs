@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! `vcon-server mcp`, the stdio MCP command, run as its own process against
 //! a running `vcon-server serve`: the handshake comes back from the server
 //! through the command, and a key the server refuses stops the command.

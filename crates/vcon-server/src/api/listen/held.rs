@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What a held connection is doing, and from that the limit it is under
 //! and what the listener does when the limit is reached.
 

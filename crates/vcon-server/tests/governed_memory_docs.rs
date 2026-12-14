@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The page `website/content/docs/governed-memory.md` says which of the
 //! guardrails of "When Voice Becomes Memory" the server meets. Its claims are
 //! held to the repository:

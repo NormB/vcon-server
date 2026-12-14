@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Where a browser sends its reports that a console page broke the
 //! page's content-security policy: `POST /console/csp-report`.
 //!

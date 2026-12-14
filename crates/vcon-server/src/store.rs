@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! One tenant's vCons: a sealed object per kept version and a catalog row
 //! for it. The catalog is the truth: a version exists once its row is
 //! committed, and an object with no row is garbage. Every rule is here;

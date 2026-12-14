@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The pack run: a tenant's versions still in their own objects are packed
 //! into Parquet files, one store date at a time, oldest first.
 //!

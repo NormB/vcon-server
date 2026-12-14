@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A scale run from a prepared directory (`SCALE_PREPARE`, then
 //! `SCALE_PREPARED`) serves the same catalog as a run that makes its own
 //! files: the same tenants, each key file naming the same tenant, and a

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The reader grace of manifests on the paths that finish purges: start-up
 //! recovery, a sweep's recovery, every delete and every sweep. With no
 //! purge listed, `finish_purges` removes no manifest: an older one a

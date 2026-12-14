@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Bodies nested far deeper than any vCon: signed layers inside signed
 //! layers, and JSON arrays and objects inside each other. Reading one must
 //! not overflow the stack, and nesting past the fixed limits is refused as

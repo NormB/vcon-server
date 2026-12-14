@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The stop test of one tenant's step, asked between the step's items.
 //!
 //! The server asks whether it is stopping before each tenant's step

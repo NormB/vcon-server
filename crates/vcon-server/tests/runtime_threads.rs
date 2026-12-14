@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The thread bound of `vcon_server::runtime::build`, counted by the kernel.
 //!
 //! Each test runs this binary again as a child that runs only

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The advisory locks a process holds on the catalog database for as long
 //! as it runs, in place of the data directory's lock files: a server, a
 //! command that runs beside a server, and a command that runs alone. The

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A catalog keeps temporary tables and sorts in memory, so no plain
 //! temporary file is written. SQLite unlinks a temporary file as soon as it
 //! opens it, so the test looks for open files in SQLITE_TMPDIR rather than

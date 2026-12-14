@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The rule `vcon-server tui` applies before it starts: standard input and
 //! standard output must both be a terminal. The rule is a function of the
 //! two facts, so each combination is tested without a terminal.

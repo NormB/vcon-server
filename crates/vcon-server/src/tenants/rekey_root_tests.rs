@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A move of the registry root from one key-wrapping backend to another:
 //! the master key file to a key backend, back, and from one key backend to
 //! another. Every tenant key, a pending one too, moves with the root, in a

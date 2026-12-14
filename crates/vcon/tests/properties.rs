@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Properties of `inspect` over arbitrary input.
 
 use std::collections::BTreeSet;

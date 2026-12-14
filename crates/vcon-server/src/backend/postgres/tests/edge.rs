@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The limits, and inputs at the edge of what is accepted.
 
 use std::time::{Duration, Instant};

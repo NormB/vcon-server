@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The scale harness's logic. Each test is marked success, failure or edge.
 
 use std::collections::BTreeSet;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant's reads racing the same tenant's writes on other threads, on
 //! the local catalog's one connection with its group sync
 //! (backend/local/durable.rs): many commits and reads wait for syncs at

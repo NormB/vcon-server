@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Extensions a vCon declares it cannot be understood without.
 
 use std::collections::BTreeSet;

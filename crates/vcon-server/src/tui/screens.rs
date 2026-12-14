@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Every screen the terminal UI draws, as one list: the tests of the views,
 //! the screens the website shows (website/data/tui-screens.json) and the
 //! terminal UI page's tests all read it, so a screen added here must be

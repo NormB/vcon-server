@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! What `export parquet` reads of one tenant's Store: every kept version in
 //! one snapshot of the catalog, then each version's object, outside any
 //! transaction so the export never holds back the server's checkpoints.

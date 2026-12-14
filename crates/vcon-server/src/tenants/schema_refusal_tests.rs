@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! A tenant catalog this build cannot open is reported with its cause.
 //!
 //! On 2026-11-25, 0.4.16's `check`, run on a data directory 0.4.17 had

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The error types are well-behaved errors (Rust API Guidelines,
 //! C-GOOD-ERR): each implements std::error::Error and is Send and Sync,
 //! its Display says what went wrong in lower case with no trailing period,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The retired Contributor License Agreement (decision (iv), 2026-11-18).
 //!
 //! From 2026-11-18 the `main` ruleset requires the `DCO` sign-off check and

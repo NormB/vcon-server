@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The commands other than `serve`, run as their own process: what each
 //! prints, and its exit code. 0 is done, 1 is refused or failed (the reason
 //! on standard error), 2 is a command line that does not parse.

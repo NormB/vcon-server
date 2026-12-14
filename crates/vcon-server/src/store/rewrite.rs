@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The file side of a purge: a pack file that held a purged row is
 //! rewritten without it, and the old file is deleted and confirmed gone,
 //! before the purge returns.

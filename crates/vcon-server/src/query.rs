@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! Query strings: the one rule every route that takes parameters reads
 //! them by, so the HTTP routes and the tools built on the same functions
 //! refuse the same queries.

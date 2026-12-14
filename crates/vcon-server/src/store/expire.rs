@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 //! The expiry of a live vCon, and its renewal. A tenant that sets
 //! `live_retention` has each live vCon expire when that period has passed
 //! since the latest of its current version's store time, its last renewal
