@@ -24,7 +24,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.4.26 released, not yet for production.** The `vcon` and
+**Status: 0.4.27 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -204,6 +204,12 @@ says which they are.
   an operator key that holds the `metrics` scope alone.
 - **Conformance vectors for the vCon core draft:** 31 vCons in
   `conformance/core-04/`, which CI sends to the server.
+- **A Lean model of the vCon core draft:** the structural rules of
+  core-05 for an unsigned vCon, with proofs CI checks.
+- **A page on recording and data-protection law, and a notice on the home
+  page:** what the cited law asks, by jurisdiction; not legal advice.
+- **Signed vCons verify with `RS256`, and with `alg` in either header:**
+  `signatures.trusted_keys` takes `RSA` keys of 2048 to 8192 bits.
 
 ## Install
 

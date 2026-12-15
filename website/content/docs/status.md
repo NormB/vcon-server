@@ -7,7 +7,7 @@ weight = 71
 group = "project"
 +++
 
-vcon-server 0.4.26 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.4.27 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -449,6 +449,25 @@ directory under `clients/` needs a row.
   section of the core draft, with a `manifest.json` any implementation can
   read; CI sends each to the server's `POST /vcons`. See
   [conformance vectors](@/docs/conformance.md).
+- **A Lean model of the vCon core draft**, from 0.4.27. `formal/lean`
+  holds a Lean 4 model of the structural rules of
+  draft-ietf-vcon-vcon-core-05 for an unsigned vCon, with proofs that CI
+  checks, and the vectors that compare the `vcon` library's reader with
+  it. The reader itself is unchanged by it. See the
+  [Lean model of the vCon draft](@/docs/formal-model.md).
+- **A page on recording and data-protection law, and a notice on the home
+  page**, from 0.4.27.
+  [Recording and data-protection law](@/docs/recording-law.md) lists, by
+  jurisdiction, what the cited law asks of whoever records conversations
+  and keeps them, and which features of the server relate to each duty.
+  It is not legal advice.
+- **Signed vCons verify with `RS256`, and with `alg` in either header**,
+  from 0.4.27. `signatures.trusted_keys` takes `RSA` keys of 2048 to 8192
+  bits. The algorithm and `kid` of a signature are read from its protected
+  header or else from `header`, and a signature with no `protected` member
+  is verified, as draft-ietf-vcon-vcon-core-05 allows. A signature object
+  with no `header`, or with a name in both headers, never verifies. See
+  [signed vCons](@/docs/configuration.md#signed-vcons).
 
 ## The PostgreSQL catalog preview
 
@@ -465,7 +484,8 @@ once, for every entry here:
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
 - **Schema version 22 of the PostgreSQL preview.** `vcon-server migrate`
-  of release 0.4.26 leaves the database at version 22; releases 0.4.23 to
+  of releases from 0.4.26 leaves the database at version 22; releases
+  0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
@@ -538,32 +558,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.26 does not have these:
-
-- **A Lean model of the vCon core draft.** `formal/lean` holds a Lean 4
-  model of the structural rules of draft-ietf-vcon-vcon-core-05 for an
-  unsigned vCon, with proofs that CI checks, and the vectors that compare
-  the `vcon` library's reader with it. The reader itself is unchanged: it
-  checks the same things as in 0.4.26. See the
-  [Lean model of the vCon draft](@/docs/formal-model.md).
-- **A page on recording and data-protection law, and a notice on the home
-  page.** [Recording and data-protection law](@/docs/recording-law.md)
-  lists, by jurisdiction, what the cited law asks of whoever records
-  conversations and keeps them, and which features of the server relate
-  to each duty. It is not legal advice, and it describes what 0.4.26
-  does; only the page and the notice are new.
-
-- **Signed vCons verify with `RS256`, and with `alg` in either header.**
-  `signatures.trusted_keys` takes `RSA` keys of 2048 to 8192 bits. The
-  algorithm and `kid` of a signature are read from its protected header or
-  else from `header`, and a signature with no `protected` member is
-  verified, as draft-ietf-vcon-vcon-core-05 allows. A signature object
-  with no `header`, or with a name in both headers, never verifies. See
-  [signed vCons](@/docs/configuration.md#signed-vcons).
 
 ## Being built
 
