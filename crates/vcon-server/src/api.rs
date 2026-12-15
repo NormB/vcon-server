@@ -2185,6 +2185,13 @@ pub(crate) enum Invalid {
     BadCritical,
     UnsupportedExtension,
     TooDeep,
+    BadJws,
+    BadJwe,
+    MissingAlgorithm,
+    AlgNone,
+    RepeatedHeaderParameter,
+    MissingChain,
+    BadChain,
     /// No signature of a signed vCon verifies with a trusted key, and the
     /// server is set to require one (`signatures.require`).
     BadSignature,
@@ -2218,6 +2225,13 @@ fn rejected(rejection: &Rejection) -> Problem {
         Rejection::BadCritical => Invalid::BadCritical,
         Rejection::UnsupportedCritical(_) => Invalid::UnsupportedExtension,
         Rejection::TooDeep => Invalid::TooDeep,
+        Rejection::BadJws => Invalid::BadJws,
+        Rejection::BadJwe => Invalid::BadJwe,
+        Rejection::MissingAlgorithm => Invalid::MissingAlgorithm,
+        Rejection::AlgNone => Invalid::AlgNone,
+        Rejection::RepeatedHeaderParameter => Invalid::RepeatedHeaderParameter,
+        Rejection::MissingChain => Invalid::MissingChain,
+        Rejection::BadChain => Invalid::BadChain,
         // A refusal a later vcon release adds, before this server names it.
         // Every refusal there is today is named above, so no test reaches
         // this arm; the problem it answers with is tested on its own.
@@ -2365,6 +2379,22 @@ impl Problem {
                     "An extension the vCon needs is not supported",
                 ),
                 Invalid::TooDeep => ("too-deep", "The body nests too deeply"),
+                Invalid::BadJws => (
+                    "bad-jws",
+                    "A signature lacks a member or has a malformed one",
+                ),
+                Invalid::BadJwe => (
+                    "bad-jwe",
+                    "The encrypted vCon lacks a member or has a malformed one",
+                ),
+                Invalid::MissingAlgorithm => ("missing-algorithm", "No header names alg or enc"),
+                Invalid::AlgNone => ("alg-none", "A signature's alg is none"),
+                Invalid::RepeatedHeaderParameter => (
+                    "repeated-header-parameter",
+                    "A header parameter is in two headers",
+                ),
+                Invalid::MissingChain => ("missing-chain", "A signature has no x5c or x5u"),
+                Invalid::BadChain => ("bad-chain", "An x5c or x5u is malformed"),
                 Invalid::BadSignature => ("bad-signature", "No signature is by a trusted key"),
                 Invalid::UnsourcedAnalysis => (
                     "analysis-unsourced",
@@ -3340,6 +3370,17 @@ pub(crate) mod tests {
                 422,
                 "unsupported-extension",
             ),
+            (Rejection::BadJws, 422, "bad-jws"),
+            (Rejection::BadJwe, 422, "bad-jwe"),
+            (Rejection::MissingAlgorithm, 422, "missing-algorithm"),
+            (Rejection::AlgNone, 422, "alg-none"),
+            (
+                Rejection::RepeatedHeaderParameter,
+                422,
+                "repeated-header-parameter",
+            ),
+            (Rejection::MissingChain, 422, "missing-chain"),
+            (Rejection::BadChain, 422, "bad-chain"),
         ];
         for (rejection, status, name) in &cases {
             let problem = rejected(rejection);
@@ -3641,7 +3682,11 @@ pub(crate) mod tests {
             for _ in 0..=vcon::read::MAX_SIGNED_LAYERS {
                 signed = serde_json::json!({
                     "payload": URL_SAFE_NO_PAD.encode(gzip(&signed)),
-                    "signatures": [{}],
+                    "signatures": [{
+                        "header": {"x5c": ["Yw=="]},
+                        "protected": "eyJhbGciOiJSUzI1NiJ9",
+                        "signature": "cw",
+                    }],
                 })
                 .to_string()
                 .into_bytes();
@@ -5149,7 +5194,11 @@ pub(crate) mod tests {
                 422,
                 "the trusted key signed it, with no header"
             );
-            assert_eq!(problem(answer).await, "bad-signature", "the problem type");
+            assert_eq!(
+                problem(answer).await,
+                "bad-jws",
+                "the members are checked before any signature is verified"
+            );
         }
 
         fn key(s: &Server) -> String {
@@ -6944,6 +6993,9 @@ mod voice_routes;
 mod conformance_routes;
 
 #[cfg(test)]
+mod jose_routes;
+
+#[cfg(test)]
 mod reveal_routes;
 
 #[cfg(test)]
@@ -7099,6 +7151,13 @@ mod site_pages {
             Invalid::BadCritical,
             Invalid::UnsupportedExtension,
             Invalid::TooDeep,
+            Invalid::BadJws,
+            Invalid::BadJwe,
+            Invalid::MissingAlgorithm,
+            Invalid::AlgNone,
+            Invalid::RepeatedHeaderParameter,
+            Invalid::MissingChain,
+            Invalid::BadChain,
             Invalid::BadSignature,
             Invalid::UnsourcedAnalysis,
             Invalid::UnspecifiedVoice,
@@ -7119,6 +7178,13 @@ mod site_pages {
                 | Invalid::BadCritical
                 | Invalid::UnsupportedExtension
                 | Invalid::TooDeep
+                | Invalid::BadJws
+                | Invalid::BadJwe
+                | Invalid::MissingAlgorithm
+                | Invalid::AlgNone
+                | Invalid::RepeatedHeaderParameter
+                | Invalid::MissingChain
+                | Invalid::BadChain
                 | Invalid::BadSignature
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice

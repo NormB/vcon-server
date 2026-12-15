@@ -12,7 +12,7 @@ All notable changes to this project are recorded here. The format follows
   - Effect: 135 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
     sends each to `POST /vcons`, with the core-04 suite.
   - Do: Read `manifest.json` and run the vectors against your own reader.
-  - Limit: The server still stores 66 invalid vectors; `vcon-server.json`
+  - Limit: The server still stores 56 invalid vectors; `vcon-server.json`
     lists each with the work that closes it.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
@@ -48,6 +48,16 @@ All notable changes to this project are recorded here. The format follows
   - Limit: No alias for the 0.4.27 API and no 0.4.0 output.
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
+- **A signed or encrypted vCon must follow the JOSE rules of its draft.**
+  - Effect: Storing refuses (422) a signature with no `x5c` or `x5u` or no
+    `alg`; in a 0.5.0 vCon also `alg` `none` and a repeated parameter.
+  - Do: Give each signature `alg`, a `protected` member and a chain in
+    `header`; an encrypted vCon names `alg` and `enc`.
+  - Limit: Stored vCons are read as before. Malformed `signatures` answer
+    `bad-jws`, not `bad-payload`; an encrypted vCon without `unprotected`
+    answers `bad-jwe`.
+  - Docs:
+    [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
 
 - **The notice on recording law opens every page of the site and the README.**
   - Effect: It stands above the home page's hero, in a strip and the top

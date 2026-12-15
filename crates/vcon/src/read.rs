@@ -33,7 +33,10 @@
 //!         NoForm => "no-form", MissingUuid => "missing-uuid", BadUuid => "bad-uuid",
 //!         MissingCreatedAt => "missing-created-at", BadPayload => "bad-payload",
 //!         UuidMismatch => "uuid-mismatch", BadCritical => "bad-critical",
-//!         UnsupportedCritical(_) => "unsupported",
+//!         UnsupportedCritical(_) => "unsupported", BadJws => "bad-jws",
+//!         BadJwe => "bad-jwe", MissingAlgorithm => "missing-algorithm",
+//!         AlgNone => "alg-none", MissingChain => "missing-chain",
+//!         RepeatedHeaderParameter => "repeated", BadChain => "bad-chain",
 //!     }
 //! }
 //! ```
@@ -42,7 +45,7 @@ use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
-use crate::{Form, analysis, critical, form, gzip, identity, json, signed, voice};
+use crate::{Form, analysis, critical, form, gzip, identity, jose, json, signed, voice};
 
 /// The most signed (JWS) layers a body may have, counting from the body to
 /// the unsigned vCon: one for a vCon signed once. A layer is added each time
@@ -94,14 +97,26 @@ pub struct Inspection {
 /// accepts in `critical`. An encrypted vCon's `critical` cannot be read and
 /// is not checked.
 ///
+/// The members and headers of a signed or encrypted vCon are checked, in
+/// every signed layer, by the rules of the version the vCon says it is in:
+/// section 6.2 of draft-ietf-vcon-vcon-core-05 for `"vcon": "0.5.0"`,
+/// section 5.2 of draft-ietf-vcon-vcon-core-04 for `"vcon": "0.4.0"`, and
+/// either for a vCon that names neither. An encrypted vCon is held to
+/// section 6.3 of core-05. No signature is verified and nothing is
+/// decrypted.
+///
 /// # Errors
 ///
 /// A [`Rejection`] naming the first reason found that `body` is not a vCon
 /// this caller can store: too large or too deep, bad gzip, not one JSON
 /// object, a repeated member name, no form or two, a missing or bad uuid, no
-/// created_at, an unreadable signed payload, a uuid that differs between
-/// layers, or a `critical` that is not an array of strings or names
-/// extensions `supported` does not list.
+/// created_at, a signature or an encrypted vCon without its members, an
+/// `alg` or `enc` that is missing, an `alg` of `none` in a 0.5.0 vCon, a
+/// header parameter in two headers with two values (or, in a 0.5.0 vCon, at
+/// all), a signature without a well-formed `x5c` or `x5u`, an
+/// unreadable signed payload, a uuid that differs between layers, or a
+/// `critical` that is not an array of strings or names extensions
+/// `supported` does not list.
 pub fn inspect(
     body: &[u8],
     content_type: Option<&str>,
@@ -122,7 +137,10 @@ pub fn inspect(
             uuid
         }
         Form::Signed => signed::signed_identity(&object, &mut budget, supported)?,
-        Form::Encrypted => identity::encrypted_identity(&object)?,
+        Form::Encrypted => {
+            jose::check_encrypted(&object)?;
+            identity::encrypted_identity(&object)?
+        }
     };
     Ok(Inspection { form, gzip, uuid })
 }
@@ -176,9 +194,10 @@ pub fn fields(body: &[u8], limits: &Limits) -> Result<Option<Fields>, Rejection>
     let object = json::parse_object(&inflated)?;
     Ok(match form::form_of(&object)? {
         Form::Unsigned => Some(crate::fields::fields_of(&object)),
-        Form::Signed => Some(crate::fields::fields_of(
-            &signed::innermost(&object, &mut budget)?.0,
-        )),
+        Form::Signed => Some(crate::fields::fields_of(&signed::stored_vcon(
+            &object,
+            &mut budget,
+        )?)),
         Form::Encrypted => None,
     })
 }
@@ -254,7 +273,7 @@ fn judged<T>(
     let object = json::parse_object(&inflated)?;
     Ok(match form::form_of(&object)? {
         Form::Unsigned => judge(&object),
-        Form::Signed => judge(&signed::innermost(&object, &mut budget)?.0),
+        Form::Signed => judge(&signed::stored_vcon(&object, &mut budget)?),
         Form::Encrypted => unreadable,
     })
 }
@@ -284,8 +303,7 @@ pub enum Rejection {
     BadUuid,
     /// The vCon has no created_at.
     MissingCreatedAt,
-    /// A signed vCon's payload or signatures cannot be read as a JWS
-    /// carrying a vCon.
+    /// A signed vCon's payload cannot be read as a vCon, signed or unsigned.
     BadPayload,
     /// A `uuid` in a JWS header differs from the uuid of the signed vCon.
     UuidMismatch,
@@ -294,6 +312,37 @@ pub enum Rejection {
     /// `critical` or `must_support` names extensions this server does not
     /// support; they are listed in order of first appearance.
     UnsupportedCritical(Vec<String>),
+    /// `signatures` of a signed vCon is not an array of one Signature Object
+    /// or more, or one of them lacks `header` or `signature`, or a member of
+    /// one is not of its type: `header` an object, `signature` base64url,
+    /// `protected` base64url of a JSON object, `alg` a string. Or the
+    /// `protected` member is not as the vCon's version asks: absent from a
+    /// signature of a 0.4.0 vCon, or there for an empty protected header in
+    /// a 0.5.0 one.
+    BadJws,
+    /// An encrypted vCon lacks `unprotected`, `recipients`, `iv`,
+    /// `ciphertext` or `tag`, or a member of it is not of its type:
+    /// `unprotected` and a recipient's `header` objects, `recipients` an
+    /// array of one object or more, `protected` base64url of a JSON object
+    /// with a member, `alg` and `enc` strings, the others base64url.
+    BadJwe,
+    /// `alg` is in neither header of a signature; or, in an encrypted vCon,
+    /// `enc` is in neither the protected header nor `unprotected`, or `alg`
+    /// in neither of those nor in the `header` of each recipient.
+    MissingAlgorithm,
+    /// The `alg` of a signature of a 0.5.0 vCon is `none`, in any case of
+    /// its letters.
+    AlgNone,
+    /// A header parameter is in both the protected header and the `header`
+    /// of a signature: with two values, or, for a 0.5.0 vCon, at all. Or, in
+    /// an encrypted vCon, it is in more than one of the protected header,
+    /// `unprotected` and a recipient's `header` with two values.
+    RepeatedHeaderParameter,
+    /// The `header` of a signature has neither `x5c` nor `x5u`.
+    MissingChain,
+    /// An `x5c` is not an array of one base64 string or more, or an `x5u` is
+    /// not an https URL.
+    BadChain,
 }
 
 #[cfg(test)]
@@ -312,6 +361,8 @@ mod tests {
     // only a match inside the crate can leave out the catch-all arm.
     const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
     const LIMITS: Limits = Limits::new(1 << 20);
+    /// An `x5u` that is not over https.
+    const NOT_HTTPS: &str = "http://example.com/chain.pem";
 
     fn gz(bytes: &[u8]) -> Vec<u8> {
         let mut e = GzEncoder::new(Vec::new(), Compression::default());
@@ -352,13 +403,15 @@ mod tests {
             Rejection::MissingUuid => br#"{"parties": []}"#.to_vec(),
             Rejection::BadUuid => br#"{"uuid": "x"}"#.to_vec(),
             Rejection::MissingCreatedAt => format!(r#"{{"uuid": "{ID}"}}"#).into_bytes(),
-            Rejection::BadPayload => br#"{"payload": "%", "signatures": []}"#.to_vec(),
-            Rejection::UuidMismatch => json!({
-                "payload": b64(unsigned().to_string().as_bytes()),
-                "signatures": [{"header": {"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc47"}}]
-            })
-            .to_string()
-            .into_bytes(),
+            Rejection::BadPayload => jws("%", &json!({"alg": "RS256", "x5c": ["Yw=="]})),
+            Rejection::UuidMismatch => jws(
+                &b64(unsigned().to_string().as_bytes()),
+                &json!({
+                    "alg": "RS256",
+                    "x5c": ["Yw=="],
+                    "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc47"
+                }),
+            ),
             Rejection::BadCritical => {
                 format!(r#"{{"uuid": "{ID}", "created_at": "x", "critical": 1}}"#).into_bytes()
             }
@@ -367,7 +420,38 @@ mod tests {
                     .to_string()
                     .into_bytes()
             }
+            Rejection::BadJws => br#"{"payload": "", "signatures": []}"#.to_vec(),
+            Rejection::BadJwe => br#"{"ciphertext": "", "recipients": []}"#.to_vec(),
+            Rejection::MissingAlgorithm => jws(&signed_payload(), &json!({"x5c": ["Yw=="]})),
+            Rejection::AlgNone => jws(&signed_payload(), &json!({"alg": "none", "x5c": ["Yw=="]})),
+            Rejection::RepeatedHeaderParameter => json!({
+                "payload": signed_payload(),
+                "signatures": [{
+                    "header": {"alg": "RS256", "x5c": ["Yw=="]},
+                    "protected": b64(br#"{"alg":"ES256"}"#),
+                    "signature": "cw"
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+            Rejection::MissingChain => jws(&signed_payload(), &json!({"alg": "RS256"})),
+            Rejection::BadChain => jws(
+                &signed_payload(),
+                &json!({"alg": "RS256", "x5u": NOT_HTTPS}),
+            ),
         }
+    }
+
+    /// The payload of a JWS that holds `unsigned()`.
+    fn signed_payload() -> String {
+        b64(unsigned().to_string().as_bytes())
+    }
+
+    /// A JWS with this payload and one signature under `header`.
+    fn jws(payload: &str, header: &Value) -> Vec<u8> {
+        json!({"payload": payload, "signatures": [{"header": header, "signature": "cw"}]})
+            .to_string()
+            .into_bytes()
     }
 
     #[test]
@@ -388,6 +472,13 @@ mod tests {
             Rejection::UuidMismatch,
             Rejection::BadCritical,
             Rejection::UnsupportedCritical(vec!["x".to_owned()]),
+            Rejection::BadJws,
+            Rejection::BadJwe,
+            Rejection::MissingAlgorithm,
+            Rejection::AlgNone,
+            Rejection::RepeatedHeaderParameter,
+            Rejection::MissingChain,
+            Rejection::BadChain,
         ];
         for rejection in every {
             assert_eq!(

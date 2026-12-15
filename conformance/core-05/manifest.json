@@ -1247,6 +1247,7 @@
       "requirement": "The alg parameter MUST NOT have the value \"none\".",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "alg-none",
       "jose_defect": true
     },
     {
@@ -1257,6 +1258,7 @@
       "requirement": "The alg parameter MUST be present in either the JWS Protected Header or the Header Object.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "missing-algorithm",
       "jose_defect": true
     },
     {
@@ -1267,6 +1269,7 @@
       "requirement": "A header parameter MUST NOT be present in both the JWS Protected Header and the Header Object.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "repeated-header-parameter",
       "jose_defect": true,
       "note": "Appendix A.1 item 13 lets a reader take such a 0.4.0 vCon when the values are identical; this vCon says 0.5.0."
     },
@@ -1277,7 +1280,8 @@
       "level": "MUST",
       "requirement": "The Header Object for a signed vCon MUST include at least one of x5c or x5u.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "missing-chain"
     },
     {
       "id": "signed-x5u-not-https",
@@ -1286,7 +1290,8 @@
       "level": "MUST",
       "requirement": "The string value of x5u MUST contain an [HTTPS] URL.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-chain"
     },
     {
       "id": "signed-signature-without-header",
@@ -1295,7 +1300,8 @@
       "level": "MUST",
       "requirement": "The Signature Object MUST contain a header and signature parameter.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-jws"
     },
     {
       "id": "signed-signature-without-signature",
@@ -1305,6 +1311,7 @@
       "requirement": "The Signature Object MUST contain a header and signature parameter.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-jws",
       "jose_defect": true
     },
     {
@@ -1315,6 +1322,7 @@
       "requirement": "The protected parameter MUST be present when the JWS Protected Header is not empty and MUST be absent otherwise.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-jws",
       "note": "Its protected member is the encoding of an empty object."
     },
     {
@@ -1325,6 +1333,7 @@
       "requirement": "The alg and enc header parameters MUST each be present in one of the header locations permitted by [JWE].",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "missing-algorithm",
       "jose_defect": true
     },
     {
@@ -1335,6 +1344,7 @@
       "requirement": "The alg and enc header parameters MUST each be present in one of the header locations permitted by [JWE].",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "missing-algorithm",
       "jose_defect": true
     },
     {

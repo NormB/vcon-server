@@ -591,6 +591,12 @@ The check is on storing only: a signed vCon stored before it was turned on is
 read as before, and the key set is read at start, so changing it takes a
 restart.
 
+With or without this setting, every signed vCon the server is asked to
+store must carry the members and headers the vCon draft asks of a
+signature: `alg`, and `x5c` or `x5u` in the signature's `header`, beside
+the `kid` a trusted key is found by. See
+[the members and headers of a signed or encrypted vCon](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon).
+
 ## Recording law
 
 Recording conversations and keeping them is regulated. Whoever runs the

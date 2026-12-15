@@ -3029,12 +3029,12 @@ pub(crate) mod tests {
         let gzipped = gz.finish().expect("gzip");
         let (_, inner) = vcon(uuids[1], "signed");
         let signed = format!(
-            r#"{{"payload": "{}", "signatures": [{{"header": {{}}}}]}}"#,
+            r#"{{"payload": "{}", "signatures": [{{"header": {{"x5c": ["Yw=="]}}, "protected": "eyJhbGciOiJSUzI1NiJ9", "signature": "cw"}}]}}"#,
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(inner)
         )
         .into_bytes();
         let encrypted = format!(
-            r#"{{"unprotected": {{"uuid": "{}"}}, "ciphertext": "x", "recipients": []}}"#,
+            r#"{{"unprotected": {{"uuid": "{}", "enc": "A256CBC-HS512"}}, "recipients": [{{"header": {{"alg": "RSA-OAEP"}}, "encrypted_key": "aw"}}], "iv": "aXY", "ciphertext": "Y3Q", "tag": "dGFn"}}"#,
             uuids[2]
         )
         .into_bytes();
@@ -3155,7 +3155,7 @@ pub(crate) mod tests {
         let (found, old) = stored(&f, "first");
         let (_, inner) = vcon(UUID, "signed");
         let signed = format!(
-            r#"{{"payload": "{}", "signatures": [{{"header": {{}}}}]}}"#,
+            r#"{{"payload": "{}", "signatures": [{{"header": {{"x5c": ["Yw=="]}}, "protected": "eyJhbGciOiJSUzI1NiJ9", "signature": "cw"}}]}}"#,
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(inner)
         )
         .into_bytes();
@@ -3176,7 +3176,7 @@ pub(crate) mod tests {
 
         let g = fixture();
         let encrypted = format!(
-            r#"{{"unprotected": {{"uuid": "{UUID}"}}, "ciphertext": "x", "recipients": []}}"#
+            r#"{{"unprotected": {{"uuid": "{UUID}", "enc": "A256CBC-HS512"}}, "recipients": [{{"header": {{"alg": "RSA-OAEP"}}, "encrypted_key": "aw"}}], "iv": "aXY", "ciphertext": "Y3Q", "tag": "dGFn"}}"#
         )
         .into_bytes();
         let enc_found = inspect(&encrypted, None, &Limits::new(1 << 20), &BTreeSet::new())

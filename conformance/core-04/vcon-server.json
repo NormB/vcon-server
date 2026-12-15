@@ -1,7 +1,6 @@
 {
   "implementation": "vcon-server",
   "slices": {
-    "S2": "The reader checks the JOSE headers of a signed or encrypted vCon.",
     "S3": "The reader checks that created_at and updated_at are RFC 3339 dates.",
     "S8": "The reader checks the members of a vCon against the draft its vcon member names."
   },
@@ -10,11 +9,6 @@
       "id": "created-at-not-a-date",
       "slice": "S3",
       "why": "created_at is checked for presence only; its value is stored as sent."
-    },
-    {
-      "id": "signed-without-chain",
-      "slice": "S2",
-      "why": "A signed vCon's headers are not checked for x5c or x5u."
     },
     {
       "id": "no-form",

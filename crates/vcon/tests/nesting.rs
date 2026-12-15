@@ -48,20 +48,22 @@ fn unsigned() -> Value {
 }
 
 /// A JWS whose payload is `inner`, gzipped or not, with one signature
-/// whose header names `header_uuid`, or no header.
+/// whose header names `header_uuid`, or no uuid. The header has the `alg`
+/// and the chain every signature must carry.
 fn sign(inner: &[u8], zip: bool, header_uuid: Option<&str>) -> Vec<u8> {
     let payload = if zip { gz(inner) } else { inner.to_vec() };
-    let signature = match header_uuid {
-        Some(uuid) => json!({"header": {"uuid": uuid}}),
-        None => json!({}),
-    };
+    let mut header = json!({"alg": "RS256", "x5c": ["Yw=="]});
+    if let Some(uuid) = header_uuid {
+        header["uuid"] = json!(uuid);
+    }
+    let signature = json!({"header": header, "signature": "cw"});
     json!({"payload": URL_SAFE_NO_PAD.encode(payload), "signatures": [signature]})
         .to_string()
         .into_bytes()
 }
 
 /// An unsigned vCon inside `layers` signed layers, each payload gzipped and
-/// each signature empty, so the body grows only a little with each layer.
+/// each signature small, so the body grows only a little with each layer.
 fn nested(layers: usize) -> Vec<u8> {
     let mut body = unsigned().to_string().into_bytes();
     for _ in 0..layers {
@@ -244,7 +246,9 @@ fn json_one_level_past_the_limit_is_too_deep() {
     let signed = sign(&over, true, Some(ID));
     assert_eq!(run(&signed), Err(Rejection::TooDeep), "in a signed payload");
     let unprotected = String::from_utf8(deep_json(MAX_JSON_DEPTH)).expect("text");
-    let encrypted = format!(r#"{{"ciphertext":"","recipients":[],"unprotected":{unprotected}}}"#);
+    let encrypted = format!(
+        r#"{{"iv":"aXY","ciphertext":"Y3Q","tag":"dGFn","recipients":[{{}}],"unprotected":{unprotected}}}"#
+    );
     assert_eq!(
         run(encrypted.as_bytes()),
         Err(Rejection::TooDeep),

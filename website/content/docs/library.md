@@ -252,7 +252,8 @@ Each is one of the traits `sign` and `encrypt` take. An RSA key under 2048
 bits, or over 8192, is refused when it is loaded. These are the only part
 of the crate that draws random numbers. Reading is unchanged:
 `vcon::read::inspect` reads the signed and encrypted forms whatever their
-algorithms, and verifies or decrypts nothing.
+algorithms, except a signature of a `0.5.0` vCon whose `alg` is `none`,
+and verifies or decrypts nothing.
 
 CI checks the output with [jwcrypto](https://github.com/latchset/jwcrypto),
 a JOSE library this crate does not use: it verifies each signature, opens

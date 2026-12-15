@@ -16,6 +16,7 @@ mod gzip;
 mod identity;
 #[cfg(test)]
 mod ietf_examples;
+mod jose;
 mod json;
 pub mod read;
 mod signed;

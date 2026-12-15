@@ -1,0 +1,1187 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
+//! The JOSE members and headers of a signed (JWS) or encrypted (JWE) vCon.
+//! These are the rules a reader without keys can check: no signature is
+//! verified here and nothing is decrypted.
+//!
+//! A signature is judged by the version of the vCon it signs. Syntax 0.5.0
+//! follows section 6.2 of draft-ietf-vcon-vcon-core-05, and syntax 0.4.0
+//! section 5.2 of draft-ietf-vcon-vcon-core-04:
+//!
+//! | Rule | 0.4.0 | 0.5.0 |
+//! |---|---|---|
+//! | `header` and `signature` | there | there |
+//! | `protected` | there, even for an empty header | there only for a header with a parameter |
+//! | `alg` | in either header | in either header, and not `none` |
+//! | `x5c` or `x5u` | in `header` | in `header` |
+//! | A parameter in both headers | taken with one value, refused with two | refused |
+//!
+//! Core-04 5.2.2 asks for `alg` in `header`. Writers of 0.4.0 that protect
+//! `alg` instead, as RFC 7515 advises and core-05 allows, are taken: their
+//! signatures cover the algorithm. Appendix A.1 of core-05 says that some
+//! writers of 0.4.0 repeated a parameter, with one value, in more than one
+//! header, and lets a reader take such a vCon; core-04's own signed and
+//! encrypted examples do.
+//!
+//! A vCon that does not say its version is taken when its signatures meet
+//! the rules of either. An encrypted vCon's version cannot be read, so it is
+//! held to what both versions ask: the members and the header places of
+//! core-05 6.3, which admit each place core-04 5.3 gives `alg` and `enc`,
+//! and a parameter in more than one header only with one value.
+
+use serde_json::{Map, Value};
+
+use crate::json::parse_object;
+use crate::read::Rejection;
+use crate::write::is_https;
+
+/// The version of the vCon syntax, as the top-level `vcon` member says it
+/// (core-05 4.1.1): the rules a vCon is checked by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Syntax {
+    /// `"vcon": "0.4.0"`: draft-ietf-vcon-vcon-core-04.
+    V04,
+    /// `"vcon": "0.5.0"`: draft-ietf-vcon-vcon-core-05.
+    V05,
+    /// No `vcon` member that names one of the two: the vCon is taken when
+    /// it meets the rules of either.
+    Undeclared,
+}
+
+impl Syntax {
+    /// The syntax an unsigned vCon says it is written in.
+    pub(crate) fn of(vcon: &Map<String, Value>) -> Syntax {
+        match vcon.get("vcon") {
+            Some(Value::String(version)) if version == "0.4.0" => Syntax::V04,
+            Some(Value::String(version)) if version == "0.5.0" => Syntax::V05,
+            _ => Syntax::Undeclared,
+        }
+    }
+}
+
+/// What the signatures read so far break, under the rules of each version:
+/// the first rule found, from the outermost layer in.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Profile {
+    v04: Option<Rejection>,
+    v05: Option<Rejection>,
+}
+
+impl Profile {
+    /// Notes that a signature breaks a rule of core-04.
+    fn breaks_v04(&mut self, rule: Rejection) {
+        self.v04.get_or_insert(rule);
+    }
+
+    /// Notes that a signature breaks a rule of core-05.
+    fn breaks_v05(&mut self, rule: Rejection) {
+        self.v05.get_or_insert(rule);
+    }
+
+    /// The rule the signatures break whatever version the vCon is in, if
+    /// they break one of each: the one of core-05.
+    fn in_every_version(&self) -> Result<(), Rejection> {
+        match (&self.v04, &self.v05) {
+            (Some(_), Some(rule)) => Err(rule.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the signatures meet the rules of the version `syntax`, or
+    /// of either version for a vCon that does not say its own.
+    pub(crate) fn judge(self, syntax: Syntax) -> Result<(), Rejection> {
+        let broken = match syntax {
+            Syntax::V04 => self.v04,
+            Syntax::V05 => self.v05,
+            Syntax::Undeclared => self.v04.and(self.v05),
+        };
+        broken.map_or(Ok(()), Err)
+    }
+}
+
+/// Checks one Signature Object and its two headers, notes in `profile`
+/// each rule it breaks in one version only, and adds every `uuid` the
+/// headers carry to `uuids`.
+///
+/// In both versions it has a `header` object and a `signature`; no name is
+/// in both headers with two values; `alg` is in one of them; `header` has
+/// `x5c` or `x5u`. Core-04 (5.2.1) asks for a `protected` member. Core-05
+/// (6.2.1, 6.2.2) asks for no `protected` member when the protected header
+/// is empty, for an `alg` that is not `none`, and for no name in both
+/// headers at all.
+///
+/// # Errors
+///
+/// The rule the signature breaks in both versions, or one it breaks in
+/// one version when `profile` already holds one for the other.
+pub(crate) fn check_signature(
+    entry: &Value,
+    profile: &mut Profile,
+    uuids: &mut Vec<Value>,
+) -> Result<(), Rejection> {
+    let Value::Object(entry) = entry else {
+        return Err(Rejection::BadJws);
+    };
+    let Some(Value::Object(header)) = entry.get("header") else {
+        return Err(Rejection::BadJws);
+    };
+    let protected = match entry.get("protected") {
+        None => {
+            profile.breaks_v04(Rejection::BadJws);
+            Map::new()
+        }
+        // The spelling of an empty header, for a writer that must write
+        // the member.
+        Some(Value::String(text)) if text.is_empty() => Map::new(),
+        Some(value) => protected_header(value, Rejection::BadJws)?,
+    };
+    if protected.is_empty() && entry.contains_key("protected") {
+        profile.breaks_v05(Rejection::BadJws);
+    }
+    if repeated(&protected, header)? {
+        profile.breaks_v05(Rejection::RepeatedHeaderParameter);
+    }
+    let unsecured = match protected.get("alg").or_else(|| header.get("alg")) {
+        None => return Err(Rejection::MissingAlgorithm),
+        Some(Value::String(alg)) if !alg.is_empty() => alg.eq_ignore_ascii_case("none"),
+        Some(_) => return Err(Rejection::BadJws),
+    };
+    // RFC 7518 writes `none` in lower case; a verifier that compares
+    // without case would take another spelling for it too.
+    if unsecured {
+        profile.breaks_v05(Rejection::AlgNone);
+    }
+    // Only `none` has a signature of no octets (RFC 7518, 3.6).
+    match entry.get("signature") {
+        Some(Value::String(signature)) if unsecured && signature.is_empty() => {}
+        Some(signature) if is_base64url(signature) => {}
+        _ => return Err(Rejection::BadJws),
+    }
+    for parameters in [header, &protected] {
+        check_chain(parameters)?;
+    }
+    // The chain is found without verifying anything only in `header`.
+    if !header.contains_key("x5c") && !header.contains_key("x5u") {
+        return Err(Rejection::MissingChain);
+    }
+    uuids.extend(header.get("uuid").cloned());
+    uuids.extend(protected.get("uuid").cloned());
+    profile.in_every_version()
+}
+
+/// Whether a name of `one` header is in the `other` too, with the same
+/// value.
+///
+/// # Errors
+///
+/// [`Rejection::RepeatedHeaderParameter`] when a name is in both with two
+/// values: no version of the draft takes that.
+fn repeated(one: &Map<String, Value>, other: &Map<String, Value>) -> Result<bool, Rejection> {
+    let mut found = false;
+    for (name, value) in one {
+        match other.get(name) {
+            None => {}
+            Some(again) if again == value => found = true,
+            Some(_) => return Err(Rejection::RepeatedHeaderParameter),
+        }
+    }
+    Ok(found)
+}
+
+/// Checks the `x5c` and the `x5u` of one header, where it has them: `x5c`
+/// is an array of one or more base64 strings (RFC 7515, 4.1.6) and `x5u`
+/// an https URL (core-05 6.2.2).
+fn check_chain(parameters: &Map<String, Value>) -> Result<(), Rejection> {
+    match parameters.get("x5c") {
+        None => {}
+        Some(Value::Array(certificates))
+            if !certificates.is_empty() && certificates.iter().all(is_base64) => {}
+        Some(_) => return Err(Rejection::BadChain),
+    }
+    match parameters.get("x5u") {
+        None => {}
+        Some(Value::String(url)) if is_https(url) => {}
+        Some(_) => return Err(Rejection::BadChain),
+    }
+    Ok(())
+}
+
+/// Checks the members and the headers of an encrypted vCon (core-05 6.3).
+///
+/// `unprotected` is an object; `iv`, `ciphertext` and `tag` are base64url;
+/// `recipients` holds one object or more; `protected`, when present,
+/// decodes to an object with a member. `enc` is in the protected header or
+/// in `unprotected`, and `alg` in one of those or in the `header` of each
+/// recipient. A name in more than one of the protected header,
+/// `unprotected` and a recipient's `header` has one value: the version of
+/// the vCon inside cannot be read, and syntax 0.4.0 is taken so.
+pub(crate) fn check_encrypted(object: &Map<String, Value>) -> Result<(), Rejection> {
+    let Some(Value::Object(unprotected)) = object.get("unprotected") else {
+        return Err(Rejection::BadJwe);
+    };
+    // An empty protected header has no `protected` member (RFC 7516, 7.2.1).
+    let protected = match object.get("protected") {
+        None => Map::new(),
+        Some(value) => match protected_header(value, Rejection::BadJwe)? {
+            header if header.is_empty() => return Err(Rejection::BadJwe),
+            header => header,
+        },
+    };
+    if !["iv", "ciphertext", "tag"]
+        .iter()
+        .all(|member| object.get(*member).is_some_and(is_base64url))
+    {
+        return Err(Rejection::BadJwe);
+    }
+    if !object.get("aad").is_none_or(is_base64url) {
+        return Err(Rejection::BadJwe);
+    }
+    let headers = recipient_headers(object)?;
+    repeated(&protected, unprotected)?;
+    for header in headers.iter().flatten() {
+        repeated(header, &protected)?;
+        repeated(header, unprotected)?;
+    }
+    let shared = |name: &str| protected.get(name).or_else(|| unprotected.get(name));
+    // enc is the same for every recipient, so it is in a shared header.
+    algorithm(shared("enc"))?;
+    match shared("alg") {
+        Some(alg) => algorithm(Some(alg)),
+        None => headers
+            .iter()
+            .try_for_each(|header| algorithm(header.and_then(|header| header.get("alg")))),
+    }
+}
+
+/// The `header` of each Recipient Object (core-05 6.3.2), `None` for a
+/// recipient without one. `recipients` must hold one object or more, each
+/// with a `header` that is an object and an `encrypted_key` that is
+/// base64url, where it has them.
+fn recipient_headers(
+    object: &Map<String, Value>,
+) -> Result<Vec<Option<&Map<String, Value>>>, Rejection> {
+    let Some(Value::Array(recipients)) = object.get("recipients") else {
+        return Err(Rejection::BadJwe);
+    };
+    if recipients.is_empty() {
+        return Err(Rejection::BadJwe);
+    }
+    recipients
+        .iter()
+        .map(|recipient| {
+            let Value::Object(recipient) = recipient else {
+                return Err(Rejection::BadJwe);
+            };
+            if !recipient.get("encrypted_key").is_none_or(is_base64url) {
+                return Err(Rejection::BadJwe);
+            }
+            match recipient.get("header") {
+                None => Ok(None),
+                Some(Value::Object(header)) => Ok(Some(header)),
+                Some(_) => Err(Rejection::BadJwe),
+            }
+        })
+        .collect()
+}
+
+/// An `alg` or `enc` of a JWE: it must be there, as a string that is not
+/// empty.
+fn algorithm(value: Option<&Value>) -> Result<(), Rejection> {
+    match value {
+        None => Err(Rejection::MissingAlgorithm),
+        Some(Value::String(name)) if !name.is_empty() => Ok(()),
+        Some(_) => Err(Rejection::BadJwe),
+    }
+}
+
+/// The protected header a `protected` member carries: base64url of one
+/// JSON object; anything else is `malformed`.
+fn protected_header(value: &Value, malformed: Rejection) -> Result<Map<String, Value>, Rejection> {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let Value::String(text) = value else {
+        return Err(malformed);
+    };
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(text) else {
+        return Err(malformed);
+    };
+    parse_object(&bytes).map_err(|refused| match refused {
+        Rejection::NotJson => malformed,
+        other => other,
+    })
+}
+
+/// Whether `value` is a string of base64url without padding (RFC 7515,
+/// section 2) that encodes one octet or more.
+fn is_base64url(value: &Value) -> bool {
+    matches!(value, Value::String(text) if encodes_octets(text.as_bytes(), b'-', b'_'))
+}
+
+/// Whether `value` is a string of base64 with its padding (RFC 4648,
+/// section 4) that encodes one octet or more.
+fn is_base64(value: &Value) -> bool {
+    let Value::String(text) = value else {
+        return false;
+    };
+    let text = text.as_bytes();
+    let digits = match text {
+        [digits @ .., b'=', b'='] if digits.len() % 4 == 2 => digits,
+        [digits @ .., b'='] if digits.len() % 4 == 3 => digits,
+        digits if digits.len() % 4 == 0 => digits,
+        _ => return false,
+    };
+    encodes_octets(digits, b'+', b'/')
+}
+
+/// Whether `digits` are base64 digits, with `d62` and `d63` for the values
+/// 62 and 63, that encode one octet or more and leave no bit over: what
+/// the base64 crate's decoders take, without the decoded copy.
+fn encodes_octets(digits: &[u8], d62: u8, d63: u8) -> bool {
+    let value = |digit: u8| match digit {
+        b'A'..=b'Z' => Some(digit - b'A'),
+        b'a'..=b'z' => Some(digit - b'a' + 26),
+        b'0'..=b'9' => Some(digit - b'0' + 52),
+        _ if digit == d62 => Some(62),
+        _ if digit == d63 => Some(63),
+        _ => None,
+    };
+    let Some((&last, rest)) = digits.split_last() else {
+        return false;
+    };
+    // The last digit of a group of two carries four unused bits, and of a
+    // group of three two: they must be zero.
+    let unused = match digits.len() % 4 {
+        0 => 0,
+        2 => 0b1111,
+        3 => 0b11,
+        _ => return false,
+    };
+    rest.iter().all(|&digit| value(digit).is_some())
+        && value(last).is_some_and(|last| last & unused == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use proptest::prelude::{any, prop_assert, prop_assert_eq, proptest};
+    use serde_json::json;
+
+    use super::*;
+
+    const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+
+    // The URLs of the x5u cases.
+    const CHAIN_URL: &str = "https://example.com/chain.pem";
+    const UPPER_URL: &str = "HTTPS://example.com/chain.pem";
+    const PLAIN_URL: &str = "http://example.com/chain.pem";
+    const HOST_URL: &str = "https://example.com/";
+    const NO_HOST_URL: &str = "https://";
+
+    fn b64(bytes: &[u8]) -> String {
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    fn protected(header: &Value) -> String {
+        b64(header.to_string().as_bytes())
+    }
+
+    fn chain() -> Value {
+        json!([STANDARD.encode(b"a certificate")])
+    }
+
+    /// A Signature Object as core-05 Appendix B.6 writes one: `alg` in the
+    /// protected header, `x5c` and `uuid` in `header`.
+    fn signature() -> Value {
+        json!({
+            "header": {"x5c": chain(), "uuid": ID},
+            "protected": protected(&json!({"alg": "RS256"})),
+            "signature": b64(b"a signature"),
+        })
+    }
+
+    /// `signature()` with `member` set to `value`, or removed for `None`.
+    fn signature_with(member: &str, value: Option<Value>) -> Value {
+        let mut entry = signature();
+        let object = entry.as_object_mut().expect("an object");
+        match value {
+            Some(value) => object.insert(member.to_owned(), value),
+            None => object.remove(member),
+        };
+        entry
+    }
+
+    const EVERY_SYNTAX: [Syntax; 3] = [Syntax::V04, Syntax::V05, Syntax::Undeclared];
+
+    /// The uuids of `entry`'s headers, once it is judged as the signature
+    /// of a vCon of `syntax`.
+    fn checked(entry: &Value, syntax: Syntax) -> Result<Vec<Value>, Rejection> {
+        let mut uuids = Vec::new();
+        let mut profile = Profile::default();
+        check_signature(entry, &mut profile, &mut uuids)?;
+        profile.judge(syntax).map(|()| uuids)
+    }
+
+    /// The same refusal in each of the three.
+    fn refused(rule: Rejection) -> [Result<(), Rejection>; 3] {
+        EVERY_SYNTAX.map(|_| Err(rule.clone()))
+    }
+
+    /// What `entry` is answered with as the signature of a 0.4.0 vCon, of a
+    /// 0.5.0 one, and of one that does not say its version.
+    fn by_syntax(entry: &Value) -> [Result<(), Rejection>; 3] {
+        EVERY_SYNTAX.map(|syntax| checked(entry, syntax).map(|_| ()))
+    }
+
+    #[test]
+    fn the_syntax_is_read_from_the_vcon_member() {
+        let cases = [
+            (json!({"vcon": "0.4.0"}), Syntax::V04),
+            (json!({"vcon": "0.5.0"}), Syntax::V05),
+            (json!({}), Syntax::Undeclared),
+            (json!({"vcon": "0.3.0"}), Syntax::Undeclared),
+            (json!({"vcon": 0.5}), Syntax::Undeclared),
+            (json!({"sessions": []}), Syntax::Undeclared),
+        ];
+        for (vcon, syntax) in cases {
+            assert_eq!(
+                Syntax::of(vcon.as_object().expect("an object")),
+                syntax,
+                "{vcon}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_signature_object_of_both_profiles_is_taken_in_every_version() {
+        let cases = [
+            (
+                "alg protected, x5c in header (core-05 B.6)",
+                signature(),
+                vec![json!(ID)],
+            ),
+            (
+                "alg in header, cty protected (core-04 5.2.2)",
+                json!({
+                    "header": {"alg": "RS256", "x5c": chain(), "uuid": ID},
+                    "protected": protected(&json!({"cty": "application/vcon"})),
+                    "signature": b64(b"s"),
+                }),
+                vec![json!(ID)],
+            ),
+            (
+                "x5u instead of x5c",
+                signature_with("header", Some(json!({"x5u": CHAIN_URL}))),
+                vec![],
+            ),
+            (
+                "x5c and x5u",
+                signature_with("header", Some(json!({"x5c": chain(), "x5u": UPPER_URL}))),
+                vec![],
+            ),
+            (
+                "other JWS parameters",
+                signature_with(
+                    "header",
+                    Some(json!({"x5c": chain(), "kid": "key-1", "x5t#S256": "abc"})),
+                ),
+                vec![],
+            ),
+            (
+                "a uuid in the protected header is read too",
+                json!({
+                    "header": {"x5c": chain()},
+                    "protected": protected(&json!({"alg": "RS256", "uuid": ID})),
+                    "signature": b64(b"s"),
+                }),
+                vec![json!(ID)],
+            ),
+        ];
+        for (what, entry, uuids) in cases {
+            for syntax in EVERY_SYNTAX {
+                assert_eq!(
+                    checked(&entry, syntax),
+                    Ok(uuids.clone()),
+                    "{what}, {syntax:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_version_has_its_own_rules() {
+        let in_header = json!({"alg": "RS256", "x5c": chain()});
+        let unsecured = json!({"alg": "none", "x5c": chain()});
+        let cases = [
+            (
+                "no protected member, which core-04 5.2.1 asks for",
+                json!({"header": in_header, "signature": b64(b"s")}),
+                [Err(Rejection::BadJws), Ok(()), Ok(())],
+            ),
+            (
+                "an empty protected member, which core-05 6.2.1 forbids",
+                json!({"header": in_header, "protected": "", "signature": b64(b"s")}),
+                [Ok(()), Err(Rejection::BadJws), Ok(())],
+            ),
+            (
+                "a protected member of an object with no parameter",
+                json!({
+                    "header": in_header,
+                    "protected": protected(&json!({})),
+                    "signature": b64(b"s"),
+                }),
+                [Ok(()), Err(Rejection::BadJws), Ok(())],
+            ),
+            (
+                "alg none, which core-05 6.2.2 forbids, with its signature of no octets",
+                json!({
+                    "header": {"x5c": chain()},
+                    "protected": protected(&json!({"alg": "none"})),
+                    "signature": "",
+                }),
+                [Ok(()), Err(Rejection::AlgNone), Ok(())],
+            ),
+            (
+                "alg None in header",
+                json!({
+                    "header": {"alg": "None", "x5c": chain()},
+                    "protected": protected(&json!({"typ": "JWT"})),
+                    "signature": b64(b"s"),
+                }),
+                [Ok(()), Err(Rejection::AlgNone), Ok(())],
+            ),
+            (
+                "alg in both headers with one value, as core-04 A.6 has it",
+                json!({
+                    "header": in_header,
+                    "protected": protected(&json!({"alg": "RS256"})),
+                    "signature": b64(b"s"),
+                }),
+                [Ok(()), Err(Rejection::RepeatedHeaderParameter), Ok(())],
+            ),
+            (
+                "x5c and uuid in both headers with one value",
+                json!({
+                    "header": {"x5c": chain(), "uuid": ID},
+                    "protected": protected(&json!({"alg": "RS256", "x5c": chain(), "uuid": ID})),
+                    "signature": b64(b"s"),
+                }),
+                [Ok(()), Err(Rejection::RepeatedHeaderParameter), Ok(())],
+            ),
+            (
+                "alg none and no protected member: a rule of each version",
+                json!({"header": unsecured, "signature": ""}),
+                refused(Rejection::AlgNone),
+            ),
+            (
+                "an empty protected member and alg none: two rules of core-05",
+                json!({"header": unsecured, "protected": "", "signature": ""}),
+                [Ok(()), Err(Rejection::BadJws), Ok(())],
+            ),
+        ];
+        for (what, entry, expected) in cases {
+            assert_eq!(by_syntax(&entry), expected, "{what}");
+        }
+    }
+
+    #[test]
+    fn the_rules_of_one_version_hold_across_signatures() {
+        // One signature only core-04 takes and one only core-05 takes: no
+        // version takes both, whatever the vCon says.
+        let only_v04 = json!({
+            "header": {"alg": "RS256", "x5c": chain()},
+            "protected": "",
+            "signature": b64(b"s"),
+        });
+        let only_v05 = json!({
+            "header": {"alg": "RS256", "x5c": chain()},
+            "signature": b64(b"s"),
+        });
+        for (what, first, second, refusal) in [
+            ("core-04 first", &only_v04, &only_v05, Rejection::BadJws),
+            ("core-05 first", &only_v05, &only_v04, Rejection::BadJws),
+        ] {
+            let mut profile = Profile::default();
+            let mut uuids = Vec::new();
+            assert_eq!(
+                check_signature(first, &mut profile, &mut uuids),
+                Ok(()),
+                "{what}: one version still takes the first signature"
+            );
+            assert_eq!(
+                check_signature(second, &mut profile, &mut uuids),
+                Err(refusal),
+                "{what}: no version takes both"
+            );
+        }
+    }
+
+    #[test]
+    fn a_signature_object_without_its_members_is_refused() {
+        let cases = [
+            ("not an object", json!("x")),
+            ("no header", signature_with("header", None)),
+            (
+                "header not an object",
+                signature_with("header", Some(json!([]))),
+            ),
+            ("no signature", signature_with("signature", None)),
+            (
+                "signature not a string",
+                signature_with("signature", Some(json!(1))),
+            ),
+            (
+                "signature of no octets under an algorithm that makes some",
+                signature_with("signature", Some(json!(""))),
+            ),
+            (
+                "signature padded",
+                signature_with("signature", Some(json!("cw=="))),
+            ),
+            (
+                "signature in the standard alphabet",
+                signature_with("signature", Some(json!("+/+/"))),
+            ),
+            (
+                "protected not a string",
+                signature_with("protected", Some(json!({}))),
+            ),
+            (
+                "protected not base64url",
+                signature_with("protected", Some(json!("%"))),
+            ),
+            (
+                "protected not JSON",
+                signature_with("protected", Some(json!(b64(b"alg=RS256")))),
+            ),
+            (
+                "protected an array",
+                signature_with("protected", Some(json!(protected(&json!(["alg"]))))),
+            ),
+            (
+                "alg not a string",
+                signature_with("protected", Some(json!(protected(&json!({"alg": 1}))))),
+            ),
+            (
+                "alg empty",
+                signature_with("protected", Some(json!(protected(&json!({"alg": ""}))))),
+            ),
+        ];
+        for (what, entry) in cases {
+            assert_eq!(by_syntax(&entry), refused(Rejection::BadJws), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_protected_header_is_parsed_as_a_body_is() {
+        let repeated = signature_with(
+            "protected",
+            Some(json!(b64(br#"{"alg": "RS256", "alg": "none"}"#))),
+        );
+        assert_eq!(
+            by_syntax(&repeated),
+            refused(Rejection::DuplicateKey),
+            "a protected header that repeats a name could mean two algorithms"
+        );
+    }
+
+    #[test]
+    fn alg_is_in_a_header_in_every_version() {
+        let cases = [
+            (
+                "alg in neither header",
+                json!({
+                    "header": {"x5c": chain()},
+                    "protected": protected(&json!({"cty": "application/vcon"})),
+                    "signature": b64(b"s"),
+                }),
+            ),
+            (
+                "alg absent from header with no protected header",
+                json!({"header": {"x5c": chain()}, "signature": b64(b"s")}),
+            ),
+        ];
+        for (what, entry) in cases {
+            assert_eq!(
+                by_syntax(&entry),
+                refused(Rejection::MissingAlgorithm),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_in_both_headers_with_two_values_is_refused_in_every_version() {
+        let cases = [
+            (
+                "alg",
+                json!({
+                    "header": {"alg": "ES256", "x5c": chain()},
+                    "protected": protected(&json!({"alg": "RS256"})),
+                    "signature": b64(b"s"),
+                }),
+            ),
+            (
+                "alg, one of them none",
+                json!({
+                    "header": {"alg": "none", "x5c": chain()},
+                    "protected": protected(&json!({"alg": "RS256"})),
+                    "signature": b64(b"s"),
+                }),
+            ),
+            (
+                "x5c",
+                json!({
+                    "header": {"x5c": chain()},
+                    "protected": protected(
+                        &json!({"alg": "RS256", "x5c": [STANDARD.encode(b"another")]})
+                    ),
+                    "signature": b64(b"s"),
+                }),
+            ),
+            (
+                "uuid, in another case of its letters",
+                json!({
+                    "header": {"x5c": chain(), "uuid": ID},
+                    "protected": protected(&json!({"alg": "RS256", "uuid": ID.to_uppercase()})),
+                    "signature": b64(b"s"),
+                }),
+            ),
+        ];
+        for (what, entry) in cases {
+            assert_eq!(
+                by_syntax(&entry),
+                refused(Rejection::RepeatedHeaderParameter),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_header_carries_a_well_formed_chain() {
+        let with_header = |header: Value| signature_with("header", Some(header));
+        let missing = [
+            ("neither x5c nor x5u", with_header(json!({"uuid": ID}))),
+            (
+                "x5c in the protected header only",
+                json!({
+                    "header": {"uuid": ID},
+                    "protected": protected(&json!({"alg": "RS256", "x5c": chain()})),
+                    "signature": b64(b"s"),
+                }),
+            ),
+            (
+                "x5u in the protected header only",
+                json!({
+                    "header": {"kid": "key-1"},
+                    "protected": protected(
+                        &json!({"alg": "RS256", "x5u": CHAIN_URL})
+                    ),
+                    "signature": b64(b"s"),
+                }),
+            ),
+        ];
+        for (what, entry) in missing {
+            assert_eq!(
+                by_syntax(&entry),
+                refused(Rejection::MissingChain),
+                "{what}"
+            );
+        }
+        let bad = [
+            ("x5c empty", with_header(json!({"x5c": []}))),
+            (
+                "x5c not an array",
+                with_header(json!({"x5c": STANDARD.encode(b"c")})),
+            ),
+            ("x5c of a number", with_header(json!({"x5c": [1]}))),
+            ("x5c of an empty string", with_header(json!({"x5c": [""]}))),
+            (
+                "x5c not base64",
+                with_header(json!({"x5c": ["a certificate"]})),
+            ),
+            (
+                "x5c in base64url, which RFC 7515 4.1.6 excludes",
+                with_header(json!({"x5c": ["-_-_"]})),
+            ),
+            (
+                "x5c without its padding",
+                with_header(json!({"x5c": ["Yw"]})),
+            ),
+            (
+                "a later certificate malformed",
+                with_header(json!({"x5c": [STANDARD.encode(b"c"), "?"]})),
+            ),
+            ("x5u over http", with_header(json!({"x5u": PLAIN_URL}))),
+            ("x5u with no host", with_header(json!({"x5u": NO_HOST_URL}))),
+            ("x5u not a string", with_header(json!({"x5u": [HOST_URL]}))),
+            (
+                "x5u over http beside a good x5c",
+                with_header(json!({"x5c": chain(), "x5u": PLAIN_URL})),
+            ),
+            (
+                "x5u over http in the protected header",
+                json!({
+                    "header": {"x5c": chain()},
+                    "protected": protected(
+                        &json!({"alg": "RS256", "x5u": PLAIN_URL})
+                    ),
+                    "signature": b64(b"s"),
+                }),
+            ),
+        ];
+        for (what, entry) in bad {
+            assert_eq!(by_syntax(&entry), refused(Rejection::BadChain), "{what}");
+        }
+    }
+
+    /// An encrypted vCon as core-05 Appendix B.7 writes one: `alg` and
+    /// `enc` in the protected header, `uuid` and `cty` in `unprotected`, a
+    /// recipient with its key only.
+    fn jwe() -> Value {
+        json!({
+            "protected": protected(&json!({"alg": "RSA-OAEP", "enc": "A256CBC-HS512"})),
+            "unprotected": {"uuid": ID, "cty": "application/vcon"},
+            "recipients": [{"encrypted_key": b64(b"a key")}],
+            "iv": b64(b"an iv"),
+            "ciphertext": b64(b"a signed vCon"),
+            "tag": b64(b"a tag"),
+        })
+    }
+
+    fn jwe_with(member: &str, value: Option<Value>) -> Value {
+        let mut body = jwe();
+        let object = body.as_object_mut().expect("an object");
+        match value {
+            Some(value) => object.insert(member.to_owned(), value),
+            None => object.remove(member),
+        };
+        body
+    }
+
+    /// A JWE with these headers and one recipient for each of `recipients`.
+    fn jwe_headers(shared: Option<Value>, unprotected: Value, recipients: &[Value]) -> Value {
+        let mut body = jwe_with("unprotected", Some(unprotected));
+        let object = body.as_object_mut().expect("an object");
+        match shared {
+            Some(header) => object.insert("protected".to_owned(), json!(protected(&header))),
+            None => object.remove("protected"),
+        };
+        object.insert("recipients".to_owned(), json!(recipients));
+        body
+    }
+
+    fn encrypted(body: &Value) -> Result<(), Rejection> {
+        check_encrypted(body.as_object().expect("an object"))
+    }
+
+    #[test]
+    fn an_encrypted_vcon_of_the_profile_is_taken() {
+        let key = json!(b64(b"k"));
+        let cases = [
+            ("alg and enc protected (B.7)", jwe()),
+            (
+                "enc in unprotected, alg in each recipient header (the core-04 layout)",
+                jwe_headers(
+                    None,
+                    json!({"uuid": ID, "enc": "A256CBC-HS512"}),
+                    &[
+                        json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": key}),
+                        json!({"header": {"alg": "RSA-OAEP-256", "kid": "b"}, "encrypted_key": key}),
+                    ],
+                ),
+            ),
+            (
+                "alg and enc in unprotected, a recipient with no member",
+                jwe_headers(
+                    None,
+                    json!({"uuid": ID, "alg": "dir", "enc": "A256GCM"}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "enc protected, alg in unprotected",
+                jwe_headers(
+                    Some(json!({"enc": "A256GCM"})),
+                    json!({"alg": "RSA-OAEP"}),
+                    &[json!({"header": {"kid": "a"}, "encrypted_key": key})],
+                ),
+            ),
+            ("aad", jwe_with("aad", Some(json!(b64(b"more"))))),
+        ];
+        for (what, body) in cases {
+            assert_eq!(encrypted(&body), Ok(()), "{what}");
+        }
+    }
+
+    #[test]
+    fn an_encrypted_vcon_without_its_members_is_refused() {
+        let mut cases = vec![
+            ("no unprotected".to_owned(), jwe_with("unprotected", None)),
+            (
+                "unprotected not an object".to_owned(),
+                jwe_with("unprotected", Some(json!("x"))),
+            ),
+            (
+                "recipients empty".to_owned(),
+                jwe_with("recipients", Some(json!([]))),
+            ),
+            (
+                "recipients not an array".to_owned(),
+                jwe_with("recipients", Some(json!({}))),
+            ),
+            (
+                "a recipient not an object".to_owned(),
+                jwe_with("recipients", Some(json!([{}, 1]))),
+            ),
+            (
+                "a recipient header not an object".to_owned(),
+                jwe_with("recipients", Some(json!([{"header": "x"}]))),
+            ),
+            (
+                "an encrypted_key that is empty, which must be absent".to_owned(),
+                jwe_with("recipients", Some(json!([{"encrypted_key": ""}]))),
+            ),
+            (
+                "an encrypted_key not base64url".to_owned(),
+                jwe_with("recipients", Some(json!([{"encrypted_key": "a key"}]))),
+            ),
+            (
+                "protected empty".to_owned(),
+                jwe_with("protected", Some(json!(""))),
+            ),
+            (
+                "protected not JSON".to_owned(),
+                jwe_with("protected", Some(json!(b64(b"x")))),
+            ),
+            (
+                "aad not base64url".to_owned(),
+                jwe_with("aad", Some(json!("="))),
+            ),
+            (
+                "aad not a string".to_owned(),
+                jwe_with("aad", Some(json!(1))),
+            ),
+            (
+                "enc not a string".to_owned(),
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": 1})),
+                    json!({}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "alg empty".to_owned(),
+                jwe_headers(
+                    Some(json!({"alg": "", "enc": "A256GCM"})),
+                    json!({}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "a recipient's alg not a string".to_owned(),
+                jwe_headers(
+                    Some(json!({"enc": "A256GCM"})),
+                    json!({}),
+                    &[json!({"header": {"alg": ["RSA-OAEP"]}})],
+                ),
+            ),
+        ];
+        for member in ["iv", "ciphertext", "tag"] {
+            for (how, value) in [
+                ("absent", None),
+                ("not a string", Some(json!(1))),
+                ("empty", Some(json!(""))),
+                ("not base64url", Some(json!("x"))),
+            ] {
+                cases.push((format!("{member} {how}"), jwe_with(member, value)));
+            }
+        }
+        for (what, body) in cases {
+            assert_eq!(encrypted(&body), Err(Rejection::BadJwe), "{what}");
+        }
+    }
+
+    #[test]
+    fn alg_and_enc_are_each_in_a_permitted_header() {
+        let key = json!(b64(b"k"));
+        let cases = [
+            (
+                "no enc",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP"})),
+                    json!({"uuid": ID}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "enc in a recipient header only, which is not the same for all",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP"})),
+                    json!({"uuid": ID}),
+                    &[json!({"header": {"enc": "A256GCM"}, "encrypted_key": key})],
+                ),
+            ),
+            (
+                "no alg",
+                jwe_headers(
+                    Some(json!({"enc": "A256GCM"})),
+                    json!({"uuid": ID}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "alg in the header of one recipient of two",
+                jwe_headers(
+                    None,
+                    json!({"enc": "A256GCM"}),
+                    &[
+                        json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": key}),
+                        json!({"header": {"kid": "b"}, "encrypted_key": key}),
+                    ],
+                ),
+            ),
+            (
+                "alg in one recipient header, the other with no header",
+                jwe_headers(
+                    None,
+                    json!({"enc": "A256GCM"}),
+                    &[
+                        json!({"encrypted_key": key}),
+                        json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": key}),
+                    ],
+                ),
+            ),
+        ];
+        for (what, body) in cases {
+            assert_eq!(encrypted(&body), Err(Rejection::MissingAlgorithm), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_two_jwe_headers_with_two_values_is_refused() {
+        let key = json!(b64(b"k"));
+        let cases = [
+            (
+                "enc protected and unprotected",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": "A256GCM"})),
+                    json!({"enc": "A256CBC-HS512"}),
+                    &[json!({})],
+                ),
+            ),
+            (
+                "enc unprotected and in a recipient header",
+                jwe_headers(
+                    None,
+                    json!({"alg": "RSA-OAEP", "enc": "A256GCM"}),
+                    &[json!({"header": {"enc": "A256CBC-HS512"}})],
+                ),
+            ),
+            (
+                "alg protected and in the second recipient's header",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": "A256GCM"})),
+                    json!({}),
+                    &[
+                        json!({"encrypted_key": key}),
+                        json!({"header": {"alg": "RSA-OAEP-256"}, "encrypted_key": key}),
+                    ],
+                ),
+            ),
+            (
+                "another parameter in two headers",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": "A256GCM", "cty": "application/vcon"})),
+                    json!({"cty": "application/vcon+gzip"}),
+                    &[json!({})],
+                ),
+            ),
+        ];
+        for (what, body) in cases {
+            assert_eq!(
+                encrypted(&body),
+                Err(Rejection::RepeatedHeaderParameter),
+                "{what}"
+            );
+        }
+    }
+
+    /// The version of the vCon inside cannot be read, so what core-05
+    /// Appendix A.1 lets a reader take of a 0.4.0 vCon is taken.
+    #[test]
+    fn a_name_in_two_jwe_headers_with_one_value_is_taken() {
+        let key = json!(b64(b"k"));
+        let cases = [
+            (
+                "enc in all three, as the core-04 example A.7 has it",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": "A256CBC-HS512"})),
+                    json!({"uuid": ID, "enc": "A256CBC-HS512"}),
+                    &[json!({"header": {"enc": "A256CBC-HS512"}, "encrypted_key": key})],
+                ),
+            ),
+            (
+                "alg protected and in each recipient's header",
+                jwe_headers(
+                    Some(json!({"alg": "RSA-OAEP", "enc": "A256GCM"})),
+                    json!({}),
+                    &[json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": key})],
+                ),
+            ),
+        ];
+        for (what, body) in cases {
+            assert_eq!(encrypted(&body), Ok(()), "{what}");
+        }
+    }
+
+    #[test]
+    fn two_recipients_may_carry_the_same_name() {
+        let key = json!(b64(b"k"));
+        let body = jwe_headers(
+            None,
+            json!({"enc": "A256GCM"}),
+            &[
+                json!({"header": {"alg": "RSA-OAEP", "kid": "a"}, "encrypted_key": key}),
+                json!({"header": {"alg": "RSA-OAEP-256", "kid": "b"}, "encrypted_key": key}),
+            ],
+        );
+        assert_eq!(
+            encrypted(&body),
+            Ok(()),
+            "each recipient has its own header; only a shared header is compared with it"
+        );
+    }
+
+    proptest! {
+        /// The digit checks take exactly what the base64 crate's decoders
+        /// take, less the empty string.
+        #[test]
+        fn the_digit_checks_agree_with_the_decoders(text in "[A-Za-z0-9+/_=-]{0,9}") {
+            let value = json!(text.as_str());
+            prop_assert_eq!(
+                is_base64url(&value),
+                URL_SAFE_NO_PAD.decode(&text).is_ok_and(|octets| !octets.is_empty()),
+                "base64url {}", text
+            );
+            prop_assert_eq!(
+                is_base64(&value),
+                STANDARD.decode(&text).is_ok_and(|octets| !octets.is_empty()),
+                "base64 {}", text
+            );
+        }
+
+        #[test]
+        fn every_encoding_of_octets_is_taken(octets in proptest::collection::vec(any::<u8>(), 1..64)) {
+            prop_assert!(
+                is_base64url(&json!(URL_SAFE_NO_PAD.encode(&octets))),
+                "base64url of {:?}", octets
+            );
+            prop_assert!(
+                is_base64(&json!(STANDARD.encode(&octets))),
+                "base64 of {:?}", octets
+            );
+        }
+    }
+}
