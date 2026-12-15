@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/release_list.py: the one list of the releases whose data
 this build must open, read from scripts/docs-test-pins.txt, and the parts
 of the docs written from it and from the fixtures.

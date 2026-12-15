@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Refuses a commit message that names an AI tool, holds personal data or
 # carries private design-document ids. Every line is scanned, those that
 # start with # too: git commit -m and -F keep them (cleanup mode

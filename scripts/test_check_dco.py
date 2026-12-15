@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_dco.py: the DCO sign-off rule for a pull request's
 commits, and the commit-msg hook's refusal of a message without one.
 

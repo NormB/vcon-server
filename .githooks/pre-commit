@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Refuses a commit whose staged changes name an AI tool, hold personal data,
 # carry private design-document ids or exports, or fail fmt, the style check,
 # clippy, rustdoc, the release build or the scripts' own tests.

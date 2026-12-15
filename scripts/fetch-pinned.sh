@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # fetch-pinned.sh: put the pinned bytes of one file at a destination.
 #
 #   fetch-pinned.sh --url URL --sha256 HEX --dest FILE

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests scripts/hook-decoy.sh: inside the commit hook, the tests run with
 # git's GIT_* variables pointed at a decoy repository, and `isolated` refuses,
 # by name, a test that changed it. Backlog TEST-GIT-ENV-LEAK-NOT-GATED: on

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Starts the PostgreSQL servers the PostgreSQL catalog's tests run against
 # (crates/vcon-server/src/backend/postgres/tests.rs), in containers, and
 # removes them.

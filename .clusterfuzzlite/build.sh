@@ -1,4 +1,6 @@
 #!/bin/bash -eu
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Builds every fuzz target for ClusterFuzzLite. It runs inside the builder
 # image, which sets $SRC, $OUT and the sanitizer flags.
 cd "$SRC/vcon-server/fuzz"

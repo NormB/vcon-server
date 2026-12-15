@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Version 1 of the catalog schema, applied by `vcon-server migrate` as
 -- vcon_owner in one transaction.
 --

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The one list of the releases whose data this build must open, and the
 parts of the docs written from it.
 

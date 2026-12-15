@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_test_names.py: a Python test module must not define
 a class, or a method within one class, under a name it already used,
 since the later definition silently replaces the earlier one.

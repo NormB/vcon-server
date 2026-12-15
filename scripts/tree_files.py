@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The files a check of the tree reads.
 
 A check run from a checkout reads git's tracked files. The commit hook runs

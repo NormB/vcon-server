@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_changelog.py: the shape of a changelog entry.
 
 Run with: python3 -I scripts/test_check_changelog.py

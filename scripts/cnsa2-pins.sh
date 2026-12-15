@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # The pinned sources of the cnsa2 TLS profile's outside tools, read by
 # scripts/make-cnsa2-fixtures.sh and scripts/cnsa2-interop-wolfssl.sh.
 # Sourced, not run.

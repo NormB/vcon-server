@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // A masked vCon is revealed a part at a time: parties, subject, dialog,
 // analysis or links, each by a read of its own that the audit log records.
 // Links are text that is never loaded; a download is a recorded read.

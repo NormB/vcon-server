@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/hook_stamp.py: the commit hook's pass stamps, keyed on the
 staged tree, the running hook, this script, the tools and the environment
 that can change a verdict.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Write the on-disk format fixtures: a data directory made by each released
 binary, for crates/vcon-server/tests/formats.rs to open with this build.
 

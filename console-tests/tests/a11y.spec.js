@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The console meets WCAG 2.2 AA: axe-core's rules on every view, in light
 // and dark, on a phone and a desktop, and what axe cannot see: keyboard
 // use, where focus goes, a visible focus ring and no sideways scrolling.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Prints the tests to run in the quick slot before a commit that touches PATHS.
 
     python3 -I scripts/tests_for_paths.py [--format text|commands|chain|names|json] [--everywhere] PATH...

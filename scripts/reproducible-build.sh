@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Builds the vcon-server release binary so that one commit gives the same
 # bytes wherever it is built, and checks that it does.
 #

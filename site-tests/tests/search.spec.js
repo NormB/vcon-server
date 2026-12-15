@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The docs search: labeled, reachable by keyboard, and its outcome is a
 // status message a screen reader announces without moving focus (WCAG 4.1.3).
 // The search index is the site's largest file by far, so a page fetches it

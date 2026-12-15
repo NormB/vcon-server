@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the links of a built site without fetching anything.
 
 Every internal link (relative, root-relative, or an absolute URL on the

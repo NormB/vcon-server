@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs every client example in clients/ against a live vcon-server: a new
 # data directory, master key, certificate and tenant, a server on a
 # loopback port the kernel picks, and four keys: one with the write, read

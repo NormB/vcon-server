@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # The linker cargo uses for aarch64 Linux builds of this repository
 # (.cargo/config.toml): cc, told to link with the Rust toolchain's own lld
 # when the toolchain has one, and plain cc (GNU ld) when it does not.

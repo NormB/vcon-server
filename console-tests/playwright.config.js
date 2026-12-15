@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Run by scripts/test-console.sh, which starts the real server and passes
 // its address and an operator key in VCON_URL and VCON_OPERATOR_KEY.
 import { defineConfig } from "@playwright/test";

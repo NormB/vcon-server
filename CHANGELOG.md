@@ -194,6 +194,13 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [The vcon
     library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
 
+- **Every script, page and schema file names its licence and holder.**
+  - Effect: Python, shell, JavaScript, SQL, HTML, CSS and other source
+    files open with the SPDX lines the Rust files carry; a test refuses one
+    without.
+  - Limit: The CI image Dockerfiles, test fixtures and the two queries
+    copied from CodeQL carry none.
+
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
   new API.**
   - Effect: Sessions, events, `redacted_from`, `amended_from` and the empty

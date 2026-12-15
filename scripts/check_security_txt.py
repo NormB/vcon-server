@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the site's RFC 9116 security.txt, and that it is not near its Expires.
 
 The file is website/static/.well-known/security.txt and the site serves it at

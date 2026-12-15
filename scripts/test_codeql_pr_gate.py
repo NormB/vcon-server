@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/codeql_pr_gate.py: an Analyze job of codeql.yml passes only
 when code scanning processed the SARIF it uploaded and, on a pull request,
 the pull request's merge commit has no open CodeQL alert of the job's

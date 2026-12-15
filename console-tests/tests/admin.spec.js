@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The admin views for an operator key: tenants and their keys, each action
 // leaving the same admin-log record as the same request made to the API.
 import { randomUUID } from "node:crypto";

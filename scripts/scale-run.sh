@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs the scale harness against a fresh server: makes a data directory, a
 # master key, a CA and a server certificate, a tenant and a key, starts
 # `serve`, runs `vcon-scale run`, and deletes every file it made, the stored

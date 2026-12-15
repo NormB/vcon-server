@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The rule of the "CI success" job of .github/workflows/ci.yml.
 
 "CI success" is the one check of ci.yml that the main branch's ruleset has

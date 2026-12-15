@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/advertised_release.py: which release the site may name,
 when a deploy is held, what a read of the live site proves, and when a
 held deploy has waited too long.

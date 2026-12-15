@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/stage_site.py: the site publishes files that are built and
 tracked elsewhere (crates/vcon-server/openapi.json), and the site's builds
 copy each one into the website's static/ directory, so the repository holds

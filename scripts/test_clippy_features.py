@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/clippy_features.py: the commit hook and CI lint the same
 feature sets, the rows of .github/clippy-feature-sets.txt, each with
 warnings denied; a feature set linted anywhere else, a row CI never runs,

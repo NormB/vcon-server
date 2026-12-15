@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests the git hooks in a throwaway repository: each forbidden item, staged
 # or written in the commit message, must be refused; clean changes and the
 # reserved test values (RFC 2606 domains, 555-01xx numbers, RFC 5737 and

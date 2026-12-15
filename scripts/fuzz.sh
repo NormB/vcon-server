@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs the fuzz targets in fuzz/. One script, so CI, the planted-panic check
 # and a developer all run a target the same way.
 #

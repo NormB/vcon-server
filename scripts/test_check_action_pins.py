@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_action_pins.py: every `uses:` in the workflows and
 the composite actions is a local path in the repository, or an action or
 reusable workflow pinned by its full 40-hex commit with a `# v<version>`

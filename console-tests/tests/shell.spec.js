@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The console shell: signing in checks the key against the API, the key is
 // kept in page memory only, and a reload forgets it.
 import { test, expect, signIn, stored, nothingStored } from "./fixtures.js";

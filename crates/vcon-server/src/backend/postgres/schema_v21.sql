@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 21: the purpose and the signer of an audit record.
 --
 -- vcon.audit and vcon.admin_audit gain the four members a record has only

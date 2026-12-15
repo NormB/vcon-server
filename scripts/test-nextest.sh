@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests scripts/nextest.sh: it runs nextest only at the pinned version,
 # always with the repository's config (the per-test deadline) and never a
 # developer's own, and it installs only a download whose SHA-256 is the

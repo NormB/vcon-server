@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/ci_success.py: the "CI success" job of
 .github/workflows/ci.yml passes only when every other job of the workflow
 succeeded, and the workflow keeps every job under it.

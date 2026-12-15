@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Keeps the hook tests from re-running every script's own test per case.
 
 scripts/test-hooks.sh commits one change per case in a throwaway repository,

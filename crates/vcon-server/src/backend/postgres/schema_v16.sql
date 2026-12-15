@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 16: a tenant's row names the key-encryption key a key
 -- backend wrapped its tenant key under, and the registry's key row holds
 -- the registry root a key backend wrapped.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Every list says when it is loading, when it is empty and when it could
 // not be read, and a request that gets no answer is reported, not lost.
 import { randomUUID } from "node:crypto";

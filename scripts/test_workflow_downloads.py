@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_workflow_downloads.py: every step in the workflows,
 the composite actions and the shell scripts that downloads a toolchain or a
 tool does so with a bounded retry.

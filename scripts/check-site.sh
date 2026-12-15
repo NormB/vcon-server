@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Builds the website from website/ and checks what would be published:
 # the home page names the project and links to the repository, the custom
 # domain is vcon-server.com, every problem type has its built page, the

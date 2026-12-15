@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // What the console works out before it shows anything: times in UTC, the
 // server's masked view read and checked, the parts a Reveal shows and what
 // a refusal means. These run in Node, on the same file the server serves,

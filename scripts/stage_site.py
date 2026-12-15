@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Copies into a website directory's static/ the files the site publishes
 that are built and tracked elsewhere, so the repository holds one copy of
 each. Every build of the site runs it first: scripts/check-site.sh,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The home page, built and served by scripts/test-site.sh: what it shows,
 // and that it meets WCAG 2.2 AA (axe-core) in light and dark at the widths a
 // phone, a tablet and a desktop use, without scrolling sideways and without a

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 13: the database holds the claim of the bucket prefix.
 --
 -- A server that keeps its objects in a bucket binds the prefix to its

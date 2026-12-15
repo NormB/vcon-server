@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 19: each uuid's consent record.
 --
 -- vcon.vcon gains consent_sealed, the JSON of the uuid's consent record

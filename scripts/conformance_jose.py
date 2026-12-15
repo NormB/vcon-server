@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The JOSE of the conformance vectors, checked with jwcrypto.
 
   conformance_jose.py run [SUITE]

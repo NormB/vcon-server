@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that a release binary needs no glibc symbol version above the
 oldest glibc the release supports (the floor).
 

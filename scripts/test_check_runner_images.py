@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_runner_images.py: no workflow and no composite
 action names a floating runner image (a label that ends in -latest).
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The vcon-server console: a client of the HTTP API on this origin and
 // nothing more. The key the user signs in with lives in `token`, for this
 // page only: it is never written to browser storage, a cookie or the URL,

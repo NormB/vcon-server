@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_dependabot.py: every dependency file in the tree is
 covered by a .github/dependabot.yml entry of its ecosystem and directory,
 or is listed with a reason.

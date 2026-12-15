@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests that every CI step that runs a test suite ends before its job
 does, and that the PostgreSQL test step runs the memory sampler and keeps
 its samples.

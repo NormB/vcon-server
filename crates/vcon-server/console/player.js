@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The recording player of the vcon-server console. The console hands this
 // page one recording as bytes, in a message; the page plays it from a blob
 // it makes itself. It makes no request, keeps nothing in the browser and

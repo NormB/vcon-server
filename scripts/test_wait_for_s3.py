@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/wait-for-s3.sh: an object store is ready when it answers a
 signed request with 200, not when it first answers.
 

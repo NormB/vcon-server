@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Runs the live PostgreSQL suites before a push that needs them, and holds
 pre-push to their result.
 

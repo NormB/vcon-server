@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Pass stamps for the commit hook: a staged tree the hook has passed is not
 checked again.
 

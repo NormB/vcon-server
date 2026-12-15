@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/tree_files.py: the files a check of the tree reads, git's
 tracked ones in a repository, or every file under a directory that is none
 (the commit hook's copy of the staged files).

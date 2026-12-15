@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/contract_job.py, the advisory `Contract` job, and its
 workflow, .github/workflows/contract.yml.
 

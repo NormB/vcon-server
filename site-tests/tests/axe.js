@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The axe-core rules every page is held to, in one place.
 
 // Every WCAG 2.0, 2.1 and 2.2 rule at levels A and AA, plus axe's best

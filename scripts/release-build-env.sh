@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Prepares the release build container for scripts/reproducible-build.sh:
 # rustup, pinned by sha256, with the toolchain rust-toolchain.toml names.
 # The container is the CI image ci-release-build (AlmaLinux 9, glibc 2.34,

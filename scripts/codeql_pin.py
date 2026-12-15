@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Holds the CodeQL workflow to one pinned CodeQL bundle, analyzed on the
 whole tree.
 

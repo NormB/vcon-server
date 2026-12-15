@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Finds text that must never be committed.
 
 Reads lines of the form "<path>\t<text>" on standard input and prints one

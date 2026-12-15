@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the audit chain model with TLC: the translation is current, the
 model passes with the proposed fixes, the code as written fails on each
 finding, every witness of reachability fails, and every planted bug in a

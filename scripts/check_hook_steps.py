@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every script a workflow runs is run by a git hook too.
 
 A check that only CI runs reports a failure 10 to 30 minutes after the push,

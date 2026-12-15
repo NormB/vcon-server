@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_hook_steps.py: every script a workflow runs is run by
 a git hook too, or is listed in CI_ONLY with the reason it runs only in CI.
 

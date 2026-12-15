@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Run by scripts/test-site.sh, which builds the website, serves it on a free
 // local port and passes its address in SITE_URL.
 import { defineConfig } from "@playwright/test";

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_security_txt.py: the site's RFC 9116 security.txt is
 valid, names the project's report route, its own URL and policy, and is
 renewed before its Expires.

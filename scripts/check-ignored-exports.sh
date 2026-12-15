@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Checks that exports of the private design documents, and the private
 # spec and plan files (*.local.md), can never be staged: git must ignore
 # every such name, in every export format and in any directory, no tracked

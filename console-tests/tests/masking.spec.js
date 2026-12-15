@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // An opened vCon is masked first: the server's masked view, with counts and
 // masked parties, and the whole text only after Reveal, which reads it
 // again so the audit log holds one read_masked record for the summary and

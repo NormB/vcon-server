@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_release_build.py: the commit hook builds the libraries
 and binaries with no test target, so a feature that only a dev-dependency
 turns on is not unified into the build, and code that needs it is refused

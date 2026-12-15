@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that no Python test module defines a name twice in one scope.
 
 In Python a second `class Selection` or a second `def test_a` in the same

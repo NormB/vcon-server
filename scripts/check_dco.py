@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every commit of a pull request carries a DCO sign-off.
 
 The Developer Certificate of Origin (https://developercertificate.org/) is a

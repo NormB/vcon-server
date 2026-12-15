@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Draws the logo files from assets/brand/mark.svg.
 
 Writes the favicon (SVG and ICO), the Apple touch icon, the social preview

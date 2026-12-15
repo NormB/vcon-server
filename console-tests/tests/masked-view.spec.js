@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The console opens a vCon with the server's masked view
 // (`?view=masked`, src/masked.rs), so the browser receives no name, number,
 // subject or content until a Reveal asks for a part. The tenant view's

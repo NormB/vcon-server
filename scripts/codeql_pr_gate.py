@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Fails an Analyze job of .github/workflows/codeql.yml that code scanning
 did not judge: its SARIF not processed, or, on a pull request, an alert the
 pull request adds.

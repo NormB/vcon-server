@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The API schema fuzz: schemathesis against a live server, driven by the
 OpenAPI document that server serves.
 

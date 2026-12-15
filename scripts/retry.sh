@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # retry.sh <command> [args...]: runs the command until it succeeds, at most
 # RETRY_ATTEMPTS times (default 5), waiting RETRY_DELAY seconds (default
 # 10) after the first failure and twice as long after each later one. The

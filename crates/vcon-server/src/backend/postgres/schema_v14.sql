@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 14: a tenant's catalog records its writes under way.
 --
 -- A create or a replace seals the new version and writes its object to

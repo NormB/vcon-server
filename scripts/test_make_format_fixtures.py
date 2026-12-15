@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/make-format-fixtures.py: every step that turns its inputs
 into the pins it uses, the test master key, the configuration, the vCons,
 the versions a fixture must keep and the manifest.

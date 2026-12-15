@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The vCons view: list, read and store, and delete, each shown only to a
 // key whose scopes allow it; stored text is shown as text.
 import { randomUUID } from "node:crypto";

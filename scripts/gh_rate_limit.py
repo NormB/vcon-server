@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Waits out a spent GitHub API budget instead of failing on it.
 
     gh_rate_limit.py wait [--max SECONDS] [--margin SECONDS]

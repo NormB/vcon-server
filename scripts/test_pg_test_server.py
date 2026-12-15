@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """scripts/pg-test-server.sh labels what it starts, and `sweep` finds it again.
 
 PG-TEST-SERVER-UNLABELED-CONTAINERS: on 2026-11-27 a `start` whose `stop`

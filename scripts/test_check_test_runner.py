@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_test_runner.py: every test run in the commit hook and
 in the workflows has the per-test deadline, because each runs through
 cargo-nextest at the pinned version with .config/nextest.toml; the only

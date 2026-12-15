@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Holds the number of Rust files CodeQL extracts with errors to the number
 recorded here.
 

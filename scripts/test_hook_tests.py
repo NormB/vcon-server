@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/hook_tests.py: which pushes must run the hook tests that
 CI's "git hooks" job runs, read from the files those tests copy.
 

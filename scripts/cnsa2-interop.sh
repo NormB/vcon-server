@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # The cnsa2 TLS profile against outside TLS stacks: starts a vcon-server with
 # tls.profile = "cnsa2" on the loopback address, with the OpenSSL-made
 # ML-DSA-87 chain of crates/vcon-server/tests/data/cnsa2/openssl/, and

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests of scripts/jose_interop.py's rules, without jwcrypto.
 
 The check itself needs the packages of scripts/jose-requirements.txt and a

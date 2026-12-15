@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests scripts/retry.sh: a command that fails then succeeds is run again
 # until it succeeds; one that keeps failing is run exactly RETRY_ATTEMPTS
 # times and its exit code is kept; one that succeeds runs once.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that no workflow and no composite action names a floating runner
 image: a label that ends in -latest (ubuntu-latest, macos-latest,
 windows-latest), which GitHub moves to a new operating system release on a
