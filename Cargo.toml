@@ -49,3 +49,10 @@ allow_attributes_without_reason = "deny"
 # each would publish and refuses if one is missing or says publish = false.
 [workspace.metadata]
 published = ["vcon", "vcon-server"]
+
+# The builds cargo-mutants makes (scripts/mutants.sh): the test profile
+# without debugging information, which no mutant's verdict reads and which
+# is most of the time to link the server's test binary.
+[profile.mutants]
+inherits = "test"
+debug = "none"

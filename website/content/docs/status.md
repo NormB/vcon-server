@@ -645,6 +645,14 @@ release holds yet. Release 0.4.27 does not have these:
   buffers. CI runs them, and plants a fault for each to see it fail. See
   [proofs](@/docs/development.md#proofs) for the bounds and for what no
   proof covers.
+- **Mutation testing of the security-critical modules.**
+  `scripts/mutants.sh` runs cargo-mutants over the scope check and the
+  keys' rules, erasure, the sealing and wrapping of keys, signature
+  verification and the `vcon` library: it changes the code one place at a
+  time and lists each change no test notices. A workflow runs it each
+  Sunday and keeps the list; there is no floor, and the server's mutants
+  are judged by its unit tests alone. See
+  [mutation testing](@/docs/development.md#mutation-testing).
 
 - **`vcon-server convert`, and `vcon::migrate` in the library.** The
   command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as

@@ -145,6 +145,16 @@ cp "$src/crates/vcon-server/src/search.rs" crates/vcon-server/src/
     mkdir -p "$(dirname "$file")"
     cp "$src/$file" "$file"
   done
+# A stand-in for each file scripts/mutants-groups.txt names, which
+# scripts/test-mutants.sh holds that list to: the name is all it reads. A
+# file the fixture already has stays, and no module of the fixture names
+# the others, so they are not built.
+(cd "$src" && shopt -s globstar nullglob && printf '%s\n' $(grep -vE '^(#|$)' scripts/mutants-groups.txt | cut -f4)) \
+  | while read -r file; do
+    [ ! -e "$file" ] || continue
+    mkdir -p "$(dirname "$file")"
+    printf '//! A stand-in for a file the mutation testing groups name.\n' > "$file"
+  done
 mkdir -p contract
 cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json" \
   "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" \

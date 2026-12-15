@@ -790,6 +790,10 @@ jobs:
         # scripts/kani.sh with a stand-in for Kani; the proofs themselves
         # run in kani.yml.
         run: scripts/test-kani.sh
+      - name: Mutation testing runs at one version and fails only when its result would mislead
+        # scripts/mutants.sh with a stand-in for cargo-mutants; the mutants
+        # themselves are tested in mutants.yml.
+        run: scripts/test-mutants.sh
       - name: The commit hook and CI lint the same feature sets
         # One list, .github/clippy-feature-sets.txt: a feature set linted
         # here and not by the hook lets a lint fail first in CI.

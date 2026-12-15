@@ -549,6 +549,90 @@ To bump Kani, change `version` in `scripts/kani.sh`, the two hashes (see
 [pinned tool downloads](#pinned-tool-downloads)) and `toolchain`, which is
 the nightly the new bundle's `rust-toolchain-version` file names.
 
+## Mutation testing
+
+A test suite can run every line and still not check what the line
+computes. [cargo-mutants](https://mutants.rs/), version 27.1.0, measures
+that: it changes the code one place at a time (a function's body for a
+fixed value such as `Ok(())` or `true`, a `<` for a `<=`, a `&&` for a
+`||`), builds, and runs the tests. A change the tests fail on is caught. A
+change they pass on is a missed mutant: a place where the code could be
+wrong and no test would say so.
+
+`scripts/mutants-groups.txt` names the code it changes, the modules where
+a wrong answer lets a caller read or change what it may not, leaves data
+that was to be destroyed, or accepts what was to be refused:
+
+| Group | Code | Mutants | Judged by |
+| --- | --- | --- | --- |
+| `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 210 | the unit tests of `vcon-server` |
+| `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 227 | the unit tests of `vcon-server` |
+| `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 232 | the unit tests of `vcon-server` |
+| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 54 | the unit tests of `vcon-server` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 412 | every test of `vcon` |
+
+The counts are of 2026-12-14; `scripts/mutants.sh list <group>` prints
+today's.
+
+```sh
+cargo install --locked cargo-mutants --version 27.1.0
+scripts/mutants.sh list scope        # the mutants of one group; builds nothing
+scripts/mutants.sh run scope 0/50    # test a fiftieth of them
+scripts/mutants.sh summary target/mutants/scope-0-of-50
+```
+
+`scripts/mutants.sh install` installs the release's binary, checked by
+its sha256, on x86_64 Linux, the only one the release publishes. A run of
+a whole group takes hours: each mutant of `vcon-server` is a build of the
+crate and a run of its unit tests, about two minutes on the 14-core
+machine it was measured on.
+
+`.github/workflows/mutants.yml` runs every group each Sunday, and by hand
+(`gh workflow run mutants.yml`, with `-f group=scope -f shard=0/50` for a
+part of one group). It never runs on a pull request or a push. Each group
+is split over the jobs its line of `scripts/mutants-groups.txt` asks for,
+four jobs at a time. Each job writes its counts and its missed mutants to
+its summary. The last job, `Surviving mutants`, writes one table and one
+list for the whole run to its summary and keeps them for 90 days as the
+artifact `surviving-mutants` (`surviving-mutants.txt`, a mutant a line,
+and `surviving-mutants.md`). Each job's own artifact holds the diff of
+every mutant for 30 days.
+
+There is no floor: a run passes however many mutants are missed, and no
+check of a pull request reads the list. A job fails only when its result
+would mislead: the tests fail on the code as it is, cargo-mutants fails,
+or a job reaches five hours before every mutant was tested, in which case
+it still publishes what it found and the group needs more jobs.
+
+To read the list, take a line such as
+`crates/vcon-server/src/signature.rs:60:9: replace Alg::named -> Option<Alg> with None`,
+make that change, and ask which test should have failed. Then one of
+three is true. A test is missing: write it, see it fail on the mutant,
+and the mutant is caught from then on. The mutant is equivalent, a change
+that alters no answer (a bound no input reaches): leave it, or leave it
+out by an `exclude_re` line in `.cargo/mutants.toml` that says why. Or
+the tests that would catch it are not the ones that judged it, which is
+the first limit below.
+
+What the list does not say:
+
+- A missed mutant of `vcon-server` is one its unit tests miss. The
+  integration tests under `crates/vcon-server/tests/`, which drive the
+  server over HTTP, are not run on a mutant: a build and a run of them for
+  each of some 700 mutants would take days. One of them may catch a mutant
+  the list calls missed.
+- A caught mutant says a test fails, not that the test checks the right
+  thing.
+- The mutants are cargo-mutants' own: one change at a time, of the kinds
+  above. A fault that needs two changes, or a kind it does not make (a
+  wrong constant, a missing call), is not tried.
+- A mutant that does not build is unviable and says nothing. One that
+  makes the tests run more than five times their usual time is counted as
+  timed out, and listed apart.
+- The request pipeline (`api.rs`), the store, the catalogs and the rest of
+  `tenants/` are not mutated. The Kani proofs (`proofs.rs`) are left out:
+  no test build compiles them.
+
 ## Code style
 
 The Rust code follows the

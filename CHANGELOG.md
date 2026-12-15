@@ -81,6 +81,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Development](https://vcon-server.com/docs/development/#proofs)
 
+- **Mutation testing of the security-critical modules: `scripts/mutants.sh`.**
+  - Effect: A weekly run lists each change to the scope check, erasure,
+    key sealing, signatures and the `vcon` library that no test notices.
+  - Do: Run `gh workflow run mutants.yml`; read the `surviving-mutants`
+    artifact.
+  - Limit: No floor and no pull-request check; `vcon-server` mutants are
+    judged by its unit tests alone.
+  - Docs:
+    [Development](https://vcon-server.com/docs/development/#mutation-testing)
+
 ### Changed
 
 - **A tenant that requires a content check no longer stores encrypted vCons.**
