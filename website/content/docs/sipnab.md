@@ -5,6 +5,7 @@ weight = 46
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 [sipnab](https://github.com/NormB/sipnab) captures SIP and RTP, and writes

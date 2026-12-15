@@ -5,6 +5,7 @@ weight = 30
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 `vcon-server export parquet` writes a copy of one tenant's kept versions,

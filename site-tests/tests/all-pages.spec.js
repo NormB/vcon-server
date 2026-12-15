@@ -2,7 +2,9 @@
 // rules in light and dark on a phone and a desktop, and three AA criteria axe
 // does not test: reflow at 320 px (1.4.10), focus not obscured by the sticky
 // header (2.4.11), and anchor targets not scrolled under it. The home page
-// has its own, closer tests in home.spec.js.
+// has its own, closer tests in home.spec.js. Every page also shows the strip
+// on recording law on its first screen, and a page that carries the callout
+// shows it there too.
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { TAGS, describe } from "./axe.js";
@@ -13,6 +15,12 @@ async function sitemapPaths(request) {
   expect(paths.length, "the sitemap lists the docs and problem pages").toBeGreaterThan(20);
   return paths;
 }
+
+// The first screen of a laptop and of a phone, held upright.
+const FIRST_SCREENS = [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+];
 
 // The part of the viewport the site header covers: its bottom edge while it
 // is pinned (sticky or fixed) and on screen, else 0.
@@ -40,6 +48,78 @@ test("every page meets WCAG 2.2 AA in light and dark at 360 and 1440 px", async 
     }
   }
   expect(found, found.join("\n\n")).toEqual([]);
+});
+
+test("every page shows the strip on recording law first under the header, and links the page in the top navigation", async ({ page, request }) => {
+  test.setTimeout(10 * 60 * 1000);
+  // The page a wrong address gets is not in the sitemap.
+  const paths = [...(await sitemapPaths(request)), "/404.html"];
+  const found = [];
+  for (const size of FIRST_SCREENS) {
+    await page.setViewportSize(size);
+    for (const p of paths) {
+      await page.goto(p);
+      const problem = await page.evaluate(() => {
+        const main = document.querySelector("main");
+        const strip = main.querySelector(':scope > p.legal-strip[role="note"][aria-label="Recording law"]');
+        if (!strip) return "no strip in main";
+        if (strip !== main.firstElementChild) return "the strip is not the first thing in main";
+        const text = strip.textContent.replace(/\s+/g, " ").trim();
+        if (!/is regulated\. You are responsible for making sure yours is lawful: Recording law by jurisdiction\.$/.test(text)) {
+          return `the strip says: ${text}`;
+        }
+        if (!strip.querySelector('a[href$="/docs/recording-law/"]')) return "the strip does not link the page";
+        if (strip.querySelector("button")) return "the strip has a button";
+        const r = strip.getBoundingClientRect();
+        const header = document.querySelector("header.top").getBoundingClientRect();
+        if (scrollY !== 0 || r.top < header.bottom - 1 || r.bottom > innerHeight) {
+          return `the strip spans ${Math.round(r.top)} to ${Math.round(r.bottom)}, the header ends at ${Math.round(header.bottom)}, the screen at ${innerHeight}`;
+        }
+        if (Math.abs(r.width - document.documentElement.clientWidth) > 1) return `the strip is ${Math.round(r.width)} px wide`;
+        const nav = document.querySelector('nav.top-nav a[href$="/docs/recording-law/"]');
+        if (!nav || nav.textContent !== "Recording law") return "the top navigation does not link the page";
+        return null;
+      });
+      if (problem) found.push(`${p} at ${size.width} px: ${problem}`);
+    }
+  }
+  expect(found, found.join("\n")).toEqual([]);
+});
+
+test("a page that carries the callout on recording law shows it whole on the first screen, under its title", async ({ page, request }) => {
+  test.setTimeout(10 * 60 * 1000);
+  const paths = await sitemapPaths(request);
+  const found = [];
+  const carrying = new Set();
+  for (const size of FIRST_SCREENS) {
+    await page.setViewportSize(size);
+    for (const p of paths) {
+      await page.goto(p);
+      const callout = page.locator('article .legal-callout[role="note"]');
+      if ((await callout.count()) === 0) continue;
+      carrying.add(p);
+      const problem = await callout.evaluate((el) => {
+        const text = el.textContent.replace(/\s+/g, " ").trim();
+        if (!text.startsWith("Important Check that you may record and keep these conversations.")) return `it opens: ${text.slice(0, 80)}`;
+        if (!text.includes("you are responsible for determining") || !text.endsWith("It is not legal advice.")) return `it says: ${text}`;
+        if (!el.querySelector('a[href$="/docs/recording-law/"]')) return "it does not link the page";
+        const r = el.getBoundingClientRect();
+        const title = document.querySelector("article h1").getBoundingClientRect();
+        if (r.top < title.bottom - 1) return "it is above the page's title";
+        if (scrollY !== 0 || r.top < 0 || r.bottom > innerHeight) {
+          return `it spans ${Math.round(r.top)} to ${Math.round(r.bottom)} of a screen ${innerHeight} high`;
+        }
+        return null;
+      });
+      if (problem) found.push(`${p} at ${size.width} px: ${problem}`);
+    }
+  }
+  expect(found, found.join("\n")).toEqual([]);
+  // Which pages carry it is held by crates/vcon-server/tests/recording_law_docs.rs;
+  // here, that the pages a first visit reads are among them.
+  for (const p of ["/docs/install/", "/docs/getting-started/", "/docs/first-vcon/", "/docs/sipnab/"]) {
+    expect([...carrying], `${p} carries the callout`).toContain(p);
+  }
 });
 
 test("no page scrolls sideways at 320 px (WCAG 1.4.10 reflow)", async ({ page, request }) => {

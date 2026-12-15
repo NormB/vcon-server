@@ -30,6 +30,14 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
 
+- **The notice on recording law opens every page of the site and the README.**
+  - Effect: It stands above the home page's hero, in a strip and the top
+    navigation of every page, and in an alert block of the README.
+  - Do: Read it before you store conversations; each page that stores,
+    copies or moves them repeats it under its title.
+  - Docs: [Recording and data-protection
+    law](https://vcon-server.com/docs/recording-law/)
+
 ## [0.4.27] - 2026-12-14
 
 ### Added

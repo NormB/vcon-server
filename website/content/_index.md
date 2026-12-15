@@ -12,13 +12,15 @@ notice = "This vcon-server, an encrypted vCon store with retention, legal holds 
 # exchange. README.md carries the same line
 # (crates/vcon-server/tests/post_quantum_docs.rs).
 pq_line = "Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an opt-in [CNSA 2.0 profile](@/docs/cnsa2-tls.md) that uses ML-KEM-1024 alone. See [post-quantum TLS](@/docs/post-quantum-tls.md)."
-# Under the hero, a note of its own: recording and keeping conversations is
-# regulated, and whoever runs the server answers for it. `recording_title`
-# is its heading, plain text; `recording_notice` is inline markdown, one
-# line. README.md carries both
+# Above the hero, the first thing on the page, a note of its own: recording
+# and keeping conversations is regulated, and whoever runs the server
+# answers for it. `recording_title` is its heading, plain text;
+# `recording_notice` is inline markdown, one line: two sentences, the link
+# and what the page is not. README.md carries both in an alert block under
+# its first paragraph, and so does the server crate's README
 # (crates/vcon-server/tests/recording_law_docs.rs).
 recording_title = "Check that you may record and keep these conversations"
-recording_notice = "Recording conversations, and keeping the recordings, transcripts and personal data in them, is regulated. Many places require the consent of one or all parties, notice to them, a lawful basis, limits on how long the data is kept, and a right to have it erased. If you run vcon-server, you are responsible for determining that capturing and storing your conversations is lawful where you and each party are. Its features are tools, not compliance. [Recording and data-protection law](@/docs/recording-law.md) lists the rules by jurisdiction, with their sources; it is not legal advice."
+recording_notice = "Recording conversations, and keeping the recordings, transcripts and personal data in them, is regulated. If you run vcon-server, you are responsible for determining that capturing and storing your conversations is lawful where you and each party are. [Recording and data-protection law](@/docs/recording-law.md) lists the rules by jurisdiction, with their sources. It is not legal advice."
 # The target of the hero's primary button.
 install_link = "@/docs/install.md"
 

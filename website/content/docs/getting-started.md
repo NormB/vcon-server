@@ -5,6 +5,7 @@ weight = 11
 
 [extra]
 group = "start"
+recording_law = true
 +++
 
 This page takes a host with `vcon-server` installed to a running server that

@@ -15,6 +15,15 @@ A server that stores [vCons](https://datatracker.ietf.org/wg/vcon/about/), the
 IETF conversation-record format, encrypted at rest, and returns them only to
 the keys allowed to see them.
 
+> [!WARNING]
+> **Check that you may record and keep these conversations.** Recording
+> conversations, and keeping the recordings, transcripts and personal data in
+> them, is regulated. If you run vcon-server, you are responsible for
+> determining that capturing and storing your conversations is lawful where
+> you and each party are.
+> [Recording and data-protection law](https://vcon-server.com/docs/recording-law/)
+> lists the rules by jurisdiction, with their sources. It is not legal advice.
+
 This vcon-server, an encrypted vCon store with retention, legal holds and an
 audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
@@ -31,16 +40,6 @@ aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 and [the 1.0 checklist](https://vcon-server.com/docs/production-checklist/)
 what production needs.
 The documentation is at [vcon-server.com](https://vcon-server.com/docs/).
-
-**Check that you may record and keep these conversations.** Recording
-conversations, and keeping the recordings, transcripts and personal data in
-them, is regulated. Many places require the consent of one or all parties,
-notice to them, a lawful basis, limits on how long the data is kept, and a
-right to have it erased. If you run vcon-server, you are responsible for
-determining that capturing and storing your conversations is lawful where
-you and each party are. Its features are tools, not compliance.
-[Recording and data-protection law](https://vcon-server.com/docs/recording-law/)
-lists the rules by jurisdiction, with their sources; it is not legal advice.
 
 By default (the `hybrid` TLS profile), every TLS connection the server makes
 offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
