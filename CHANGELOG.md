@@ -77,6 +77,12 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Recording and data-protection
     law](https://vcon-server.com/docs/recording-law/)
 
+### Removed
+
+- **The Patreon link, from the site's footer and the README.**
+  - Effect: "Support the project" names GitHub Sponsors only.
+  - Do: Support the project at <https://github.com/sponsors/NormB>.
+
 ## [0.4.27] - 2026-12-14
 
 ### Added
