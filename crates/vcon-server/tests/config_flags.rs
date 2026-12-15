@@ -145,6 +145,7 @@ macro_rules! server_command {
 const SERVER_COMMANDS: &[&[&str]] = &[
     &["serve"],
     &["migrate"],
+    &["convert"],
     &["check"],
     &["backup"],
     &["tenant", "create"],
@@ -174,6 +175,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
 
 server_command!(serve: ["serve"] []);
 server_command!(migrate: ["migrate"] []);
+server_command!(convert: ["convert"] ["old.vcon"]);
 server_command!(check: ["check"] []);
 server_command!(backup: ["backup"] ["backup-dir"]);
 server_command!(tenant_create: ["tenant", "create"] ["acme"]);

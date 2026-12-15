@@ -267,6 +267,13 @@ pub enum CommandError {
         tenant: TenantId,
         why: String,
     },
+    /// The file `convert` reads cannot be read.
+    VconFile {
+        path: std::path::PathBuf,
+        why: String,
+    },
+    /// `convert` was given a vCon it does not migrate.
+    Convert(vcon::migrate::MigrateError),
 }
 
 impl fmt::Display for CommandError {
@@ -364,6 +371,10 @@ impl fmt::Display for CommandError {
                 "moving tenant {tenant}'s objects to the bucket stopped: {why}; what moved stays \
                  moved, and running storage move-objects again moves the rest"
             ),
+            CommandError::VconFile { path, why } => {
+                write!(f, "the vCon file {} cannot be read: {why}", path.display())
+            }
+            CommandError::Convert(e) => write!(f, "the vCon is not converted: {e}"),
             CommandError::Backup(e) => f.write_str(match e {
                 BackupError::Exists => {
                     "the backup's path already exists; a backup is written to a new directory"
@@ -434,6 +445,33 @@ impl fmt::Display for CommandError {
 pub fn migrate(config: &Config, out: &mut dyn Write) -> Result<(), CommandError> {
     let done = backend::migrate_for_command(&config.catalog).map_err(CommandError::Storage)?;
     line(out, &done)
+}
+
+/// `vcon-server convert <file>`: prints, as one line, the 0.5.0 vCon that
+/// the unsigned 0.4.0 vCon in `file` becomes (`vcon::migrate`), read within
+/// the configuration's inflation limit and supported extensions. It opens
+/// no data directory and no catalog, so it changes nothing stored.
+///
+/// # Errors
+///
+/// [`CommandError::VconFile`] when `file` cannot be read, and
+/// [`CommandError::Convert`] when the vCon is not migrated: nothing is
+/// printed for either.
+pub fn convert(
+    config: &Config,
+    file: &std::path::Path,
+    out: &mut dyn Write,
+) -> Result<(), CommandError> {
+    let body = std::fs::read(file).map_err(|e| CommandError::VconFile {
+        path: file.to_owned(),
+        why: e.to_string(),
+    })?;
+    let limits = vcon::read::Limits::new(config.inflated_limit);
+    let new = vcon::migrate::to_0_5_0(&body, &limits, &config.supported_critical)
+        .map_err(CommandError::Convert)?;
+    out.write_all(&new)
+        .and_then(|()| out.write_all(b"\n"))
+        .map_err(CommandError::Output)
 }
 
 pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<(), CommandError> {
@@ -2855,6 +2893,8 @@ mod tests {
             CommandError::NoS3 => "[export.s3] or [storage.s3]",
             CommandError::Export(_) => "another export wrote",
             CommandError::Move { .. } => "running storage move-objects again moves the rest",
+            CommandError::VconFile { .. } => "the vCon file /srv/old.vcon cannot be read",
+            CommandError::Convert(_) => "the vCon is not converted: a vCon in the signed form",
             CommandError::Backup(e) => match e {
                 BackupError::Exists => "already exists",
                 BackupError::KeptChanging => "try again",
@@ -3444,6 +3484,11 @@ mod tests {
                 tenant: TenantId([1; 16]),
                 why: "the bucket could not be written".to_owned(),
             },
+            CommandError::VconFile {
+                path: "/srv/old.vcon".into(),
+                why: "No such file or directory (os error 2)".to_owned(),
+            },
+            CommandError::Convert(vcon::migrate::MigrateError::NotUnsigned(vcon::Form::Signed)),
         ];
         let user = [
             UserError::CliOnly,
