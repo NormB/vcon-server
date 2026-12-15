@@ -58,6 +58,7 @@ crates/
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
+        ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route
 formal/lean/        a Lean 4 model of the vCon core draft's structural rules, with proofs,
                     and the vectors that compare the reader with it

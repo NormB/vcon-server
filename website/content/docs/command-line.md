@@ -38,7 +38,11 @@ into files.
 start, with exit code 1 and the reason, when the configuration, the master
 key, the data directory, the certificate or the storage cannot be used.
 [Getting started](@/docs/getting-started.md) runs it under systemd, and
-[operations](@/docs/operations.md#logs) lists the lines it logs.
+[operations](@/docs/operations.md#logs) lists the lines it logs. One of
+them, at each start, is a warning that recording conversations and keeping
+them is regulated and yours to determine; `serve --help` says the same, and
+[`recording_law.acknowledged`](@/docs/configuration.md#recording-law) ends
+it.
 
 ## Output and exit codes
 

@@ -190,6 +190,17 @@ test("the page says its times are in UTC", async ({ page }) => {
   await expect(page.locator("footer")).toContainText("UTC (offset +00:00)");
 });
 
+test("the page says who answers for what is stored, and links the page on recording law", async ({ page }) => {
+  await page.goto("/console/");
+  const foot = page.locator("footer");
+  await expect(foot).toContainText("You are responsible for making sure yours is lawful");
+  const link = foot.getByRole("link", { name: /^Recording law by jurisdiction/ });
+  await expect(link).toHaveAttribute("href", "https://vcon-server.com/docs/recording-law/");
+  // Another site, in a tab of its own, told nothing of this one.
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});
+
 test("Reveal moves focus to the revealed text", async ({ page, request, tenant }) => {
   const uuid = randomUUID();
   await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));

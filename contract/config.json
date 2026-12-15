@@ -295,6 +295,11 @@
       "required": "no",
       "type": "integer"
     },
+    "recording_law.acknowledged": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
     "retention_default": {
       "default": "`7y`",
       "required": "no",

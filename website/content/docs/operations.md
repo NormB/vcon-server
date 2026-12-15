@@ -169,6 +169,12 @@ take them:
   When the backlog cannot be read, the line is
   `WARN vcon_server::serve: the key rotation backlog could not be read`;
   run `vcon-server check` with the server stopped to see why;
+- a `WARN` line from `vcon_server::recording_law` at each start, after
+  `serving`, until the configuration sets `recording_law.acknowledged`: you
+  are responsible for determining that storing your conversations is
+  lawful. [Configuration](@/docs/configuration.md#recording-law) shows the
+  line and the setting that ends it, which does not make a recording
+  lawful;
 - `stopped` after SIGTERM or SIGINT.
 
 A server started, asked for its health with no key, and stopped:

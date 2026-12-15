@@ -94,6 +94,10 @@ pub struct Config {
     /// The `[signatures]` table: the keys whose signatures count, and
     /// whether a signed vCon needs one.
     pub signatures: SignatureSettings,
+    /// Whether the operator has read the notice on recording law
+    /// (`recording_law.acknowledged`); false unless configured, and a start
+    /// then logs [`crate::recording_law::notice`]. It changes nothing else.
+    pub recording_law_acknowledged: bool,
 }
 
 /// The `[signatures]` table: a JWK Set of public keys
@@ -496,6 +500,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "key_wrap",
     "audit",
     "signatures",
+    "recording_law",
 ];
 
 /// The top-level keys every configuration file has.
@@ -611,6 +616,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         key_wrap: key_wrap(raw.key_wrap)?,
         audit,
         signatures,
+        recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
     })
 }
 
@@ -1447,6 +1453,15 @@ struct Raw {
     audit: RawAudit,
     #[serde(default)]
     signatures: RawSignatures,
+    #[serde(default)]
+    recording_law: RawRecordingLaw,
+}
+
+/// The `[recording_law]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawRecordingLaw {
+    acknowledged: Option<bool>,
 }
 
 /// The `[signatures]` table as written.
@@ -1777,6 +1792,9 @@ file = "/var/log/vcon-server/anchor.log"
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
 require = true
 
+[recording_law]
+acknowledged = true
+
 [limits]
 body = 10485760
 inflated = 104857600
@@ -2008,6 +2026,7 @@ lock_timeout = 20
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
                     require: true,
                 },
+                recording_law_acknowledged: true,
             }),
             "every key the file writes is read into its field"
         );
@@ -2712,6 +2731,60 @@ lock_timeout = 20
                 error.0, "audit.anchor.file must be an absolute path",
                 "the refusal"
             );
+        }
+    }
+
+    /// `recording_law.acknowledged`: whether the operator has read the
+    /// notice on recording law, which a start otherwise logs.
+    mod recording_law {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n{table}"))
+        }
+
+        #[test]
+        fn without_the_key_the_notice_is_not_acknowledged() {
+            assert!(
+                !parse(LEAST).expect("parses").recording_law_acknowledged,
+                "the default: a start logs the notice"
+            );
+            assert!(
+                !with("[recording_law]\n")
+                    .expect("parses")
+                    .recording_law_acknowledged,
+                "a table with no key"
+            );
+        }
+
+        #[test]
+        fn the_key_is_read_as_written() {
+            for (text, want) in [("true", true), ("false", false)] {
+                let config =
+                    with(&format!("[recording_law]\nacknowledged = {text}\n")).expect("parses");
+                assert_eq!(
+                    config.recording_law_acknowledged, want,
+                    "acknowledged = {text}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_value_that_is_not_a_boolean_is_refused() {
+            for text in ["\"true\"", "1", "\"yes\"", "[]"] {
+                let error =
+                    with(&format!("[recording_law]\nacknowledged = {text}\n")).expect_err(text);
+                assert!(error.0.contains("acknowledged"), "{text}: {error}");
+            }
+        }
+
+        #[test]
+        fn another_key_in_the_table_or_the_key_outside_it_is_refused() {
+            let error = with("[recording_law]\nlawful = true\n").expect_err("an unknown key");
+            assert!(error.0.contains("lawful"), "{error}");
+            let error =
+                parse(&format!("acknowledged = true\n{LEAST}")).expect_err("the wrong place");
+            assert!(error.0.contains("acknowledged"), "{error}");
         }
     }
 
@@ -4851,7 +4924,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 92, "{all:?}");
+            assert_eq!(all.len(), 93, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4926,6 +4999,9 @@ key = "/etc/vcon-server/key.pem"
                     "none".to_owned()
                 }
                 "signatures.require" => format!("`{}`", defaults.signatures.require),
+                "recording_law.acknowledged" => {
+                    format!("`{}`", defaults.recording_law_acknowledged)
+                }
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
                 "key_wrap.idle_close_after" | "key_wrap.max_open_tenants" => "none".to_owned(),
@@ -5860,7 +5936,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 92, "FULL sets 92 keys: {keys:?}");
+            assert_eq!(keys.len(), 93, "FULL sets 93 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
