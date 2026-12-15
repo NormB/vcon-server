@@ -58,6 +58,7 @@ crates/
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
+        ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route
 formal/lean/        a Lean 4 model of the vCon core draft's structural rules, with proofs,
                     and the vectors that compare the reader with it
@@ -852,8 +853,13 @@ them with the keyboard, and Escape closes them; and that without
 JavaScript the links are shown and there is no button. They also check
 that the edge of the search box and of that button has a contrast of 3 to
 1 or more against the page, and that no box that clips its contents cuts
-the focus ring of a sidebar link or of a code block on the home page. CI
-runs it in the website job.
+the focus ring of a sidebar link or of a code block on the home page. For
+the notice on [recording law](@/docs/recording-law.md), at 1280 by 720 and
+390 by 844 pixels, they check that the home page shows it whole on the
+first screen, above the hero; that every page shows the strip first under
+the header, with the link in the top navigation; and that a page that
+carries the callout shows it whole on the first screen, under its title.
+CI runs it in the website job.
 
 ### Adding a documentation page
 
@@ -877,6 +883,11 @@ on any other system until the page is deployed with the next push to `main`.
    [how-to guides](@/docs/how-to.md), and give it a heading that starts
    "Before you" (what to have first) and one that starts "When" (what to do
    when a step fails).
+5. A page that tells its reader to store conversations, to send them to the
+   server, or to copy or move what is stored sets `recording_law = true`
+   under `[extra]`, and is added to `POINT_OF_USE` in
+   `crates/vcon-server/tests/recording_law_docs.rs`. The page then shows
+   the callout on [recording law](@/docs/recording-law.md) under its title.
 
 **Verify:** `scripts/nextest.sh run -p vcon-server --test docs_index` passes,
 and `scripts/check-site.sh` prints `check-site: ok`.

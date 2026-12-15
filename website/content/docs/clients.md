@@ -5,6 +5,7 @@ weight = 61
 
 [extra]
 group = "reference"
+recording_law = true
 +++
 
 The repository's `clients/` directory holds one small program per language.

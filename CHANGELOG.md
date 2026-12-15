@@ -27,6 +27,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
 
+- **A warning on recording law at each start: `recording_law.acknowledged`.**
+  - Effect: `serve` logs one `WARN` line after `serving`: you are
+    responsible for determining that storing your conversations is lawful.
+  - Do: Read the page it names; `recording_law.acknowledged = true` in the
+    configuration then ends the line.
+  - Limit: The setting does not make a recording lawful; `serve --help`
+    and the console's foot name the page too.
+  - Docs: [Recording
+    law](https://vcon-server.com/docs/configuration/#recording-law)
+
 ### Changed
 
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
@@ -38,6 +48,14 @@ All notable changes to this project are recorded here. The format follows
   - Limit: No alias for the 0.4.27 API and no 0.4.0 output.
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
+
+- **The notice on recording law opens every page of the site and the README.**
+  - Effect: It stands above the home page's hero, in a strip and the top
+    navigation of every page, and in an alert block of the README.
+  - Do: Read it before you store conversations; each page that stores,
+    copies or moves them repeats it under its title.
+  - Docs: [Recording and data-protection
+    law](https://vcon-server.com/docs/recording-law/)
 
 ## [0.4.27] - 2026-12-14
 

@@ -1443,6 +1443,155 @@ fn a_sigint_at_the_serving_line_stops_cleanly() {
     stops_cleanly_on_a_signal_at_the_serving_line(libc::SIGINT, 8);
 }
 
+/// The target of the notice on recording law, which only its line has.
+const RECORDING_LAW: &str = "vcon_server::recording_law";
+
+/// Runs a `serve` with both of its streams piped, stops it with SIGTERM
+/// once it has logged its `serving` line, and returns everything it wrote:
+/// its standard output, and its standard error line by line.
+fn served_then_stopped(mut command: Command) -> (String, Vec<String>) {
+    use std::io::{BufRead, Read};
+    let mut running = Running(
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starts"),
+        None,
+    );
+    let mut reader = std::io::BufReader::new(running.0.stderr.take().expect("piped"));
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line).expect("reads stderr");
+        assert_ne!(read, 0, "serve ended before its serving line: {lines:?}");
+        lines.push(line.trim_end().to_owned());
+        if bound(&line).is_some() {
+            break;
+        }
+    }
+    let pid = running.0.id();
+    // SAFETY: the pid is our running child's.
+    let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(sent, 0, "the signal was sent");
+    // The lines after `serving`, to the end: the server's exit ends the pipe.
+    lines.extend(reader.lines().map_while(Result::ok));
+    let mut stdout = String::new();
+    running
+        .0
+        .stdout
+        .take()
+        .expect("piped")
+        .read_to_string(&mut stdout)
+        .expect("reads stdout");
+    let status = running.0.wait().expect("wait");
+    assert!(status.success(), "an orderly stop: {status:?}: {lines:?}");
+    (stdout, lines)
+}
+
+/// `s`'s configuration with `table` added at its end.
+fn with_table(s: &Setup, table: &str) {
+    let mut text = std::fs::read_to_string(&s.config).expect("read the configuration");
+    text.push_str(table);
+    std::fs::write(&s.config, text).expect("write the configuration");
+}
+
+/// Whoever runs the server is told, where they read, that recording and
+/// keeping conversations is regulated and theirs to determine: one WARN
+/// line a start, on standard error, after the `serving` line.
+#[test]
+fn a_start_warns_once_on_stderr_that_recording_is_regulated() {
+    let s = setup();
+    let (stdout, lines) = served_then_stopped(serve(&s));
+    let notices: Vec<&String> = lines.iter().filter(|l| l.contains(RECORDING_LAW)).collect();
+    assert_eq!(notices.len(), 1, "one line of the notice: {lines:?}");
+    let notice = notices[0];
+    assert!(notice.contains(" WARN "), "a warning: {notice}");
+    for words in [
+        "you are responsible for determining",
+        "https://vcon-server.com/docs/recording-law/",
+        "not legal advice",
+        "recording_law.acknowledged = true",
+        "does not make a recording lawful",
+    ] {
+        assert!(
+            notice.contains(words),
+            "the notice says {words:?}: {notice}"
+        );
+    }
+    let serving = lines.iter().position(|l| bound(l).is_some());
+    let at = lines.iter().position(|l| l.contains(RECORDING_LAW));
+    assert!(serving < at, "after the serving line: {lines:?}");
+    assert_eq!(stdout, "", "nothing on standard output");
+}
+
+#[test]
+fn a_start_whose_configuration_acknowledges_the_notice_is_not_warned() {
+    let s = setup();
+    with_table(&s, "\n[recording_law]\nacknowledged = true\n");
+    let (stdout, lines) = served_then_stopped(serve(&s));
+    assert!(
+        lines.iter().any(|l| l.contains("stopped")),
+        "it served and stopped: {lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("recording")),
+        "no line names recording law: {lines:?}"
+    );
+    assert_eq!(stdout, "", "nothing on standard output");
+}
+
+#[test]
+fn acknowledged_set_to_false_is_warned_as_no_setting_is() {
+    let s = setup();
+    with_table(&s, "\n[recording_law]\nacknowledged = false\n");
+    let (_, lines) = served_then_stopped(serve(&s));
+    let notices = lines.iter().filter(|l| l.contains(RECORDING_LAW)).count();
+    assert_eq!(notices, 1, "one line of the notice: {lines:?}");
+}
+
+/// A command that starts no server stores nothing: it logs no notice.
+#[test]
+fn a_command_that_starts_no_server_logs_no_notice() {
+    let s = setup();
+    let output = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+        .args(["tenant", "list", "--config"])
+        .arg(&s.config)
+        .output()
+        .expect("runs");
+    assert!(output.status.success(), "tenant list: {output:?}");
+    assert!(
+        !stderr(&output).contains("recording"),
+        "no notice from a command: {}",
+        stderr(&output)
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("recording"),
+        "nor in what it prints: {output:?}"
+    );
+}
+
+#[test]
+fn the_help_of_serve_says_who_is_responsible_and_names_the_page() {
+    for flag in ["--help", "-h"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+            .args(["serve", flag])
+            .output()
+            .expect("runs");
+        assert!(output.status.success(), "serve {flag}: {output:?}");
+        let help = String::from_utf8_lossy(&output.stdout);
+        for words in [
+            "Recording conversations and keeping them is regulated.",
+            "https://vcon-server.com/docs/recording-law/",
+            "recording_law.acknowledged = true",
+            "not make a recording lawful",
+        ] {
+            assert!(help.contains(words), "serve {flag} says {words:?}: {help}");
+        }
+    }
+}
+
 /// The connection limits come from the configuration: with a handshake
 /// limit of one second, a connection that sends nothing is closed after
 /// about a second, where the default keeps it ten.

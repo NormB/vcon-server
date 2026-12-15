@@ -47,6 +47,7 @@
         <a href="{{ get_url(path='@/docs/http-api.md') }}">API</a>
         <a href="{{ get_url(path='@/problems/_index.md') }}">Problems</a>
         <a href="{{ get_url(path='@/standards.md') }}">Standards</a>
+        <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law</a>
         <a href="{{ config.extra.repo | safe }}">GitHub</a>
       </nav>
       <div class="search" id="search" data-lunr="{{ get_url(path='elasticlunr.min.js') }}" data-index="{{ get_url(path='search_index.en.js', cachebust=true) }}" hidden>
@@ -58,7 +59,16 @@
     </div>
   </header>
   <main id="main">
+    {# On every page, first under the header: recording conversations and
+       keeping them is regulated, and whoever does it answers for it. One
+       line, as wide as the window; a note inside main, not a landmark of its
+       own; no script and no way to dismiss it. Its words are held by
+       crates/vcon-server/tests/recording_law_docs.rs, and its presence on
+       every built page by scripts/check-site.sh and the browser tests. #}
+    <p class="legal-strip" role="note" aria-label="Recording law">{{ <icon name="alert" /> }}<span>Recording conversations and keeping them is regulated. You are responsible for making sure yours is lawful: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>.</span></p>
+    <div class="page">
     {% block content %}{% endblock content %}
+    </div>
   </main>
   <footer class="foot">
     <div class="foot-inner">

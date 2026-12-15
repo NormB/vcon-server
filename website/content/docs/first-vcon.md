@@ -5,6 +5,7 @@ weight = 12
 
 [extra]
 group = "start"
+recording_law = true
 +++
 
 This how-to stores one vCon and follows it to its deletion. Each step shows

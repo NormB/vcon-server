@@ -2,6 +2,18 @@
 {% block title %}{{ config.title }} — {{ section.extra.tagline }}{% endblock title %}
 {% block content %}
 {% set x = section.extra %}
+{# The public notice on recording and keeping conversations, the first thing
+   on the page, above the hero: its heading and its text are set in
+   _index.md's front matter, and README.md carries the same words in an alert
+   block (crates/vcon-server/tests/recording_law_docs.rs). A note, not a
+   landmark; its heading names it. The label is text, so the warning does not
+   rest on color. #}
+<aside class="legal-notice" role="note" aria-labelledby="legal-notice-title">
+  <p class="legal-label">{{ <icon name="alert" /> }}Important</p>
+  <h2 id="legal-notice-title">{{ x.recording_title }}</h2>
+  <p>{{ x.recording_notice | markdown(inline=true) | safe }}</p>
+</aside>
+
 <section class="hero">
   <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
   <h1>{{ x.headline }}</h1>
@@ -34,15 +46,6 @@
     <li><a href="{{ config.extra.repo | safe }}/releases/latest">Signed releases with SBOM</a></li>
   </ul>
 </section>
-
-{# The public notice on recording and keeping conversations: its heading and
-   its text are set in _index.md's front matter, and README.md carries the
-   same words (crates/vcon-server/tests/recording_law_docs.rs). A note, not a
-   landmark; its heading names it. #}
-<aside class="home-section legal-notice" role="note" aria-labelledby="legal-notice-title">
-  <h2 id="legal-notice-title">{{ x.recording_title }}</h2>
-  <p>{{ x.recording_notice | markdown(inline=true) | safe }}</p>
-</aside>
 
 <section class="intro home-section">
 {{ <prose html={section.content} /> }}

@@ -27,6 +27,12 @@ recorded, or how long you may keep it.
 capturing and storing their conversations is lawful.** That is true whether
 you record the calls yourself or receive vCons that someone else recorded.
 
+The server says so itself: each start logs a warning that names this page,
+until its configuration sets
+[`recording_law.acknowledged`](@/docs/configuration.md#recording-law). That
+setting records that you have read the warning. It does not make a
+recording lawful.
+
 This page is:
 
 - a list of the questions to answer before you record and store;

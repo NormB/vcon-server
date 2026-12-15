@@ -579,6 +579,15 @@ release holds yet. Release 0.4.27 does not have these:
   -05 says; `Dialog::redacted_segments` writes the parts of a recording
   that were rewritten. See [the vcon library](@/docs/library.md).
 
+- **A warning on recording law at each start, and the setting that ends
+  it.** `serve` logs one `WARN` line after `serving`: you are responsible
+  for determining that storing your conversations is lawful, with the
+  address of [recording and data-protection law](@/docs/recording-law.md).
+  `recording_law.acknowledged` in the configuration ends the line and does
+  not make a recording lawful; `serve --help` and the foot of the console
+  name the page too. See
+  [configuration](@/docs/configuration.md#recording-law).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

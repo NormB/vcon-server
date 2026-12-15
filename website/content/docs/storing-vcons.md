@@ -5,6 +5,7 @@ weight = 48
 
 [extra]
 group = "concepts"
+recording_law = true
 +++
 
 ## What is accepted

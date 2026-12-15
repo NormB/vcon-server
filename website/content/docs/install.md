@@ -5,6 +5,7 @@ weight = 10
 
 [extra]
 group = "start"
+recording_law = true
 +++
 
 vcon-server is one binary, `vcon-server`. This page puts it at

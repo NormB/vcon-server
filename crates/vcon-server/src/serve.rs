@@ -398,6 +398,10 @@ async fn serve_opened(
     if let Some(warning) = crate::perf_inputs::notice(crate::perf_inputs::BUILT) {
         tracing::warn!("{warning}");
     }
+    // The notice on recording law, until the configuration acknowledges it:
+    // one line, from a module of its own, so the lines of this one are as
+    // they were.
+    crate::recording_law::warn_at_start(config.recording_law_acknowledged);
     // The background jobs, each at start (the audit checkpoint run one
     // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after
     // each run ends, until the server stops: the purge sweep, the pack run
@@ -1491,6 +1495,7 @@ mod tests {
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
+            recording_law_acknowledged: false,
         };
         let other = tempfile::tempdir().expect("temp dir");
         let mut three = config.clone();

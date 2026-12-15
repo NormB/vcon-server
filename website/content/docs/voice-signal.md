@@ -5,6 +5,7 @@ weight = 57
 
 [extra]
 group = "concepts"
+recording_law = true
 +++
 
 "When Voice Becomes Memory" (vCon Foundation, version 1.55) says two things

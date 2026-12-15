@@ -5,6 +5,7 @@ weight = 28
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 **S3 storage is in release 0.4.0 and later.** Release 0.3.0 and earlier

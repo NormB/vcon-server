@@ -46,16 +46,31 @@ grep -qF 'https://github.com/NormB/vcon-server' "$home" || fail "the home page d
 # Zola writes rel="external" on a markdown link to another site.
 grep -qP '<p class="notice">This vcon-server, [^<]*<a [^>]*href="https://github\.com/vcon-dev/vcon-server"[^>]*>' "$home" \
   || fail "the home page has no note under the lead linking to the vCon Conserver"
-# The note under the hero: recording and keeping conversations is regulated,
+# The note above the hero: recording and keeping conversations is regulated,
 # and whoever runs the server answers for it. It is a note of its own, named
 # by its heading, and links the page that lists the rules, which is built
 # (crates/vcon-server/tests/recording_law_docs.rs holds its words).
-grep -qF '<aside class="home-section legal-notice" role="note" aria-labelledby="legal-notice-title">' "$home" \
+grep -qF '<aside class="legal-notice" role="note" aria-labelledby="legal-notice-title">' "$home" \
   || fail "the home page has no note on recording law"
 grep -qP '<h2 id="legal-notice-title">[^<]+</h2>' "$home" || fail "the home page's note on recording law has no heading"
-grep -qP '<p>Recording conversations, [^<]*<a href="https://vcon-server\.com/docs/recording-law/">[^<]+</a>[^<]*not legal advice\.</p>' "$home" \
+grep -qP '<p>Recording conversations, [^<]*<a href="https://vcon-server\.com/docs/recording-law/">[^<]+</a>[^<]*It is not legal advice\.</p>' "$home" \
   || fail "the home page's note on recording law does not link its page"
+note_line="$(grep -n -m 1 -F '<aside class="legal-notice"' "$home" | cut -d: -f1)"
+hero_line="$(grep -n -m 1 -F '<section class="hero">' "$home" | cut -d: -f1)"
+[ -n "$hero_line" ] && [ "$note_line" -lt "$hero_line" ] || fail "the home page's note on recording law is not above the hero"
 [ -s "$site/docs/recording-law/index.html" ] || fail "the build has no page on recording law"
+# The callout under the title of each page that tells a reader to store,
+# copy or move conversations: a page that sets `recording_law = true` in its
+# front matter shows it (recording_law_docs.rs holds which pages those are).
+callouts=0
+for src in "$root"/website/content/docs/*.md; do
+  grep -qx 'recording_law = true' "$src" || continue
+  name="$(basename "$src" .md)"
+  grep -qF '<aside class="legal-callout" role="note"' "$site/docs/$name/index.html" \
+    || fail "docs/$name does not show the callout on recording law"
+  callouts=$((callouts + 1))
+done
+[ "$callouts" -gt 0 ] || fail "no page shows the callout on recording law"
 [ "$(cat "$site/CNAME" 2>/dev/null)" = "vcon-server.com" ] || fail "CNAME is not vcon-server.com"
 grep -qF 'https://www.linkedin.com/in/nbrandinger' "$home" || fail "the home page lacks the author's credit"
 grep -qF 'https://github.com/sponsors/NormB' "$home" || fail "the home page lacks the sponsor link"
@@ -123,6 +138,14 @@ while IFS= read -r -d '' html; do
   if grep -Pqi '<style[\s>]' "$html"; then fail "$rel has a <style> element"; fi
   if grep -Pqi '<[a-z][^>]*\sstyle\s*=' "$html"; then fail "$rel has a style attribute"; fi
   if grep -Pqi '<[a-z][^>]*\son[a-z]+\s*=' "$html"; then fail "$rel has an event-handler attribute"; fi
+  # Every page: the strip on recording law, first under the header, and the
+  # page it links in the top navigation.
+  grep -qF '<p class="legal-strip" role="note" aria-label="Recording law">' "$html" \
+    || fail "$rel has no strip on recording law"
+  grep -qF 'href="https://vcon-server.com/docs/recording-law/">Recording law by jurisdiction</a>' "$html" \
+    || fail "$rel's strip does not link the page on recording law"
+  grep -qF 'href="https://vcon-server.com/docs/recording-law/">Recording law</a>' "$html" \
+    || fail "$rel's top navigation does not link the page on recording law"
 done < <(find "$site" -name '*.html' -print0)
 
 # The home page's numbers come only from website/data/metrics.toml, which

@@ -5,6 +5,7 @@ weight = 27
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 The server runs in a container as it runs on a host, with one difference: a

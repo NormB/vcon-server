@@ -29,6 +29,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Starts the server.
+    #[command(after_help = vcon_server::recording_law::HELP)]
     Serve,
     /// Makes, lists, changes and removes tenants.
     #[command(subcommand)]
