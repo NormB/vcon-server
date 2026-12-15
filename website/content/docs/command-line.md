@@ -320,6 +320,41 @@ It needs no data directory or master key, and takes a configuration whose
 never migrates at start; every new connection refuses a schema other than
 the binary's. It is refused when the catalog is local.
 
+## Convert a 0.4.0 vCon
+
+| Command | Prints | Beside a server |
+|---|---|---|
+| `convert <file>` | the vCon in 0.5.0 syntax, as one line of JSON | yes |
+
+`convert` reads the unsigned vCon in `<file>`, JSON or gzipped, written in
+the 0.4.0 syntax of draft-ietf-vcon-vcon-core-04, and prints what Appendix
+A.1 of draft -05 makes of it: `"vcon": "0.5.0"`, a Session Object for all
+dialogs and one for each, each `party_history` entry and each `transfer`
+dialog as Event Objects, `redacted_from` and `amended_from`. The indices of
+parties, dialogs, attachments and analysis do not change. Where the
+appendix leaves a choice open, the command takes the one the
+[Lean model](@/docs/formal-model.md#migration-from-0-4-0) takes.
+
+It reads the configuration for `limits.inflated` and `supported_critical`
+only. It opens no data directory and needs no master key, so it changes
+nothing stored: a stored 0.4.0 vCon stays as it was stored until a client
+sends the converted one with `POST /vcons`, which stores it as a new
+version.
+
+It is refused, with nothing printed, for:
+
+- a signed or an encrypted vCon, whose bytes cannot change: convert the
+  unsigned vCon it was made from, then sign or encrypt the result;
+- a `vcon` member other than `"0.4.0"`, or a name only 0.5.0 defines, such
+  as `sessions`;
+- a `transfer` dialog without `start`, `transferor`, `transferee` or
+  `original`, which 0.4.0 lets it leave out and every transfer event of
+  0.5.0 must have; standard error names the dialog and the member;
+- a member or a dialog type 0.4.0 does not define when the vCon lists no
+  extension, because 0.5.0 requires the name of every extension used;
+- a vCon that breaks a 0.4.0 rule the conversion rests on, such as an index
+  that names no party; standard error names the member.
+
 ## MCP for an AI agent
 
 | Command | Prints | Runs beside `serve` |

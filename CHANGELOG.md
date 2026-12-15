@@ -37,6 +37,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Recording
     law](https://vcon-server.com/docs/configuration/#recording-law)
 
+- **`vcon-server convert` and `vcon::migrate`: a 0.4.0 vCon in 0.5.0 syntax.**
+  - Effect: An unsigned 0.4.0 vCon is rewritten as Appendix A.1 of core-05
+    describes; nothing stored changes.
+  - Do: Run `vcon-server convert --config <file> <vcon file>` and send the
+    line it prints with `POST /vcons`.
+  - Limit: A signed or an encrypted vCon is refused, and so is a `transfer`
+    dialog without `start`, `transferor`, `transferee` or `original`.
+  - Docs: [Convert a 0.4.0
+    vCon](https://vcon-server.com/docs/command-line/#convert-a-0-4-0-vcon)
+
 ### Changed
 
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a

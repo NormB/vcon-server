@@ -214,6 +214,35 @@
         }
       }
     },
+    "vcon-server convert": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "FILE",
+          "repeated": false,
+          "required": true,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
     "vcon-server export": {
       "arguments": [],
       "flags": {

@@ -228,6 +228,24 @@ section 6.2.2), from 0.4.27; releases up to 0.4.26 wrote `alg` in
 `header`. A `Signer` whose `alg` is `none`, in any letter case, is refused
 with `WriteError::AlgNone`.
 
+## Migrate a 0.4.0 vCon
+
+`vcon::migrate::to_0_5_0`, after 0.4.27, gives the 0.5.0 vCon that an
+unsigned 0.4.0 vCon becomes by Appendix A.1 of draft -05, as JSON text. It
+takes the body, plain or gzipped, and the limits and supported extensions
+that `read::inspect` takes, and it reads its own result back with
+`read::inspect` before it gives it.
+
+A vCon the appendix gives no valid image is refused with a `MigrateError`
+that names the member: a signed or an encrypted vCon, a `transfer` dialog
+without `start`, `transferor`, `transferee` or `original`, a member 0.4.0
+does not define when no extension is listed, and a vCon that breaks a 0.4.0
+rule the migration rests on. The choices it takes where the appendix leaves
+one open are those of the
+[Lean model](@/docs/formal-model.md#migration-from-0-4-0), and
+[`vcon-server convert`](@/docs/command-line.md#convert-a-0-4-0-vcon) is the
+same function on a file.
+
 ## Sign and encrypt with the draft's algorithms
 
 The core draft recommends `RS256` for the signature, `RSA-OAEP` for each

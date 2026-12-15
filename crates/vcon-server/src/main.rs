@@ -80,6 +80,14 @@ enum Command {
     /// configuration names, as a role that may act as vcon_owner. Runs only
     /// while no server does; a server never migrates at start.
     Migrate,
+    /// Prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
+    /// Appendix A.1 of the vCon core draft -05 describes. Reads the file
+    /// only and changes nothing stored; a signed or an encrypted vCon is
+    /// refused.
+    Convert {
+        /// The file that holds the vCon, as JSON or gzipped.
+        file: PathBuf,
+    },
 }
 
 // The client file `mcp` and `tui` read. A plain comment: a doc comment here
@@ -530,6 +538,7 @@ fn run() -> ExitCode {
     let command = match command {
         Command::Serve => return serve(&config),
         Command::Migrate => return migrate(&config),
+        Command::Convert { file } => return convert(&config, &file),
         Command::Mcp(_) => return mcp(&config),
         Command::Tui(_) => return tui(&config),
         Command::Tenant(c) => tenant(c),
@@ -684,6 +693,20 @@ fn migrate(config: &Path) -> ExitCode {
         Err(e) => return fail(format!("configuration: {e}")),
     };
     match commands::migrate(&config, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// `vcon-server convert`: reads the configuration for the inflation limit
+/// and the supported extensions, and the file; needs no data directory or
+/// master key.
+fn convert(config: &Path, file: &Path) -> ExitCode {
+    let config = match config::load(config) {
+        Ok(config) => config,
+        Err(e) => return fail(format!("configuration: {e}")),
+    };
+    match commands::convert(&config, file, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
     }

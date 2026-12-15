@@ -110,8 +110,10 @@ or on an axiom other than the three of Lean's core (`propext`, `Quot.sound`,
 
 [`Migrate.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/Migrate.lean)
 defines `migrate`, a function from a 0.4.0 unsigned vCon to a 0.5.0 one
-that follows Appendix A.1 of -05 item by item. vcon-server has no migration
-command yet; this function is a statement of what one has to do.
+that follows Appendix A.1 of -05 item by item.
+[`vcon-server convert`](@/docs/command-line.md#convert-a-0-4-0-vcon) and
+the `vcon` library's `vcon::migrate::to_0_5_0` do what this function
+states, and refuse a vCon outside its domain.
 
 Appendix A.1 leaves choices open. The model takes these:
 
@@ -133,8 +135,8 @@ Appendix A.1 leaves choices open. The model takes these:
 `transferee` and `sessions` mandatory in every transfer event. A `transfer`
 dialog without one of the four has no valid image.
 `migrate_needs_transfer_start` proves it for one such vCon: it keeps the
-0.4.0 rules, and its migration breaks rule `4.3.2-time`. A migration command
-has to refuse such a vCon or take the time from somewhere else.
+0.4.0 rules, and its migration breaks rule `4.3.2-time`. `convert` refuses
+such a vCon and names the dialog and the member it lacks.
 
 The domain of `migrate_valid` is `migratable`: every `transfer` dialog has
 those four members, and the vCon does not use a name that only 0.5.0

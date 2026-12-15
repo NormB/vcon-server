@@ -588,6 +588,14 @@ release holds yet. Release 0.4.27 does not have these:
   name the page too. See
   [configuration](@/docs/configuration.md#recording-law).
 
+- **`vcon-server convert`, and `vcon::migrate` in the library.** The
+  command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
+  Appendix A.1 of draft-ietf-vcon-vcon-core-05 describes, and changes
+  nothing stored: a stored vCon stays as it was stored. A signed or an
+  encrypted vCon is refused, and so is a vCon the appendix gives no valid
+  0.5.0 form, with the member at fault named. See
+  [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

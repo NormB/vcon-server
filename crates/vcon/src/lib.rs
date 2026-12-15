@@ -18,6 +18,7 @@ mod identity;
 mod ietf_examples;
 mod jose;
 mod json;
+pub mod migrate;
 pub mod read;
 mod signed;
 mod voice;
