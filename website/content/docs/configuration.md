@@ -71,6 +71,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
+| `recording_law.acknowledged` | Whether you have read the notice on [recording law](#recording-law). With `false`, each start logs it as one `WARN` line. `true` ends that line and changes nothing else; it does not make a recording lawful | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
 | `limits.connections` | Most connections a listener holds at once, from 1 to 65536. At that number the listener takes no more until one ends | `512` |
@@ -589,3 +590,34 @@ key file that cannot be read or holds an unusable key: an `RSA` key outside
 The check is on storing only: a signed vCon stored before it was turned on is
 read as before, and the key set is read at start, so changing it takes a
 restart.
+
+## Recording law
+
+Recording conversations and keeping them is regulated. Whoever runs the
+server is responsible for determining that storing their conversations is
+lawful where they and each party are.
+[Recording and data-protection law](@/docs/recording-law.md) lists the
+rules by jurisdiction, with their sources; it is not legal advice.
+
+The server says so where its operator reads. Until the configuration
+acknowledges it, each start of `serve` logs one `WARN` line on standard
+error, after its `serving` line:
+
+```text
+2026-12-14T21:30:00.123456Z  WARN vcon_server::recording_law: recording conversations and keeping them is regulated: you are responsible for determining that storing yours is lawful where you and each party are; see https://vcon-server.com/docs/recording-law/ (not legal advice); to end this warning set recording_law.acknowledged = true in the configuration, which records that you have read it and does not make a recording lawful
+```
+
+Once you have read that page and answered its questions for the
+conversations you store, add this table to the configuration and restart
+the server:
+
+```text
+[recording_law]
+acknowledged = true
+```
+
+The setting records that you have read the notice, and ends the line. It
+changes nothing else the server does, it is sent nowhere, and it does not
+make a recording lawful. No other key, flag or environment variable ends
+the line. `vcon-server serve --help` says the same after its options, and
+no other command logs it.

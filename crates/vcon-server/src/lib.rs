@@ -80,6 +80,7 @@ pub mod mcp;
 pub mod metrics;
 pub(crate) mod perf_inputs;
 pub mod query;
+pub mod recording_law;
 pub mod retention;
 pub mod reveal;
 pub mod roles;

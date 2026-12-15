@@ -354,6 +354,11 @@ when the answer holds nothing. A list that could not be read shows why
 instead, and a request that got no answer shows
 `The server could not be reached. Check the connection and try again.`
 
+The foot of the page says that recording conversations and keeping them is
+regulated and yours to determine, and links
+[recording and data-protection law](@/docs/recording-law.md) on
+vcon-server.com, which opens in a new tab.
+
 Every time the console shows is in UTC, written with its offset, such as
 `2026-10-23 12:00:00 UTC+00:00`. When the server refuses a request, the
 console shows the problem's title, its status and what to do next, such as

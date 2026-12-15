@@ -208,6 +208,12 @@ cert = "/etc/vcon-server/cert.pem"
 key = "/etc/vcon-server/key.pem"
 ```
 
+Each start then logs one warning that recording conversations and keeping
+them is regulated, and that determining it is lawful is yours to do. Read
+[recording and data-protection law](@/docs/recording-law.md) first; the
+[`recording_law.acknowledged`](@/docs/configuration.md#recording-law) key
+ends the warning once you have, and does not make a recording lawful.
+
 Install it where the server reads it:
 
 ```sh
