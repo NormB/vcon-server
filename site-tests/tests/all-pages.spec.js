@@ -141,6 +141,34 @@ test("no page scrolls sideways at 320 px (WCAG 1.4.10 reflow)", async ({ page, r
   expect(found, found.join("\n")).toEqual([]);
 });
 
+// The header's height is what the page's scroll-padding allows for, which
+// holds only while its name, its links and the search box share one row. On
+// 2026-12-15 a sixth link wrapped the search box under them at 900 px in
+// CI's fonts, and the pinned header covered 63 focus stops.
+test("the header is pinned only where it is one row", async ({ page }) => {
+  for (const width of [860, 1000, 1024, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/docs/install/");
+    await expect(page.locator("#search")).toBeVisible();
+    const header = await page.evaluate(() => {
+      const top = document.querySelector("header.top");
+      const name = top.querySelector(".name").getBoundingClientRect();
+      const search = top.querySelector("#search").getBoundingClientRect();
+      return {
+        pinned: getComputedStyle(top).position === "sticky",
+        oneRow: search.top < name.bottom,
+        height: Math.round(top.getBoundingClientRect().height),
+        padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0,
+      };
+    });
+    expect(header.pinned, `pinned at ${width} px`).toBe(width >= 1024);
+    if (header.pinned) {
+      expect(header.oneRow, `one row at ${width} px, ${header.height} px high`).toBe(true);
+      expect(header.height, `the scroll padding covers the header at ${width} px`).toBeLessThanOrEqual(header.padding);
+    }
+  }
+});
+
 test("no keyboard focus is hidden under the header (WCAG 2.4.11)", async ({ page, request }) => {
   test.setTimeout(20 * 60 * 1000);
   const paths = await sitemapPaths(request);
