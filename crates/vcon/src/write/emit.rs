@@ -47,6 +47,44 @@ impl Obj {
     pub(super) fn done(self) -> Node {
         Node::Obj(self.0)
     }
+
+    /// How many members it has so far.
+    pub(super) fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Adds a member before the member at `at`, or last if there is none.
+    pub(super) fn insert(&mut self, at: usize, name: &str, value: Node) {
+        self.0
+            .insert(at.min(self.0.len()), (name.to_owned(), value));
+    }
+
+    /// Calls `visit` with each string its members hold so far: the values,
+    /// at any depth, not the names of members.
+    pub(super) fn each_string(&self, visit: &mut dyn FnMut(&str)) {
+        for (_, node) in &self.0 {
+            strings(node, visit);
+        }
+    }
+}
+
+fn strings(node: &Node, visit: &mut dyn FnMut(&str)) {
+    match node {
+        Node::Str(text) => visit(text),
+        Node::Raw(_) => {}
+        Node::Arr(items) => items.iter().for_each(|item| strings(item, visit)),
+        Node::Obj(members) => members.iter().for_each(|(_, item)| strings(item, visit)),
+        Node::Val(value) => value_strings(value, visit),
+    }
+}
+
+fn value_strings(value: &Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        Value::String(text) => visit(text),
+        Value::Array(items) => items.iter().for_each(|item| value_strings(item, visit)),
+        Value::Object(members) => members.values().for_each(|item| value_strings(item, visit)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
 }
 
 /// Writes `node` as compact JSON, refusing output with more than

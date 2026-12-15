@@ -573,6 +573,11 @@ release holds yet. Release 0.4.27 does not have these:
   to the server's `POST /vcons`. The server still stores 66 of the invalid
   ones, and `vcon-server.json` lists each with the work that closes it.
   See [conformance vectors](@/docs/conformance.md).
+- **String redaction in the `vcon` library.** `Vcon::redact_string`
+  replaces a substring with `__REDACTED_REF_n` in every string of a vCon
+  and writes its entry in `redacted_strings`, as section 4.1.16 of draft
+  -05 says; `Dialog::redacted_segments` writes the parts of a recording
+  that were rewritten. See [the vcon library](@/docs/library.md).
 
 ## Being built
 

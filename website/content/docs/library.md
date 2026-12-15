@@ -185,7 +185,34 @@ reading:
   outside an `incomplete` dialog is refused, and no constructor of a party,
   key or transfer event takes a `dialog`.
 
-The writer does not yet write `redacted_strings` or `redacted_segments`.
+`Vcon::redact_string` redacts a substring (section 4.1.16): it replaces the
+substring with `__REDACTED_REF_n` in every string of the vCon and writes
+the entry of `n` in `redacted_strings`, with the type given.
+`Vcon::identify_string` does the same and keeps the substring in the
+entry's `orig`. A substring redacted again keeps its `ref`. The strings
+are the text values: the subject, the members of each object, text and
+JSON bodies, urls and the values of extension members. Member names,
+dates, uuids, content hashes, base64url bodies and the tokens of a `type`
+are not searched. `Dialog::redacted_segments` writes the parts of a
+recording whose sound or picture was rewritten (section 4.5.12).
+
+The draft gives a reference as the regular expression
+`__REDACTED_REF_[1-9][0-9]{0,4}$` and says it replaces a substring. The
+writer reads it as the prefix and the longest run of digits after it,
+anywhere in a string, and takes the stricter side of each choice:
+
+- A substring that stands directly before a digit is refused, since the
+  digit would be read as part of the `ref`, and so is one whose removal
+  would leave literal digits that name an entry: `AmbiguousRedaction`.
+- A `ref` that a string already holds as literal text, such as a
+  transcript that quotes `__REDACTED_REF_3`, is given to no entry.
+- An entry is written only while a string holds its reference, every
+  entry has a `type`, and no `ref` is given twice. The substring after
+  the 99999th is refused: `TooManyRedactions`.
+- `redacted_segments` is written in a recording only. A text dialog, where
+  the draft says it SHOULD NOT be present, is refused like an incomplete
+  one, and a segment that ends before it starts is `BadRedactedSegment`.
+
 `vcon::read` reads a vCon of either syntax as before.
 
 Signing (a JWS) and encrypting (a JWE) take a `Signer`, or a
