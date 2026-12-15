@@ -1870,6 +1870,7 @@ release!(release_0_4_23, "0.4.23", older);
 release!(release_0_4_24, "0.4.24", older);
 release!(release_0_4_25, "0.4.25", older);
 release!(release_0_4_26, "0.4.26");
+release!(release_0_4_27, "0.4.27");
 // release_list.py: end
 
 #[test]
@@ -4484,4 +4485,5 @@ pg_release!(pg_release_0_4_23, "0.4.23");
 pg_release!(pg_release_0_4_24, "0.4.24");
 pg_release!(pg_release_0_4_25, "0.4.25");
 pg_release!(pg_release_0_4_26, "0.4.26");
+pg_release!(pg_release_0_4_27, "0.4.27");
 // release_list.py: end
