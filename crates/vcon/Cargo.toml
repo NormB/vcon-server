@@ -17,7 +17,7 @@ categories = ["parser-implementations", "encoding"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 
 [features]
-# The algorithms core-04 recommends for the signed and encrypted forms
+# The algorithms core-05 recommends for the signed and encrypted forms
 # (RS256, RSA-OAEP, A256CBC-HS512) in vcon::write, made with AWS-LC.
 aws-lc = ["dep:aws-lc-rs"]
 

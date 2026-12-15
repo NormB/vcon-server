@@ -18,6 +18,28 @@ from the vCon working group's repository at commit
 <https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/tree/02b4beb71fa4615ac1f78650a67036ce465a82c9/examples>.
 Apart from whitespace, each is identical to the JSON printed in the draft.
 
+## Examples of draft -05
+
+The directory `core-05/` holds examples of
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/),
+Appendix B. Please reproduce this note if possible.
+
+| File | Draft section | Form |
+| --- | --- | --- |
+| `core-05/ab_call_int_rec.vcon` | B.1 Two Party Call vCon With Inline Recording | unsigned |
+| `core-05/ab_call_ext_rec.vcon` | B.4 Two Party Call vCon With Externally Referenced Recording | unsigned |
+| `core-05/ab_call_ext_rec_signed.vcon` | B.6 Signed vCon | signed (JWS) |
+| `core-05/ab_call_ext_rec_encrypted.vcon` | B.7 Encrypted vCon | encrypted (JWE) |
+| `core-05/ab_call_ext_rec_redacted.vcon` | B.8 Redacted vCon | unsigned |
+| `core-05/ab_call_ext_rec_amended.vcon` | B.9 Amended Signed vCon | unsigned |
+
+They are the unformatted versions that draft links to, downloaded unchanged
+at the commit tagged `draft-ietf-vcon-vcon-core-05`,
+`61edfa1de595b62ca73d8f55f595f18f7fe1de80`:
+<https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/tree/61edfa1de595b62ca73d8f55f595f18f7fe1de80/examples>.
+`crates/vcon/tests/write_examples.rs` builds B.1, B.4, B.8 and B.9 with
+`vcon::write` and compares each with its file, value for value.
+
 JSON in IETF documents is a Code Component under the IETF Trust Legal
 Provisions, licensed under the Revised BSD License in `LICENSE`.
 

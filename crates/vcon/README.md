@@ -10,8 +10,9 @@ Reading does no I/O and returns no bytes, so the caller can keep the body
 exactly as received.
 
 It also writes vCons, in `vcon::write`: an object model of the
-vCon core draft, written unsigned, gzipped, signed (a JWS) or encrypted (a
-JWE). The cryptography is the caller's, through the `Signer`,
+vCon core draft (draft-ietf-vcon-vcon-core-05: sessions, events, dialogs,
+analyses and attachments), written unsigned, gzipped, signed (a JWS) or
+encrypted (a JWE). Releases up to 0.4.27 write the syntax of draft -04. The cryptography is the caller's, through the `Signer`,
 `ContentEncrypter` and `KeyEncrypter` traits, or, with the `aws-lc`
 feature, the draft's recommended algorithms: `Rs256`, `RsaOaep` and
 `A256CbcHs512`, made with AWS-LC. What the draft does not allow

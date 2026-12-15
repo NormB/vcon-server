@@ -57,7 +57,10 @@ directory under `clients/` needs a row.
   `vcon::write` builds a vCon from the core draft's object model and writes
   it unsigned or gzipped, refusing what the draft does not allow, or signed
   (a JWS) or encrypted (a JWE) through signers and encrypters the caller
-  provides; the draft's examples A.4, A.8 and A.9 are built with it.
+  provides; the draft's examples A.4, A.8 and A.9 are built with it. After
+  0.4.27 it writes the syntax of draft -05 (`"vcon": "0.5.0"`, with
+  sessions and events) and builds that draft's examples B.1, B.4, B.8 and
+  B.9; the writer's API changed with it.
   vcon-server itself never writes a vCon.
 - **Encrypted storage.** AES-256-GCM per version under a per-version data key,
   tenant keys wrapped by the master key, SQLCipher catalogs, crash-safe writes

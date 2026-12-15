@@ -204,13 +204,16 @@ Each of these is the ground the design stands on.
 ## What a party's data is
 
 The vCon core draft's party model decides what the server can attribute to
-a party. The `vcon` crate's writer implements core-04 and cites its
-sections; this page reads the draft through it and through the draft's
-own examples, which the crate keeps as test fixtures (the redacted example
-is Appendix A.8, the amended one A.9).
+a party. This page reads draft core-04, the syntax (`0.4.0`) the erasure
+works on, and that draft's own examples, which the `vcon` crate keeps as
+test fixtures (the redacted example is Appendix A.8, the amended one A.9).
+The crate's writer wrote that syntax up to vcon 0.4.27; after it, it
+writes core-05's, where the members named below as `originator`,
+`party_history` and the transfer members are Session and Event Objects.
+The erasure does not read those.
 
-- `parties` is an array of party objects. The members the crate's writer
-  accepts (core-04 section 4.2) are `tel`, `sip`, `stir`, `mailto`, `name`,
+- `parties` is an array of party objects. The members core-04 defines
+  (section 4.2) are `tel`, `sip`, `stir`, `mailto`, `name`,
   `did`, `validation`, `gmlpos`, `civicaddress`, `uuid`, `type`, `org` and
   `dept`. A producer may add members of its own, such as
   [`voice_speaker`](@/docs/voice-signal.md).

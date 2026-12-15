@@ -232,13 +232,13 @@ fn signed_base() -> Vec<u8> {
 /// Computed with Python from RFC 7515's rules, not with this crate: the
 /// payload is base64url of the unsigned JSON with updated_at = signed_at,
 /// protected is base64url of {"alg":"RS256","cty":"application/vcon"}, the
-/// signing input is 302 bytes, and x5c is standard base64 of the DER bytes.
+/// signing input is 322 bytes, and x5c is standard base64 of the DER bytes.
 const GOLDEN_JWS: &str = concat!(
-    r#"{"payload":"eyJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5ZTBkMTZiYzQ2IiwiY3JlYXRlZF9hdCI6"#,
-    r#"IjIwMjItMDYtMjFUMTM6NTM6MDAtMDQ6MDAiLCJ1cGRhdGVkX2F0IjoiMjAyMi0wNi0yMVQxNDowMDowMC0wNDowMCIs"#,
-    r#"InBhcnRpZXMiOltdLCJkaWFsb2ciOltdLCJhbmFseXNpcyI6W10sImF0dGFjaG1lbnRzIjpbXX0","signatures":"#,
-    r#"[{"protected":"eyJhbGciOiJSUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL3Zjb24ifQ","header":{"x5c":["MAMCAQU="],"#,
-    r#""uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46"},"signature":"c2lnbmVkIDMwMiBieXRlcw"}]}"#
+    r#"{"payload":"eyJ2Y29uIjoiMC41LjAiLCJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5ZTBkMTZiYzQ2Iiwi"#,
+    r#"Y3JlYXRlZF9hdCI6IjIwMjItMDYtMjFUMTM6NTM6MDAtMDQ6MDAiLCJ1cGRhdGVkX2F0IjoiMjAyMi0wNi0yMVQxNDow"#,
+    r#"MDowMC0wNDowMCIsInBhcnRpZXMiOltdLCJkaWFsb2ciOltdLCJhbmFseXNpcyI6W10sImF0dGFjaG1lbnRzIjpbXX0","#,
+    r#""signatures":[{"protected":"eyJhbGciOiJSUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL3Zjb24ifQ","header":{"x5c":["MAMCAQU="],"#,
+    r#""uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46"},"signature":"c2lnbmVkIDMyMiBieXRlcw"}]}"#
 );
 
 #[test]
@@ -494,8 +494,8 @@ fn a_signer_that_fails_is_reported_in_its_own_words() {
 #[test]
 fn a_vcon_that_cannot_be_written_is_not_signed() {
     let mut v = base();
-    v.set_redacted_without_prior("PII Redaction");
-    v.set_amended(vcon::write::Reference::by_uuid(Uuid::nil()));
+    v.set_redacted_from_without_prior(vcon::write::RedactionType::Unspecified);
+    v.set_amended_from(vcon::write::Reference::by_uuid(Uuid::nil()));
     let signer = TestSigner::x5c();
     assert_eq!(
         sign(&v, date(SIGNED_AT), Compression::None, &[&signer]),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! The algorithms core-04 recommends, behind the `aws-lc` feature: RS256,
+//! The algorithms core-05 recommends, behind the `aws-lc` feature: RS256,
 //! RSA-OAEP and A256CBC-HS512 (RFC 7518), checked against RFC 7515's
 //! example and by opening what they make. scripts/jose_interop.py checks
 //! the same output with jwcrypto, a JOSE library this crate does not use.
