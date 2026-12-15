@@ -131,10 +131,21 @@ test.describe("what the home page shows", () => {
 
   test("the footer groups its links", async ({ page }) => {
     const foot = page.getByRole("contentinfo");
-    for (const name of ["Docs", "Issues", "Releases", "Security policy", "Patreon", "GitHub Sponsors"]) {
-      await expect(foot.getByRole("link", { name, exact: true })).toHaveCount(1);
+    for (const name of ["Docs", "Issues", "Releases", "Security policy", "GitHub Sponsors"]) {
+      await expect(
+        foot.getByRole("link", { name, exact: true }),
+        `the footer has one link named ${name}`,
+      ).toHaveCount(1);
     }
-    await expect(foot.locator("nav")).toHaveCount(3);
+    await expect(foot.locator("nav"), "the footer has three groups of links").toHaveCount(3);
+    await expect(
+      foot.locator('a[href*="patreon" i]'),
+      "the footer has no link to Patreon",
+    ).toHaveCount(0);
+    await expect(
+      foot.getByRole("link", { name: /patreon/i }),
+      "the footer has no link named Patreon",
+    ).toHaveCount(0);
   });
 });
 
