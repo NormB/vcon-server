@@ -10,6 +10,11 @@
   <article class="doc">
     <header>
       <h1>{{ page.title }}</h1>
+      {# A page that tells its reader to store, copy or move conversations
+         sets `[extra] recording_law = true`, and shows the callout here,
+         under its title, on the first screen. The list of those pages is
+         held by crates/vcon-server/tests/recording_law_docs.rs. #}
+      {% if page.extra.recording_law %}{{ <recording_law /> }}{% endif %}
       {% if page.description %}<p class="lead">{{ page.description }}</p>{% endif %}
     </header>
     {% if page.toc | length > 1 %}

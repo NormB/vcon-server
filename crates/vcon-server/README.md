@@ -9,6 +9,15 @@ and then erased, unless a legal hold keeps it. Every request is recorded in
 an audit log, whose records are the leaves of a hash tree that the server
 signs checkpoints of.
 
+> [!WARNING]
+> **Check that you may record and keep these conversations.** Recording
+> conversations, and keeping the recordings, transcripts and personal data in
+> them, is regulated. If you run vcon-server, you are responsible for
+> determining that capturing and storing your conversations is lawful where
+> you and each party are.
+> [Recording and data-protection law](https://vcon-server.com/docs/recording-law/)
+> lists the rules by jurisdiction, with their sources. It is not legal advice.
+
 This vcon-server, an encrypted vCon store with retention, legal holds and an
 audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at

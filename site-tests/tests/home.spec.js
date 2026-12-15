@@ -10,6 +10,12 @@ import { TAGS, describe, ringCutBy } from "./axe.js";
 const WIDTHS = [360, 768, 1440];
 const SCHEMES = ["light", "dark"];
 const LANDMARK_RULES = ["landmark-one-main", "region", "landmark-unique", "page-has-heading-one"];
+// The first screen of a laptop and of a phone, held upright.
+const FIRST_SCREENS = [
+  { width: 1280, height: 720 },
+  { width: 390, height: 844 },
+];
+const RECORDING_NOTE = "Check that you may record and keep these conversations";
 
 test.describe("what the home page shows", () => {
   test.beforeEach(async ({ page }) => {
@@ -92,22 +98,25 @@ test.describe("what the home page shows", () => {
     await expect(note.getByRole("link", { name: "what is built" })).toHaveAttribute("href", /\/docs\/status\/$/);
   });
 
-  test("the note on recording law is under the hero and links its page", async ({ page }) => {
-    const note = page.getByRole("note", { name: "Check that you may record and keep these conversations" });
+  test("the note on recording law is above the hero, labeled in text, and links its page", async ({ page }) => {
+    const note = page.getByRole("note", { name: RECORDING_NOTE });
     await expect(note).toBeVisible();
+    await expect(note.locator(".legal-label")).toHaveText("Important");
     await expect(note).toContainText("you are responsible for determining");
-    await expect(note).toContainText("not legal advice");
+    await expect(note).toContainText("It is not legal advice.");
     await expect(note.getByRole("link", { name: "Recording and data-protection law" })).toHaveAttribute(
       "href",
       /\/docs\/recording-law\/$/,
     );
-    // After the hero, before the introduction.
+    await expect(note.getByRole("button"), "the note is not to be dismissed").toHaveCount(0);
+    // Under the strip every page has, above the hero and the introduction.
     const order = await page.evaluate(() => {
       const at = (s) => document.querySelector(s).getBoundingClientRect().top;
-      return [at(".hero"), at(".legal-notice"), at(".intro")];
+      return [at(".legal-strip"), at(".legal-notice"), at(".hero"), at(".intro")];
     });
-    expect(order[0]).toBeLessThan(order[1]);
-    expect(order[1]).toBeLessThan(order[2]);
+    expect(order[0], "the strip is above the note").toBeLessThan(order[1]);
+    expect(order[1], "the note is above the hero").toBeLessThan(order[2]);
+    expect(order[2], "the hero is above the introduction").toBeLessThan(order[3]);
   });
 
   test("the frames around the code blocks do not cut a block's focus ring", async ({ page }) => {
@@ -128,6 +137,27 @@ test.describe("what the home page shows", () => {
     await expect(foot.locator("nav")).toHaveCount(3);
   });
 });
+
+for (const size of FIRST_SCREENS) {
+  test(`the note on recording law is whole on the first screen at ${size.width} by ${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto("/");
+    const note = page.getByRole("note", { name: RECORDING_NOTE });
+    // Whole: its label, its heading, its text and its link, with nothing
+    // scrolled.
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await expect(note.getByRole("heading", { name: RECORDING_NOTE })).toBeInViewport({ ratio: 1 });
+    await expect(note.getByRole("link", { name: "Recording and data-protection law" })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => scrollY), "the page is not scrolled").toBe(0);
+    // As wide as the page's content.
+    const widths = await page.evaluate(() => {
+      const w = (s) => document.querySelector(s).getBoundingClientRect().width;
+      const pad = parseFloat(getComputedStyle(document.querySelector(".page")).paddingLeft);
+      return [w(".legal-notice"), w(".page") - 2 * pad];
+    });
+    expect(Math.abs(widths[0] - widths[1]), "the note is as wide as the content").toBeLessThanOrEqual(1);
+  });
+}
 
 for (const scheme of SCHEMES) {
   for (const width of WIDTHS) {

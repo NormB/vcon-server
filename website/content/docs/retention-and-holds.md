@@ -5,6 +5,7 @@ weight = 49
 
 [extra]
 group = "concepts"
+recording_law = true
 +++
 
 ## The rule

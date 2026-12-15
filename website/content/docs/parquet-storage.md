@@ -5,6 +5,7 @@ weight = 29
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 Parquet storage is in release 0.4.0 and later; release 0.3.0 refuses a

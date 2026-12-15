@@ -39,6 +39,17 @@
 <p class="doc-source">Source of this page: <a href="{{ repo | safe }}/blob/main/website/content/{{ path | safe }}">website/content/{{ path | safe }}</a></p>
 {% endcomponent edit_link %}
 
+{# The callout on recording law, at the point of use: page.html shows it
+   under the title of each page that sets `[extra] recording_law = true`.
+   Its words are here and nowhere else, so every page says the same;
+   crates/vcon-server/tests/recording_law_docs.rs holds them. #}
+{% component recording_law() %}
+<aside class="legal-callout" role="note" aria-labelledby="legal-callout-title">
+  <p class="legal-label">{{ <icon name="alert" /> }}Important</p>
+  <p><strong id="legal-callout-title">Check that you may record and keep these conversations.</strong> Recording conversations and keeping them is regulated, and you are responsible for determining that yours is lawful where you and each party are. <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording and data-protection law</a> lists the rules by jurisdiction. It is not legal advice.</p>
+</aside>
+{% endcomponent recording_law %}
+
 {# Rendered markdown, with each code block and table reachable by keyboard.
    Both scroll sideways when wider than the page (style.scss), and a region
    that scrolls must take focus so a keyboard can scroll it (WCAG 2.1.1, axe

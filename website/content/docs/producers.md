@@ -5,6 +5,7 @@ weight = 53
 
 [extra]
 group = "concepts"
+recording_law = true
 +++
 
 A producer is anything that makes vCons: a call recorder, a contact-center

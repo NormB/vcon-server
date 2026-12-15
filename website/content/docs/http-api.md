@@ -5,6 +5,7 @@ weight = 60
 
 [extra]
 group = "reference"
+recording_law = true
 +++
 
 ## Basics

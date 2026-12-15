@@ -13,6 +13,11 @@
   --code-bg: #f1f5f9;
   --frame-bar: #e2e8f0;
   --wash: rgba(15, 118, 110, 0.08);
+  // A warning: the notice on recording law. --fg on --warn-bg is 16:1,
+  // --warn-label on it 8:1, and --warn-edge 4.5:1 against it and the page.
+  --warn-bg: #fef3c7;
+  --warn-edge: #b45309;
+  --warn-label: #7c2d12;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.06);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -30,6 +35,9 @@
     --code-bg: #111a2e;
     --frame-bar: #1e293b;
     --wash: rgba(94, 234, 212, 0.08);
+    --warn-bg: #422006;
+    --warn-edge: #f59e0b;
+    --warn-label: #fcd34d;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.3);
   }
 }
@@ -76,7 +84,25 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .search-results li span { display: block; color: var(--muted); font-size: 0.85rem; }
 .search-results .none { color: var(--muted); }
 
-main { max-width: 72rem; margin: 0 auto; padding: 1rem; }
+// The page's content, under the strip, which is as wide as the window.
+.page { max-width: 72rem; margin: 0 auto; padding: 1rem; }
+// Recording law, in the warning colors: the strip under the header on every
+// page, the notice above the home page's hero, and the callout under the
+// title of each page that stores, copies or moves conversations. A link in
+// them takes the text's color and is underlined: the accent on the warning
+// background is too near AA's 4.5:1 to rest on.
+.legal-strip, .legal-notice, .legal-callout { background: var(--warn-bg); color: var(--fg); }
+.legal-strip a, .legal-notice a, .legal-callout a { color: inherit; font-weight: 600; }
+.legal-strip { display: flex; justify-content: center; gap: 0.5rem; margin: 0; padding: 0.5rem 1rem; border-bottom: 1px solid var(--warn-edge); font-size: 0.95rem; line-height: 1.45; }
+.legal-strip .icon { flex: none; width: 1.25rem; height: 1.25rem; margin-top: 0.1rem; color: var(--warn-label); }
+.legal-notice, .legal-callout { border: 1px solid var(--warn-edge); border-left-width: 6px; border-radius: 8px; }
+.legal-notice { padding: 0.9rem 1.25rem 1rem; }
+.legal-notice > h2 { font-size: clamp(1.2rem, 3vw, 1.5rem); line-height: 1.25; letter-spacing: -0.01em; margin: 0 0 0.4rem; }
+.legal-notice p, .legal-callout p { margin: 0; }
+.legal-label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--warn-label); }
+.legal-notice .legal-label, .legal-callout .legal-label { margin-bottom: 0.3rem; }
+.legal-label .icon { width: 1.1rem; height: 1.1rem; }
+.legal-callout { margin: 1rem 0; padding: 0.7rem 1rem 0.8rem; font-size: 0.98rem; }
 .foot { border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 0.95rem; padding: 2.5rem 1rem 1.5rem; margin-top: 4rem; }
 .foot-inner { max-width: 72rem; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); gap: 2rem; }
 .foot-brand p { margin: 0.6rem 0 0; }
@@ -114,10 +140,6 @@ main { max-width: 72rem; margin: 0 auto; padding: 1rem; }
 .home-section > h2 { font-size: clamp(1.4rem, 3vw, 1.8rem); letter-spacing: -0.01em; margin: 0 0 1rem; }
 .intro { max-width: 46rem; }
 .intro blockquote { border-radius: 0 8px 8px 0; }
-// The notice on recording law: the look of the status note below it.
-.legal-notice { max-width: 46rem; padding: 0.9rem 1.1rem; border-left: 4px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--panel); }
-.legal-notice > h2 { font-size: 1.15rem; margin: 0 0 0.4rem; }
-.legal-notice p { margin: 0; }
 .feature-grid { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .feature { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
 .feature h3 { font-size: 1.05rem; margin: 0.8rem 0 0.4rem; }

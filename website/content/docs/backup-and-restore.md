@@ -5,6 +5,7 @@ weight = 24
 
 [extra]
 group = "how-to"
+recording_law = true
 +++
 
 A backup is two things, kept in different places: the data directory, which

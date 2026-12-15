@@ -5,6 +5,7 @@ weight = 62
 
 [extra]
 group = "reference"
+recording_law = true
 +++
 
 vcon-server serves the Model Context Protocol (MCP), so an AI agent can store,
