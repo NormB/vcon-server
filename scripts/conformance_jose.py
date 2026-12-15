@@ -3,16 +3,21 @@
 
   conformance_jose.py run [SUITE]
 
-For each vector of SUITE's manifest (default conformance/core-04) in the
-signed form (`payload` and `signatures`), jwcrypto verifies every
+SUITE is a suite's directory; with none, every directory of conformance/
+that has a manifest.json is checked. For each vector of a suite's manifest
+in the signed form (`payload` and `signatures`), jwcrypto verifies every
 signature under the key of its header's `x5c` certificate, which must be
 keys/signer.pem, or under keys/signer.pem's key when the header has no
 `x5c`; for each one in the encrypted form (`ciphertext`), jwcrypto opens
-it with keys/recipient.jwk. A vector whose JOSE is the defect it tests
+it with keys/recipient.jwk. A vector whose defect is not in its JOSE
 (`signed-payload-not-a-vcon` has a payload that is not JSON, yet a valid
 signature) is still checked: only its signature and its decryption are.
 A vector with the members of both forms (`signed-and-encrypted`) is
 checked as signed; its `ciphertext` is no JWE.
+
+A vector whose entry says `"jose_defect": true` breaks a rule of JWS or
+JWE itself (no `alg`, `alg` of `none`, a header parameter in two places),
+and jwcrypto must refuse it: the vector fails when jwcrypto takes it.
 
 Exit 0 when every vector passed; 1 naming each one that failed.
 
@@ -58,38 +63,60 @@ def check_encrypted(doc: dict, key: jwk.JWK) -> None:
         raise ValueError("empty plaintext")
 
 
-def run(suite: Path) -> int:
+def suites() -> list[Path]:
+    """Every suite of conformance/, in name order."""
+    return sorted(p.parent for p in (ROOT / "conformance").glob("*/manifest.json"))
+
+
+def run(suite: Path) -> tuple[int, list[str]]:
+    """The number of vectors of `suite` checked, and a line for each one
+    that failed."""
     manifest = json.loads((suite / "manifest.json").read_text())
     signer = x509.load_pem_x509_certificate((suite / "keys/signer.pem").read_bytes())
     recipient = jwk.JWK(**json.loads((suite / "keys/recipient.jwk").read_text()))
     failed, checked = [], 0
     for vector in manifest["vectors"]:
+        name = f"{suite.name}/{vector['id']}"
+        defect = vector.get("jose_defect") is True
         try:
             doc = json.loads((suite / vector["file"]).read_bytes())
         except ValueError:
+            doc = None
+        if not isinstance(doc, dict) or not ("payload" in doc and "signatures" in doc or "ciphertext" in doc):
+            if defect:
+                failed.append(f"{name}: marked jose_defect, yet it is neither signed nor encrypted")
             continue
-        if not isinstance(doc, dict):
-            continue
+        checked += 1
         try:
             if "payload" in doc and "signatures" in doc:
                 check_signed(doc, signer)
-                checked += 1
-            elif "ciphertext" in doc:
+            else:
                 check_encrypted(doc, recipient)
-                checked += 1
         except Exception as e:  # noqa: BLE001 - every JOSE failure is reported by name
-            failed.append(f"{vector['id']}: {type(e).__name__}: {e}")
-    for line in failed:
-        print(f"conformance-jose: {line}", file=sys.stderr)
-    print(f"conformance-jose: {checked - len(failed)} of {checked} JOSE checks passed")
-    return 1 if failed or not checked else 0
+            if not defect:
+                failed.append(f"{name}: {type(e).__name__}: {e}")
+            continue
+        if defect:
+            failed.append(f"{name}: marked jose_defect, yet jwcrypto takes it")
+    return checked, failed
 
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] != "run" or len(argv) > 2:
         print(__doc__, file=sys.stderr)
         return 2
-    return run(Path(argv[1]) if len(argv) == 2 else ROOT / "conformance/core-04")
+    chosen = [Path(argv[1])] if len(argv) == 2 else suites()
+    failed, checked = [], 0
+    for suite in chosen:
+        count, lines = run(suite)
+        if not count:
+            lines.append(f"{suite.name}: no signed or encrypted vector")
+        checked += count
+        failed.extend(lines)
+    for line in failed:
+        print(f"conformance-jose: {line}", file=sys.stderr)
+    print(f"conformance-jose: {checked - len(failed)} of {checked} JOSE checks passed in {len(chosen)} suite(s)")
+    return 1 if failed or not checked else 0
 
 
 if __name__ == "__main__":

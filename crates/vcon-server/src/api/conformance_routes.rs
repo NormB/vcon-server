@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! The conformance vectors of the vCon core draft
-//! (`conformance/core-04/`, website/content/docs/conformance.md), each
+//! The conformance vectors of the vCon core draft (`conformance/core-04/`
+//! and `conformance/core-05/`, website/content/docs/conformance.md), each
 //! sent to `POST /vcons` of a server as a client sends it: a valid vector
 //! is stored (201), an invalid one refused 422 with the problem type its
 //! entry names. The draft requirements this server does not check yet are
-//! listed, each with the reason, in `conformance/core-04/vcon-server.json`:
-//! their vectors must still be stored, so that list cannot claim a gap that
-//! is closed, nor hide a refusal that is new.
+//! listed, each with the reason, in the suite's `vcon-server.json`: their
+//! vectors must still be stored, so that list cannot claim a gap that is
+//! closed, nor hide a refusal that is new.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -15,24 +15,29 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::tests::pipeline::{Server, problem, server};
+use super::tests::pipeline::{Server, problem, server_with};
 use crate::access::Scope;
 
-/// The suite's directory.
-fn suite() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/core-04")
+/// The suites, each a directory of `conformance/` named for its draft.
+const SUITES: [&str; 2] = ["core-04", "core-05"];
+
+/// The directory of `suite`.
+fn dir(suite: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance")
+        .join(suite)
 }
 
-fn json_file(name: &str) -> Value {
-    let path = suite().join(name);
+fn json_file(suite: &str, name: &str) -> Value {
+    let path = dir(suite).join(name);
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is JSON: {e}", path.display()))
 }
 
 /// The ids of the vectors this server does not answer as the draft asks.
-fn gaps() -> BTreeSet<String> {
-    json_file("vcon-server.json")["gaps"]
+fn gaps(suite: &str) -> BTreeSet<String> {
+    json_file(suite, "vcon-server.json")["gaps"]
         .as_array()
         .expect("vcon-server.json lists its gaps")
         .iter()
@@ -40,10 +45,26 @@ fn gaps() -> BTreeSet<String> {
         .collect()
 }
 
-/// The bytes a client sends for `vector`: its file, gzipped when it says so.
-fn body(vector: &Value) -> Vec<u8> {
+/// The extensions the manifest of `suite` asks the implementation under
+/// test to support, for the vectors that list one in `critical`; none when
+/// the manifest names none.
+fn supported(manifest: &Value) -> Vec<&str> {
+    manifest["supported_critical"]
+        .as_array()
+        .map(|names| {
+            names
+                .iter()
+                .map(|name| name.as_str().expect("an extension's name"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The bytes a client sends for `vector` of `suite`: its file, gzipped
+/// when it says so.
+fn body(suite: &str, vector: &Value) -> Vec<u8> {
     let file = vector["file"].as_str().expect("a vector's file");
-    let path = suite().join(file);
+    let path = dir(suite).join(file);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     if vector["gzip"] == Value::Bool(true) {
         let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -54,12 +75,16 @@ fn body(vector: &Value) -> Vec<u8> {
     }
 }
 
-async fn post(s: &Server, token: &str, vector: &Value) -> reqwest::Response {
+async fn post(s: &Server, token: &str, suite: &str, vector: &Value) -> reqwest::Response {
     let mut request = s.client().post(s.url("/vcons")).bearer_auth(token);
     if let Some(media_type) = vector["media_type"].as_str() {
         request = request.header("content-type", media_type);
     }
-    request.body(body(vector)).send().await.expect("an answer")
+    request
+        .body(body(suite, vector))
+        .send()
+        .await
+        .expect("an answer")
 }
 
 /// What the server answered: `accept` for a store, or the refusal's status
@@ -89,51 +114,59 @@ fn expected(vector: &Value, gaps: &BTreeSet<String>) -> String {
 
 #[tokio::test]
 async fn every_vector_is_answered_as_the_draft_asks_but_the_listed_gaps() {
-    let manifest = json_file("manifest.json");
-    let vectors = manifest["vectors"].as_array().expect("a list of vectors");
-    let gaps = gaps();
-    let s = server().await;
-    let writer = s.key(&[Scope::Write]);
-    let mut wrong = BTreeMap::new();
-    for vector in vectors {
-        let id = vector["id"].as_str().expect("a vector's id");
-        let want = expected(vector, &gaps);
-        let got = outcome(post(&s, &writer, vector).await).await;
-        if got != want {
-            wrong.insert(id.to_owned(), format!("expected {want}, got {got}"));
+    for suite in SUITES {
+        let manifest = json_file(suite, "manifest.json");
+        let vectors = manifest["vectors"].as_array().expect("a list of vectors");
+        let gaps = gaps(suite);
+        let s = server_with(&supported(&manifest)).await;
+        let writer = s.key(&[Scope::Write]);
+        let mut wrong = BTreeMap::new();
+        for vector in vectors {
+            let id = vector["id"].as_str().expect("a vector's id");
+            let want = expected(vector, &gaps);
+            let got = outcome(post(&s, &writer, suite, vector).await).await;
+            if got != want {
+                wrong.insert(id.to_owned(), format!("expected {want}, got {got}"));
+            }
         }
+        assert!(
+            wrong.is_empty(),
+            "vectors answered otherwise than conformance/{suite} says: {wrong:#?}"
+        );
     }
-    assert!(
-        wrong.is_empty(),
-        "vectors answered otherwise than conformance/core-04 says: {wrong:#?}"
-    );
 }
 
 #[test]
 fn an_accepted_vector_is_read_in_the_form_its_entry_names() {
-    let manifest = json_file("manifest.json");
     let limits = vcon::read::Limits::new(1 << 24);
-    for vector in manifest["vectors"].as_array().expect("a list of vectors") {
-        if vector["expect"] != "accept" {
-            continue;
+    for suite in SUITES {
+        let manifest = json_file(suite, "manifest.json");
+        let supported: BTreeSet<String> = supported(&manifest)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for vector in manifest["vectors"].as_array().expect("a list of vectors") {
+            if vector["expect"] != "accept" {
+                continue;
+            }
+            let id = vector["id"].as_str().expect("a vector's id");
+            let found = vcon::read::inspect(
+                &body(suite, vector),
+                vector["media_type"].as_str(),
+                &limits,
+                &supported,
+            )
+            .unwrap_or_else(|e| panic!("{suite}/{id}: read: {e:?}"));
+            assert_eq!(
+                Some(found.form.as_str()),
+                vector["form"].as_str(),
+                "{suite}/{id}: its form"
+            );
+            assert_eq!(
+                found.gzip,
+                vector["gzip"] == Value::Bool(true),
+                "{suite}/{id}: gzipped as its entry says"
+            );
         }
-        let id = vector["id"].as_str().expect("a vector's id");
-        let found = vcon::read::inspect(
-            &body(vector),
-            vector["media_type"].as_str(),
-            &limits,
-            &BTreeSet::new(),
-        )
-        .unwrap_or_else(|e| panic!("{id}: read: {e:?}"));
-        assert_eq!(
-            Some(found.form.as_str()),
-            vector["form"].as_str(),
-            "{id}: its form"
-        );
-        assert_eq!(
-            found.gzip,
-            vector["gzip"] == Value::Bool(true),
-            "{id}: gzipped as its entry says"
-        );
     }
 }

@@ -562,6 +562,18 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.4.27 does not have these:
+
+- **Conformance vectors for core-05, in `conformance/core-05/`.** 135
+  vCons, valid and invalid, each citing its section of
+  draft-ietf-vcon-vcon-core-05, beside the `core-04` suite; CI sends each
+  to the server's `POST /vcons`. The server still stores 66 of the invalid
+  ones, and `vcon-server.json` lists each with the work that closes it.
+  See [conformance vectors](@/docs/conformance.md).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
