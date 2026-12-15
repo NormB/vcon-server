@@ -18,6 +18,12 @@ from the vCon working group's repository at commit
 <https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/tree/02b4beb71fa4615ac1f78650a67036ce465a82c9/examples>.
 Apart from whitespace, each is identical to the JSON printed in the draft.
 
+The signed and the encrypted one repeat header parameters with one value:
+`ab_call_ext_rec_signed.vcon` has `alg` and `x5c` in both headers of its
+signature, and `ab_call_ext_rec_encrypted.vcon` has `enc` in three headers.
+Appendix A.1 of draft -05 lets a reader take such a 0.4.0 vCon, and this
+reader does.
+
 ## Examples of draft -05
 
 The directory `core-05/` holds examples of
@@ -39,6 +45,11 @@ at the commit tagged `draft-ietf-vcon-vcon-core-05`,
 <https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/tree/61edfa1de595b62ca73d8f55f595f18f7fe1de80/examples>.
 `crates/vcon/tests/write_examples.rs` builds B.1, B.4, B.8 and B.9 with
 `vcon::write` and compares each with its file, value for value.
+
+The reader takes the signed and the encrypted one: `alg` is in the protected
+header of the signature
+and `x5c` in its `header`; `alg` and `enc` are in the protected header of
+the encrypted vCon.
 
 JSON in IETF documents is a Code Component under the IETF Trust Legal
 Provisions, licensed under the Revised BSD License in `LICENSE`.

@@ -15,18 +15,25 @@ use crate::critical::check_critical;
 use crate::form::form_of;
 use crate::gzip::inflate;
 use crate::identity::{parse_uuid_text, unsigned_identity};
+use crate::jose::{Profile, Syntax, check_signature};
 use crate::json::parse_object;
 use crate::read::{MAX_SIGNED_LAYERS, Rejection};
 
-/// Returns the uuid of the vCon inside a signed body, checked against the
-/// uuid in every layer's headers, once its `critical` is checked against
-/// `supported`.
+/// Returns the uuid of the vCon inside a signed body, once every layer's
+/// Signature Objects are checked by the rules of the version the vCon is
+/// written in ([`crate::jose`]), the uuid is checked against the `uuid` in
+/// every layer's headers, and its `critical` against `supported`.
 pub(crate) fn signed_identity(
     object: &Map<String, Value>,
     budget: &mut u64,
     supported: &BTreeSet<String>,
 ) -> Result<Uuid, Rejection> {
-    let (inner, header_uuids) = innermost(object, budget)?;
+    let mut header_uuids = Vec::new();
+    let mut profile = Profile::default();
+    let inner = innermost(object, budget, |layer| {
+        check_signatures(layer, &mut profile, &mut header_uuids)
+    })?;
+    profile.judge(Syntax::of(&inner))?;
     let uuid = unsigned_identity(&inner)?;
     check_critical(&inner, supported)?;
     for header_uuid in &header_uuids {
@@ -38,40 +45,50 @@ pub(crate) fn signed_identity(
     Ok(uuid)
 }
 
-/// Returns the unsigned vCon inside a signed body and the `uuid` of every
-/// layer's headers, opening nested JWS layers one after another, in a
-/// loop, so the stack does not grow with the depth; past
-/// [`MAX_SIGNED_LAYERS`] the body is too deep. `budget` is what is left of
-/// the inflation limit and shrinks with every gzip layer, so all layers
-/// together stay within one limit.
-pub(crate) fn innermost(
+/// Returns the unsigned vCon inside a signed body that was stored. Its
+/// signatures and their headers are not read: they were checked as the
+/// release that stored the body checked them, and a body is not refused
+/// after it is stored.
+pub(crate) fn stored_vcon(
     object: &Map<String, Value>,
     budget: &mut u64,
-) -> Result<(Map<String, Value>, Vec<Value>), Rejection> {
-    let mut header_uuids = Vec::new();
-    let mut inner = open_layer(object, budget, &mut header_uuids)?;
+) -> Result<Map<String, Value>, Rejection> {
+    innermost(object, budget, |_| Ok(()))
+}
+
+/// Returns the unsigned vCon inside a signed body, opening nested JWS
+/// layers one after another, in a loop, so the stack does not grow with
+/// the depth; past [`MAX_SIGNED_LAYERS`] the body is too deep. Each layer
+/// is given to `check` before its payload is read, the outermost first.
+/// `budget` is what is left of the inflation limit and shrinks with every
+/// gzip layer, so all layers together stay within one limit.
+fn innermost(
+    object: &Map<String, Value>,
+    budget: &mut u64,
+    mut check: impl FnMut(&Map<String, Value>) -> Result<(), Rejection>,
+) -> Result<Map<String, Value>, Rejection> {
+    check(object)?;
+    let mut inner = payload_of(object, budget)?;
     let mut layers = 1;
     loop {
         match form_of(&inner) {
             Ok(Form::Signed) if layers == MAX_SIGNED_LAYERS => return Err(Rejection::TooDeep),
             Ok(Form::Signed) => {
-                inner = open_layer(&inner, budget, &mut header_uuids)?;
+                check(&inner)?;
+                inner = payload_of(&inner, budget)?;
                 layers += 1;
             }
-            Ok(Form::Unsigned) => return Ok((inner, header_uuids)),
+            Ok(Form::Unsigned) => return Ok(inner),
             _ => return Err(Rejection::BadPayload),
         }
     }
 }
 
-/// Opens one JWS layer: adds its header uuids to `header_uuids` and
-/// returns its payload as a JSON object, inflated within `budget`.
-fn open_layer(
+/// The payload of one JWS layer as a JSON object, inflated within `budget`.
+fn payload_of(
     object: &Map<String, Value>,
     budget: &mut u64,
-    header_uuids: &mut Vec<Value>,
 ) -> Result<Map<String, Value>, Rejection> {
-    header_uuids.extend(header_uuids_of(object)?.into_iter().cloned());
     let Some(Value::String(payload)) = object.get("payload") else {
         return Err(Rejection::BadPayload);
     };
@@ -88,24 +105,21 @@ fn open_layer(
     })
 }
 
-/// The `uuid` members of every signature's header. `signatures` must be an
-/// array of objects, and each `header`, where present, an object.
-fn header_uuids_of(object: &Map<String, Value>) -> Result<Vec<&Value>, Rejection> {
-    let Some(Value::Array(signatures)) = object.get("signatures") else {
-        return Err(Rejection::BadPayload);
-    };
-    let mut uuids = Vec::new();
-    for signature in signatures {
-        let Value::Object(signature) = signature else {
-            return Err(Rejection::BadPayload);
-        };
-        match signature.get("header") {
-            None => {}
-            Some(Value::Object(header)) => uuids.extend(header.get("uuid")),
-            Some(_) => return Err(Rejection::BadPayload),
-        }
+/// Checks every Signature Object of one JWS layer, notes in `profile` the
+/// rules of one version it breaks, and adds the `uuid` of its headers to
+/// `uuids`. `signatures` must hold one object or more: a JWS with no
+/// signature has no header to carry `x5c` or `x5u`.
+fn check_signatures(
+    layer: &Map<String, Value>,
+    profile: &mut Profile,
+    uuids: &mut Vec<Value>,
+) -> Result<(), Rejection> {
+    match layer.get("signatures") {
+        Some(Value::Array(signatures)) if !signatures.is_empty() => signatures
+            .iter()
+            .try_for_each(|entry| check_signature(entry, profile, uuids)),
+        _ => Err(Rejection::BadJws),
     }
-    Ok(uuids)
 }
 
 #[cfg(test)]
@@ -126,8 +140,17 @@ mod tests {
         json!({"uuid": ID, "created_at": "2026-10-23T00:00:00Z", "parties": []})
     }
 
+    /// A Signature Object whose header is `header` with the `alg`, unless
+    /// `header` names one, and the `x5c` every signature must carry.
+    fn signature(mut header: Value) -> Value {
+        let members = header.as_object_mut().expect("a header object");
+        members.entry("alg").or_insert(json!("RS256"));
+        members.insert("x5c".to_owned(), json!(["Yw=="]));
+        json!({"header": header, "signature": "cw"})
+    }
+
     fn jws(payload: String, header: Value) -> Value {
-        json!({"payload": payload, "signatures": [{"header": header, "protected": "", "signature": ""}]})
+        json!({"payload": payload, "signatures": [signature(header)]})
     }
 
     fn b64(bytes: &[u8]) -> String {
@@ -170,8 +193,17 @@ mod tests {
             ),
             ("no header uuid", sign(&unsigned(), json!({"alg": "RS256"}))),
             (
-                "no header at all",
-                json!({"payload": b64(unsigned().to_string().as_bytes()), "signatures": [{}]}),
+                "alg in the protected header, as core-05 B.6 has it",
+                json!({"payload": b64(unsigned().to_string().as_bytes()), "signatures": [{
+                    "header": {"x5c": ["Yw=="], "uuid": ID},
+                    "protected": b64(br#"{"alg":"RS256"}"#),
+                    "signature": "cw",
+                }]}),
+            ),
+            (
+                "two signatures",
+                json!({"payload": b64(unsigned().to_string().as_bytes()),
+                       "signatures": [signature(json!({"uuid": ID})), signature(json!({}))]}),
             ),
             (
                 "gzipped payload",
@@ -209,7 +241,7 @@ mod tests {
             (
                 "second signature",
                 json!({"payload": b64(unsigned().to_string().as_bytes()),
-                       "signatures": [{"header": {"uuid": ID}}, {"header": {"uuid": OTHER}}]}),
+                       "signatures": [signature(json!({"uuid": ID})), signature(json!({"uuid": OTHER}))]}),
             ),
             (
                 "inner layer",
@@ -217,6 +249,14 @@ mod tests {
                     &sign(&unsigned(), json!({"uuid": OTHER})),
                     json!({"uuid": ID}),
                 ),
+            ),
+            (
+                "a protected header",
+                json!({"payload": b64(unsigned().to_string().as_bytes()), "signatures": [{
+                    "header": {"x5c": ["Yw=="]},
+                    "protected": b64(format!(r#"{{"alg":"RS256","uuid":"{OTHER}"}}"#).as_bytes()),
+                    "signature": "cw",
+                }]}),
             ),
             (
                 "outer layer",
@@ -241,7 +281,7 @@ mod tests {
         let cases = [
             (
                 "payload not a string",
-                json!({"payload": 1, "signatures": []}),
+                json!({"payload": 1, "signatures": [signature(json!({}))]}),
             ),
             (
                 "padding",
@@ -267,24 +307,214 @@ mod tests {
                     json!({}),
                 ),
             ),
-            (
-                "signatures not an array",
-                json!({"payload": b64(text.as_bytes()), "signatures": {}}),
-            ),
-            (
-                "a signature not an object",
-                json!({"payload": b64(text.as_bytes()), "signatures": [1]}),
-            ),
-            (
-                "a header not an object",
-                json!({"payload": b64(text.as_bytes()), "signatures": [{"header": []}]}),
-            ),
         ];
         for (what, outer) in cases {
             assert_eq!(
                 run(&outer, LIMIT, &[]),
                 Err(Rejection::BadPayload),
                 "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_signatures_that_are_not_signature_objects() {
+        let payload = b64(unsigned().to_string().as_bytes());
+        let cases = [
+            ("no signature", json!([])),
+            ("signatures not an array", json!({})),
+            ("a signature not an object", json!([1])),
+            ("a signature with no member", json!([{}])),
+            (
+                "a header not an object",
+                json!([{"header": [], "signature": "cw"}]),
+            ),
+            (
+                "the second signature without its header",
+                json!([signature(json!({})), {"signature": "cw"}]),
+            ),
+        ];
+        for (what, signatures) in cases {
+            let outer = json!({"payload": payload, "signatures": signatures});
+            assert_eq!(run(&outer, LIMIT, &[]), Err(Rejection::BadJws), "{what}");
+        }
+    }
+
+    #[test]
+    fn checks_the_signatures_of_every_layer() {
+        let no_chain = json!({"header": {"alg": "RS256"}, "signature": "cw"});
+        let inner_bad = sign(
+            &json!({"payload": b64(unsigned().to_string().as_bytes()), "signatures": [no_chain]}),
+            json!({"uuid": ID}),
+        );
+        assert_eq!(
+            run(&inner_bad, LIMIT, &[]),
+            Err(Rejection::MissingChain),
+            "an inner layer's signature is held to the same rules as the outer one"
+        );
+        let outer_bad = json!({
+            "payload": b64(sign(&unsigned(), json!({})).to_string().as_bytes()),
+            "signatures": [no_chain],
+        });
+        assert_eq!(
+            run(&outer_bad, LIMIT, &[]),
+            Err(Rejection::MissingChain),
+            "and the outer one whatever the inner one holds"
+        );
+        let before_payload = json!({"payload": "%", "signatures": [no_chain]});
+        assert_eq!(
+            run(&before_payload, LIMIT, &[]),
+            Err(Rejection::MissingChain),
+            "a layer's signatures are checked before its payload is read"
+        );
+    }
+
+    /// `unsigned()` saying it is written in `version`, or not saying.
+    fn versioned(version: Option<&str>) -> Value {
+        let mut vcon = unsigned();
+        if let Some(version) = version {
+            vcon["vcon"] = json!(version);
+        }
+        vcon
+    }
+
+    #[test]
+    fn judges_the_signatures_by_the_version_the_vcon_says() {
+        let in_header = json!({"alg": "RS256", "x5c": ["Yw=="]});
+        let cases = [
+            (
+                "no protected member",
+                json!({"header": in_header, "signature": "cw"}),
+                [Err(Rejection::BadJws), Ok(id()), Ok(id())],
+            ),
+            (
+                "an empty protected member",
+                json!({"header": in_header, "protected": "", "signature": "cw"}),
+                [Ok(id()), Err(Rejection::BadJws), Ok(id())],
+            ),
+            (
+                "alg none",
+                json!({
+                    "header": {"x5c": ["Yw=="]},
+                    "protected": b64(br#"{"alg":"none"}"#),
+                    "signature": "",
+                }),
+                [Ok(id()), Err(Rejection::AlgNone), Ok(id())],
+            ),
+            (
+                "alg in both headers with one value",
+                json!({
+                    "header": in_header,
+                    "protected": b64(br#"{"alg":"RS256"}"#),
+                    "signature": "cw",
+                }),
+                [Ok(id()), Err(Rejection::RepeatedHeaderParameter), Ok(id())],
+            ),
+            (
+                "alg protected, the chain in header, as sipnab and core-05 B.6 write it",
+                json!({
+                    "header": {"x5c": ["Yw=="], "uuid": ID},
+                    "protected": b64(br#"{"alg":"RS256"}"#),
+                    "signature": "cw",
+                }),
+                [Ok(id()), Ok(id()), Ok(id())],
+            ),
+        ];
+        for (what, entry, expected) in cases {
+            let got = [Some("0.4.0"), Some("0.5.0"), None].map(|version| {
+                let payload = b64(versioned(version).to_string().as_bytes());
+                run(
+                    &json!({"payload": payload, "signatures": [entry]}),
+                    LIMIT,
+                    &[],
+                )
+            });
+            assert_eq!(got, expected, "{what}: as 0.4.0, as 0.5.0, as neither");
+        }
+    }
+
+    #[test]
+    fn every_layer_is_judged_by_the_version_of_the_innermost_vcon() {
+        let only_v04 = json!({
+            "header": {"alg": "RS256", "x5c": ["Yw=="]},
+            "protected": "",
+            "signature": "cw",
+        });
+        let only_v05 = json!({"header": {"alg": "RS256", "x5c": ["Yw=="]}, "signature": "cw"});
+        let layers = |outer: &Value, inner: &Value, version: Option<&str>| {
+            let first = json!({
+                "payload": b64(versioned(version).to_string().as_bytes()),
+                "signatures": [inner],
+            });
+            json!({"payload": b64(first.to_string().as_bytes()), "signatures": [outer]})
+        };
+        assert_eq!(
+            run(&layers(&only_v04, &only_v04, Some("0.4.0")), LIMIT, &[]),
+            Ok(id()),
+            "two layers as core-04 writes them, around a 0.4.0 vCon"
+        );
+        assert_eq!(
+            run(&layers(&only_v05, &only_v04, Some("0.5.0")), LIMIT, &[]),
+            Err(Rejection::BadJws),
+            "an inner layer breaks core-05 around a 0.5.0 vCon"
+        );
+        for version in [Some("0.4.0"), Some("0.5.0"), None] {
+            assert_eq!(
+                run(&layers(&only_v04, &only_v05, version), LIMIT, &[]),
+                Err(Rejection::BadJws),
+                "{version:?}: one layer of each version is of neither"
+            );
+        }
+    }
+
+    #[test]
+    fn the_signatures_are_judged_before_the_vcon_inside() {
+        let no_uuid = json!({"vcon": "0.5.0", "created_at": "x", "parties": []});
+        let unsecured = json!({
+            "header": {"x5c": ["Yw=="]},
+            "protected": b64(br#"{"alg":"none"}"#),
+            "signature": "",
+        });
+        let outer = json!({
+            "payload": b64(no_uuid.to_string().as_bytes()),
+            "signatures": [unsecured],
+        });
+        assert_eq!(
+            run(&outer, LIMIT, &[]),
+            Err(Rejection::AlgNone),
+            "the signature's own defect is named, not the missing uuid behind it"
+        );
+    }
+
+    #[test]
+    fn a_stored_body_is_read_whatever_its_signatures_hold() {
+        let cases = [
+            (
+                "no chain",
+                json!([{"header": {"alg": "RS256"}, "signature": "cw"}]),
+            ),
+            (
+                "alg none",
+                json!([{"header": {"alg": "none"}, "protected": "", "signature": ""}]),
+            ),
+            ("no member", json!([{}])),
+            ("no signature", json!([])),
+        ];
+        for (what, signatures) in cases {
+            let inner = json!({
+                "payload": b64(unsigned().to_string().as_bytes()),
+                "signatures": signatures,
+            });
+            let outer =
+                json!({"payload": b64(inner.to_string().as_bytes()), "signatures": signatures});
+            let Value::Object(outer) = outer else {
+                panic!("an object")
+            };
+            let mut budget = LIMIT;
+            assert_eq!(
+                stored_vcon(&outer, &mut budget).map(Value::Object),
+                Ok(unsigned()),
+                "{what}: a body stored by an earlier release is still read"
             );
         }
     }

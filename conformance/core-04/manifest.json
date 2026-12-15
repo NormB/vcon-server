@@ -318,7 +318,8 @@
       "level": "MUST",
       "requirement": "The Header Object for a signed vCon MUST include the alg and either the x5c or x5u arrays.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "missing-chain"
     }
   ]
 }

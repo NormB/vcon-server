@@ -17,6 +17,9 @@ A vCon is sent as one of three forms, as the IETF vCon draft defines them:
   itself possibly signed again;
 - **encrypted:** a JWE in general JSON serialization.
 
+The members and headers of a signed or encrypted vCon are checked too; see
+[the members and headers of a signed or encrypted vCon](#the-members-and-headers-of-a-signed-or-encrypted-vcon).
+
 Each may be gzipped. The request's `Content-Type` is `application/vcon`,
 `application/vcon+gzip` or `application/json` (any case, any parameters), or
 absent; anything else is refused with
@@ -49,11 +52,97 @@ it. In order:
    signed layers ([`too-deep`](@/problems/too-deep.md)),
    and every uuid a signature header names must agree
    ([`uuid-mismatch`](@/problems/uuid-mismatch.md)); in an encrypted one,
-   from its unprotected header.
+   from its unprotected header. The signatures of each signed layer are
+   checked before its payload is read, and the members of an encrypted
+   vCon before its uuid, as
+   [the next section](#the-members-and-headers-of-a-signed-or-encrypted-vcon)
+   says.
 5. `critical` (or `must_support`) is a list of names
    ([`bad-critical`](@/problems/bad-critical.md)), each one supported
    ([`unsupported-extension`](@/problems/unsupported-extension.md)). An
    encrypted vCon's list cannot be read, so it is not checked.
+
+### The members and headers of a signed or encrypted vCon
+
+These are the rules a server without the producer's keys can check. No
+signature is verified here and nothing is decrypted.
+
+A signature is judged by the version of the vCon it signs, which the vCon
+says in its `vcon` member: `"0.5.0"` is
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
+(section 6.2), and `"0.4.0"` is
+[draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/)
+(section 5.2). A vCon with no `vcon` member, or with another value, is
+taken when its signatures meet the rules of either version. Every signed
+layer of a vCon that was signed again is judged by the version of the one
+vCon inside.
+
+For every Signature Object, in both versions:
+
+- `signatures` holds one object or more; each has a `header` object and a
+  `signature` in base64url; `protected`, when present, is empty or
+  base64url of a JSON object ([`bad-jws`](@/problems/bad-jws.md)).
+- `alg` is in the protected header or in `header`
+  ([`missing-algorithm`](@/problems/missing-algorithm.md)).
+- `header` has `x5c` or `x5u` ([`missing-chain`](@/problems/missing-chain.md)).
+  An `x5c` is an array of one base64 string or more, and an `x5u` an https
+  URL ([`bad-chain`](@/problems/bad-chain.md)). The certificates are not
+  read.
+- No parameter is in both headers with two different values
+  ([`repeated-header-parameter`](@/problems/repeated-header-parameter.md)).
+
+Where the two versions differ:
+
+| Rule | A `0.4.0` vCon | A `0.5.0` vCon | Refused with |
+|---|---|---|---|
+| The `protected` member | must be there, even for an empty protected header | must be absent for an empty protected header | [`bad-jws`](@/problems/bad-jws.md) |
+| `alg` of `none`, in any case of its letters | stored | refused | [`alg-none`](@/problems/alg-none.md) |
+| A parameter in both headers with one value | stored | refused | [`repeated-header-parameter`](@/problems/repeated-header-parameter.md) |
+
+In an encrypted vCon:
+
+- `unprotected` is an object; `iv`, `ciphertext` and `tag` are base64url;
+  `recipients` holds one object or more; `protected`, when present, is
+  base64url of a JSON object with at least one parameter
+  ([`bad-jwe`](@/problems/bad-jwe.md)).
+- `enc` is in the protected header or in `unprotected`, and `alg` is in
+  one of those or in the `header` of every recipient
+  ([`missing-algorithm`](@/problems/missing-algorithm.md)).
+- No parameter is in more than one of the protected header, `unprotected`
+  and a recipient's `header` with two different values
+  ([`repeated-header-parameter`](@/problems/repeated-header-parameter.md)).
+
+The version of the vCon inside an encrypted vCon cannot be read. So an
+encrypted vCon is held to what both versions ask: section 6.3 of draft -05
+allows every header that section 5.3 of draft -04 gives `alg` and `enc`,
+and a parameter repeated with one value is stored, as for a `0.4.0` vCon.
+
+How the server reads the drafts where they leave a choice:
+
+- Section 5.2.2 of draft -04 asks for `alg` in `header`. The server also
+  takes a `0.4.0` vCon whose `alg` is in the protected header alone, as
+  RFC 7515 advises, draft -05 allows and sipnab writes: the signature then
+  covers the algorithm.
+- Appendix A.1 of draft -05 lets a reader take a `0.4.0` vCon that repeats
+  a header parameter with one value, and the server does: the signed and
+  encrypted examples of draft -04 are such vCons. With two values it is
+  refused in every version.
+- A chain in the protected header alone does not count: both drafts ask
+  for `x5c` or `x5u` in the unprotected header.
+- `enc` in a recipient's `header` alone does not count: draft -05 names
+  the protected header and `unprotected` for it.
+- A `signature` of no octets is refused, except under `none`, the one
+  algorithm that makes such a signature.
+- Draft -04 does not forbid `none`, so a `0.4.0` vCon signed with it is
+  stored as before. It is not a signature: with `signatures.require` it
+  never verifies. Appendix A.1 of draft -05 says such a vCon is signed
+  again to become `0.5.0`.
+
+The rules apply when a vCon is stored or replaced. A vCon stored by release
+0.4.27 or earlier is read, listed, exported and erased as before, whatever
+its headers hold.
+
+### Signatures and decryption
 
 By default vcon-server does not verify signatures, and it cannot decrypt an
 encrypted vCon: it holds no producer's keys. With `signatures.require` it

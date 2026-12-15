@@ -21,6 +21,53 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## Signed and encrypted vCons that are refused after 0.4.27
+
+On `main`, and in the release that follows 0.4.27, the server checks the
+members and headers of every signed or encrypted vCon it is asked to
+store. A signature is judged by the version of the vCon it signs:
+`"vcon": "0.5.0"` by section 6.2 of
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/),
+`"vcon": "0.4.0"` by section 5.2 of draft -04, and a vCon that does not
+say its version by either. Release 0.4.27 stored these bodies; the next
+release answers each with 422:
+
+| What the body has | Problem type |
+|---|---|
+| A signature with neither `x5c` nor `x5u` in its `header` | [`missing-chain`](@/problems/missing-chain.md) |
+| An `x5c` that is not an array of base64 strings, or an `x5u` that is not an https URL | [`bad-chain`](@/problems/bad-chain.md) |
+| A signature with `alg` in neither header; an encrypted vCon with no `enc`, or no `alg` for a recipient | [`missing-algorithm`](@/problems/missing-algorithm.md) |
+| A signature of a `0.5.0` vCon whose `alg` is `none` | [`alg-none`](@/problems/alg-none.md) |
+| A parameter in two headers with two different values; in a `0.5.0` vCon, a parameter in both headers of a signature at all | [`repeated-header-parameter`](@/problems/repeated-header-parameter.md) |
+| A signature with no `header` or no `signature`; a signature of a `0.4.0` vCon with no `protected` member; a signature of a `0.5.0` vCon with an empty one | [`bad-jws`](@/problems/bad-jws.md) |
+| An encrypted vCon without `unprotected`, `recipients`, `iv`, `ciphertext` or `tag` | [`bad-jwe`](@/problems/bad-jwe.md) |
+
+Two bodies that were refused before change their problem type. A signed
+vCon whose `signatures` is not an array of objects answered
+[`bad-payload`](@/problems/bad-payload.md) and answers `bad-jws`. An
+encrypted vCon with no `unprotected` object answered
+[`missing-uuid`](@/problems/missing-uuid.md) and answers `bad-jwe`.
+
+Before you upgrade, check what your producers send:
+
+- A producer that signs with a key found by `kid` alone, with no
+  certificate, must add `x5c` or `x5u` to each signature's `header`. This
+  holds with `signatures.require` on too.
+- A producer of `0.5.0` vCons must sign with an algorithm other than
+  `none`, and write each header parameter in one header.
+- What sipnab signs and encrypts is stored as before, and so are the
+  signed and encrypted examples of draft -04. The exception is a vCon
+  signed by sipnab 0.5.217 or 0.5.218: those two releases put `x5c` in the
+  protected header alone, where neither draft allows it, and such a vCon
+  answers `missing-chain`. A later sipnab signs it again with `x5c` in
+  `header`.
+
+Nothing stored changes. A signed or encrypted vCon that an earlier release
+stored is read, listed, searched, exported and erased as before, whatever
+its headers hold; the rules apply to a create and to a replace. The exact
+rules are on
+[storing vCons](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon).
+
 ## From 0.4.26 to 0.4.27
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a

@@ -87,6 +87,15 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
   are read in a loop, at most `read::MAX_SIGNED_LAYERS` (64) of them; deeper
   nesting is `read::Rejection::TooDeep`.
 - `created_at` is present.
+- The members and headers of a signed or encrypted vCon, in every signed
+  layer: each signature has `header` and `signature`, an `alg`, and `x5c`
+  or `x5u` in `header`; an encrypted vCon has `unprotected`, `recipients`,
+  `iv`, `ciphertext` and `tag`, with `alg` and `enc` each in a header the
+  draft permits. A signature is judged by the syntax its vCon names in
+  `vcon`: by section 6.2 of draft-ietf-vcon-vcon-core-05 for that draft's
+  syntax (no `alg` of `none`, no parameter in both headers), by section
+  5.2 of draft-ietf-vcon-vcon-core-04 for that one's (a `protected`
+  member), and by either for a vCon that names none.
 - `critical` (and `must_support`, its earlier name) lists only extensions the
   caller supports. An encrypted vCon's `critical` cannot be read and is not
   checked.

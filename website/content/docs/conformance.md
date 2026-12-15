@@ -231,16 +231,16 @@ its section.
 | `redacted-string-ref-zero` | 4.8.1 | MUST (inferred) | refused |
 | `redacted-string-ref-too-large` | 4.8.1 | MUST (inferred) | refused |
 | `redacted-string-without-ref` | 4.8.1 | MUST | refused |
-| `signed-alg-none` | 6.2.2 | MUST NOT | refused |
-| `signed-without-alg` | 6.2.2 | MUST | refused |
-| `signed-alg-in-both-headers` | 6.2.2 | MUST NOT | refused |
-| `signed-without-chain` | 6.2.2 | MUST | refused |
-| `signed-x5u-not-https` | 6.2.2 | MUST | refused |
-| `signed-signature-without-header` | 6.2.1 | MUST | refused |
-| `signed-signature-without-signature` | 6.2.1 | MUST | refused |
-| `signed-empty-protected-present` | 6.2.1 | MUST | refused |
-| `encrypted-without-enc` | 6.3 | MUST | refused |
-| `encrypted-without-alg` | 6.3 | MUST | refused |
+| `signed-alg-none` | 6.2.2 | MUST NOT | refused, `alg-none` |
+| `signed-without-alg` | 6.2.2 | MUST | refused, `missing-algorithm` |
+| `signed-alg-in-both-headers` | 6.2.2 | MUST NOT | refused, `repeated-header-parameter` |
+| `signed-without-chain` | 6.2.2 | MUST | refused, `missing-chain` |
+| `signed-x5u-not-https` | 6.2.2 | MUST | refused, `bad-chain` |
+| `signed-signature-without-header` | 6.2.1 | MUST | refused, `bad-jws` |
+| `signed-signature-without-signature` | 6.2.1 | MUST | refused, `bad-jws` |
+| `signed-empty-protected-present` | 6.2.1 | MUST | refused, `bad-jws` |
+| `encrypted-without-enc` | 6.3 | MUST | refused, `missing-algorithm` |
+| `encrypted-without-alg` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-enc-in-two-places` | 6.3 | MUST NOT | refused |
 
 Three vectors test a SHOULD that this suite refuses: `no-form`,
@@ -296,7 +296,7 @@ its `note` says which:
 | `signed-vcon-missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `encrypted-without-uuid` | 5.3.1 | SHOULD | refused, `missing-uuid` |
 | `created-at-not-a-date` | 2.2 | MUST | refused |
-| `signed-without-chain` | 5.2.2 | MUST | refused |
+| `signed-without-chain` | 5.2.2 | MUST | refused, `missing-chain` |
 
 Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
 `encrypted-without-uuid`, with the same choice as in `core-05`.
@@ -350,10 +350,10 @@ work that makes the server refuse it:
 
 | Work | What it adds |
 |---|---|
-| S2 | The reader checks the JOSE headers of a signed or encrypted vCon. |
 | S3 | The reader checks that created_at and updated_at are RFC 3339 dates. |
 | S8 | The reader checks the members of a vCon against the draft its vcon member names. |
 | S11 | The reader checks redacted_strings and the references to its entries. |
+| S12 | The reader holds an encrypted vCon to the JWE rules of draft -05 alone. |
 
 Each piece of work changes which vCons the server takes: a producer that
 sends such a vCon is answered 422 from the release that has the work. When
@@ -418,22 +418,11 @@ it lands, its vectors leave the list and gain a `problem`.
 | `redacted-string-ref-zero` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
 | `redacted-string-ref-too-large` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
 | `redacted-string-without-ref` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
-| `signed-alg-none` | 6.2.2 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-without-alg` | 6.2.2 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-alg-in-both-headers` | 6.2.2 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-without-chain` | 6.2.2 | S2 | A signed vCon's headers are not checked for x5c or x5u. |
-| `signed-x5u-not-https` | 6.2.2 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-signature-without-header` | 6.2.1 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-signature-without-signature` | 6.2.1 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `signed-empty-protected-present` | 6.2.1 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `encrypted-without-enc` | 6.3 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `encrypted-without-alg` | 6.3 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
-| `encrypted-enc-in-two-places` | 6.3 | S2 | A signed or encrypted vCon's JOSE headers are not checked at ingest. |
+| `encrypted-enc-in-two-places` | 6.3 | S12 | The version of an encrypted vCon cannot be read, so a parameter repeated with one value is stored, as a 0.4.0 vCon may have it. |
 
 ## What vcon-server does not check yet of core-04
 
 | Vector | Section | Closed by | Why it is stored |
 |---|---|---|---|
 | `created-at-not-a-date` | 2.2 | S3 | created_at is checked for presence only; its value is stored as sent. |
-| `signed-without-chain` | 5.2.2 | S2 | A signed vCon's headers are not checked for x5c or x5u. |
 | `no-form` | 5.4 | S8 | A body with a uuid and created_at, but none of the members of a form, is stored as an unsigned vCon. |

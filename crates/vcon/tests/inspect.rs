@@ -31,8 +31,30 @@ fn unsigned() -> Value {
     json!({"uuid": ID, "created_at": "2026-10-23T00:00:00Z", "parties": []})
 }
 
+/// The members every Signature Object carries: `alg`, a chain and a
+/// signature. Nothing here verifies one, so they are placeholders.
+fn signature(uuid: Option<&str>) -> Value {
+    let mut header = json!({"alg": "RS256", "x5c": ["Yw=="]});
+    if let Some(uuid) = uuid {
+        header["uuid"] = json!(uuid);
+    }
+    json!({"header": header, "signature": "cw"})
+}
+
 fn sign(inner: &[u8]) -> Value {
-    json!({"payload": b64(inner), "signatures": [{"header": {"uuid": ID}}]})
+    json!({"payload": b64(inner), "signatures": [signature(Some(ID))]})
+}
+
+/// A JWE with the members core-05 6.3 lists, `enc` in `unprotected` and
+/// `alg` in the recipient's header.
+fn encrypted() -> Value {
+    json!({
+        "unprotected": {"uuid": ID, "enc": "A256CBC-HS512"},
+        "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+        "iv": "aXY",
+        "ciphertext": "Y3Q",
+        "tag": "dGFn",
+    })
 }
 
 /// What `inspect` found, as its fields, which a test outside the crate can
@@ -63,9 +85,8 @@ fn reads_each_form() {
         ok(Form::Signed, false),
         "a JWS whose payload is that vCon is the signed form, with its uuid"
     );
-    let encrypted = json!({"unprotected": {"uuid": ID}, "ciphertext": "x", "recipients": []});
     assert_eq!(
-        run(encrypted.to_string().as_bytes()),
+        run(encrypted().to_string().as_bytes()),
         ok(Form::Encrypted, false),
         "a JWE is the encrypted form, identified by its unprotected uuid"
     );
@@ -73,11 +94,37 @@ fn reads_each_form() {
 
 #[test]
 fn reads_the_ietf_examples() {
-    let cases: [(&[u8], Form); 3] = [
+    assert_eq!(
+        run(include_bytes!("fixtures/ietf/ab_call_ext_rec.vcon")),
+        ok(Form::Unsigned, false),
+        "core-04 A.4"
+    );
+    // The uuid core-05 gives its examples B.4, B.6 and B.7.
+    let id = "01a16b86-96e7-80a8-b9a2-279e0d16bc46"
+        .parse()
+        .expect("the draft's uuid");
+    let cases: [(&[u8], Form); 2] = [
         (
-            include_bytes!("fixtures/ietf/ab_call_ext_rec.vcon"),
-            Form::Unsigned,
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_signed.vcon"),
+            Form::Signed,
         ),
+        (
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_encrypted.vcon"),
+            Form::Encrypted,
+        ),
+    ];
+    for (body, form) in cases {
+        assert_eq!(run(body), Ok((form, false, id)), "core-05, {form:?}");
+    }
+}
+
+/// The signed and the encrypted example of core-04 repeat header
+/// parameters with one value: `alg` and `x5c` in both headers of A.6's
+/// signature, `enc` in all three headers of A.7. Core-05 Appendix A.1 lets
+/// a reader take such a 0.4.0 vCon, and this reader does.
+#[test]
+fn reads_the_core_04_examples_that_repeat_a_header_parameter() {
+    let cases: [(&[u8], Form); 2] = [
         (
             include_bytes!("fixtures/ietf/ab_call_ext_rec_signed.vcon"),
             Form::Signed,
@@ -88,8 +135,185 @@ fn reads_the_ietf_examples() {
         ),
     ];
     for (body, form) in cases {
-        assert_eq!(run(body), ok(form, false), "{form:?}");
+        assert_eq!(run(body), ok(form, false), "core-04, {form:?}");
     }
+}
+
+/// A call as sipnab 0.5.292 signs it (fixtures/sipnab/README.md): a vCon
+/// that says it is 0.4.0, in a JWS whose protected header holds `alg`
+/// alone, with `x5c` and `uuid` in `header`.
+#[test]
+fn reads_a_vcon_signed_by_sipnab() {
+    let body = include_bytes!("fixtures/sipnab/call_signed.vcon");
+    let jws: Value = serde_json::from_slice(body).expect("JSON");
+    let entry = &jws["signatures"][0];
+    let payload = URL_SAFE_NO_PAD
+        .decode(jws["payload"].as_str().expect("a payload"))
+        .expect("base64url");
+    let inner: Value = serde_json::from_slice(&payload).expect("the vCon");
+    assert_eq!(inner["vcon"], "0.4.0", "sipnab writes syntax 0.4.0");
+    assert_eq!(
+        URL_SAFE_NO_PAD
+            .decode(entry["protected"].as_str().expect("protected"))
+            .expect("base64url"),
+        br#"{"alg":"RS256"}"#,
+        "alg is in the protected header alone"
+    );
+    assert_eq!(
+        entry["header"]
+            .as_object()
+            .expect("a header")
+            .keys()
+            .collect::<Vec<_>>(),
+        ["uuid", "x5c"],
+        "the chain and the uuid are in header, and alg is not"
+    );
+    let found = inspect(body, Some("application/vcon"), &LIMITS, &BTreeSet::new())
+        .expect("a vCon signed by sipnab is taken");
+    assert_eq!(found.form, Form::Signed, "its form");
+    assert_eq!(
+        Some(found.uuid.to_string().as_str()),
+        inner["uuid"].as_str(),
+        "its uuid is the vCon's"
+    );
+}
+
+/// Each defect of a signed or encrypted vCon has its own refusal, read
+/// through the public API as a caller reads it. The signed vCon says it
+/// is 0.5.0, so the rules are those of core-05.
+#[test]
+fn refuses_jose_members_and_headers_outside_the_profile() {
+    let mut vcon = unsigned();
+    vcon["vcon"] = json!("0.5.0");
+    let text = vcon.to_string();
+    let jws = |entry: Value| {
+        json!({"payload": b64(text.as_bytes()), "signatures": [entry]})
+            .to_string()
+            .into_bytes()
+    };
+    let jwe = |member: &str, value: Value| {
+        let mut body = encrypted();
+        body[member] = value;
+        body.to_string().into_bytes()
+    };
+    let cases = [
+        (
+            "no x5c or x5u",
+            jws(json!({"header": {"alg": "RS256", "uuid": ID}, "signature": "cw"})),
+            Rejection::MissingChain,
+        ),
+        (
+            "x5u over http",
+            jws(json!({
+                "header": {"alg": "RS256", "x5u": "http://example.com/chain.pem"},
+                "signature": "cw"
+            })),
+            Rejection::BadChain,
+        ),
+        (
+            "no alg",
+            jws(json!({"header": {"x5c": ["Yw=="]}, "signature": "cw"})),
+            Rejection::MissingAlgorithm,
+        ),
+        (
+            "alg none",
+            jws(json!({"header": {"alg": "none", "x5c": ["Yw=="]}, "signature": "cw"})),
+            Rejection::AlgNone,
+        ),
+        (
+            "alg in both headers",
+            jws(json!({
+                "header": {"alg": "RS256", "x5c": ["Yw=="]},
+                "protected": b64(br#"{"alg":"RS256"}"#),
+                "signature": "cw"
+            })),
+            Rejection::RepeatedHeaderParameter,
+        ),
+        (
+            "no header",
+            jws(json!({"protected": b64(br#"{"alg":"RS256"}"#), "signature": "cw"})),
+            Rejection::BadJws,
+        ),
+        (
+            "no signature",
+            jws(json!({"header": {"alg": "RS256", "x5c": ["Yw=="]}})),
+            Rejection::BadJws,
+        ),
+        (
+            "an empty protected header that is present",
+            jws(json!({
+                "header": {"alg": "RS256", "x5c": ["Yw=="]},
+                "protected": b64(b"{}"),
+                "signature": "cw"
+            })),
+            Rejection::BadJws,
+        ),
+        (
+            "no enc",
+            jwe("unprotected", json!({"uuid": ID})),
+            Rejection::MissingAlgorithm,
+        ),
+        (
+            "no alg for the recipient",
+            jwe("recipients", json!([{"encrypted_key": "aw"}])),
+            Rejection::MissingAlgorithm,
+        ),
+        (
+            "enc in two headers with two values",
+            jwe("protected", json!(b64(br#"{"enc":"A256GCM"}"#))),
+            Rejection::RepeatedHeaderParameter,
+        ),
+        ("no tag", jwe("tag", Value::Null), Rejection::BadJwe),
+        (
+            "no recipient",
+            jwe("recipients", json!([])),
+            Rejection::BadJwe,
+        ),
+    ];
+    for (what, body, expected) in cases {
+        assert_eq!(run(&body), Err(expected), "{what}");
+    }
+}
+
+/// A body stored by a release that did not check the headers is still
+/// read: only `inspect`, which decides what is stored, refuses it.
+#[test]
+fn a_stored_signed_vcon_outside_the_profile_is_still_read() {
+    let inner = json!({
+        "uuid": ID,
+        "created_at": "2026-10-23T00:00:00Z",
+        "subject": "kept",
+        "dialog": [{"type": "recording", "mediatype": "audio/wav"}],
+        "analysis": [{"vendor": "example", "dialog": 0}],
+    });
+    let stored = json!({
+        "payload": b64(inner.to_string().as_bytes()),
+        "signatures": [{"header": {"alg": "none"}, "protected": "", "signature": ""}],
+    })
+    .to_string();
+    assert_eq!(
+        run(stored.as_bytes()),
+        Err(Rejection::MissingChain),
+        "inspect refuses the body today"
+    );
+    let fields = vcon::read::fields(stored.as_bytes(), &LIMITS)
+        .expect("fields reads a stored body")
+        .expect("a signed vCon has fields");
+    assert_eq!(
+        fields.subject.as_deref(),
+        Some("kept"),
+        "its fields are read from the payload"
+    );
+    assert_eq!(
+        vcon::read::sourcing(stored.as_bytes(), &LIMITS),
+        Ok(vcon::read::Sourcing::Sourced),
+        "its analysis is judged"
+    );
+    assert_eq!(
+        vcon::read::voice(stored.as_bytes(), &LIMITS),
+        Ok(vcon::read::Voice::Unspecified),
+        "its recordings are judged"
+    );
 }
 
 #[test]
@@ -117,7 +341,8 @@ fn the_media_type_and_supported_list_are_used() {
 #[test]
 fn the_body_and_every_payload_share_one_inflation_budget() {
     let padded = json!({"uuid": ID, "created_at": "x", "pad": " ".repeat(3000)}).to_string();
-    let signed = json!({"payload": b64(&gz(padded.as_bytes())), "signatures": []}).to_string();
+    let signed = json!({"payload": b64(&gz(padded.as_bytes())), "signatures": [signature(None)]})
+        .to_string();
     let body = gz(signed.as_bytes());
     let total = (padded.len() + signed.len()) as u64;
     assert_eq!(

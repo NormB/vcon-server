@@ -39,24 +39,38 @@ pub fn gzip(data: &[u8]) -> Vec<u8> {
 }
 
 /// A JWS in general JSON serialization whose payload is `payload`, with one
-/// signature whose header carries `header_uuid` if given.
+/// signature whose header carries `header_uuid` if given. The signature has
+/// the members the reader asks of one: `alg` in the protected header, a
+/// chain in `header`, and a `signature`. None is a real one: the reader
+/// verifies nothing.
 pub fn jws(payload: &[u8], header_uuid: Option<&str>) -> Vec<u8> {
     let header = match header_uuid {
-        Some(uuid) => serde_json::json!({ "alg": "none", "uuid": uuid }),
-        None => serde_json::json!({ "alg": "none" }),
+        Some(uuid) => serde_json::json!({ "x5c": ["Yw=="], "uuid": uuid }),
+        None => serde_json::json!({ "x5c": ["Yw=="] }),
     };
     serde_json::json!({
         "payload": URL_SAFE_NO_PAD.encode(payload),
-        "signatures": [{ "header": header, "protected": "", "signature": "" }],
+        "signatures": [{
+            "header": header,
+            "protected": URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#),
+            "signature": "cw",
+        }],
     })
     .to_string()
     .into_bytes()
 }
 
 /// An encrypted vCon whose `unprotected` member is `unprotected`, spliced
-/// in as JSON text, so the input decides what that member is.
+/// in as JSON text, so the input decides what that member is. The other
+/// members are those the reader asks of a JWE, with `alg` and `enc` in the
+/// protected header, so an `unprotected` that names neither is read for
+/// its uuid.
 pub fn jwe(unprotected: &[u8]) -> Vec<u8> {
-    let mut body = br#"{"ciphertext":"","recipients":[],"unprotected":"#.to_vec();
+    let mut body = format!(
+        r#"{{"protected":"{}","iv":"aXY","ciphertext":"Y3Q","tag":"dGFn","recipients":[{{"encrypted_key":"aw"}}],"unprotected":"#,
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"RSA-OAEP","enc":"A256CBC-HS512"}"#)
+    )
+    .into_bytes();
     body.extend_from_slice(unprotected);
     body.push(b'}');
     body
@@ -150,12 +164,18 @@ pub fn signed_agrees(
                 Ok(signed)
             }
         },
-        Err(Rejection::NotJson | Rejection::NoForm | Rejection::AmbiguousForm) => {
-            Err(Rejection::BadPayload)
-        }
+        // BadJwe is given by an encrypted body only, which is no payload.
+        Err(
+            Rejection::NotJson | Rejection::NoForm | Rejection::AmbiguousForm | Rejection::BadJwe,
+        ) => Err(Rejection::BadPayload),
         // An encrypted payload is refused before its uuid is read, so a
         // body refused for its uuid may be refused otherwise when signed.
         Err(Rejection::MissingUuid | Rejection::BadUuid) => return true,
+        // A signed body and an encrypted one are both refused for these;
+        // only the encrypted one is refused otherwise as a payload.
+        Err(refused @ (Rejection::MissingAlgorithm | Rejection::RepeatedHeaderParameter)) => {
+            return signed == &Err(refused.clone()) || signed == &Err(Rejection::BadPayload);
+        }
         Err(other) => Err(other.clone()),
     };
     signed == &expected
@@ -259,6 +279,48 @@ mod tests {
             None,
             &Err(Rejection::BadPayload)
         ));
+    }
+
+    #[test]
+    fn a_payload_refused_for_its_jose_members_is_read_by_its_form() {
+        let no_chain =
+            br#"{"payload":"e30","signatures":[{"header":{"alg":"RS256"},"signature":"cw"}]}"#;
+        let no_enc = jwe(br#"{"alg":"dir"}"#.as_slice())
+            .iter()
+            .map(|&b| b as char)
+            .collect::<String>()
+            .replace(
+                &URL_SAFE_NO_PAD.encode(br#"{"alg":"RSA-OAEP","enc":"A256CBC-HS512"}"#),
+                &URL_SAFE_NO_PAD.encode(br#"{"kid":"a"}"#),
+            )
+            .into_bytes();
+        let cases: [(&[u8], Rejection, Rejection); 3] = [
+            (no_chain, Rejection::MissingChain, Rejection::MissingChain),
+            (&no_enc, Rejection::MissingAlgorithm, Rejection::BadPayload),
+            (
+                br#"{"ciphertext":"","recipients":[]}"#,
+                Rejection::BadJwe,
+                Rejection::BadPayload,
+            ),
+        ];
+        for (payload, alone, as_payload) in cases {
+            let (plain, signed) = (inspect(payload), inspect(&jws(payload, None)));
+            assert_eq!(plain, Err(alone), "the payload as a body of its own");
+            assert_eq!(signed, Err(as_payload), "the payload once signed");
+            assert!(
+                signed_agrees(payload, &plain, None, &signed),
+                "the two answers agree"
+            );
+        }
+        assert!(
+            !signed_agrees(
+                b"x",
+                &Err(Rejection::MissingAlgorithm),
+                None,
+                &Err(Rejection::MissingChain)
+            ),
+            "another refusal of the signed body disagrees"
+        );
     }
 
     #[test]

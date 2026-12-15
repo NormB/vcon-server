@@ -1229,12 +1229,12 @@ fn forms_read_back(h: &dyn Harness) {
     let who = caller();
     let (_, inner) = vcon(&uuid(2), "signed");
     let signed = format!(
-        r#"{{"payload": "{}", "signatures": [{{"header": {{}}}}]}}"#,
+        r#"{{"payload": "{}", "signatures": [{{"header": {{"x5c": ["Yw=="]}}, "protected": "eyJhbGciOiJSUzI1NiJ9", "signature": "cw"}}]}}"#,
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(inner)
     )
     .into_bytes();
     let encrypted = format!(
-        r#"{{"unprotected": {{"uuid": "{}"}}, "ciphertext": "x", "recipients": []}}"#,
+        r#"{{"unprotected": {{"uuid": "{}", "enc": "A256CBC-HS512"}}, "recipients": [{{"header": {{"alg": "RSA-OAEP"}}, "encrypted_key": "aw"}}], "iv": "aXY", "ciphertext": "Y3Q", "tag": "dGFn"}}"#,
         uuid(3)
     )
     .into_bytes();

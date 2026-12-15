@@ -136,50 +136,111 @@ fn unsigned_case() -> impl Strategy<Value = Case> {
     )
 }
 
+/// A signature that breaks one rule that holds in every version of the
+/// syntax, and the refusal for it. The generated vCons do not say their
+/// version, so a rule of one version alone refuses none of them: an `alg`
+/// of `none` with no `protected` member breaks a rule of each.
+fn signature_defect() -> impl Strategy<Value = Option<(u8, Rejection)>> {
+    prop_oneof![
+        8 => Just(None),
+        1 => Just(Some((0, Rejection::MissingChain))),
+        1 => Just(Some((1, Rejection::MissingAlgorithm))),
+        1 => Just(Some((2, Rejection::AlgNone))),
+        1 => Just(Some((3, Rejection::RepeatedHeaderParameter))),
+        1 => Just(Some((4, Rejection::BadJws))),
+        1 => Just(Some((5, Rejection::BadChain))),
+    ]
+}
+
 /// Wraps a case in one signed layer: its payload, gzipped or not, under a
-/// header with no uuid, the same uuid or another uuid.
-fn sign(inner: Case, zip: bool, header: u8) -> Case {
+/// header with no uuid, the same uuid or another uuid, and a signature
+/// that is as core-05 6.2 writes one or has `defect`.
+fn sign(inner: Case, zip: bool, header: u8, defect: Option<(u8, Rejection)>) -> Case {
     let text = inner.body.to_string();
     let bytes = if zip {
         gz(text.as_bytes())
     } else {
         text.into_bytes()
     };
-    let (header, matches) = match header {
+    let (mut header, matches) = match header {
         0 => (json!({}), true),
         1 => (json!({"uuid": ID}), true),
         _ => (json!({"uuid": OTHER_ID}), false),
     };
-    let expected = match inner.expected {
-        // A broken inner vCon is reported before any outer header.
-        Err(Rejection::NoForm) => Err(Rejection::BadPayload),
-        Err(e) => Err(e),
-        Ok(_) if !matches => Err(Rejection::UuidMismatch),
-        Ok((_, uuid)) => Ok((Form::Signed, uuid)),
+    let which = defect.as_ref().map(|(which, _)| *which);
+    header["alg"] = json!(if which == Some(2) { "none" } else { "RS256" });
+    header["x5c"] = json!(["Yw=="]);
+    let mut signature = json!({"signature": "cw"});
+    match which {
+        Some(0) => drop(header.as_object_mut().expect("an object").remove("x5c")),
+        Some(1) => drop(header.as_object_mut().expect("an object").remove("alg")),
+        Some(3) => signature["protected"] = json!(URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256"}"#)),
+        Some(4) => signature = json!({}),
+        Some(5) => header["x5u"] = json!("http://example.com/chain.pem"),
+        _ => {}
+    }
+    signature["header"] = header;
+    let expected = match (defect, inner.expected) {
+        // A layer's signatures are checked before its payload is read.
+        (Some((_, refusal)), _) => Err(refusal),
+        // A broken inner vCon is reported before any outer header uuid.
+        (None, Err(Rejection::NoForm)) => Err(Rejection::BadPayload),
+        (None, Err(e)) => Err(e),
+        (None, Ok(_)) if !matches => Err(Rejection::UuidMismatch),
+        (None, Ok((_, uuid))) => Ok((Form::Signed, uuid)),
     };
     Case {
-        body: json!({"payload": URL_SAFE_NO_PAD.encode(bytes), "signatures": [{"header": header}]}),
+        body: json!({"payload": URL_SAFE_NO_PAD.encode(bytes), "signatures": [signature]}),
         expected,
     }
 }
 
 /// An unsigned vCon in zero to two signed layers, or an encrypted vCon
-/// with or without a readable uuid.
+/// with or without a readable uuid, whose members are as core-05 6.3
+/// lists them or break one of its rules.
 fn vcon_case() -> impl Strategy<Value = Case> {
-    let layers = collection::vec((any::<bool>(), 0..3u8), 0..3);
+    let layers = collection::vec((any::<bool>(), 0..3u8, signature_defect()), 0..3);
     let signed = (unsigned_case(), layers).prop_map(|(inner, layers)| {
         layers
             .into_iter()
-            .fold(inner, |inner, (zip, header)| sign(inner, zip, header))
+            .fold(inner, |inner, (zip, header, defect)| {
+                sign(inner, zip, header, defect)
+            })
     });
-    let encrypted = prop_oneof![
+    let uuid = prop_oneof![
         Just((json!({"uuid": ID}), Ok((Form::Encrypted, id())))),
         Just((json!({}), Err(Rejection::MissingUuid))),
         Just((json!({"uuid": 1}), Err(Rejection::BadUuid))),
-    ]
-    .prop_map(|(unprotected, expected)| Case {
-        body: json!({"unprotected": unprotected, "ciphertext": "x", "recipients": []}),
-        expected,
+    ];
+    let defect = prop_oneof![
+        4 => Just(None),
+        1 => Just(Some(("iv", Value::Null, Rejection::BadJwe))),
+        1 => Just(Some(("recipients", json!([]), Rejection::BadJwe))),
+        1 => Just(Some(("recipients", json!([{}]), Rejection::MissingAlgorithm))),
+        1 => Just(Some((
+            "protected",
+            json!(URL_SAFE_NO_PAD.encode(br#"{"enc":"A128GCM"}"#)),
+            Rejection::RepeatedHeaderParameter,
+        ))),
+    ];
+    let encrypted = (uuid, defect).prop_map(|((mut unprotected, expected), defect)| {
+        unprotected["enc"] = json!("A256GCM");
+        let mut body = json!({
+            "unprotected": unprotected,
+            "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+            "iv": "aXY",
+            "ciphertext": "Y3Q",
+            "tag": "dGFn",
+        });
+        // The members and headers are checked before the uuid is read.
+        let expected = match defect {
+            Some((member, value, refusal)) => {
+                body[member] = value;
+                Err(refusal)
+            }
+            None => expected,
+        };
+        Case { body, expected }
     });
     prop_oneof![4 => signed, 1 => encrypted]
 }

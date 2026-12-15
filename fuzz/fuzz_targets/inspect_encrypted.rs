@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! Any JSON text as the `unprotected` member of an encrypted vCon, the
-//! only part of a JWE the server reads.
+//! Any JSON text as the `unprotected` member of an encrypted vCon: the
+//! header the uuid is read from, checked against the protected header for
+//! a repeated parameter.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

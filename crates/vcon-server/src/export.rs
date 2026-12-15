@@ -438,16 +438,26 @@ pub(crate) mod tests {
     fn signed(n: u8) -> Vec<u8> {
         json!({
             "payload": URL_SAFE_NO_PAD.encode(unsigned(n)),
-            "signatures": [{"header": {}, "protected": "", "signature": ""}]
+            "signatures": [{
+                "header": {"x5c": ["Yw=="]},
+                "protected": "eyJhbGciOiJSUzI1NiJ9",
+                "signature": "cw"
+            }]
         })
         .to_string()
         .into_bytes()
     }
 
     fn encrypted(n: u8) -> Vec<u8> {
-        json!({"unprotected": {"uuid": uuid(n)}, "ciphertext": "x", "recipients": []})
-            .to_string()
-            .into_bytes()
+        json!({
+            "unprotected": {"uuid": uuid(n), "enc": "A256CBC-HS512"},
+            "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+            "iv": "aXY",
+            "ciphertext": "Y3Q",
+            "tag": "dGFn"
+        })
+        .to_string()
+        .into_bytes()
     }
 
     /// Stores `body` as a new vCon, a minute after the last store.

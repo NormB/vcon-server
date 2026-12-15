@@ -47,15 +47,24 @@ fn gzip(body: &[u8]) -> Vec<u8> {
 fn jws(inner: &[u8]) -> Vec<u8> {
     json!({
         "payload": URL_SAFE_NO_PAD.encode(inner),
-        "signatures": [{"header": {"uuid": UUID}, "protected": "", "signature": ""}]
+        "signatures": [{
+            "header": {"x5c": ["Yw=="], "uuid": UUID},
+            "protected": "eyJhbGciOiJSUzI1NiJ9",
+            "signature": "cw"
+        }]
     })
     .to_string()
     .into_bytes()
 }
 
 fn jwe() -> Vec<u8> {
-    json!({"unprotected": {"uuid": UUID}, "recipients": [], "ciphertext": "",
-           "iv": "", "tag": "", "protected": ""})
+    json!({
+        "unprotected": {"uuid": UUID, "enc": "A256CBC-HS512"},
+        "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+        "iv": "aXY",
+        "ciphertext": "Y3Q",
+        "tag": "dGFn"
+    })
     .to_string()
     .into_bytes()
 }

@@ -8,7 +8,7 @@ problem_title = "The signed payload cannot be read"
 
 ## When
 
-In a signed vCon, `signatures` is not an array of objects, or `payload` is not base64url of a vCon.
+In a signed vCon, `payload` is not base64url of a vCon, unsigned or signed again, gzipped or not.
 
 ## What to do
 

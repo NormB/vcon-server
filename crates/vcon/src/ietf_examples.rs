@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The IETF core draft's own examples, kept byte for byte in
 //! tests/fixtures/ietf, must read as the form and uuid the draft gives them:
-//! those of core-04, and the unsigned one of core-05.
+//! those of core-04, and the unsigned, the signed and the encrypted one of
+//! core-05.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +13,7 @@ use crate::Form;
 use crate::critical::check_critical;
 use crate::form::form_of;
 use crate::identity::{encrypted_identity, unsigned_identity};
+use crate::jose::check_encrypted;
 use crate::json::parse_object;
 use crate::signed::signed_identity;
 
@@ -20,6 +22,10 @@ const SIGNED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec_sig
 const ENCRYPTED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec_encrypted.vcon");
 
 const UNSIGNED_05: &[u8] = include_bytes!("../tests/fixtures/ietf/core-05/ab_call_ext_rec.vcon");
+const SIGNED_05: &[u8] =
+    include_bytes!("../tests/fixtures/ietf/core-05/ab_call_ext_rec_signed.vcon");
+const ENCRYPTED_05: &[u8] =
+    include_bytes!("../tests/fixtures/ietf/core-05/ab_call_ext_rec_encrypted.vcon");
 
 /// The uuid all three examples share (core-04, Appendix A.4 to A.7).
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -87,7 +93,24 @@ fn the_signed_example_reads_as_signed() {
     assert_eq!(
         signed_identity(&object, &mut budget, &BTreeSet::new()),
         Ok(id()),
-        "A.6's payload is A.4, so it has A.4's uuid"
+        "A.6's payload is A.4, so it has A.4's uuid; it does not say its version, and its \
+         alg and x5c are in both headers with one value, as a 0.4.0 vCon may have them"
+    );
+}
+
+#[test]
+fn the_signed_example_of_core_05_reads_as_signed() {
+    let object = parse_object(SIGNED_05).expect("B.6 is one JSON object");
+    assert_eq!(
+        form_of(&object),
+        Ok(Form::Signed),
+        "B.6 has a JWS's payload and signatures"
+    );
+    let mut budget = 1 << 20;
+    assert_eq!(
+        signed_identity(&object, &mut budget, &BTreeSet::new()),
+        Ok(id_05()),
+        "B.6's payload is B.4, a 0.5.0 vCon: alg is protected and x5c is in header"
     );
 }
 
@@ -100,8 +123,33 @@ fn the_encrypted_example_reads_as_encrypted() {
         "A.7 has a JWE's ciphertext and recipients"
     );
     assert_eq!(
+        check_encrypted(&object),
+        Ok(()),
+        "A.7 has enc in three headers, with one value"
+    );
+    assert_eq!(
         encrypted_identity(&object),
         Ok(id()),
         "A.7's unprotected header carries the uuid the three examples share"
+    );
+}
+
+#[test]
+fn the_encrypted_example_of_core_05_reads_as_encrypted() {
+    let object = parse_object(ENCRYPTED_05).expect("B.7 is one JSON object");
+    assert_eq!(
+        form_of(&object),
+        Ok(Form::Encrypted),
+        "B.7 has a JWE's ciphertext and recipients"
+    );
+    assert_eq!(
+        check_encrypted(&object),
+        Ok(()),
+        "B.7 has alg and enc in the protected header, and a recipient with its key only"
+    );
+    assert_eq!(
+        encrypted_identity(&object),
+        Ok(id_05()),
+        "B.7's unprotected header carries the uuid the core-05 examples share"
     );
 }
