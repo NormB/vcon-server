@@ -16,6 +16,16 @@ All notable changes to this project are recorded here. The format follows
     lists each with the work that closes it.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
+- **String redaction in `vcon::write`: `redact_string` and
+  `redacted_segments`.**
+  - Effect: A substring is replaced by `__REDACTED_REF_n` in every string of
+    the vCon, with its `redacted_strings` entry, as core-05 4.1.16 says.
+  - Do: Call `Vcon::redact_string`, or `identify_string` to keep `orig`;
+    give a recording `Dialog::redacted_segments`.
+  - Limit: Member names and base64url bodies are not searched; a substring
+    before a digit is refused; segments are written in recordings only.
+  - Docs:
+    [The vcon library](https://vcon-server.com/docs/library/)
 
 ### Changed
 
@@ -25,8 +35,7 @@ All notable changes to this project are recorded here. The format follows
     Dialog Object are written; `extensions` lists every extension used.
   - Do: Port each caller with the table on the library page: `Session`,
     `Event`, `set_redacted_from`, `set_member(extension, name, value)`.
-  - Limit: No alias for the 0.4.27 API and no 0.4.0 output;
-    `redacted_strings` and `redacted_segments` are not written yet.
+  - Limit: No alias for the 0.4.27 API and no 0.4.0 output.
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
 

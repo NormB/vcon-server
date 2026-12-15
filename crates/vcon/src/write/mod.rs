@@ -17,7 +17,9 @@
 //! The writer writes version 0.5.0 only, and never what core-05 says
 //! SHOULD NOT be present: a `disposition` outside an incomplete dialog,
 //! `redacted_segments` in a text dialog, or `dialog` in a party, key or
-//! transfer event. Every member an extension defines is set with the
+//! transfer event. [`Vcon::redact_string`] replaces a substring of the
+//! vCon's strings with a reference and writes its entry in
+//! `redacted_strings` (4.1.16). Every member an extension defines is set with the
 //! extension's name, so `extensions` lists each extension the vCon uses
 //! (core-05 4.1.3).
 //!
@@ -80,6 +82,8 @@ use uuid::Uuid;
 mod aws_lc;
 mod emit;
 mod jose;
+// The reader resolves references with what this module reads them with.
+pub(crate) mod redaction;
 
 #[cfg(feature = "aws-lc")]
 pub use aws_lc::{A256CbcHs512, Rs256, RsaOaep};
@@ -88,6 +92,8 @@ pub use jose::{
     Chain, Compression, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing,
     encrypt, sign, sign_again,
 };
+use redaction::MAX_REDACTED_REF;
+pub use redaction::{RedactedSegment, RedactedString};
 
 /// A Date as core-05 section 2.2 defines it: an RFC 3339 date and time
 /// with its offset.
@@ -1992,6 +1998,7 @@ pub struct Dialog {
     session_id: Option<SessionIds>,
     application: Option<String>,
     message_id: Option<String>,
+    redacted_segments: Vec<RedactedSegment>,
     members: Members,
 }
 
@@ -2039,6 +2046,7 @@ impl Dialog {
             session_id: None,
             application: None,
             message_id: None,
+            redacted_segments: Vec::new(),
             members: Members::default(),
         }
     }
@@ -2165,6 +2173,29 @@ impl Dialog {
     #[must_use]
     pub fn content(mut self, content: Content) -> Dialog {
         self.content = content;
+        self
+    }
+
+    /// Sets `redacted_segments` (core-05 4.5.12): the parts of a recording
+    /// whose sound or picture was rewritten to hide what they held, as a
+    /// beep or a blur does. With no segment the member is not written. The
+    /// writer writes it in a recording only: Table 5 excludes it from an
+    /// incomplete dialog and says a text dialog should not have it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vcon::write::{Dialog, DialogType, RedactedSegment};
+    ///
+    /// let start = "2022-06-21T17:53:40Z".parse().expect("RFC 3339");
+    /// let end = "2022-06-21T17:53:44Z".parse().expect("RFC 3339");
+    /// let call = Dialog::new(DialogType::Recording);
+    /// let beeped = call.clone().redacted_segments(vec![RedactedSegment::new(start, end)]);
+    /// assert_ne!(beeped, call, "the segment is set");
+    /// ```
+    #[must_use]
+    pub fn redacted_segments(mut self, segments: Vec<RedactedSegment>) -> Dialog {
+        self.redacted_segments = segments;
         self
     }
 
@@ -2717,6 +2748,7 @@ pub struct Vcon {
     dialog: Vec<Dialog>,
     analysis: Vec<Option<Analysis>>,
     attachments: Vec<Option<Attachment>>,
+    redactions: redaction::Redactions,
     members: Members,
 }
 
@@ -2747,6 +2779,7 @@ impl Vcon {
             dialog: Vec::new(),
             analysis: Vec::new(),
             attachments: Vec::new(),
+            redactions: redaction::Redactions::default(),
             members: Members::default(),
         }
     }
@@ -3529,7 +3562,13 @@ impl Vcon {
             });
         }
         top.put("attachments", Node::Arr(attachments));
+        let core = top.count();
         self.members.put_into(&mut top);
+        // core-05 4.1.16: after the other members the draft defines, the
+        // entry of each reference that a string written above holds.
+        if let Some(entries) = self.redactions.node(&top) {
+            top.insert(core, "redacted_strings", entries);
+        }
         Ok(top.done())
     }
 
@@ -3990,15 +4029,16 @@ impl Event {
 }
 
 /// Table 5 of core-05 (in 4.5.1): whether a dialog of type `kind` does not
-/// have the member `name`. That is what the table marks X, and
-/// `disposition` outside an incomplete dialog, which it marks SN and this
-/// writer does not write either.
+/// have the member `name`. That is what the table marks X, and what it
+/// marks SN, which this writer does not write either: `disposition`
+/// outside an incomplete dialog and `redacted_segments` in a text dialog.
 fn forbidden(kind: DialogType, name: &str) -> bool {
     match name {
         "mediatype" | "filename" | "body" | "url" | "content_hash" | "message_id" => {
             kind == DialogType::Incomplete
         }
         "disposition" => kind != DialogType::Incomplete,
+        "redacted_segments" => kind != DialogType::Recording,
         _ => false,
     }
 }
@@ -4051,6 +4091,7 @@ impl Dialog {
         }
         add("disposition", self.disposition.is_some());
         add("message_id", self.message_id.is_some());
+        add("redacted_segments", !self.redacted_segments.is_empty());
         set
     }
 
@@ -4160,6 +4201,13 @@ impl Dialog {
         }
         obj.put_str("application", &self.application);
         obj.put_str("message_id", &self.message_id);
+        if !self.redacted_segments.is_empty() {
+            let mut segments = Vec::new();
+            for (j, segment) in self.redacted_segments.iter().enumerate() {
+                segments.push(segment.node(&format!("{path}/redacted_segments/{j}"), counts)?);
+            }
+            obj.put("redacted_segments", Node::Arr(segments));
+        }
         self.members.put_into(&mut obj);
         Ok(obj.done())
     }
@@ -4419,6 +4467,24 @@ pub enum WriteError {
     },
     /// A new instance version has the uuid of the one it refers to.
     SameUuid,
+    /// The redacted segment at `path` ends before it starts (core-05
+    /// 4.5.12).
+    BadRedactedSegment {
+        /// The JSON path, such as `/dialog/0/redacted_segments/0`.
+        path: String,
+    },
+    /// The substring to redact is empty or stands in no string of the vCon,
+    /// so `redacted_strings` would hold an entry for nothing (core-05
+    /// 4.1.16).
+    NothingRedacted,
+    /// Replacing the substring to redact would change what a reader takes
+    /// some text to name: it stands directly before a digit, which would
+    /// join the `ref` written in its place, or it starts in the digits
+    /// after `__REDACTED_REF_` and leaves the `ref` of an entry.
+    AmbiguousRedaction,
+    /// The vCon has no `ref` left: it holds at most 99999 redacted
+    /// substrings (core-05 4.1.16).
+    TooManyRedactions,
     /// An extension member would use a name the draft reserves.
     CoreMember(String),
     /// An extension's value is empty or one the draft defines itself.
@@ -4494,6 +4560,19 @@ impl fmt::Display for WriteError {
                 )
             }
             WriteError::BadDid { path } => write!(f, "the did of {path} is not a DID"),
+            WriteError::BadRedactedSegment { path } => {
+                write!(f, "the redacted segment at {path} ends before it starts")
+            }
+            WriteError::NothingRedacted => {
+                f.write_str("the substring to redact is empty or in no string of the vCon")
+            }
+            WriteError::AmbiguousRedaction => f.write_str(
+                "the substring to redact stands before a digit or in the digits of a reference",
+            ),
+            WriteError::TooManyRedactions => write!(
+                f,
+                "the vCon has no ref left: at most {MAX_REDACTED_REF} substrings are redacted"
+            ),
             WriteError::SameUuid => f.write_str("a vCon refers to a vCon with its own uuid"),
             WriteError::CoreMember(name) => write!(f, "the member name {name} is reserved"),
             WriteError::CoreValue(value) => write!(
