@@ -597,6 +597,12 @@ signature: `alg`, and `x5c` or `x5u` in the signature's `header`, beside
 the `kid` a trusted key is found by. See
 [the members and headers of a signed or encrypted vCon](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon).
 
+An encrypted vCon holds its signature where the server cannot see it. With
+`signatures.require = true` it is refused with
+[`encrypted-refused`](@/problems/encrypted-refused.md) (422), unless its
+tenant's setting `encrypted_vcons` is `accept`; see
+[encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
 ## Recording law
 
 Recording conversations and keeping them is regulated. Whoever runs the

@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The server's metrics, which `GET /metrics` serves in Prometheus's text
 //! format (website/content/docs/http-api.md, section Metrics): the erasures
-//! this process answered, by outcome, and each tenant's purges, read from
-//! its audit log.
+//! this process answered, by outcome, what it did with encrypted vCons,
+//! which it cannot read, and each tenant's purges, read from its audit log.
 //!
-//! The erasure counts are this process's, from its start. The purge counts
+//! The erasure counts and the counts of encrypted vCons are this process's,
+//! from its start. The purge counts
 //! are read from the catalogs, as `check` reads them, so they hold across
 //! restarts, across the servers that share a catalog, and across a
 //! `rekey tenant`, which runs with no server. That reading opens every
@@ -13,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,11 +49,51 @@ pub struct Purges {
     pub unread: u64,
 }
 
+/// What the server did with an encrypted (JWE) vCon. It holds no producer's
+/// key, so nothing that reads a vCon's content can run on one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encrypted {
+    /// Stored as received. No check of its content ran: not the tenant's
+    /// `analysis_sources` or `voice_metadata`, not `critical`, not a
+    /// signature, and no lawful basis or consent written inside it.
+    StoredUnchecked,
+    /// Refused: the tenant's setting `encrypted_vcons` is `refuse`.
+    Refused,
+    /// Passed over by a search, which matches readable content only.
+    SearchSkipped,
+    /// Shown in a masked view as its form alone.
+    MaskedViewUnread,
+}
+
+impl Encrypted {
+    /// Every outcome, in the order the text lists them.
+    pub const ALL: [Encrypted; 4] = [
+        Encrypted::StoredUnchecked,
+        Encrypted::Refused,
+        Encrypted::SearchSkipped,
+        Encrypted::MaskedViewUnread,
+    ];
+
+    /// The outcome as its label writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Encrypted::StoredUnchecked => "stored_unchecked",
+            Encrypted::Refused => "refused",
+            Encrypted::SearchSkipped => "search_skipped",
+            Encrypted::MaskedViewUnread => "masked_view_unread",
+        }
+    }
+}
+
 /// The metrics a process keeps. One is shared by every listener.
 #[derive(Debug, Default)]
 pub struct Metrics {
     /// The answers of `POST /vcons/{uuid}/erase-party`, by outcome.
     erasures: Mutex<BTreeMap<&'static str, u64>>,
+    /// Encrypted vCons, by what was done with each, in the order of
+    /// [`Encrypted::ALL`].
+    encrypted: [AtomicU64; 4],
     /// The last reading of the purges, and when it was made.
     purges: Mutex<Option<(Instant, Arc<Purges>)>>,
 }
@@ -65,6 +107,17 @@ impl Metrics {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *erasures.entry(outcome).or_insert(0) += 1;
+    }
+
+    /// Counts `vcons` encrypted vCons that met `outcome`.
+    pub fn encrypted(&self, outcome: Encrypted, vcons: u64) {
+        self.encrypted[outcome as usize].fetch_add(vcons, Ordering::Relaxed);
+    }
+
+    /// How many encrypted vCons met `outcome` since the process started.
+    #[must_use]
+    pub fn encrypted_count(&self, outcome: Encrypted) -> u64 {
+        self.encrypted[outcome as usize].load(Ordering::Relaxed)
     }
 
     /// The purges as `read` reads them, or as a reading younger than
@@ -97,7 +150,8 @@ impl Metrics {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        render(&erasures, purges)
+        let encrypted = Encrypted::ALL.map(|outcome| self.encrypted_count(outcome));
+        render(&erasures, encrypted, purges)
     }
 }
 
@@ -107,9 +161,10 @@ fn head(out: &mut String, name: &str, kind: &str, help: &str) {
     let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} {kind}");
 }
 
-/// The text format of `erasures` and `purges`. Every label value is a
-/// problem type's name or a tenant's id in hex, so none needs escaping.
-fn render(erasures: &BTreeMap<&'static str, u64>, purges: &Purges) -> String {
+/// The text format of `erasures`, `encrypted` (in the order of
+/// [`Encrypted::ALL`]) and `purges`. Every label value is a problem type's
+/// name, an outcome's or a tenant's id in hex, so none needs escaping.
+fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &Purges) -> String {
     let mut out = String::new();
     head(
         &mut out,
@@ -126,6 +181,19 @@ fn render(erasures: &BTreeMap<&'static str, u64>, purges: &Purges) -> String {
         let _ = writeln!(
             out,
             "vcon_erase_party_total{{outcome=\"{outcome}\"}} {count}"
+        );
+    }
+    head(
+        &mut out,
+        "vcon_encrypted_vcons_total",
+        "counter",
+        "Encrypted (JWE) vCons, which the server cannot read, by this process since it started, by outcome: stored_unchecked (stored as received; no check of its content, lawful basis or consent ran), refused (the tenant's encrypted_vcons is refuse), search_skipped (passed over by a search), masked_view_unread (a masked view showed its form only).",
+    );
+    for (outcome, count) in Encrypted::ALL.into_iter().zip(encrypted) {
+        let _ = writeln!(
+            out,
+            "vcon_encrypted_vcons_total{{outcome=\"{}\"}} {count}",
+            outcome.as_str()
         );
     }
     let per_tenant = [
@@ -202,6 +270,9 @@ mod tests {
         metrics.erase_party("under-hold");
         metrics.erase_party("done");
         metrics.erase_party("under-hold");
+        metrics.encrypted(Encrypted::StoredUnchecked, 1);
+        metrics.encrypted(Encrypted::SearchSkipped, 3);
+        metrics.encrypted(Encrypted::SearchSkipped, 4);
         let text = metrics.text(&purges());
         let samples: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
         let (a, b) = (A.to_string(), B.to_string());
@@ -210,6 +281,10 @@ mod tests {
             [
                 "vcon_erase_party_total{outcome=\"done\"} 1".to_owned(),
                 "vcon_erase_party_total{outcome=\"under-hold\"} 2".to_owned(),
+                "vcon_encrypted_vcons_total{outcome=\"stored_unchecked\"} 1".to_owned(),
+                "vcon_encrypted_vcons_total{outcome=\"refused\"} 0".to_owned(),
+                "vcon_encrypted_vcons_total{outcome=\"search_skipped\"} 7".to_owned(),
+                "vcon_encrypted_vcons_total{outcome=\"masked_view_unread\"} 0".to_owned(),
                 format!("vcon_purges_total{{tenant=\"{a}\"}} 5"),
                 format!("vcon_purges_total{{tenant=\"{b}\"}} 0"),
                 format!("vcon_purges_rotated_total{{tenant=\"{a}\"}} 3"),
@@ -222,6 +297,7 @@ mod tests {
         );
         for (name, kind) in [
             ("vcon_erase_party_total", "counter"),
+            ("vcon_encrypted_vcons_total", "counter"),
             ("vcon_purges_total", "counter"),
             ("vcon_purges_rotated_total", "counter"),
             ("vcon_purges_awaiting_rotation", "gauge"),

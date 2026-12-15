@@ -22,7 +22,9 @@ The signed and the encrypted one repeat header parameters with one value:
 `ab_call_ext_rec_signed.vcon` has `alg` and `x5c` in both headers of its
 signature, and `ab_call_ext_rec_encrypted.vcon` has `enc` in three headers.
 Appendix A.1 of draft -05 lets a reader take such a 0.4.0 vCon, and this
-reader does.
+reader takes the signed one. It refuses the encrypted one: the version of
+the vCon inside cannot be read, so an encrypted vCon is held to section 6.3
+of draft -05, which forbids a parameter in more than one header.
 
 ## Examples of draft -05
 

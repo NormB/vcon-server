@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use super::{MOST, Quota, Rate, TenantId};
 use crate::config::{QUOTA_MAX, RateLimits};
-use crate::settings::Rule;
+use crate::settings::{EncryptedVcons, Rule};
 
 /// How old the table may be before a request starts its refresh: the most
 /// time a change on one server takes to be in force on the others.
@@ -206,6 +206,11 @@ pub struct TenantLimits {
     /// and does not look at the body. It is in none of the rows, the view or
     /// the change of the limits.
     pub voice_metadata: Rule,
+    /// Not a limit: the tenant's setting `encrypted_vcons`, carried here for
+    /// the same reason: a store by a tenant asks the registry nothing to
+    /// learn whether an encrypted vCon is stored. It is in none of the
+    /// rows, the view or the change of the limits.
+    pub encrypted_vcons: EncryptedVcons,
 }
 
 /// The rows a change writes: a value set, or None for a row to delete.
@@ -467,6 +472,7 @@ impl Table {
             consent_required: held.is_some_and(|held| held.consent_required),
             analysis_sources: held.map_or_else(Rule::default, |held| held.analysis_sources),
             voice_metadata: held.map_or_else(Rule::default, |held| held.voice_metadata),
+            encrypted_vcons: held.map_or_else(EncryptedVcons::default, |held| held.encrypted_vcons),
             ..limits
         };
         if limits == TenantLimits::default() {
@@ -493,6 +499,12 @@ impl Table {
     /// its limits as they are.
     pub fn put_voice_metadata(&self, tenant: TenantId, rule: Rule) {
         self.put_setting(tenant, |limits| limits.voice_metadata = rule);
+    }
+
+    /// Puts `tenant`'s `encrypted_vcons` in force on this server at once,
+    /// its limits as they are.
+    pub fn put_encrypted_vcons(&self, tenant: TenantId, encrypted: EncryptedVcons) {
+        self.put_setting(tenant, |limits| limits.encrypted_vcons = encrypted);
     }
 
     fn put_setting(&self, tenant: TenantId, set: impl FnOnce(&mut TenantLimits)) {

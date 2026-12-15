@@ -75,6 +75,33 @@ pub(super) async fn serving_searching(
     plane: crate::access::Plane,
     search: crate::search::Settings,
 ) -> Server {
+    serving_under(routes, limits, plane, search, Default::default()).await
+}
+
+/// [`server`], under the signature policy `signatures`.
+pub(super) async fn server_signing(signatures: crate::signature::Policy) -> Server {
+    let search = crate::search::Settings {
+        enabled: true,
+        ..crate::search::Settings::DEFAULT
+    };
+    serving_under(
+        api::router,
+        crate::mcp::Limits::DEFAULT,
+        crate::access::Plane::Both,
+        search,
+        signatures,
+    )
+    .await
+}
+
+/// [`serving_searching`], under the signature policy `signatures`.
+async fn serving_under(
+    routes: fn(Arc<App>) -> axum::Router,
+    limits: crate::mcp::Limits,
+    plane: crate::access::Plane,
+    search: crate::search::Settings,
+    signatures: crate::signature::Policy,
+) -> Server {
     let dir = tempfile::tempdir().expect("temp dir");
     let tenants = Arc::new(
         Tenants::open(
@@ -96,7 +123,7 @@ pub(super) async fn serving_searching(
             body_timeout: Duration::from_millis(300),
         },
         supported: Default::default(),
-        signatures: Default::default(),
+        signatures,
         retention_default: Retention::Years(7),
         mcp: limits,
         plane,
@@ -2133,6 +2160,119 @@ mod write {
         )
         .await;
         assert!(!error, "a replace with sources is stored");
+    }
+
+    /// The MCP tools store an encrypted vCon as the routes do: counted as
+    /// stored unchecked, or refused where the tenant refuses them.
+    #[tokio::test]
+    async fn an_encrypted_vcon_is_stored_or_refused_by_the_setting_and_each_check_in_force() {
+        use crate::metrics::Encrypted;
+        let jwe = |uuid: &str| {
+            json!({
+                "unprotected": {"enc": "A256CBC-HS512", "uuid": uuid},
+                "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+                "iv": "aXY",
+                "ciphertext": "Y3Q",
+                "tag": "dGFn",
+            })
+            .to_string()
+        };
+        let plain =
+            json!({"uuid": B, "created_at": "2026-10-23T12:00:00Z", "parties": []}).to_string();
+        let rule = |on: bool| if on { "require" } else { "off" };
+        for (analysis, voice, signatures) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let in_force: Vec<&str> = [
+                (analysis, "analysis_sources"),
+                (voice, "voice_metadata"),
+                (signatures, "signatures.require"),
+            ]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name))
+            .collect();
+            for state in [Value::Null, json!("auto"), json!("accept"), json!("refuse")] {
+                let case = format!("encrypted_vcons {state}, in force {in_force:?}");
+                let s = server_signing(crate::signature::Policy {
+                    require: signatures,
+                    ..Default::default()
+                })
+                .await;
+                s.tenants
+                    .set_settings(
+                        Actor::Cli,
+                        s.tenant,
+                        &json!({
+                            "analysis_sources": rule(analysis),
+                            "voice_metadata": rule(voice),
+                            "encrypted_vcons": state,
+                        }),
+                    )
+                    .expect("a setting");
+                let writer = s.key(&[Scope::Write]);
+                let stores = state == "accept" || (state != "refuse" && in_force.is_empty());
+                let unchecked = if state == "refuse" {
+                    json!([])
+                } else {
+                    json!(in_force)
+                };
+                let metrics = s.tenants.metrics();
+
+                let (made, error) = tool(&s, &writer, "vcon_store", json!({"vcon": jwe(A)})).await;
+                assert_eq!(error, !stores, "{case}: vcon_store: {made}");
+                if stores {
+                    assert_eq!(made["uuid"], A, "{case}: filed by its unprotected.uuid");
+                    let (same, error) =
+                        tool(&s, &writer, "vcon_store", json!({"vcon": jwe(A)})).await;
+                    assert!(!error, "{case}: the same text again: {same}");
+                    assert_eq!(same["created"], false, "{case}: stores nothing");
+                } else {
+                    assert_eq!(
+                        made["type"],
+                        named("encrypted-refused"),
+                        "{case}: vcon_store refuses as POST /vcons does"
+                    );
+                    assert_eq!(
+                        made["unchecked"], unchecked,
+                        "{case}: it names what cannot be checked"
+                    );
+                }
+
+                let (first, error) = tool(&s, &writer, "vcon_store", json!({"vcon": plain})).await;
+                assert!(!error, "{case}: an unsigned vCon to replace: {first}");
+                let (replaced, error) = tool(
+                    &s,
+                    &writer,
+                    "vcon_replace",
+                    json!({"uuid": B, "version": first["version"], "vcon": jwe(B)}),
+                )
+                .await;
+                assert_eq!(error, !stores, "{case}: vcon_replace: {replaced}");
+                if !stores {
+                    assert_eq!(
+                        replaced["type"],
+                        named("encrypted-refused"),
+                        "{case}: vcon_replace refuses as PUT /vcons/<uuid> does"
+                    );
+                    assert_eq!(
+                        replaced["unchecked"], unchecked,
+                        "{case}: it names what cannot be checked"
+                    );
+                }
+                assert_eq!(
+                    (
+                        metrics.encrypted_count(Encrypted::Refused),
+                        metrics.encrypted_count(Encrypted::StoredUnchecked)
+                    ),
+                    if stores { (0, 2) } else { (2, 0) },
+                    "{case}: each store or refusal is counted once"
+                );
+            }
+        }
     }
 
     #[tokio::test]

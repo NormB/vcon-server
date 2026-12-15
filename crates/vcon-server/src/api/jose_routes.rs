@@ -338,19 +338,27 @@ async fn a_vcon_signed_by_sipnab_is_stored() {
     );
 }
 
-/// The examples of both drafts: core-04's signed and encrypted ones repeat
-/// a header parameter with one value, which a reader may take of a 0.4.0
-/// vCon; core-05's follow its own rules.
+/// The examples of both drafts. Core-04's signed one repeats a header
+/// parameter with one value, which a reader may take of a 0.4.0 vCon;
+/// core-05's follow its own rules. Core-04's encrypted one has `enc` in
+/// three headers: its version cannot be read, so it is held to core-05
+/// 6.3 and refused.
 #[tokio::test]
-async fn the_signed_and_encrypted_examples_of_both_drafts_are_stored() {
-    let examples: [(&str, &[u8]); 4] = [
+async fn the_examples_of_both_drafts_are_stored_but_the_encrypted_one_of_core_04() {
+    let s = server().await;
+    let a7: &[u8] =
+        include_bytes!("../../../vcon/tests/fixtures/ietf/ab_call_ext_rec_encrypted.vcon");
+    let answer = post(&s, &s.key(&[Scope::Write]), a7.to_vec()).await;
+    assert_eq!(answer.status(), 422, "core-04 A.7 repeats enc");
+    assert_eq!(
+        problem(answer).await,
+        "repeated-header-parameter",
+        "core-04 A.7"
+    );
+    let examples: [(&str, &[u8]); 3] = [
         (
             "core-04 A.6",
             include_bytes!("../../../vcon/tests/fixtures/ietf/ab_call_ext_rec_signed.vcon"),
-        ),
-        (
-            "core-04 A.7",
-            include_bytes!("../../../vcon/tests/fixtures/ietf/ab_call_ext_rec_encrypted.vcon"),
         ),
         (
             "core-05 B.6",

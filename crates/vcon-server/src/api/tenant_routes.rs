@@ -101,6 +101,7 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "analysis_sources": "off",
             "live_retention": "off",
             "voice_metadata": "off",
+            "encrypted_vcons": "auto",
         }),
         "every name, each with its default"
     );

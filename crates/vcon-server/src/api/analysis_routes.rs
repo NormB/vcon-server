@@ -236,12 +236,35 @@ async fn a_gzipped_and_a_signed_vcon_are_checked_on_the_vcon_inside() {
 }
 
 #[tokio::test]
-async fn an_encrypted_vcon_is_accepted_unchecked() {
+async fn an_encrypted_vcon_is_refused_unless_the_tenant_accepts_it_unchecked() {
     let s = server().await;
     require(&s, "require");
     let writer = s.key(&[Scope::Write]);
     let answer = post(&s, &writer, "application/vcon", jwe()).await;
-    assert_eq!(answer.status(), 201, "nothing in it can be read");
+    assert_eq!(
+        answer.status(),
+        422,
+        "nothing in it can be read, so its insights cannot be checked"
+    );
+    let doc: Value = answer.json().await.expect("a problem");
+    assert_eq!(
+        doc["unchecked"],
+        json!(["analysis_sources"]),
+        "the refusal names the setting: {doc}"
+    );
+    s.tenants
+        .set_settings(
+            Actor::Cli,
+            s.tenant,
+            &json!({ "encrypted_vcons": "accept" }),
+        )
+        .expect("a setting");
+    let answer = post(&s, &writer, "application/vcon", jwe()).await;
+    assert_eq!(
+        answer.status(),
+        201,
+        "stored unchecked at the tenant's word"
+    );
 }
 
 #[tokio::test]

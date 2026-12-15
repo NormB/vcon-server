@@ -88,7 +88,18 @@ Typical refusals: [`conflict`](@/problems/conflict.md),
 (422), and, for a tenant whose `analysis_sources` setting is `require`,
 [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), or, for a
 tenant whose `voice_metadata` setting is `require`,
-[`voice-unspecified`](@/problems/voice-unspecified.md) (422).
+[`voice-unspecified`](@/problems/voice-unspecified.md) (422), or, for an
+encrypted vCon that the tenant's `encrypted_vcons` setting does not
+store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422).
+
+An encrypted (JWE) vCon is filed by its `unprotected.uuid` and stored
+without being read. The server does not check its content, its lawful
+basis or any consent recorded inside it: the sender answers for them, and
+whoever decrypts the vCon must check them. It is refused while the
+tenant's `analysis_sources` or `voice_metadata` is `require`, or the
+server's `signatures.require` is `true`, unless the tenant has set
+`encrypted_vcons` to `accept`; and always while that setting is `refuse`.
+See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
 ```sh
 # Replace, naming the version you read
@@ -530,7 +541,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), and `voice_metadata` (`"off"` or `"require"`) |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), and `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
@@ -668,6 +679,7 @@ minute. A health check that cannot be counted is answered as unhealthy.
 | Metric | Type | Label | Counts |
 |---|---|---|---|
 | `vcon_erase_party_total` | counter | `outcome` | the answers of `POST /vcons/{uuid}/erase-party` to a key that may delete, by this server process since it started: `done`, always present, or the problem type of a refusal, such as `party-not-found`, `party-shared`, `under-hold` or `precondition-failed`; a request with no valid key, or a key without `delete`, is not counted |
+| `vcon_encrypted_vcons_total` | counter | `outcome` | [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons), which the server cannot read, by this server process since it started; the four outcomes are always present: `stored_unchecked` (stored as received, with no check of its content, lawful basis or consent), `refused` (by the tenant's `encrypted_vcons`), `search_skipped` (passed over by a search) and `masked_view_unread` (a masked view that shows the form alone) |
 | `vcon_purges_total` | counter | `tenant` | the purges the tenant's audit log records: the purge sweep's, a delete's under a period of `0d`, and each version an erasure destroys |
 | `vcon_purges_rotated_total` | counter | `tenant` | those made before the tenant key's last rotation, which destroyed their copies |
 | `vcon_purges_awaiting_rotation` | gauge | `tenant` | those made since, whose copies stay readable on backups until the next `rekey tenant`: the `purges_awaiting_rotation` of [`check`](@/docs/command-line.md) |
@@ -686,7 +698,8 @@ metric holds a uuid, a party or any content of a vCon.
   [`forbidden`](@/problems/forbidden.md) (403). On a server with an
   [operator listener](@/docs/operator-listener.md), the route is served
   there.
-- **Where each count comes from.** The erasure counts are the process's:
+- **Where each count comes from.** The erasure counts and the counts of
+  encrypted vCons are the process's:
   they start at 0 when it starts, and each server sharing a catalog counts
   its own. The purge counts are read from each tenant's catalog, as `check`
   reads them, so every server answers the same and a restart or a

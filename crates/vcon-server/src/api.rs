@@ -28,10 +28,11 @@ use crate::access::{self, AuthError, Caller, Plane, Scope, Scopes};
 use crate::audit::{Action, Actor, AuditQuery, Entry};
 use crate::ids::{KeyId, TenantId, VersionId};
 use crate::limits::TenantLimits;
+use crate::metrics::Encrypted;
 use crate::query::BadQuery;
 use crate::retention::Retention;
 use crate::reveal::Part;
-use crate::settings::Rule;
+use crate::settings::{EncryptedVcons, Rule};
 use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
 use crate::{consent, masked};
@@ -279,14 +280,17 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
     let create =
         move || store.create_signed(&StoreCaller { key }, &found, signer.as_ref(), &body, quota);
     match blocking(create).await {
-        Ok(Created::New(version)) => (
-            StatusCode::CREATED,
-            [
-                (LOCATION, format!("/vcons/{}", found.uuid)),
-                (ETAG, entity_tag(version)),
-            ],
-        )
-            .into_response(),
+        Ok(Created::New(version)) => {
+            stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
+            (
+                StatusCode::CREATED,
+                [
+                    (LOCATION, format!("/vcons/{}", found.uuid)),
+                    (ETAG, entity_tag(version)),
+                ],
+            )
+                .into_response()
+        }
         Ok(Created::Same(version)) => {
             (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response()
         }
@@ -323,27 +327,49 @@ pub(crate) async fn read_vcon(
     .await
 }
 
-/// Refuses `body`, a vCon Format took, by the two settings of the tenant
-/// that look into a vCon, which `limits`, the tenant's row of the table a
+/// Refuses `body`, a vCon Format took, by the settings of the tenant that
+/// say what is stored, which `limits`, the tenant's row of the table a
 /// request has read already, carries:
 ///
+/// - the vCon is encrypted and `encrypted_vcons` is `refuse`, or is `auto`
+///   (as it is while unset) while a check in force would have to read the
+///   vCon ([`Unchecked`]);
 /// - `analysis_sources` is `require` and an `analysis` entry has no source:
 ///   no `dialog` naming dialogs of the vCon, or no `vendor`;
 /// - `voice_metadata` is `require` and an audio `recording` dialog has no
 ///   `voice_signal` with a `codec` and a `sampling_rate_hz`.
 ///
-/// A signed vCon is judged by the vCon it signs; an encrypted one cannot be
-/// read and passes. While both settings are off nothing is read or
-/// allocated: the body is not looked at. Records nothing: the caller does.
+/// A signed vCon is judged by the vCon it signs. An encrypted one cannot be
+/// read: a tenant that requires a check of what it stores has it refused,
+/// unless the tenant has set `encrypted_vcons` to `accept`. Then, and for a
+/// tenant that requires no such check, it is stored unchecked, which
+/// [`stored_unchecked`] counts and logs once it is stored.
+/// While the two are off nothing is read or allocated: the body is not
+/// looked at. Records nothing in the audit log: the caller does. A refused
+/// encrypted vCon is counted in the metrics here.
 pub(crate) async fn check_stored(
     app: &Arc<App>,
     limits: TenantLimits,
     body: Bytes,
     found: &Inspection,
 ) -> Result<(), Problem> {
+    if found.form == vcon::Form::Encrypted {
+        let unchecked = Unchecked::of(app, &limits);
+        if limits.encrypted_vcons.stores(unchecked.any()) {
+            return Ok(());
+        }
+        app.tenants.metrics().encrypted(Encrypted::Refused, 1);
+        // An explicit refusal names no check: it holds whatever is in force.
+        let why = if limits.encrypted_vcons == EncryptedVcons::Refuse {
+            Unchecked::default()
+        } else {
+            unchecked
+        };
+        return Err(Problem::Invalid(Invalid::EncryptedRefused(why)));
+    }
     let sources = limits.analysis_sources == Rule::Require;
     let voice = limits.voice_metadata == Rule::Require;
-    if !(sources || voice) || found.form == vcon::Form::Encrypted {
+    if !(sources || voice) {
         return Ok(());
     }
     let inflated = app.limits.inflated;
@@ -364,6 +390,80 @@ pub(crate) async fn check_stored(
         Ok(())
     })
     .await
+}
+
+/// The checks in force for a store that have to read the vCon, and so
+/// cannot run on an encrypted one: the tenant's settings `analysis_sources`
+/// and `voice_metadata` at `require`, and the server's
+/// `signatures.require`. A tenant or an operator that turned one on asked
+/// for a guarantee about every vCon stored, which an encrypted vCon stored
+/// unread would break.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Unchecked {
+    analysis_sources: bool,
+    voice_metadata: bool,
+    signatures: bool,
+}
+
+impl Unchecked {
+    /// The checks in force for a store by the tenant whose row is `limits`.
+    fn of(app: &App, limits: &TenantLimits) -> Unchecked {
+        Unchecked {
+            analysis_sources: limits.analysis_sources == Rule::Require,
+            voice_metadata: limits.voice_metadata == Rule::Require,
+            signatures: app.signatures.require,
+        }
+    }
+
+    /// Whether any such check is in force.
+    fn any(self) -> bool {
+        self.analysis_sources || self.voice_metadata || self.signatures
+    }
+
+    /// The name of each, as its setting is written.
+    fn names(self) -> Vec<&'static str> {
+        [
+            (self.analysis_sources, "analysis_sources"),
+            (self.voice_metadata, "voice_metadata"),
+            (self.signatures, "signatures.require"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
+    }
+}
+
+/// What the server logs each time it stores an encrypted vCon.
+pub(crate) const STORED_UNCHECKED: &str = "stored an encrypted vCon as received; the server cannot read it, so its lawful basis and any consent recorded inside it were NOT checked, and neither were analysis_sources, voice_metadata, critical or its signature; the sender answers for them, and whoever decrypts the vCon must check them";
+
+/// Notes that `found`, a vCon of `tenant` just stored, is encrypted, and
+/// does nothing for another form. The server holds no key of a producer,
+/// so it stored the vCon without any check of its content: not `critical`,
+/// not a signature, no lawful basis or consent the vCon may carry, and
+/// none of the checks in force that `limits` and the server's signature
+/// policy name, which the tenant overrode with `encrypted_vcons` at
+/// `accept` ([`check_stored`]). That is counted in the metrics and written
+/// to the log with the names of those checks, so that it never passes
+/// silently. The line names the tenant and no uuid, which the catalogs
+/// seal: the audit record of the store holds it.
+pub(crate) fn stored_unchecked(
+    app: &App,
+    tenant: TenantId,
+    limits: TenantLimits,
+    found: &Inspection,
+) {
+    if found.form != vcon::Form::Encrypted {
+        return;
+    }
+    app.tenants
+        .metrics()
+        .encrypted(Encrypted::StoredUnchecked, 1);
+    tracing::info!(
+        %tenant,
+        encrypted_vcons = limits.encrypted_vcons.as_str(),
+        unchecked = %Unchecked::of(app, &limits).names().join(","),
+        "{STORED_UNCHECKED}"
+    );
 }
 
 /// Reads an admitted body as a vCon: its media type must be one a vCon is
@@ -731,15 +831,27 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
     Ok(inflated)
 }
 
-/// The answer of the masked view of `stored`: its summary as JSON, with the
-/// version's tag, as the plain read gives it, and with `state` as
-/// `Vcon-State` when the read is a legal one.
+/// The answer of the masked view of `stored`, a vCon of `tenant`: its
+/// summary as JSON, with the version's tag, as the plain read gives it, and
+/// with `state` as `Vcon-State` when the read is a legal one. An encrypted
+/// vCon's summary is its form alone, which is counted in the metrics and
+/// logged.
 fn masked_answer(
+    app: &App,
+    tenant: TenantId,
     stored: &crate::store::Stored,
-    limit: u64,
     state: Option<&'static str>,
 ) -> Response {
-    let made = match inflated(stored, limit) {
+    if stored.form == vcon::Form::Encrypted {
+        app.tenants
+            .metrics()
+            .encrypted(Encrypted::MaskedViewUnread, 1);
+        tracing::info!(
+            %tenant,
+            "a masked view of an encrypted vCon shows its form only; the server cannot read it"
+        );
+    }
+    let made = match inflated(stored, app.limits.inflated) {
         Ok(text) => masked::summary(&masked::text_of(&text)),
         Err(refused) => return refused.into_response(),
     };
@@ -815,7 +927,7 @@ async fn read(
         Asked::Plain => store.get_for(&StoreCaller { key }, uuid, stated.as_deref()),
     };
     match blocking(read).await {
-        Ok(stored) if asked == Asked::Masked => masked_answer(&stored, app.limits.inflated, None),
+        Ok(stored) if asked == Asked::Masked => masked_answer(&app, admitted.tenant, &stored, None),
         Ok(stored) => {
             let content_type = if stored.gzip {
                 "application/vcon+gzip"
@@ -889,7 +1001,10 @@ async fn replace(
         )
     });
     match replaced.await {
-        Ok(version) => (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response(),
+        Ok(version) => {
+            stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
+            (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response()
+        }
         Err(error) => failed(error).into_response(),
     }
 }
@@ -1047,7 +1162,7 @@ async fn legal_body(
         Ok(read) => {
             let state = if read.deleted { "deleted" } else { "live" };
             if asked == Asked::Masked {
-                return masked_answer(&read.stored, app.limits.inflated, Some(state));
+                return masked_answer(app, admitted.tenant, &read.stored, Some(state));
             }
             let content_type = if read.stored.gzip {
                 "application/vcon+gzip"
@@ -2202,6 +2317,10 @@ pub(crate) enum Invalid {
     /// `recording` dialog has no usable `voice_signal` with a `codec` and a
     /// `sampling_rate_hz`.
     UnspecifiedVoice,
+    /// The vCon is encrypted, and the tenant's setting `encrypted_vcons`
+    /// is `refuse`, or is `auto` while the checks named, which cannot run
+    /// on it, are in force; an explicit `refuse` names none.
+    EncryptedRefused(Unchecked),
     /// A refusal from the vcon crate that this server does not name.
     Other,
 }
@@ -2404,6 +2523,10 @@ impl Problem {
                     "voice-unspecified",
                     "An audio recording does not name its codec and sampling rate",
                 ),
+                Invalid::EncryptedRefused(_) => (
+                    "encrypted-refused",
+                    "The tenant does not store encrypted vCons",
+                ),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
             Problem::Store(error) => match error {
@@ -2531,6 +2654,20 @@ impl Problem {
             document["limit"] = over.over.as_str().into();
             document["used"] = over.used.into();
             document["quota"] = over.quota.into();
+        }
+        if let Problem::Invalid(Invalid::EncryptedRefused(unchecked)) = self {
+            let names = unchecked.names();
+            document["detail"] = if names.is_empty() {
+                "The tenant's setting encrypted_vcons is refuse.".to_owned()
+            } else {
+                format!(
+                    "The server cannot read an encrypted vCon, so {} cannot be checked on it. \
+                     To store it unchecked, set the tenant's setting encrypted_vcons to accept.",
+                    names.join(" and ")
+                )
+            }
+            .into();
+            document["unchecked"] = names.into();
         }
         document
     }
@@ -5495,27 +5632,41 @@ pub(crate) mod tests {
             answer.headers()["etag"].to_str().expect("ascii").to_owned()
         }
 
-        /// A.4, A.6 and A.7 share one uuid, so each runs in its own tenant.
+        /// An encrypted vCon of the examples' uuid, as core-05 6.3 lays one
+        /// out. Core-04's own encrypted example, A.7, has `enc` in three
+        /// headers and is refused (api/jose_routes.rs).
+        fn encrypted() -> Vec<u8> {
+            serde_json::json!({
+                "unprotected": {"cty": "application/vcon", "enc": "A256CBC-HS512", "uuid": UUID},
+                "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+                "iv": "aXY",
+                "ciphertext": "Y3Q",
+                "tag": "dGFn",
+            })
+            .to_string()
+            .into_bytes()
+        }
+
+        /// The three share one uuid, so each runs in its own tenant.
         #[tokio::test]
         async fn the_core_examples_come_back_byte_for_byte_plain_and_gzipped() {
             let s = server().await;
-            let files = [
-                "ab_call_ext_rec.vcon",
-                "ab_call_ext_rec_signed.vcon",
-                "ab_call_ext_rec_encrypted.vcon",
+            let bodies = [
+                ("A.4", fixture("ab_call_ext_rec.vcon")),
+                ("A.6", fixture("ab_call_ext_rec_signed.vcon")),
+                ("an encrypted vCon", encrypted()),
             ];
-            for (n, file) in files.into_iter().enumerate() {
+            for (n, (file, plain)) in bodies.into_iter().enumerate() {
                 for gzipped in [false, true] {
                     let tenant = s
                         .tenants
                         .create(Actor::Cli, &format!("t{n}{gzipped}"), None)
                         .expect("a tenant");
                     let token = key_in(&s, tenant, &[Scope::Write, Scope::Read]);
-                    let plain = fixture(file);
                     let (sent, content_type) = if gzipped {
                         (gzip(&plain), "application/vcon+gzip")
                     } else {
-                        (plain, "application/vcon")
+                        (plain.clone(), "application/vcon")
                     };
                     let tag = post(&s, &token, content_type, sent.clone()).await;
                     let answer = get(&s, &token, UUID).await;
@@ -5690,8 +5841,7 @@ pub(crate) mod tests {
             assert_eq!(read.headers()["etag"], new_tag.as_str());
             assert_eq!(read.bytes().await.expect("body").as_ref(), a6.as_slice());
 
-            let a7 = fixture("ab_call_ext_rec_encrypted.vcon");
-            let answer = put(&s, &token, UUID, Some(&new_tag), a7).await;
+            let answer = put(&s, &token, UUID, Some(&new_tag), encrypted()).await;
             assert_eq!(answer.status(), 409);
             assert_eq!(problem(answer).await, "immutable");
         }
@@ -6990,6 +7140,9 @@ mod analysis_routes;
 mod voice_routes;
 
 #[cfg(test)]
+mod encrypted_routes;
+
+#[cfg(test)]
 mod conformance_routes;
 
 #[cfg(test)]
@@ -7161,6 +7314,7 @@ mod site_pages {
             Invalid::BadSignature,
             Invalid::UnsourcedAnalysis,
             Invalid::UnspecifiedVoice,
+            Invalid::EncryptedRefused(Unchecked::default()),
             Invalid::Other,
         ];
         for kind in invalid {
@@ -7188,6 +7342,7 @@ mod site_pages {
                 | Invalid::BadSignature
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice
+                | Invalid::EncryptedRefused(_)
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }
         }

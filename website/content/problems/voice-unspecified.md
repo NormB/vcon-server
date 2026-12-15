@@ -14,7 +14,7 @@ The tenant's setting `voice_metadata` is `require`, and the vCon being stored ha
 - has a `mediatype` (or, where there is none, a `mimetype`) that starts with `audio/`;
 - has no `voice_signal` object with a `codec` that is a string with something other than spaces in it and a `sampling_rate_hz` that is a positive whole number.
 
-A signed vCon is checked on the vCon it signs. An encrypted vCon cannot be read and is not checked. Nothing is stored, and the refusal is recorded in the audit log.
+A signed vCon is checked on the vCon it signs. An encrypted vCon cannot be read and is not checked: it is refused with [`encrypted-refused`](@/problems/encrypted-refused.md) instead, unless the tenant's `encrypted_vcons` is `accept`. Nothing is stored, and the refusal is recorded in the audit log.
 
 ## What to do
 

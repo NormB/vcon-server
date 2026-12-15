@@ -176,7 +176,10 @@ The limits, plainly:
   within about 10 seconds on another server that shares the registry.
 - A signed vCon is checked on the vCon inside its innermost signature, which
   is read and not verified. An encrypted vCon cannot be read without its key,
-  so it is stored unchecked.
+  so it cannot be checked: it is refused with
+  [`encrypted-refused`](@/problems/encrypted-refused.md), unless the
+  tenant's `encrypted_vcons` is `accept`, which stores it unchecked (see
+  [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons)).
 - If both `voice_metadata` and `analysis_sources` are `require`, a vCon that
   fails both is refused with
   [`analysis-unsourced`](@/problems/analysis-unsourced.md).

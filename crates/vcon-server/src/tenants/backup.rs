@@ -242,6 +242,48 @@ mod tests {
             .collect()
     }
 
+    /// The server never reads an encrypted vCon, and a backup copies the
+    /// sealed object: the restored copy is the bytes that were sent.
+    #[test]
+    fn a_backup_holds_an_encrypted_vcon_byte_for_byte() {
+        let f = fixture();
+        let caller = Caller {
+            key: crate::envelope::Key::generate().expect("key").id(),
+        };
+        let id = f.tenants.create(Actor::Cli, "acme", None).expect("creates");
+        let body = br#"{"unprotected": {"uuid": "01A07DA8C2BB83E5B9A2279000000000", "enc": "A256CBC-HS512"},
+  "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"}],
+  "iv": "aXY", "ciphertext": "Y3Q", "tag": "dGFn"}"#
+            .to_vec();
+        let found = vcon::read::inspect(
+            &body,
+            None,
+            &vcon::read::Limits::new(1 << 20),
+            &std::collections::BTreeSet::new(),
+        )
+        .expect("an encrypted vCon");
+        assert_eq!(found.form, vcon::Form::Encrypted, "the encrypted form");
+        f.tenants
+            .store(id)
+            .expect("store")
+            .create(&caller, &found, &body)
+            .expect("create");
+        let to = f.dir.path().join("backup");
+        let done = f.tenants.backup(Actor::Cli, &to).expect("backs up");
+        assert_eq!(done.versions, 1, "the one version is copied");
+        let backup = opened(&f, &to);
+        let kept = backup
+            .store(id)
+            .expect("the tenant's store in the backup")
+            .get(&caller, found.uuid)
+            .expect("the vCon reads back from the backup");
+        assert_eq!(kept.form, vcon::Form::Encrypted, "its form is kept");
+        assert_eq!(
+            kept.body, body,
+            "the backup holds the bytes that were stored, uuid spelling included"
+        );
+    }
+
     #[test]
     fn a_backup_opens_whole_under_the_master_key_and_is_recorded() {
         let f = fixture();

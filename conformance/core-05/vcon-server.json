@@ -3,8 +3,7 @@
   "slices": {
     "S3": "The reader checks that created_at and updated_at are RFC 3339 dates.",
     "S8": "The reader checks the members of a vCon against the draft its vcon member names.",
-    "S11": "The reader checks redacted_strings and the references to its entries.",
-    "S12": "The reader holds an encrypted vCon to the JWE rules of draft -05 alone."
+    "S11": "The reader checks redacted_strings and the references to its entries."
   },
   "gaps": [
     {
@@ -281,11 +280,6 @@
       "id": "redacted-string-without-ref",
       "slice": "S11",
       "why": "redacted_strings is not read at ingest."
-    },
-    {
-      "id": "encrypted-enc-in-two-places",
-      "slice": "S12",
-      "why": "The version of an encrypted vCon cannot be read, so a parameter repeated with one value is stored, as a 0.4.0 vCon may have it."
     }
   ]
 }

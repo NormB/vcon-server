@@ -516,6 +516,30 @@
       "level_inferred": true
     },
     {
+      "id": "encrypted-uuid-without-hyphens",
+      "file": "valid/encrypted-uuid-without-hyphens.vcon",
+      "section": "6.3.1",
+      "level": "MAY",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "level_inferred": true,
+      "note": "vcon-server's choice: the draft says a String and no more, so the uuid's 32 digits with no hyphen are taken, and name the vCon whose uuid, inside, has them. A reader that asks for the hyphens still conforms."
+    },
+    {
+      "id": "encrypted-uuid-upper-case",
+      "file": "valid/encrypted-uuid-upper-case.vcon",
+      "section": "6.3.1",
+      "level": "MAY",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "level_inferred": true,
+      "note": "vcon-server's choice: the uuid in upper case names the vCon whose uuid, inside, is in lower case (RFC 9562 section 4 takes either case on input)."
+    },
+    {
       "id": "legacy-0-4-0-party-history",
       "file": "valid/legacy-0-4-0-party-history.vcon",
       "section": "4.1.1",
@@ -742,6 +766,18 @@
       "expect": "refuse",
       "problem": "missing-uuid",
       "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "encrypted-uuid-not-a-uuid",
+      "file": "invalid/encrypted-uuid-not-a-uuid.vcon",
+      "section": "6.3.1",
+      "level": "SHOULD",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid",
+      "level_inferred": true,
+      "note": "Refusing it is vcon-server's choice: the value is the vCon's uuid as a URN (urn:uuid:), which is not the String a vCon's uuid is, so it identifies no vCon. A reader that takes it still conforms."
     },
     {
       "id": "created-at-not-a-date",
@@ -1355,6 +1391,7 @@
       "requirement": "A header parameter MUST NOT be present in more than one of these locations.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "repeated-header-parameter",
       "jose_defect": true
     }
   ]

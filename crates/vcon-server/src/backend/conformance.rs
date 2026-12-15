@@ -106,7 +106,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 39] = [
+    let checks: [Check; 40] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -114,6 +114,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         ),
         ("create_same_conflict_gone", create_same_conflict_gone),
         ("forms_read_back", forms_read_back),
+        (
+            "a_second_write_of_an_encrypted_vcon_moves_no_time_and_leaves_no_object",
+            a_second_write_of_an_encrypted_vcon_moves_no_time_and_leaves_no_object,
+        ),
         ("replace_rules", replace_rules),
         ("delete_and_get", delete_and_get),
         (
@@ -1256,6 +1260,112 @@ fn forms_read_back(h: &dyn Harness) {
             "forms_read_back: f.store.replace(&who, stored.version, &found, &body)"
         );
     }
+}
+
+/// An encrypted vCon written a second time. The server cannot read one, so
+/// it cannot tell that two different bodies hold the same vCon: the bytes
+/// first received stay, whatever is sent for the uuid after them. No later
+/// write moves the time the uuid was first stored or the time of its
+/// version, and none leaves a second object, or one that no row names, in
+/// the storage. The second body writes the uuid without its hyphens, which
+/// names the same vCon.
+fn a_second_write_of_an_encrypted_vcon_moves_no_time_and_leaves_no_object(h: &dyn Harness) {
+    let name = "a_second_write_of_an_encrypted_vcon_moves_no_time_and_leaves_no_object";
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let jwe = |uuid: &str, ciphertext: &str| {
+        format!(
+            r#"{{"unprotected": {{"uuid": "{uuid}", "enc": "A256CBC-HS512"}}, "recipients": [{{"header": {{"alg": "RSA-OAEP"}}, "encrypted_key": "aw"}}], "iv": "aXY", "ciphertext": "{ciphertext}", "tag": "dGFn"}}"#
+        )
+        .into_bytes()
+    };
+    let body = jwe(&uuid(1), "Y3Q");
+    let first = found(&body);
+    let version = match f.store.create(&who, &first, &body) {
+        Ok(Created::New(version)) => version,
+        other => panic!("{name}: a new vCon, got {other:?}"),
+    };
+    let listed = |store: &Store| {
+        let all = ListQuery::new(None, None, None, None).expect("a query");
+        store.list(&who, &all).expect("lists").vcons
+    };
+    let at_first = listed(&f.store);
+    assert_eq!(
+        at_first.iter().map(|v| v.version).collect::<Vec<_>>(),
+        [version],
+        "{name}: listed once, at its version"
+    );
+    let held = (f.held)();
+    let unchanged = |store: &Store, after: &str| {
+        assert_eq!(
+            listed(store),
+            at_first,
+            "{name}: {after}: the time the uuid was first stored, its version and that version's time"
+        );
+        assert_eq!(
+            (f.held)(),
+            held,
+            "{name}: {after}: no second object, and none that no row names"
+        );
+        assert_eq!(
+            store.get(&who, first.uuid).expect("reads").body,
+            body,
+            "{name}: {after}: the bytes first received"
+        );
+    };
+
+    clock.set(START + time::Duration::days(1));
+    assert_eq!(
+        f.store.create(&who, &first, &body),
+        Ok(Created::Same(version)),
+        "{name}: the same bytes again"
+    );
+    unchanged(&f.store, "the same bytes again");
+
+    let again = jwe(&uuid(1).replace('-', "").to_uppercase(), "b3RoZXI");
+    let second = found(&again);
+    assert_eq!(
+        second.uuid, first.uuid,
+        "{name}: the uuid without hyphens names the same vCon"
+    );
+    assert_eq!(
+        f.store.create(&who, &second, &again),
+        Err(StoreError::Conflict),
+        "{name}: other bytes for its uuid"
+    );
+    unchanged(&f.store, "a create with other bytes");
+    for (what, found, bytes) in [
+        ("the same bytes", &first, &body),
+        ("other bytes", &second, &again),
+    ] {
+        assert_eq!(
+            f.store.replace(&who, version, found, bytes),
+            Err(StoreError::Immutable),
+            "{name}: a replace with {what}"
+        );
+        unchanged(&f.store, "a replace");
+    }
+
+    clock.set(START + time::Duration::days(2));
+    f.store
+        .delete(&who, first.uuid, Retention::Years(7))
+        .expect("deletes");
+    assert_eq!(
+        f.store.restore(&who, first.uuid),
+        Ok(version),
+        "{name}: restored at the version first stored"
+    );
+    unchanged(&f.store, "a delete and a restore");
+
+    clock.set(START + time::Duration::days(3));
+    let opened = (f.reopen)();
+    assert_eq!(
+        opened.create(&who, &first, &body),
+        Ok(Created::Same(version)),
+        "{name}: the same bytes to the Store opened again"
+    );
+    unchanged(&opened, "the Store opened again");
 }
 
 fn replace_rules(h: &dyn Harness) {

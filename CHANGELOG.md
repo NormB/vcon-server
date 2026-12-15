@@ -9,10 +9,10 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - **Conformance vectors for core-05, in `conformance/core-05/`.**
-  - Effect: 135 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
+  - Effect: 138 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
     sends each to `POST /vcons`, with the core-04 suite.
   - Do: Read `manifest.json` and run the vectors against your own reader.
-  - Limit: The server still stores 56 invalid vectors; `vcon-server.json`
+  - Limit: The server still stores 55 invalid vectors; `vcon-server.json`
     lists each with the work that closes it.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
@@ -47,8 +47,59 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Convert a 0.4.0
     vCon](https://vcon-server.com/docs/command-line/#convert-a-0-4-0-vcon)
 
+- **A tenant setting for encrypted vCons: `encrypted_vcons`.**
+  - Effect: `refuse` refuses every encrypted (JWE) vCon, `encrypted-refused`
+    (422); `accept` stores each unread; `auto`, the default, is described
+    under Security.
+  - Do: A tenant administrator sets it with `PUT /tenant/settings`.
+  - Limit: Stored vCons are not touched; a tenant whose settings cannot be
+    read is held to `refuse`.
+  - Docs:
+    [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **A count and a log line for encrypted vCons: `vcon_encrypted_vcons_total`.**
+  - Effect: `GET /metrics` counts encrypted vCons stored unchecked,
+    refused, skipped by a search and shown unread; each store logs that no
+    lawful basis was checked.
+  - Limit: The counts are one process's, from its start; the audit record
+    of a store does not state the form.
+  - Docs:
+    [Metrics](https://vcon-server.com/docs/http-api/#metrics)
+
 ### Changed
 
+- **A tenant that requires a content check no longer stores encrypted vCons.**
+  - Effect: `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
+    `vcon_replace` answer `encrypted-refused` (422) there; the answer names
+    the setting.
+  - Do: Set the tenant's `encrypted_vcons` to `accept` to store them
+    unchecked, as 0.4.27 did.
+  - Limit: Applies while `analysis_sources` or `voice_metadata` is
+    `require`, or `signatures.require` is `true`.
+  - Docs:
+    [Upgrade](https://vcon-server.com/docs/upgrading/#encrypted-vcons-that-are-refused-after-0-4-27)
+- **An encrypted vCon is held to the JWE rules of core-05 alone.**
+  - Effect: A header parameter in two of the protected header, `unprotected`
+    and a recipient's `header` is refused, `repeated-header-parameter`,
+    even with one value.
+  - Do: Write each parameter once; `enc` goes in the protected header or
+    `unprotected`.
+  - Limit: The encrypted example of draft -04 is refused. An empty
+    `encrypted_key` is stored as sent.
+  - Docs:
+    [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **An encrypted vCon's `unprotected.uuid` is read with or without hyphens.**
+  - Effect: `01A07DA8C2BB…` and its hyphenated form name one vCon, filed
+    under the lower-case hyphenated uuid; the stored bytes stay as sent.
+  - Limit: A path, an unsigned vCon and a signed one take the hyphenated
+    form only; the braced and URN forms are refused.
+  - Docs:
+    [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **`vcon::write::encrypt` leaves out an empty `encrypted_key`.**
+  - Effect: A recipient whose `KeyEncrypter` returns no key has no
+    `encrypted_key` member, as core-05 section 6.3.2 says.
+  - Limit: Releases up to 0.4.27 wrote an empty string there.
+  - Docs:
+    [The vcon library](https://vcon-server.com/docs/library/)
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
   new API.**
   - Effect: Sessions, events, `redacted_from`, `amended_from` and the empty
@@ -82,6 +133,18 @@ All notable changes to this project are recorded here. The format follows
 - **The Patreon link, from the site's footer and the README.**
   - Effect: "Support the project" names GitHub Sponsors only.
   - Do: Support the project at <https://github.com/sponsors/NormB>.
+
+### Security
+
+- **An encrypted vCon no longer passes a required content check unseen.**
+  - Was: With `analysis_sources` or `voice_metadata` at `require`, or
+    `signatures.require`, an encrypted vCon was stored unread and nothing
+    said so.
+  - Effect: It is refused, `encrypted-refused` (422), recorded and counted,
+    unless the tenant's `encrypted_vcons` is `accept`; each one stored is
+    logged as unchecked.
+  - Docs:
+    [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
 
 ## [0.4.27] - 2026-12-14
 

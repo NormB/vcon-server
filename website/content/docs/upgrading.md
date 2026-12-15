@@ -55,8 +55,14 @@ Before you upgrade, check what your producers send:
   holds with `signatures.require` on too.
 - A producer of `0.5.0` vCons must sign with an algorithm other than
   `none`, and write each header parameter in one header.
-- What sipnab signs and encrypts is stored as before, and so are the
-  signed and encrypted examples of draft -04. The exception is a vCon
+- A producer of encrypted vCons must write each header parameter in one
+  of the protected header, `unprotected` and a recipient's `header`: a
+  parameter in two of them is refused with
+  [`repeated-header-parameter`](@/problems/repeated-header-parameter.md)
+  even when its values agree, as `enc` is in the encrypted example of
+  draft -04.
+- What sipnab signs and encrypts is stored as before, and so is the
+  signed example of draft -04. The exception is a vCon
   signed by sipnab 0.5.217 or 0.5.218: those two releases put `x5c` in the
   protected header alone, where neither draft allows it, and such a vCon
   answers `missing-chain`. A later sipnab signs it again with `x5c` in
@@ -67,6 +73,30 @@ stored is read, listed, searched, exported and erased as before, whatever
 its headers hold; the rules apply to a create and to a replace. The exact
 rules are on
 [storing vCons](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon).
+
+## Encrypted vCons that are refused after 0.4.27
+
+On `main`, and in the release that follows 0.4.27, an encrypted (JWE) vCon
+is refused with [`encrypted-refused`](@/problems/encrypted-refused.md)
+(422) when a check that has to read a vCon is in force: the tenant's
+setting `analysis_sources` or `voice_metadata` is `require`, or the
+server's `signatures.require` is `true`. The server cannot read an
+encrypted vCon, so release 0.4.27 stored it without that check, and said
+nothing. The answer names the setting in its `unchecked` member.
+
+A tenant with none of the three is not affected: its encrypted vCons are
+stored as before, and each store is now logged and counted in
+`vcon_encrypted_vcons_total{outcome="stored_unchecked"}`.
+
+To keep storing encrypted vCons unchecked in a tenant that has one of
+those checks on, a tenant administrator sets `encrypted_vcons` to
+`accept`: `PUT /tenant/settings` with the body
+`{"encrypted_vcons":"accept"}`, as
+[the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)
+shows for any setting.
+
+A vCon already stored is not touched. See
+[encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
 ## From 0.4.26 to 0.4.27
 

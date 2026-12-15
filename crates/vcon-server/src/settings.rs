@@ -18,9 +18,12 @@
 //! while unset, or `require`: whether storing a vCon needs each insight to
 //! name its dialog and vendor), `live_retention` (`off` while unset, or
 //! a period such as `7y`, `18m` or `90d`: how long a live vCon lives
-//! without a renewal), and `voice_metadata` (`off` while unset, or
+//! without a renewal), `voice_metadata` (`off` while unset, or
 //! `require`: whether storing a vCon needs each audio recording to name its
-//! codec and sampling rate).
+//! codec and sampling rate), and `encrypted_vcons` (`auto` while unset, or
+//! `accept` or `refuse`: whether an encrypted vCon, which the server cannot
+//! read, is stored; `auto` stores one only while no check in force would
+//! have to read it).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -63,6 +66,10 @@ pub enum Name {
     /// the `voice_signal` entry with a codec and a sampling rate
     /// (`api::check_stored`). A [`Rule`], `off` while unset.
     VoiceMetadata,
+    /// Whether an encrypted (JWE) vCon is stored (`api::check_stored`). The
+    /// server cannot read one, so none of its checks of a vCon's content
+    /// applies to it. An [`EncryptedVcons`], `auto` while unset.
+    EncryptedVcons,
 }
 
 /// What `live_retention` holds.
@@ -172,6 +179,56 @@ impl Rule {
     }
 }
 
+/// What `encrypted_vcons` holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EncryptedVcons {
+    /// An encrypted vCon is stored as received unless a check in force
+    /// would have to read it (`analysis_sources` or `voice_metadata` at
+    /// `require`, or the server's `signatures.require`): then it is
+    /// refused, since storing it would break what that check promises.
+    #[default]
+    Auto,
+    /// An encrypted vCon is stored as received, its content unchecked,
+    /// whatever checks are in force: the tenant has said so.
+    Accept,
+    /// An encrypted vCon is refused.
+    Refuse,
+}
+
+impl EncryptedVcons {
+    /// The value as a body, an answer and a stored row write it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EncryptedVcons::Auto => "auto",
+            EncryptedVcons::Accept => "accept",
+            EncryptedVcons::Refuse => "refuse",
+        }
+    }
+
+    /// The value written exactly as `text`.
+    fn parse(text: &str) -> Option<EncryptedVcons> {
+        [
+            EncryptedVcons::Auto,
+            EncryptedVcons::Accept,
+            EncryptedVcons::Refuse,
+        ]
+        .into_iter()
+        .find(|value| value.as_str() == text)
+    }
+
+    /// Whether an encrypted vCon is stored, given whether a check in force
+    /// would have to read it (`unchecked`).
+    #[must_use]
+    pub fn stores(self, unchecked: bool) -> bool {
+        match self {
+            EncryptedVcons::Auto => !unchecked,
+            EncryptedVcons::Accept => true,
+            EncryptedVcons::Refuse => false,
+        }
+    }
+}
+
 /// What a setting holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Value {
@@ -183,6 +240,8 @@ pub enum Value {
     Rule(Rule),
     /// `live_retention`'s value.
     Live(LiveRetention),
+    /// `encrypted_vcons`'s value.
+    Encrypted(EncryptedVcons),
 }
 
 /// Why a change to the settings was refused.
@@ -192,7 +251,8 @@ pub enum SettingError {
     UnknownName,
     /// A value that is not a flag for a masking name, a whole number for a
     /// limit, `off` or `require` for `analysis_sources` or `voice_metadata`,
-    /// or a change that is not an object of names.
+    /// `auto`, `accept` or `refuse` for `encrypted_vcons`, or a change that
+    /// is not an object of names.
     BadValue,
     /// A limit outside [`IDLE_SECONDS`] or [`ABSOLUTE_SECONDS`].
     OutOfBounds,
@@ -217,7 +277,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 12] = [
+    pub const ALL: [Name; 13] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -230,6 +290,7 @@ impl Name {
         Name::AnalysisSources,
         Name::LiveRetention,
         Name::VoiceMetadata,
+        Name::EncryptedVcons,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -249,6 +310,7 @@ impl Name {
             Name::AnalysisSources => "analysis_sources",
             Name::LiveRetention => "live_retention",
             Name::VoiceMetadata => "voice_metadata",
+            Name::EncryptedVcons => "encrypted_vcons",
         }
     }
 
@@ -265,7 +327,8 @@ impl Name {
             | Name::ConsentRequired
             | Name::AnalysisSources
             | Name::LiveRetention
-            | Name::VoiceMetadata => None,
+            | Name::VoiceMetadata
+            | Name::EncryptedVcons => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -280,6 +343,7 @@ impl Name {
                 Value::Rule(Rule::parse(text)?)
             }
             None if self == Name::LiveRetention => Value::Live(LiveRetention::stored(text)?),
+            None if self == Name::EncryptedVcons => Value::Encrypted(EncryptedVcons::parse(text)?),
             None => Value::Flag(text.parse().ok()?),
             Some(bounds) => {
                 let seconds = text.parse().ok()?;
@@ -308,6 +372,13 @@ impl Name {
                     .map(Value::Live)
                     .ok_or(SettingError::BadValue);
             }
+            if self == Name::EncryptedVcons {
+                return value
+                    .as_str()
+                    .and_then(EncryptedVcons::parse)
+                    .map(Value::Encrypted)
+                    .ok_or(SettingError::BadValue);
+            }
             return value
                 .as_bool()
                 .map(Value::Flag)
@@ -331,6 +402,7 @@ impl Value {
             Value::Seconds(seconds) => seconds.to_string(),
             Value::Rule(rule) => rule.as_str().to_owned(),
             Value::Live(live) => live.row(),
+            Value::Encrypted(encrypted) => encrypted.as_str().to_owned(),
         }
     }
 
@@ -340,6 +412,7 @@ impl Value {
             Value::Seconds(seconds) => seconds.into(),
             Value::Rule(rule) => rule.as_str().into(),
             Value::Live(live) => live.shown().into(),
+            Value::Encrypted(encrypted) => encrypted.as_str().into(),
         }
     }
 }
@@ -368,6 +441,8 @@ pub struct Settings {
     /// Whether storing a vCon needs each audio recording to name its codec
     /// and sampling rate.
     voice_metadata: Rule,
+    /// Whether an encrypted vCon is stored.
+    encrypted_vcons: EncryptedVcons,
 }
 
 impl Default for Settings {
@@ -381,6 +456,7 @@ impl Default for Settings {
             analysis_sources: Rule::Off,
             live_retention: LiveRetention::Off,
             voice_metadata: Rule::Off,
+            encrypted_vcons: EncryptedVcons::Auto,
         }
     }
 }
@@ -397,6 +473,7 @@ impl Settings {
             Name::AnalysisSources => Value::Rule(self.analysis_sources),
             Name::LiveRetention => Value::Live(self.live_retention),
             Name::VoiceMetadata => Value::Rule(self.voice_metadata),
+            Name::EncryptedVcons => Value::Encrypted(self.encrypted_vcons),
         }
     }
 
@@ -414,20 +491,30 @@ impl Settings {
             (Name::AnalysisSources, Value::Rule(rule)) => self.analysis_sources = rule,
             (Name::VoiceMetadata, Value::Rule(rule)) => self.voice_metadata = rule,
             (Name::LiveRetention, Value::Live(live)) => self.live_retention = live,
+            (Name::EncryptedVcons, Value::Encrypted(encrypted)) => {
+                self.encrypted_vcons = encrypted;
+            }
             // `Name::read` and `Name::taken` give each name its own kind.
             (
                 Name::Masking(_) | Name::ConsentRequired,
-                Value::Seconds(_) | Value::Rule(_) | Value::Live(_),
+                Value::Seconds(_) | Value::Rule(_) | Value::Live(_) | Value::Encrypted(_),
             )
             | (
                 Name::SessionIdle | Name::SessionAbsolute,
-                Value::Flag(_) | Value::Rule(_) | Value::Live(_),
+                Value::Flag(_) | Value::Rule(_) | Value::Live(_) | Value::Encrypted(_),
             )
             | (
                 Name::AnalysisSources | Name::VoiceMetadata,
-                Value::Flag(_) | Value::Seconds(_) | Value::Live(_),
+                Value::Flag(_) | Value::Seconds(_) | Value::Live(_) | Value::Encrypted(_),
             )
-            | (Name::LiveRetention, Value::Flag(_) | Value::Seconds(_) | Value::Rule(_)) => {}
+            | (
+                Name::LiveRetention,
+                Value::Flag(_) | Value::Seconds(_) | Value::Rule(_) | Value::Encrypted(_),
+            )
+            | (
+                Name::EncryptedVcons,
+                Value::Flag(_) | Value::Seconds(_) | Value::Rule(_) | Value::Live(_),
+            ) => {}
         }
     }
 
@@ -560,6 +647,12 @@ impl Settings {
         self.voice_metadata
     }
 
+    /// Whether an encrypted vCon is stored: `Auto` while unset.
+    #[must_use]
+    pub fn encrypted_vcons(&self) -> EncryptedVcons {
+        self.encrypted_vcons
+    }
+
     /// How long a live vCon lives without a renewal: `Off` while unset.
     #[must_use]
     pub fn live_retention(&self) -> LiveRetention {
@@ -611,6 +704,7 @@ mod tests {
                 "analysis_sources",
                 "live_retention",
                 "voice_metadata",
+                "encrypted_vcons",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -668,6 +762,7 @@ mod tests {
                 "analysis_sources": "off",
                 "voice_metadata": "off",
                 "live_retention": "off",
+                "encrypted_vcons": "auto",
             }),
             "every name with its value"
         );
@@ -893,6 +988,118 @@ mod tests {
                     .err(),
                 Some(SettingError::BadValue),
                 "{bad} is not off or require"
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_vcons_stores_by_its_value_and_by_the_checks_in_force() {
+        for (value, unchecked, stores) in [
+            (EncryptedVcons::Auto, false, true),
+            (EncryptedVcons::Auto, true, false),
+            (EncryptedVcons::Accept, false, true),
+            (EncryptedVcons::Accept, true, true),
+            (EncryptedVcons::Refuse, false, false),
+            (EncryptedVcons::Refuse, true, false),
+        ] {
+            assert_eq!(
+                value.stores(unchecked),
+                stores,
+                "{value:?}, a check in force that cannot run: {unchecked}"
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_vcons_is_auto_while_unset_and_takes_auto_accept_or_refuse() {
+        assert_eq!(
+            Settings::default().encrypted_vcons(),
+            EncryptedVcons::Auto,
+            "auto while unset"
+        );
+        let (accepting, changes) = Settings::default()
+            .changed(&json!({ "encrypted_vcons": "accept" }))
+            .expect("a good change");
+        assert_eq!(
+            accepting.encrypted_vcons(),
+            EncryptedVcons::Accept,
+            "accept is a value of its own, not the default"
+        );
+        assert_eq!(
+            changes,
+            vec![(
+                Name::EncryptedVcons,
+                Some(Value::Encrypted(EncryptedVcons::Accept))
+            )],
+            "and a row"
+        );
+        let (auto, changes) = accepting
+            .changed(&json!({ "encrypted_vcons": "auto" }))
+            .expect("a good change");
+        assert_eq!(auto, Settings::default(), "auto is the default");
+        assert_eq!(
+            changes,
+            vec![(
+                Name::EncryptedVcons,
+                Some(Value::Encrypted(EncryptedVcons::Auto))
+            )],
+            "auto is a row, as off is for analysis_sources"
+        );
+        let (refusing, changes) = Settings::default()
+            .changed(&json!({ "encrypted_vcons": "refuse" }))
+            .expect("a good change");
+        assert_eq!(refusing.encrypted_vcons(), EncryptedVcons::Refuse, "set");
+        assert_eq!(
+            refusing.voice_metadata(),
+            Rule::Off,
+            "another setting is its own"
+        );
+        assert_eq!(
+            refusing.to_json()["encrypted_vcons"],
+            json!("refuse"),
+            "shown as written"
+        );
+        assert_eq!(
+            changes,
+            vec![(
+                Name::EncryptedVcons,
+                Some(Value::Encrypted(EncryptedVcons::Refuse))
+            )],
+            "the row to write"
+        );
+        assert_eq!(
+            changes[0].1.map(Value::text).as_deref(),
+            Some("refuse"),
+            "stored as text"
+        );
+        let (unset, changes) = refusing
+            .changed(&json!({ "encrypted_vcons": null }))
+            .expect("a null");
+        assert_eq!(unset, Settings::default(), "the default again");
+        assert_eq!(changes, vec![(Name::EncryptedVcons, None)], "the row goes");
+    }
+
+    #[test]
+    fn encrypted_vcons_reads_back_from_its_stored_row_and_takes_only_the_two_words() {
+        let stored = Settings::stored(&rows(&[("encrypted_vcons", "refuse")])).expect("a row");
+        assert_eq!(stored.encrypted_vcons(), EncryptedVcons::Refuse, "refuse");
+        let stored = Settings::stored(&rows(&[("encrypted_vcons", "accept")])).expect("a row");
+        assert_eq!(stored.encrypted_vcons(), EncryptedVcons::Accept, "accept");
+        let stored = Settings::stored(&rows(&[("encrypted_vcons", "auto")])).expect("a row");
+        assert_eq!(stored.encrypted_vcons(), EncryptedVcons::Auto, "auto");
+        for bad in ["Refuse", "off", "require", "false", "", "refuse "] {
+            assert!(
+                Settings::stored(&rows(&[("encrypted_vcons", bad)])).is_none(),
+                "{bad:?} is damage"
+            );
+        }
+        for bad in [json!(false), json!(0), json!("off"), json!(["refuse"])] {
+            assert_eq!(
+                Settings::default()
+                    .changed(&json!({ "encrypted_vcons": bad }))
+                    .err(),
+                Some(SettingError::BadValue),
+                "{bad} is not auto, accept or refuse"
             );
         }
     }

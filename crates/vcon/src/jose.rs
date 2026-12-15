@@ -20,14 +20,15 @@
 //! `alg` instead, as RFC 7515 advises and core-05 allows, are taken: their
 //! signatures cover the algorithm. Appendix A.1 of core-05 says that some
 //! writers of 0.4.0 repeated a parameter, with one value, in more than one
-//! header, and lets a reader take such a vCon; core-04's own signed and
-//! encrypted examples do.
+//! header, and lets a reader take such a vCon; core-04's own signed
+//! example does.
 //!
 //! A vCon that does not say its version is taken when its signatures meet
-//! the rules of either. An encrypted vCon's version cannot be read, so it is
-//! held to what both versions ask: the members and the header places of
-//! core-05 6.3, which admit each place core-04 5.3 gives `alg` and `enc`,
-//! and a parameter in more than one header only with one value.
+//! the rules of either. An encrypted vCon's version cannot be read, so it
+//! is held to core-05 6.3 alone: its members, the header places, which
+//! admit each place core-04 5.3 gives `alg` and `enc`, and no parameter in
+//! more than one of them, whatever its values. Core-04's own encrypted
+//! example, with `enc` in three headers, is refused.
 
 use serde_json::{Map, Value};
 
@@ -212,9 +213,12 @@ fn check_chain(parameters: &Map<String, Value>) -> Result<(), Rejection> {
 /// `recipients` holds one object or more; `protected`, when present,
 /// decodes to an object with a member. `enc` is in the protected header or
 /// in `unprotected`, and `alg` in one of those or in the `header` of each
-/// recipient. A name in more than one of the protected header,
-/// `unprotected` and a recipient's `header` has one value: the version of
-/// the vCon inside cannot be read, and syntax 0.4.0 is taken so.
+/// recipient. No name is in more than one of the protected header,
+/// `unprotected` and a recipient's `header`, with one value or with two
+/// ("a header parameter MUST NOT be present in more than one of these
+/// locations"): the version of the vCon inside cannot be read, so what
+/// Appendix A.1 lets a reader take of a 0.4.0 vCon is not taken of it.
+/// Two recipients may each name a parameter in their own headers.
 pub(crate) fn check_encrypted(object: &Map<String, Value>) -> Result<(), Rejection> {
     let Some(Value::Object(unprotected)) = object.get("unprotected") else {
         return Err(Rejection::BadJwe);
@@ -237,10 +241,13 @@ pub(crate) fn check_encrypted(object: &Map<String, Value>) -> Result<(), Rejecti
         return Err(Rejection::BadJwe);
     }
     let headers = recipient_headers(object)?;
-    repeated(&protected, unprotected)?;
+    let mut again = repeated(&protected, unprotected)?;
     for header in headers.iter().flatten() {
-        repeated(header, &protected)?;
-        repeated(header, unprotected)?;
+        again |= repeated(header, &protected)?;
+        again |= repeated(header, unprotected)?;
+    }
+    if again {
+        return Err(Rejection::RepeatedHeaderParameter);
     }
     let shared = |name: &str| protected.get(name).or_else(|| unprotected.get(name));
     // enc is the same for every recipient, so it is in a shared header.
@@ -256,7 +263,12 @@ pub(crate) fn check_encrypted(object: &Map<String, Value>) -> Result<(), Rejecti
 /// The `header` of each Recipient Object (core-05 6.3.2), `None` for a
 /// recipient without one. `recipients` must hold one object or more, each
 /// with a `header` that is an object and an `encrypted_key` that is
-/// base64url, where it has them.
+/// base64url, where it has them. An `encrypted_key` of no characters is
+/// taken as one that is absent: the draft has the member "present when
+/// the JWE Encrypted Key is not empty", and RFC 7516 (7.2.1) asks no more
+/// of a reader. JOSE libraries write the empty string for an algorithm
+/// that wraps no key (direct key agreement, a direct key), so a reader
+/// that refused it would refuse their vCons.
 fn recipient_headers(
     object: &Map<String, Value>,
 ) -> Result<Vec<Option<&Map<String, Value>>>, Rejection> {
@@ -272,7 +284,8 @@ fn recipient_headers(
             let Value::Object(recipient) = recipient else {
                 return Err(Rejection::BadJwe);
             };
-            if !recipient.get("encrypted_key").is_none_or(is_base64url) {
+            let wrapped = recipient.get("encrypted_key");
+            if !wrapped.is_none_or(|key| key == "" || is_base64url(key)) {
                 return Err(Rejection::BadJwe);
             }
             match recipient.get("header") {
@@ -876,6 +889,27 @@ mod tests {
         check_encrypted(body.as_object().expect("an object"))
     }
 
+    /// Core-05 6.3.2: `encrypted_key` is "present when the JWE Encrypted
+    /// Key is not empty". A writer leaves an empty one out; a reader takes
+    /// the empty string too, which JOSE libraries write for an algorithm
+    /// that wraps no key.
+    #[test]
+    fn a_recipient_with_no_wrapped_key_is_taken_with_the_member_absent_or_empty() {
+        let agreed = json!({"alg": "ECDH-ES", "epk": {"kty": "EC", "crv": "P-256"}});
+        for (what, recipient) in [
+            ("no encrypted_key", json!({"header": agreed})),
+            (
+                "an empty encrypted_key",
+                json!({"header": agreed, "encrypted_key": ""}),
+            ),
+        ] {
+            let mut body = jwe_with("recipients", Some(json!([recipient])));
+            body.as_object_mut().expect("an object").remove("protected");
+            body["unprotected"]["enc"] = json!("A256GCM");
+            assert_eq!(encrypted(&body), Ok(()), "{what}");
+        }
+    }
+
     #[test]
     fn an_encrypted_vcon_of_the_profile_is_taken() {
         let key = json!(b64(b"k"));
@@ -940,8 +974,8 @@ mod tests {
                 jwe_with("recipients", Some(json!([{"header": "x"}]))),
             ),
             (
-                "an encrypted_key that is empty, which must be absent".to_owned(),
-                jwe_with("recipients", Some(json!([{"encrypted_key": ""}]))),
+                "an encrypted_key not a string".to_owned(),
+                jwe_with("recipients", Some(json!([{"encrypted_key": null}]))),
             ),
             (
                 "an encrypted_key not base64url".to_owned(),
@@ -1109,9 +1143,10 @@ mod tests {
     }
 
     /// The version of the vCon inside cannot be read, so what core-05
-    /// Appendix A.1 lets a reader take of a 0.4.0 vCon is taken.
+    /// Appendix A.1 lets a reader take of a 0.4.0 vCon is not taken of an
+    /// encrypted one: it is held to core-05 6.3.
     #[test]
-    fn a_name_in_two_jwe_headers_with_one_value_is_taken() {
+    fn a_name_in_two_jwe_headers_with_one_value_is_refused() {
         let key = json!(b64(b"k"));
         let cases = [
             (
@@ -1132,7 +1167,11 @@ mod tests {
             ),
         ];
         for (what, body) in cases {
-            assert_eq!(encrypted(&body), Ok(()), "{what}");
+            assert_eq!(
+                encrypted(&body),
+                Err(Rejection::RepeatedHeaderParameter),
+                "{what}"
+            );
         }
     }
 

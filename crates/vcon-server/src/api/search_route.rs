@@ -18,6 +18,7 @@ use super::{App, Problem, admit, blocking, json_answer, refusal};
 use crate::access::Scope;
 use crate::audit::Action;
 use crate::ids::{KeyId, TenantId};
+use crate::metrics::Encrypted;
 use crate::search::{BODY_LIMIT, Query, Refused};
 use crate::store::{Caller as StoreCaller, Store};
 
@@ -101,7 +102,22 @@ pub(crate) async fn searched(
         found
     })
     .await
-    .map(|found| found.to_json())
+    .map(|found| {
+        // A search reads content, and an encrypted vCon has none the
+        // server can read: the answer counts them, and so do the metrics
+        // and the log.
+        if found.encrypted > 0 {
+            app.tenants
+                .metrics()
+                .encrypted(Encrypted::SearchSkipped, u64::from(found.encrypted));
+            tracing::info!(
+                %tenant,
+                encrypted = found.encrypted,
+                "a search passed over encrypted vCons; the server cannot read them"
+            );
+        }
+        found.to_json()
+    })
     .map_err(|error| Unanswered {
         problem: Problem::Store(error),
         retry: None,

@@ -382,7 +382,10 @@ pub fn sign_again(
 /// Serialization whose plaintext is `signed`, gzipped first if
 /// `compression` says so, under one new content key wrapped for each
 /// recipient. There is no protected header, so the additional
-/// authenticated data is empty.
+/// authenticated data is empty. `enc`, `cty` and the vCon's `uuid`, in the
+/// RFC 9562 text form, are in `unprotected`; each recipient's `alg` is in
+/// its `header`, and its `encrypted_key` is written unless the key is
+/// empty (core-05 6.3.2). No parameter is in two headers.
 ///
 /// # Errors
 ///
@@ -473,7 +476,12 @@ pub fn encrypt(
         header.put("alg", Node::str(recipient.alg()));
         let mut entry = Obj::default();
         entry.put("header", header.done());
-        entry.put("encrypted_key", Node::Str(URL_SAFE_NO_PAD.encode(key)));
+        // Core-05 6.3.2: the member is there when the JWE Encrypted Key
+        // is not empty. An algorithm that wraps no key, as direct key
+        // agreement, gives an empty one.
+        if !key.is_empty() {
+            entry.put("encrypted_key", Node::Str(URL_SAFE_NO_PAD.encode(key)));
+        }
         wrapped.push(entry.done());
     }
     let mut unprotected = Obj::default();

@@ -101,21 +101,30 @@ Where the two versions differ:
 
 In an encrypted vCon:
 
-- `unprotected` is an object; `iv`, `ciphertext` and `tag` are base64url;
-  `recipients` holds one object or more; `protected`, when present, is
-  base64url of a JSON object with at least one parameter
+- `unprotected` is an object; `iv`, `ciphertext` and `tag` are there, in
+  base64url; `recipients` holds one object or more; `protected`, when
+  present, is base64url of a JSON object with at least one parameter
   ([`bad-jwe`](@/problems/bad-jwe.md)).
+- A recipient's `header` and `encrypted_key` may each be absent (section
+  6.3.2 of draft -05). An `encrypted_key` is base64url or the empty
+  string, which is stored as sent: JOSE libraries write `""` for an
+  algorithm that wraps no key, such as direct key agreement
+  ([`bad-jwe`](@/problems/bad-jwe.md) for anything else).
 - `enc` is in the protected header or in `unprotected`, and `alg` is in
   one of those or in the `header` of every recipient
   ([`missing-algorithm`](@/problems/missing-algorithm.md)).
 - No parameter is in more than one of the protected header, `unprotected`
-  and a recipient's `header` with two different values
+  and a recipient's `header`, with one value or with two
   ([`repeated-header-parameter`](@/problems/repeated-header-parameter.md)).
+  Two recipients may each name a parameter in their own `header`.
 
 The version of the vCon inside an encrypted vCon cannot be read. So an
-encrypted vCon is held to what both versions ask: section 6.3 of draft -05
-allows every header that section 5.3 of draft -04 gives `alg` and `enc`,
-and a parameter repeated with one value is stored, as for a `0.4.0` vCon.
+encrypted vCon is held to section 6.3 of draft -05 alone, which allows
+every header that section 5.3 of draft -04 gives `alg` and `enc`. What
+Appendix A.1 of draft -05 lets a reader take of a `0.4.0` vCon is not
+taken of an encrypted one: a parameter in two headers is refused even with
+one value, and so is the encrypted example of draft -04, which has `enc`
+in three.
 
 How the server reads the drafts where they leave a choice:
 
@@ -124,13 +133,15 @@ How the server reads the drafts where they leave a choice:
   RFC 7515 advises, draft -05 allows and sipnab writes: the signature then
   covers the algorithm.
 - Appendix A.1 of draft -05 lets a reader take a `0.4.0` vCon that repeats
-  a header parameter with one value, and the server does: the signed and
-  encrypted examples of draft -04 are such vCons. With two values it is
-  refused in every version.
+  a header parameter with one value, and the server does for a signed
+  vCon, which says its version: the signed example of draft -04 is such a
+  vCon. With two values it is refused in every version.
 - A chain in the protected header alone does not count: both drafts ask
   for `x5c` or `x5u` in the unprotected header.
-- `enc` in a recipient's `header` alone does not count: draft -05 names
-  the protected header and `unprotected` for it.
+- `enc` in a recipient's `header` alone does not count, and the vCon is
+  refused with [`missing-algorithm`](@/problems/missing-algorithm.md):
+  section 6.3 of draft -05 names the protected header and `unprotected`
+  for it, and RFC 7516 has one content encryption for every recipient.
 - A `signature` of no octets is refused, except under `none`, the one
   algorithm that makes such a signature.
 - Draft -04 does not forbid `none`, so a `0.4.0` vCon signed with it is
@@ -177,8 +188,11 @@ The limits:
   on another server that shares the registry within about 10 seconds.
 - A signed vCon is checked on the vCon inside its innermost signature, which
   is read but not verified.
-- An encrypted vCon cannot be read without its key, so it is stored
-  unchecked.
+- An encrypted vCon cannot be read without its key, so it cannot be
+  checked. While `analysis_sources` is `require` it is refused with
+  [`encrypted-refused`](@/problems/encrypted-refused.md), unless the
+  tenant's `encrypted_vcons` is `accept`: then it is stored unchecked. See
+  [encrypted vCons](#encrypted-vcons).
 - Only the presence and shape of `dialog` and `vendor` are checked, not what
   the insight says: the server cannot tell a true summary from a false one,
   and the `dialog` an insight names may be the wrong one.
@@ -203,10 +217,161 @@ the refusal is recorded in the audit log, and nothing is stored. The problem
 names no dialog and repeats no part of the body.
 
 The limits are those of the check on insights above: on storing only, a signed
-vCon judged on the vCon it signs and an encrypted one stored unchecked.
+vCon judged on the vCon it signs, and an encrypted one refused unless the
+tenant's `encrypted_vcons` is `accept`.
 Besides, the server does not open the audio, so it checks that the codec and
 rate are written down and not that the file has them; a recording with no
 `mediatype`, a video recording and the speaker are not checked.
+
+## Encrypted vCons
+
+An encrypted vCon is a JWE in general JSON serialization, as sections 6.3
+to 6.4 of
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
+lay it out: a body with both `ciphertext` and `recipients`. The server
+holds no producer's key and never decrypts one. It is sent to the same
+routes as any other vCon, `POST /vcons` and `PUT /vcons/{uuid}`, and to the
+MCP tools `vcon_store` and `vcon_replace`.
+
+**Its uuid.** The draft says the `uuid` in `unprotected` SHOULD be
+provided. vcon-server requires it: the server cannot decrypt the vCon to
+find its uuid, and has nothing else to file it by. A body without one is
+refused with [`missing-uuid`](@/problems/missing-uuid.md) (422), and one
+that is not a uuid with [`bad-uuid`](@/problems/bad-uuid.md) (422). The
+uuid is taken with or without its hyphens, in either case of its letters:
+`01a07da8-c2bb-83e5-b9a2-279e0d16bc46` and
+`01A07DA8C2BB83E5B9A2279E0D16BC46` name one vCon. It is filed, listed and
+logged in the lower-case hyphenated form, which is the one a path takes
+(`GET /vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46`). The two spellings
+never make two vCons: a second body for the uuid is the same bytes (`200`)
+or a [`conflict`](@/problems/conflict.md) (409). The braced and
+`urn:uuid:` forms are refused. A `uuid` member beside `ciphertext` does not
+count. An unsigned or signed vCon's own `uuid` is taken in the hyphenated
+form only.
+
+**Its bytes.** It is stored and returned byte for byte, like every vCon:
+the member order, the white space, the spelling of the uuid and any member
+the draft does not name are those that were sent. A backup holds the same
+bytes.
+
+**The first body is the vCon.** The server cannot open two encrypted bodies
+to see whether they hold the same vCon, so it never merges or replaces one.
+Whatever is sent for a uuid after its first body, by `POST /vcons`,
+`PUT /vcons/{uuid}`, `vcon_store` or `vcon_replace`, leaves the bytes first
+received, the time the uuid was first stored (`stored_at` in a list) and
+the time of its version (`updated_at`) as they were:
+
+- the same bytes again answer `200` and store nothing;
+- other bytes for the uuid, such as the same vCon encrypted again, are a
+  [`conflict`](@/problems/conflict.md) (409);
+- a replace is [`immutable`](@/problems/immutable.md) (409), with the same
+  bytes or with others;
+- a delete followed by a legal restore brings back the version first
+  stored, at its first times;
+- a restart, another server on the same data, and a backup restored read
+  the same one version.
+
+None of these leaves a second stored object, or one that no catalog row
+names, in the data directory, an S3 bucket or a Parquet pack file, with
+the catalogs in the data directory or in PostgreSQL: the storage test
+suite that every backend runs checks it. A uuid that was deleted is not
+stored again ([`gone`](@/problems/gone.md)), so a vCon that was encrypted
+again is stored under a new uuid.
+
+**Whoever is given its uuid is given ciphertext.** The uuid of an encrypted
+vCon is in every place a uuid is: `GET /vcons` and the MCP tool
+`vcon_list`, the audit log, the [Parquet export](@/docs/export-parquet.md)
+at `full`, and a backup. A program that takes a uuid from one of them and
+reads the vCon (`GET /vcons/{uuid}`, the legal read, `vcon_get`) gets the
+JWE as stored, not a vCon it can parse: it must look for `ciphertext` and
+`recipients` before it reads `parties` or `dialog`, and it needs the
+recipient's key to go further. A list does not say which form a vCon is
+in. The export does, in its `form` column (`encrypted`), and so does the
+[masked view](@/docs/http-api.md#masked-view) (`encrypted (JWE)`). A
+search never returns one. The server sends no webhook and pushes no vCon
+to another system.
+
+**Its lawful basis and consent are not checked.** The server cannot read
+an encrypted vCon, so nothing that looks inside a vCon runs on one:
+
+- no lawful basis and no consent recorded inside the vCon (an attachment,
+  a party's member) is looked for or checked;
+- the tenant's [`analysis_sources`](#a-source-for-each-insight) and
+  [`voice_metadata`](#the-signal-of-each-audio-recording) cannot be
+  applied;
+- its `critical` list is not read;
+- the signature inside it is not seen, so
+  [`signatures.require`](@/docs/configuration.md#signed-vcons) cannot be
+  applied.
+
+**Whether it is stored** is the tenant's setting `encrypted_vcons` (see
+[the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)):
+
+| `encrypted_vcons` | An encrypted vCon is |
+|---|---|
+| `auto`, as it is while unset | stored unchecked, unless the tenant's `analysis_sources` or `voice_metadata` is `require`, or the server's `signatures.require` is `true`: then it is refused |
+| `accept` | stored unchecked, whatever is in force |
+| `refuse` | refused |
+
+A tenant or an operator that set one of those three asked for a guarantee
+about every vCon stored. An encrypted vCon stored unread would break it
+without a word, so while `encrypted_vcons` is unset the server refuses the
+vCon. The refusal is
+[`encrypted-refused`](@/problems/encrypted-refused.md) (422); its `detail`
+and its `unchecked` member name each setting that cannot be checked, and
+say which setting stores the vCon all the same:
+
+```json
+{"type":"https://vcon-server.com/problems/encrypted-refused","title":"The tenant does not store encrypted vCons","status":422,"detail":"The server cannot read an encrypted vCon, so voice_metadata cannot be checked on it. To store it unchecked, set the tenant's setting encrypted_vcons to accept.","unchecked":["voice_metadata"]}
+```
+
+Setting `encrypted_vcons` to `accept` is the tenant administrator's written
+word that encrypted vCons are stored unchecked. With `refuse`, `unchecked`
+is empty and the `detail` names the setting. Every refusal is recorded in
+the audit log and counted under `outcome="refused"`. A tenant whose stored
+settings cannot be read is held to `refuse`. The rule is the same for
+`POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and `vcon_replace`.
+Releases up to 0.4.27 stored every encrypted vCon; see
+[upgrade](@/docs/upgrading.md#encrypted-vcons-that-are-refused-after-0-4-27).
+
+The sender answers for the lawful basis of an encrypted vCon, and whoever
+decrypts it must run those checks then. So that this never passes
+silently, each encrypted vCon stored is counted in
+[`vcon_encrypted_vcons_total{outcome="stored_unchecked"}`](@/docs/http-api.md#metrics)
+and written to the server's log at `INFO`, with the tenant, its
+`encrypted_vcons` and, in `unchecked`, each setting in force that was not
+applied (`analysis_sources`, `voice_metadata`, `signatures.require`; empty
+when none is):
+
+```text
+stored an encrypted vCon as received; the server cannot read it, so its lawful basis and any consent recorded inside it were NOT checked, and neither were analysis_sources, voice_metadata, critical or its signature; the sender answers for them, and whoever decrypts the vCon must check them
+```
+
+The line names no uuid, as no log line does. The audit record of the store,
+the `create` or `replace` of any vCon, holds it; that record does not state
+the form.
+
+The server's own [consent record](@/docs/http-api.md#reading-under-consent)
+is kept beside a vCon, not inside it, so a tenant whose `consent_required`
+is `true` has it for an encrypted vCon as for any other: a read needs a
+`Purpose` header and a record in force.
+
+**What passes it over, and what does not.** Nothing below fails on an
+encrypted vCon, and nothing reports a success it did not have:
+
+| Operation | On an encrypted vCon |
+|---|---|
+| Read, list, legal read | as any vCon; the body as stored |
+| [Masked view](@/docs/http-api.md#masked-view) | `200` with `form` `encrypted (JWE)`, `subject` `not readable` and no party; counted under `outcome="masked_view_unread"` and logged |
+| [Search](@/docs/search-text.md) | passed over; the answer counts it in `skipped.encrypted`, the metric under `outcome="search_skipped"`, and the log says how many |
+| [Erasing one party](@/docs/per-party-erasure.md) | refused, [`immutable`](@/problems/immutable.md) (409), recorded in the audit log and counted in `vcon_erase_party_total{outcome="immutable"}`; delete the whole vCon instead |
+| `analysis_sources`, `voice_metadata`, `signatures.require` | cannot be applied: the vCon is refused while one is in force, unless `encrypted_vcons` is `accept`; see above |
+| [Parquet export](@/docs/export-parquet.md) | a row with `form`, `gzip`, `size` and, at `full`, `uuid`; every column read from the body is NULL |
+| Delete, retention and purge, `live_retention`, renewal | as any vCon |
+| Legal hold and restore | as any vCon |
+| Audit log | as any vCon: each create, read, delete, hold and purge is a record |
+| Backup and restore | as any vCon: the sealed object is copied |
+| Replace | a signed or encrypted current version is never replaced ([`immutable`](@/problems/immutable.md)) |
 
 ## Stored exactly as received
 
