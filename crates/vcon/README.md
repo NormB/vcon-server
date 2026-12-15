@@ -20,8 +20,9 @@ is refused, with the JSON path at fault, and `read::inspect` reads every
 output back. The examples are in the
 [`vcon::write` documentation](https://docs.rs/vcon/latest/vcon/write/).
 
-`migrate::to_0_5_0` gives the 0.5.0 vCon that an unsigned 0.4.0 vCon
-becomes by Appendix A.1 of draft -05, or says why it has none.
+`migrate::to_0_5_0` rewrites an unsigned vCon in the syntax of draft -04
+in that of draft -05, as Appendix A.1 of the draft describes, or says why
+it cannot.
 
 `read::fields` reads the members a Parquet export copies into clear columns:
 `created_at`, `updated_at`, `subject`, each party's `tel`, `mailto` and
