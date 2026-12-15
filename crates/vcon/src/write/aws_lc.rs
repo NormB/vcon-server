@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! The algorithms core-04 recommends for the signed and encrypted forms,
+//! The algorithms core-05 recommends for the signed and encrypted forms,
 //! made with AWS-LC (the `aws-lc-rs` crate) behind the `aws-lc` feature:
-//! [`Rs256`] signs (5.2.2: `alg` SHOULD be `RS256`), [`RsaOaep`] wraps the
-//! content key (5.3.3: `alg` SHOULD be `RSA-OAEP`) and [`A256CbcHs512`]
-//! encrypts the plaintext (5.3.1: `enc` SHOULD be `A256CBC-HS512`). Each
+//! [`Rs256`] signs (6.2.2: `alg` SHOULD be `RS256`), [`RsaOaep`] wraps the
+//! content key (6.3.3: `alg` SHOULD be `RSA-OAEP`) and [`A256CbcHs512`]
+//! encrypts the plaintext (6.3.1: `enc` SHOULD be `A256CBC-HS512`). Each
 //! is one of the traits [`sign`](super::sign) and
 //! [`encrypt`](super::encrypt) take, so a caller with its own keys or
 //! algorithms can still bring them instead.

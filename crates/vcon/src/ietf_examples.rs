@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The IETF core draft's own examples, kept byte for byte in
-//! tests/fixtures/ietf, must read as the form and uuid the draft gives them.
+//! tests/fixtures/ietf, must read as the form and uuid the draft gives them:
+//! those of core-04, and the unsigned one of core-05.
 
 use std::collections::BTreeSet;
 
@@ -18,11 +19,40 @@ const UNSIGNED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec.v
 const SIGNED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec_signed.vcon");
 const ENCRYPTED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec_encrypted.vcon");
 
+const UNSIGNED_05: &[u8] = include_bytes!("../tests/fixtures/ietf/core-05/ab_call_ext_rec.vcon");
+
 /// The uuid all three examples share (core-04, Appendix A.4 to A.7).
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 
+/// The uuid the core-05 examples share (Appendix B.4, B.6 and B.7).
+const ID_05: &str = "01a16b86-96e7-80a8-b9a2-279e0d16bc46";
+
 fn id() -> Uuid {
     ID.parse().expect("the draft's uuid")
+}
+
+fn id_05() -> Uuid {
+    ID_05.parse().expect("the draft's uuid")
+}
+
+#[test]
+fn the_unsigned_example_of_core_05_reads_as_unsigned() {
+    let object = parse_object(UNSIGNED_05).expect("B.4 is one JSON object");
+    assert_eq!(
+        form_of(&object),
+        Ok(Form::Unsigned),
+        "B.4 has neither the JWS nor the JWE members"
+    );
+    assert_eq!(
+        unsigned_identity(&object),
+        Ok(id_05()),
+        "B.4 carries the uuid the core-05 examples share"
+    );
+    assert_eq!(
+        check_critical(&object, &BTreeSet::new()),
+        Ok(()),
+        "B.4 needs no extension, so a reader that supports none accepts it"
+    );
 }
 
 #[test]

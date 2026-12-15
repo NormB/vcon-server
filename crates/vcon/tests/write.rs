@@ -17,9 +17,10 @@ use vcon::Form;
 use vcon::read::{Limits, MAX_JSON_DEPTH, Rejection, inspect};
 use vcon::write::{
     Analysis, AnalysisIndex, Attachment, AttachmentIndex, Body, Channel, CivicAddress, Content,
-    ContentHash, Date, Dialog, DialogIndex, DialogType, Disposition, Duration, Event, Parties,
-    Party, PartyHistory, PartyIndex, Reference, SessionChannel, SessionId, SessionIds, Vcon,
-    WriteError, uuid_v8,
+    ContentHash, Date, Dialog, DialogIndex, DialogType, Disposition, Duration, Event, EventIndex,
+    EventType, Parties, Party, PartyEvent, PartyIndex, RedactionType, Reference, Session,
+    SessionChannel, SessionId, SessionIds, SessionIndex, SessionReference, SessionRelation,
+    Transfer, VERSION, Vcon, WriteError, uuid_v8,
 };
 
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -43,6 +44,14 @@ fn base() -> Vcon {
     Vcon::new(id(), date(CREATED))
 }
 
+/// A vCon with one empty session, so that a dialog or an event may be
+/// added to it (core-05 4.1.10).
+fn in_a_session() -> Vcon {
+    let mut v = base();
+    v.add_session(Session::new());
+    v
+}
+
 fn sha512(bytes: &[u8]) -> ContentHash {
     ContentHash::try_new("sha512", bytes).expect("test hash")
 }
@@ -58,6 +67,11 @@ fn external(url: &str) -> Content {
     }
 }
 
+/// The type a redaction that removes personal data in general names.
+fn pii() -> RedactionType {
+    RedactionType::Other("PII Redaction".to_owned())
+}
+
 fn written(v: &Vcon) -> Result<Value, WriteError> {
     v.to_json()
         .map(|bytes| serde_json::from_slice(&bytes).expect("the output is JSON"))
@@ -65,6 +79,10 @@ fn written(v: &Vcon) -> Result<Value, WriteError> {
 
 fn json_of(v: &Vcon) -> Value {
     written(v).expect("the vCon is written")
+}
+
+fn text_of(v: &Vcon) -> String {
+    String::from_utf8(v.to_json().expect("the vCon is written")).expect("UTF-8")
 }
 
 /// What `inspect` finds in `body`, with no extension supported.
@@ -80,27 +98,49 @@ fn gunzip(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A vCon with two parties and one recording, which index tests refer to.
+const P0: PartyIndex = PartyIndex::new(0);
+const P1: PartyIndex = PartyIndex::new(1);
+const D0: DialogIndex = DialogIndex::new(0);
+const S0: SessionIndex = SessionIndex::new(0);
+
+/// A vCon with two parties, one recording and the session of the call,
+/// which index tests refer to.
 fn with_two_parties_and_a_recording() -> Vcon {
     let mut v = base();
     v.add_party(Party::new().name("Alice"));
     v.add_party(Party::new().name("Bob"));
     v.add_dialog(Dialog::recording(external("https://example.com/a.mp3")));
+    v.add_session(Session::new().parties(vec![P0, P1]).dialog(vec![D0]));
     v
 }
 
-// --- WRT-1: uuid, created_at and dates ---
+// --- WRT-1: version, uuid, created_at and dates ---
 
 #[test]
-fn a_new_vcon_holds_its_uuid_its_creation_time_and_the_four_arrays() {
-    let bytes = base().to_json().expect("written");
+fn a_new_vcon_holds_its_version_uuid_creation_time_and_the_four_arrays() {
     assert_eq!(
-        String::from_utf8(bytes).expect("UTF-8"),
+        text_of(&base()),
         format!(
-            r#"{{"uuid":"{ID}","created_at":"{CREATED}","parties":[],"dialog":[],"analysis":[],"attachments":[]}}"#
+            r#"{{"vcon":"0.5.0","uuid":"{ID}","created_at":"{CREATED}","parties":[],"dialog":[],"analysis":[],"attachments":[]}}"#
         ),
-        "only uuid, created_at and the four empty arrays"
+        "only vcon, uuid, created_at and the four empty arrays"
     );
+}
+
+#[test]
+fn the_version_written_is_that_of_core_05() {
+    assert_eq!(VERSION, "0.5.0", "the syntax version of core-05 4.1.1");
+    for v in [base(), golden_a(), golden_b()] {
+        assert_eq!(
+            json_of(&v)["vcon"],
+            json!("0.5.0"),
+            "every output says its version"
+        );
+        assert!(
+            text_of(&v).starts_with(r#"{"vcon":"0.5.0","uuid":""#),
+            "the version is the first member"
+        );
+    }
 }
 
 #[test]
@@ -241,14 +281,17 @@ fn uuid_v8_uses_only_the_low_48_bits_of_time_and_12_of_rand_a() {
 
 // --- WRT-3, WRT-4: compact output in the draft's order ---
 
-/// Every member the first golden model sets, in the order core-04 defines
+/// Every member the first golden model sets, in the order core-05 defines
 /// them, then the extension members in the order they were set.
 const GOLDEN_A: &str = concat!(
-    r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","extensions":["example_ext"],"#,
+    r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","extensions":["example_ext"],"#,
     r#""created_at":"2022-06-21T13:53:00-04:00","updated_at":"2022-06-21T14:00:00-04:00","#,
-    r#""subject":"Golden","amended":{"uuid":"01a07da8-c5c1-8db4-a20f-d188127fad29"},"#,
+    r#""subject":"Golden","amended_from":{"uuid":"01a07da8-c5c1-8db4-a20f-d188127fad29"},"#,
+    r#""sessions":[{"start":"2022-06-21T17:53:26.000+00:00","duration":60,"parties":[0,1],"dialog":[0,1]}],"#,
     r#""parties":[{"tel":"+15555550100","name":"Alice","validation":"none","type":"person"},"#,
     r#"{"mailto":"bob@example.com","civicaddress":{"country":"US","a1":"CA"},"org":"Example","dept":"Sales"}],"#,
+    r#""events":[{"type":"join","time":"2022-06-21T17:53:26.000+00:00","sessions":0,"party":0},"#,
+    r#"{"type":"keydown","time":"2022-06-21T17:53:40Z","sessions":0,"party":1,"button":"5"}],"#,
     r#""dialog":[{"type":"recording","start":"2022-06-21T17:53:26.000+00:00","duration":33.12,"#,
     r#""parties":[0,1],"mediatype":"audio/x-mp3","filename":"a.mp3","url":"https://example.com/a.mp3","#,
     r#""content_hash":"sha512-AQID"},"#,
@@ -266,7 +309,7 @@ fn golden_a() -> Vcon {
     v.use_extension("example_ext");
     v.set_updated_at(date("2022-06-21T14:00:00-04:00"));
     v.set_subject("Golden");
-    v.set_amended(Reference::by_uuid(prior()));
+    v.set_amended_from(Reference::by_uuid(prior()));
     let alice = v.add_party(
         Party::new()
             .tel("+15555550100")
@@ -299,6 +342,25 @@ fn golden_a() -> Vcon {
             .mediatype("text/plain")
             .message_id("<m1@example.com>"),
     );
+    let session = v.add_session(
+        Session::new()
+            .start(date("2022-06-21T17:53:26.000+00:00"))
+            .duration(Duration::try_from_secs(60).expect("duration"))
+            .parties(vec![alice, bob])
+            .dialog(vec![call, text]),
+    );
+    v.add_event(Event::party(
+        PartyEvent::Join,
+        date("2022-06-21T17:53:26.000+00:00"),
+        vec![session],
+        alice,
+    ));
+    v.add_event(Event::keydown(
+        date("2022-06-21T17:53:40Z"),
+        vec![session],
+        bob,
+        "5",
+    ));
     let notes = v.add_attachment(
         Attachment::new(
             date("2022-06-21T17:55:00Z"),
@@ -320,46 +382,59 @@ fn golden_a() -> Vcon {
         .product("p")
         .schema("s"),
     );
-    v.set_member("example_ext_b", json!(1)).expect("member");
-    v.set_member("example_ext_a", json!({"k": [true, null]}))
+    v.set_member("example_ext", "example_ext_b", json!(1))
+        .expect("member");
+    v.set_member("example_ext", "example_ext_a", json!({"k": [true, null]}))
         .expect("member");
     v
 }
 
-/// The members the first golden model leaves out: critical, redacted, the
-/// other dialog types, nested parties, session ids, party history, a
-/// placeholder, several hashes and an extension member on a dialog.
+/// The members the first golden model leaves out: critical, redacted_from
+/// with a url, session references, the transfer and channel events, nested
+/// parties, session ids, the empty Dialog Object, a placeholder, types
+/// and members of an extension, several hashes, and an attachment and an
+/// analysis of sessions.
 const GOLDEN_B: &str = concat!(
-    r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","extensions":["ext_c"],"critical":["ext_c"],"#,
+    r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","extensions":["ext_c","ext_d"],"critical":["ext_c"],"#,
     r#""created_at":"2022-06-21T13:53:00-04:00","#,
-    r#""redacted":{"uuid":"01a07da8-c5c1-8db4-a20f-d188127fad29","type":"PII Redaction","#,
+    r#""redacted_from":{"uuid":"01a07da8-c5c1-8db4-a20f-d188127fad29","type":"CONTACT_INFO","#,
     r#""url":"https://example.com/prior.vcon","content_hash":["sha512-AQID","sha256-BAUG"]},"#,
+    r#""sessions":[{"start":"2022-06-21T17:53:00Z","duration":60,"parties":[0,1,2],"originator":1,"#,
+    r#""session_id":{"local":"L","remote":"R"},"#,
+    r#""sessions":[{"session":1,"type":"child","description":"The target is consulted"},"#,
+    r#"{"session":2,"type":"ext-d-replay","ext_d_reason":"audit"}],"dialog":[0,1]},"#,
+    r#"{"parties":[1,2]},{}],"#,
     r#""parties":[{},{"name":"anonymous"},"#,
     r#"{"sip":"sip:carol@example.com","stir":"a.b.c","did":"did:example:123","gmlpos":"37.0 -122.0","uuid":"agent-7"}],"#,
-    r#""dialog":[{"type":"recording","parties":[[0,1],null],"originator":1,"recording_set":1,"#,
+    r#""events":[{"type":"consultation-start","time":"2022-06-21T17:53:27Z","sessions":0,"party":1,"#,
+    r#""transferee":0,"transfer_target":2,"consultation":1},"#,
+    r#"{"type":"consultative-transfer","time":"2022-06-21T17:53:27Z","sessions":0,"party":1,"#,
+    r#""transferee":0,"transfer_target":2,"consultation":1,"target_session":2},"#,
+    r#"{"type":"channel-contributors","time":"2022-06-21T17:53:27Z","dialog":0,"channel":1,"contributors":[1,2]},"#,
+    r#"{"type":"ext-d-tool-call","time":"2022-06-21T17:53:27Z","sessions":[0,1],"party":2,"dialog":0,"ext_d_tool":"lookup"}],"#,
+    r#""dialog":[{"type":"recording","parties":[[0,1],null],"#,
     r#""content_hash":"sha512-AQID","session_id":[[{"local":"L","remote":"R"},{}],{}],"#,
-    r#""party_history":[{"party":0,"time":"2022-06-21T17:53:27Z","event":"join"},"#,
-    r#"{"party":1,"time":"2022-06-21T17:53:27Z","event":"keydown","button":"5"}],"#,
     r#""application":"Example Meet","ext_c_flag":true},"#,
-    r#"{"type":"recording-set","start":"2022-06-21T17:53:00Z","duration":60,"parties":[0,1,2],"#,
-    r#""recordings":[0],"session_id":{"local":"L","remote":"R"}},"#,
     r#"{"type":"incomplete","duration":2.0,"parties":[2,0],"disposition":"no-answer"},"#,
-    r#"{"type":"transfer","transferee":0,"transferor":1,"transfer_target":2,"original":0,"#,
-    r#""consultation":2,"target_dialog":1},"#,
-    r#"{"type":"recording"}],"#,
+    r#"{},"#,
+    r#"{"type":"recording"},"#,
+    r#"{"type":"ext-d-whiteboard","start":"2022-06-21T17:53:00Z"}],"#,
     r#""analysis":[{"type":"transcript","dialog":0,"mediatype":"application/json","filename":"t.json","#,
-    r#""vendor":"Example","url":"https://example.com/t.json","content_hash":["sha512-AQID","sha256-BAUG"]}],"#,
-    r#""attachments":[{"start":"2022-06-21T17:53:00Z","party":2,"dialog":0,"filename":"x.pdf"}]}"#
+    r#""vendor":"Example","url":"https://example.com/t.json","content_hash":["sha512-AQID","sha256-BAUG"]},"#,
+    r#"{"type":"summary","sessions":0,"analysis":0,"vendor":"Example"}],"#,
+    r#""attachments":[{"start":"2022-06-21T17:53:00Z","party":2,"dialog":0,"filename":"x.pdf"},"#,
+    r#"{"start":"2022-06-21T17:53:00Z","party":2,"session":[0,1]}]}"#
 );
 
 fn golden_b() -> Vcon {
     let two = || vec![sha512(&[1, 2, 3]), sha256(&[4, 5, 6])];
     let t = || date("2022-06-21T17:53:27Z");
     let s = || date("2022-06-21T17:53:00Z");
+    let (s0, s1, s2) = (S0, SessionIndex::new(1), SessionIndex::new(2));
     let mut v = base();
     v.use_critical_extension("ext_c");
-    v.set_redacted(
-        "PII Redaction",
+    v.set_redacted_from(
+        RedactionType::ContactInfo,
         Reference::by_uuid(prior()).with_url("https://example.com/prior.vcon", two()),
     );
     let p0 = v.add_party(Party::new());
@@ -378,47 +453,63 @@ fn golden_b() -> Vcon {
                 Channel::Mix(vec![p0, p1]),
                 Channel::Unrecorded,
             ]))
-            .originator(p1)
-            .in_recording_set(DialogIndex::new(1))
             .session_id(SessionIds::Channels(vec![
                 SessionChannel::Mix(vec![SessionId::new("L", "R"), SessionId::none()]),
                 SessionChannel::One(SessionId::none()),
             ]))
-            .party_history(vec![
-                PartyHistory::new(p0, t(), Event::Join),
-                PartyHistory::new(p1, t(), Event::Keydown("5".into())),
-            ])
             .application("Example Meet")
-            .set_member("ext_c_flag", json!(true))
+            .set_member("ext_c", "ext_c_flag", json!(true))
             .expect("member"),
     );
     let d1 = v.add_dialog(
-        Dialog::recording_set(vec![d0])
-            .start(s())
-            .duration(Duration::try_from_secs(60).expect("duration"))
-            .parties(Parties::Channels(vec![
-                Channel::One(p0),
-                Channel::One(p1),
-                Channel::One(p2),
-            ]))
-            .session_id(SessionIds::One(SessionId::new("L", "R"))),
-    );
-    let d2 = v.add_dialog(
         Dialog::incomplete(Disposition::NoAnswer)
             .parties(Parties::Channels(vec![Channel::One(p2), Channel::One(p0)]))
             .duration(Duration::try_from_secs_f64(2.0).expect("duration")),
     );
+    v.add_dialog(Dialog::empty());
+    v.add_dialog(Dialog::new(DialogType::Recording));
     v.add_dialog(
-        Dialog::transfer()
-            .transferee(p0)
-            .transferor(p1)
-            .transfer_target(p2)
-            .original(d0)
-            .consultation(d2)
-            .target_dialog(d1),
+        Dialog::extension("ext_d", "ext-d-whiteboard")
+            .expect("an extension's type")
+            .start(s()),
     );
-    v.add_dialog(Dialog::try_placeholder(DialogType::Recording).expect("placeholder"));
-    v.add_analysis(
+    v.add_session(
+        Session::new()
+            .start(s())
+            .duration(Duration::try_from_secs(60).expect("duration"))
+            .parties(vec![p0, p1, p2])
+            .originator(p1)
+            .session_id(SessionId::new("L", "R"))
+            .sessions(vec![
+                SessionReference::new(s1, SessionRelation::Child)
+                    .description("The target is consulted"),
+                SessionReference::extension("ext_d", "ext-d-replay", s2)
+                    .expect("an extension's relation")
+                    .set_member("ext_d", "ext_d_reason", json!("audit"))
+                    .expect("member"),
+            ])
+            .dialog(vec![d0, d1]),
+    );
+    v.add_session(Session::new().parties(vec![p1, p2]));
+    v.add_session(Session::new());
+    let roles = Transfer::new(s0, p1, p0);
+    v.add_event(Event::consultation_start(t(), roles, p2, s1));
+    v.add_event(Event::consultative_transfer(t(), roles, p2, s1, s2));
+    v.add_event(Event::channel_contributors(t(), d0, 1, vec![p1, p2]));
+    v.add_event(
+        Event::extension(
+            "ext_d",
+            "ext-d-tool-call",
+            t(),
+            vec![s0, s1],
+            Some(p2),
+            Some(d0),
+        )
+        .expect("an extension's type")
+        .set_member("ext_d", "ext_d_tool", json!("lookup"))
+        .expect("member"),
+    );
+    let a0 = v.add_analysis(
         Analysis::new(
             "transcript",
             "Example",
@@ -431,19 +522,25 @@ fn golden_b() -> Vcon {
         .mediatype("application/json")
         .filename("t.json"),
     );
+    v.add_analysis(
+        Analysis::new("summary", "Example", Content::Absent)
+            .sessions(vec![s0])
+            .analyses(vec![a0]),
+    );
     v.add_attachment(Attachment::new(s(), p2, d0, Content::Absent).filename("x.pdf"));
+    v.add_attachment(Attachment::of_sessions(
+        s(),
+        p2,
+        vec![s0, s1],
+        Content::Absent,
+    ));
     v
 }
 
 #[test]
 fn a_model_is_written_byte_for_byte_in_the_drafts_order() {
     for (name, v, golden) in [("A", golden_a(), GOLDEN_A), ("B", golden_b(), GOLDEN_B)] {
-        let bytes = v.to_json().expect(name);
-        assert_eq!(
-            String::from_utf8(bytes).expect("UTF-8"),
-            golden,
-            "golden {name}"
-        );
+        assert_eq!(text_of(&v), golden, "golden {name}");
     }
 }
 
@@ -461,13 +558,41 @@ fn every_golden_output_reads_back_as_an_unsigned_vcon() {
     }
 }
 
+/// What 0.4.0 defined and core-05 removed or renamed (Appendix A.1), and
+/// the two names from before 0.4.0 that inspect still reads.
+const REMOVED_AT_THE_TOP: [&str; 5] = ["redacted", "amended", "group", "must_support", "appended"];
+const REMOVED_FROM_A_DIALOG: [&str; 9] = [
+    "originator",
+    "recordings",
+    "recording_set",
+    "party_history",
+    "transferor",
+    "transferee",
+    "transfer_target",
+    "original",
+    "target_dialog",
+];
+
 #[test]
-fn no_output_holds_the_deprecated_vcon_member() {
+fn no_output_holds_a_member_core_05_removed() {
     for v in [base(), golden_a(), golden_b()] {
-        assert!(
-            json_of(&v).get("vcon").is_none(),
-            "the deprecated vcon member is never written"
-        );
+        let out = json_of(&v);
+        for name in REMOVED_AT_THE_TOP {
+            assert!(out.get(name).is_none(), "{name} is not a member of 0.5.0");
+        }
+        for (i, dialog) in out["dialog"].as_array().expect("dialog").iter().enumerate() {
+            for name in REMOVED_FROM_A_DIALOG.iter().chain(&["consultation"]) {
+                assert!(
+                    dialog.get(*name).is_none(),
+                    "dialog {i} holds {name}, which core-05 removed from the Dialog Object"
+                );
+            }
+            let kind = dialog.get("type").and_then(Value::as_str);
+            assert!(
+                !matches!(kind, Some("recording-set" | "transfer")),
+                "dialog {i} has a type core-05 removed"
+            );
+        }
     }
 }
 
@@ -481,7 +606,7 @@ fn an_extension_member_may_bring_the_output_to_the_depth_limit_and_no_further() 
     // The vCon object itself is one level, so a top-level member's value
     // may have MAX_JSON_DEPTH - 1.
     let mut fits = base();
-    fits.set_member("deep", nested(MAX_JSON_DEPTH - 1))
+    fits.set_member("example", "deep", nested(MAX_JSON_DEPTH - 1))
         .expect("member");
     let bytes = fits.to_json().expect("at the limit");
     assert_eq!(
@@ -491,7 +616,7 @@ fn an_extension_member_may_bring_the_output_to_the_depth_limit_and_no_further() 
     );
 
     let mut over = base();
-    over.set_member("deep", nested(MAX_JSON_DEPTH))
+    over.set_member("example", "deep", nested(MAX_JSON_DEPTH))
         .expect("member");
     assert_eq!(
         over.to_json(),
@@ -504,7 +629,7 @@ fn an_extension_member_may_bring_the_output_to_the_depth_limit_and_no_further() 
 fn a_json_body_counts_toward_the_depth_limit() {
     // vCon, the dialog array and the dialog object are three levels.
     let at = |depth| {
-        let mut v = base();
+        let mut v = in_a_session();
         v.add_dialog(
             Dialog::text(Content::Inline(Body::Json(nested(depth)))).mediatype("application/json"),
         );
@@ -564,126 +689,324 @@ fn the_gzip_header_records_no_time() {
     assert_eq!(&gz[4..8], &[0, 0, 0, 0], "MTIME is zero");
 }
 
+// --- WRT-21: sessions (core-05 4.1.10, 4.2) ---
+
+#[test]
+fn a_vcon_with_a_dialog_or_an_event_and_no_session_is_refused() {
+    let mut dialog = base();
+    dialog.add_dialog(Dialog::recording(external("https://example.com/a.mp3")));
+    let mut empty_dialog = base();
+    empty_dialog.add_dialog(Dialog::empty());
+    let mut event = base();
+    event.add_party(Party::new());
+    event.add_event(Event::party(PartyEvent::Join, date(CREATED), vec![S0], P0));
+    for (case, mut v) in [
+        ("a dialog", dialog),
+        ("the empty Dialog Object", empty_dialog),
+        ("an event", event),
+    ] {
+        assert_eq!(
+            v.to_json(),
+            Err(WriteError::NoSession),
+            "{case} and no session"
+        );
+        v.add_session(Session::new());
+        assert!(
+            written(&v).is_ok(),
+            "{case} is written once the vCon has a session"
+        );
+    }
+}
+
+#[test]
+fn sessions_and_events_are_written_only_when_they_hold_an_entry() {
+    let out = json_of(&base());
+    assert!(
+        out.get("sessions").is_none() && out.get("events").is_none(),
+        "a vCon with no session and no event has neither array"
+    );
+    let with = json_of(&in_a_session());
+    assert_eq!(with["sessions"], json!([{}]), "an empty Session Object");
+    assert!(with.get("events").is_none(), "still no events");
+}
+
+#[test]
+fn a_session_is_written_with_each_member_it_was_given() {
+    let mut v = with_two_parties_and_a_recording();
+    let whole = v.add_session(
+        Session::new()
+            .start(date("2022-06-21T17:53:26Z"))
+            .duration(Duration::try_from_secs_f64(4.72).expect("duration"))
+            .parties(vec![P1, P0])
+            .originator(P0)
+            .session_id(SessionId::none())
+            .sessions(vec![
+                SessionReference::new(S0, SessionRelation::Peer),
+                SessionReference::new(S0, SessionRelation::Precursor),
+                SessionReference::new(S0, SessionRelation::Breakout),
+            ])
+            .dialog(vec![D0])
+            .set_member("example", "example_room", json!("blue"))
+            .expect("member"),
+    );
+    assert_eq!(whole, SessionIndex::new(1), "the second session");
+    let out = json_of(&v);
+    assert_eq!(
+        out["sessions"][1],
+        json!({
+            "start": "2022-06-21T17:53:26Z", "duration": 4.72, "parties": [1, 0],
+            "originator": 0, "session_id": {},
+            "sessions": [{"session": 0, "type": "peer"}, {"session": 0, "type": "precursor"},
+                         {"session": 0, "type": "breakout"}],
+            "dialog": [0], "example_room": "blue"
+        }),
+        "each member of the Session Object"
+    );
+    assert_eq!(
+        out["extensions"],
+        json!(["example"]),
+        "the member's extension"
+    );
+}
+
+#[test]
+fn a_session_is_replaced_in_its_place() {
+    let mut v = with_two_parties_and_a_recording();
+    v.replace_session(S0, Session::new().parties(vec![P1]))
+        .expect("session 0 exists");
+    assert_eq!(
+        json_of(&v)["sessions"],
+        json!([{"parties": [1]}]),
+        "the replaced session is written in its place"
+    );
+    assert_eq!(
+        v.replace_session(SessionIndex::new(1), Session::new()),
+        Err(WriteError::UnknownIndex {
+            path: "/sessions/1".into()
+        }),
+        "there is no session 1"
+    );
+}
+
+#[test]
+fn every_session_relation_is_spelled_as_the_draft_spells_it() {
+    for (relation, text) in [
+        (SessionRelation::Child, "child"),
+        (SessionRelation::Peer, "peer"),
+        (SessionRelation::Precursor, "precursor"),
+        (SessionRelation::Breakout, "breakout"),
+    ] {
+        assert_eq!(relation.as_str(), text, "the relation as written");
+        assert_eq!(
+            SessionRelation::from_token(text),
+            Some(relation),
+            "{text} read back"
+        );
+        assert_eq!(
+            SessionReference::extension("example", text, S0),
+            Err(WriteError::CoreValue(text.to_owned())),
+            "{text} is the draft's own relation, not an extension's"
+        );
+    }
+    assert_eq!(
+        SessionRelation::from_token("sibling"),
+        None,
+        "not a relation of the draft"
+    );
+}
+
 // --- WRT-5: indices ---
 
 type Build = fn(&mut Vcon);
 
+fn summary() -> Analysis {
+    Analysis::new("summary", "Example", external("https://example.com/s.json"))
+}
+
+const NINE: usize = 9;
+
 /// One case per member that holds an index: each sets index 9, which
-/// refers to nothing, and names the path the refusal must give.
+/// refers to nothing, and names the path the refusal must give. Each is
+/// added to a vCon with two parties, one dialog and one session.
 const OUT_OF_RANGE: &[(&str, Build)] = &[
     ("/dialog/1/parties", |v| {
         v.add_dialog(
             Dialog::recording(external("https://example.com/b.mp3"))
-                .parties(Parties::One(PartyIndex::new(9))),
+                .parties(Parties::One(PartyIndex::new(NINE))),
         );
     }),
     ("/dialog/1/parties/1", |v| {
         v.add_dialog(
             Dialog::recording(external("https://example.com/b.mp3")).parties(Parties::Channels(
-                vec![
-                    Channel::One(PartyIndex::new(0)),
-                    Channel::One(PartyIndex::new(9)),
-                ],
+                vec![Channel::One(P0), Channel::One(PartyIndex::new(NINE))],
             )),
         );
     }),
     ("/dialog/1/parties/0/1", |v| {
         v.add_dialog(
             Dialog::recording(external("https://example.com/b.mp3")).parties(Parties::Channels(
-                vec![Channel::Mix(vec![PartyIndex::new(1), PartyIndex::new(9)])],
+                vec![Channel::Mix(vec![P1, PartyIndex::new(NINE)])],
             )),
         );
     }),
-    ("/dialog/1/originator", |v| {
-        v.add_dialog(
-            Dialog::recording(external("https://example.com/b.mp3")).originator(PartyIndex::new(9)),
-        );
+    ("/sessions/1/parties/1", |v| {
+        v.add_session(Session::new().parties(vec![P0, PartyIndex::new(NINE)]));
     }),
-    ("/dialog/1/party_history/1/party", |v| {
-        v.add_dialog(
-            Dialog::recording(external("https://example.com/b.mp3")).party_history(vec![
-                PartyHistory::new(
-                    PartyIndex::new(0),
-                    date("2022-06-21T17:53:27Z"),
-                    Event::Join,
-                ),
-                PartyHistory::new(
-                    PartyIndex::new(9),
-                    date("2022-06-21T17:53:28Z"),
-                    Event::Drop,
-                ),
-            ]),
-        );
+    ("/sessions/1/originator", |v| {
+        v.add_session(Session::new().originator(PartyIndex::new(NINE)));
     }),
-    ("/dialog/1/recordings/1", |v| {
-        v.add_dialog(Dialog::recording_set(vec![
-            DialogIndex::new(0),
-            DialogIndex::new(9),
+    ("/sessions/1/dialog/1", |v| {
+        v.add_session(Session::new().dialog(vec![D0, DialogIndex::new(NINE)]));
+    }),
+    ("/sessions/1/sessions/1/session", |v| {
+        v.add_session(Session::new().sessions(vec![
+            SessionReference::new(S0, SessionRelation::Peer),
+            SessionReference::new(SessionIndex::new(NINE), SessionRelation::Child),
         ]));
     }),
-    ("/dialog/1/recording_set", |v| {
-        v.add_dialog(
-            Dialog::recording(external("https://example.com/b.mp3"))
-                .in_recording_set(DialogIndex::new(9)),
-        );
+    ("/events/0/sessions", |v| {
+        v.add_event(Event::party(
+            PartyEvent::Join,
+            date(CREATED),
+            vec![SessionIndex::new(NINE)],
+            P0,
+        ));
     }),
-    ("/dialog/1/transferee", |v| {
-        v.add_dialog(Dialog::transfer().transferee(PartyIndex::new(9)));
+    ("/events/0/sessions/1", |v| {
+        v.add_event(Event::keyup(
+            date(CREATED),
+            vec![S0, SessionIndex::new(NINE)],
+            P0,
+            "5",
+        ));
     }),
-    ("/dialog/1/transferor", |v| {
-        v.add_dialog(Dialog::transfer().transferor(PartyIndex::new(9)));
+    ("/events/0/party", |v| {
+        v.add_event(Event::party(
+            PartyEvent::Drop,
+            date(CREATED),
+            vec![S0],
+            PartyIndex::new(NINE),
+        ));
     }),
-    ("/dialog/1/transfer_target", |v| {
-        v.add_dialog(Dialog::transfer().transfer_target(PartyIndex::new(9)));
+    ("/events/0/dialog", |v| {
+        v.add_event(Event::channel_contributors(
+            date(CREATED),
+            DialogIndex::new(NINE),
+            0,
+            vec![P0],
+        ));
     }),
-    ("/dialog/1/original", |v| {
-        v.add_dialog(Dialog::transfer().original(DialogIndex::new(9)));
+    ("/events/0/contributors", |v| {
+        v.add_event(Event::channel_contributors(
+            date(CREATED),
+            D0,
+            0,
+            vec![PartyIndex::new(NINE)],
+        ));
     }),
-    ("/dialog/1/consultation", |v| {
-        v.add_dialog(Dialog::transfer().consultation(DialogIndex::new(9)));
+    ("/events/0/contributors/1", |v| {
+        v.add_event(Event::channel_contributors(
+            date(CREATED),
+            D0,
+            0,
+            vec![P0, PartyIndex::new(NINE)],
+        ));
     }),
-    ("/dialog/1/target_dialog", |v| {
-        v.add_dialog(Dialog::transfer().target_dialog(DialogIndex::new(9)));
+    ("/events/0/sessions", |v| {
+        let roles = Transfer::new(SessionIndex::new(NINE), P1, P0);
+        v.add_event(Event::transfer_abandoned(date(CREATED), roles, None, None));
+    }),
+    ("/events/0/party", |v| {
+        let roles = Transfer::new(S0, PartyIndex::new(NINE), P0);
+        v.add_event(Event::transfer_abandoned(date(CREATED), roles, None, None));
+    }),
+    ("/events/0/transferee", |v| {
+        let roles = Transfer::new(S0, P1, PartyIndex::new(NINE));
+        v.add_event(Event::transfer_abandoned(date(CREATED), roles, None, None));
+    }),
+    ("/events/0/transfer_target", |v| {
+        let roles = Transfer::new(S0, P1, P0);
+        v.add_event(Event::blind_transfer(
+            date(CREATED),
+            roles,
+            PartyIndex::new(NINE),
+            S0,
+        ));
+    }),
+    ("/events/0/consultation", |v| {
+        let roles = Transfer::new(S0, P1, P0);
+        v.add_event(Event::consultation_start(
+            date(CREATED),
+            roles,
+            P0,
+            SessionIndex::new(NINE),
+        ));
+    }),
+    ("/events/0/target_session", |v| {
+        let roles = Transfer::new(S0, P1, P0);
+        v.add_event(Event::blind_transfer(
+            date(CREATED),
+            roles,
+            P0,
+            SessionIndex::new(NINE),
+        ));
     }),
     ("/attachments/0/party", |v| {
         v.add_attachment(Attachment::new(
             date(CREATED),
-            PartyIndex::new(9),
-            DialogIndex::new(0),
+            PartyIndex::new(NINE),
+            D0,
             external("https://example.com/x.pdf"),
         ));
     }),
     ("/attachments/0/dialog", |v| {
         v.add_attachment(Attachment::new(
             date(CREATED),
-            PartyIndex::new(0),
-            DialogIndex::new(9),
+            P0,
+            DialogIndex::new(NINE),
+            external("https://example.com/x.pdf"),
+        ));
+    }),
+    ("/attachments/0/session", |v| {
+        v.add_attachment(Attachment::of_sessions(
+            date(CREATED),
+            P0,
+            vec![SessionIndex::new(NINE)],
+            external("https://example.com/x.pdf"),
+        ));
+    }),
+    ("/attachments/0/session/1", |v| {
+        v.add_attachment(Attachment::of_sessions(
+            date(CREATED),
+            P0,
+            vec![S0, SessionIndex::new(NINE)],
             external("https://example.com/x.pdf"),
         ));
     }),
     ("/analysis/0/dialog", |v| {
-        v.add_analysis(
-            Analysis::new("summary", "Example", external("https://example.com/s.json"))
-                .dialog(DialogIndex::new(9)),
-        );
+        v.add_analysis(summary().dialog(DialogIndex::new(NINE)));
     }),
     ("/analysis/0/dialog/1", |v| {
-        v.add_analysis(
-            Analysis::new("summary", "Example", external("https://example.com/s.json"))
-                .dialogs(vec![DialogIndex::new(0), DialogIndex::new(9)]),
-        );
+        v.add_analysis(summary().dialogs(vec![D0, DialogIndex::new(NINE)]));
+    }),
+    ("/analysis/0/sessions", |v| {
+        v.add_analysis(summary().sessions(vec![SessionIndex::new(NINE)]));
+    }),
+    ("/analysis/0/sessions/1", |v| {
+        v.add_analysis(summary().sessions(vec![S0, SessionIndex::new(NINE)]));
     }),
     ("/analysis/0/attachment", |v| {
-        v.add_analysis(
-            Analysis::new("summary", "Example", external("https://example.com/s.json"))
-                .attachment(AttachmentIndex::new(9)),
-        );
+        v.add_analysis(summary().attachment(AttachmentIndex::new(NINE)));
     }),
     ("/analysis/0/attachment/0", |v| {
-        v.add_analysis(
-            Analysis::new("summary", "Example", external("https://example.com/s.json"))
-                .attachments(vec![AttachmentIndex::new(9)]),
-        );
+        v.add_analysis(summary().attachments(vec![AttachmentIndex::new(NINE)]));
+    }),
+    ("/analysis/0/analysis", |v| {
+        v.add_analysis(summary().analyses(vec![AnalysisIndex::new(NINE)]));
+    }),
+    ("/analysis/1/analysis/1", |v| {
+        let first = v.add_analysis(summary());
+        v.add_analysis(summary().analyses(vec![first, AnalysisIndex::new(NINE)]));
     }),
 ];
 
@@ -721,20 +1044,25 @@ fn an_index_equal_to_the_number_of_entries_is_refused() {
         unknown("/dialog/1/parties"),
         "party 2 of two does not exist"
     );
-    // The recording and this recording-set: index 2 is one past the last.
+    // One dialog: index 1 is one past the last.
     let mut dialog = with_two_parties_and_a_recording();
-    dialog.add_dialog(Dialog::recording_set(vec![DialogIndex::new(2)]));
+    dialog.add_session(Session::new().dialog(vec![DialogIndex::new(1)]));
     assert_eq!(
         dialog.to_json(),
-        unknown("/dialog/1/recordings/0"),
-        "dialog 2 of two does not exist"
+        unknown("/sessions/1/dialog/0"),
+        "dialog 1 of one does not exist"
+    );
+    // One session: index 1 is one past the last.
+    let mut session = with_two_parties_and_a_recording();
+    session.add_analysis(summary().sessions(vec![SessionIndex::new(1)]));
+    assert_eq!(
+        session.to_json(),
+        unknown("/analysis/0/sessions"),
+        "session 1 of one does not exist"
     );
     // No attachments: index 0 is one past the last.
     let mut attachment = with_two_parties_and_a_recording();
-    attachment.add_analysis(
-        Analysis::new("summary", "Example", external("https://example.com/s.json"))
-            .attachment(AttachmentIndex::new(0)),
-    );
+    attachment.add_analysis(summary().attachment(AttachmentIndex::new(0)));
     assert_eq!(
         attachment.to_json(),
         unknown("/analysis/0/attachment"),
@@ -747,9 +1075,9 @@ fn a_null_channel_stands_for_a_channel_with_no_party_recorded() {
     let mut v = with_two_parties_and_a_recording();
     v.add_dialog(
         Dialog::recording(external("https://example.com/b.mp3")).parties(Parties::Channels(vec![
-            Channel::One(PartyIndex::new(0)),
+            Channel::One(P0),
             Channel::Unrecorded,
-            Channel::Mix(vec![PartyIndex::new(0), PartyIndex::new(1)]),
+            Channel::Mix(vec![P0, P1]),
         ])),
     );
     assert_eq!(
@@ -760,110 +1088,484 @@ fn a_null_channel_stands_for_a_channel_with_no_party_recorded() {
 }
 
 #[test]
-fn every_index_member_in_range_is_written_as_its_number() {
+fn one_index_is_written_as_a_number_and_several_as_an_array() {
     let mut v = with_two_parties_and_a_recording();
-    let (p0, p1) = (PartyIndex::new(0), PartyIndex::new(1));
-    let d0 = DialogIndex::new(0);
-    v.add_dialog(Dialog::recording_set(vec![d0]));
-    v.add_dialog(
-        Dialog::recording(external("https://example.com/b.mp3"))
-            .parties(Parties::One(p1))
-            .originator(p0)
-            .in_recording_set(DialogIndex::new(1))
-            .party_history(vec![PartyHistory::new(
-                p1,
-                date("2022-06-21T17:53:27Z"),
-                Event::Hold,
-            )]),
+    let s1 = v.add_session(Session::new());
+    let a0 = v.add_attachment(
+        Attachment::new(date(CREATED), P1, D0, external("https://example.com/x.pdf"))
+            .sessions(vec![S0]),
     );
-    v.add_dialog(
-        Dialog::transfer()
-            .transferee(p0)
-            .transferor(p1)
-            .transfer_target(p0)
-            .original(d0)
-            .consultation(DialogIndex::new(1))
-            .target_dialog(DialogIndex::new(2)),
-    );
-    let a0 = v.add_attachment(Attachment::new(
+    v.add_attachment(Attachment::of_sessions(
         date(CREATED),
-        p1,
-        d0,
-        external("https://example.com/x.pdf"),
+        P0,
+        vec![S0, s1],
+        external("https://example.com/y.pdf"),
     ));
-    v.add_analysis(
-        Analysis::new("summary", "Example", external("https://example.com/s.json"))
-            .dialogs(vec![d0, DialogIndex::new(2)])
-            .attachments(vec![a0]),
+    let first = v.add_analysis(
+        summary()
+            .dialog(D0)
+            .sessions(vec![s1])
+            .attachment(a0)
+            .analyses(vec![AnalysisIndex::new(1)]),
     );
+    v.add_analysis(
+        summary()
+            .dialogs(vec![D0])
+            .sessions(vec![S0, s1])
+            .attachments(vec![a0])
+            .analyses(vec![first, AnalysisIndex::new(2)]),
+    );
+    v.add_analysis(summary());
     let out = json_of(&v);
     assert_eq!(
-        out["dialog"][1]["recordings"],
-        json!([0]),
-        "recordings written as numbers"
-    );
-    let rec = &out["dialog"][2];
-    assert_eq!(
-        (&rec["parties"], &rec["originator"], &rec["recording_set"]),
-        (&json!(1), &json!(0), &json!(1)),
-        "parties, originator and recording_set written as numbers"
+        out["attachments"][0],
+        json!({"start": CREATED, "party": 1, "dialog": 0, "session": 0,
+               "url": "https://example.com/x.pdf", "content_hash": "sha512-AQID"}),
+        "an attachment of a dialog and of one session"
     );
     assert_eq!(
-        rec["party_history"][0]["party"],
-        json!(1),
-        "party_history party written as a number"
+        out["attachments"][1]["session"],
+        json!([0, 1]),
+        "several sessions are written as an array"
     );
-    let t = &out["dialog"][3];
-    for (name, n) in [
-        ("transferee", 0),
-        ("transferor", 1),
-        ("transfer_target", 0),
-        ("original", 0),
-        ("consultation", 1),
-        ("target_dialog", 2),
-    ] {
-        assert_eq!(t[name], json!(n), "{name}");
-    }
+    let one = &out["analysis"][0];
     assert_eq!(
         (
-            &out["attachments"][0]["party"],
-            &out["attachments"][0]["dialog"]
+            &one["dialog"],
+            &one["sessions"],
+            &one["attachment"],
+            &one["analysis"]
         ),
-        (&json!(1), &json!(0)),
-        "attachment party and dialog written as numbers"
+        (&json!(0), &json!(1), &json!(0), &json!(1)),
+        "one index each, written as numbers"
     );
+    let many = &out["analysis"][1];
     assert_eq!(
-        out["analysis"][0]["dialog"],
-        json!([0, 2]),
-        "analysis dialog written as an array"
-    );
-    assert_eq!(
-        out["analysis"][0]["attachment"],
-        json!([0]),
-        "analysis attachment written as an array"
+        (
+            &many["dialog"],
+            &many["sessions"],
+            &many["attachment"],
+            &many["analysis"]
+        ),
+        (&json!([0]), &json!([0, 1]), &json!([0]), &json!([0, 2])),
+        "arrays written as arrays"
     );
 }
 
-// --- WRT-6: Table 1 ---
+// --- WRT-22: events (core-05 4.3, Tables 2 to 4) ---
 
-const ALL_TYPES: [DialogType; 5] = [
+const S1: SessionIndex = SessionIndex::new(1);
+const P2: PartyIndex = PartyIndex::new(2);
+const T: &str = "2022-06-21T17:53:27Z";
+
+/// Three parties, a two-channel recording and three sessions: the call,
+/// the consultation and the target call of a transfer.
+fn a_transfer() -> Vcon {
+    let mut v = base();
+    for name in ["Alice", "Bob", "Carol"] {
+        v.add_party(Party::new().name(name));
+    }
+    v.add_dialog(
+        Dialog::recording(external("https://example.com/a.mp3")).parties(Parties::Channels(vec![
+            Channel::One(P0),
+            Channel::Mix(vec![P1, P2]),
+        ])),
+    );
+    v.add_session(Session::new().parties(vec![P0, P1]).dialog(vec![D0]));
+    v.add_session(Session::new().parties(vec![P1, P2]));
+    v.add_session(Session::new().parties(vec![P0, P2]));
+    v
+}
+
+fn event_written(event: Event) -> Result<Value, WriteError> {
+    let mut v = a_transfer();
+    v.add_event(event);
+    written(&v).map(|out| out["events"][0].clone())
+}
+
+const PARTY_EVENTS: [(PartyEvent, EventType, &str); 6] = [
+    (PartyEvent::Join, EventType::Join, "join"),
+    (PartyEvent::Drop, EventType::Drop, "drop"),
+    (PartyEvent::Hold, EventType::Hold, "hold"),
+    (PartyEvent::Unhold, EventType::Unhold, "unhold"),
+    (PartyEvent::Mute, EventType::Mute, "mute"),
+    (PartyEvent::Unmute, EventType::Unmute, "unmute"),
+];
+
+/// Table 2, the party event types: type, time, sessions and party, and
+/// nothing else.
+#[test]
+fn a_party_event_holds_what_table_2_requires_and_nothing_else() {
+    for (kind, event_type, text) in PARTY_EVENTS {
+        let event = Event::party(kind, date(T), vec![S0], P1);
+        assert_eq!(event.kind(), Some(event_type), "{text}");
+        assert_eq!(
+            (kind.as_str(), event_type.as_str(), EventType::from(kind)),
+            (text, text, event_type),
+            "{text} is spelled the same as a party event and as an event type"
+        );
+        assert_eq!(
+            event_written(event),
+            Ok(json!({"type": text, "time": T, "sessions": 0, "party": 1})),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        event_written(Event::party(PartyEvent::Hold, date(T), vec![S0, S1], P1)),
+        Ok(json!({"type": "hold", "time": T, "sessions": [0, 1], "party": 1})),
+        "an event in several sessions names them in an array"
+    );
+}
+
+/// Table 2, the key event types: the members of a party event and button.
+#[test]
+fn a_key_event_holds_what_table_2_requires_and_nothing_else() {
+    assert_eq!(
+        event_written(Event::keydown(date(T), vec![S0], P0, "5")),
+        Ok(json!({"type": "keydown", "time": T, "sessions": 0, "party": 0, "button": "5"})),
+        "keydown"
+    );
+    assert_eq!(
+        event_written(Event::keyup(date(T), vec![S0], P0, "#")),
+        Ok(json!({"type": "keyup", "time": T, "sessions": 0, "party": 0, "button": "#"})),
+        "keyup"
+    );
+}
+
+/// Table 3: each transfer event type with the members it requires, the
+/// optional ones of transfer-abandoned, and nothing the table marks X.
+#[test]
+fn a_transfer_event_holds_what_table_3_requires_and_nothing_else() {
+    let roles = Transfer::new(S0, P1, P0);
+    let s2 = SessionIndex::new(2);
+    let common = json!({"time": T, "sessions": 0, "party": 1, "transferee": 0});
+    let with = |members: Value| {
+        let mut all = common.clone();
+        for (name, value) in members.as_object().expect("an object") {
+            all[name] = value.clone();
+        }
+        Ok(all)
+    };
+    assert_eq!(
+        event_written(Event::consultation_start(date(T), roles, P2, S1)),
+        with(json!({"type": "consultation-start", "transfer_target": 2, "consultation": 1})),
+        "consultation-start: no target_session"
+    );
+    assert_eq!(
+        event_written(Event::blind_transfer(date(T), roles, P2, s2)),
+        with(json!({"type": "blind-transfer", "transfer_target": 2, "target_session": 2})),
+        "blind-transfer: no consultation"
+    );
+    assert_eq!(
+        event_written(Event::consultative_transfer(date(T), roles, P2, S1, s2)),
+        with(
+            json!({"type": "consultative-transfer", "transfer_target": 2,
+                    "consultation": 1, "target_session": 2})
+        ),
+        "consultative-transfer: both sessions"
+    );
+    assert_eq!(
+        event_written(Event::transfer_abandoned(date(T), roles, None, None)),
+        with(json!({"type": "transfer-abandoned"})),
+        "transfer-abandoned before a target was identified"
+    );
+    assert_eq!(
+        event_written(Event::transfer_abandoned(
+            date(T),
+            roles,
+            Some(P2),
+            Some(S1)
+        )),
+        with(json!({"type": "transfer-abandoned", "transfer_target": 2, "consultation": 1})),
+        "transfer-abandoned after the consultation: no target_session"
+    );
+}
+
+/// Table 4: dialog and channel, the optional contributors, and neither
+/// sessions nor party.
+#[test]
+fn a_channel_contributors_event_holds_what_table_4_requires_and_nothing_else() {
+    assert_eq!(
+        event_written(Event::channel_contributors(date(T), D0, 1, vec![P1])),
+        Ok(
+            json!({"type": "channel-contributors", "time": T, "dialog": 0,
+                  "channel": 1, "contributors": 1})
+        ),
+        "one contributor is written as a number"
+    );
+    assert_eq!(
+        event_written(Event::channel_contributors(date(T), D0, 1, vec![P1, P2])),
+        Ok(
+            json!({"type": "channel-contributors", "time": T, "dialog": 0,
+                  "channel": 1, "contributors": [1, 2]})
+        ),
+        "several contributors are written as an array"
+    );
+    assert_eq!(
+        event_written(Event::channel_contributors(date(T), D0, 0, Vec::new())),
+        Ok(json!({"type": "channel-contributors", "time": T, "dialog": 0, "channel": 0})),
+        "no contributor: the member is absent"
+    );
+}
+
+/// Tables 2 and 3 mark sessions M: an event of those types that names no
+/// session is refused.
+#[test]
+fn a_party_or_key_event_in_no_session_is_refused() {
+    for (case, event) in [
+        (
+            "join",
+            Event::party(PartyEvent::Join, date(T), Vec::new(), P0),
+        ),
+        ("keydown", Event::keydown(date(T), Vec::new(), P0, "5")),
+        ("keyup", Event::keyup(date(T), Vec::new(), P0, "5")),
+    ] {
+        assert_eq!(
+            event_written(event),
+            Err(WriteError::MissingParameter {
+                path: "/events/0".into(),
+                name: "sessions"
+            }),
+            "{case}"
+        );
+    }
+}
+
+const EVENT: &[&str] = &[
+    "type",
+    "time",
+    "sessions",
+    "party",
+    "dialog",
+    "channel",
+    "contributors",
+    "button",
+    "transferee",
+    "transfer_target",
+    "consultation",
+    "target_session",
+];
+
+/// What Tables 2 to 4 mark X or SN for a type cannot be added as an
+/// extension's member either: every core member name is refused.
+#[test]
+fn no_core_member_of_an_event_is_set_as_an_extensions_member() {
+    let roles = Transfer::new(S0, P1, P0);
+    let events = [
+        Event::party(PartyEvent::Join, date(T), vec![S0], P0),
+        Event::keydown(date(T), vec![S0], P0, "5"),
+        Event::blind_transfer(date(T), roles, P2, S1),
+        Event::channel_contributors(date(T), D0, 0, Vec::new()),
+    ];
+    for event in events {
+        for name in EVENT.iter().chain(&RESERVED) {
+            assert_eq!(
+                event.clone().set_member("example", name, json!(0)).err(),
+                Some(refused(name)),
+                "{name} on {:?}",
+                event.kind()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_channel_contributors_event_names_a_recording_and_one_of_its_channels() {
+    let mut v = a_transfer();
+    let text = v.add_dialog(
+        Dialog::text(Content::Inline(Body::Text("Hi".into())))
+            .mediatype("text/plain")
+            .parties(Parties::One(P0)),
+    );
+    let failed = v.add_dialog(Dialog::incomplete(Disposition::Busy));
+    let empty = v.add_dialog(Dialog::empty());
+    let other = v.add_dialog(Dialog::extension("example", "example-whiteboard").expect("a type"));
+    let unknown = v.add_dialog(Dialog::recording(external("https://example.com/b.mp3")));
+    let mono = v.add_dialog(
+        Dialog::recording(external("https://example.com/c.mp3")).parties(Parties::One(P0)),
+    );
+    for (case, dialog) in [
+        ("text", text),
+        ("incomplete", failed),
+        ("the empty Dialog Object", empty),
+        ("an extension's type", other),
+    ] {
+        let mut v = v.clone();
+        v.add_event(Event::channel_contributors(date(T), dialog, 0, vec![P0]));
+        assert_eq!(
+            v.to_json(),
+            Err(WriteError::NotARecording {
+                path: "/events/0/dialog".into()
+            }),
+            "{case} is not a recording"
+        );
+    }
+    let bad_channel = Err(WriteError::BadChannel {
+        path: "/events/0/channel".into(),
+    });
+    for (case, dialog, channel, expected) in [
+        ("the last of two channels", D0, 1, Ok(())),
+        ("one past two channels", D0, 2, bad_channel.clone()),
+        ("the one channel of a single index", mono, 0, Ok(())),
+        ("one past a single index", mono, 1, bad_channel),
+        ("any channel when parties is absent", unknown, 7, Ok(())),
+    ] {
+        let mut v = v.clone();
+        v.add_event(Event::channel_contributors(
+            date(T),
+            dialog,
+            channel,
+            vec![P0],
+        ));
+        assert_eq!(v.to_json().map(|_| ()), expected, "{case}");
+    }
+}
+
+#[test]
+fn an_extensions_event_is_written_with_its_type_and_lists_the_extension() {
+    let mut v = a_transfer();
+    v.add_event(
+        Event::extension("example", "tool-call", date(T), Vec::new(), None, None)
+            .expect("an extension's type")
+            .set_member("example", "tool_name", json!("close_account_by_id"))
+            .expect("member"),
+    );
+    v.add_event(
+        Event::extension("other", "page", date(T), vec![S0], Some(P1), Some(D0))
+            .expect("an extension's type"),
+    );
+    let out = json_of(&v);
+    assert_eq!(
+        out["events"],
+        json!([
+            {"type": "tool-call", "time": T, "tool_name": "close_account_by_id"},
+            {"type": "page", "time": T, "sessions": 0, "party": 1, "dialog": 0}
+        ]),
+        "Tables 2 to 4 say nothing of an extension's type"
+    );
+    assert_eq!(
+        out["extensions"],
+        json!(["example", "other"]),
+        "each extension whose event type is used"
+    );
+}
+
+#[test]
+fn an_extension_does_not_define_an_event_type_of_the_draft_again() {
+    for text in [
+        "join",
+        "drop",
+        "hold",
+        "unhold",
+        "mute",
+        "unmute",
+        "keydown",
+        "keyup",
+        "consultation-start",
+        "blind-transfer",
+        "consultative-transfer",
+        "transfer-abandoned",
+        "channel-contributors",
+        "",
+    ] {
+        assert_eq!(
+            Event::extension("example", text, date(T), vec![S0], None, None),
+            Err(WriteError::CoreValue(text.to_owned())),
+            "{text:?}"
+        );
+        if !text.is_empty() {
+            let kind = EventType::from_token(text).expect("the draft's token");
+            assert_eq!(
+                kind.as_str(),
+                text,
+                "{text} is spelled as the draft spells it"
+            );
+        }
+    }
+    assert_eq!(
+        Event::extension("", "tool-call", date(T), vec![S0], None, None),
+        Err(WriteError::NoExtensionName),
+        "a type with no extension to list"
+    );
+}
+
+/// core-05 4.1.12: events may be in any order; time gives their sequence.
+#[test]
+fn events_are_written_in_the_order_they_were_added_and_removal_closes_the_gap() {
+    let mut v = a_transfer();
+    let later = v.add_event(Event::party(
+        PartyEvent::Drop,
+        date("2022-06-21T17:54:00Z"),
+        vec![S0],
+        P0,
+    ));
+    let earlier = v.add_event(Event::party(PartyEvent::Join, date(T), vec![S0], P0));
+    assert_eq!(
+        (later, earlier),
+        (EventIndex::new(0), EventIndex::new(1)),
+        "indices in the order added"
+    );
+    let types = |v: &Vcon| -> Vec<String> {
+        json_of(v)["events"]
+            .as_array()
+            .map(|events| {
+                events
+                    .iter()
+                    .map(|e| e["type"].as_str().unwrap_or("").to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        types(&v),
+        ["drop", "join"],
+        "not sorted by time: the order given"
+    );
+    v.replace_event(later, Event::party(PartyEvent::Mute, date(T), vec![S0], P0))
+        .expect("event 0 exists");
+    assert_eq!(types(&v), ["mute", "join"], "replaced in its place");
+    v.remove_event(later).expect("event 0 exists");
+    assert_eq!(types(&v), ["join"], "the later event moved down");
+    v.remove_event(EventIndex::new(0)).expect("event 0 exists");
+    assert!(
+        json_of(&v).get("events").is_none(),
+        "no event left, so no events member"
+    );
+    assert_eq!(
+        v.remove_event(EventIndex::new(0)),
+        Err(WriteError::UnknownIndex {
+            path: "/events/0".into()
+        }),
+        "there is no event left to remove"
+    );
+    assert_eq!(
+        v.replace_event(
+            EventIndex::new(0),
+            Event::party(PartyEvent::Join, date(T), vec![S0], P0)
+        ),
+        Err(WriteError::UnknownIndex {
+            path: "/events/0".into()
+        }),
+        "or to replace"
+    );
+}
+
+// --- WRT-6: Table 5 ---
+
+const ALL_TYPES: [DialogType; 3] = [
     DialogType::Recording,
-    DialogType::RecordingSet,
     DialogType::Text,
-    DialogType::Transfer,
     DialogType::Incomplete,
 ];
 
-/// A dialog of `kind` that holds what Table 1 marks M for it and nothing
-/// else, referring to party 0 and dialog 0.
+/// A dialog of `kind` that holds what Table 5 marks M for it and its
+/// content, and nothing else.
 fn minimal(kind: DialogType) -> Dialog {
     match kind {
         DialogType::Recording => Dialog::recording(external("https://example.com/b.mp3")),
-        DialogType::RecordingSet => Dialog::recording_set(vec![DialogIndex::new(0)]),
         DialogType::Text => {
             Dialog::text(Content::Inline(Body::Text("Hi".into()))).mediatype("text/plain")
         }
-        DialogType::Transfer => Dialog::transfer(),
         DialogType::Incomplete => Dialog::incomplete(Disposition::Failed),
         _ => unreachable!("every type is listed"),
     }
@@ -871,175 +1573,70 @@ fn minimal(kind: DialogType) -> Dialog {
 
 type Set = fn(Dialog) -> Dialog;
 
-/// Each member Table 1 marks X for some type, the setter that adds it, and
-/// the types it is marked X for.
+/// Each member Table 5 marks X for some type, or SN, which this writer
+/// does not write either; the setter that adds it; and the types it is
+/// refused for. `encoding` is written with `body` and has no setter.
 const FORBIDDEN: &[(&str, Set, &[DialogType])] = &[
-    (
-        "parties",
-        |d| d.parties(Parties::One(PartyIndex::new(0))),
-        &[DialogType::Transfer],
-    ),
-    (
-        "originator",
-        |d| d.originator(PartyIndex::new(0)),
-        &[DialogType::Transfer],
-    ),
-    (
-        "recordings",
-        |d| d.recordings(vec![DialogIndex::new(0)]),
-        &[
-            DialogType::Recording,
-            DialogType::Text,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "recording_set",
-        |d| d.in_recording_set(DialogIndex::new(0)),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
-    ),
     (
         "mediatype",
         |d| d.mediatype("text/plain"),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
     (
         "filename",
         |d| d.filename("a.txt"),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
     (
         "body",
         |d| d.content(Content::Inline(Body::Text("Hi".into()))),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
     (
         "url",
         |d| d.content(external("https://example.com/b.mp3")),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
     (
         "content_hash",
         |d| d.content(Content::HashOnly(vec![sha512(&[1])])),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
     (
-        "session_id",
-        |d| d.session_id(SessionIds::One(SessionId::none())),
-        &[DialogType::Transfer],
-    ),
-    (
-        "party_history",
-        |d| d.party_history(vec![]),
-        &[DialogType::Transfer],
-    ),
-    (
-        "transferee",
-        |d| d.transferee(PartyIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "transferor",
-        |d| d.transferor(PartyIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "transfer_target",
-        |d| d.transfer_target(PartyIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "original",
-        |d| d.original(DialogIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "consultation",
-        |d| d.consultation(DialogIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
-    ),
-    (
-        "target_dialog",
-        |d| d.target_dialog(DialogIndex::new(0)),
-        &[
-            DialogType::Recording,
-            DialogType::RecordingSet,
-            DialogType::Text,
-            DialogType::Incomplete,
-        ],
+        "disposition",
+        |d| d.disposition(Disposition::Busy),
+        &[DialogType::Recording, DialogType::Text],
     ),
     (
         "message_id",
         |d| d.message_id("<m@example.com>"),
-        &[
-            DialogType::RecordingSet,
-            DialogType::Transfer,
-            DialogType::Incomplete,
-        ],
+        &[DialogType::Incomplete],
     ),
 ];
 
+/// The members Table 5 allows in every type, each with its setter.
+const ALLOWED_EVERYWHERE: &[(&str, Set)] = &[
+    ("start", |d| d.start(date(CREATED))),
+    ("duration", |d| {
+        d.duration(Duration::try_from_secs(60).expect("duration"))
+    }),
+    ("parties", |d| d.parties(Parties::One(P0))),
+    ("session_id", |d| {
+        d.session_id(SessionIds::One(SessionId::none()))
+    }),
+    ("application", |d| d.application("Example Meet")),
+];
+
 /// In a redacted vCon, so that content the setters replace (a text body by
-/// a hash only) is allowed wherever Table 1 allows content at all.
+/// a hash only) is allowed wherever Table 5 allows content at all.
 fn redacted_with_a_recording() -> Vcon {
     let mut v = with_two_parties_and_a_recording();
-    v.set_redacted_without_prior("PII Redaction");
+    v.set_redacted_from_without_prior(pii());
     v
 }
 
 #[test]
-fn every_member_table_1_marks_x_is_refused_for_that_type() {
+fn every_member_table_5_marks_x_or_sn_is_refused_for_that_type() {
     for (name, set, types) in FORBIDDEN {
         for kind in types.iter() {
             let mut v = redacted_with_a_recording();
@@ -1057,48 +1654,42 @@ fn every_member_table_1_marks_x_is_refused_for_that_type() {
 }
 
 #[test]
-fn every_member_table_1_does_not_mark_x_is_written_for_that_type() {
+fn every_member_table_5_allows_is_written_for_that_type() {
+    let written_with = |name: &str, kind: DialogType, set: Set| {
+        let mut v = redacted_with_a_recording();
+        // An inline body on a recording needs its mediatype (4.5.5).
+        let dialog = match kind {
+            DialogType::Recording => minimal(kind).mediatype("audio/x-wav"),
+            _ => minimal(kind),
+        };
+        v.add_dialog(set(dialog));
+        let out = written(&v).unwrap_or_else(|e| panic!("{name} on {kind:?} is refused: {e}"));
+        assert!(out["dialog"][1].get(name).is_some(), "{name} on {kind:?}");
+    };
     for (name, set, types) in FORBIDDEN {
         for kind in ALL_TYPES.iter().filter(|k| !types.contains(k)) {
-            let mut v = redacted_with_a_recording();
-            // An inline body on a recording needs its mediatype (WRT-6).
-            let dialog = match kind {
-                DialogType::Recording => minimal(*kind).mediatype("audio/x-wav"),
-                _ => minimal(*kind),
-            };
-            v.add_dialog(set(dialog));
-            let out = written(&v).unwrap_or_else(|_| panic!("{name} on {kind:?} is refused"));
-            assert!(out["dialog"][1].get(*name).is_some(), "{name} on {kind:?}");
+            written_with(name, *kind, *set);
+        }
+    }
+    for (name, set) in ALLOWED_EVERYWHERE {
+        for kind in ALL_TYPES {
+            written_with(name, kind, *set);
         }
     }
 }
 
 #[test]
-fn every_type_is_written_with_only_what_table_1_requires() {
+fn every_type_is_written_with_only_what_table_5_requires() {
     for kind in ALL_TYPES {
         let mut v = with_two_parties_and_a_recording();
         v.add_dialog(minimal(kind));
-        let out = written(&v).unwrap_or_else(|_| panic!("{kind:?} is refused"));
+        let out = written(&v).unwrap_or_else(|e| panic!("{kind:?} is refused: {e}"));
         assert_eq!(
             out["dialog"][1]["type"],
             json!(kind.as_str()),
             "the dialog type written as the draft spells it"
         );
     }
-}
-
-#[test]
-fn a_recording_set_without_recordings_is_refused() {
-    let mut v = with_two_parties_and_a_recording();
-    v.add_dialog(Dialog::new(DialogType::RecordingSet));
-    assert_eq!(
-        v.to_json(),
-        Err(WriteError::MissingParameter {
-            path: "/dialog/1".into(),
-            name: "recordings"
-        }),
-        "a recording-set needs recordings"
-    );
 }
 
 #[test]
@@ -1141,11 +1732,13 @@ fn external_content_needs_no_mediatype() {
     );
 }
 
+/// core-05 4.5: a recording placeholder for a call that was set up, and
+/// an incomplete one with `failed` for a call that was not.
 #[test]
 fn a_recording_or_incomplete_placeholder_holds_only_its_type() {
-    let mut v = base();
-    v.add_dialog(Dialog::try_placeholder(DialogType::Recording).expect("recording"));
-    v.add_dialog(Dialog::try_placeholder(DialogType::Incomplete).expect("incomplete"));
+    let mut v = in_a_session();
+    v.add_dialog(Dialog::new(DialogType::Recording));
+    v.add_dialog(Dialog::incomplete(Disposition::Failed));
     assert_eq!(
         json_of(&v)["dialog"],
         json!([{"type": "recording"}, {"type": "incomplete", "disposition": "failed"}]),
@@ -1153,17 +1746,282 @@ fn a_recording_or_incomplete_placeholder_holds_only_its_type() {
     );
 }
 
+/// core-05 4.5.1: the empty Dialog Object holds a position and nothing
+/// else; any other Dialog Object has a type.
 #[test]
-fn no_placeholder_is_made_of_the_other_types() {
-    for kind in [
-        DialogType::Text,
-        DialogType::Transfer,
-        DialogType::RecordingSet,
-    ] {
+fn the_empty_dialog_object_is_written_as_an_empty_object_and_takes_no_member() {
+    let mut v = in_a_session();
+    let held = v.add_dialog(Dialog::empty());
+    let after = v.add_dialog(Dialog::incomplete(Disposition::Busy));
+    assert_eq!(
+        (held, after),
+        (D0, DialogIndex::new(1)),
+        "it takes an index like any dialog"
+    );
+    assert_eq!(
+        json_of(&v)["dialog"],
+        json!([{}, {"type": "incomplete", "disposition": "busy"}]),
+        "an empty object in its position"
+    );
+    let with_a_member: [(&str, Set); 3] = [
+        ("start", |d| d.start(date(CREATED))),
+        ("parties", |d| d.parties(Parties::One(P0))),
+        ("application", |d| d.application("Example Meet")),
+    ];
+    for (name, set) in with_a_member {
+        let mut v = with_two_parties_and_a_recording();
+        v.add_dialog(set(Dialog::empty()));
         assert_eq!(
-            Dialog::try_placeholder(kind),
-            Err(WriteError::NoPlaceholder(kind)),
-            "only recording and incomplete placeholders are made"
+            v.to_json(),
+            Err(WriteError::MissingParameter {
+                path: "/dialog/1".into(),
+                name: "type"
+            }),
+            "a Dialog Object with {name} and no type"
+        );
+    }
+    let mut extended = with_two_parties_and_a_recording();
+    extended.add_dialog(
+        Dialog::empty()
+            .set_member("example", "example_flag", json!(true))
+            .expect("member"),
+    );
+    assert_eq!(
+        extended.to_json(),
+        Err(WriteError::MissingParameter {
+            path: "/dialog/1".into(),
+            name: "type"
+        }),
+        "an extension's member makes it a Dialog Object too"
+    );
+}
+
+#[test]
+fn a_dialog_of_an_extensions_type_is_not_held_to_table_5() {
+    let mut v = with_two_parties_and_a_recording();
+    v.add_dialog(
+        Dialog::extension("example", "example-whiteboard")
+            .expect("an extension's type")
+            .disposition(Disposition::Busy)
+            .mediatype("image/svg+xml")
+            .message_id("<m@example.com>"),
+    );
+    let out = json_of(&v);
+    assert_eq!(
+        out["dialog"][1],
+        json!({"type": "example-whiteboard", "mediatype": "image/svg+xml",
+               "disposition": "busy", "message_id": "<m@example.com>"}),
+        "the type as given, with no content and with members Table 5 keeps apart"
+    );
+    assert_eq!(
+        out["extensions"],
+        json!(["example"]),
+        "the extension that defines the type is listed"
+    );
+    for text in ["recording", "text", "incomplete", ""] {
+        assert_eq!(
+            Dialog::extension("example", text),
+            Err(WriteError::CoreValue(text.to_owned())),
+            "{text:?} is not an extension's type"
+        );
+    }
+    for text in ["recording-set", "transfer"] {
+        assert!(
+            DialogType::from_token(text).is_none(),
+            "{text} is not a dialog type of core-05"
+        );
+    }
+}
+
+// --- WRT-23: session ids follow the shape of parties (core-05 4.5.9) ---
+
+#[test]
+fn an_array_of_session_ids_follows_the_shape_of_parties() {
+    let id = || SessionId::new("L", "R");
+    let one = || SessionChannel::One(id());
+    let mix = |n: usize| SessionChannel::Mix(vec![id(); n]);
+    let two_channels = || Parties::Channels(vec![Channel::Mix(vec![P0, P1]), Channel::Unrecorded]);
+    let cases: [(&str, Option<Parties>, Vec<SessionChannel>, bool); 8] = [
+        (
+            "an id per entry",
+            Some(two_channels()),
+            vec![mix(2), one()],
+            true,
+        ),
+        ("too few entries", Some(two_channels()), vec![mix(2)], false),
+        (
+            "too many entries",
+            Some(two_channels()),
+            vec![mix(2), one(), one()],
+            false,
+        ),
+        (
+            "one id where parties has an array",
+            Some(two_channels()),
+            vec![one(), one()],
+            false,
+        ),
+        (
+            "an array where parties has one index",
+            Some(two_channels()),
+            vec![mix(2), mix(1)],
+            false,
+        ),
+        (
+            "an array of another length",
+            Some(two_channels()),
+            vec![mix(3), one()],
+            false,
+        ),
+        (
+            "parties is one index",
+            Some(Parties::One(P0)),
+            vec![one()],
+            false,
+        ),
+        ("parties is absent", None, vec![one()], false),
+    ];
+    for (case, parties, ids, accepted) in cases {
+        let mut v = with_two_parties_and_a_recording();
+        let mut dialog = minimal(DialogType::Recording).session_id(SessionIds::Channels(ids));
+        if let Some(parties) = parties {
+            dialog = dialog.parties(parties);
+        }
+        v.add_dialog(dialog);
+        let expected = if accepted {
+            Ok(())
+        } else {
+            Err(WriteError::BadSessionIds {
+                path: "/dialog/1/session_id".into(),
+            })
+        };
+        assert_eq!(v.to_json().map(|_| ()), expected, "{case}");
+    }
+    // One SessionId for all the parties goes with any parties.
+    let mut v = with_two_parties_and_a_recording();
+    v.add_dialog(
+        minimal(DialogType::Recording)
+            .parties(two_channels())
+            .session_id(SessionIds::One(id())),
+    );
+    assert_eq!(
+        json_of(&v)["dialog"][1]["session_id"],
+        json!({"local": "L", "remote": "R"}),
+        "one SessionId Object"
+    );
+}
+
+// --- WRT-24: Mediatype and DID (core-05 2.2, 4.4.6) ---
+
+const MEDIATYPES: [&str; 6] = [
+    "audio/x-wav",
+    "text/plain; charset=utf-8",
+    "text/plain ;charset=utf-8",
+    "multipart/mixed; boundary=\"a b\"",
+    "application/vnd.example+json",
+    "Audio/OGG",
+];
+const NOT_MEDIATYPES: [&str; 11] = [
+    "",
+    "audio",
+    "audio/",
+    "/wav",
+    "audio/x wav",
+    " audio/wav",
+    "audio /wav",
+    "audio/x/y",
+    "text/plain(comment)",
+    "t\u{e9}xt/plain",
+    "audio/wav\n",
+];
+
+#[test]
+fn a_mediatype_is_a_type_a_slash_and_a_subtype() {
+    let attachment = |mediatype: &str| {
+        Attachment::new(date(CREATED), P0, D0, external("https://example.com/x"))
+            .mediatype(mediatype)
+    };
+    for text in MEDIATYPES {
+        let mut v = with_two_parties_and_a_recording();
+        v.add_dialog(minimal(DialogType::Recording).mediatype(text));
+        v.add_attachment(attachment(text));
+        v.add_analysis(summary().mediatype(text));
+        let out = written(&v).unwrap_or_else(|e| panic!("{text:?} is refused: {e}"));
+        assert_eq!(
+            (
+                &out["dialog"][1]["mediatype"],
+                &out["attachments"][0]["mediatype"],
+                &out["analysis"][0]["mediatype"]
+            ),
+            (&json!(text), &json!(text), &json!(text)),
+            "{text:?} is written as given"
+        );
+    }
+    for text in NOT_MEDIATYPES {
+        let bad = |path: &str| {
+            Err(WriteError::BadMediatype {
+                path: path.to_owned(),
+            })
+        };
+        let mut dialog = with_two_parties_and_a_recording();
+        dialog.add_dialog(minimal(DialogType::Recording).mediatype(text));
+        assert_eq!(dialog.to_json(), bad("/dialog/1"), "dialog: {text:?}");
+        let mut attached = with_two_parties_and_a_recording();
+        attached.add_attachment(attachment(text));
+        assert_eq!(
+            attached.to_json(),
+            bad("/attachments/0"),
+            "attachment: {text:?}"
+        );
+        let mut analysis = with_two_parties_and_a_recording();
+        analysis.add_analysis(summary().mediatype(text));
+        assert_eq!(analysis.to_json(), bad("/analysis/0"), "analysis: {text:?}");
+    }
+}
+
+#[test]
+fn a_did_is_a_did_and_not_a_did_url() {
+    for text in [
+        "did:example:123",
+        "did:web:example.com",
+        "did:example:a:b",
+        "did:example:%41bc",
+        "did:e2:A-b_c.d",
+    ] {
+        let mut v = base();
+        v.add_party(Party::new().did(text));
+        assert_eq!(
+            json_of(&v)["parties"][0]["did"],
+            json!(text),
+            "{text} is written as given"
+        );
+    }
+    for text in [
+        "",
+        "did",
+        "did:example",
+        "did:example:",
+        "did::123",
+        "did:Example:123",
+        "DID:example:123",
+        "example:123",
+        "did:example:abc:",
+        "did:example:%4",
+        "did:example:%zz",
+        "did:example:a b",
+        "did:example:123#key-1",
+        "did:example:123/path",
+        "did:example:123?service=files",
+    ] {
+        let mut v = base();
+        v.add_party(Party::new().name("Alice"));
+        v.add_party(Party::new().did(text));
+        assert_eq!(
+            v.to_json(),
+            Err(WriteError::BadDid {
+                path: "/parties/1".into()
+            }),
+            "{text:?}"
         );
     }
 }
@@ -1173,7 +2031,7 @@ fn no_placeholder_is_made_of_the_other_types() {
 #[test]
 fn each_body_kind_is_written_with_its_encoding_and_round_trips() {
     let bytes = vec![0, 1, 2, 250, 251, 255];
-    let mut v = base();
+    let mut v = in_a_session();
     for body in [
         Body::Bytes(bytes.clone()),
         Body::Text("Good day!".into()),
@@ -1209,7 +2067,7 @@ fn each_body_kind_is_written_with_its_encoding_and_round_trips() {
 
 #[test]
 fn one_hash_is_written_as_a_string_and_several_as_an_array() {
-    let mut v = base();
+    let mut v = in_a_session();
     v.add_dialog(Dialog::recording(external("https://example.com/a.mp3")));
     v.add_dialog(Dialog::recording(Content::External {
         url: "https://example.com/b.mp3".into(),
@@ -1243,7 +2101,7 @@ fn external_content_needs_an_https_url_with_a_host_and_a_hash() {
             },
         ),
     ] {
-        let mut v = base();
+        let mut v = in_a_session();
         v.add_dialog(Dialog::recording(content));
         assert_eq!(
             v.to_json(),
@@ -1257,7 +2115,7 @@ fn external_content_needs_an_https_url_with_a_host_and_a_hash() {
 
 #[test]
 fn an_https_scheme_in_capitals_is_accepted_and_written_as_given() {
-    let mut v = base();
+    let mut v = in_a_session();
     v.add_dialog(Dialog::recording(external("HTTPS://example.com/a.mp3")));
     assert_eq!(
         json_of(&v)["dialog"][0]["url"],
@@ -1317,7 +2175,7 @@ fn a_malformed_hash_algorithm_or_digest_is_refused() {
     );
 }
 
-/// core-04 2.2: an algorithm name has no hyphen and a hyphen follows it,
+/// core-05 2.2: an algorithm name has no hyphen and a hyphen follows it,
 /// so the first hyphen ends it, and a digest may hold hyphens of its own.
 #[test]
 fn a_hash_reads_back_as_the_algorithm_and_digest_it_was_made_with() {
@@ -1355,20 +2213,15 @@ fn a_hash_reads_back_as_the_algorithm_and_digest_it_was_made_with() {
 
 #[test]
 fn absent_content_is_refused_outside_a_redaction_or_placeholder() {
-    let mut text = base();
+    let mut text = in_a_session();
     text.add_dialog(Dialog::new(DialogType::Text));
-    let mut recording = base();
+    let mut recording = in_a_session();
     recording.add_dialog(Dialog::recording(Content::Absent).start(date(CREATED)));
     let mut attachment = with_two_parties_and_a_recording();
-    attachment.add_attachment(Attachment::new(
-        date(CREATED),
-        PartyIndex::new(0),
-        DialogIndex::new(0),
-        Content::Absent,
-    ));
+    attachment.add_attachment(Attachment::new(date(CREATED), P0, D0, Content::Absent));
     let mut analysis = base();
     analysis.add_analysis(Analysis::new("summary", "Example", Content::Absent));
-    let mut hash_only = base();
+    let mut hash_only = in_a_session();
     hash_only.add_dialog(Dialog::recording(Content::HashOnly(vec![sha512(&[1])])));
     for (case, mut v, path) in [
         ("text", text, "/dialog/0"),
@@ -1382,15 +2235,15 @@ fn absent_content_is_refused_outside_a_redaction_or_placeholder() {
             Err(WriteError::BadContent { path: path.into() }),
             "{case}"
         );
-        v.set_redacted_without_prior("PII Redaction");
-        written(&v).unwrap_or_else(|_| panic!("{case} in a redacted vCon is refused"));
+        v.set_redacted_from_without_prior(pii());
+        written(&v).unwrap_or_else(|e| panic!("{case} in a redacted vCon is refused: {e}"));
     }
 }
 
 #[test]
 fn a_hash_only_list_must_hold_a_hash() {
-    let mut v = base();
-    v.set_redacted_without_prior("PII Redaction");
+    let mut v = in_a_session();
+    v.set_redacted_from_without_prior(pii());
     v.add_dialog(Dialog::recording(Content::HashOnly(vec![])));
     assert_eq!(
         v.to_json(),
@@ -1404,14 +2257,14 @@ fn a_hash_only_list_must_hold_a_hash() {
 // --- WRT-8: links ---
 
 #[test]
-fn amended_and_redacted_are_never_both_written() {
+fn amended_from_and_redacted_from_are_never_both_written() {
     let mut v = base();
-    v.set_amended(Reference::by_uuid(prior()));
-    v.set_redacted_without_prior("PII Redaction");
+    v.set_amended_from(Reference::by_uuid(prior()));
+    v.set_redacted_from_without_prior(pii());
     assert_eq!(
         v.to_json(),
         Err(WriteError::BothLinks),
-        "amended and redacted together are refused"
+        "amended_from and redacted_from together are refused"
     );
 }
 
@@ -1432,18 +2285,18 @@ fn a_reference_url_needs_https_and_a_hash() {
         ),
     ] {
         let mut amended = base();
-        amended.set_amended(reference.clone());
+        amended.set_amended_from(reference.clone());
         assert_eq!(
             amended.to_json(),
             Err(WriteError::BadReference),
-            "amended: {case} is refused"
+            "amended_from: {case} is refused"
         );
         let mut redacted = base();
-        redacted.set_redacted("PII Redaction", reference.clone());
+        redacted.set_redacted_from(pii(), reference.clone());
         assert_eq!(
             redacted.to_json(),
             Err(WriteError::BadReference),
-            "redacted: {case} is refused"
+            "redacted_from: {case} is refused"
         );
     }
 }
@@ -1451,39 +2304,88 @@ fn a_reference_url_needs_https_and_a_hash() {
 #[test]
 fn each_reference_shape_is_written() {
     let mut by_url = base();
-    by_url.set_amended(Reference::by_url(
+    by_url.set_amended_from(Reference::by_url(
         "https://example.com/prior.vcon",
         vec![sha512(&[1, 2, 3])],
     ));
     assert_eq!(
-        json_of(&by_url)["amended"],
+        json_of(&by_url)["amended_from"],
         json!({"url": "https://example.com/prior.vcon", "content_hash": "sha512-AQID"}),
         "a url reference is written with its hash"
     );
     let mut unavailable = base();
-    unavailable.set_redacted_without_prior("PII Redaction");
+    unavailable.set_redacted_from_without_prior(RedactionType::FinIdNum);
     assert_eq!(
-        json_of(&unavailable)["redacted"],
-        json!({"type": "PII Redaction"}),
+        json_of(&unavailable)["redacted_from"],
+        json!({"type": "FIN_ID_NUM"}),
         "a redaction without a prior holds only its type"
     );
+    let mut both = base();
+    both.set_redacted_from(
+        RedactionType::LocInfo,
+        Reference::by_url("https://example.com/prior.vcon", vec![sha512(&[1, 2, 3])]),
+    );
+    assert_eq!(
+        json_of(&both)["redacted_from"],
+        json!({"type": "LOC_INFO", "url": "https://example.com/prior.vcon",
+               "content_hash": "sha512-AQID"}),
+        "a redaction that names the prior by url"
+    );
+}
+
+/// core-05 4.8.2: the redaction types, each spelled as the draft spells it.
+#[test]
+fn every_redaction_type_is_spelled_as_the_draft_spells_it() {
+    for (kind, text) in [
+        (RedactionType::GovtIdNum, "GOVT_ID_NUM"),
+        (RedactionType::FinIdNum, "FIN_ID_NUM"),
+        (RedactionType::MedIdNum, "MED_ID_NUM"),
+        (RedactionType::Biometric, "BIOMETRIC"),
+        (RedactionType::AuthData, "AUTH_DATA"),
+        (RedactionType::ContactInfo, "CONTACT_INFO"),
+        (RedactionType::LocInfo, "LOC_INFO"),
+        (RedactionType::EmplInfo, "EMPL_INFO"),
+        (RedactionType::BeliefInfo, "BELIEF_INFO"),
+        (RedactionType::Unspecified, "UNSPECIFIED"),
+    ] {
+        assert_eq!(kind.as_str(), text, "the type as written");
+        assert_eq!(kind.to_string(), text, "and as displayed");
+        assert_eq!(
+            RedactionType::from_token(text),
+            Some(kind.clone()),
+            "{text} read back"
+        );
+        let mut v = base();
+        v.set_redacted_from_without_prior(kind);
+        assert_eq!(
+            json_of(&v)["redacted_from"]["type"],
+            json!(text),
+            "{text} in the Redacted_from Object"
+        );
+    }
+    assert_eq!(
+        RedactionType::from_token("contact_info"),
+        None,
+        "the tokens are in upper case"
+    );
+    assert_eq!(pii().as_str(), "PII Redaction", "another value, as given");
 }
 
 #[test]
 fn a_link_to_the_vcons_own_uuid_is_refused() {
     let mut amended = base();
-    amended.set_amended(Reference::by_uuid(id()));
+    amended.set_amended_from(Reference::by_uuid(id()));
     assert_eq!(
         amended.to_json(),
         Err(WriteError::SameUuid),
-        "an amended link to the vCon's own uuid is refused"
+        "an amended_from link to the vCon's own uuid is refused"
     );
     let mut redacted = base();
-    redacted.set_redacted("PII Redaction", Reference::by_uuid(id()));
+    redacted.set_redacted_from(pii(), Reference::by_uuid(id()));
     assert_eq!(
         redacted.to_json(),
         Err(WriteError::SameUuid),
-        "a redacted link to the vCon's own uuid is refused"
+        "a redacted_from link to the vCon's own uuid is refused"
     );
 }
 
@@ -1510,17 +2412,17 @@ fn amend_copies_the_prior_vcon_under_a_new_uuid_and_links_it() {
         "the amended copy has the new uuid"
     );
     assert_eq!(
-        out["amended"],
+        out["amended_from"],
         json!({"uuid": ID}),
-        "the amended link names the prior vCon"
+        "the amended_from link names the prior vCon"
     );
-    let mut expected = without(before.clone(), &["uuid", "amended"]);
+    let mut expected = without(before.clone(), &["uuid", "amended_from"]);
     expected["dialog"]
         .as_array_mut()
         .expect("dialog")
         .push(json!({"type": "text", "mediatype": "text/plain", "body": "Hi", "encoding": "none"}));
     assert_eq!(
-        without(out, &["uuid", "amended"]),
+        without(out, &["uuid", "amended_from"]),
         expected,
         "the copy holds the prior content and the new dialog"
     );
@@ -1530,44 +2432,38 @@ fn amend_copies_the_prior_vcon_under_a_new_uuid_and_links_it() {
 #[test]
 fn redact_copies_the_prior_vcon_and_links_it_with_its_type() {
     let original = golden_a();
-    let new = Vcon::redact(
-        &original,
-        prior(),
-        "PII Redaction",
-        Reference::by_uuid(id()),
-    )
-    .expect("redacted");
+    let new = Vcon::redact(&original, prior(), pii(), Reference::by_uuid(id())).expect("redacted");
     let out = json_of(&new);
     assert_eq!(
-        out["redacted"],
+        out["redacted_from"],
         json!({"uuid": ID, "type": "PII Redaction"}),
-        "the redacted link names the prior vCon and the kind"
+        "the redacted_from link names the prior vCon and the type"
     );
     assert!(
-        out.get("amended").is_none(),
-        "the prior's amended link is not copied"
+        out.get("amended_from").is_none(),
+        "the prior's amended_from link is not copied"
     );
     assert_eq!(
-        without(out, &["uuid", "redacted"]),
-        without(json_of(&original), &["uuid", "amended"]),
+        without(out, &["uuid", "redacted_from"]),
+        without(json_of(&original), &["uuid", "amended_from"]),
         "the redacted copy holds the prior content"
     );
 }
 
 #[test]
-fn amend_drops_a_redacted_link_the_prior_had() {
+fn amend_drops_a_redacted_from_link_the_prior_had() {
     let mut prior_redaction = base();
-    prior_redaction.set_redacted_without_prior("PII Redaction");
+    prior_redaction.set_redacted_from_without_prior(pii());
     let new = Vcon::amend(&prior_redaction, prior(), Reference::by_uuid(id())).expect("amended");
     let out = json_of(&new);
     assert!(
-        out.get("redacted").is_none(),
-        "the prior redacted link is not copied"
+        out.get("redacted_from").is_none(),
+        "the prior redacted_from link is not copied"
     );
     assert_eq!(
-        out["amended"],
+        out["amended_from"],
         json!({"uuid": ID}),
-        "the amended link names the prior vCon"
+        "the amended_from link names the prior vCon"
     );
 }
 
@@ -1580,13 +2476,7 @@ fn a_new_version_under_the_prior_uuid_is_refused() {
         "amend under the prior uuid is refused"
     );
     assert_eq!(
-        Vcon::redact(
-            &original,
-            id(),
-            "PII Redaction",
-            Reference::by_uuid(prior())
-        )
-        .err(),
+        Vcon::redact(&original, id(), pii(), Reference::by_uuid(prior())).err(),
         Some(WriteError::SameUuid),
         "redact under the prior uuid is refused"
     );
@@ -1595,7 +2485,7 @@ fn a_new_version_under_the_prior_uuid_is_refused() {
 #[test]
 fn a_removed_party_attachment_or_analysis_leaves_an_empty_object() {
     let mut v = golden_a();
-    v.remove_party(PartyIndex::new(0)).expect("party");
+    v.remove_party(P0).expect("party");
     v.remove_attachment(AttachmentIndex::new(0))
         .expect("attachment");
     v.remove_analysis(AnalysisIndex::new(0)).expect("analysis");
@@ -1621,39 +2511,55 @@ fn a_removed_party_attachment_or_analysis_leaves_an_empty_object() {
         "a removed analysis leaves an empty object"
     );
     assert_eq!(
-        out["dialog"], before["dialog"],
+        (&out["dialog"], &out["sessions"], &out["events"]),
+        (&before["dialog"], &before["sessions"], &before["events"]),
         "indices to party 0 still written"
     );
 }
 
+/// core-05 4.5.1 and section 5: a removed dialog leaves the empty Dialog
+/// Object, whatever its type was, so that no index moves.
 #[test]
-fn a_removed_dialog_leaves_a_placeholder_of_its_own_type() {
+fn a_removed_dialog_leaves_the_empty_dialog_object() {
     let mut v = golden_b();
     for i in 0..5 {
         v.remove_dialog(DialogIndex::new(i)).expect("dialog");
     }
     assert_eq!(
-        json_of(&v)["dialog"],
-        json!([
-            {"type": "recording"},
-            {"type": "recording-set"},
-            {"type": "incomplete", "disposition": "no-answer"},
-            {"type": "transfer"},
-            {"type": "recording"}
-        ]),
-        "each removed dialog leaves a placeholder of its own type"
+        v.to_json(),
+        Err(WriteError::NotARecording {
+            path: "/events/2/dialog".into()
+        }),
+        "a channel-contributors event still names the recording that was removed"
+    );
+    v.remove_event(EventIndex::new(2)).expect("event");
+    let out = json_of(&v);
+    assert_eq!(
+        out["dialog"],
+        json!([{}, {}, {}, {}, {}]),
+        "each removed dialog leaves an empty object"
+    );
+    assert_eq!(
+        out["sessions"][0]["dialog"],
+        json!([0, 1]),
+        "the session still names the positions"
+    );
+    assert_eq!(
+        out["extensions"],
+        json!(["ext_c", "ext_d"]),
+        "ext_d is still used by a session reference and an event"
     );
 }
 
 #[test]
-fn a_removed_text_dialog_is_written_in_a_vcon_that_is_not_redacted() {
-    let mut v = base();
+fn a_removed_dialog_is_written_in_a_vcon_that_is_not_redacted() {
+    let mut v = in_a_session();
     v.add_dialog(minimal(DialogType::Text));
-    v.remove_dialog(DialogIndex::new(0)).expect("dialog");
+    v.remove_dialog(D0).expect("dialog");
     assert_eq!(
         json_of(&v)["dialog"],
-        json!([{"type": "text"}]),
-        "a removed text dialog leaves its type"
+        json!([{}]),
+        "a removed dialog needs no redacted_from"
     );
 }
 
@@ -1686,29 +2592,33 @@ fn removing_or_replacing_an_entry_that_does_not_exist_is_refused() {
         "remove_analysis out of range is refused"
     );
     assert_eq!(
+        v.remove_event(EventIndex::new(2)),
+        unknown("/events/2"),
+        "remove_event out of range is refused"
+    );
+    assert_eq!(
         v.replace_party(PartyIndex::new(2), Party::new()),
         unknown("/parties/2"),
         "replace_party out of range is refused"
     );
     assert_eq!(
-        v.replace_dialog(DialogIndex::new(2), minimal(DialogType::Transfer)),
+        v.replace_dialog(DialogIndex::new(2), Dialog::empty()),
         unknown("/dialog/2"),
         "replace_dialog out of range is refused"
     );
-    let attachment = Attachment::new(
-        date(CREATED),
-        PartyIndex::new(0),
-        DialogIndex::new(0),
-        external("https://example.com/x.pdf"),
+    assert_eq!(
+        v.replace_session(SessionIndex::new(1), Session::new()),
+        unknown("/sessions/1"),
+        "replace_session out of range is refused"
     );
+    let attachment = Attachment::new(date(CREATED), P0, D0, external("https://example.com/x.pdf"));
     assert_eq!(
         v.replace_attachment(AttachmentIndex::new(1), attachment),
         unknown("/attachments/1"),
         "replace_attachment out of range is refused"
     );
-    let analysis = Analysis::new("summary", "Example", external("https://example.com/s.json"));
     assert_eq!(
-        v.replace_analysis(AnalysisIndex::new(1), analysis),
+        v.replace_analysis(AnalysisIndex::new(1), summary()),
         unknown("/analysis/1"),
         "replace_analysis out of range is refused"
     );
@@ -1718,15 +2628,15 @@ fn removing_or_replacing_an_entry_that_does_not_exist_is_refused() {
 #[test]
 fn a_replaced_entry_is_written_in_its_place() {
     let mut v = golden_a();
-    v.replace_party(PartyIndex::new(1), Party::new().name("Robert"))
+    v.replace_party(P1, Party::new().name("Robert"))
         .expect("party");
-    v.replace_dialog(DialogIndex::new(1), minimal(DialogType::Transfer))
+    v.replace_dialog(DialogIndex::new(1), minimal(DialogType::Incomplete))
         .expect("dialog");
     v.replace_attachment(
         AttachmentIndex::new(0),
         Attachment::new(
             date(CREATED),
-            PartyIndex::new(1),
+            P1,
             DialogIndex::new(1),
             external("https://example.com/x.pdf"),
         ),
@@ -1745,7 +2655,7 @@ fn a_replaced_entry_is_written_in_its_place() {
     );
     assert_eq!(
         out["dialog"][1],
-        json!({"type": "transfer"}),
+        json!({"type": "incomplete", "disposition": "failed"}),
         "the replaced dialog is written in its place"
     );
     assert_eq!(
@@ -1815,33 +2725,204 @@ fn inspect_refuses_a_critical_extension_the_reader_does_not_support() {
     );
 }
 
+/// core-05 4.1.3: every extension a vCon uses is listed. A member or a
+/// type is set with its extension's name, so the list cannot miss one.
+#[test]
+fn the_extension_of_every_member_and_type_used_is_listed_once() {
+    let mut v = base();
+    v.use_extension("listed_first");
+    let p = v.add_party(
+        Party::new()
+            .set_member("on_party", "example_role", json!("agent"))
+            .expect("member"),
+    );
+    let d = v.add_dialog(
+        Dialog::extension("dialog_type", "example-whiteboard")
+            .expect("a type")
+            .set_member("on_dialog", "example_flag", json!(true))
+            .expect("member"),
+    );
+    let s = v.add_session(
+        Session::new()
+            .sessions(vec![
+                SessionReference::extension("relation", "example-replay", S0)
+                    .expect("a relation")
+                    .set_member("on_reference", "example_why", json!("audit"))
+                    .expect("member"),
+            ])
+            .set_member("on_session", "example_room", json!("blue"))
+            .expect("member"),
+    );
+    v.add_event(
+        Event::extension(
+            "event_type",
+            "tool-call",
+            date(CREATED),
+            vec![s],
+            None,
+            None,
+        )
+        .expect("a type")
+        .set_member("on_event", "tool_name", json!("lookup"))
+        .expect("member"),
+    );
+    v.add_analysis(
+        summary()
+            .set_member("on_analysis", "example_model", json!("m1"))
+            .expect("member"),
+    );
+    v.add_attachment(
+        Attachment::new(date(CREATED), p, d, external("https://example.com/x.pdf"))
+            .set_member("on_attachment", "example_pages", json!(3))
+            .expect("member"),
+    );
+    v.set_member("at_the_top", "example_queue", json!("billing"))
+        .expect("member");
+    // A second member and a second type of extensions already used.
+    v.set_member("on_party", "example_other", json!(1))
+        .expect("member");
+    v.add_dialog(Dialog::extension("dialog_type", "example-poll").expect("a type"));
+    assert_eq!(
+        json_of(&v)["extensions"],
+        json!([
+            "listed_first",
+            "at_the_top",
+            "on_party",
+            "on_session",
+            "relation",
+            "on_reference",
+            "event_type",
+            "on_event",
+            "dialog_type",
+            "on_dialog",
+            "on_analysis",
+            "on_attachment"
+        ]),
+        "use_extension's names, then each extension once in the order its objects are written"
+    );
+}
+
+#[test]
+fn a_member_set_again_takes_the_extension_it_was_last_given() {
+    let mut v = base();
+    v.set_member("first_ext", "example_queue", json!(1))
+        .expect("member");
+    v.set_member("second_ext", "example_queue", json!(2))
+        .expect("member");
+    let out = json_of(&v);
+    assert_eq!(
+        (&out["extensions"], &out["example_queue"]),
+        (&json!(["second_ext"]), &json!(2)),
+        "the member belongs to the extension named last"
+    );
+}
+
+#[test]
+fn a_removed_object_no_longer_lists_its_extension() {
+    let mut v = in_a_session();
+    let p = v.add_party(
+        Party::new()
+            .set_member("on_party", "example_role", json!("agent"))
+            .expect("member"),
+    );
+    let d = v.add_dialog(Dialog::extension("dialog_type", "example-whiteboard").expect("a type"));
+    assert_eq!(
+        json_of(&v)["extensions"],
+        json!(["on_party", "dialog_type"]),
+        "both are used"
+    );
+    v.remove_party(p).expect("party");
+    v.remove_dialog(d).expect("dialog");
+    assert!(
+        json_of(&v).get("extensions").is_none(),
+        "nothing of either extension is left"
+    );
+}
+
+#[test]
+fn a_member_or_a_type_with_no_extension_name_is_refused() {
+    let none = Some(WriteError::NoExtensionName);
+    assert_eq!(
+        base().set_member("", "example_queue", json!(1)).err(),
+        none,
+        "top"
+    );
+    assert_eq!(
+        Party::new().set_member("", "example_role", json!(1)).err(),
+        none,
+        "party"
+    );
+    assert_eq!(
+        Session::new()
+            .set_member("", "example_room", json!(1))
+            .err(),
+        none,
+        "session"
+    );
+    assert_eq!(
+        SessionReference::new(S0, SessionRelation::Child)
+            .set_member("", "example_why", json!(1))
+            .err(),
+        none,
+        "session reference"
+    );
+    assert_eq!(
+        Event::party(PartyEvent::Join, date(CREATED), vec![S0], P0)
+            .set_member("", "example_level", json!(1))
+            .err(),
+        none,
+        "event"
+    );
+    assert_eq!(
+        Dialog::empty()
+            .set_member("", "example_flag", json!(1))
+            .err(),
+        none,
+        "dialog"
+    );
+    assert_eq!(
+        Attachment::new(date(CREATED), P0, D0, Content::Absent)
+            .set_member("", "example_pages", json!(1))
+            .err(),
+        none,
+        "attachment"
+    );
+    assert_eq!(
+        summary().set_member("", "example_model", json!(1)).err(),
+        none,
+        "analysis"
+    );
+    assert_eq!(
+        Dialog::extension("", "example-whiteboard").err(),
+        none,
+        "dialog type"
+    );
+    assert_eq!(
+        SessionReference::extension("", "example-replay", S0).err(),
+        none,
+        "session relation"
+    );
+}
+
 // --- Party: civicaddress ---
 
-/// core-04 4.2.9 lists the Civicaddress members in an order; they are
+/// core-05 4.4.9 lists the Civicaddress members in an order; they are
 /// written in that order, not in the order they were set.
 #[test]
 fn a_civic_address_is_written_in_the_drafts_order_whatever_order_it_was_set_in() {
     let mut v = base();
     v.add_party(Party::new().civicaddress(CivicAddress::new().pc("94000").a1("CA").country("US")));
-    let text = String::from_utf8(v.to_json().expect("written")).expect("UTF-8");
     assert!(
-        text.contains(r#""civicaddress":{"country":"US","a1":"CA","pc":"94000"}"#),
+        text_of(&v).contains(r#""civicaddress":{"country":"US","a1":"CA","pc":"94000"}"#),
         "the civicaddress members in the draft's order"
     );
 }
 
-// --- WRT-20: an inline attachment's mediatype ---
+// --- WRT-20: attachments (core-05 4.6) ---
 
 #[test]
 fn an_inline_attachment_needs_a_mediatype_and_an_external_one_does_not() {
-    let attachment = |content| {
-        Attachment::new(
-            date(CREATED),
-            PartyIndex::new(0),
-            DialogIndex::new(0),
-            content,
-        )
-    };
+    let attachment = |content| Attachment::new(date(CREATED), P0, D0, content);
     let mut without = with_two_parties_and_a_recording();
     without.add_attachment(attachment(Content::Inline(Body::Text("notes".into()))));
     assert_eq!(
@@ -1876,6 +2957,74 @@ fn external_content() -> Content {
     external("https://example.com/x.pdf")
 }
 
+/// core-05 4.6.4: an attachment has a dialog, a session, or both.
+#[test]
+fn an_attachment_relates_to_a_dialog_a_session_or_both() {
+    let of_sessions =
+        |sessions| Attachment::of_sessions(date(CREATED), P0, sessions, external_content());
+    let mut neither = with_two_parties_and_a_recording();
+    neither.add_attachment(of_sessions(Vec::new()));
+    assert_eq!(
+        neither.to_json(),
+        Err(WriteError::MissingParameter {
+            path: "/attachments/0".into(),
+            name: "session"
+        }),
+        "an attachment of no session and no dialog is refused"
+    );
+    let mut v = with_two_parties_and_a_recording();
+    v.add_attachment(of_sessions(vec![S0]));
+    v.add_attachment(of_sessions(Vec::new()).dialog(D0));
+    v.add_attachment(of_sessions(vec![S0]).dialog(D0));
+    let out = json_of(&v);
+    let members = |i: usize| {
+        let a = &out["attachments"][i];
+        (a.get("dialog").cloned(), a.get("session").cloned())
+    };
+    assert_eq!(members(0), (None, Some(json!(0))), "of a session only");
+    assert_eq!(
+        members(1),
+        (Some(json!(0)), None),
+        "of a dialog only: an empty list of sessions is not written"
+    );
+    assert_eq!(members(2), (Some(json!(0)), Some(json!(0))), "of both");
+}
+
+// --- WRT-25: analysis (core-05 4.7) ---
+
+/// core-05 4.7.5: an Analysis Object does not reference itself.
+#[test]
+fn an_analysis_that_names_itself_is_refused() {
+    let own = |path: &str| {
+        Err(WriteError::SelfReference {
+            path: path.to_owned(),
+        })
+    };
+    let mut alone = base();
+    alone.add_analysis(summary().analyses(vec![AnalysisIndex::new(0)]));
+    assert_eq!(
+        alone.to_json(),
+        own("/analysis/0/analysis"),
+        "its own index"
+    );
+    let mut among = base();
+    let transcript = among.add_analysis(summary());
+    among.add_analysis(summary().analyses(vec![transcript, AnalysisIndex::new(1)]));
+    assert_eq!(
+        among.to_json(),
+        own("/analysis/1/analysis"),
+        "its own index among others"
+    );
+    let mut other = base();
+    let transcript = other.add_analysis(summary());
+    other.add_analysis(summary().analyses(vec![transcript]));
+    assert_eq!(
+        json_of(&other)["analysis"][1]["analysis"],
+        json!(0),
+        "an analysis of another analysis is written"
+    );
+}
+
 // --- Common traits (Rust API Guidelines C-COMMON-TRAITS, C-GOOD-ERR) ---
 
 /// A WriteError goes into a `Box<dyn Error + Send + Sync>`, so a caller can
@@ -1895,30 +3044,31 @@ fn a_write_error_is_an_error_that_crosses_threads() {
 
 #[test]
 fn every_refusal_says_what_is_wrong_in_lower_case_without_a_full_stop() {
+    let at = |path: &str| path.to_owned();
     let cases = [
         (
             WriteError::UnknownIndex {
-                path: "/dialog/0/parties/1".into(),
+                path: at("/dialog/0/parties/1"),
             },
             "the index at /dialog/0/parties/1 refers to no entry",
         ),
         (
             WriteError::MissingParameter {
-                path: "/dialog/1".into(),
-                name: "recordings",
+                path: at("/dialog/1"),
+                name: "disposition",
             },
-            "/dialog/1 lacks recordings, which its type requires",
+            "/dialog/1 lacks disposition, which its type requires",
         ),
         (
             WriteError::ForbiddenParameter {
-                path: "/dialog/1".into(),
-                name: "parties",
+                path: at("/dialog/1"),
+                name: "mediatype",
             },
-            "/dialog/1 has parties, which its type does not allow",
+            "/dialog/1 has mediatype, which its type does not allow",
         ),
         (
             WriteError::BadContent {
-                path: "/attachments/0".into(),
+                path: at("/attachments/0"),
             },
             "the content of /attachments/0 cannot be written there",
         ),
@@ -1932,7 +3082,50 @@ fn every_refusal_says_what_is_wrong_in_lower_case_without_a_full_stop() {
             WriteError::BadReference,
             "a reference to a prior vCon is incomplete or its url is not https",
         ),
-        (WriteError::BothLinks, "both amended and redacted are set"),
+        (
+            WriteError::BothLinks,
+            "both amended_from and redacted_from are set",
+        ),
+        (
+            WriteError::NoSession,
+            "the vCon has a dialog or an event and no session",
+        ),
+        (
+            WriteError::NotARecording {
+                path: at("/events/0/dialog"),
+            },
+            "the dialog at /events/0/dialog is not a recording",
+        ),
+        (
+            WriteError::BadChannel {
+                path: at("/events/0/channel"),
+            },
+            "the channel at /events/0/channel is not one the recording has",
+        ),
+        (
+            WriteError::BadSessionIds {
+                path: at("/dialog/0/session_id"),
+            },
+            "the session ids at /dialog/0/session_id do not follow the shape of the dialog's parties",
+        ),
+        (
+            WriteError::SelfReference {
+                path: at("/analysis/0/analysis"),
+            },
+            "the analysis at /analysis/0/analysis names itself",
+        ),
+        (
+            WriteError::BadMediatype {
+                path: at("/dialog/0"),
+            },
+            "the mediatype of /dialog/0 is not a type, a slash and a subtype",
+        ),
+        (
+            WriteError::BadDid {
+                path: at("/parties/0"),
+            },
+            "the did of /parties/0 is not a DID",
+        ),
         (
             WriteError::SameUuid,
             "a vCon refers to a vCon with its own uuid",
@@ -1942,8 +3135,12 @@ fn every_refusal_says_what_is_wrong_in_lower_case_without_a_full_stop() {
             "the member name uuid is reserved",
         ),
         (
-            WriteError::NoPlaceholder(DialogType::Text),
-            "no placeholder is made of type text",
+            WriteError::CoreValue("text".into()),
+            "the value \"text\" is empty or one the draft defines, not an extension's",
+        ),
+        (
+            WriteError::NoExtensionName,
+            "a member or a value of an extension has no extension name",
         ),
         (
             WriteError::TooDeep,
@@ -1982,13 +3179,20 @@ fn the_text_types_display_as_they_are_written() {
     ] {
         assert_eq!(d.to_string(), d.as_str(), "{d:?} displays as written");
     }
+    for (_, kind, _) in PARTY_EVENTS {
+        assert_eq!(
+            kind.to_string(),
+            kind.as_str(),
+            "{kind:?} displays as written"
+        );
+    }
 }
 
 // --- WRT-17: durations ---
 
 #[test]
 fn a_whole_duration_has_no_decimal_point_and_a_fractional_one_has_one() {
-    let mut v = base();
+    let mut v = in_a_session();
     for duration in [
         Duration::try_from_secs(2).expect("2"),
         Duration::try_from_secs_f64(2.0).expect("2.0"),
@@ -1997,16 +3201,15 @@ fn a_whole_duration_has_no_decimal_point_and_a_fractional_one_has_one() {
         Duration::try_from_secs_f64(0.0).expect("0.0"),
     ] {
         v.add_dialog(minimal(DialogType::Incomplete).duration(duration));
+        v.add_session(Session::new().duration(duration));
     }
-    let text = String::from_utf8(v.to_json().expect("written")).expect("UTF-8");
-    for written in [
-        r#"{"type":"incomplete","duration":2,"disposition":"failed"}"#,
-        r#"{"type":"incomplete","duration":2.0,"disposition":"failed"}"#,
-        r#"{"type":"incomplete","duration":33.12,"disposition":"failed"}"#,
-        r#"{"type":"incomplete","duration":9007199254740991,"disposition":"failed"}"#,
-        r#"{"type":"incomplete","duration":0.0,"disposition":"failed"}"#,
-    ] {
-        assert!(text.contains(written), "{written} is written");
+    let text = text_of(&v);
+    for number in ["2", "2.0", "33.12", "9007199254740991", "0.0"] {
+        let dialog =
+            format!(r#"{{"type":"incomplete","duration":{number},"disposition":"failed"}}"#);
+        assert!(text.contains(&dialog), "{dialog} is written");
+        let session = format!(r#"{{"duration":{number}}}"#);
+        assert!(text.contains(&session), "{session} is written");
     }
 }
 
@@ -2037,12 +3240,17 @@ const TOP: &[&str] = &[
     "created_at",
     "updated_at",
     "subject",
-    "redacted",
-    "amended",
+    "redacted_from",
+    "amended_from",
+    "sessions",
     "parties",
+    "events",
     "dialog",
     "analysis",
     "attachments",
+    "redacted_strings",
+    "redacted",
+    "amended",
     "payload",
     "signatures",
     "ciphertext",
@@ -2063,14 +3271,23 @@ const PARTY: &[&str] = &[
     "org",
     "dept",
 ];
+const SESSION: &[&str] = &[
+    "start",
+    "duration",
+    "parties",
+    "originator",
+    "session_id",
+    "sessions",
+    "dialog",
+];
+const SESSION_REFERENCE: &[&str] = &["session", "type", "description"];
+/// The members of a Dialog Object in core-05, then those 0.4.0 had and
+/// core-05 removed (Appendix A.1), which no extension takes either.
 const DIALOG: &[&str] = &[
     "type",
     "start",
     "duration",
     "parties",
-    "originator",
-    "recordings",
-    "recording_set",
     "mediatype",
     "filename",
     "body",
@@ -2079,6 +3296,12 @@ const DIALOG: &[&str] = &[
     "content_hash",
     "disposition",
     "session_id",
+    "application",
+    "message_id",
+    "redacted_segments",
+    "originator",
+    "recordings",
+    "recording_set",
     "party_history",
     "transferee",
     "transferor",
@@ -2086,14 +3309,13 @@ const DIALOG: &[&str] = &[
     "original",
     "consultation",
     "target_dialog",
-    "application",
-    "message_id",
 ];
 const ATTACHMENT: &[&str] = &[
     "purpose",
     "start",
     "party",
     "dialog",
+    "session",
     "mediatype",
     "filename",
     "body",
@@ -2104,7 +3326,9 @@ const ATTACHMENT: &[&str] = &[
 const ANALYSIS: &[&str] = &[
     "type",
     "dialog",
+    "sessions",
     "attachment",
+    "analysis",
     "mediatype",
     "filename",
     "vendor",
@@ -2124,36 +3348,47 @@ fn refused(name: &str) -> WriteError {
 fn an_extension_member_may_not_take_a_name_the_draft_reserves() {
     for name in TOP.iter().chain(&RESERVED) {
         assert_eq!(
-            base().set_member(name, json!(1)),
+            base().set_member("example", name, json!(1)),
             Err(refused(name)),
             "top {name}"
         );
     }
     for name in PARTY.iter().chain(&RESERVED) {
         assert_eq!(
-            Party::new().set_member(name, json!(1)).err(),
+            Party::new().set_member("example", name, json!(1)).err(),
             Some(refused(name)),
             "party {name}"
         );
     }
+    for name in SESSION.iter().chain(&RESERVED) {
+        assert_eq!(
+            Session::new().set_member("example", name, json!(1)).err(),
+            Some(refused(name)),
+            "session {name}"
+        );
+    }
+    for name in SESSION_REFERENCE.iter().chain(&RESERVED) {
+        assert_eq!(
+            SessionReference::new(S0, SessionRelation::Child)
+                .set_member("example", name, json!(1))
+                .err(),
+            Some(refused(name)),
+            "session reference {name}"
+        );
+    }
     for name in DIALOG.iter().chain(&RESERVED) {
         assert_eq!(
-            Dialog::transfer().set_member(name, json!(1)).err(),
+            Dialog::new(DialogType::Recording)
+                .set_member("example", name, json!(1))
+                .err(),
             Some(refused(name)),
             "dialog {name}"
         );
     }
-    let attachment = || {
-        Attachment::new(
-            date(CREATED),
-            PartyIndex::new(0),
-            DialogIndex::new(0),
-            Content::Absent,
-        )
-    };
+    let attachment = || Attachment::new(date(CREATED), P0, D0, Content::Absent);
     for name in ATTACHMENT.iter().chain(&RESERVED) {
         assert_eq!(
-            attachment().set_member(name, json!(1)).err(),
+            attachment().set_member("example", name, json!(1)).err(),
             Some(refused(name)),
             "attachment {name}"
         );
@@ -2161,7 +3396,7 @@ fn an_extension_member_may_not_take_a_name_the_draft_reserves() {
     for name in ANALYSIS.iter().chain(&RESERVED) {
         assert_eq!(
             Analysis::new("summary", "Example", Content::Absent)
-                .set_member(name, json!(1))
+                .set_member("example", name, json!(1))
                 .err(),
             Some(refused(name)),
             "analysis {name}"
@@ -2172,11 +3407,12 @@ fn an_extension_member_may_not_take_a_name_the_draft_reserves() {
 #[test]
 fn a_name_another_object_reserves_is_allowed_where_it_is_not_reserved() {
     let party = Party::new()
-        .set_member("vendor", json!("x"))
+        .set_member("example", "vendor", json!("x"))
         .expect("vendor on a party");
     let mut v = base();
     v.add_party(party);
-    v.set_member("tel", json!("x")).expect("tel at the top");
+    v.set_member("example", "tel", json!("x"))
+        .expect("tel at the top");
     let out = json_of(&v);
     assert_eq!(
         (&out["parties"][0]["vendor"], &out["tel"]),
@@ -2188,12 +3424,11 @@ fn a_name_another_object_reserves_is_allowed_where_it_is_not_reserved() {
 #[test]
 fn a_member_set_again_is_written_once_in_its_first_place() {
     let mut v = base();
-    v.set_member("first", json!(1)).expect("member");
-    v.set_member("second", json!(2)).expect("member");
-    v.set_member("first", json!(3)).expect("member");
-    let text = String::from_utf8(v.to_json().expect("written")).expect("UTF-8");
+    v.set_member("example", "first", json!(1)).expect("member");
+    v.set_member("example", "second", json!(2)).expect("member");
+    v.set_member("example", "first", json!(3)).expect("member");
     assert!(
-        text.ends_with(r#""attachments":[],"first":3,"second":2}"#),
+        text_of(&v).ends_with(r#""attachments":[],"first":3,"second":2}"#),
         "a member set again keeps its first place"
     );
 }
@@ -2205,15 +3440,16 @@ fn every_closed_value_is_spelled_as_the_draft_spells_it() {
     let types: Vec<&str> = ALL_TYPES.iter().map(|t| t.as_str()).collect();
     assert_eq!(
         types,
-        [
-            "recording",
-            "recording-set",
-            "text",
-            "transfer",
-            "incomplete"
-        ],
+        ["recording", "text", "incomplete"],
         "every dialog type spelled as the draft spells it"
     );
+    for kind in ALL_TYPES {
+        assert_eq!(
+            DialogType::from_token(kind.as_str()),
+            Some(kind),
+            "{kind} read back"
+        );
+    }
     let dispositions = [
         (Disposition::NoAnswer, "no-answer"),
         (Disposition::Congestion, "congestion"),
@@ -2228,7 +3464,8 @@ fn every_closed_value_is_spelled_as_the_draft_spells_it() {
             text,
             "the disposition spelled as the draft spells it"
         );
-        let mut v = base();
+        assert_eq!(Disposition::from_token(text), Some(d), "{text} read back");
+        let mut v = in_a_session();
         v.add_dialog(Dialog::incomplete(d));
         assert_eq!(
             json_of(&v)["dialog"][0]["disposition"],
@@ -2239,49 +3476,13 @@ fn every_closed_value_is_spelled_as_the_draft_spells_it() {
 }
 
 #[test]
-fn every_party_event_is_written_and_key_events_carry_their_button() {
-    let events = [
-        (Event::Join, json!({"event": "join"})),
-        (Event::Drop, json!({"event": "drop"})),
-        (Event::Hold, json!({"event": "hold"})),
-        (Event::Unhold, json!({"event": "unhold"})),
-        (Event::Mute, json!({"event": "mute"})),
-        (Event::Unmute, json!({"event": "unmute"})),
-        (
-            Event::Keydown("5".into()),
-            json!({"event": "keydown", "button": "5"}),
-        ),
-        (
-            Event::Keyup("#".into()),
-            json!({"event": "keyup", "button": "#"}),
-        ),
-    ];
-    let mut v = with_two_parties_and_a_recording();
-    let history = events
-        .iter()
-        .map(|(e, _)| {
-            PartyHistory::new(PartyIndex::new(1), date("2022-06-21T17:53:27Z"), e.clone())
-        })
-        .collect();
-    v.add_dialog(minimal(DialogType::Recording).party_history(history));
-    let out = json_of(&v);
-    for (i, (_, expected)) in events.iter().enumerate() {
-        let mut want = json!({"party": 1, "time": "2022-06-21T17:53:27Z"});
-        for (k, val) in expected.as_object().expect("object") {
-            want[k] = val.clone();
-        }
-        assert_eq!(out["dialog"][1]["party_history"][i], want, "event {i}");
-    }
-}
-
-#[test]
 fn an_attachment_and_an_analysis_are_written_with_their_required_members() {
     let mut v = with_two_parties_and_a_recording();
     v.add_attachment(
         Attachment::new(
             date("2022-06-21T17:55:00Z"),
-            PartyIndex::new(1),
-            DialogIndex::new(0),
+            P1,
+            D0,
             Content::Inline(Body::Text("notes".into())),
         )
         .mediatype("text/plain"),

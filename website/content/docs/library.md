@@ -89,10 +89,16 @@ constructor takes what the draft requires, and the rest is checked when the
 vCon is written. `to_json` writes it unsigned and `to_gzip` gzipped;
 `vcon::read::inspect` reads back either, with the same uuid. The caller
 passes every uuid and time, so the output is the same on every run. This
-example is the one in the module's documentation, which runs as a doc test:
+example is the one in the module's documentation, which runs as a doc test.
+It is written for the release after 0.4.27, which writes the syntax of
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
+([below](#the-object-model-of-draft-05)); 0.4.27 has no `Session` and writes
+no `vcon` member:
 
 ```rust
-use vcon::write::{Channel, Content, ContentHash, Date, Dialog, Parties, Party, Vcon};
+use vcon::write::{
+    Channel, Content, ContentHash, Date, Dialog, Parties, Party, Session, Vcon,
+};
 
 let uuid = vcon::write::uuid_v8(1_655_833_980_000, 0x3e5, "vcon.example.com");
 let created: Date = "2022-06-21T13:53:00-04:00".parse().expect("an RFC 3339 date");
@@ -100,17 +106,19 @@ let mut v = Vcon::new(uuid, created);
 let alice = v.add_party(Party::new().name("Alice"));
 let bob = v.add_party(Party::new().name("Bob"));
 let hash = ContentHash::try_new("sha512", &[1, 2, 3]).expect("a hash");
-v.add_dialog(
+let call = v.add_dialog(
     Dialog::recording(Content::External {
         url: "https://example.com/call.mp3".to_owned(),
         hashes: vec![hash],
     })
+    .mediatype("audio/x-mp3")
     .parties(Parties::Channels(vec![Channel::One(alice), Channel::One(bob)])),
 );
+v.add_session(Session::new().parties(vec![alice, bob]).dialog(vec![call]));
 let json = v.to_json().expect("the vCon is valid");
 assert!(
-    json.starts_with(br#"{"uuid":""#),
-    "the uuid is the first member"
+    json.starts_with(br#"{"vcon":"0.5.0","uuid":""#),
+    "the version, then the uuid"
 );
 
 // The same vCon gzipped, read back as vcon-server reads it.
@@ -121,6 +129,64 @@ let found = vcon::read::inspect(&gzipped, None, &limits, &Default::default())
 assert!(found.gzip, "the body is gzipped");
 assert_eq!(found.uuid, uuid, "with the uuid it was written with");
 ```
+
+### The object model of draft -05
+
+Releases up to 0.4.27 write the syntax of draft -04, `0.4.0`. The release
+after it writes the syntax of draft -05 only: every vCon it writes has
+`"vcon": "0.5.0"` as its first member. The writer's API changed with the
+draft, with no alias for what was removed:
+
+| 0.4.27 and earlier | After 0.4.27 |
+|---|---|
+| `set_redacted(type, prior)`, `set_redacted_without_prior(type)`, written as `redacted` | `set_redacted_from(RedactionType, prior)`, `set_redacted_from_without_prior(RedactionType)`, written as `redacted_from` |
+| `set_amended(prior)`, written as `amended` | `set_amended_from(prior)`, written as `amended_from` |
+| `Vcon::redact(prior, uuid, "text", link)` | `Vcon::redact(prior, uuid, RedactionType, link)`; `RedactionType::Other` takes any other text |
+| `Dialog::recording_set`, `recordings`, `in_recording_set`, `DialogType::RecordingSet` | `Session` and `Vcon::add_session`: a session names its dialog |
+| `Dialog::transfer` and its `transferee`, `transferor`, `transfer_target`, `original`, `consultation`, `target_dialog`; `DialogType::Transfer` | `Event::consultation_start`, `blind_transfer`, `consultative_transfer`, `transfer_abandoned`, each taking a `Transfer` |
+| `Dialog::party_history`, `PartyHistory`, the `Event` enum | `Vcon::add_event` with `Event::party`, `Event::keydown`, `Event::keyup`; `Event::channel_contributors` is new |
+| `Dialog::originator` | `Session::originator` |
+| `Dialog::try_placeholder(kind)` | `Dialog::new(DialogType::Recording)`, `Dialog::incomplete(Disposition::Failed)`, or `Dialog::empty()` for `{}` |
+| `remove_dialog` leaves `{"type": ...}` | `remove_dialog` leaves the empty Dialog Object, `{}` |
+| `set_member(name, value)` | `set_member(extension, name, value)` on every object |
+| `Attachment::new` only | also `Attachment::of_sessions` and `.sessions(...)` |
+| `Analysis` with `dialog` and `attachment` | also `.sessions(...)` and `.analyses(...)` |
+
+What the writer checks, each refusal a `WriteError` with the JSON path at
+fault:
+
+- A vCon with a dialog or an event has a session (section 4.1.10):
+  `NoSession`. Every index names an entry: `UnknownIndex`.
+- An event has the members Tables 2 to 4 give its type. The constructors
+  take what a type requires and set nothing it excludes; a party or key
+  event in no session is `MissingParameter`.
+- A `channel-contributors` event names a recording, and a channel the
+  recording has when its `parties` says how many: `NotARecording`,
+  `BadChannel`.
+- A dialog has what Table 5 gives its type. Only the empty Dialog Object
+  has no `type`.
+- An attachment has a dialog or a session (section 4.6.4), and an analysis
+  does not name itself (section 4.7.5): `SelfReference`.
+- `extensions` lists the extension of every member and type that comes
+  from one (section 4.1.3). An extension's dialog type, event type or
+  session relation is given with the extension's name, like a member:
+  `Dialog::extension`, `Event::extension`, `SessionReference::extension`.
+
+Where the draft's text leaves a choice, the writer takes the stricter
+reading:
+
+- `mediatype` is a type, a `/` and a subtype, each a token of RFC 2045
+  section 5.1, with any parameters after a `;`: `BadMediatype`.
+- `did` is a DID as W3C DID 1.0 section 3.1 writes one. A DID URL, with a
+  path, a query or a fragment, is refused: `BadDid`.
+- An array in a dialog's `session_id` has the shape of the dialog's
+  `parties`, entry for entry: `BadSessionIds`.
+- Nothing the draft says SHOULD NOT be present is written: a `disposition`
+  outside an `incomplete` dialog is refused, and no constructor of a party,
+  key or transfer event takes a `dialog`.
+
+The writer does not yet write `redacted_strings` or `redacted_segments`.
+`vcon::read` reads a vCon of either syntax as before.
 
 Signing (a JWS) and encrypting (a JWE) take a `Signer`, or a
 `ContentEncrypter` and a `KeyEncrypter`, that the caller provides; their

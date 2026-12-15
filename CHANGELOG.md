@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
+  new API.**
+  - Effect: Sessions, events, `redacted_from`, `amended_from` and the empty
+    Dialog Object are written; `extensions` lists every extension used.
+  - Do: Port each caller with the table on the library page: `Session`,
+    `Event`, `set_redacted_from`, `set_member(extension, name, value)`.
+  - Limit: No alias for the 0.4.27 API and no 0.4.0 output;
+    `redacted_strings` and `redacted_segments` are not written yet.
+  - Docs:
+    [The vcon library](https://vcon-server.com/docs/library/)
+
 ## [0.4.27] - 2026-12-14
 
 ### Added
