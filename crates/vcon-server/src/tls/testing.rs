@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use rustls::client::{KeyShareSelection, KeyShareSelector};
 use rustls::crypto::{
     ActiveKeyExchange, CompletedKeyExchange, CryptoProvider, SharedSecret, SupportedKxGroup,
 };
@@ -293,6 +294,33 @@ pub(crate) fn peer_client(
             .with_root_certificates(pki.roots())
             .with_no_client_auth(),
     )
+}
+
+/// Sends a key share for the first group of the client's list and for no
+/// other. rustls 0.23.49 and later send one for the first post-quantum
+/// group as well, wherever the list has it; this is a client that does not.
+#[derive(Debug)]
+pub(crate) struct FirstShareOnly;
+
+impl KeyShareSelector for FirstShareOnly {
+    fn select_key_shares(
+        &self,
+        _hint: Option<usize>,
+        _supported: &[&'static dyn SupportedKxGroup],
+    ) -> KeyShareSelection {
+        KeyShareSelection::new().with(0)
+    }
+}
+
+/// [`peer_client`], sending a key share for the first of `groups` only.
+pub(crate) fn peer_client_with_one_share(
+    pki: &Pki,
+    groups: &[&'static dyn SupportedKxGroup],
+    versions: &[&'static SupportedProtocolVersion],
+) -> Arc<ClientConfig> {
+    let mut client = Arc::unwrap_or_clone(peer_client(pki, groups, versions));
+    client.kx_selector = &FirstShareOnly;
+    Arc::new(client)
 }
 
 /// A peer server with `pki`'s leaf, accepting `groups`.

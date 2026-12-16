@@ -10,11 +10,13 @@ group = "how-to"
 By default (`tls.profile = "hybrid"`), every TLS connection vcon-server
 makes offers one hybrid key exchange first, X25519MLKEM768, and its
 listeners agree on it with a client that
-lists it first. A peer without it gets a classical group. This page says
+offers it. A peer without it gets a classical group. This page says
 what that protects, which connections it covers, and how to check which
 group a connection agreed. Release 0.4.21 names this order in the code and
 logs the first connection on each group. Earlier releases already agreed on
-X25519MLKEM768 with a client that lists it first.
+X25519MLKEM768 with a client that lists it first. Releases up to 0.4.27
+follow the client's order; later ones pick the hybrid group wherever the
+client lists it, and secp384r1 before X25519 and secp256r1.
 
 - **The hybrid group.** X25519MLKEM768 runs X25519 and ML-KEM-768 in the
   same handshake and derives the connection's keys from both secrets. An
@@ -101,7 +103,9 @@ below agree on X25519MLKEM768 with the ECDSA certificate of
   say its default TLS groups "include and prefer hybrid PQC KEM groups" and
   its default key shares are X25519MLKEM768 and X25519. So a client on
   OpenSSL 3.5 or later with its defaults agrees on X25519MLKEM768 with the
-  server; one on OpenSSL 3.4 or earlier agrees on X25519.
+  server; one on OpenSSL 3.4 or earlier agrees on secp384r1, which its
+  default groups include, after one retry (on X25519 with releases up to
+  0.4.27).
 - **wolfSSL.** wolfSSL 5.9.4 (2026-09-25) names the TLS groups
   X25519MLKEM768 (4588), SecP384r1MLKEM1024 (4589) and ML-KEM-1024 (514)
   in its `wolfssl/ssl.h`. Its `configure` builds ML-KEM by default unless
@@ -299,9 +303,8 @@ and ends with the group, such as `group=X25519MLKEM768`.
 
 A server that has logged only `group=X25519MLKEM768` since its start has had
 no classical connection to its listeners. A line with another group means
-a client, or a proxy, without the hybrid group, or that ranks a classical
-group first, connected. The line does not name the client; a capture of
-the handshakes does.
+a client, or a proxy, without the hybrid group connected. The line does
+not name the client; a capture of the handshakes does.
 
 To see the group on the wire, capture the handshakes on either side for a
 minute and read the group of each ServerHello with Wireshark's `tshark`:

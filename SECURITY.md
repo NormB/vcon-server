@@ -93,11 +93,14 @@ gives the same order.
   X25519MLKEM768 (its default, `X25519:prime256v1`, gives X25519).
   PostgreSQL 17 and earlier take one curve in `ssl_ecdh_curve` (default
   `prime256v1`, so secp256r1) and refuse the hybrid group's name.
-- **As a server**, under `hybrid`, vcon-server takes the first group in the
-  client's list that it supports. A client that lists X25519MLKEM768 first
-  gets it. A
-  client that ranks a classical group first, or has no hybrid group, gets
-  that classical group.
+- **As a server**, under `hybrid`, vcon-server takes the strongest group
+  in the client's list that it supports, wherever the client lists it
+  (rustls 0.23.49 and later choose so): X25519MLKEM768 for a client that
+  has it, then secp384r1, then the first of X25519 and secp256r1 in the
+  client's order. A client that sent no key share for that group is asked
+  for one, at the cost of one round trip: a client on OpenSSL 3.4 or
+  earlier with its default groups sends an X25519 share and is moved to
+  secp384r1.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
 

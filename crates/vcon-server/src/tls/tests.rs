@@ -12,7 +12,7 @@ use rustls::{HandshakeKind, NamedGroup, ProtocolVersion, ServerConfig};
 
 use super::testing::{
     BOTH, HYBRID, Pki, SHORT_HYBRID, SHORT_X25519, TLS12_ONLY, UNKNOWN, handshake, peer_client,
-    peer_server,
+    peer_client_with_one_share, peer_server,
 };
 
 /// The groups of [`super::provider`], in its order.
@@ -252,11 +252,14 @@ fn the_listener_resumes_a_session_on_the_hybrid_group() {
     assert_agreed(&again, HYBRID, Some(HandshakeKind::Resumed));
 }
 
+/// A client whose first ClientHello has no hybrid share: the listener asks
+/// for one rather than take the share it was sent.
 #[test]
 fn a_retry_request_moves_the_client_to_the_hybrid_group() {
-    let agreed = with_listener(
-        &[&UNKNOWN, kx_group::X25519MLKEM768, kx_group::X25519],
-        BOTH,
+    let pki = Pki::new();
+    let agreed = handshake(
+        listener(&pki),
+        peer_client_with_one_share(&pki, &[kx_group::X25519, kx_group::X25519MLKEM768], BOTH),
     );
     assert_agreed(
         &agreed,
@@ -283,20 +286,37 @@ fn a_client_with_only_secp384r1_gets_secp384r1() {
     assert_agreed(&agreed, NamedGroup::secp384r1, None);
 }
 
-/// An OpenSSL before 3.5, or a ring-based rustls: no hybrid group.
+/// An OpenSSL before 3.5, or a ring-based rustls: no hybrid group. Since
+/// rustls 0.23.49 the listener prefers secp384r1 to X25519 and secp256r1,
+/// whatever the client's order, and asks for its share with a retry.
 #[test]
-fn a_client_with_the_classical_list_gets_x25519() {
+fn a_client_with_the_classical_list_is_moved_to_secp384r1() {
     let agreed = with_listener(
         &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
         BOTH,
     );
-    assert_agreed(&agreed, NamedGroup::X25519, Some(HandshakeKind::Full));
+    assert_agreed(
+        &agreed,
+        NamedGroup::secp384r1,
+        Some(HandshakeKind::FullWithHelloRetryRequest),
+    );
 }
 
-/// The listener follows the client's order: a client that lists the hybrid
-/// group last (rustls without `prefer-post-quantum`) gets X25519.
+/// A classical client without secp384r1: the listener ranks X25519 and
+/// secp256r1 alike, so it takes the client's first, with no retry.
 #[test]
-fn the_listener_follows_a_client_that_lists_the_hybrid_group_last() {
+fn a_classical_client_without_secp384r1_gets_its_first_group() {
+    let agreed = with_listener(&[kx_group::X25519, kx_group::SECP256R1], BOTH);
+    assert_agreed(&agreed, NamedGroup::X25519, Some(HandshakeKind::Full));
+    let agreed = with_listener(&[kx_group::SECP256R1, kx_group::X25519], BOTH);
+    assert_agreed(&agreed, NamedGroup::secp256r1, Some(HandshakeKind::Full));
+}
+
+/// The listener picks the hybrid group wherever the client lists it: a
+/// client that lists it last (rustls without `prefer-post-quantum`) gets
+/// it too.
+#[test]
+fn the_listener_picks_the_hybrid_group_a_client_lists_last() {
     let agreed = with_listener(
         &[
             kx_group::X25519,
@@ -306,13 +326,13 @@ fn the_listener_follows_a_client_that_lists_the_hybrid_group_last() {
         ],
         BOTH,
     );
-    assert_agreed(&agreed, NamedGroup::X25519, None);
+    assert_agreed(&agreed, HYBRID, None);
 }
 
 #[test]
-fn a_client_that_ranks_secp384r1_first_keeps_it() {
+fn a_client_that_ranks_secp384r1_first_gets_the_hybrid_group() {
     let agreed = with_listener(&[kx_group::SECP384R1, kx_group::X25519MLKEM768], BOTH);
-    assert_agreed(&agreed, NamedGroup::secp384r1, Some(HandshakeKind::Full));
+    assert_agreed(&agreed, HYBRID, None);
 }
 
 #[test]
@@ -432,11 +452,12 @@ async fn a_client_with_sipnabs_settings_agrees_on_the_hybrid_group_and_is_counte
 }
 
 /// A client from before the hybrid group (an older sipnab built on ring)
-/// agrees on X25519, and the listener counts it as X25519.
+/// agrees on secp384r1, the classical group the listener prefers, and the
+/// listener counts it as secp384r1.
 #[tokio::test]
-async fn a_classical_client_is_counted_as_x25519() {
+async fn a_classical_client_is_counted_as_secp384r1() {
     let server = crate::api::tests::pipeline::server().await;
-    let before = super::agreed_counts().x25519;
+    let before = super::agreed_counts().secp384r1;
     let classical = super::testing::peer_provider(&[
         kx_group::X25519,
         kx_group::SECP256R1,
@@ -450,18 +471,18 @@ async fn a_classical_client_is_counted_as_x25519() {
         .map(|g| g.name());
     assert_eq!(
         group,
-        Some(NamedGroup::X25519),
+        Some(NamedGroup::secp384r1),
         "the agreed key-exchange group"
     );
-    let mut counted = super::agreed_counts().x25519;
+    let mut counted = super::agreed_counts().secp384r1;
     for _ in 0..100 {
         if counted > before {
             break;
         }
         tokio::task::yield_now().await;
-        counted = super::agreed_counts().x25519;
+        counted = super::agreed_counts().secp384r1;
     }
-    assert!(counted > before, "the X25519 count rose from {before}");
+    assert!(counted > before, "the secp384r1 count rose from {before}");
 }
 
 #[test]
@@ -553,15 +574,13 @@ async fn the_reqwest_client_agrees_on_the_hybrid_group() {
     );
 }
 
+/// A classical server with X25519 and secp256r1, with no retry: the first
+/// ClientHello also carries an X25519 share. The stand-in is rustls, which
+/// would ask for secp384r1 if it had it.
 #[tokio::test]
 async fn the_reqwest_client_meets_a_classical_server_on_x25519() {
     let pki = Pki::new();
-    let (addr, task) = recording_server(
-        &pki,
-        &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
-        BOTH,
-    )
-    .await;
+    let (addr, task) = recording_server(&pki, &[kx_group::X25519, kx_group::SECP256R1], BOTH).await;
     assert_eq!(get(&pki, addr).await, Ok(200), "the request is answered");
     assert_eq!(
         task.await.expect("the server task"),

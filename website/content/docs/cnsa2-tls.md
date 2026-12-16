@@ -9,7 +9,7 @@ group = "how-to"
 
 By default (`tls.profile = "hybrid"`) every TLS connection the server and
 its clients make offers the hybrid key exchange X25519MLKEM768 first, and
-the server's listeners agree on it with a client that lists it first; a
+the server's listeners agree on it with a client that offers it; a
 peer without it agrees on X25519, secp256r1 or secp384r1. Certificates are
 ECDSA, RSA, Ed25519 or ML-DSA, and TLS 1.2 is still allowed with an ECDSA,
 RSA or Ed25519 certificate (TLS 1.2 has no ML-DSA signature).

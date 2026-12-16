@@ -290,6 +290,13 @@ All notable changes to this project are recorded here. The format follows
     vCon is not checked again.
   - Docs:
     [Standards](https://vcon-server.com/standards/)
+- **The listeners pick the strongest key-exchange group a client offers.**
+  - Effect: A client with X25519MLKEM768 anywhere in its list gets it; one
+    without it gets secp384r1 before X25519 or secp256r1.
+  - Limit: A classical client that sent an X25519 share, as OpenSSL 3.4
+    does, pays one more round trip.
+  - Docs:
+    [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)
 
 ### Fixed
 
