@@ -42,7 +42,10 @@ fi
 # name on each request, so the site is built into it once its port, which
 # the site's links name, is known.
 mkdir "$work/public"
-python3 -I -u -m http.server --bind 127.0.0.1 --directory "$work/public" 0 >"$work/server.log" 2>&1 &
+# The log is made before the server is started, so the first read of it
+# below finds a file (see scripts/test-console.sh).
+: >"$work/server.log"
+python3 -I -u -m http.server --bind 127.0.0.1 --directory "$work/public" 0 >>"$work/server.log" 2>&1 &
 server=$!
 port=""
 for _ in $(seq 1 100); do

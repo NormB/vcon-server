@@ -14,6 +14,15 @@ All notable changes to this project are recorded here. The format follows
   - Do: Read `manifest.json` and run the vectors against your own reader.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
+- **`vcon::write::ContentHash` verifies the bytes of a file: `matches`,
+  `check`.**
+  - Effect: Bytes fetched from a `url` are compared with its hashes, for
+    SHA-512, SHA-384 and SHA-256; `ContentHash::sha512` makes a hash.
+  - Do: Call `ContentHash::check` on what you fetched before you use it.
+  - Limit: The server and the reader fetch no `url`; a `json` body and a
+    hash beside both `url` and `body` are not compared.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
 - **`vcon::read::RedactedStrings` reads the redacted strings of a vCon.**
   - Effect: `pieces` cuts a string into text and references that have an
     entry; `shown` writes `[redacted TYPE]` for each, never `orig`.

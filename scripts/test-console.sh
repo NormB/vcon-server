@@ -49,7 +49,12 @@ TOML
 operator="$("$bin" key create --operator --label console-tests --config "$work/vcon-server.toml" |
   python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])')"
 
-"$bin" serve --config "$work/vcon-server.toml" 2>"$work/server.log" &
+# The log is made here, before the server is started: the redirection of a
+# backgrounded command is done by the child, so the first read of the log
+# below could come before the file was there, and under `set -e` a sed that
+# finds no file ends the script.
+: >"$work/server.log"
+"$bin" serve --config "$work/vcon-server.toml" 2>>"$work/server.log" &
 server=$!
 # The server binds port 0, so the kernel picks a free port; its serving line
 # names the port it bound, and it listens from that line on.
@@ -89,7 +94,8 @@ split_tenant_id="$("$bin" tenant create console-tests --config "$work/split.toml
   python3 -I -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
 split_tenant="$("$bin" key create --tenant "$split_tenant_id" --scope read --label console-tests \
   --config "$work/split.toml" | token_of)"
-"$bin" serve --config "$work/split.toml" 2>"$work/split.log" &
+: >"$work/split.log"
+"$bin" serve --config "$work/split.toml" 2>>"$work/split.log" &
 split=$!
 split_port=""
 split_operator_port=""

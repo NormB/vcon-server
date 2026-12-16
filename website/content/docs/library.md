@@ -142,6 +142,20 @@ the rule's sentence says so. The ones a producer is most likely to meet:
   SHA-384 and SHA-256 are compared; a `json` body and a file at a `url`
   are not.
 
+The reader fetches no `url`. For the bytes your own code fetched, on `main`
+`ContentHash::matches` says whether they have one hash, and
+`ContentHash::check` what every hash of a `content_hash` says of them:
+`Verified`, `Differs`, or `Unverified` when no hash is of an algorithm the
+crate computes. `ContentHash::sha512` makes the hash to write beside a
+`url`. Core-05 leaves two cases open, and the reader does this:
+
+- **A `content_hash` beside both a `url` and a `body`.** The hash is of
+  the file at the URL, by section 2.2, so it is not compared with the
+  body.
+- **A `content_hash` beside a `json` body.** A JSON value has more than
+  one text and the draft names no canonical one, so no bytes are hashed
+  and the hash is checked for its form only.
+
 ### Redacted strings
 
 A vCon of 0.5.0 may replace a substring of any of its strings with

@@ -74,6 +74,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flate2::write::GzEncoder;
 use serde_json::Value;
+use sha2::{Digest, Sha256, Sha384, Sha512};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
@@ -310,8 +311,28 @@ index!(
 );
 
 /// A ContentHash (core-05 2.2): an algorithm name, a hyphen, and the
-/// base64url digest. It is made from a digest with [`ContentHash::try_new`]
-/// or parsed from a token with [`str::parse`].
+/// base64url digest. It is made from a digest with [`ContentHash::try_new`],
+/// from the bytes of a file with [`ContentHash::sha512`], or parsed from a
+/// token with [`str::parse`].
+///
+/// The draft defines the hash for the file at a `url`: it "contains the
+/// Base64Url encoded hash of the body of the content at the given url"
+/// (2.2), and the bytes that come back from the URL are held to it before
+/// they are used (6.1). [`ContentHash::matches`] compares one hash with
+/// bytes, and [`ContentHash::check`] a `content_hash` of several.
+///
+/// What the draft leaves open, and what this crate does:
+///
+/// - **A `content_hash` beside a `url` and a `body`.** The hash is of the
+///   file at the URL. The reader does not compare it with the body: the two
+///   may differ, and only the bytes from the URL can be held to the hash.
+/// - **A `content_hash` beside a `body` and no `url`.** The draft defines
+///   no hash of an inline file. It can be the hash of nothing else, so the
+///   reader holds it to the body's bytes: the decoded bytes under
+///   `base64url`, the UTF-8 bytes of the string under `none`.
+/// - **A body under `json`.** The body is a JSON value, which has more than
+///   one text, and the draft names no canonical one. Its hash is not
+///   compared.
 ///
 /// # Examples
 ///
@@ -350,6 +371,89 @@ impl ContentHash {
             "{alg}-{}",
             URL_SAFE_NO_PAD.encode(digest)
         )))
+    }
+
+    /// The hash of `content` under SHA-512, the algorithm that core-05
+    /// 2.4.2 says "MUST be supported": what to write beside the `url` of a
+    /// file with these bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vcon::write::ContentHash;
+    ///
+    /// let hash = ContentHash::sha512(b"hello");
+    /// assert_eq!(hash.algorithm(), "sha512", "the algorithm");
+    /// assert_eq!(hash.digest().len(), 64, "a digest of 512 bits");
+    /// assert_eq!(hash.matches(b"hello"), Some(true), "it is the hash of the bytes");
+    /// ```
+    #[must_use]
+    pub fn sha512(content: &[u8]) -> ContentHash {
+        ContentHash(format!(
+            "sha512-{}",
+            URL_SAFE_NO_PAD.encode(Sha512::digest(content))
+        ))
+    }
+
+    /// Whether `content` has this hash, for the bytes that came back from
+    /// the `url` this hash stands beside (core-05 6.1). None when the
+    /// algorithm is not one this crate computes: `sha512`, `sha384` and
+    /// `sha256`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vcon::write::ContentHash;
+    ///
+    /// let hash = ContentHash::sha512(b"the recording");
+    /// assert_eq!(hash.matches(b"the recording"), Some(true), "the file as hashed");
+    /// assert_eq!(hash.matches(b"another file"), Some(false), "a file that changed");
+    /// let other: ContentHash = "blake3-AQID".parse().expect("a token");
+    /// assert_eq!(other.matches(b"the recording"), None, "an algorithm not computed");
+    /// ```
+    #[must_use]
+    pub fn matches(&self, content: &[u8]) -> Option<bool> {
+        Some(digest(self.algorithm(), content)? == self.digest())
+    }
+
+    /// What the hashes of one `content_hash` say of `content`: the bytes
+    /// that came back from the `url` beside it. Every hash of an algorithm
+    /// this crate computes is compared, and one that differs is enough to
+    /// refuse the bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vcon::write::{ContentHash, Integrity};
+    ///
+    /// let hashes = [ContentHash::sha512(b"the recording")];
+    /// assert_eq!(
+    ///     ContentHash::check(&hashes, b"the recording"),
+    ///     Integrity::Verified,
+    ///     "the file as hashed"
+    /// );
+    /// assert_eq!(
+    ///     ContentHash::check(&hashes, b"another file"),
+    ///     Integrity::Differs,
+    ///     "a file that changed"
+    /// );
+    /// assert_eq!(
+    ///     ContentHash::check(&[], b"the recording"),
+    ///     Integrity::Unverified,
+    ///     "no hash, so nothing is known"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn check(hashes: &[ContentHash], content: &[u8]) -> Integrity {
+        let mut found = Integrity::Unverified;
+        for hash in hashes {
+            match hash.matches(content) {
+                Some(true) => found = Integrity::Verified,
+                Some(false) => return Integrity::Differs,
+                None => {}
+            }
+        }
+        found
     }
 
     /// The token written.
@@ -422,6 +526,34 @@ impl fmt::Display for ContentHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// What the hashes of a `content_hash` say of bytes that claim to be the
+/// file ([`ContentHash::check`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Integrity {
+    /// At least one hash was computed, and every hash that was computed is
+    /// the hash of the bytes.
+    Verified,
+    /// A hash that was computed is not the hash of the bytes: they are not
+    /// the file the vCon refers to.
+    Differs,
+    /// No hash is of an algorithm this crate computes, so nothing is known
+    /// of the bytes.
+    Unverified,
+}
+
+/// The digest of `content` under the hash `algorithm`, for the algorithms
+/// this crate computes: SHA-512, which core-05 2.4.2 says "MUST be
+/// supported", SHA-384 and SHA-256.
+pub(crate) fn digest(algorithm: &str, content: &[u8]) -> Option<Vec<u8>> {
+    Some(match algorithm {
+        "sha512" => Sha512::digest(content).to_vec(),
+        "sha384" => Sha384::digest(content).to_vec(),
+        "sha256" => Sha256::digest(content).to_vec(),
+        _ => return None,
+    })
 }
 
 /// A hash algorithm name: lower-case letters and digits, no hyphen

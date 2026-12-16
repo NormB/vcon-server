@@ -591,6 +591,12 @@ release holds yet. Release 0.4.27 does not have these:
 - **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
   an erased vCon says when it was changed, as section 4.1.6 of core-05
   asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
+- **The library holds fetched bytes to a `content_hash`.**
+  `ContentHash::matches` and `ContentHash::check` compare the bytes of a
+  file your code fetched with the hashes beside its `url`, for SHA-512,
+  SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
+  The server fetches no `url`. See
+  [the vcon library](@/docs/library.md#the-rules-of-each-draft).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
   replaces a substring with `__REDACTED_REF_n` in every string of a vCon
   and writes its entry in `redacted_strings`, as section 4.1.16 of draft
