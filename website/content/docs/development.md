@@ -68,8 +68,8 @@ crates/
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route
-formal/lean/        a Lean 4 model of the vCon core draft's structural rules, with proofs,
-                    and the vectors that compare the reader with it
+formal/lean/        a Lean 4 model of the vCon core draft's rules, with proofs, and the
+                    vectors that compare the reader and the migration with it
 fuzz/               cargo fuzz targets for everything the server reads from outside
 scripts/            the checks the hooks and CI run, and their tests
 site-tests/         this site's browser tests (Playwright)
@@ -1764,10 +1764,12 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   [Lean model](@/docs/formal-model.md) page says what the model covers.
 - **What it runs.** `lake build` checks every proof and builds
   `VconCore05/Audit.lean`, which fails on a `sorry`, a `native_decide` or
-  an axiom outside Lean's core. `lake exe oracle` prints the vectors, and
-  the job compares them byte for byte with
-  `formal/lean/vectors/core-05.jsonl`. The rust job replays that file
-  through the reader (`crates/vcon/tests/lean_oracle.rs`).
+  an axiom outside Lean's core. `lake exe oracle` prints the vectors and
+  `lake exe oracle migrate` the migration vectors, and the job compares
+  them byte for byte with `formal/lean/vectors/core-05.jsonl` and
+  `formal/lean/vectors/migrate.jsonl`. The rust job replays the first file
+  through the reader and the second through `vcon::migrate::to_0_5_0`
+  (`crates/vcon/tests/lean_oracle.rs`).
 - **Prerequisites.** [elan](https://github.com/leanprover/elan), which
   reads the version from `formal/lean/lean-toolchain`. CI does not use elan:
   it unpacks the same version's release archive, pinned by sha256
@@ -1779,6 +1781,7 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   cd formal/lean
   lake build
   lake exe oracle > vectors/core-05.jsonl
+  lake exe oracle migrate > vectors/migrate.jsonl
   cd ../..
   scripts/nextest.sh run -p vcon --test lean_oracle
   ```
@@ -1793,7 +1796,8 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   fails, its message names the vectors and the rule ids on which the reader
   and the model differ: one of the two is wrong against the draft. Change
   `DISAGREEMENTS` only for a rule that one of them does not have, with the
-  reason.
+  reason, and `REFUSALS` only for a vCon the migration refuses and the
+  model migrates.
 - **Updating Lean.** Change `formal/lean/lean-toolchain`, `LEAN_VERSION`
   and `LEAN_SHA256` together; the digest is the one GitHub shows for
   `lean-<version>-linux.tar.zst` on the release.

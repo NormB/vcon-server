@@ -93,10 +93,169 @@ function readable(text) {
   return vcon;
 }
 
-/** Every link in a vCon body, with where it is; none when it cannot be read. */
+/**
+ * Every link in a vCon body, with where it is; none when it cannot be
+ * read. A reference to a redacted string in an address is shown as
+ * `[redacted TYPE]`.
+ */
 export function links(text) {
   const vcon = readable(text);
-  return vcon === null ? [] : linksOf(vcon);
+  if (vcon === null) {
+    return [];
+  }
+  const entries = redactedStrings(vcon);
+  return linksOf(vcon).map(({ where, url }) => ({ where, url: shownText(url, entries) }));
+}
+
+/** The text every reference to a redacted string starts with (core-05 4.1.16). */
+const REDACTED_REF_PREFIX = "__REDACTED_REF_";
+
+/** The largest `ref` of a redacted string (core-05 4.8.1). */
+const MAX_REDACTED_REF = 99999;
+
+/** The values core-05 4.8.2 defines for the `type` of a redacted string. */
+const REDACTION_TYPES = [
+  "GOVT_ID_NUM",
+  "FIN_ID_NUM",
+  "MED_ID_NUM",
+  "BIOMETRIC",
+  "AUTH_DATA",
+  "CONTACT_INFO",
+  "LOC_INFO",
+  "EMPL_INFO",
+  "BELIEF_INFO",
+  "UNSPECIFIED",
+];
+
+/** The members only a vCon of 0.5.0 has (vcon::rules::Version::of_stored). */
+const ONLY_IN_0_5_0 = ["sessions", "events", "redacted_from", "amended_from", "redacted_strings"];
+
+/**
+ * Whether a stored vCon is read by the names of core-05: it says
+ * `"0.5.0"`, or says neither that nor `"0.4.0"` and has a member only
+ * core-05 defines.
+ */
+function isOf050(vcon) {
+  if (vcon.vcon === "0.5.0") {
+    return true;
+  }
+  return vcon.vcon !== "0.4.0" && ONLY_IN_0_5_0.some((name) => Object.hasOwn(vcon, name));
+}
+
+/**
+ * The entries of a vCon's `redacted_strings`, by `ref`, as the `vcon`
+ * library reads them (crates/vcon/src/redacted.rs): none in a vCon that is
+ * not of 0.5.0; an entry without a whole `ref` from 1 to 99999 is left out;
+ * of two with one `ref` the first is kept; a `type` core-05 4.8.2 does not
+ * define is `UNSPECIFIED`. Each is its `ref`, its `kind`, and whether the
+ * vCon keeps its `orig`, never the `orig` itself.
+ */
+function redactedStrings(vcon) {
+  const entries = new Map();
+  if (!isOf050(vcon) || !Array.isArray(vcon.redacted_strings)) {
+    return entries;
+  }
+  for (const entry of vcon.redacted_strings) {
+    if (!isObject(entry)) {
+      continue;
+    }
+    const ref = entry.ref;
+    if (!Number.isInteger(ref) || ref < 1 || ref > MAX_REDACTED_REF || entries.has(ref)) {
+      continue;
+    }
+    entries.set(ref, {
+      ref,
+      kind: REDACTION_TYPES.includes(entry.type) ? entry.type : "UNSPECIFIED",
+      kept: typeof entry.orig === "string",
+    });
+  }
+  return entries;
+}
+
+/**
+ * `text` with each reference to a redacted string written
+ * `[redacted TYPE]`, as an export writes it. A reference is the prefix and
+ * the longest run of digits after it; it stands for a redacted string only
+ * when the digits are 1 to 5 with no leading zero and `entries` has that
+ * `ref`. Any other such text is what the conversation held.
+ */
+function shownText(text, entries) {
+  if (entries.size === 0) {
+    return text;
+  }
+  let out = "";
+  let from = 0;
+  let search = 0;
+  for (;;) {
+    const start = text.indexOf(REDACTED_REF_PREFIX, search);
+    if (start < 0) {
+      break;
+    }
+    const digitsAt = start + REDACTED_REF_PREFIX.length;
+    let end = digitsAt;
+    while (end < text.length && text[end] >= "0" && text[end] <= "9") {
+      end += 1;
+    }
+    const digits = text.slice(digitsAt, end);
+    // The prefix ends with the character it starts with, so another may
+    // start inside one that no digit follows.
+    search = digits === "" ? start + 1 : end;
+    const entry = /^[1-9][0-9]{0,4}$/.test(digits) ? entries.get(Number(digits)) : undefined;
+    if (entry !== undefined) {
+      out += `${text.slice(from, start)}[redacted ${entry.kind}]`;
+      from = end;
+    }
+  }
+  return out + text.slice(from);
+}
+
+/**
+ * A value with every string in it, at any depth, shown by `shownText`.
+ * Member names are not text of the conversation and stay as they are.
+ */
+function resolved(value, entries) {
+  if (typeof value === "string") {
+    return shownText(value, entries);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => resolved(item, entries));
+  }
+  if (isObject(value)) {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, resolved(item, entries)]));
+  }
+  return value;
+}
+
+/** The most entries of `redacted_strings` that `redactionNotes` names. */
+export const REDACTIONS_NAMED = 20;
+
+/**
+ * What a reveal of the whole vCon says above its text when the vCon has
+ * redacted strings: how many, and for each of the first 20, by `ref`, the
+ * reference and what it stands for. The text of the vCon is shown as
+ * stored, so an entry's `orig` is in it where the vCon keeps one; a line
+ * here says which entries do, and shows none. No lines for a vCon without
+ * redacted strings and for a body that cannot be read in parts. The
+ * wording is the server's (src/masked.rs `redaction_notes`).
+ */
+export function redactionNotes(text) {
+  const vcon = readable(text);
+  const entries = vcon === null ? new Map() : redactedStrings(vcon);
+  if (entries.size === 0) {
+    return [];
+  }
+  const lines = [
+    `Redacted strings: ${entries.size}. Each reference in the text below stands for text that was taken out of the vCon:`,
+  ];
+  const byRef = [...entries.values()].sort((a, b) => a.ref - b.ref);
+  for (const entry of byRef.slice(0, REDACTIONS_NAMED)) {
+    const kept = entry.kept ? "; its entry in redacted_strings holds the original text" : "";
+    lines.push(`${REDACTED_REF_PREFIX}${entry.ref} is [redacted ${entry.kind}]${kept}`);
+  }
+  if (byRef.length > REDACTIONS_NAMED) {
+    lines.push(`and ${byRef.length - REDACTIONS_NAMED} more`);
+  }
+  return lines;
 }
 
 /** The most characters of a vCon the console shows at once: 2 MiB. */
@@ -113,38 +272,47 @@ export function shown(text, limit = DISPLAY_LIMIT) {
 /** The encodings under which a body is media, not text to read. */
 const MEDIA_ENCODINGS = ["base64url", "base64"];
 
-/** Items as indented JSON, with inline media named by its size, not shown. */
-function listed(value) {
+/**
+ * Items as indented JSON, with inline media named by its size, not shown,
+ * and each reference to a redacted string written `[redacted TYPE]`.
+ */
+function listed(value, entries) {
   const made = items(value);
   if (made.length === 0) {
     return "none";
   }
   const readableItems = made.map((item) => {
-    if (isObject(item) && MEDIA_ENCODINGS.includes(item.encoding) && typeof item.body === "string") {
-      return { ...item, body: `[${item.body.length} characters of ${item.encoding}, not shown]` };
-    }
-    return item;
+    const named =
+      isObject(item) && MEDIA_ENCODINGS.includes(item.encoding) && typeof item.body === "string"
+        ? { ...item, body: `[${item.body.length} characters of ${item.encoding}, not shown]` }
+        : item;
+    return entries.size === 0 ? named : resolved(named, entries);
   });
   return shown(JSON.stringify(readableItems, null, 2)).text;
 }
 
 /** What each part Reveal can show is made from. */
 const SECTIONS = new Map([
-  ["parties", (vcon) => listed(vcon.parties)],
-  ["subject", (vcon) => (typeof vcon.subject === "string" && vcon.subject !== "" ? vcon.subject : "none")],
-  ["dialog", (vcon) => listed(vcon.dialog)],
-  ["analysis", (vcon) => listed(vcon.analysis)],
+  ["parties", (vcon, entries) => listed(vcon.parties, entries)],
+  [
+    "subject",
+    (vcon, entries) => (typeof vcon.subject === "string" && vcon.subject !== "" ? shownText(vcon.subject, entries) : "none"),
+  ],
+  ["dialog", (vcon, entries) => listed(vcon.dialog, entries)],
+  ["analysis", (vcon, entries) => listed(vcon.analysis, entries)],
 ]);
 
 /**
  * One part of a vCon body as text: `parties`, `subject`, `dialog` or
- * `analysis`. Null for any other name and for a body that cannot be read
+ * `analysis`. A reference to a redacted string is written
+ * `[redacted TYPE]`, and no part holds `redacted_strings`, so none shows
+ * an `orig`. Null for any other name and for a body that cannot be read
  * in parts.
  */
 export function section(text, name) {
   const make = SECTIONS.get(name);
   const vcon = readable(text);
-  return make === undefined || vcon === null ? null : make(vcon);
+  return make === undefined || vcon === null ? null : make(vcon, redactedStrings(vcon));
 }
 
 /** The fields of a masked view that are text. */
@@ -156,6 +324,16 @@ const VIEW_COUNTS = ["dialogs", "attachments", "analyses", "links"];
 /** The fields of a masked view that are lists of lines. */
 const VIEW_LINES = ["parties", "dialog"];
 
+/**
+ * The counts of a masked view that only a vCon of 0.5.0 has, each with its
+ * list of lines. The count is null for any other vCon; an older server
+ * sends neither, which is read as null and no lines.
+ */
+const VIEW_OF_0_5_0 = [
+  ["sessions", "session"],
+  ["events", "event"],
+];
+
 /** The fields of a signature's header a masked view names. */
 const VIEW_SIGNATURE = ["alg", "kid", "x5t"];
 
@@ -163,8 +341,9 @@ const VIEW_SIGNATURE = ["alg", "kid", "x5t"];
  * The server's masked view of a vCon (`?view=masked`, made by
  * src/masked.rs), read from the text of its answer and checked to hold
  * every field the console shows, or null when it does not. An older server
- * sends no `recordings`; that is read as none. The console makes no
- * summary of its own: the server holds the one rule.
+ * sends no `recordings`, and none of `sessions`, `session`, `events` and
+ * `event`; that is read as none. The console makes no summary of its own:
+ * the server holds the one rule.
  */
 export function maskedView(text) {
   let view;
@@ -179,7 +358,18 @@ export function maskedView(text) {
   const isText = (value) => typeof value === "string";
   const recordings = "recordings" in view ? view.recordings : [];
   const signature = view.signature;
+  const later = {};
+  for (const [count, lines] of VIEW_OF_0_5_0) {
+    later[count] = Object.hasOwn(view, count) ? view[count] : null;
+    later[lines] = Object.hasOwn(view, lines) ? view[lines] : [];
+  }
   const whole =
+    VIEW_OF_0_5_0.every(
+      ([count, lines]) =>
+        (later[count] === null || (Number.isInteger(later[count]) && later[count] >= 0)) &&
+        Array.isArray(later[lines]) &&
+        later[lines].every(isText),
+    ) &&
     VIEW_TEXTS.every((name) => isText(view[name])) &&
     VIEW_COUNTS.every((name) => Number.isInteger(view[name]) && view[name] >= 0) &&
     typeof view.seconds === "number" &&
@@ -197,6 +387,10 @@ export function maskedView(text) {
     parties: view.parties,
     dialogs: view.dialogs,
     dialog: view.dialog,
+    sessions: later.sessions,
+    session: later.session,
+    events: later.events,
+    event: later.event,
     seconds: view.seconds,
     attachments: view.attachments,
     analyses: view.analyses,

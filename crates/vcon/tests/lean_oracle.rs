@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The reader against the Lean model of draft-ietf-vcon-vcon-core-05.
 //!
-//! `formal/lean` holds a model of the draft's structural rules with proofs,
-//! and an executable that judges a few thousand small vCons with it. Its
+//! `formal/lean` holds a model of the draft's rules on an unsigned vCon,
+//! with proofs about the structural ones, and an executable that judges a
+//! few thousand small vCons with it. Its
 //! output is committed as `formal/lean/vectors/core-05.jsonl`; CI builds the
 //! model, runs the executable again and fails when the file differs.
 //!
@@ -24,11 +25,17 @@
 //! rule of the model that `inspect` does not refuse for. The test fails
 //! when the two differ on anything else, and when a listed entry no longer
 //! describes the reader.
+//!
+//! `formal/lean/vectors/migrate.jsonl` holds 0.4.0 vCons with what the
+//! model's migration makes of each. [`vcon::migrate::to_0_5_0`] must write
+//! that vCon wherever it writes one, and may refuse what the model migrates
+//! only for a reason in [`REFUSALS`].
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::Value;
+use vcon::migrate::{MigrateError, to_0_5_0};
 use vcon::read::{Limits, Rejection, inspect};
 use vcon::rules::{Version, rules, violations};
 
@@ -45,17 +52,6 @@ enum Side {
     InspectTakes,
 }
 
-/// What the model leaves out, by the kind of thing.
-const SYNTAX: &str = "the model's String is any text; it has no syntax of a date, a uuid, a \
-                      DID, a media type, a hash or a URL";
-const CONTENT: &str = "the model does not read inline or external content: body, encoding, \
-                       url, content_hash, mediatype";
-const SCALAR: &str = "the model gives a type to the members that hold an index or an array \
-                      of objects, and to no other";
-const PARTY: &str = "the model reads no member of a Party Object";
-const REDACTION: &str = "the model reads neither redacted_strings nor the members of a \
-                         Redacted_segments Object";
-
 /// Every rule on which the reader and the model differ.
 const DISAGREEMENTS: &[(&str, &str, Side)] = &[
     (
@@ -65,7 +61,6 @@ const DISAGREEMENTS: &[(&str, &str, Side)] = &[
          the model, of 0.5.0 alone, refuses it",
         Side::InspectTakes,
     ),
-    ("4.1.2-uuid-syntax", SYNTAX, Side::ReaderOnly),
     (
         "4.1.4-legacy-type",
         "core-05 has no `must_support`, so the model does not read it; the reader reads it \
@@ -78,53 +73,6 @@ const DISAGREEMENTS: &[(&str, &str, Side)] = &[
          as `critical`, on purpose",
         Side::ReaderOnly,
     ),
-    ("4.1.5-date", SYNTAX, Side::ReaderOnly),
-    ("4.1.6-date", SYNTAX, Side::ReaderOnly),
-    ("4.1.7-type", SCALAR, Side::ReaderOnly),
-    ("4.1.16-type", REDACTION, Side::ReaderOnly),
-    (
-        "4.1.3-present",
-        "the model takes any token for a type, a disposition and an encoding; the reader \
-         wants `extensions` to name an extension when a token is not one the draft defines",
-        Side::ReaderOnly,
-    ),
-    ("4.2.1-date", SYNTAX, Side::ReaderOnly),
-    ("4.2.2-duration", SCALAR, Side::ReaderOnly),
-    ("4.2.5-session-id", SCALAR, Side::ReaderOnly),
-    ("4.2.8-description", SCALAR, Side::ReaderOnly),
-    ("4.3.2-date", SYNTAX, Side::ReaderOnly),
-    (
-        "4.3.6-range",
-        "the model does not count the channels of a recording",
-        Side::ReaderOnly,
-    ),
-    ("4.3.8-type", SCALAR, Side::ReaderOnly),
-    ("4.4-types", PARTY, Side::ReaderOnly),
-    ("4.4.6-did", PARTY, Side::ReaderOnly),
-    ("4.4.9-civic", PARTY, Side::ReaderOnly),
-    ("4.5.2-date", SYNTAX, Side::ReaderOnly),
-    ("4.5.3-duration", SCALAR, Side::ReaderOnly),
-    ("4.5.5-inline", CONTENT, Side::ReaderOnly),
-    ("4.5.9-session-id", SCALAR, Side::ReaderOnly),
-    ("4.5.12-type", REDACTION, Side::ReaderOnly),
-    ("4.5.12-members", REDACTION, Side::ReaderOnly),
-    ("4.5.12-date", SYNTAX, Side::ReaderOnly),
-    ("4.5.12-range", REDACTION, Side::ReaderOnly),
-    ("4.5-types", SCALAR, Side::ReaderOnly),
-    ("4.6.2-date", SYNTAX, Side::ReaderOnly),
-    ("4.6.6-inline", CONTENT, Side::ReaderOnly),
-    ("4.6-types", SCALAR, Side::ReaderOnly),
-    ("4.7-types", SCALAR, Side::ReaderOnly),
-    ("4.8.1-ref", REDACTION, Side::ReaderOnly),
-    ("4.8.1-unique", REDACTION, Side::ReaderOnly),
-    ("4.8-types", REDACTION, Side::ReaderOnly),
-    ("2.2-mediatype", SYNTAX, Side::ReaderOnly),
-    ("2.2-content-hash", SYNTAX, Side::ReaderOnly),
-    ("2.3.2-encoding", CONTENT, Side::ReaderOnly),
-    ("2.3.2-body", CONTENT, Side::ReaderOnly),
-    ("2.4-content-hash", CONTENT, Side::ReaderOnly),
-    ("2.4.1-https", SYNTAX, Side::ReaderOnly),
-    ("2.4.2-inline", CONTENT, Side::ReaderOnly),
 ];
 
 /// The rule of the model that `inspect` does not refuse for.
@@ -323,11 +271,172 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         unproved.is_empty(),
         "no vector that breaks these rules was refused by the reader: {unproved:?}"
     );
-    // The model's own vectors hold a hash that is no hash (`sha512-x`), so
-    // the reader's rule on its syntax is seen; this guards the count of the
+    // The model's own vectors add a `must_support` that is no array, so the
+    // reader's rule on its type is seen; this guards the count of the
     // reader's own rules above against a table that is never consulted.
     assert!(
-        own_seen.contains("2.2-content-hash"),
+        own_seen.contains("4.1.4-legacy-type"),
         "the reader's own rules are run on the vectors: {own_seen:?}"
+    );
+}
+
+/// Why the migration refuses a 0.4.0 vCon that the model migrates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Refusal {
+    /// [`MigrateError::Rejected`].
+    Reader,
+    /// [`MigrateError::Invalid`].
+    Rule,
+    /// [`MigrateError::LaterName`].
+    LaterName,
+    /// [`MigrateError::UnlistedExtension`].
+    Unlisted,
+}
+
+/// Every way the migration refuses what the model's `valid04` and
+/// `migratable` take. Each makes the migration stricter than the model, and
+/// none writes another vCon than the model's.
+const REFUSALS: &[(Refusal, &str)] = &[
+    (
+        Refusal::Reader,
+        "the reader holds a 0.4.0 vCon to every rule of 0.4.0 before it is migrated; the \
+         model's valid04 states only the rules of 0.4.0 that the migration rests on",
+    ),
+    (
+        Refusal::Rule,
+        "the migration takes only the five dialog types 0.4.0 defines; the model's valid04 \
+         takes any string, and migrates a dialog of another type as it is",
+    ),
+    (
+        Refusal::LaterName,
+        "a 0.4.0 vCon with a top-level `sessions` or `events` member: the model's migration \
+         writes over it, and the migration refuses rather than drop what it cannot read",
+    ),
+    (
+        Refusal::Unlisted,
+        "a member 0.4.0 does not define in a vCon that lists no extension: the model cannot \
+         tell which members a draft defines, and keeps every member",
+    ),
+];
+
+#[test]
+fn the_migration_writes_what_the_lean_model_writes() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/lean/vectors/migrate.jsonl");
+    let text = std::fs::read_to_string(&path).expect("read the migration vector file");
+    let mut lines = text.lines();
+    let header: Value =
+        serde_json::from_str(lines.next().expect("a header line")).expect("the header is JSON");
+    assert_eq!(
+        header["from"].as_str(),
+        Some("0.4.0"),
+        "the migration vectors are 0.4.0 vCons"
+    );
+    let supported: BTreeSet<String> = strings(&header["supported"]).into_iter().collect();
+    let flag = |vector: &Value, name: &str| {
+        vector[name]
+            .as_bool()
+            .unwrap_or_else(|| panic!("a vector has a boolean {name}"))
+    };
+
+    let mut count = 0usize;
+    let mut equal = 0usize;
+    let mut unversioned = 0usize;
+    let mut differ: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<Refusal> = BTreeSet::new();
+
+    for line in lines {
+        count += 1;
+        let vector: Value = serde_json::from_str(line).expect("a vector line is JSON");
+        let id = vector["id"].as_u64().expect("a vector id");
+        let valid04 = flag(&vector, "valid04");
+        let migratable = flag(&vector, "migratable");
+        let valid05 = flag(&vector, "valid05");
+        let body = vector["vcon"].to_string();
+
+        match to_0_5_0(body.as_bytes(), &LIMITS, &supported) {
+            Ok(written) => {
+                let written: Value =
+                    serde_json::from_slice(&written).expect("the migration writes JSON");
+                // A vCon with no `vcon` member is taken as 0.4.0; the model's
+                // valid04 requires the member, and its migration writes it.
+                let no_version = vector["vcon"].get("vcon").is_none();
+                if written != vector["migrated"] {
+                    differ.push(format!(
+                        "vector {id}: the migration wrote {written}, the model {}",
+                        vector["migrated"]
+                    ));
+                } else if !migratable || !valid05 || (!valid04 && !no_version) {
+                    differ.push(format!(
+                        "vector {id}: migrated, and the model says valid04 {valid04}, \
+                         migratable {migratable}, valid05 {valid05}"
+                    ));
+                } else {
+                    equal += 1;
+                    unversioned += usize::from(no_version);
+                }
+            }
+            // The migration gives nothing the reader refuses, so this is a
+            // vCon it could not write right.
+            Err(MigrateError::Result(why)) => differ.push(format!(
+                "vector {id}: the reader refuses what the migration wrote: {why:?}"
+            )),
+            Err(error) if valid04 && migratable => {
+                seen.insert(match error {
+                    MigrateError::Rejected(_) => Refusal::Reader,
+                    MigrateError::Invalid { .. } => Refusal::Rule,
+                    MigrateError::LaterName { .. } => Refusal::LaterName,
+                    MigrateError::UnlistedExtension { .. } => Refusal::Unlisted,
+                    other => {
+                        differ.push(format!(
+                            "vector {id}: the model migrates it, the migration says {other}"
+                        ));
+                        continue;
+                    }
+                });
+            }
+            // A valid 0.4.0 vCon the model's migration is not defined for:
+            // it has a name only 0.5.0 defines, or a transfer that lacks a
+            // member every transfer event must have.
+            Err(error) if valid04 => {
+                if !matches!(
+                    error,
+                    MigrateError::LaterName { .. } | MigrateError::TransferWithout { .. }
+                ) {
+                    differ.push(format!(
+                        "vector {id}: the model's migration is not defined for it, the \
+                         migration says {error}"
+                    ));
+                }
+            }
+            // Neither takes it.
+            Err(_) => {}
+        }
+    }
+
+    assert_eq!(
+        Some(count as u64),
+        header["vectors"].as_u64(),
+        "the migration vector file holds another number of vectors than its header says"
+    );
+    assert!(
+        differ.is_empty(),
+        "the migration and the model differ ({} vectors); the first: {:?}",
+        differ.len(),
+        first_few(&differ)
+    );
+    assert!(
+        equal >= 600,
+        "only {equal} of {count} vectors were migrated to the model's vCon"
+    );
+    assert!(
+        unversioned > 0,
+        "no vector without a vcon member was migrated"
+    );
+    let listed: BTreeSet<Refusal> = REFUSALS.iter().map(|(refusal, _)| *refusal).collect();
+    assert_eq!(
+        seen, listed,
+        "REFUSALS lists every way the migration refuses what the model migrates, and each \
+         is seen on a vector"
     );
 }

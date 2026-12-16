@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::macros::datetime;
 use vcon::Form;
 use vcon::read::{Limits, inspect};
 
@@ -105,8 +107,11 @@ fn ask(party: usize, shared: bool) -> Request {
     Request { party, shared }
 }
 
+/// The time of every rewrite here but those that set their own.
+const NOW: OffsetDateTime = datetime!(2026-10-24 09:30:15.25 UTC);
+
 fn run(body: &str, party: usize, shared: bool) -> Result<Erased, Refusal> {
-    erase_party(body.as_bytes(), ask(party, shared))
+    erase_party(body.as_bytes(), ask(party, shared), NOW)
 }
 
 fn done(body: &str, party: usize, shared: bool) -> Erased {
@@ -508,7 +513,7 @@ fn a_body_that_is_not_one_object_is_refused() {
     ];
     for case in cases {
         assert_eq!(
-            erase_party(case, ask(0, true)),
+            erase_party(case, ask(0, true), NOW),
             Err(Refusal::NotAnObject),
             "{case:?}"
         );
@@ -1132,7 +1137,7 @@ fn no_prefix_of_a_vcon_panics_or_is_accepted() {
     for cut in 0..end {
         let prefix = &body.as_bytes()[..cut];
         assert_eq!(
-            erase_party(prefix, ask(0, true)),
+            erase_party(prefix, ask(0, true), NOW),
             Err(Refusal::NotAnObject),
             "a body cut at byte {cut} is not an object"
         );
@@ -1166,7 +1171,7 @@ fn damaged_bodies_never_panic() {
         }
         for party in [0, 1, 2] {
             for shared in [false, true] {
-                if let Ok(erased) = erase_party(&body, ask(party, shared)) {
+                if let Ok(erased) = erase_party(&body, ask(party, shared), NOW) {
                     assert!(
                         serde_json::from_slice::<Value>(&erased.body).is_ok(),
                         "an accepted body gives valid JSON"
@@ -1711,5 +1716,116 @@ fn the_ietf_examples_of_core_05_are_erased_and_still_keep_its_rules() {
         run(amended, 0, true),
         Err(Refusal::Amended),
         "the amended example is refused"
+    );
+}
+
+// `updated_at` (core-05 4.1.6).
+
+#[test]
+fn a_vcon_of_0_5_0_that_is_erased_says_when_in_updated_at() {
+    let erased = done(RICH_0_5_0, 0, true);
+    let out = json_of(&erased.body);
+    assert_eq!(
+        out["updated_at"],
+        json!("2026-10-24T09:30:15Z"),
+        "the time of the rewrite, in UTC and to the second"
+    );
+    assert!(
+        text(&erased).ends_with(
+            ",\n  \"updated_at\": \"2026-10-24T09:30:15Z\",\n  \"redacted_from\": {\"type\": \"party-erasure\"}\n}"
+        ),
+        "the two members are added last, in the layout of the body: {}",
+        text(&erased)
+    );
+    assert_eq!(
+        kept_rules(&erased.body),
+        Ok(vcon::rules::Version::V0_5_0),
+        "the date is one the rules of core-05 take"
+    );
+}
+
+#[test]
+fn an_updated_at_that_is_there_is_replaced_where_it_is() {
+    for old in [
+        r#""2022-06-21T13:54:00-04:00""#,
+        // Not a date, as a vCon stored before the rules were checked may have.
+        "null",
+        r#"{"at": [1, 2]}"#,
+    ] {
+        let body = RICH_0_5_0.replacen(
+            "\"subject\"",
+            &format!("\"updated_at\": {old},\n  \"subject\""),
+            1,
+        );
+        let erased = done(&body, 0, true);
+        let output = text(&erased);
+        assert!(
+            output.contains(
+                "\"created_at\": \"2022-06-21T13:53:00-04:00\",\n  \"updated_at\": \"2026-10-24T09:30:15Z\",\n  \"subject\""
+            ),
+            "{old} is replaced in place: {output}"
+        );
+        assert_eq!(
+            output.matches("\"updated_at\"").count(),
+            1,
+            "the member is written once"
+        );
+    }
+    // The last member of the body: the mark still follows it.
+    let last = r#"{"vcon":"0.5.0","parties":[{"name":"ZZ0"}],"updated_at":"2022-06-21T13:54:00Z"}"#;
+    assert_eq!(
+        text(&done(last, 0, false)),
+        r#"{"vcon":"0.5.0","parties":[{}],"updated_at":"2026-10-24T09:30:15Z","redacted_from":{"type":"party-erasure"}}"#,
+        "replaced, and the mark added after it"
+    );
+}
+
+#[test]
+fn updated_at_is_the_time_the_caller_gives_in_utc() {
+    let body = r#"{"vcon":"0.5.0","parties":[{"name":"ZZ0"}],"redacted_from":{"type":"x"}}"#;
+    let at = |now| {
+        let erased = erase_party(body.as_bytes(), ask(0, false), now).expect("erased");
+        json_of(&erased.body)["updated_at"].clone()
+    };
+    assert_eq!(
+        at(datetime!(2027-01-02 03:04:05 +02:00)),
+        json!("2027-01-02T01:04:05Z"),
+        "a time with an offset is written in UTC"
+    );
+    assert_eq!(
+        at(datetime!(2027-01-02 03:04:05.999999999 UTC)),
+        json!("2027-01-02T03:04:05Z"),
+        "the fraction of a second is cut, not rounded up"
+    );
+}
+
+#[test]
+fn a_vcon_of_0_4_0_is_given_no_updated_at() {
+    let erased = done(RICH, 0, true);
+    assert!(
+        json_of(&erased.body).get("updated_at").is_none(),
+        "a vCon of 0.4.0 is erased as it was before"
+    );
+    let dated = RICH.replacen(
+        "\"subject\"",
+        "\"updated_at\": \"2022-06-21T13:54:00-04:00\",\n  \"subject\"",
+        1,
+    );
+    assert_eq!(
+        json_of(&done(&dated, 0, true).body)["updated_at"],
+        json!("2022-06-21T13:54:00-04:00"),
+        "and one it has is kept as it is"
+    );
+}
+
+#[test]
+fn an_erasure_that_changes_nothing_does_not_set_updated_at() {
+    let once = done(RICH_0_5_0, 0, true);
+    let later =
+        erase_party(&once.body, ask(0, true), datetime!(2027-03-04 05:06:07 UTC)).expect("erased");
+    assert!(!later.changed, "nothing is left to erase");
+    assert_eq!(
+        later.body, once.body,
+        "the vCon was not modified, so its updated_at is the first rewrite's"
     );
 }

@@ -98,7 +98,10 @@ audit_key="$("$server" key create --tenant "$tenant" --scope audit --label clien
 operator_key="$("$server" key create --operator --label clients-operator "${config[@]}" \
   | jq -r .token)"
 
-"$server" serve "${config[@]}" 2> "$work/server.log" &
+# The log is made before the server is started, so the first read of it
+# below finds a file (see scripts/test-console.sh).
+: > "$work/server.log"
+"$server" serve "${config[@]}" 2>> "$work/server.log" &
 pid=$!
 # The server binds port 0, so the kernel picks a free port; its serving line
 # names the port it bound, and it listens from that line on.

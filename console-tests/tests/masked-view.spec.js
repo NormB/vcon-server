@@ -90,10 +90,15 @@ function rows(s) {
     ["Subject", s.subject],
     ["Dialogs", String(s.dialogs)],
     ["Dialog seconds", String(s.seconds)],
-    ["Attachments", String(s.attachments)],
-    ["Analyses", String(s.analyses)],
-    ["Links outside the server", String(s.links)],
   ];
+  // Only a vCon of 0.5.0 has sessions and events.
+  if (s.sessions !== null) {
+    made.push(["Sessions", String(s.sessions)]);
+  }
+  if (s.events !== null) {
+    made.push(["Events", String(s.events)]);
+  }
+  made.push(["Attachments", String(s.attachments)], ["Analyses", String(s.analyses)], ["Links outside the server", String(s.links)]);
   if (s.signature !== null) {
     for (const name of ["alg", "kid", "x5t"]) {
       made.push([`Signature ${name}`, s.signature[name] === "" ? "not stated" : s.signature[name]]);
@@ -102,6 +107,12 @@ function rows(s) {
   }
   made.push(["Parties", s.parties.length === 0 ? "none" : s.parties.join("\n")]);
   made.push(["Dialog items", s.dialog.length === 0 ? "none" : s.dialog.join("\n")]);
+  if (s.sessions !== null) {
+    made.push(["Session items", s.session.length === 0 ? "none" : s.session.join("\n")]);
+  }
+  if (s.events !== null) {
+    made.push(["Event items", s.event.length === 0 ? "none" : s.event.join("\n")]);
+  }
   return made;
 }
 
@@ -369,6 +380,55 @@ test("text in a summary is shown as text, never as markup", async ({ page, tenan
   await openByUuid(page, randomUUID());
   await expect(page.locator("#vcon-summary")).toContainText('<img src="x" id="injected">');
   await expect(page.locator("#injected")).toHaveCount(0);
+});
+
+test("a summary from an older server without sessions and events shows neither", async ({ page, tenant }) => {
+  const summary = structuredClone(MASKED_CASES[0].summary);
+  for (const name of ["sessions", "session", "events", "event"]) {
+    delete summary[name];
+  }
+  await answerMasked(page, summary);
+  await signIn(page, await tenant.key(["read"]));
+  await openByUuid(page, randomUUID());
+  const list = page.locator("#vcon-summary");
+  await expect(list).toContainText("Party 1");
+  const terms = await list.locator("dt").allTextContents();
+  for (const term of ["Sessions", "Events", "Session items", "Event items"]) {
+    expect(terms, term).not.toContain(term);
+  }
+});
+
+test("a stored vCon of 0.5.0 shows its sessions and events, and never a button or a session id", async ({ page, request, tenant }) => {
+  const uuid = randomUUID();
+  const vcon = {
+    vcon: "0.5.0",
+    uuid,
+    created_at: "2026-10-23T12:00:00Z",
+    parties: [{ name: "Alice Example" }, { name: "Bob Example" }],
+    sessions: [
+      {
+        start: "2026-10-23T12:00:00Z",
+        duration: 30,
+        parties: [0, 1],
+        originator: 0,
+        dialog: [0],
+        session_id: { local: "0a0b0c0d0e0f40718191a1b1c1d1e1f1", remote: "1a1b1c1d1e1f40718191a1b1c1d1e1f2" },
+      },
+    ],
+    events: [{ type: "keydown", time: "2026-10-23T12:00:05Z", sessions: 0, party: 1, button: "4929" }],
+    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: 0, mediatype: "text/plain", encoding: "none", body: "hello there" }],
+  };
+  await stored(request, tenant, vcon);
+  const seen = watched(page, uuid);
+  await signIn(page, await tenant.key(["read"]));
+  await openByUuid(page, uuid);
+  const list = page.locator("#vcon-summary");
+  await expect(list).toContainText("Session 1: 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; dialog 1; originator party 1; session id hidden");
+  await expect(list).toContainText("Event 1: keydown, 2026-10-23 12:00:05 UTC+00:00; session 1; party 2; button hidden");
+  const text = await seen[0].text;
+  for (const hidden of ["4929", "0a0b0c0d", "Alice", "hello there"]) {
+    expect(text, hidden).not.toContain(hidden);
+  }
 });
 
 test("a summary from an older server without recordings shows no Play button", async ({ page, tenant }) => {

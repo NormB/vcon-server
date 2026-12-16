@@ -228,6 +228,17 @@ pub fn summary_lines(made: &Summary) -> Vec<String> {
         masked::js_number(made.seconds)
     ));
     lines.extend(made.dialog.iter().map(|line| format!("  {line}")));
+    // A vCon of 0.5.0 has sessions and events; any other has neither, and
+    // the view says nothing of them.
+    for (name, count, of) in [
+        ("Sessions", made.sessions, &made.session),
+        ("Events", made.events, &made.event),
+    ] {
+        if let Some(count) = count {
+            lines.push(format!("{name:<14}{count}"));
+            lines.extend(of.iter().map(|line| format!("  {line}")));
+        }
+    }
     lines.push(format!("Attachments   {}", made.attachments));
     lines.push(format!("Analyses      {}", made.analyses));
     lines.push(format!("Links         {}", made.links));
@@ -288,20 +299,28 @@ const NO_PARTS: &str = "This vCon cannot be read in parts. Reveal the whole vCon
 
 /// `part` of the vCon `text`, as the detail view shows it: as the console
 /// shows each reveal (src/masked.rs `section`), links one a line, and the
-/// whole vCon as stored, cut at [`masked::DISPLAY_LIMIT`] characters.
+/// whole vCon as stored, cut at [`masked::DISPLAY_LIMIT`] characters, under
+/// what its references to redacted strings stand for
+/// ([`masked::redaction_notes`]).
 #[must_use]
 pub fn reveal_text(text: &str, part: Part) -> String {
     match part {
         Part::All | Part::Audio => {
-            let (kept, left) = masked::shown(text);
-            if left == 0 {
-                kept.to_owned()
-            } else {
-                format!(
-                    "{kept}\n\nOnly the first {} characters are shown; {left} more are not.",
-                    masked::DISPLAY_LIMIT
-                )
+            // What the references in the text stand for, then the text as
+            // stored.
+            let mut shown = masked::redaction_notes(text).join("\n");
+            if !shown.is_empty() {
+                shown.push_str("\n\n");
             }
+            let (kept, left) = masked::shown(text);
+            shown.push_str(kept);
+            if left > 0 {
+                shown.push_str(&format!(
+                    "\n\nOnly the first {} characters are shown; {left} more are not.",
+                    masked::DISPLAY_LIMIT
+                ));
+            }
+            shown
         }
         Part::Links => {
             if masked::section(text, Part::Subject).is_none() {
@@ -804,6 +823,67 @@ mod tests {
                 "Links         0",
             ],
             "the lines"
+        );
+    }
+
+    #[test]
+    fn the_masked_view_of_a_vcon_of_0_5_0_lists_its_sessions_and_events() {
+        let text = r#"{"vcon":"0.5.0","created_at":"2026-11-10T09:15:00Z","parties":[{},{}],
+            "sessions":[{"parties":[0,1],"dialog":[0],"session_id":{"local":"ZZ","remote":"ZZ"}}],
+            "events":[{"type":"keydown","time":"2026-11-10T09:15:05Z","sessions":0,"party":1,"button":"ZZ"}],
+            "dialog":[{"type":"text","parties":0}]}"#;
+        let lines = summary_lines(&summary(text));
+        assert_eq!(
+            lines[7..],
+            [
+                "Dialogs       1, 0 s in all",
+                "  Dialog 1: text, no start, no length, party 1; no content",
+                "Sessions      1",
+                "  Session 1: no start, no length, parties 1, 2; dialog 1; session id hidden",
+                "Events        1",
+                "  Event 1: keydown, 2026-11-10 09:15:05 UTC+00:00; session 1; party 2; button hidden",
+                "Attachments   0",
+                "Analyses      0",
+                "Links         0",
+            ],
+            "the lines after the parties: {lines:?}"
+        );
+        assert!(!lines.join("\n").contains("ZZ"), "no id and no button");
+        let empty = summary_lines(&summary(r#"{"vcon":"0.5.0","parties":[]}"#));
+        assert!(
+            empty.contains(&"Sessions      0".to_owned())
+                && empty.contains(&"Events        0".to_owned()),
+            "a vCon of 0.5.0 with neither says so: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn a_reveal_shows_a_redacted_string_by_its_type_and_the_whole_vcon_under_its_notes() {
+        let text = r#"{"vcon":"0.5.0","subject":"Card __REDACTED_REF_1","parties":[{"name":"__REDACTED_REF_1"}],"redacted_strings":[{"ref":1,"type":"FIN_ID_NUM","orig":"ZZ-ORIG"}]}"#;
+        assert_eq!(
+            reveal_text(text, Part::Subject),
+            "Card [redacted FIN_ID_NUM]",
+            "the subject"
+        );
+        let parties = reveal_text(text, Part::Parties);
+        assert!(
+            parties.contains("\"name\": \"[redacted FIN_ID_NUM]\"") && !parties.contains("ZZ-ORIG"),
+            "{parties}"
+        );
+        assert_eq!(
+            reveal_text(text, Part::All),
+            format!(
+                "Redacted strings: 1. Each reference in the text below stands for text that \
+                 was taken out of the vCon:\n__REDACTED_REF_1 is [redacted FIN_ID_NUM]; its \
+                 entry in redacted_strings holds the original text\n\n{text}"
+            ),
+            "the whole vCon is the stored text, under what its references stand for"
+        );
+        let plain = r#"{"vcon":"0.5.0","subject":"x","parties":[]}"#;
+        assert_eq!(
+            reveal_text(plain, Part::All),
+            plain,
+            "a vCon with no redacted strings is shown as before"
         );
     }
 

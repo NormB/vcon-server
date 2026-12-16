@@ -588,6 +588,38 @@ release holds yet. Release 0.4.27 does not have these:
   before you send it one. The rules are in the `vcon` library, as
   `vcon::rules`. See
   [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **Sessions and events in the masked view.** For a vCon that says
+  `"vcon": "0.5.0"`, `GET /vcons/{uuid}?view=masked` answers how many
+  Session Objects and Event Objects it has and one line for each, with
+  times, lengths and the numbers of the parties, dialogs and sessions they
+  name; a `session_id`, a `description` and a `button` are never shown.
+  The console and the terminal UI show the lines. See the
+  [masked view](@/docs/http-api.md#masked-view).
+- **A reveal shows a redacted string as an export writes it.** In the
+  console and the terminal UI, a part of a vCon of 0.5.0 shows
+  `[redacted TYPE]` where the text holds `__REDACTED_REF_n`, and never the
+  entry's `orig`. The whole vCon is shown as stored, under a list that
+  names each redacted string; that reveal and a download are the only
+  places an `orig` appears, both under the `read` scope and recorded as
+  `reveal_all`. See the [console](@/docs/console.md#open-a-vcon-masked).
+- **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
+  an erased vCon says when it was changed, as section 4.1.6 of core-05
+  asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
+- **The library holds fetched bytes to a `content_hash`.**
+  `ContentHash::matches` and `ContentHash::check` compare the bytes of a
+  file your code fetched with the hashes beside its `url`, for SHA-512,
+  SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
+  The server fetches no `url`. See
+  [the vcon library](@/docs/library.md#the-rules-of-each-draft).
+- **The Lean model states 113 rules, and judges the migration.** On `main`
+  the model of `formal/lean` also holds the rules on the syntax of a date,
+  a uuid, a media type, a content hash, a URL and a DID, on inline content
+  and its SHA-512 hash, on parties and on redacted strings, and the reader
+  agrees with it on about 6,900 vCons; two rules of the reader, on
+  `must_support`, are not in it. A second set of vectors holds the
+  library's migration to write what the model's writes. Release 0.4.27 has
+  the 74 structural rules. See the
+  [Lean model of the vCon draft](@/docs/formal-model.md).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
   replaces a substring with `__REDACTED_REF_n` in every string of a vCon
   and writes its entry in `redacted_strings`, as section 4.1.16 of draft
@@ -680,9 +712,8 @@ release holds yet. Release 0.4.27 does not have these:
   object model of -05, the reader holds a vCon of 0.5.0 to every MUST of
   the draft for an unsigned vCon, and the server reads redacted strings
   and erases a party by the vCon's version. Left: nothing decrypts an
-  encrypted vCon, the file at a `url` is not fetched, a stored vCon is not
-  checked again or migrated, and the masked view has no line for sessions
-  or events.
+  encrypted vCon, the file at a `url` is not fetched, and a stored vCon is
+  not checked again or migrated.
   [Standards](@/standards.md#how-far-draft-05-is-followed) lists what is
   followed and what is not.
 - **Review:** a review of the code against its design, a review of every

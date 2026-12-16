@@ -8,7 +8,8 @@ import VconCore05.Json
 # JSON text of a value
 
 Used by the oracle only; nothing is proved of it. Strings the model writes
-hold printable ASCII, and the two characters JSON must escape are escaped.
+hold no control character; the two characters JSON must escape are escaped,
+and a character outside ASCII is written as it is, in UTF-8.
 -/
 
 namespace VconCore05

@@ -19,6 +19,8 @@ import {
   consentRows,
   section,
   links,
+  redactionNotes,
+  REDACTIONS_NAMED,
   shown,
   DISPLAY_LIMIT,
 } from "../../crates/vcon-server/console/format.js";
@@ -66,6 +68,10 @@ function view(changes = {}) {
     parties: ["Party 1: number ending 0142; name hidden"],
     dialogs: 1,
     dialog: ["Dialog 1: recording, no start, 95 s, party 1; content hidden"],
+    sessions: 1,
+    session: ["Session 1: no start, no length, party 1; dialog 1"],
+    events: null,
+    event: [],
     seconds: 95,
     attachments: 0,
     analyses: 1,
@@ -107,6 +113,25 @@ test.describe("the server's masked view", () => {
       { dialog: 1, type: "audio/wav" },
     ];
     expect(maskedView(JSON.stringify(view({ recordings }))).recordings).toEqual(recordings);
+  });
+  test("a view from a server older than sessions and events has neither", () => {
+    const older = view();
+    for (const name of ["sessions", "session", "events", "event"]) {
+      delete older[name];
+    }
+    expect(maskedView(JSON.stringify(older))).toEqual(view({ sessions: null, session: [], events: null, event: [] }));
+  });
+  test("a count of sessions or events that is not null or a whole number from zero is no view", () => {
+    for (const name of ["sessions", "events"]) {
+      for (const value of [-1, 1.5, "1", [], {}]) {
+        expect(maskedView(JSON.stringify(view({ [name]: value }))), `${name} ${JSON.stringify(value)}`).toBeNull();
+      }
+    }
+    for (const name of ["session", "event"]) {
+      for (const value of ["Session 1", [7], [null], {}, null]) {
+        expect(maskedView(JSON.stringify(view({ [name]: value }))), `${name} ${JSON.stringify(value)}`).toBeNull();
+      }
+    }
   });
   test("the masked view is asked for as the only parameter of the read", () => {
     expect(maskedPath("/vcons/0199e5c6-0d7a-7c11-8000-000000000001")).toBe("/vcons/0199e5c6-0d7a-7c11-8000-000000000001?view=masked");
@@ -299,6 +324,62 @@ test.describe("refusals", () => {
   });
   test("no answer at all is told to check the connection", () => {
     expect(refusalText(0, undefined)).toBe("The server could not be reached. Check the connection and try again.");
+  });
+});
+
+/** The cases the server's reveals are tested against (src/masked.rs). */
+const REVEAL_CASES = JSON.parse(
+  readFileSync(new URL("../../crates/vcon-server/tests/data/reveal-cases.json", import.meta.url), "utf8"),
+);
+
+test.describe("references to redacted strings in a reveal", () => {
+  test("there are cases", () => {
+    expect(REVEAL_CASES.length).toBeGreaterThan(3);
+  });
+  for (const { name, body, sections, links: linked, notes } of REVEAL_CASES) {
+    test(`reveal case: ${name}`, () => {
+      for (const [part, wanted] of Object.entries(sections)) {
+        expect(section(body, part), part).toBe(wanted);
+      }
+      expect(
+        links(body).map(({ where, url }) => [where, url]),
+        "links",
+      ).toEqual(linked);
+      expect(redactionNotes(body), "notes").toEqual(notes);
+    });
+  }
+  test("no part and no note shows an orig", () => {
+    for (const { body, notes } of REVEAL_CASES) {
+      for (const part of ["parties", "subject", "dialog", "analysis"]) {
+        expect(section(body, part), part).not.toContain("ZZ-ORIG");
+      }
+      expect(notes.join("\n")).not.toContain("ZZ-ORIG");
+    }
+  });
+  test("the notes name the first entries by ref and count the rest", () => {
+    const entries = [];
+    for (let ref = REDACTIONS_NAMED + 5; ref >= 1; ref -= 1) {
+      entries.push({ ref });
+    }
+    const notes = redactionNotes(JSON.stringify({ vcon: "0.5.0", redacted_strings: entries }));
+    expect(notes.length).toBe(REDACTIONS_NAMED + 2);
+    expect(notes[0]).toContain(`Redacted strings: ${REDACTIONS_NAMED + 5}.`);
+    expect(notes[1]).toBe("__REDACTED_REF_1 is [redacted UNSPECIFIED]");
+    expect(notes[REDACTIONS_NAMED]).toBe(`__REDACTED_REF_${REDACTIONS_NAMED} is [redacted UNSPECIFIED]`);
+    expect(notes.at(-1)).toBe("and 5 more");
+  });
+  test("a body that cannot be read in parts has no notes", () => {
+    for (const text of ["", "not JSON", "[]", JSON.stringify({ ciphertext: "eA", redacted_strings: [{ ref: 1 }] })]) {
+      expect(redactionNotes(text), text).toEqual([]);
+    }
+  });
+  test("a member's name is not text of the conversation and is not rewritten", () => {
+    const text = JSON.stringify({
+      vcon: "0.5.0",
+      parties: [{ __REDACTED_REF_1: "__REDACTED_REF_1", __proto__x: 1 }],
+      redacted_strings: [{ ref: 1, type: "LOC_INFO" }],
+    });
+    expect(JSON.parse(section(text, "parties"))).toEqual([{ __REDACTED_REF_1: "[redacted LOC_INFO]", __proto__x: 1 }]);
   });
 });
 

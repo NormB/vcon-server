@@ -128,6 +128,13 @@ console the whole vCon, and the console masks it in the browser.
      with its type, start, length and parties and never what was said. A
      type the vCon's draft does not name shows as `other type`, and the
      empty Dialog Object of a vCon of 0.5.0 as `Dialog 1: empty`;
+   - for a vCon of 0.5.0, on `main` only: the number of sessions and of
+     events, each session as a line such as
+     `Session 1: 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; dialog 1`,
+     and each event as a line such as
+     `Event 1: keydown, 2026-10-23 12:00:05 UTC+00:00; session 1; party 2; button hidden`.
+     A session's `session_id` and `description` and an event's `button`
+     are never shown here. A vCon of 0.4.0 has neither row;
    - how many links the vCon holds to places outside the server;
    - each party as a line such as
      `Party 1: number ending 0123; address at example.com; name hidden`.
@@ -141,6 +148,11 @@ console the whole vCon, and the console masks it in the browser.
    again, as a [reveal](@/docs/audit-logs.md#reveals) of that part, and
    shows that part alone as text. Inline media (a body with a
    `base64url` or `base64` encoding) is named by its size and not shown.
+   On `main`, a reference to a redacted string of a vCon of 0.5.0
+   (`__REDACTED_REF_1`) is shown as `[redacted TYPE]`, with the type its
+   entry in `redacted_strings` gives, or `[redacted]` when it gives none:
+   the words an [export](@/docs/export-parquet.md) writes. No part shows an
+   entry's `orig`.
 4. To see where the vCon links to, choose **Reveal links**. Each link is
    shown as text with where it is, such as `dialog 2`, and
    `points outside the server and is never loaded`. The console makes no
@@ -149,7 +161,19 @@ console the whole vCon, and the console masks it in the browser.
 5. To see the whole vCon, choose **Reveal the whole vCon** (in the Legal
    view, **Reveal this version** or **Reveal the opened version**). The
    console reads it again and shows it as text. Past 2,097,152 characters
-   the text is cut there, and a line says how many more there are.
+   the text is cut there, and a line says how many more there are. On
+   `main`, a list above the text of a vCon of 0.5.0 names each redacted
+   string, such as `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`, up to 20 of
+   them. The text below is the vCon as stored, with its references as they
+   are and its `redacted_strings`: this reveal and **Download** are the
+   only places that show an entry's `orig`. Both read the vCon with
+   `GET /vcons/{uuid}?reveal=all`, which needs the `read` scope and is
+   recorded as `reveal_all`; in the Legal view they need the `legal` scope
+   and are recorded as `legal_reveal_all`. A tenant that
+   [requires consent](@/docs/http-api.md#reading-under-consent) refuses
+   them without a purpose and a record, as it refuses any read. The server
+   has no scope for `orig` alone: a key that reads a vCon reads the `orig`
+   its producer left in it.
 6. To keep a copy, choose **Download**. The console reads the vCon again
    and the browser saves it as `<uuid>.json`, as plain bytes
    (`application/octet-stream`), under the uuid and never under a name

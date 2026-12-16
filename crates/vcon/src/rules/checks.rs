@@ -15,13 +15,12 @@ use std::collections::BTreeSet;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
-use sha2::{Digest, Sha256, Sha384, Sha512};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::{Found, Location, Vcon};
 use crate::identity::parse_uuid_text;
-use crate::write::{is_did, is_hash_algorithm, is_https, is_mediatype};
+use crate::write::{digest, is_did, is_hash_algorithm, is_https, is_mediatype};
 
 // The JSON values.
 
@@ -1209,19 +1208,6 @@ fn inline_bytes(object: &Value) -> Option<Cow<'_, [u8]>> {
     }
 }
 
-/// The digest of `bytes` under the hash `algorithm`, in base64url, for
-/// the algorithms this crate computes: SHA-512, which section 2.4.2 says
-/// "MUST be supported", SHA-384 and SHA-256.
-fn digest(algorithm: &str, bytes: &[u8]) -> Option<String> {
-    let digest = match algorithm {
-        "sha512" => Sha512::digest(bytes).to_vec(),
-        "sha384" => Sha384::digest(bytes).to_vec(),
-        "sha256" => Sha256::digest(bytes).to_vec(),
-        _ => return None,
-    };
-    Some(URL_SAFE_NO_PAD.encode(digest))
-}
-
 /// A `content_hash` of an object that holds its content inline, and has
 /// no `url`, is the hash of that content. A hash of an algorithm this
 /// crate does not compute, and one beside a body whose bytes its encoding
@@ -1249,7 +1235,7 @@ pub(super) fn content_hash_inline(vcon: &Vcon<'_>) -> Found {
                 bytes
                     .as_deref()
                     .and_then(|bytes| digest(algorithm, bytes))
-                    .is_some_and(|real| real != claimed)
+                    .is_some_and(|real| URL_SAFE_NO_PAD.encode(real) != claimed)
             })
             .then_some("content_hash")
     })

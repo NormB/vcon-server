@@ -147,6 +147,22 @@ impl<'a> RedactedStrings<'a> {
         self.entries.get(&reference).copied()
     }
 
+    /// Every entry, by `ref` ascending.
+    ///
+    /// ```
+    /// use serde_json::{Value, json};
+    /// use vcon::read::RedactedStrings;
+    ///
+    /// let vcon = json!({"vcon": "0.5.0", "redacted_strings": [
+    ///     {"ref": 7, "type": "LOC_INFO"}, {"ref": 2, "orig": "Alice"}]});
+    /// let Value::Object(vcon) = vcon else { unreachable!() };
+    /// let refs: Vec<u32> = RedactedStrings::of(&vcon).iter().map(|e| e.reference).collect();
+    /// assert_eq!(refs, [2, 7], "in the order of their refs");
+    /// ```
+    pub fn iter(&self) -> impl Iterator<Item = Redaction<'a>> + '_ {
+        self.entries.values().copied()
+    }
+
     /// The entry a candidate names, if it names one.
     fn named(&self, candidate: &Candidate) -> Option<Redaction<'a>> {
         candidate

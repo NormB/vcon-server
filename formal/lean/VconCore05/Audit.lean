@@ -5,6 +5,7 @@ SPDX-FileCopyrightText: The vcon-server contributors
 import Lean
 import VconCore05.Theorems
 import VconCore05.MigrateProof
+import VconCore05.More
 import VconCore05.Render
 
 /-!
@@ -41,7 +42,11 @@ def required : List Name := [
   `VconCore05.valid05_erase_unknown, `VconCore05.valid05_add_unknown,
   `VconCore05.valid05_mono_supported, `VconCore05.valid05_no_critical,
   `VconCore05.valid04_iff, `VconCore05.migrate_holds, `VconCore05.migrate_valid,
-  `VconCore05.migrate_needs_transfer_start]
+  `VconCore05.migrate_needs_transfer_start,
+  `VconCore05.mem_allRules_of_mem_rules, `VconCore05.mem_allRules_of_extra,
+  `VconCore05.validAll_iff, `VconCore05.validAll_valid05,
+  `VconCore05.violationsAll_nil_iff, `VconCore05.validAll_iff_no_violation,
+  `VconCore05.noDup_spec]
 
 /-- Every axiom reachable from `roots`, walking each constant once. -/
 partial def reachableAxioms (env : Environment) (roots : Array Name) : Array Name := Id.run do

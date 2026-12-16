@@ -6885,6 +6885,10 @@
           "parties",
           "dialogs",
           "dialog",
+          "sessions",
+          "session",
+          "events",
+          "event",
           "seconds",
           "attachments",
           "analyses",
@@ -6929,6 +6933,44 @@
           "dialog": {
             "type": "array",
             "description": "One line for each dialog: type, start, length, parties, and whether it has content",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sessions": {
+            "description": "How many sessions a vCon of 0.5.0 holds; null for any other vCon, which has none. Release 0.4.27 and earlier do not send it.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ]
+          },
+          "session": {
+            "type": "array",
+            "description": "One line for each session of a vCon of 0.5.0: start, length, parties and dialogs, then its originator, the sessions it refers to with the type of each reference, and whether it has a session_id; never the session_id or a description. Release 0.4.27 and earlier do not send it.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "events": {
+            "description": "How many events a vCon of 0.5.0 holds; null for any other vCon, which has none. Release 0.4.27 and earlier do not send it.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ]
+          },
+          "event": {
+            "type": "array",
+            "description": "One line for each event of a vCon of 0.5.0: type and time, then the sessions, party, dialog, channel, contributors, transferee, transfer target, consultation and target session it names, each by its number counted from one, and whether it has a button; never the button or a member of an extension. Release 0.4.27 and earlier do not send it.",
             "items": {
               "type": "string"
             }

@@ -108,13 +108,12 @@ member that is wrong or missing, such as `/events/0/button`.
 it had before keep their names: `MissingUuid`, `BadUuid`,
 `MissingCreatedAt`, `BadCritical` and `UnsupportedCritical`.
 
-The 74 rules of core-05 that are about the structure of a vCon have the ids
-of the [Lean model](@/docs/formal-model.md), which states them apart from
-this code, and a test compares the two on about 3,500 vCons. The other 41
-are on what the model does not read: the syntax of a date, a uuid, a DID, a
-media type, a content hash and a URL, inline and external content, the
-members of a party, `redacted_strings` and the members of a redacted
-segment.
+Of the 115 rules of core-05, 113 have the ids of the
+[Lean model](@/docs/formal-model.md), which states them apart from this
+code, and a test compares the two on about 6,900 vCons. The other two are
+on `must_support`, the name `critical` had before 0.4.0, which core-05 does
+not have and the reader still reads. A second set of vectors compares
+`migrate::to_0_5_0` with the model's migration.
 
 Where a draft can be read in two ways, the stricter reading is taken, and
 the rule's sentence says so. The ones a producer is most likely to meet:
@@ -141,6 +140,20 @@ the rule's sentence says so. The ones a producer is most likely to meet:
   `none`. The draft defines the hash for a file at a `url`. SHA-512,
   SHA-384 and SHA-256 are compared; a `json` body and a file at a `url`
   are not.
+
+The reader fetches no `url`. For the bytes your own code fetched, on `main`
+`ContentHash::matches` says whether they have one hash, and
+`ContentHash::check` what every hash of a `content_hash` says of them:
+`Verified`, `Differs`, or `Unverified` when no hash is of an algorithm the
+crate computes. `ContentHash::sha512` makes the hash to write beside a
+`url`. Core-05 leaves two cases open, and the reader does this:
+
+- **A `content_hash` beside both a `url` and a `body`.** The hash is of
+  the file at the URL, by section 2.2, so it is not compared with the
+  body.
+- **A `content_hash` beside a `json` body.** A JSON value has more than
+  one text and the draft names no canonical one, so no bytes are hashed
+  and the hash is checked for its form only.
 
 ### Redacted strings
 

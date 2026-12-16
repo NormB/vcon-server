@@ -1,0 +1,62 @@
+[
+  {
+    "name": "references in a 0.5.0 vCon are shown by the type of their entry, never by orig",
+    "body": "{\"analysis\":[{\"body\":\"Bo read out __REDACTED_REF_1 and __REDACTED_REF_1 again\",\"encoding\":\"none\",\"type\":\"transcript\",\"vendor\":\"example\"}],\"created_at\":\"2026-11-10T09:15:00Z\",\"dialog\":[{\"body\":\"my card is __REDACTED_REF_1, call __REDACTED_REF_2\",\"encoding\":\"none\",\"type\":\"text\",\"url\":\"https://media.example.com/__REDACTED_REF_3/call.wav\"}],\"parties\":[{\"name\":\"__REDACTED_REF_2\",\"tel\":\"+1212555__REDACTED_REF_4\"}],\"redacted_strings\":[{\"orig\":\"4929-ZZ-ORIG\",\"ref\":1,\"type\":\"FIN_ID_NUM\"},{\"orig\":\"Bo ZZ-ORIG\",\"ref\":2,\"type\":\"CONTACT_INFO\"},{\"ref\":3,\"type\":\"x-vendor-type\"},{\"ref\":4}],\"subject\":\"Card __REDACTED_REF_1 for __REDACTED_REF_2\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc01\",\"vcon\":\"0.5.0\"}",
+    "sections": {
+      "parties": "[\n  {\n    \"name\": \"[redacted CONTACT_INFO]\",\n    \"tel\": \"+1212555[redacted UNSPECIFIED]\"\n  }\n]",
+      "subject": "Card [redacted FIN_ID_NUM] for [redacted CONTACT_INFO]",
+      "dialog": "[\n  {\n    \"body\": \"my card is [redacted FIN_ID_NUM], call [redacted CONTACT_INFO]\",\n    \"encoding\": \"none\",\n    \"type\": \"text\",\n    \"url\": \"https://media.example.com/[redacted UNSPECIFIED]/call.wav\"\n  }\n]",
+      "analysis": "[\n  {\n    \"body\": \"Bo read out [redacted FIN_ID_NUM] and [redacted FIN_ID_NUM] again\",\n    \"encoding\": \"none\",\n    \"type\": \"transcript\",\n    \"vendor\": \"example\"\n  }\n]"
+    },
+    "links": [["dialog 1", "https://media.example.com/[redacted UNSPECIFIED]/call.wav"]],
+    "notes": [
+      "Redacted strings: 4. Each reference in the text below stands for text that was taken out of the vCon:",
+      "__REDACTED_REF_1 is [redacted FIN_ID_NUM]; its entry in redacted_strings holds the original text",
+      "__REDACTED_REF_2 is [redacted CONTACT_INFO]; its entry in redacted_strings holds the original text",
+      "__REDACTED_REF_3 is [redacted UNSPECIFIED]",
+      "__REDACTED_REF_4 is [redacted UNSPECIFIED]"
+    ]
+  },
+  {
+    "name": "text that is no reference is shown as the vCon holds it",
+    "body": "{\"parties\":[{\"name\":\"__REDACTED_REF_9, __REDACTED_REF_01, __REDACTED_REF_123456, __REDACTED_REF_, __REDACTED_REF__REDACTED_REF_1x, __redacted_ref_1\"}],\"redacted_strings\":[{\"ref\":1,\"type\":\"LOC_INFO\"},{\"ref\":1,\"type\":\"FIN_ID_NUM\"},{\"ref\":0},{\"ref\":100000},{\"ref\":\"9\"},\"not an entry\"],\"subject\":\"__REDACTED_REF_1__REDACTED_REF_1\",\"vcon\":\"0.5.0\"}",
+    "sections": {
+      "parties": "[\n  {\n    \"name\": \"__REDACTED_REF_9, __REDACTED_REF_01, __REDACTED_REF_123456, __REDACTED_REF_, __REDACTED_REF[redacted LOC_INFO]x, __redacted_ref_1\"\n  }\n]",
+      "subject": "[redacted LOC_INFO][redacted LOC_INFO]",
+      "dialog": "none",
+      "analysis": "none"
+    },
+    "links": [],
+    "notes": [
+      "Redacted strings: 1. Each reference in the text below stands for text that was taken out of the vCon:",
+      "__REDACTED_REF_1 is [redacted LOC_INFO]"
+    ]
+  },
+  {
+    "name": "a vCon that says 0.4.0 has no redacted strings: its text is shown as written",
+    "body": "{\"parties\":[{\"name\":\"__REDACTED_REF_1\"}],\"redacted_strings\":[{\"orig\":\"ZZ-ORIG\",\"ref\":1,\"type\":\"FIN_ID_NUM\"}],\"subject\":\"Card __REDACTED_REF_1\",\"vcon\":\"0.4.0\"}",
+    "sections": {
+      "parties": "[\n  {\n    \"name\": \"__REDACTED_REF_1\"\n  }\n]",
+      "subject": "Card __REDACTED_REF_1",
+      "dialog": "none",
+      "analysis": "none"
+    },
+    "links": [],
+    "notes": []
+  },
+  {
+    "name": "a vCon with no version and redacted strings is read as 0.5.0, and media is still named by its size",
+    "body": "{\"dialog\":[{\"body\":\"AAAA__REDACTED_REF_7\",\"encoding\":\"base64url\",\"filename\":\"__REDACTED_REF_7.wav\"}],\"redacted_strings\":[{\"ref\":7,\"type\":\"BIOMETRIC\"}],\"subject\":\"\"}",
+    "sections": {
+      "parties": "none",
+      "subject": "none",
+      "dialog": "[\n  {\n    \"body\": \"[20 characters of base64url, not shown]\",\n    \"encoding\": \"base64url\",\n    \"filename\": \"[redacted BIOMETRIC].wav\"\n  }\n]",
+      "analysis": "none"
+    },
+    "links": [],
+    "notes": [
+      "Redacted strings: 1. Each reference in the text below stands for text that was taken out of the vCon:",
+      "__REDACTED_REF_7 is [redacted BIOMETRIC]"
+    ]
+  }
+]

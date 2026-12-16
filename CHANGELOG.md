@@ -14,6 +14,33 @@ All notable changes to this project are recorded here. The format follows
   - Do: Read `manifest.json` and run the vectors against your own reader.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
+- **The masked view lists the sessions and events of a 0.5.0 vCon.**
+  - Effect: `view=masked` answers `sessions`, `session`, `events` and
+    `event`: counts and one line each; the console and the TUI show them.
+  - Do: Read the four fields; they are `null` and empty for a vCon that is
+    not of 0.5.0.
+  - Limit: A `session_id`, a `description` and a `button` are never
+    shown; an older server sends none of the four.
+  - Docs:
+    [HTTP API](https://vcon-server.com/docs/http-api/#masked-view)
+- **`vcon::write::ContentHash` verifies the bytes of a file: `matches`,
+  `check`.**
+  - Effect: Bytes fetched from a `url` are compared with its hashes, for
+    SHA-512, SHA-384 and SHA-256; `ContentHash::sha512` makes a hash.
+  - Do: Call `ContentHash::check` on what you fetched before you use it.
+  - Limit: The server and the reader fetch no `url`; a `json` body and a
+    hash beside both `url` and `body` are not compared.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
+- **The Lean model states 39 more rules, and judges the migration.**
+  - Effect: Dates, uuids, hashes, URLs, DIDs, inline content, parties and
+    redaction are modelled; the reader agrees on about 6,900 vectors.
+  - Do: After a change to the model, write both vector files again; CI
+    compares them.
+  - Limit: Two rules of the reader, on `must_support`, are not in the
+    model; SHA-512 is the one hash it computes.
+  - Docs:
+    [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/)
 - **`vcon::read::RedactedStrings` reads the redacted strings of a vCon.**
   - Effect: `pieces` cuts a string into text and references that have an
     entry; `shown` writes `[redacted TYPE]` for each, never `orig`.
@@ -156,14 +183,23 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Stored bytes and reads do not change; `orig` is never searched
     or exported.
   - Docs: [Search](https://vcon-server.com/docs/search-text/#what-is-matched)
+- **A reveal shows a redacted string as `[redacted TYPE]`.**
+  - Effect: In the console and the TUI, a part of a 0.5.0 vCon shows the
+    export's words for `__REDACTED_REF_n`, and never `orig`.
+  - Do: Reveal the whole vCon, or download it, to see the stored text; a
+    list above it names each redacted string.
+  - Limit: `orig` is in the whole vCon, under the `read` scope and
+    recorded as `reveal_all`; no scope covers `orig` alone.
+  - Docs:
+    [Console](https://vcon-server.com/docs/console/#open-a-vcon-masked)
 - **Breaking: the erasure of a party follows core-05 in a 0.5.0 vCon.**
-  - Effect: The new version keeps every rule of 0.5.0 and is marked
-    `redacted_from`; the party's sessions lose `session_id`, and its key
-    events go.
+  - Effect: The new version keeps every rule of 0.5.0, is marked
+    `redacted_from` and has `updated_at` set; the party's sessions lose
+    `session_id`.
   - Do: Read `erased.sessions` and `erased.events` in the answer, and
     the same two lists in `party-shared`.
-  - Limit: A 0.4.0 vCon is erased as before and marked `redacted`;
-    `updated_at` is not set.
+  - Limit: A 0.4.0 vCon is erased as before, marked `redacted`, with
+    its `updated_at` as it was.
   - Docs: [Per-party
     erasure](https://vcon-server.com/docs/per-party-erasure/#a-vcon-of-0-5-0)
 - **`analysis_sources` takes the four sources of core-05 in a 0.5.0

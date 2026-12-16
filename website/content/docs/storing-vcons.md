@@ -132,8 +132,13 @@ stricter reading is taken, are listed with
 with its decoded bytes under `base64url`, with its text under `none`,
 for SHA-512, SHA-384 and SHA-256, and a hash that differs is refused with
 [`bad-content`](@/problems/bad-content.md). A body under `json`, and a hash
-of another algorithm, are not compared. The file at a `url` is never
-fetched, so its `content_hash` is checked for its form only. The
+of another algorithm, are not compared: the draft names no bytes for a JSON
+value. The file at a `url` is never fetched, so its `content_hash` is
+checked for its form only, and so is one beside both a `url` and a `body`,
+which is the hash of the file at the URL. A client that fetches the file
+holds its bytes to the hash itself; the `vcon` library's
+[`ContentHash::check`](@/docs/library.md#the-rules-of-each-draft) does
+it. The
 [conformance vectors](@/docs/conformance.md) list the vCons that test each
 rule, and the ones still stored.
 

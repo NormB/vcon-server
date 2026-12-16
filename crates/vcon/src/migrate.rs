@@ -27,7 +27,9 @@
 //! Appendix A.1 "does not describe every detail of the migration". Where it
 //! leaves a choice open, this module takes the one the Lean model of the
 //! draft takes (`formal/lean/VconCore05/Migrate.lean`), which proves that
-//! the result keeps the structural rules of 0.5.0:
+//! the result keeps the structural rules of 0.5.0, and a test holds this
+//! module to write what the model writes on the vectors of
+//! `formal/lean/vectors/migrate.jsonl`:
 //!
 //! - Session 0 references every Dialog Object. Session `i + 1` is the
 //!   Session Object of Dialog Object `i`: it takes that dialog's

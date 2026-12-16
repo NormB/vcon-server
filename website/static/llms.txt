@@ -77,7 +77,7 @@
 - [Scale numbers](https://vcon-server.com/docs/scale/): measured ingest rates, read latencies and disk use, with the machine and commit of each run, and how to run the harness
 - [Security reviews](https://vcon-server.com/docs/security-review/): each security review made, what it tested, what it found and the pull requests that fixed it
 - [Development](https://vcon-server.com/docs/development/): the code's layout, tests and gates
-- [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/): a Lean 4 model of the structural rules of draft-ietf-vcon-vcon-core-05, what is proved of it, and how the reader is compared with it
+- [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/): a Lean 4 model of the rules of draft-ietf-vcon-vcon-core-05 for an unsigned vCon, what is proved of it, and how the reader and the migration are compared with it
 
 ## Optional
 

@@ -1305,10 +1305,12 @@ jobs:
           if-no-files-found: ignore
 
   lean:
-    # formal/lean: a Lean 4 model of the structural rules of
+    # formal/lean: a Lean 4 model of the rules of
     # draft-ietf-vcon-vcon-core-05, with proofs, and the executable that
-    # judges the vectors of formal/lean/vectors/core-05.jsonl, which
-    # crates/vcon/tests/lean_oracle.rs replays through the reader. `lake
+    # judges the vectors of formal/lean/vectors/core-05.jsonl and migrates
+    # those of formal/lean/vectors/migrate.jsonl, which
+    # crates/vcon/tests/lean_oracle.rs replays through the reader and the
+    # migration. `lake
     # build` checks every proof and runs VconCore05/Audit.lean, which fails
     # the build on a `sorry`, a `native_decide` or an axiom of our own.
     # Lean is the release's own archive, pinned by sha256, so no elan and
@@ -1369,6 +1371,12 @@ jobs:
           if ! cmp -s vectors/core-05.jsonl "$RUNNER_TEMP/core-05.jsonl"; then
             diff <(head -c 2000000 vectors/core-05.jsonl) <(head -c 2000000 "$RUNNER_TEMP/core-05.jsonl") | head -20 || true
             echo "::error::formal/lean/vectors/core-05.jsonl is not what the model prints; run: cd formal/lean && lake exe oracle > vectors/core-05.jsonl"
+            exit 1
+          fi
+          lake exe oracle migrate > "$RUNNER_TEMP/migrate.jsonl"
+          if ! cmp -s vectors/migrate.jsonl "$RUNNER_TEMP/migrate.jsonl"; then
+            diff <(head -c 2000000 vectors/migrate.jsonl) <(head -c 2000000 "$RUNNER_TEMP/migrate.jsonl") | head -20 || true
+            echo "::error::formal/lean/vectors/migrate.jsonl is not what the model prints; run: cd formal/lean && lake exe oracle migrate > vectors/migrate.jsonl"
             exit 1
           fi
       - name: Save the build directory

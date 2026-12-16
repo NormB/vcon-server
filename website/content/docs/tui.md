@@ -359,7 +359,11 @@ version and times: the vCon's form, when it was made, whether it has a
 subject, one line for each party (the last four digits of a number, the
 domain of an address, whether it has a name), one line for each dialog
 (type, start, length, parties, whether it has content), and the counts of
-attachments, analyses and links. The server sends no name, subject, full
+attachments, analyses and links. On `main`, a vCon of 0.5.0 also shows
+`Sessions` and `Events` under its dialogs: the number of each, and one line
+for each session and each event, with times, lengths and the numbers of the
+parties, dialogs and sessions they name, and no `session_id`, `description`
+or `button`. The server sends no name, subject, full
 number, address or content for this view, and records it as `read_masked`.
 A text longer than the screen moves a screen at a time with the keys in
 [Keys](#keys).
@@ -381,6 +385,15 @@ The
 parties, dialog and analysis are shown as JSON, with inline media named by
 its size in place of its bytes; the links are listed, never loaded; the
 whole vCon is its text as stored, up to 2,097,152 characters.
+
+On `main`, a part of a vCon of 0.5.0 shows a reference to a redacted
+string (`__REDACTED_REF_1`) as `[redacted TYPE]`, the words an export
+writes, and never the entry's `orig`. The whole vCon is shown as stored,
+under lines that name each redacted string, such as
+`__REDACTED_REF_1 is [redacted FIN_ID_NUM]`: it is the one reveal that shows
+an `orig`. It reads `GET /vcons/{uuid}?reveal=all` with the key's `read`
+scope and is recorded as `reveal_all`; the server has no scope for `orig`
+alone.
 
 ### Read under consent
 

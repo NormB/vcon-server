@@ -1,6 +1,6 @@
 +++
 title = "Lean model of the vCon draft"
-description = "A Lean 4 model of the structural rules of draft-ietf-vcon-vcon-core-05: what it models, what is proved of it, the vectors it judges, how the reader is compared with it, and what it does not cover."
+description = "A Lean 4 model of the rules of draft-ietf-vcon-vcon-core-05 for an unsigned vCon: what it models, what is proved of it, the vectors it judges, how the reader and the migration are compared with it, and what it does not cover."
 weight = 77
 
 [extra]
@@ -9,10 +9,12 @@ group = "project"
 
 The directory
 [`formal/lean/`](https://github.com/NormB/vcon-server/tree/main/formal/lean)
-holds a model of the structural rules of
+holds a model of the rules of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
-written in [Lean 4](https://lean-lang.org/), with proofs that Lean checks.
-It is in the repository from 0.4.27.
+for an unsigned vCon, written in [Lean 4](https://lean-lang.org/), with
+proofs that Lean checks. It is in the repository from 0.4.27. On `main` it
+also holds the rules on the syntax of Strings, on content and its hash, on
+parties and on redaction, and vectors for the migration from 0.4.0.
 
 The model has two uses:
 
@@ -21,7 +23,8 @@ The model has two uses:
   the rules together.
 - It is a second reading of the draft, written apart from the Rust reader.
   An executable judges a few thousand small vCons with the model, and a test
-  gives the same vCons to the reader and compares the verdicts.
+  gives the same vCons to the reader and compares the verdicts. A second
+  set of vectors compares the migration from 0.4.0.
 
 The model is not the reader, and no proof here is about Rust code. A proof
 says that the model has a property. The comparison says where the reader
@@ -30,9 +33,16 @@ and the model differ on the vectors.
 ## What is modelled
 
 A vCon is a JSON value. The model reads an unsigned vCon in syntax version
-0.5.0. `valid05` is true when the body is in the unsigned form and keeps
-every rule below, for a reader that supports a given list of extension
-names. Each rule has an id: the section and a word.
+0.5.0. Each rule has an id: the section and a word. The rules are in two
+sets:
+
+- `valid05` is true when the body is in the unsigned form and keeps every
+  structural rule: the first table below. The theorems are about this set.
+- `validAll` is true when the body also keeps the rules of the second
+  table. It is what the oracle judges, and `validAll_valid05` proves that
+  it implies `valid05`.
+
+Both are for a reader that supports a given list of extension names.
 
 | Sections of -05 | Rules |
 |---|---|
@@ -48,9 +58,33 @@ names. Each rule has an id: the section and a word.
 | §4.6 | An Attachment Object has `party`, and `dialog` or `session`; each index is in range |
 | §4.7 | An Analysis Object has `vendor`; `dialog`, `sessions`, `attachment` and `analysis` are indices in range; none refers to itself |
 
-There are 74 rules beside the form.
+There are 74 structural rules beside the form.
 [`Rules.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/Rules.lean)
 holds each with the sentence of the draft it comes from.
+
+The second set is 39 rules, on `main` only.
+[`More.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/More.lean)
+holds them, and
+[`Text.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/Text.lean)
+the syntax they use:
+
+| Sections of -05 | Rules |
+|---|---|
+| §2.2, §4.1.5, §4.1.6, §4.2.1, §4.3.2, §4.5.2, §4.6.2, §4.5.12 | A Date is an RFC 3339 `date-time`: `created_at`, `updated_at`, the `start` of a session, a dialog and an attachment, the `time` of an event, and the `start` and `end` of a redacted segment |
+| §4.1.2 | `uuid` has the text form of a UUID |
+| §2.2, §2.4 | A `mediatype` is a type, a slash and a subtype; a `content_hash` is one token or an array of tokens, each an algorithm, a hyphen and base64url text; a `url` starts with `https://` and has a host; an Object with `url` has `content_hash` |
+| §2.3 | An Object with a `body` has `encoding`; a body under `base64url` is base64url text, and one under `none` is a String |
+| §2.4.2 | A `content_hash` beside an inline body and no `url` is the SHA-512 digest of that body's bytes |
+| §4.1.3 | A dialog type, a disposition, an event type, a Session_Reference type or an encoding that the draft does not define needs an entry in `extensions` |
+| §4.1.7, §4.2, §4.3.8, §4.5, §4.6, §4.7 | The members that are Strings are Strings; a `duration` is a number that is not negative; a session's `session_id` is a SessionId Object |
+| §4.3.6 | An event's `channel` is below the number of channels of its recording |
+| §4.4 | The twelve String members of a Party Object; `did` is a DID; a `civicaddress` is an object of Strings with no upper-case name |
+| §4.5.5, §4.6.6 | An inline dialog or attachment has `mediatype` |
+| §4.5.9 | A dialog's `session_id` follows the shape of its `parties` |
+| §4.1.16, §4.8, §4.5.12 | `redacted_strings` is an array of Objects, each with a `ref` from 1 to 99999 that no other has; a redacted segment has `start` and `end`, and its `parties` are in range |
+
+The model computes SHA-512 itself, from FIPS 180-4, and the reader agrees
+with it on every vector that holds a hash.
 
 ### Where the draft is unclear
 
@@ -80,6 +114,22 @@ readings:
   as: required unless `url` is present.
 - **A Session Object for attachments alone.** The draft's "TODO" is not
   text. The model does not require one.
+- **A Date.** The note of RFC 3339 §5.6 lets a space stand for the `T`; the
+  grammar does not. The model follows the grammar. A second of 60 is taken
+  where §5.7 puts a leap second: at 23:59 UTC on the last day of a month.
+- **A DID.** §4.4.6 asks for "a valid DID URI". The model reads a DID of
+  DID Core §3.1, and refuses a DID URL with a path, a query or a fragment.
+- **A hash beside an inline body.** §2.2 and §2.4.2 define `content_hash`
+  for the file at a `url`. Beside a body and no `url` it can be the hash of
+  that body only, so the model holds it to be. A `json` body has no bytes
+  the draft names, and its hash is not compared.
+- **A dialog's `session_id`.** "MUST correlate to the array structure" of
+  `parties` (§4.5.9) is read entry for entry.
+- **A `ref`.** "uniquely identifies" (§4.1.16) is read as: no two entries of
+  `redacted_strings` have one `ref`.
+- **A value of an extension.** §4.1.3 asks `extensions` to name every
+  extension that defines a value in use. Which extension defines a value
+  cannot be told from the vCon, so the model asks for at least one name.
 
 ## What is proved
 
@@ -103,7 +153,10 @@ or on an axiom other than the three of Lean's core (`propext`, `Quot.sound`,
 | `valid05_contributors_recording` | In a valid vCon the dialog of a `channel-contributors` event exists and is a `recording` |
 | `valid05_congr`, `valid05_set_unknown`, `valid05_erase_unknown`, `valid05_add_unknown` | The verdict depends on 21 top-level names only: setting or removing any other member changes nothing, so an unknown member keeps a valid vCon valid |
 | `valid05_mono_supported`, `valid05_no_critical` | A reader that supports more extensions accepts everything a reader that supports fewer accepts; with no `critical` the supported list does not matter |
-| `migrate_valid` | Migrating a 0.4.0 unsigned vCon that keeps the 0.4.0 rules and is in the migration's domain yields a valid 0.5.0 vCon |
+| `validAll_iff`, `validAll_valid05`, `validAll_iff_no_violation`, `violationsAll_nil_iff` | `validAll` holds exactly when the body is unsigned and every rule of both sets holds; it implies `valid05`, so each theorem above holds for a vCon that keeps every rule; the oracle's list is empty exactly then |
+| `mem_allRules_of_mem_rules`, `mem_allRules_of_extra` | Every structural rule, and every rule of the second set, is one of the rules the oracle judges by |
+| `noDup_spec` | The check on `ref` values holds only for a list with no value twice |
+| `migrate_valid` | Migrating a 0.4.0 unsigned vCon that keeps the 0.4.0 rules and is in the migration's domain yields a 0.5.0 vCon that keeps the structural rules |
 | `migrate_needs_transfer_start` | Outside that domain it need not: see below |
 
 ### Migration from 0.4.0
@@ -145,7 +198,26 @@ defines (`redacted_from`, `amended_from`, `group`, a dialog's
 `analysis`) as an unknown member.
 
 `valid04` holds only the 0.4.0 rules the migration needs. It is not a model
-of -04.
+of -04. `migrate_valid` is about the structural rules: a 0.4.0 vCon with a
+date that is no date keeps `valid04`, and its migration breaks a rule of
+the second set.
+
+On `main`, `lake exe oracle migrate` prints
+[`formal/lean/vectors/migrate.jsonl`](https://github.com/NormB/vcon-server/blob/main/formal/lean/vectors/migrate.jsonl):
+six valid 0.4.0 vCons and every vCon one edit away from one of them, each
+with what `migrate` makes of it. A test gives each to
+`vcon::migrate::to_0_5_0`:
+
+- Where the Rust migration writes a vCon, it is the model's, member for
+  member, and the model holds it valid by every rule of both sets.
+- The Rust migration may refuse a vCon the model migrates, for one of four
+  listed reasons: the reader holds a 0.4.0 vCon to every rule of 0.4.0; the
+  migration takes only the dialog types 0.4.0 defines; it refuses a
+  top-level `sessions` or `events`, which the model writes over; and it
+  refuses a member 0.4.0 does not define in a vCon that lists no extension.
+- It never writes a vCon the reader refuses.
+
+About 720 of the 1,670 vectors are migrated, each to the model's vCon.
 
 ## The vectors and the comparison with the reader
 
@@ -161,13 +233,20 @@ number of vectors. The set is bounded and small on purpose:
 - for each of the 13 event types of §4.3.1 and one extension type, a valid
   Event Object and that object with each of the ten parameters of Tables 2
   to 4 added or removed;
-- six valid vCons, and every vCon one edit away from one of them: a member
-  removed, a member's value replaced with one of nine values of other types
-  and ranges, one of 50 member names added to an object, or an array made
-  one element shorter or longer.
+- twelve valid vCons, and every vCon one edit away from one of them: a
+  member removed, a member's value replaced with one of nine values of other
+  types and ranges, one of 54 member names added to an object, or an array
+  made one element shorter or longer;
+- Strings that are and are not a Date, a UUID, a media type, a content
+  hash, an HTTPS URL and a DID; inline bodies with the right and the wrong
+  hash; `session_id` values against the `parties` beside them;
+  `redacted_strings` at and past the bounds of `ref`; and values of an
+  extension with and without an entry in `extensions`.
 
 No vector has more than three parties, sessions or dialogs. Every rule is
-the first broken rule of at least one vector.
+the first broken rule of at least one vector. Release 0.4.27 has six valid
+vCons and no vectors of the last kind: about 3,500 vectors where `main` has
+about 6,900.
 
 The test
 [`crates/vcon/tests/lean_oracle.rs`](https://github.com/NormB/vcon-server/blob/main/crates/vcon/tests/lean_oracle.rs)
@@ -175,17 +254,18 @@ gives each vector to the reader and compares. The reader states its rules
 in `vcon::rules`, under the model's ids, and the test holds the two to the
 same answer in three ways:
 
-- The reader's rules of 0.5.0 that have a model id are the model's 74, in
+- The reader's rules of 0.5.0 that have a model id are the model's 113, in
   the model's order.
-- For each unsigned vector, `vcon::rules::violations` names, of those 74,
+- For each unsigned vector, `vcon::rules::violations` names, of those 113,
   exactly the rules the model says the vector breaks.
 - `vcon::read::inspect` tells the form the model tells, takes each vector
   that breaks no rule and refuses each that breaks one.
 
-So the reader on `main` checks all 74 rules, and the three differences of
+So the reader on `main` checks all 113 rules, and the three differences of
 form are gone: `sessions` and `events` mark the unsigned form, `uuid` alone
 does not, and a body with the members of more than one form is refused.
-Release 0.4.27 checks five of the rules.
+Release 0.4.27 checks five of the rules, and its model has the 74
+structural rules only.
 
 The test's table `DISAGREEMENTS` lists what is left, each with the reason,
 and the test fails when the two differ on anything the table does not
@@ -196,13 +276,12 @@ list:
   reader takes it when it keeps the rest of the rules of 0.5.0 or of 0.4.0,
   so that a vCon written before the member was required still reads.
   `violations` reports the rule; `inspect` does not refuse for it.
-- **33 rules the reader has and the model does not.** They are on what the
-  model does not read, as the next section says: the syntax of a date, a
-  uuid, a DID, a media type, a content hash and a URL; inline and external
-  content; the members of a party; the types of the members that hold no
-  index; the channels of a recording; and `must_support`, the name
-  `critical` had before 0.4.0, which the reader still reads on purpose. The
-  test checks that the table lists exactly these rules.
+- **Two rules the reader has and the model does not.** Both are on
+  `must_support`, the name `critical` had before 0.4.0: that it is an array
+  of Strings, and that the reader supports every extension it names. -05
+  has no such member, so the model does not read it. The reader reads it as
+  `critical` on purpose, which is stricter than the draft. The test checks
+  that the table lists exactly these rules.
 
 CI builds the model, runs the oracle again and fails when its output is not
 the committed file byte for byte.
@@ -212,23 +291,24 @@ the committed file byte for byte.
 - **The signed and encrypted forms** beyond their markers: nothing of JWS
   or JWE, no header parameter, no algorithm, no signature and no
   decryption (§6.2, §6.3). The oracle gives such a body no verdict.
-- **Cryptography and hashes**: a `content_hash` is not computed or
-  compared.
-- **The syntax of Strings**: a Date, a uuid, a media type, a URL and a
-  ContentHash are each any String (§2.2). Numbers are integers; an
-  UnsignedFloat such as a `duration` is not modelled.
-- **Media and content**: inline and external files (§2.3, §2.4), `body`,
-  `encoding`, `mediatype` and what a recording holds. The number of
-  channels of a recording is not known to the model, so the range of an
-  event's `channel` (§4.3.6) is not checked.
-- **Parties and redaction**: the members of a Party Object (§4.4),
-  `redacted_strings` and the `__REDACTED_REF_` placeholders (§4.1.16,
-  §4.8), and the members of a Redacted_segments Object (§4.5.12).
+- **Cryptography and hashes other than SHA-512**: a `content_hash` of
+  another algorithm is held to the syntax and not compared. The file at a
+  `url` is not fetched, so its hash is not compared.
+- **Fractions**: numbers are integers. A `duration` is a number that is not
+  negative, and an UnsignedFloat with a fraction is not written.
+- **What a file holds**: the bytes of a recording, and whether a body is of
+  its `mediatype`.
+- **`__REDACTED_REF_` placeholders inside Strings** (§4.1.16): a reference
+  without an entry is text, and the draft refuses no vCon for one.
+- **Which names are defined**: the model keeps every member, and does not
+  tell a member an extension defines from one the draft defines. The values
+  of §4.1.3 are the exception.
 - **Extensions' own rules**: the model knows an extension by its name in
   `extensions` and `critical` only. An Event Object or a Dialog Object of a
   type the draft does not define is checked for `type` and `time` and the
   rules that hold for every type.
-- **Every SHOULD.** The model holds the MUSTs.
+- **Every SHOULD.** The model holds the MUSTs, and the types the draft gives
+  each member.
 - **gzip, JSON text, duplicate member names and depth**: the model starts
   from a parsed value, and a lookup takes the first member of a name.
 
@@ -241,6 +321,7 @@ names the Lean version, and CI pins the same version by sha256.
 cd formal/lean
 lake build                                # check every proof
 lake exe oracle > vectors/core-05.jsonl   # write the vectors again
+lake exe oracle migrate > vectors/migrate.jsonl
 ```
 
 After a change to the rules or to the generator, write the vectors again

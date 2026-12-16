@@ -18,12 +18,13 @@ of -05 has a row for the statement, the id is that row's.
 Where the draft is unclear the stricter reading is taken; each is marked
 **Stricter reading** where it is taken.
 
-Not modelled: the syntax of any String (Date, uuid, media type, URL,
-ContentHash), UnsignedFloat, inline and external content (§2.3, §2.4), the
-Party Object's members (§4.4), `redacted_strings` (§4.1.16, §4.8),
-`redacted_segments`' own members (§4.5.12), the channel count of a
-recording (§4.3.6), every SHOULD, and the signed and encrypted forms beyond
-their markers (§6.2, §6.3).
+Not in this module, and stated in `More`: the syntax of a String (Date,
+uuid, media type, URL, ContentHash), inline and external content (§2.3,
+§2.4), the Party Object's members (§4.4), `redacted_strings` (§4.1.16,
+§4.8), `redacted_segments`' own members (§4.5.12) and the channel count of
+a recording (§4.3.6). Not modelled at all: a fraction (UnsignedFloat), every
+SHOULD, and the signed and encrypted forms beyond their markers (§6.2,
+§6.3).
 -/
 
 namespace VconCore05
