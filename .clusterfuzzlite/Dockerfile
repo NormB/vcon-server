@@ -3,7 +3,7 @@
 # The image ClusterFuzzLite builds the fuzz targets in. The base image is
 # pinned by digest; its own nightly Rust is older than this workspace
 # needs, so the nightly named in fuzz/rust-toolchain.toml is installed.
-FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:7b4e08f06ddb4aa715002abe8c24253d6304b52536ac027cd245134fafb44d37
+FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:6072f424973a05557fb93f96fd4ea6472278fe6b585a73843d363d24cad951de
 COPY fuzz/rust-toolchain.toml /tmp/rust-toolchain.toml
 RUN channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' /tmp/rust-toolchain.toml)" \
  && test -n "$channel" \
