@@ -66,7 +66,7 @@ master key (32-byte file, never stored by the server)
 TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
 1.3), HTTP/2 and HTTP/1.1. By default (`tls.profile = "hybrid"`), every TLS
 connection the server makes offers the hybrid key exchange X25519MLKEM768
-first, and its listeners agree on it with a client that lists it first; a
+first, and its listeners agree on it with a client that offers it; a
 peer without it gets a classical group: see
 [post-quantum TLS](@/docs/post-quantum-tls.md). With `tls.profile =
 "cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,

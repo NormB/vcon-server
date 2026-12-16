@@ -492,17 +492,13 @@ mod key_exchange_tests {
         assert_agreed(&agreed, HYBRID, Some(HandshakeKind::Full));
     }
 
-    /// A server before OpenSSL 3.5: X25519, with no retry, because the
-    /// first ClientHello also carries an X25519 share.
+    /// A server before OpenSSL 3.5, with PostgreSQL 18's default groups
+    /// (`X25519:prime256v1`): X25519, with no retry, because the first
+    /// ClientHello also carries an X25519 share.
     #[test]
     fn the_catalog_client_meets_a_classical_server_on_x25519() {
         let pki = Pki::new();
-        let agreed = with_server(
-            &pki,
-            &pki,
-            &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
-            BOTH,
-        );
+        let agreed = with_server(&pki, &pki, &[kx_group::X25519, kx_group::SECP256R1], BOTH);
         assert_agreed(&agreed, NamedGroup::X25519, Some(HandshakeKind::Full));
     }
 
