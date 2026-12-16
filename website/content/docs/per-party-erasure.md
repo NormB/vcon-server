@@ -478,7 +478,10 @@ one and destroys others.
 
 **What the placeholder is.** The design uses only what the draft already
 has for redaction, as the `vcon` crate's writer renders it (core-04
-section 4.1.8 and Table 1):
+section 4.1.8 and Table 1; draft -05 renames the member `redacted_from`,
+in its section 4.1.8, and its table of dialog members is Table 5;
+[a vCon of 0.5.0](#a-vcon-of-0-5-0) says what the server writes into
+one):
 
 - the party object becomes `{}`, which is what the writer leaves when a
   party is removed, so no index moves;

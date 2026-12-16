@@ -10,8 +10,16 @@ group = "project"
 ## Layout
 
 ```text
+assets/brand/       the logo and its fonts, for the README and the site
 clients/            one example client per language (see Client examples)
+conformance/        the conformance vectors for the vCon core draft, and the
+                    server's list of the ones it does not refuse yet
+console-tests/      the console's browser tests (Playwright)
+contract/           the command line, configuration, MCP tools, environment
+                    variables, formats and audit records, as files a
+                    release is compared by (see Stability)
 crates/
+├── vcon-scale/     the scale harness, a client of a running server; not published
 ├── vcon/           the vCon library: it reads and checks a vCon (form, gzip, uuid,
 │                   critical) and writes one, with no I/O; the IETF examples are
 │                   its fixtures
@@ -63,6 +71,9 @@ crates/
 formal/lean/        a Lean 4 model of the vCon core draft's structural rules, with proofs,
                     and the vectors that compare the reader with it
 fuzz/               cargo fuzz targets for everything the server reads from outside
+scripts/            the checks the hooks and CI run, and their tests
+site-tests/         this site's browser tests (Playwright)
+website/            this site: its pages, templates and styles (Zola)
 ```
 
 `crates/vcon-server/openapi.json` describes the HTTP API. It is written by
@@ -1382,6 +1393,17 @@ upload was not processed, the pull request's `CodeQL` check concluded
 neutral, which a required check accepts, and alert 77 opened on `main`
 after the merge. `scripts/test_codeql_pr_gate.py` tests the step without
 the GitHub API.
+
+Other workflows run beside these. `.github/workflows/dco.yml` holds each
+commit of a pull request to the sign-off rule of `scripts/check_dco.py`;
+its `DCO` check is required on `main`.
+`.github/workflows/osv-scanner.yml` matches every lockfile in the
+repository against osv.dev on every pull request, every push to `main` and
+each Wednesday; a finding fails the job, and the results go to code
+scanning. `.github/workflows/scorecard.yml` runs OpenSSF Scorecard on every
+push to `main`, each Monday and when a branch protection rule changes, and
+publishes its findings to code scanning; it reports and fails no build.
+
 ### The CI images
 
 The release build, the release smoke job and the how-to scenarios whose

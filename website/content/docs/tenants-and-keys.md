@@ -45,9 +45,9 @@ A **tenant key** belongs to one tenant and holds any of six scopes:
 
 | Scope | Allows |
 |---|---|
-| `write` | `POST /vcons` and `PUT /vcons/{uuid}` |
-| `read` | `GET /vcons` and `GET /vcons/{uuid}`, and `POST /vcons/search` when [search](@/docs/search-text.md) is on |
-| `delete` | `DELETE /vcons/{uuid}` |
+| `write` | `POST /vcons` and `PUT /vcons/{uuid}`; `POST /vcons/{uuid}/renew`; `PUT` and `DELETE /vcons/{uuid}/consent` |
+| `read` | `GET /vcons` and `GET /vcons/{uuid}`, `GET /vcons/{uuid}/consent`, and `POST /vcons/search` when [search](@/docs/search-text.md) is on |
+| `delete` | `DELETE /vcons/{uuid}` and `POST /vcons/{uuid}/erase-party` |
 | `legal` | the `/legal/` routes: reads of deleted vCons and old versions, restore, legal holds |
 | `audit` | `GET /audit`: the tenant's own [audit log](@/docs/audit-logs.md), and `GET /audit/checkpoints` and `GET /audit/checkpoint-keys`: its signed checkpoints and their keys |
 | `tenant_admin` | the `/tenant/` routes: a tenant's settings, its keys and its memberships, for the tenant's administrator; the role `tenant-admin` gives it; see [administer a tenant with a key](@/docs/tenant-administration.md) |

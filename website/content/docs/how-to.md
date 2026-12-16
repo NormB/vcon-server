@@ -108,10 +108,10 @@ shows. `scripts/docs_test.py` runs them. See
   use refuses them, with what to change in proxies and clients.
 - [Add users and memberships](@/docs/users-and-memberships.md): users made
   on the host, roles in a tenant or the operator role, and each change in
-  the audit logs. No request reads them yet.
+  the audit logs. No request is allowed by one yet.
 - [Roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md): the
   scope each role gives, a membership's scopes, and the roles a tenant's
-  memberships may be given. No request reads them yet.
+  memberships may be given. No request is allowed by one yet.
 - [Administer a tenant with a key](@/docs/tenant-administration.md): a key
   with the scope `tenant_admin` reads and changes its tenant's settings,
   issues and revokes the tenant's keys, and lists its memberships.

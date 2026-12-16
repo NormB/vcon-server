@@ -15,8 +15,8 @@ cap when a tenant must never have, for example, a user who deletes vCons or
 a tenant administrator, whoever grants the roles later.
 
 This is the second part of sign-in. As with
-[users and memberships](@/docs/users-and-memberships.md), no request reads
-a membership yet: nobody can sign in as a user, and a membership's scopes
+[users and memberships](@/docs/users-and-memberships.md), no request is
+allowed by a membership yet: nobody can sign in as a user, and a membership's scopes
 let nobody do anything, until a later release adds a sign-in method. API keys work
 as before. Use these commands now to decide each tenant's roles, or leave
 them until sign-in is released.
@@ -45,11 +45,11 @@ ACME=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.na
 
 | Role | Scope | The scope allows |
 |---|---|---|
-| `reader` | `read` | `GET /vcons`, `GET /vcons/{uuid}` and `GET /vcons/{uuid}/consent` |
+| `reader` | `read` | `GET /vcons`, `GET /vcons/{uuid}`, `GET /vcons/{uuid}/consent`, and `POST /vcons/search` when search is on |
 | `producer` | `write` | `POST /vcons`, `PUT /vcons/{uuid}`, `POST /vcons/{uuid}/renew`, and `PUT` and `DELETE /vcons/{uuid}/consent` |
-| `records` | `delete` | `DELETE /vcons/{uuid}` |
+| `records` | `delete` | `DELETE /vcons/{uuid}` and `POST /vcons/{uuid}/erase-party` |
 | `legal` | `legal` | the `/legal/` routes |
-| `auditor` | `audit` | `GET /audit` |
+| `auditor` | `audit` | `GET /audit`, `GET /audit/checkpoints` and `GET /audit/checkpoint-keys` |
 | `tenant-admin` | `tenant_admin` | the `/tenant/` routes |
 | `operator` | `admin` | the `/admin/` routes |
 

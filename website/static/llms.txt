@@ -41,7 +41,7 @@
 
 ## Concepts
 
-- [Tenants and keys](https://vcon-server.com/docs/tenants-and-keys/): tenants, the scopes write, read, delete, legal, audit and tenant_admin of a tenant key, and admin of an operator key
+- [Tenants and keys](https://vcon-server.com/docs/tenants-and-keys/): tenants, the scopes write, read, delete, legal, audit and tenant_admin of a tenant key, and admin or metrics of an operator key
 - [Storing vCons](https://vcon-server.com/docs/storing-vcons/): accepted forms and media types, checks, versions, ETag and If-Match
 - [Retention and legal holds](https://vcon-server.com/docs/retention-and-holds/): the purge rule, retention periods, legal holds and the legal routes
 - [Audit logs](https://vcon-server.com/docs/audit-logs/): what is recorded, where, and what never is recorded
