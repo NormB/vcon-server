@@ -13,7 +13,7 @@ signed or encrypted), whether it is gzipped, its uuid, and whether it needs
 extensions the caller does not support. Reading does no I/O and returns no
 bytes. The API may change in any release before 1.0.
 
-This page describes vcon 0.4.27. In 0.1.0, the first release,
+This page describes vcon 0.5.0. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -92,7 +92,7 @@ syntax version: `"0.5.0"` is
 and `"0.4.0"` is
 [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/).
 A vCon with no `vcon` member is taken when it keeps the rules of either,
-and any other value is refused. This is on `main` and in no release yet:
+and any other value is refused. This is so from 0.5.0:
 0.4.27 checks the form, `uuid`, `created_at` and `critical` only.
 
 `vcon::rules` holds the rules: 115 of core-05 and 68 of core-04.
@@ -141,7 +141,7 @@ the rule's sentence says so. The ones a producer is most likely to meet:
   SHA-384 and SHA-256 are compared; a `json` body and a file at a `url`
   are not.
 
-The reader fetches no `url`. For the bytes your own code fetched, on `main`
+The reader fetches no `url`. For the bytes your own code fetched, from 0.5.0
 `ContentHash::matches` says whether they have one hash, and
 `ContentHash::check` what every hash of a `content_hash` says of them:
 `Verified`, `Differs`, or `Unverified` when no hash is of an algorithm the
@@ -183,7 +183,7 @@ the subject `Account __REDACTED_REF_1, not __REDACTED_REF_3` as
 documentation has the example, which runs as a doc test.
 
 `vcon::read::fields` gives the subject and the parties' members in that
-form. This is on `main` and in no release yet.
+form, from 0.5.0.
 
 ## Write a vCon
 
@@ -193,7 +193,7 @@ vCon is written. `to_json` writes it unsigned and `to_gzip` gzipped;
 `vcon::read::inspect` reads back either, with the same uuid. The caller
 passes every uuid and time, so the output is the same on every run. This
 example is the one in the module's documentation, which runs as a doc test.
-It is written for the release after 0.4.27, which writes the syntax of
+It is written for 0.5.0, which writes the syntax of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
 ([below](#the-object-model-of-draft-05)); 0.4.27 has no `Session` and writes
 no `vcon` member:
@@ -235,12 +235,12 @@ assert_eq!(found.uuid, uuid, "with the uuid it was written with");
 
 ### The object model of draft -05
 
-Releases up to 0.4.27 write the syntax of draft -04, `0.4.0`. The release
-after it writes the syntax of draft -05 only: every vCon it writes has
+Releases up to 0.4.27 write the syntax of draft -04, `0.4.0`. Release
+0.5.0 writes the syntax of draft -05 only: every vCon it writes has
 `"vcon": "0.5.0"` as its first member. The writer's API changed with the
 draft, with no alias for what was removed:
 
-| 0.4.27 and earlier | After 0.4.27 |
+| 0.4.27 and earlier | From 0.5.0 |
 |---|---|
 | `set_redacted(type, prior)`, `set_redacted_without_prior(type)`, written as `redacted` | `set_redacted_from(RedactionType, prior)`, `set_redacted_from_without_prior(RedactionType)`, written as `redacted_from` |
 | `set_amended(prior)`, written as `amended` | `set_amended_from(prior)`, written as `amended_from` |
@@ -344,7 +344,7 @@ without its hyphens, and `Inspection::uuid` is the same for both.
 
 ## Migrate a 0.4.0 vCon
 
-`vcon::migrate::to_0_5_0`, after 0.4.27, gives the 0.5.0 vCon that an
+`vcon::migrate::to_0_5_0`, from release 0.5.0, gives the 0.5.0 vCon that an
 unsigned 0.4.0 vCon becomes by Appendix A.1 of draft -05, as JSON text. It
 takes the body, plain or gzipped, and the limits and supported extensions
 that `read::inspect` takes, and it reads its own result back with

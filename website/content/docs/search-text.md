@@ -192,7 +192,7 @@ video and images, attachments, extensions, a reference to another vCon
 deleted and older versions, and an encrypted (JWE) vCon, which is counted
 in `skipped.encrypted`.
 
-On `main`, in a vCon that says `"vcon": "0.5.0"`, a reference to a redacted
+From release 0.5.0, in a vCon that says `"vcon": "0.5.0"`, a reference to a redacted
 string is not text of the conversation. Where a string holds
 `__REDACTED_REF_n` and `redacted_strings` has the entry `n`, neither the
 reference nor the entry's `type` is matched, the text before it and the

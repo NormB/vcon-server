@@ -21,16 +21,91 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.4.27 to 0.5.0
+
+Release 0.5.0 follows
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/).
+It refuses bodies that 0.4.27 stored, and its `vcon` library writes
+another syntax, so the version moves from 0.4 to 0.5. The release 0.5.0
+and the vCon syntax `"0.5.0"` of that draft are two things with one
+number: this page writes "release 0.5.0" for the first and "a vCon of
+0.5.0" for the second.
+
+Read these five before you upgrade:
+
+- **What is refused now that was stored before.** A create or a replace
+  is answered 422 for a vCon that breaks a rule of the draft its `vcon`
+  member names, for a signed or an encrypted vCon whose members and
+  headers break the rules of its draft, and for an encrypted vCon in a
+  tenant that requires a check of content. The three sections below list
+  each case with its problem type:
+  [what 0.5.0 refuses that 0.4.27 stores](#what-0-5-0-refuses-that-0-4-27-stores),
+  [signed and encrypted vCons](#signed-and-encrypted-vcons-that-are-refused-after-0-4-27)
+  and
+  [encrypted vCons](#encrypted-vcons-that-are-refused-after-0-4-27).
+  Fix each producer first. A vCon already stored is not checked again,
+  and a vCon of 0.4.0 that keeps the rules of draft -04 is stored as
+  before.
+- **The `vcon` library writes `"vcon": "0.5.0"`.** `vcon::write` of
+  release 0.5.0 writes the syntax of draft -05 only, with sessions and
+  events, and its API changed with the draft, with no alias for what was
+  removed; see
+  [the object model of draft -05](@/docs/library.md#the-object-model-of-draft-05).
+  The server writes into a vCon only when it erases a party, and it
+  writes the syntax the vCon is stored in.
+- **The tenant setting `encrypted_vcons`, `auto` while unset.** With
+  `auto`, an encrypted vCon is stored as received unless the tenant's
+  `analysis_sources` or `voice_metadata` is `require`, or the server's
+  `signatures.require` is `true`; then it is refused. `accept` stores it
+  whatever is in force, and `refuse` refuses every one. See
+  [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings).
+- **The configuration key `recording_law.acknowledged`, `false` while
+  unset.** Each start of `serve` logs one `WARN` line on recording law
+  until the configuration sets the key to `true`; the key changes nothing
+  else. See [recording law](@/docs/configuration.md#recording-law).
+- **The command `vcon-server convert`.** It prints the 0.5.0 syntax of
+  the unsigned 0.4.0 vCon in a file and changes nothing stored: the
+  upgrade migrates no stored vCon. See
+  [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
+
+One thing changes on the listeners, with no setting: the key-exchange
+group of a TLS 1.3 connection. Release 0.4.27 took the first group in the
+client's list that it supports. Release 0.5.0 takes the strongest one,
+wherever the client lists it: X25519MLKEM768 for a client that has it,
+then secp384r1, then the first of X25519 and secp256r1 in the client's
+order. A client without the hybrid group that sent an X25519 key share,
+as OpenSSL 3.4 and earlier do by default, is asked for a secp384r1 share
+and pays one more round trip; a monitor that expects X25519 on such a
+connection reads secp384r1. See
+[post-quantum TLS](@/docs/post-quantum-tls.md).
+
+On disk the upgrade is the binary alone: the catalogs stay at schema
+version 17, a PostgreSQL database at schema version 22, and no format
+changes. Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.5.0 and start it.
+
+To go back, install 0.4.27 again and start it on the same data directory;
+it opens the data 0.5.0 wrote. Two things come out first, since 0.4.27
+does not know them:
+
+- The `[recording_law]` table of the configuration file: 0.4.27 refuses a
+  configuration that holds a key it does not know.
+- The setting `encrypted_vcons` of each tenant that set it:
+  `PUT /tenant/settings` with the body `{"encrypted_vcons":null}`. Release
+  0.4.27 reads the settings of a tenant that still has it as damaged, and
+  holds that tenant to its strictest rules.
+
 ## Signed and encrypted vCons that are refused after 0.4.27
 
-On `main`, and in the release that follows 0.4.27, the server checks the
+From release 0.5.0, the server checks the
 members and headers of every signed or encrypted vCon it is asked to
 store. A signature is judged by the version of the vCon it signs:
 `"vcon": "0.5.0"` by section 6.2 of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/),
 `"vcon": "0.4.0"` by section 5.2 of draft -04, and a vCon that does not
-say its version by either. Release 0.4.27 stored these bodies; the next
-release answers each with 422:
+say its version by either. Release 0.4.27 stored these bodies; release
+0.5.0 answers each with 422:
 
 | What the body has | Problem type |
 |---|---|
@@ -76,7 +151,7 @@ rules are on
 
 ## Encrypted vCons that are refused after 0.4.27
 
-On `main`, and in the release that follows 0.4.27, an encrypted (JWE) vCon
+From release 0.5.0, an encrypted (JWE) vCon
 is refused with [`encrypted-refused`](@/problems/encrypted-refused.md)
 (422) when a check that has to read a vCon is in force: the tenant's
 setting `analysis_sources` or `voice_metadata` is `require`, or the
@@ -98,16 +173,16 @@ shows for any setting.
 A vCon already stored is not touched. See
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
-## What `main` refuses that 0.4.27 stores
+## What 0.5.0 refuses that 0.4.27 stores
 
-No release has this yet. The server built from `main` checks a vCon
+Release 0.5.0 checks a vCon
 against every rule of the draft its `vcon` member names (see
 [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)),
 where 0.4.27 checks the form, `uuid`, `created_at` and `critical` only.
 Nothing changes for the vCons already stored: they are not checked again,
 and are read, exported and erased as before. What changes is what a
 producer may send. Each of these is stored by 0.4.27 and answered 422 by
-`main`, with the rule's id and the place in the answer:
+0.5.0, with the rule's id and the place in the answer:
 
 - **A body with `uuid` and `created_at` and none of `parties`, `dialog`,
   `analysis`, `attachments`, `sessions` and `events`**:
@@ -197,8 +272,8 @@ of [`party-shared`](@/problems/party-shared.md), have two more lists,
 rules. A client that reads the answer with a closed list of members must
 take the two.
 
-To find what a producer sends that `main` refuses, send its vCons to a
-server built from `main` on a data directory of its own, and read the
+To find what a producer sends that 0.5.0 refuses, send its vCons to a
+server of release 0.5.0 on a data directory of its own, and read the
 `rule` and `pointer` of each 422. The `vcon` library does the same check
 without a server: `vcon::read::inspect`, or `vcon::rules::check` on a
 parsed vCon.
@@ -1177,7 +1252,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.4.27
+NEW_VERSION=0.5.0
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

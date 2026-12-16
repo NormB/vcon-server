@@ -33,7 +33,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.4.27 released, not yet for production.** The `vcon` and
+**Status: 0.5.0 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -213,6 +213,36 @@ says which they are.
   page:** what the cited law asks, by jurisdiction; not legal advice.
 - **Signed vCons verify with `RS256`, and with `alg` in either header:**
   `signatures.trusted_keys` takes `RSA` keys of 2048 to 8192 bits.
+- **Conformance vectors for core-05, in `conformance/core-05/`:** 151
+  vCons, which CI sends to the server; it refuses every invalid one.
+- **A vCon is checked against every rule of the draft it names:** core-05
+  or core-04, by its `vcon` member; a broken rule is answered 422.
+- **Sessions and events in the masked view:** how many a vCon of core-05
+  has, and one line for each.
+- **A reveal shows a redacted string as an export writes it:**
+  `[redacted TYPE]`, and never the entry's `orig`.
+- **An erasure sets `updated_at` in a vCon of 0.5.0:** the new version
+  says when it was changed.
+- **The library holds fetched bytes to a `content_hash`:**
+  `ContentHash::check`, for SHA-512, SHA-384 and SHA-256.
+- **The Lean model states 113 rules, and judges the migration:** the
+  reader agrees with it on about 6,900 vCons.
+- **String redaction in the `vcon` library:** `Vcon::redact_string` and
+  `Dialog::redacted_segments`.
+- **Redacted strings are checked and read:** a reference with an entry is
+  not searched, shown or exported as text of the conversation.
+- **What the server writes into a vCon of 0.5.0 is core-05:** the erasure
+  of a party follows sessions and events and marks `redacted_from`.
+- **A warning on recording law at each start, and the setting that ends
+  it:** `recording_law.acknowledged`, which makes no recording lawful.
+- **A tenant setting for encrypted vCons, and a count of them:**
+  `encrypted_vcons`, and `vcon_encrypted_vcons_total` in `GET /metrics`.
+- **Bounded proofs of three decisions:** ten proofs under the Kani model
+  checker, run by CI.
+- **Mutation testing of the security-critical modules:**
+  `scripts/mutants.sh`, each Sunday.
+- **`vcon-server convert`, and `vcon::migrate` in the library:** a vCon in
+  the syntax of core-04 rewritten in that of core-05.
 
 ## Install
 

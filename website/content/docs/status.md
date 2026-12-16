@@ -7,7 +7,7 @@ weight = 71
 group = "project"
 +++
 
-vcon-server 0.4.27 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.5.0 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -57,8 +57,8 @@ directory under `clients/` needs a row.
   `vcon::write` builds a vCon from the core draft's object model and writes
   it unsigned or gzipped, refusing what the draft does not allow, or signed
   (a JWS) or encrypted (a JWE) through signers and encrypters the caller
-  provides; the draft's examples A.4, A.8 and A.9 are built with it. After
-  0.4.27 it writes the syntax of draft -05 (`"vcon": "0.5.0"`, with
+  provides; the draft's examples A.4, A.8 and A.9 are built with it. From
+  0.5.0 it writes the syntax of draft -05 (`"vcon": "0.5.0"`, with
   sessions and events) and builds that draft's examples B.1, B.4, B.8 and
   B.9; the writer's API changed with it.
   vcon-server itself never writes a vCon.
@@ -471,6 +471,130 @@ directory under `clients/` needs a row.
   is verified, as draft-ietf-vcon-vcon-core-05 allows. A signature object
   with no `header`, or with a name in both headers, never verifies. See
   [signed vCons](@/docs/configuration.md#signed-vcons).
+- **Conformance vectors for core-05, in `conformance/core-05/`**, from release 0.5.0. 151
+  vCons, valid and invalid, each citing its section of
+  draft-ietf-vcon-vcon-core-05, beside the `core-04` suite; CI sends each
+  to the server's `POST /vcons`. The server refuses every invalid one:
+  `vcon-server.json`, the list of those it still stores, is empty.
+  See [conformance vectors](@/docs/conformance.md).
+- **A vCon is checked against every rule of the draft it names**, from release 0.5.0. A vCon
+  that says `"vcon": "0.5.0"` is held to every MUST of
+  draft-ietf-vcon-vcon-core-05 for an unsigned vCon, one that says
+  `"0.4.0"` to draft-ietf-vcon-vcon-core-04, and one with no `vcon` member
+  is stored when it keeps the rules of either. Any other version is
+  refused. A broken rule is answered 422 with the rule's id, its draft and
+  a JSON Pointer to the place, by create, replace and the MCP tools alike.
+  A vCon already stored is not checked again. A `content_hash` beside an
+  inline `body` is compared with it; the file at a `url` is not fetched.
+  Release
+  0.4.27 stores a vCon that breaks these rules, so read
+  [what 0.5.0 refuses](@/docs/upgrading.md#what-0-5-0-refuses-that-0-4-27-stores)
+  before you upgrade. The rules are in the `vcon` library, as
+  `vcon::rules`. See
+  [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **Sessions and events in the masked view**, from release 0.5.0. For a vCon that says
+  `"vcon": "0.5.0"`, `GET /vcons/{uuid}?view=masked` answers how many
+  Session Objects and Event Objects it has and one line for each, with
+  times, lengths and the numbers of the parties, dialogs and sessions they
+  name; a `session_id`, a `description` and a `button` are never shown.
+  The console and the terminal UI show the lines. See the
+  [masked view](@/docs/http-api.md#masked-view).
+- **A reveal shows a redacted string as an export writes it**, from release 0.5.0. In the
+  console and the terminal UI, a part of a vCon of 0.5.0 shows
+  `[redacted TYPE]` where the text holds `__REDACTED_REF_n`, and never the
+  entry's `orig`. The whole vCon is shown as stored, under a list that
+  names each redacted string; that reveal and a download are the only
+  places an `orig` appears, both under the `read` scope and recorded as
+  `reveal_all`. See the [console](@/docs/console.md#open-a-vcon-masked).
+- **An erasure sets `updated_at` in a vCon of 0.5.0**, from release 0.5.0. The new version of
+  an erased vCon says when it was changed, as section 4.1.6 of core-05
+  asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
+- **The library holds fetched bytes to a `content_hash`**, from release 0.5.0.
+  `ContentHash::matches` and `ContentHash::check` compare the bytes of a
+  file your code fetched with the hashes beside its `url`, for SHA-512,
+  SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
+  The server fetches no `url`. See
+  [the vcon library](@/docs/library.md#the-rules-of-each-draft).
+- **The Lean model states 113 rules, and judges the migration**, from release 0.5.0.
+  The model of `formal/lean` also holds the rules on the syntax of a date,
+  a uuid, a media type, a content hash, a URL and a DID, on inline content
+  and its SHA-512 hash, on parties and on redacted strings, and the reader
+  agrees with it on about 6,900 vCons; two rules of the reader, on
+  `must_support`, are not in it. A second set of vectors holds the
+  library's migration to write what the model's writes. Release 0.4.27 has
+  the 74 structural rules. See the
+  [Lean model of the vCon draft](@/docs/formal-model.md).
+- **String redaction in the `vcon` library**, from release 0.5.0. `Vcon::redact_string`
+  replaces a substring with `__REDACTED_REF_n` in every string of a vCon
+  and writes its entry in `redacted_strings`, as section 4.1.16 of draft
+  -05 says; `Dialog::redacted_segments` writes the parts of a recording
+  that were rewritten. See [the vcon library](@/docs/library.md).
+- **Redacted strings are checked and read**, from release 0.5.0. In a vCon that says
+  `"vcon": "0.5.0"`, `redacted_strings` must be an array of entries, each
+  with a `ref` of its own from 1 to 99999, and a redacted segment of a
+  recording must have `start` and `end`; a vCon that breaks this is
+  answered 422 ([`bad-redacted-string`](@/problems/bad-redacted-string.md),
+  [`bad-dialog`](@/problems/bad-dialog.md),
+  [`bad-index`](@/problems/bad-index.md)). A reference with an entry is no
+  longer text of the conversation: a search does not match it, the masked
+  view says `number redacted`, `address redacted` or `name redacted`, and
+  an export at `full` writes `[redacted TYPE]`. The library reads the
+  entries with `vcon::read::RedactedStrings`. See
+  [the vcon library](@/docs/library.md#redacted-strings).
+- **What the server writes into a vCon of 0.5.0 is core-05**, from release 0.5.0. Erasing a
+  party of a vCon of 0.5.0 follows core-05's sessions and events, marks
+  the new version `redacted_from`, and leaves a vCon that keeps every rule
+  of 0.5.0; the answer lists `sessions` and `events`. A vCon of 0.4.0 is
+  erased as before. `analysis_sources` takes `sessions`, `attachment` and
+  `analysis` as sources in a vCon of 0.5.0, `voice_metadata` asks it to
+  list `voice_signal` in `extensions`, and the masked view names its
+  dialogs by core-05's types. A `content_hash` beside an inline `body` is
+  compared with the body, and a hash of other bytes is refused. See
+  [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
+- **A warning on recording law at each start, and the setting that ends
+  it**, from release 0.5.0. `serve` logs one `WARN` line after `serving`: you are responsible
+  for determining that storing your conversations is lawful, with the
+  address of [recording and data-protection law](@/docs/recording-law.md).
+  `recording_law.acknowledged` in the configuration ends the line and does
+  not make a recording lawful; `serve --help` and the foot of the console
+  name the page too. See
+  [configuration](@/docs/configuration.md#recording-law).
+- **A tenant setting for encrypted vCons, and a count of them**, from release 0.5.0.
+  The server cannot read an encrypted (JWE) vCon, so it stores one without
+  any check of its content, its lawful basis or a consent recorded inside
+  it. A tenant's setting `encrypted_vcons` set to `refuse` makes create,
+  replace and the MCP tools `vcon_store` and `vcon_replace` refuse one with
+  [`encrypted-refused`](@/problems/encrypted-refused.md). While it is
+  unset, one is refused only when `analysis_sources`, `voice_metadata` or
+  the server's `signatures.require` is in force, since none can be checked
+  on it; `accept` stores it all the same. `GET /metrics` counts them
+  in `vcon_encrypted_vcons_total` by outcome (stored unchecked, refused,
+  skipped by a search, shown unread in a masked view), and each store
+  writes a log line that says its lawful basis was not checked. See
+  [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+- **Bounded proofs of three decisions**, from release 0.5.0. `scripts/kani.sh` runs ten proofs
+  under the Kani model checker: the scope check passes no key for a scope
+  it lacks, the reader tells every combination of form members to be one
+  form or refuses it and refuses every unsupported `critical` name, and
+  opening a sealed blob of up to 64 bytes reads and writes only inside its
+  buffers. CI runs them, and plants a fault for each to see it fail. See
+  [proofs](@/docs/development.md#proofs) for the bounds and for what no
+  proof covers.
+- **Mutation testing of the security-critical modules**, from release 0.5.0.
+  `scripts/mutants.sh` runs cargo-mutants over the scope check and the
+  keys' rules, erasure, the sealing and wrapping of keys, signature
+  verification and the `vcon` library: it changes the code one place at a
+  time and lists each change no test notices. A workflow runs it each
+  Sunday and keeps the list; there is no floor, and the server's mutants
+  are judged by its unit tests alone. See
+  [mutation testing](@/docs/development.md#mutation-testing).
+- **`vcon-server convert`, and `vcon::migrate` in the library**, from release 0.5.0. The
+  command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
+  Appendix A.1 of draft-ietf-vcon-vcon-core-05 describes, and changes
+  nothing stored: a stored vCon stays as it was stored. A signed or an
+  encrypted vCon is refused, and so is a vCon the appendix gives no valid
+  0.5.0 form, with the member at fault named. See
+  [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
 
 ## The PostgreSQL catalog preview
 
@@ -562,138 +686,6 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.4.27 does not have these:
-
-- **Conformance vectors for core-05, in `conformance/core-05/`.** 151
-  vCons, valid and invalid, each citing its section of
-  draft-ietf-vcon-vcon-core-05, beside the `core-04` suite; CI sends each
-  to the server's `POST /vcons`. The server refuses every invalid one:
-  `vcon-server.json`, the list of those it still stores, is empty.
-  See [conformance vectors](@/docs/conformance.md).
-- **A vCon is checked against every rule of the draft it names.** A vCon
-  that says `"vcon": "0.5.0"` is held to every MUST of
-  draft-ietf-vcon-vcon-core-05 for an unsigned vCon, one that says
-  `"0.4.0"` to draft-ietf-vcon-vcon-core-04, and one with no `vcon` member
-  is stored when it keeps the rules of either. Any other version is
-  refused. A broken rule is answered 422 with the rule's id, its draft and
-  a JSON Pointer to the place, by create, replace and the MCP tools alike.
-  A vCon already stored is not checked again. A `content_hash` beside an
-  inline `body` is compared with it; the file at a `url` is not fetched.
-  Release
-  0.4.27 stores a vCon that breaks these rules, so read
-  [what `main` refuses](@/docs/upgrading.md#what-main-refuses-that-0-4-27-stores)
-  before you send it one. The rules are in the `vcon` library, as
-  `vcon::rules`. See
-  [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
-- **Sessions and events in the masked view.** For a vCon that says
-  `"vcon": "0.5.0"`, `GET /vcons/{uuid}?view=masked` answers how many
-  Session Objects and Event Objects it has and one line for each, with
-  times, lengths and the numbers of the parties, dialogs and sessions they
-  name; a `session_id`, a `description` and a `button` are never shown.
-  The console and the terminal UI show the lines. See the
-  [masked view](@/docs/http-api.md#masked-view).
-- **A reveal shows a redacted string as an export writes it.** In the
-  console and the terminal UI, a part of a vCon of 0.5.0 shows
-  `[redacted TYPE]` where the text holds `__REDACTED_REF_n`, and never the
-  entry's `orig`. The whole vCon is shown as stored, under a list that
-  names each redacted string; that reveal and a download are the only
-  places an `orig` appears, both under the `read` scope and recorded as
-  `reveal_all`. See the [console](@/docs/console.md#open-a-vcon-masked).
-- **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
-  an erased vCon says when it was changed, as section 4.1.6 of core-05
-  asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
-- **The library holds fetched bytes to a `content_hash`.**
-  `ContentHash::matches` and `ContentHash::check` compare the bytes of a
-  file your code fetched with the hashes beside its `url`, for SHA-512,
-  SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
-  The server fetches no `url`. See
-  [the vcon library](@/docs/library.md#the-rules-of-each-draft).
-- **The Lean model states 113 rules, and judges the migration.** On `main`
-  the model of `formal/lean` also holds the rules on the syntax of a date,
-  a uuid, a media type, a content hash, a URL and a DID, on inline content
-  and its SHA-512 hash, on parties and on redacted strings, and the reader
-  agrees with it on about 6,900 vCons; two rules of the reader, on
-  `must_support`, are not in it. A second set of vectors holds the
-  library's migration to write what the model's writes. Release 0.4.27 has
-  the 74 structural rules. See the
-  [Lean model of the vCon draft](@/docs/formal-model.md).
-- **String redaction in the `vcon` library.** `Vcon::redact_string`
-  replaces a substring with `__REDACTED_REF_n` in every string of a vCon
-  and writes its entry in `redacted_strings`, as section 4.1.16 of draft
-  -05 says; `Dialog::redacted_segments` writes the parts of a recording
-  that were rewritten. See [the vcon library](@/docs/library.md).
-- **Redacted strings are checked and read.** In a vCon that says
-  `"vcon": "0.5.0"`, `redacted_strings` must be an array of entries, each
-  with a `ref` of its own from 1 to 99999, and a redacted segment of a
-  recording must have `start` and `end`; a vCon that breaks this is
-  answered 422 ([`bad-redacted-string`](@/problems/bad-redacted-string.md),
-  [`bad-dialog`](@/problems/bad-dialog.md),
-  [`bad-index`](@/problems/bad-index.md)). A reference with an entry is no
-  longer text of the conversation: a search does not match it, the masked
-  view says `number redacted`, `address redacted` or `name redacted`, and
-  an export at `full` writes `[redacted TYPE]`. The library reads the
-  entries with `vcon::read::RedactedStrings`. See
-  [the vcon library](@/docs/library.md#redacted-strings).
-- **What the server writes into a vCon of 0.5.0 is core-05.** Erasing a
-  party of a vCon of 0.5.0 follows core-05's sessions and events, marks
-  the new version `redacted_from`, and leaves a vCon that keeps every rule
-  of 0.5.0; the answer lists `sessions` and `events`. A vCon of 0.4.0 is
-  erased as before. `analysis_sources` takes `sessions`, `attachment` and
-  `analysis` as sources in a vCon of 0.5.0, `voice_metadata` asks it to
-  list `voice_signal` in `extensions`, and the masked view names its
-  dialogs by core-05's types. A `content_hash` beside an inline `body` is
-  compared with the body, and a hash of other bytes is refused. See
-  [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
-
-- **A warning on recording law at each start, and the setting that ends
-  it.** `serve` logs one `WARN` line after `serving`: you are responsible
-  for determining that storing your conversations is lawful, with the
-  address of [recording and data-protection law](@/docs/recording-law.md).
-  `recording_law.acknowledged` in the configuration ends the line and does
-  not make a recording lawful; `serve --help` and the foot of the console
-  name the page too. See
-  [configuration](@/docs/configuration.md#recording-law).
-- **A tenant setting for encrypted vCons, and a count of them.**
-  The server cannot read an encrypted (JWE) vCon, so it stores one without
-  any check of its content, its lawful basis or a consent recorded inside
-  it. A tenant's setting `encrypted_vcons` set to `refuse` makes create,
-  replace and the MCP tools `vcon_store` and `vcon_replace` refuse one with
-  [`encrypted-refused`](@/problems/encrypted-refused.md). While it is
-  unset, one is refused only when `analysis_sources`, `voice_metadata` or
-  the server's `signatures.require` is in force, since none can be checked
-  on it; `accept` stores it all the same. `GET /metrics` counts them
-  in `vcon_encrypted_vcons_total` by outcome (stored unchecked, refused,
-  skipped by a search, shown unread in a masked view), and each store
-  writes a log line that says its lawful basis was not checked. See
-  [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
-- **Bounded proofs of three decisions.** `scripts/kani.sh` runs ten proofs
-  under the Kani model checker: the scope check passes no key for a scope
-  it lacks, the reader tells every combination of form members to be one
-  form or refuses it and refuses every unsupported `critical` name, and
-  opening a sealed blob of up to 64 bytes reads and writes only inside its
-  buffers. CI runs them, and plants a fault for each to see it fail. See
-  [proofs](@/docs/development.md#proofs) for the bounds and for what no
-  proof covers.
-- **Mutation testing of the security-critical modules.**
-  `scripts/mutants.sh` runs cargo-mutants over the scope check and the
-  keys' rules, erasure, the sealing and wrapping of keys, signature
-  verification and the `vcon` library: it changes the code one place at a
-  time and lists each change no test notices. A workflow runs it each
-  Sunday and keeps the list; there is no floor, and the server's mutants
-  are judged by its unit tests alone. See
-  [mutation testing](@/docs/development.md#mutation-testing).
-
-- **`vcon-server convert`, and `vcon::migrate` in the library.** The
-  command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
-  Appendix A.1 of draft-ietf-vcon-vcon-core-05 describes, and changes
-  nothing stored: a stored vCon stays as it was stored. A signed or an
-  encrypted vCon is refused, and so is a vCon the appendix gives no valid
-  0.5.0 form, with the member at fault named. See
-  [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
-
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
@@ -708,7 +700,7 @@ release holds yet. Release 0.4.27 does not have these:
   table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 16 and 18 in CI, and its how-to against Debian 13's PostgreSQL 17. See
   [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md).
 - **Draft -05 of the vCon core.** The server and the `vcon` crate were
-  written to draft -04. On `main`, after 0.4.27, the writer writes the
+  written to draft -04. From 0.5.0, the writer writes the
   object model of -05, the reader holds a vCon of 0.5.0 to every MUST of
   the draft for an unsigned vCon, and the server reads redacted strings
   and erases a party by the vCon's version. Left: nothing decrypts an

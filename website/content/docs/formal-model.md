@@ -12,7 +12,7 @@ The directory
 holds a model of the rules of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
 for an unsigned vCon, written in [Lean 4](https://lean-lang.org/), with
-proofs that Lean checks. It is in the repository from 0.4.27. On `main` it
+proofs that Lean checks. It is in the repository from 0.4.27. From 0.5.0 it
 also holds the rules on the syntax of Strings, on content and its hash, on
 parties and on redaction, and vectors for the migration from 0.4.0.
 
@@ -62,7 +62,7 @@ There are 74 structural rules beside the form.
 [`Rules.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/Rules.lean)
 holds each with the sentence of the draft it comes from.
 
-The second set is 39 rules, on `main` only.
+The second set is 39 rules, from 0.5.0.
 [`More.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/More.lean)
 holds them, and
 [`Text.lean`](https://github.com/NormB/vcon-server/blob/main/formal/lean/VconCore05/Text.lean)
@@ -202,7 +202,7 @@ of -04. `migrate_valid` is about the structural rules: a 0.4.0 vCon with a
 date that is no date keeps `valid04`, and its migration breaks a rule of
 the second set.
 
-On `main`, `lake exe oracle migrate` prints
+From 0.5.0, `lake exe oracle migrate` prints
 [`formal/lean/vectors/migrate.jsonl`](https://github.com/NormB/vcon-server/blob/main/formal/lean/vectors/migrate.jsonl):
 six valid 0.4.0 vCons and every vCon one edit away from one of them, each
 with what `migrate` makes of it. A test gives each to
@@ -245,7 +245,7 @@ number of vectors. The set is bounded and small on purpose:
 
 No vector has more than three parties, sessions or dialogs. Every rule is
 the first broken rule of at least one vector. Release 0.4.27 has six valid
-vCons and no vectors of the last kind: about 3,500 vectors where `main` has
+vCons and no vectors of the last kind: about 3,500 vectors where 0.5.0 has
 about 6,900.
 
 The test
@@ -261,7 +261,7 @@ same answer in three ways:
 - `vcon::read::inspect` tells the form the model tells, takes each vector
   that breaks no rule and refuses each that breaks one.
 
-So the reader on `main` checks all 113 rules, and the three differences of
+So the reader of 0.5.0 checks all 113 rules, and the three differences of
 form are gone: `sessions` and `events` mark the unsigned form, `uuid` alone
 does not, and a body with the members of more than one form is refused.
 Release 0.4.27 checks five of the rules, and its model has the 74

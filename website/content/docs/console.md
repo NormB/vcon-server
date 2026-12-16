@@ -128,7 +128,7 @@ console the whole vCon, and the console masks it in the browser.
      with its type, start, length and parties and never what was said. A
      type the vCon's draft does not name shows as `other type`, and the
      empty Dialog Object of a vCon of 0.5.0 as `Dialog 1: empty`;
-   - for a vCon of 0.5.0, on `main` only: the number of sessions and of
+   - for a vCon of 0.5.0, from release 0.5.0: the number of sessions and of
      events, each session as a line such as
      `Session 1: 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; dialog 1`,
      and each event as a line such as
@@ -148,7 +148,7 @@ console the whole vCon, and the console masks it in the browser.
    again, as a [reveal](@/docs/audit-logs.md#reveals) of that part, and
    shows that part alone as text. Inline media (a body with a
    `base64url` or `base64` encoding) is named by its size and not shown.
-   On `main`, a reference to a redacted string of a vCon of 0.5.0
+   From release 0.5.0, a reference to a redacted string of a vCon of 0.5.0
    (`__REDACTED_REF_1`) is shown as `[redacted TYPE]`, with the type its
    entry in `redacted_strings` gives, or `[redacted]` when it gives none:
    the words an [export](@/docs/export-parquet.md) writes. No part shows an
@@ -161,8 +161,8 @@ console the whole vCon, and the console masks it in the browser.
 5. To see the whole vCon, choose **Reveal the whole vCon** (in the Legal
    view, **Reveal this version** or **Reveal the opened version**). The
    console reads it again and shows it as text. Past 2,097,152 characters
-   the text is cut there, and a line says how many more there are. On
-   `main`, a list above the text of a vCon of 0.5.0 names each redacted
+   the text is cut there, and a line says how many more there are. From
+   release 0.5.0, a list above the text of a vCon of 0.5.0 names each redacted
    string, such as `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`, up to 20 of
    them. The text below is the vCon as stored, with its references as they
    are and its `redacted_strings`: this reveal and **Download** are the

@@ -98,7 +98,7 @@ and holds a key that can only read.
 | A terminal of 80 columns by 24 lines | the terminal's machine | Smaller works, down to 40 by 8, with fewer columns shown. |
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
-The screens on this page are those of releases 0.4.7 to 0.4.27. Releases 0.4.5 and
+The screens on this page are those of releases 0.4.7 to 0.5.0. Releases 0.4.5 and
 0.4.6 have no masked view and no reveal keys: they show an opened vCon's
 metadata only. Releases 0.4.2 to 0.4.4 also show another last line on some of them: the list's keys
 (`j down  k up  Enter open  r refresh  n more`) on the connecting screen,
@@ -359,7 +359,7 @@ version and times: the vCon's form, when it was made, whether it has a
 subject, one line for each party (the last four digits of a number, the
 domain of an address, whether it has a name), one line for each dialog
 (type, start, length, parties, whether it has content), and the counts of
-attachments, analyses and links. On `main`, a vCon of 0.5.0 also shows
+attachments, analyses and links. From release 0.5.0, a vCon of 0.5.0 also shows
 `Sessions` and `Events` under its dialogs: the number of each, and one line
 for each session and each event, with times, lengths and the numbers of the
 parties, dialogs and sessions they name, and no `session_id`, `description`
@@ -386,7 +386,7 @@ parties, dialog and analysis are shown as JSON, with inline media named by
 its size in place of its bytes; the links are listed, never loaded; the
 whole vCon is its text as stored, up to 2,097,152 characters.
 
-On `main`, a part of a vCon of 0.5.0 shows a reference to a redacted
+From release 0.5.0, a part of a vCon of 0.5.0 shows a reference to a redacted
 string (`__REDACTED_REF_1`) as `[redacted TYPE]`, the words an export
 writes, and never the entry's `orig`. The whole vCon is shown as stored,
 under lines that name each redacted string, such as

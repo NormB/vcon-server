@@ -87,7 +87,7 @@ level adds to the one before:
 | `counts` | also `form`, `gzip`, `size`, `created_at`, `updated_at`, `party_count`, `dialog_count` | how the vCon arrived, its own times, and how many parties and dialogs it has |
 | `full` | also `uuid`, `subject`, `parties` | the vCon's uuid, its subject, and each party's `tel`, `mailto` and `name`: personal data, in clear |
 
-On `main`, the `subject` and the parties' members of a vCon that says
+From release 0.5.0, the `subject` and the parties' members of a vCon that says
 `"vcon": "0.5.0"` hold `[redacted TYPE]` where the vCon holds a reference
 to a redacted string, `__REDACTED_REF_n` with an entry in
 `redacted_strings`: `TYPE` is the entry's `type`, or `UNSPECIFIED`. The

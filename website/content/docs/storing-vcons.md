@@ -68,7 +68,7 @@ it. In order:
 
 ### The rules of the vCon's draft
 
-This section describes `main`. Release 0.4.27 checks the form, `uuid`,
+This section describes release 0.5.0. Release 0.4.27 checks the form, `uuid`,
 `created_at` and `critical` only, and stores a vCon that breaks any other
 rule.
 
