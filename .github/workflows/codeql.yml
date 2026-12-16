@@ -31,7 +31,7 @@ permissions:
 # anywhere: #251's analysis reported changed lines only, so it saw none of
 # the 24 that 2.27.5 found in lines it did not change.
 env:
-  CODEQL_VERSION: 2.27.6
+  CODEQL_VERSION: 2.27.7
   CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
 
 jobs:
@@ -55,13 +55,13 @@ jobs:
         include:
           - language: actions
             bundle: actions
-            bundle_sha256: 3cbe676d1ed731d0befbdc9fb6637c8957e8e3ac389adbc3d75a6cb9f2cc20cc
+            bundle_sha256: c6adcfa0f826514a1540ab4b04a0e0f9ce5a8a202f4de239469e89f1bc1a773e
           - language: javascript-typescript
             bundle: javascript
-            bundle_sha256: 872a02eaa11b6ed6dac33796d1b964827d12ab93582db5479de579ea8f6a3539
+            bundle_sha256: 89ebdf1db6e4ef18e0e7a0112e04f085b5e01b75ac5341121ce75caab654b680
           - language: rust
             bundle: rust
-            bundle_sha256: f414638c092843f32185745676a9f737aa7bfbb47606f7756668e94cdad30896
+            bundle_sha256: dd26c2b3ac35582b6001b67a55165fc335f9678ca01634bf050688d3f4ed5ed9
             # The repository's own rust/cleartext-logging, which leaves out a
             # vCon's uuid in the example clients (the file says why).
             config_file: ./.github/codeql/rust.yml
