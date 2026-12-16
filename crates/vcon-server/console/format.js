@@ -156,6 +156,16 @@ const VIEW_COUNTS = ["dialogs", "attachments", "analyses", "links"];
 /** The fields of a masked view that are lists of lines. */
 const VIEW_LINES = ["parties", "dialog"];
 
+/**
+ * The counts of a masked view that only a vCon of 0.5.0 has, each with its
+ * list of lines. The count is null for any other vCon; an older server
+ * sends neither, which is read as null and no lines.
+ */
+const VIEW_OF_0_5_0 = [
+  ["sessions", "session"],
+  ["events", "event"],
+];
+
 /** The fields of a signature's header a masked view names. */
 const VIEW_SIGNATURE = ["alg", "kid", "x5t"];
 
@@ -163,8 +173,9 @@ const VIEW_SIGNATURE = ["alg", "kid", "x5t"];
  * The server's masked view of a vCon (`?view=masked`, made by
  * src/masked.rs), read from the text of its answer and checked to hold
  * every field the console shows, or null when it does not. An older server
- * sends no `recordings`; that is read as none. The console makes no
- * summary of its own: the server holds the one rule.
+ * sends no `recordings`, and none of `sessions`, `session`, `events` and
+ * `event`; that is read as none. The console makes no summary of its own:
+ * the server holds the one rule.
  */
 export function maskedView(text) {
   let view;
@@ -179,7 +190,18 @@ export function maskedView(text) {
   const isText = (value) => typeof value === "string";
   const recordings = "recordings" in view ? view.recordings : [];
   const signature = view.signature;
+  const later = {};
+  for (const [count, lines] of VIEW_OF_0_5_0) {
+    later[count] = Object.hasOwn(view, count) ? view[count] : null;
+    later[lines] = Object.hasOwn(view, lines) ? view[lines] : [];
+  }
   const whole =
+    VIEW_OF_0_5_0.every(
+      ([count, lines]) =>
+        (later[count] === null || (Number.isInteger(later[count]) && later[count] >= 0)) &&
+        Array.isArray(later[lines]) &&
+        later[lines].every(isText),
+    ) &&
     VIEW_TEXTS.every((name) => isText(view[name])) &&
     VIEW_COUNTS.every((name) => Number.isInteger(view[name]) && view[name] >= 0) &&
     typeof view.seconds === "number" &&
@@ -197,6 +219,10 @@ export function maskedView(text) {
     parties: view.parties,
     dialogs: view.dialogs,
     dialog: view.dialog,
+    sessions: later.sessions,
+    session: later.session,
+    events: later.events,
+    event: later.event,
     seconds: view.seconds,
     attachments: view.attachments,
     analyses: view.analyses,

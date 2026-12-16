@@ -66,6 +66,10 @@ function view(changes = {}) {
     parties: ["Party 1: number ending 0142; name hidden"],
     dialogs: 1,
     dialog: ["Dialog 1: recording, no start, 95 s, party 1; content hidden"],
+    sessions: 1,
+    session: ["Session 1: no start, no length, party 1; dialog 1"],
+    events: null,
+    event: [],
     seconds: 95,
     attachments: 0,
     analyses: 1,
@@ -107,6 +111,25 @@ test.describe("the server's masked view", () => {
       { dialog: 1, type: "audio/wav" },
     ];
     expect(maskedView(JSON.stringify(view({ recordings }))).recordings).toEqual(recordings);
+  });
+  test("a view from a server older than sessions and events has neither", () => {
+    const older = view();
+    for (const name of ["sessions", "session", "events", "event"]) {
+      delete older[name];
+    }
+    expect(maskedView(JSON.stringify(older))).toEqual(view({ sessions: null, session: [], events: null, event: [] }));
+  });
+  test("a count of sessions or events that is not null or a whole number from zero is no view", () => {
+    for (const name of ["sessions", "events"]) {
+      for (const value of [-1, 1.5, "1", [], {}]) {
+        expect(maskedView(JSON.stringify(view({ [name]: value }))), `${name} ${JSON.stringify(value)}`).toBeNull();
+      }
+    }
+    for (const name of ["session", "event"]) {
+      for (const value of ["Session 1", [7], [null], {}, null]) {
+        expect(maskedView(JSON.stringify(view({ [name]: value }))), `${name} ${JSON.stringify(value)}`).toBeNull();
+      }
+    }
   });
   test("the masked view is asked for as the only parameter of the read", () => {
     expect(maskedPath("/vcons/0199e5c6-0d7a-7c11-8000-000000000001")).toBe("/vcons/0199e5c6-0d7a-7c11-8000-000000000001?view=masked");

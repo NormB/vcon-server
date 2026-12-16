@@ -588,6 +588,13 @@ release holds yet. Release 0.4.27 does not have these:
   before you send it one. The rules are in the `vcon` library, as
   `vcon::rules`. See
   [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **Sessions and events in the masked view.** For a vCon that says
+  `"vcon": "0.5.0"`, `GET /vcons/{uuid}?view=masked` answers how many
+  Session Objects and Event Objects it has and one line for each, with
+  times, lengths and the numbers of the parties, dialogs and sessions they
+  name; a `session_id`, a `description` and a `button` are never shown.
+  The console and the terminal UI show the lines. See the
+  [masked view](@/docs/http-api.md#masked-view).
 - **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
   an erased vCon says when it was changed, as section 4.1.6 of core-05
   asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).

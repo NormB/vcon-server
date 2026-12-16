@@ -448,9 +448,17 @@ as the plain read, and this body:
   "analyses": 1,
   "links": 0,
   "signature": null,
-  "recordings": [{"dialog": 1, "type": "audio/wav"}]
+  "recordings": [{"dialog": 1, "type": "audio/wav"}],
+  "sessions": 1,
+  "session": ["Session 1: 2026-11-10 09:15:05 UTC+00:00, no length, parties 1, 2; dialog 1"],
+  "events": 0,
+  "event": []
 }
 ```
+
+The last four fields are on `main` only: release 0.4.27 does not send
+them. An event's line reads
+`Event 1: join, 2026-11-10 09:15:06 UTC+00:00; session 1; party 2`.
 
 | Field | Holds |
 |---|---|
@@ -461,6 +469,8 @@ as the plain read, and this body:
 | `dialogs`, `dialog`, `seconds` | how many dialogs, one line for each (type, start, length, parties, whether it has content), and the sum of their lengths. The type is `recording`, `text`, `incomplete` or, in a vCon of 0.4.0, `transfer`; any other is `other type`. The empty Dialog Object of a vCon of 0.5.0 is `Dialog N: empty` |
 | `attachments`, `analyses`, `links` | how many of each; a link is a `url` in the dialog, attachments or analysis |
 | `signature` | a signed vCon's `alg`, `kid` and `x5t`, each from the first signature's protected header or else its `header`, and empty when neither holds it; `null` otherwise |
+| `sessions`, `session` | for a vCon that says `"vcon": "0.5.0"`: how many Session Objects it has, and one line for each: start, length, parties, dialogs, then the originator, the sessions it refers to with each relation, and `session id hidden` when it has a `session_id`. A relation the draft does not define is `other type`. No `session_id` and no `description` is shown. `sessions` is `null` and `session` is empty for any other vCon |
+| `events`, `event` | for a vCon of 0.5.0: how many Event Objects it has, and one line for each: type, time, then the sessions, the party, the dialog, the channel (counted from one), the contributors, `button hidden` for a key event, and the parties and sessions of a transfer. A type the draft does not define is `other type`. No `button` is shown. `events` is `null` and `event` is empty for any other vCon |
 | `recordings` | the dialogs that hold, inside the vCon, a recording the [console plays](@/docs/console.md#play-a-recording): each dialog's number, counted from one, and the type it plays as (`audio/wav`, `audio/mpeg`, `audio/ogg` or `audio/opus`); new in 0.4.8, absent from 0.4.7's answer |
 
 A dialog is listed in `recordings` when its `body` is text encoded as

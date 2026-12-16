@@ -72,6 +72,27 @@ const DIALOG_TYPES_0_4_0: [&str; 4] = ["recording", "text", "transfer", "incompl
 /// transfer is an event of a session.
 const DIALOG_TYPES_0_5_0: [&str; 3] = ["recording", "text", "incomplete"];
 
+/// The Session_Reference types core-05 4.2.8 defines; any other is not
+/// shown.
+const SESSION_REFERENCE_TYPES: [&str; 4] = ["child", "peer", "precursor", "breakout"];
+
+/// The Event Object types core-05 4.3.1 defines; any other is not shown.
+const EVENT_TYPES: [&str; 13] = [
+    "join",
+    "drop",
+    "hold",
+    "unhold",
+    "mute",
+    "unmute",
+    "keydown",
+    "keyup",
+    "consultation-start",
+    "blind-transfer",
+    "consultative-transfer",
+    "transfer-abandoned",
+    "channel-contributors",
+];
+
 /// The fewest digits a number needs before its last four may be shown.
 const MASKABLE_DIGITS: usize = 8;
 
@@ -149,6 +170,10 @@ fn empty(form: &str, subject: &str) -> Summary {
         parties: Vec::new(),
         dialogs: 0,
         dialog: Vec::new(),
+        sessions: None,
+        session: Vec::new(),
+        events: None,
+        event: Vec::new(),
         seconds: 0.0,
         attachments: 0,
         analyses: 0,
@@ -172,6 +197,19 @@ fn counted(vcon: &Map<String, Value>, form: &str) -> Summary {
     };
     let redacted = RedactedStrings::of(vcon);
     let version = vcon::rules::stored_version(vcon);
+    // Sessions and events are parts of a vCon of 0.5.0 alone: in any
+    // other vCon a member of that name is not one the view reads.
+    let lines = |name: &str, line: fn(&Value, usize) -> String| {
+        (version == Version::V0_5_0).then(|| {
+            items(vcon.get(name))
+                .iter()
+                .enumerate()
+                .map(|(index, item)| line(item, index))
+                .collect::<Vec<String>>()
+        })
+    };
+    let session = lines("sessions", session_line);
+    let event = lines("events", event_line);
     Summary {
         form: form.to_owned(),
         created: vcon.get("created_at").map(instant).unwrap_or_default(),
@@ -187,6 +225,10 @@ fn counted(vcon: &Map<String, Value>, form: &str) -> Summary {
             .enumerate()
             .map(|(index, d)| dialog_line(d, index, version))
             .collect(),
+        sessions: session.as_ref().map(Vec::len),
+        session: session.unwrap_or_default(),
+        events: event.as_ref().map(Vec::len),
+        event: event.unwrap_or_default(),
         seconds,
         attachments: items(vcon.get("attachments")).len(),
         analyses: items(vcon.get("analysis")).len(),
@@ -231,6 +273,21 @@ pub struct Summary {
     pub dialogs: usize,
     /// One line for each dialog, with no content (see [`dialog_line`]).
     pub dialog: Vec<String>,
+    /// How many sessions a vCon of 0.5.0 holds; none for any other vCon,
+    /// which has no sessions, and from a server older than the field.
+    #[serde(default)]
+    pub sessions: Option<usize>,
+    /// One line for each session of a vCon of 0.5.0, with no content (see
+    /// [`session_line`]).
+    #[serde(default)]
+    pub session: Vec<String>,
+    /// How many events a vCon of 0.5.0 holds; none for any other vCon.
+    #[serde(default)]
+    pub events: Option<usize>,
+    /// One line for each event of a vCon of 0.5.0, with no content (see
+    /// [`event_line`]).
+    #[serde(default)]
+    pub event: Vec<String>,
     /// The sum of the dialogs' positive lengths, in seconds.
     #[serde(serialize_with = "as_js_number")]
     pub seconds: f64,
@@ -628,22 +685,49 @@ fn place(value: &Value) -> Option<f64> {
         .filter(|number| number.fract() == 0.0 && *number >= 0.0)
 }
 
-/// A dialog's parties as their numbers, counted from one.
+/// A place in a list as its number, counted from one.
+fn number_of(place: f64) -> String {
+    js_number(place + 1.0)
+}
+
+/// A member that holds one place in a list, or a list of them that is not
+/// empty, as their numbers counted from one: `party 1`, `parties 1, 2`. A
+/// list of one place reads as the one place. None for any other value, and
+/// for no value.
+fn places(value: Option<&Value>, one: &str, many: &str) -> Option<String> {
+    let value = value?;
+    if let Some(at) = place(value) {
+        return Some(format!("{one} {}", number_of(at)));
+    }
+    let places: Vec<f64> = value
+        .as_array()
+        .filter(|list| !list.is_empty())?
+        .iter()
+        .map(place)
+        .collect::<Option<_>>()?;
+    let numbers: Vec<String> = places.into_iter().map(number_of).collect();
+    let noun = if numbers.len() == 1 { one } else { many };
+    Some(format!("{noun} {}", numbers.join(", ")))
+}
+
+/// A dialog's or a session's parties as their numbers, counted from one.
 fn parties_of(parties: Option<&Value>) -> String {
-    if let Some(one) = parties.and_then(place) {
-        return format!("party {}", js_number(one + 1.0));
-    }
-    let places: Option<Vec<f64>> = parties
-        .and_then(Value::as_array)
-        .filter(|list| !list.is_empty())
-        .and_then(|list| list.iter().map(place).collect());
-    match places {
-        Some(places) => {
-            let numbers: Vec<String> = places.iter().map(|p| js_number(p + 1.0)).collect();
-            format!("parties {}", numbers.join(", "))
-        }
-        None => "no parties".to_owned(),
-    }
+    places(parties, "party", "parties").unwrap_or_else(|| "no parties".to_owned())
+}
+
+/// The member `name` of a part as a time ([`instant`]), or `none` when it
+/// is not one.
+fn time_of(part: &Map<String, Value>, name: &str, none: &str) -> String {
+    let at = part.get(name).map(instant).unwrap_or_default();
+    if at.is_empty() { none.to_owned() } else { at }
+}
+
+/// The positive `duration` of a dialog or a session, in seconds.
+fn length_of(part: &Map<String, Value>) -> String {
+    part.get("duration")
+        .and_then(Value::as_f64)
+        .filter(|duration| *duration > 0.0)
+        .map_or_else(|| "no length".to_owned(), |d| format!("{} s", js_number(d)))
 }
 
 /// Dialog `index` (from 0) of a vCon stored in the syntax of `version`, as
@@ -669,13 +753,8 @@ pub fn dialog_line(dialog: &Value, index: usize, version: Version) -> String {
     let kind = text_field(dialog, "type")
         .filter(|kind| types.contains(kind))
         .unwrap_or("other type");
-    let start = dialog.get("start").map(instant).unwrap_or_default();
-    let start = if start.is_empty() { "no start" } else { &start };
-    let length = dialog
-        .get("duration")
-        .and_then(Value::as_f64)
-        .filter(|duration| *duration > 0.0)
-        .map_or_else(|| "no length".to_owned(), |d| format!("{} s", js_number(d)));
+    let start = time_of(dialog, "start", "no start");
+    let length = length_of(dialog);
     let present = |name: &str| text_field(dialog, name).is_some_and(|text| !text.is_empty());
     let content = if present("body") {
         "content hidden"
@@ -688,6 +767,98 @@ pub fn dialog_line(dialog: &Value, index: usize, version: Version) -> String {
         "{label}: {kind}, {start}, {length}, {}; {content}",
         parties_of(dialog.get("parties"))
     )
+}
+
+/// Session `index` (from 0) of a vCon of 0.5.0, as a line with its start,
+/// length, parties and dialogs, then its originator, the sessions it
+/// refers to with the type of each reference, and whether it has a
+/// `session_id`, each when it has one. A session's `session_id` names the
+/// call and a reference's `description` is free text: neither is shown.
+/// A reference's type is named when it is one core-05 4.2.8 defines.
+#[must_use]
+pub fn session_line(session: &Value, index: usize) -> String {
+    let label = format!("Session {}", index.saturating_add(1));
+    let Some(session) = session.as_object() else {
+        return format!("{label}: not an object");
+    };
+    let mut line = format!(
+        "{label}: {}, {}, {}; {}",
+        time_of(session, "start", "no start"),
+        length_of(session),
+        parties_of(session.get("parties")),
+        places(session.get("dialog"), "dialog", "dialogs")
+            .unwrap_or_else(|| "no dialogs".to_owned())
+    );
+    if let Some(originator) = session.get("originator").and_then(place) {
+        line.push_str(&format!("; originator party {}", number_of(originator)));
+    }
+    let referred: Vec<String> = items(session.get("sessions"))
+        .iter()
+        .filter_map(|reference| {
+            let reference = reference.as_object()?;
+            let to = reference.get("session").and_then(place)?;
+            let kind = text_field(reference, "type")
+                .filter(|kind| SESSION_REFERENCE_TYPES.contains(kind))
+                .unwrap_or("other type");
+            Some(format!("session {} ({kind})", number_of(to)))
+        })
+        .collect();
+    if !referred.is_empty() {
+        line.push_str(&format!("; refers to {}", referred.join(", ")));
+    }
+    if session.contains_key("session_id") {
+        line.push_str("; session id hidden");
+    }
+    line
+}
+
+/// Event `index` (from 0) of a vCon of 0.5.0, as a line with its type and
+/// time, then each member of core-05 4.3 it has that holds an index, by
+/// its number counted from one: the sessions, the party, the dialog, the
+/// channel, the contributors, the transferee, the transfer target, the
+/// consultation and the target session. The `button` of a key event is
+/// what the party pressed, and is said to be there, never shown; a type
+/// core-05 4.3.1 does not define and the members of an extension are not
+/// shown.
+#[must_use]
+pub fn event_line(event: &Value, index: usize) -> String {
+    let label = format!("Event {}", index.saturating_add(1));
+    let Some(event) = event.as_object() else {
+        return format!("{label}: not an object");
+    };
+    let kind = text_field(event, "type")
+        .filter(|kind| EVENT_TYPES.contains(kind))
+        .unwrap_or("other type");
+    let mut line = format!("{label}: {kind}, {}", time_of(event, "time", "no time"));
+    let one = |name: &str, what: &str| {
+        event
+            .get(name)
+            .and_then(place)
+            .map(|at| format!("{what} {}", number_of(at)))
+    };
+    let contributors = match event.get("contributors") {
+        Some(Value::Null) => Some("no contributors".to_owned()),
+        named => places(named, "party", "parties").map(|who| format!("contributors {who}")),
+    };
+    let parts = [
+        places(event.get("sessions"), "session", "sessions"),
+        one("party", "party"),
+        one("dialog", "dialog"),
+        one("channel", "channel"),
+        contributors,
+        event
+            .contains_key("button")
+            .then(|| "button hidden".to_owned()),
+        one("transferee", "transferee party"),
+        one("transfer_target", "target party"),
+        one("consultation", "consultation session"),
+        one("target_session", "target session"),
+    ];
+    for part in parts.into_iter().flatten() {
+        line.push_str("; ");
+        line.push_str(&part);
+    }
+    line
 }
 
 /// A number as JavaScript writes it in text: `30`, `12.5`, `1e+21`.
@@ -1610,5 +1781,91 @@ mod tests {
     fn a_dialog_list_that_is_not_a_list_lists_no_recording() {
         let made = masked(&json!({"dialog": inline("AAAA", "audio/wav")}));
         assert_eq!(made.recordings, vec![], "not a list");
+    }
+
+    // Sessions and events of a vCon of 0.5.0.
+
+    #[test]
+    fn a_session_line_shows_times_and_places_and_never_an_id_or_a_description() {
+        let session = json!({"start": "2026-11-10T09:15:05Z", "duration": 30, "parties": [0, 1],
+            "originator": 1, "dialog": [0, 2],
+            "session_id": {"local": "ZZ-local", "remote": "ZZ-remote"},
+            "sessions": [{"session": 1, "type": "breakout", "description": "ZZ-description"}],
+            "x-ext": "ZZ-extension"});
+        let line = session_line(&session, 0);
+        assert_eq!(
+            line,
+            "Session 1: 2026-11-10 09:15:05 UTC+00:00, 30 s, parties 1, 2; dialogs 1, 3; \
+             originator party 2; refers to session 2 (breakout); session id hidden",
+            "the line"
+        );
+        assert!(
+            !line.contains("ZZ"),
+            "nothing a party or an extension wrote"
+        );
+    }
+
+    #[test]
+    fn an_event_line_shows_its_type_time_and_places_and_never_a_button() {
+        let event = json!({"type": "keyup", "time": "2026-11-10T09:15:05Z", "sessions": 0,
+            "party": 1, "button": "ZZ-9", "x-ext": "ZZ-extension"});
+        let line = event_line(&event, 4);
+        assert_eq!(
+            line,
+            "Event 5: keyup, 2026-11-10 09:15:05 UTC+00:00; session 1; party 2; button hidden",
+            "the line"
+        );
+        assert!(
+            !line.contains("ZZ"),
+            "nothing a party or an extension wrote"
+        );
+        assert_eq!(
+            event_line(
+                &json!({"type": "ZZ-tool-call", "time": "ZZ", "tool": "ZZ"}),
+                0
+            ),
+            "Event 1: other type, no time",
+            "a type the draft does not define is not shown, nor a time that is no time"
+        );
+    }
+
+    #[test]
+    fn only_a_vcon_of_0_5_0_has_counts_of_sessions_and_events() {
+        let of = |vcon: Value| {
+            let made = masked(&vcon);
+            (made.sessions, made.events)
+        };
+        assert_eq!(
+            of(json!({"vcon": "0.5.0", "parties": []})),
+            (Some(0), Some(0)),
+            "a vCon of 0.5.0 with neither has none of each"
+        );
+        assert_eq!(
+            of(json!({"vcon": "0.4.0", "parties": [], "sessions": [{}], "events": [{}]})),
+            (None, None),
+            "a vCon of 0.4.0 has no sessions, whatever members it has"
+        );
+        assert_eq!(of(json!({"parties": []})), (None, None), "no version");
+        for unread in ["not JSON", "[]", r#"{"ciphertext":"x"}"#] {
+            let made = summary(unread);
+            assert_eq!((made.sessions, made.events), (None, None), "{unread}");
+        }
+        let text = serde_json::to_string(&masked(&json!({"parties": []}))).expect("JSON");
+        assert!(
+            text.contains(r#""sessions":null,"session":[],"events":null,"event":[]"#),
+            "the fields are always written: {text}"
+        );
+    }
+
+    #[test]
+    fn a_summary_from_an_older_server_has_no_sessions_and_no_events() {
+        let mut older = serde_json::to_value(masked(&json!({"vcon": "0.5.0", "sessions": [{}]})))
+            .expect("JSON");
+        for name in ["sessions", "session", "events", "event"] {
+            older.as_object_mut().expect("an object").remove(name);
+        }
+        let read: Summary = serde_json::from_value(older).expect("still a summary");
+        assert_eq!((read.sessions, read.events), (None, None), "none of either");
+        assert!(read.session.is_empty() && read.event.is_empty(), "no lines");
     }
 }

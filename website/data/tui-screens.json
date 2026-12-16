@@ -54,30 +54,6 @@
       [
         {
           "class": "",
-          "text": "Form          unsigned"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Created       2026-11-09 16:40:12 UTC+00:00"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Subject       present, hidden"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Parties       2"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "  Party 1: number ending 0142; name hidden"
         }
       ],
@@ -103,6 +79,30 @@
         {
           "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [
@@ -366,26 +366,31 @@
       [
         {
           "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
+        }
+      ],
+      [
+        {
+          "class": "",
           "text": "Attachments   1"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Analyses      1"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Links         1"
-        }
-      ],
-      [],
-      [
-        {
-          "class": "",
-          "text": "A reveal shows one part, recorded in the audit log; help has the keys."
         }
       ],
       [
@@ -1833,31 +1838,31 @@
       [
         {
           "class": "",
-          "text": "  Party 1: number ending 0142; name hidden"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "  Party 2: address at example.com; name hidden"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Dialogs       1, 95 s in all"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "  Dialog 1: text, 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; content"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [
@@ -2119,25 +2124,6 @@
       [
         {
           "class": "",
-          "text": "First stored  2026-11-09 23:54:32 UTC+00:00"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Last updated  2026-11-10 00:06:32 UTC+00:00"
-        }
-      ],
-      [],
-      [
-        {
-          "class": "",
-          "text": "Masked view"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "Form          unsigned"
         }
       ],
@@ -2187,6 +2173,30 @@
         {
           "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [
@@ -2257,25 +2267,6 @@
       [
         {
           "class": "",
-          "text": "First stored  2026-11-09 23:54:32 UTC+00:00"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Last updated  2026-11-10 00:06:32 UTC+00:00"
-        }
-      ],
-      [],
-      [
-        {
-          "class": "",
-          "text": "Masked view"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "Form          unsigned"
         }
       ],
@@ -2325,6 +2316,30 @@
         {
           "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [
@@ -2395,25 +2410,25 @@
       [
         {
           "class": "",
-          "text": "  Party 2: address at example.com; name hidden"
+          "text": "Sessions      1"
         }
       ],
       [
         {
           "class": "",
-          "text": "Dialogs       1, 95 s in all"
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
         }
       ],
       [
         {
           "class": "",
-          "text": "  Dialog 1: text, 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; content"
+          "text": "originator party 1"
         }
       ],
       [
         {
           "class": "",
-          "text": "hidden"
+          "text": "Events        0"
         }
       ],
       [
@@ -2538,25 +2553,6 @@
       [
         {
           "class": "",
-          "text": "First stored  2026-11-09 23:54:32 UTC+00:00"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Last updated  2026-11-10 00:06:32 UTC+00:00"
-        }
-      ],
-      [],
-      [
-        {
-          "class": "",
-          "text": "Masked view"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "Form          unsigned"
         }
       ],
@@ -2606,6 +2602,30 @@
         {
           "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [
@@ -2819,25 +2839,6 @@
       [
         {
           "class": "",
-          "text": "Version       da58fbbee87fb54c2c7ddf743fdaa66d"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "First stored  2026-11-09 23:54:32 UTC+00:00"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "Last updated  2026-11-10 00:06:32 UTC+00:00"
-        }
-      ],
-      [],
-      [
-        {
-          "class": "",
           "text": "Masked view"
         }
       ],
@@ -2893,6 +2894,30 @@
         {
           "class": "",
           "text": "hidden"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Sessions      1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "  Session 1: 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; dialog 1;"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "originator party 1"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "Events        0"
         }
       ],
       [

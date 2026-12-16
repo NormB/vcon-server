@@ -14,6 +14,15 @@ All notable changes to this project are recorded here. The format follows
   - Do: Read `manifest.json` and run the vectors against your own reader.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
+- **The masked view lists the sessions and events of a 0.5.0 vCon.**
+  - Effect: `view=masked` answers `sessions`, `session`, `events` and
+    `event`: counts and one line each; the console and the TUI show them.
+  - Do: Read the four fields; they are `null` and empty for a vCon that is
+    not of 0.5.0.
+  - Limit: A `session_id`, a `description` and a `button` are never
+    shown; an older server sends none of the four.
+  - Docs:
+    [HTTP API](https://vcon-server.com/docs/http-api/#masked-view)
 - **`vcon::write::ContentHash` verifies the bytes of a file: `matches`,
   `check`.**
   - Effect: Bytes fetched from a `url` are compared with its hashes, for

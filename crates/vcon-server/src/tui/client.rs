@@ -228,6 +228,17 @@ pub fn summary_lines(made: &Summary) -> Vec<String> {
         masked::js_number(made.seconds)
     ));
     lines.extend(made.dialog.iter().map(|line| format!("  {line}")));
+    // A vCon of 0.5.0 has sessions and events; any other has neither, and
+    // the view says nothing of them.
+    for (name, count, of) in [
+        ("Sessions", made.sessions, &made.session),
+        ("Events", made.events, &made.event),
+    ] {
+        if let Some(count) = count {
+            lines.push(format!("{name:<14}{count}"));
+            lines.extend(of.iter().map(|line| format!("  {line}")));
+        }
+    }
     lines.push(format!("Attachments   {}", made.attachments));
     lines.push(format!("Analyses      {}", made.analyses));
     lines.push(format!("Links         {}", made.links));
@@ -804,6 +815,37 @@ mod tests {
                 "Links         0",
             ],
             "the lines"
+        );
+    }
+
+    #[test]
+    fn the_masked_view_of_a_vcon_of_0_5_0_lists_its_sessions_and_events() {
+        let text = r#"{"vcon":"0.5.0","created_at":"2026-11-10T09:15:00Z","parties":[{},{}],
+            "sessions":[{"parties":[0,1],"dialog":[0],"session_id":{"local":"ZZ","remote":"ZZ"}}],
+            "events":[{"type":"keydown","time":"2026-11-10T09:15:05Z","sessions":0,"party":1,"button":"ZZ"}],
+            "dialog":[{"type":"text","parties":0}]}"#;
+        let lines = summary_lines(&summary(text));
+        assert_eq!(
+            lines[7..],
+            [
+                "Dialogs       1, 0 s in all",
+                "  Dialog 1: text, no start, no length, party 1; no content",
+                "Sessions      1",
+                "  Session 1: no start, no length, parties 1, 2; dialog 1; session id hidden",
+                "Events        1",
+                "  Event 1: keydown, 2026-11-10 09:15:05 UTC+00:00; session 1; party 2; button hidden",
+                "Attachments   0",
+                "Analyses      0",
+                "Links         0",
+            ],
+            "the lines after the parties: {lines:?}"
+        );
+        assert!(!lines.join("\n").contains("ZZ"), "no id and no button");
+        let empty = summary_lines(&summary(r#"{"vcon":"0.5.0","parties":[]}"#));
+        assert!(
+            empty.contains(&"Sessions      0".to_owned())
+                && empty.contains(&"Events        0".to_owned()),
+            "a vCon of 0.5.0 with neither says so: {empty:?}"
         );
     }
 

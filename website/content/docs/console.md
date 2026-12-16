@@ -128,6 +128,13 @@ console the whole vCon, and the console masks it in the browser.
      with its type, start, length and parties and never what was said. A
      type the vCon's draft does not name shows as `other type`, and the
      empty Dialog Object of a vCon of 0.5.0 as `Dialog 1: empty`;
+   - for a vCon of 0.5.0, on `main` only: the number of sessions and of
+     events, each session as a line such as
+     `Session 1: 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; dialog 1`,
+     and each event as a line such as
+     `Event 1: keydown, 2026-10-23 12:00:05 UTC+00:00; session 1; party 2; button hidden`.
+     A session's `session_id` and `description` and an event's `button`
+     are never shown here. A vCon of 0.4.0 has neither row;
    - how many links the vCon holds to places outside the server;
    - each party as a line such as
      `Party 1: number ending 0123; address at example.com; name hidden`.

@@ -498,9 +498,16 @@ function showSummary(list, s) {
     ["Subject", s.subject],
     ["Dialogs", String(s.dialogs)],
     ["Dialog seconds", String(s.seconds)],
-    ["Attachments", String(s.attachments)],
-    ["Analyses", String(s.analyses)],
   ];
+  // A vCon of 0.5.0 has sessions and events; for any other the server
+  // sends no count, and the console says nothing of them.
+  if (s.sessions !== null) {
+    rows.push(["Sessions", String(s.sessions)]);
+  }
+  if (s.events !== null) {
+    rows.push(["Events", String(s.events)]);
+  }
+  rows.push(["Attachments", String(s.attachments)], ["Analyses", String(s.analyses)]);
   rows.push(["Links outside the server", String(s.links)]);
   if (s.signature !== null) {
     for (const name of ["alg", "kid", "x5t"]) {
@@ -511,10 +518,17 @@ function showSummary(list, s) {
   for (const [name, value] of rows) {
     list.append(el("dt", name), el("dd", value));
   }
-  for (const [name, lines] of [
+  const lists = [
     ["Parties", s.parties],
     ["Dialog items", s.dialog],
-  ]) {
+  ];
+  if (s.sessions !== null) {
+    lists.push(["Session items", s.session]);
+  }
+  if (s.events !== null) {
+    lists.push(["Event items", s.event]);
+  }
+  for (const [name, lines] of lists) {
     const value = el("dd");
     if (lines.length === 0) {
       value.textContent = "none";
