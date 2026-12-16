@@ -597,6 +597,15 @@ release holds yet. Release 0.4.27 does not have these:
   SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
   The server fetches no `url`. See
   [the vcon library](@/docs/library.md#the-rules-of-each-draft).
+- **The Lean model states 113 rules, and judges the migration.** On `main`
+  the model of `formal/lean` also holds the rules on the syntax of a date,
+  a uuid, a media type, a content hash, a URL and a DID, on inline content
+  and its SHA-512 hash, on parties and on redacted strings, and the reader
+  agrees with it on about 6,900 vCons; two rules of the reader, on
+  `must_support`, are not in it. A second set of vectors holds the
+  library's migration to write what the model's writes. Release 0.4.27 has
+  the 74 structural rules. See the
+  [Lean model of the vCon draft](@/docs/formal-model.md).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
   replaces a substring with `__REDACTED_REF_n` in every string of a vCon
   and writes its entry in `redacted_strings`, as section 4.1.16 of draft

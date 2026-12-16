@@ -108,13 +108,12 @@ member that is wrong or missing, such as `/events/0/button`.
 it had before keep their names: `MissingUuid`, `BadUuid`,
 `MissingCreatedAt`, `BadCritical` and `UnsupportedCritical`.
 
-The 74 rules of core-05 that are about the structure of a vCon have the ids
-of the [Lean model](@/docs/formal-model.md), which states them apart from
-this code, and a test compares the two on about 3,500 vCons. The other 41
-are on what the model does not read: the syntax of a date, a uuid, a DID, a
-media type, a content hash and a URL, inline and external content, the
-members of a party, `redacted_strings` and the members of a redacted
-segment.
+Of the 115 rules of core-05, 113 have the ids of the
+[Lean model](@/docs/formal-model.md), which states them apart from this
+code, and a test compares the two on about 6,900 vCons. The other two are
+on `must_support`, the name `critical` had before 0.4.0, which core-05 does
+not have and the reader still reads. A second set of vectors compares
+`migrate::to_0_5_0` with the model's migration.
 
 Where a draft can be read in two ways, the stricter reading is taken, and
 the rule's sentence says so. The ones a producer is most likely to meet:

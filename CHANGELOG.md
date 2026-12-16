@@ -23,6 +23,15 @@ All notable changes to this project are recorded here. The format follows
     hash beside both `url` and `body` are not compared.
   - Docs: [The vcon
     library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
+- **The Lean model states 39 more rules, and judges the migration.**
+  - Effect: Dates, uuids, hashes, URLs, DIDs, inline content, parties and
+    redaction are modelled; the reader agrees on about 6,900 vectors.
+  - Do: After a change to the model, write both vector files again; CI
+    compares them.
+  - Limit: Two rules of the reader, on `must_support`, are not in the
+    model; SHA-512 is the one hash it computes.
+  - Docs:
+    [Lean model of the vCon draft](https://vcon-server.com/docs/formal-model/)
 - **`vcon::read::RedactedStrings` reads the redacted strings of a vCon.**
   - Effect: `pieces` cuts a string into text and references that have an
     entry; `shown` writes `[redacted TYPE]` for each, never `orig`.
