@@ -7,11 +7,20 @@
 use serde_json::{Map, Value};
 
 use crate::read::Voice;
+use crate::rules::{Version, stored_version};
 
-/// Whether every audio recording dialog of `object` has its capture signal.
+/// The name of the convention as an extension: what a vCon that uses it
+/// lists in `extensions`.
+const EXTENSION: &str = "voice_signal";
+
+/// Whether every audio recording dialog of `object` has its capture signal
+/// and, in a vCon of 0.5.0, whether the vCon lists the convention it uses.
 /// `object` is an unsigned vCon. A `dialog` that is no array has no
 /// recordings to judge.
 pub(crate) fn voice_of(object: &Map<String, Value>) -> Voice {
+    if stored_version(object) == Version::V0_5_0 && uses(object) && !lists(object) {
+        return Voice::Unspecified;
+    }
     let Some(Value::Array(dialogs)) = object.get("dialog") else {
         return Voice::Specified;
     };
@@ -23,6 +32,22 @@ pub(crate) fn voice_of(object: &Map<String, Value>) -> Voice {
     } else {
         Voice::Unspecified
     }
+}
+
+/// Whether a dialog of the vCon has the `voice_signal` member. The
+/// member a party may have under the convention is not looked at: the
+/// server reads no speaker.
+fn uses(object: &Map<String, Value>) -> bool {
+    matches!(object.get("dialog"), Some(Value::Array(dialogs))
+        if dialogs.iter().any(|dialog| dialog.get(EXTENSION).is_some()))
+}
+
+/// Whether `extensions` lists the convention (core-05 4.1.3: it "MUST
+/// contain the list of names of all vCon extensions which define any
+/// parameters" the vCon uses).
+fn lists(object: &Map<String, Value>) -> bool {
+    matches!(object.get("extensions"), Some(Value::Array(names))
+        if names.iter().any(|name| name == EXTENSION))
 }
 
 /// A dialog of type `recording` whose media type is `audio/*`: its
@@ -126,6 +151,55 @@ mod tests {
                 "{signal}"
             );
         }
+    }
+
+    #[test]
+    fn a_vcon_of_0_5_0_that_uses_the_convention_lists_it_in_extensions() {
+        let signal = json!({"codec": "opus", "sampling_rate_hz": 48000});
+        let with = |version: &str, extensions: Value| {
+            let mut vcon = vcon(json!([recording(json!("audio/ogg"), signal.clone())]));
+            vcon["vcon"] = json!(version);
+            if !extensions.is_null() {
+                vcon["extensions"] = extensions;
+            }
+            of(&vcon)
+        };
+        for listed in [json!(["voice_signal"]), json!(["other", "voice_signal"])] {
+            assert_eq!(
+                with("0.5.0", listed.clone()),
+                Voice::Specified,
+                "{listed} names the convention"
+            );
+        }
+        for unlisted in [
+            Value::Null,
+            json!([]),
+            json!(["other"]),
+            json!("voice_signal"),
+            json!(["VOICE_SIGNAL"]),
+        ] {
+            assert_eq!(
+                with("0.5.0", unlisted.clone()),
+                Voice::Unspecified,
+                "extensions {unlisted} does not list voice_signal"
+            );
+            assert_eq!(
+                with("0.4.0", unlisted.clone()),
+                Voice::Specified,
+                "a vCon of 0.4.0 is not asked for the entry ({unlisted})"
+            );
+        }
+        let plain = json!({
+            "vcon": "0.5.0",
+            "uuid": ID,
+            "created_at": "2026-10-23T00:00:00Z",
+            "parties": [{"name": "A"}],
+        });
+        assert_eq!(
+            of(&plain),
+            Voice::Specified,
+            "a vCon that does not use the convention lists nothing"
+        );
     }
 
     #[test]

@@ -344,13 +344,6 @@ fn a_member_0_4_0_does_not_define_needs_a_listed_extension() {
         ),
         (
             old(
-                json!([with(recording(), json!({"type": "x-kind"}))]),
-                json!({}),
-            ),
-            "dialog[0].type",
-        ),
-        (
-            old(
                 json!([]),
                 json!({"parties": [{"tel": "+1-555-0100", "x_note": 1}]}),
             ),
@@ -619,6 +612,13 @@ fn a_vcon_that_breaks_a_0_4_0_rule_the_migration_rests_on_is_refused() {
         ),
         (
             old(
+                json!([with(recording(), json!({"type": "x-kind"}))]),
+                json!({"extensions": ["x"]}),
+            ),
+            "dialog[0].type",
+        ),
+        (
+            old(
                 json!([with(recording(), json!({"parties": [0, 3]}))]),
                 json!({}),
             ),
@@ -760,7 +760,7 @@ fn what_the_reader_refuses_is_refused_with_its_reason() {
     assert_eq!(
         migrate(&no_uuid),
         Err(MigrateError::Rejected(vcon::read::Rejection::MissingUuid)),
-        "the reader's refusal of the body comes first"
+        "the reader's refusal of the body is given with its reason"
     );
     let critical = old(json!([]), json!({"critical": ["x"]}));
     assert_eq!(

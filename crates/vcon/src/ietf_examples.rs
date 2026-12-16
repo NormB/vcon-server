@@ -10,11 +10,11 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use crate::Form;
-use crate::critical::check_critical;
 use crate::form::form_of;
-use crate::identity::{encrypted_identity, unsigned_identity};
+use crate::identity::encrypted_identity;
 use crate::jose::check_encrypted;
 use crate::json::parse_object;
+use crate::rules::{Version, accept, check};
 use crate::signed::signed_identity;
 
 const UNSIGNED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec.vcon");
@@ -50,14 +50,14 @@ fn the_unsigned_example_of_core_05_reads_as_unsigned() {
         "B.4 has neither the JWS nor the JWE members"
     );
     assert_eq!(
-        unsigned_identity(&object),
-        Ok(id_05()),
-        "B.4 carries the uuid the core-05 examples share"
+        check(&object, &BTreeSet::new()),
+        Ok(Version::V0_5_0),
+        "B.4 keeps every rule of the draft it is an example of"
     );
     assert_eq!(
-        check_critical(&object, &BTreeSet::new()),
-        Ok(()),
-        "B.4 needs no extension, so a reader that supports none accepts it"
+        accept(&object, &BTreeSet::new()),
+        Ok(id_05()),
+        "B.4 carries the uuid the core-05 examples share, and needs no extension"
     );
 }
 
@@ -70,14 +70,14 @@ fn the_unsigned_example_reads_as_unsigned() {
         "A.4 has neither the JWS nor the JWE members"
     );
     assert_eq!(
-        unsigned_identity(&object),
-        Ok(id()),
-        "A.4 carries the uuid all three examples share"
+        check(&object, &BTreeSet::new()),
+        Ok(Version::V0_4_0),
+        "A.4 keeps every rule of the draft it is an example of"
     );
     assert_eq!(
-        check_critical(&object, &BTreeSet::new()),
-        Ok(()),
-        "A.4 needs no extension, so a reader that supports none accepts it"
+        accept(&object, &BTreeSet::new()),
+        Ok(id()),
+        "A.4 carries the uuid all three examples share, and needs no extension"
     );
 }
 

@@ -423,7 +423,7 @@ pub(crate) mod tests {
                 {"tel": format!("+1555555{:04}", 100 + u16::from(n)), "name": format!("NAME-MARKER-{n:02}")},
                 {"mailto": format!("party{n}@example.com")}
             ],
-            "dialog": [{"type": "text", "body": "x", "encoding": "none"}]
+            "dialog": [{"type": "text", "mediatype": "text/plain", "body": "x", "encoding": "none"}]
         })
         .to_string()
         .into_bytes()

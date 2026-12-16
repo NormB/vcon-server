@@ -86,7 +86,8 @@ fn id() -> Uuid {
 
 /// An unsigned vCon, valid or broken in one or more ways. When several
 /// checks fail, the expected answer is the first in the order `inspect`
-/// checks them: form, uuid, created_at, critical.
+/// checks them: the form, which `parties` marks and `uuid` does not, then
+/// the rules in the order of the draft: uuid, critical, created_at.
 fn unsigned_case() -> impl Strategy<Value = Case> {
     let uuid = prop_oneof![
         3 => Just((Some(Value::from(ID)), None)),
@@ -104,7 +105,6 @@ fn unsigned_case() -> impl Strategy<Value = Case> {
     (uuid, created_at, critical, any::<bool>()).prop_map(
         |((uuid, uuid_err), created_at, (critical, critical_err), parties)| {
             let mut m = Map::new();
-            let has_uuid = uuid.is_some();
             if let Some(u) = uuid {
                 m.insert("uuid".into(), u);
             }
@@ -117,14 +117,14 @@ fn unsigned_case() -> impl Strategy<Value = Case> {
             if parties {
                 m.insert("parties".into(), json!([]));
             }
-            let expected = if !has_uuid && !parties {
+            let expected = if !parties {
                 Err(Rejection::NoForm)
             } else if let Some(e) = uuid_err {
                 Err(e)
-            } else if !created_at {
-                Err(Rejection::MissingCreatedAt)
             } else if let Some(e) = critical_err {
                 Err(e)
+            } else if !created_at {
+                Err(Rejection::MissingCreatedAt)
             } else {
                 Ok((Form::Unsigned, id()))
             };

@@ -27,6 +27,10 @@ use crate::limits::Quota;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Shared {
     pub dialog: Vec<usize>,
+    /// Sessions of a 0.5.0 vCon.
+    pub sessions: Vec<usize>,
+    /// Events of a 0.5.0 vCon.
+    pub events: Vec<usize>,
     pub analysis: Vec<usize>,
     pub attachments: Vec<usize>,
 }
@@ -40,11 +44,11 @@ pub enum EraseError {
     UnderHold,
     /// The current version has no party at that index.
     PartyNotFound,
-    /// A dialog, analysis or attachment the erasure would touch is shared
-    /// with another party.
+    /// A dialog, session, event, analysis or attachment the erasure would
+    /// touch is shared with another party.
     PartyShared(Shared),
     /// The vCon cannot be rewritten: it is not one JSON object, or it has
-    /// an `amended` member.
+    /// an `amended` member (`amended_from` in a vCon of 0.5.0).
     Unsupported,
     /// The party at the index is not the one the erasure being run again
     /// erased: its fingerprint is not the record's ([`Store::reapply_erasure`]).
@@ -91,6 +95,11 @@ pub struct Erasure {
     pub version: VersionId,
     pub party: usize,
     pub dialog: Vec<usize>,
+    /// The sessions of a 0.5.0 vCon that lost members.
+    pub sessions: Vec<usize>,
+    /// The events of a 0.5.0 vCon that were taken out, by their index in
+    /// the version erased from.
+    pub events: Vec<usize>,
     pub analysis: Vec<usize>,
     pub attachments: Vec<usize>,
     pub not_attributed_analysis: Vec<usize>,
@@ -339,12 +348,16 @@ impl Store {
                     Refusal::PartyNotFound => (404, EraseError::PartyNotFound),
                     Refusal::Shared {
                         dialog,
+                        sessions,
+                        events,
                         analysis,
                         attachments,
                     } => (
                         409,
                         EraseError::PartyShared(Shared {
                             dialog,
+                            sessions,
+                            events,
                             analysis,
                             attachments,
                         }),
@@ -372,6 +385,8 @@ impl Store {
             version,
             party,
             dialog: erased.dialog.clone(),
+            sessions: erased.sessions.clone(),
+            events: erased.events.clone(),
             analysis: erased.analysis.clone(),
             attachments: erased.attachments.clone(),
             not_attributed_analysis: erased.not_attributed_analysis.clone(),

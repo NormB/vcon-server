@@ -27,6 +27,8 @@ use base64::{Engine, alphabet};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
 use time::{Date, Month, PrimitiveDateTime, Time, UtcOffset};
+use vcon::read::RedactedStrings;
+use vcon::rules::Version;
 
 use crate::query::{self, BadQuery};
 use crate::reveal::Part;
@@ -63,8 +65,12 @@ const NOT_JSON: &str = "not JSON";
 const NOT_OBJECT: &str = "not a JSON object";
 const NOT_READABLE: &str = "not readable";
 
-/// The dialog types the vCon format names; any other is not shown.
-const DIALOG_TYPES: [&str; 4] = ["recording", "text", "transfer", "incomplete"];
+/// The dialog types a vCon of 0.4.0 is shown with; any other is not shown.
+const DIALOG_TYPES_0_4_0: [&str; 4] = ["recording", "text", "transfer", "incomplete"];
+
+/// The dialog types core-05 defines. It has no `transfer` dialog: a
+/// transfer is an event of a session.
+const DIALOG_TYPES_0_5_0: [&str; 3] = ["recording", "text", "incomplete"];
 
 /// The fewest digits a number needs before its last four may be shown.
 const MASKABLE_DIGITS: usize = 8;
@@ -164,6 +170,8 @@ fn counted(vcon: &Map<String, Value>, form: &str) -> Summary {
         Some(subject) if !subject.is_empty() => "present, hidden",
         _ => "none",
     };
+    let redacted = RedactedStrings::of(vcon);
+    let version = vcon::rules::stored_version(vcon);
     Summary {
         form: form.to_owned(),
         created: vcon.get("created_at").map(instant).unwrap_or_default(),
@@ -171,13 +179,13 @@ fn counted(vcon: &Map<String, Value>, form: &str) -> Summary {
         parties: items(vcon.get("parties"))
             .iter()
             .enumerate()
-            .map(|(index, party)| party_line(party, index))
+            .map(|(index, party)| party_line_of(party, index, &redacted))
             .collect(),
         dialogs: dialog.len(),
         dialog: dialog
             .iter()
             .enumerate()
-            .map(|(index, d)| dialog_line(d, index))
+            .map(|(index, d)| dialog_line(d, index, version))
             .collect(),
         seconds,
         attachments: items(vcon.get("attachments")).len(),
@@ -566,19 +574,44 @@ pub fn mask_mail(value: &Value) -> String {
 /// of it.
 #[must_use]
 pub fn party_line(party: &Value, index: usize) -> String {
+    party_line_of(party, index, &RedactedStrings::default())
+}
+
+/// [`party_line`] of a party of a vCon whose redacted strings are
+/// `redacted`. A number, an address or a name that holds a reference to
+/// one (core-05 4.1.16) is not the party's: the digits of a reference are
+/// not the last digits of a number. The line says it is redacted, and
+/// shows no part of it and nothing of its entry.
+fn party_line_of(party: &Value, index: usize, redacted: &RedactedStrings<'_>) -> String {
     let label = format!("Party {}", index.saturating_add(1));
     let Some(party) = party.as_object() else {
         return format!("{label}: not an object");
     };
+    let gone = |value: &Value| value.as_str().is_some_and(|text| redacted.redacts(text));
     let mut parts = Vec::new();
     if let Some(tel) = party.get("tel") {
-        parts.push(mask_tel(tel));
+        parts.push(if gone(tel) {
+            "number redacted".to_owned()
+        } else {
+            mask_tel(tel)
+        });
     }
     if let Some(mailto) = party.get("mailto") {
-        parts.push(mask_mail(mailto));
+        parts.push(if gone(mailto) {
+            "address redacted".to_owned()
+        } else {
+            mask_mail(mailto)
+        });
     }
-    if party.contains_key("name") {
-        parts.push("name hidden".to_owned());
+    if let Some(name) = party.get("name") {
+        parts.push(
+            if gone(name) {
+                "name redacted"
+            } else {
+                "name hidden"
+            }
+            .to_owned(),
+        );
     }
     if parts.is_empty() {
         format!("{label}: no number, address or name")
@@ -613,16 +646,28 @@ fn parties_of(parties: Option<&Value>) -> String {
     }
 }
 
-/// Dialog `index` (from 0) as a line with its type, start, length and
-/// parties, and whether it has content, never the content or a link.
+/// Dialog `index` (from 0) of a vCon stored in the syntax of `version`, as
+/// a line with its type, start, length and parties, and whether it has
+/// content, never the content or a link. The types named are those of the
+/// vCon's own draft: `transfer` is a dialog type of core-04 only. The
+/// empty Dialog Object of core-05, which holds the place of a dialog that
+/// is not in the vCon, is `empty`.
 #[must_use]
-pub fn dialog_line(dialog: &Value, index: usize) -> String {
+pub fn dialog_line(dialog: &Value, index: usize, version: Version) -> String {
     let label = format!("Dialog {}", index.saturating_add(1));
     let Some(dialog) = dialog.as_object() else {
         return format!("{label}: not an object");
     };
+    let types: &[&str] = if version == Version::V0_5_0 {
+        if dialog.is_empty() {
+            return format!("{label}: empty");
+        }
+        &DIALOG_TYPES_0_5_0
+    } else {
+        &DIALOG_TYPES_0_4_0
+    };
     let kind = text_field(dialog, "type")
-        .filter(|kind| DIALOG_TYPES.contains(kind))
+        .filter(|kind| types.contains(kind))
         .unwrap_or("other type");
     let start = dialog.get("start").map(instant).unwrap_or_default();
     let start = if start.is_empty() { "no start" } else { &start };
@@ -832,13 +877,44 @@ mod tests {
     fn a_dialog_line_shows_type_start_length_and_parties_and_no_content() {
         let dialog = json!({"type": "text", "start": "2026-11-10T09:15:05Z", "duration": 30,
             "parties": [0, 1], "body": "Ada said hello"});
-        let line = dialog_line(&dialog, 0);
+        let line = dialog_line(&dialog, 0, Version::V0_4_0);
         assert_eq!(
             line,
             "Dialog 1: text, 2026-11-10 09:15:05 UTC+00:00, 30 s, parties 1, 2; content hidden",
             "the line"
         );
         assert!(!line.contains("hello"), "no content");
+    }
+
+    #[test]
+    fn a_dialog_of_0_5_0_is_named_by_the_types_core_05_has() {
+        let transfer = json!({"type": "transfer", "start": "2026-11-10T09:15:05Z",
+            "duration": 30, "parties": [0, 1]});
+        assert_eq!(
+            dialog_line(&transfer, 0, Version::V0_4_0),
+            "Dialog 1: transfer, 2026-11-10 09:15:05 UTC+00:00, 30 s, parties 1, 2; no content",
+            "core-04 has a transfer dialog"
+        );
+        assert_eq!(
+            dialog_line(&transfer, 0, Version::V0_5_0),
+            "Dialog 1: other type, 2026-11-10 09:15:05 UTC+00:00, 30 s, parties 1, 2; no content",
+            "core-05 has none: a transfer is an event"
+        );
+        assert_eq!(
+            dialog_line(&json!({}), 2, Version::V0_5_0),
+            "Dialog 3: empty",
+            "the empty Dialog Object of core-05 holds a place"
+        );
+        let summary = masked(&json!({
+            "vcon": "0.5.0",
+            "sessions": [{"dialog": [1]}],
+            "dialog": [{}, {"type": "text", "parties": 0}]
+        }));
+        assert_eq!(summary.dialogs, 2, "both entries are counted");
+        assert_eq!(
+            summary.dialog[0], "Dialog 1: empty",
+            "the place that is held"
+        );
     }
 
     #[test]
@@ -1095,7 +1171,7 @@ mod tests {
             "party"
         );
         assert_eq!(
-            dialog_line(&json!(["hello"]), 1),
+            dialog_line(&json!(["hello"]), 1, Version::V0_4_0),
             "Dialog 2: not an object",
             "dialog"
         );
@@ -1184,9 +1260,17 @@ mod tests {
 
     #[test]
     fn a_place_written_with_a_fraction_of_zero_is_a_place() {
-        let line = dialog_line(&json!({"type": "text", "parties": [0.0, 2.0]}), 0);
+        let line = dialog_line(
+            &json!({"type": "text", "parties": [0.0, 2.0]}),
+            0,
+            Version::V0_4_0,
+        );
         assert!(line.contains("parties 1, 3"), "{line}");
-        let line = dialog_line(&json!({"type": "text", "parties": [0, 1.5]}), 0);
+        let line = dialog_line(
+            &json!({"type": "text", "parties": [0, 1.5]}),
+            0,
+            Version::V0_4_0,
+        );
         assert!(line.contains("no parties"), "{line}");
     }
 

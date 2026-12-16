@@ -210,7 +210,8 @@ test fixtures (the redacted example is Appendix A.8, the amended one A.9).
 The crate's writer wrote that syntax up to vcon 0.4.27; after it, it
 writes core-05's, where the members named below as `originator`,
 `party_history` and the transfer members are Session and Event Objects.
-The erasure does not read those.
+A vCon is erased by the rules of the syntax it is stored in:
+[a vCon of 0.5.0](#a-vcon-of-0-5-0) has rules of its own, below.
 
 - `parties` is an array of party objects. The members core-04 defines
   (section 4.2) are `tel`, `sip`, `stir`, `mailto`, `name`,
@@ -259,6 +260,47 @@ includes a recording with one channel for each of two parties.
 The rule for a dialog, an analysis and an attachment is an allow-list, not
 a deny-list: a member the rule does not name is removed, so a member a
 producer invented cannot carry the party's data through.
+
+### A vCon of 0.5.0
+
+A vCon that says `"vcon": "0.5.0"`, or says no version and has a member
+only core-05 defines (`sessions`, `events`, `redacted_from`,
+`amended_from`, `redacted_strings`), is erased by core-05's party model,
+and the version the erasure writes keeps every rule the reader holds a
+vCon of 0.5.0 to. A vCon of 0.4.0 is erased by the table above, as before,
+and stays a vCon of 0.4.0.
+
+In core-05 a party is named, by index, by a session's `parties` and
+`originator`, by an event's `party`, `transferee`, `transfer_target` and
+`contributors`, by a dialog's `parties` and by an attachment's `party`. A
+dialog **names** `i` when its own `parties` does, when a session that
+lists the dialog names `i`, or when an event of `i` points at the dialog.
+Shared and alone mean what they mean above.
+
+| Part | Rule | What the erasure does |
+|---|---|---|
+| `parties[i]` | the object | Every member is removed; the object stays as `{}` |
+| A session that names `i` | `parties`, `originator` | Kept: `start`, `duration`, `parties`, `originator`, `dialog`, and of each entry of `sessions` its `session` and `type`. Every other member is removed: the `session_id`, a reference's `description`, extensions |
+| An event that names `i` and has only the members core-05 gives an event's indices and time | `party`, `transferee`, `transfer_target`, `contributors` | Not touched: `type`, `time`, `sessions`, `party`, `dialog`, `channel`, `contributors`, `transferee`, `transfer_target`, `consultation`, `target_session` say when and between which indices, and nothing else |
+| An event that names `i` and has any other member | the same | Removed from `events` whole: the `button` of a key event is what the party pressed, and a member of an extension is not known. Nothing in a vCon points at an event by index, so none moves |
+| A dialog that names `i` | above | Kept: `type`, `start`, `duration`, `parties`, `mediatype`, `disposition`, `voice_signal`. Every other member is removed |
+| An analysis of an erased dialog, session, attachment or analysis | `dialog`, `sessions`, `attachment`, `analysis` | Kept: `type`, `dialog`, `sessions`, `attachment`, `analysis`, `vendor`, `product`, `schema`, `mediatype`. An analysis of an erased analysis is erased too, however long the chain |
+| An attachment of `i`, or of an erased dialog or session | `party`, `dialog`, `session` | Kept: `purpose`, `start`, `party`, `dialog`, `session`, `mediatype` |
+| An entry of `redacted_strings` | every `__REDACTED_REF_n` that named it was in a member the erasure removed | Its `orig` is removed; `ref` and `type` stay. An entry still referenced from text that stays is not touched |
+| `subject`, `redacted_from`, `extensions`, `critical`, other top-level members, other parties | | Not touched |
+
+A session, an analysis or an attachment that is shared is refused with
+`party-shared` unless the request says `"shared": "erase"`, as a dialog
+is. The answer and the problem list `sessions` and `events` beside
+`dialog`, `analysis` and `attachments`: for `events`, the indices in the
+version that was read of the events that were removed.
+
+The new version is marked `"redacted_from": {"type": "party-erasure"}`,
+the member core-05 has in place of `redacted`; a `redacted_from` that is
+there already is kept. A vCon with `amended_from` is refused with
+`erasure-unsupported`, as one of 0.4.0 with `amended` is. The erasure
+does not set `updated_at`: it edits the stored text and adds no member
+but the mark.
 
 What the first version will **not** erase, and the answer will say so where
 it can:
@@ -450,7 +492,11 @@ section 4.1.8 and Table 1):
   less redacted version, because there is none;
 - if the vCon already has a `redacted` member, it is kept as it is. If it
   has an `amended` member, the writer refuses a vCon that has both, so the
-  erasure is refused with `erasure-unsupported`.
+  erasure is refused with `erasure-unsupported`;
+- a vCon of 0.5.0 gets `"redacted_from": {"type": "party-erasure"}`, the
+  member core-05 has for the same thing, and one with `amended_from` is
+  refused. The reader refuses `redacted` in a vCon of 0.5.0, so each
+  version is marked in its own syntax.
 
 An example of the effect, for the erasure of party 0 of a vCon whose
 dialogs are a text message from party 0 and a recording of both, with
@@ -802,7 +848,8 @@ each, and an audit record for every call, a refused one included.
 {
   "version": "<the new version, as the ETag names it>",
   "party": 0,
-  "erased": {"dialog": [0, 1], "analysis": [], "attachments": []},
+  "erased": {"dialog": [0, 1], "sessions": [], "events": [],
+             "analysis": [], "attachments": []},
   "not_attributed": {"analysis": [2], "attachments": []},
   "external": [1],
   "versions_purged": 2
@@ -840,7 +887,7 @@ each with a page and a status, none repeating any part of the vCon:
   would touch is shared; the answer lists their indices and the request
   may be sent again with `"shared": "erase"`;
 - `erasure-unsupported` (422): the vCon is not one JSON object, or has an
-  `amended` member.
+  `amended` member (`amended_from` in a vCon of 0.5.0).
 
 **MCP.** No tool, as no tool sets a consent record. The destruction of data
 is for a person who sent an HTTP request.
@@ -858,7 +905,7 @@ that no file has fails.
 | problem | `party-not-found` | the version has no party at that index |
 | problem | `party-shared` | a shared dialog, analysis or attachment would be touched |
 | problem | `erasure-unsupported` | the vCon cannot be rewritten: it is amended, or not an object |
-| type | `party-erasure` | the `type` of the `redacted` member the new version carries |
+| type | `party-erasure` | the `type` of the `redacted` member the new version carries (`redacted_from` in a vCon of 0.5.0) |
 
 ## What changes in the formats
 

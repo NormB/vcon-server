@@ -1,7 +1,7 @@
 # Planted-panic check: scripts/fuzz.sh plant. Each line: target, file, and
 # the text of the one line of that file the panic goes before, tab-separated.
 # The plant sits past the first checks, so the target must reach that far.
-inspect	crates/vcon/src/identity.rs	if !object.contains_key("created_at") {
+inspect	crates/vcon/src/rules.rs	let declared = match vcon.get("vcon") {
 inspect_gzip	crates/vcon/src/gzip.rs	if out.len() as u64 > limit {
 inspect_signed	crates/vcon/src/signed.rs	let (inner, gzip) = inflate(&bytes, None, *budget)?;
 inspect_encrypted	crates/vcon/src/identity.rs	match object.get("unprotected").and_then(|u| u.get("uuid")) {

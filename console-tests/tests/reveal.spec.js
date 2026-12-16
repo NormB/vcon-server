@@ -12,8 +12,8 @@ function call(uuid) {
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [{ tel: "+15555550123", name: "Alice Example" }, { mailto: "bob@example.com" }],
-    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], body: "hello there", duration: 30 }],
-    analysis: [{ type: "transcript", dialog: 0, vendor: "example", body: "Alice: hello there" }],
+    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
+    analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "Alice: hello there" }],
   };
   return Buffer.from(JSON.stringify(body));
 }

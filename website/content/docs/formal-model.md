@@ -171,25 +171,38 @@ the first broken rule of at least one vector.
 
 The test
 [`crates/vcon/tests/lean_oracle.rs`](https://github.com/NormB/vcon-server/blob/main/crates/vcon/tests/lean_oracle.rs)
-gives each vector to `vcon::read::inspect` and compares. Its table
-`DISAGREEMENTS` lists, by rule id, every rule on which the two differ, with
-the reason. The test fails when they differ on a rule the table does not
-list, when the reader starts to refuse what a listed rule forbids, and when
-no vector shows a listed difference any more. So the table can only shrink
-as the reader gains the checks of -05, and each entry leaves with the
-change that closes it.
+gives each vector to the reader and compares. The reader states its rules
+in `vcon::rules`, under the model's ids, and the test holds the two to the
+same answer in three ways:
 
-Today the reader checks five of the 74 rules: `uuid` present and a String,
-`created_at` present, `critical` a String array, and an unsupported
-`critical` name refused. The other 69 are listed as not checked yet. The
-table also lists three differences of form, each a stricter reading in the
-model, and two refusals the model does not have:
+- The reader's rules of 0.5.0 that have a model id are the model's 74, in
+  the model's order.
+- For each unsigned vector, `vcon::rules::violations` names, of those 74,
+  exactly the rules the model says the vector breaks.
+- `vcon::read::inspect` tells the form the model tells, takes each vector
+  that breaks no rule and refuses each that breaks one.
 
-- The reader wants a `uuid` in the RFC 9562 text form. To the model a uuid
-  is any String. The reader is right.
-- The reader reads `must_support`, the name `critical` had before 0.4.0. -05
-  has no such member, so the model ignores it. The reader is stricter than
-  the draft, on purpose.
+So the reader on `main` checks all 74 rules, and the three differences of
+form are gone: `sessions` and `events` mark the unsigned form, `uuid` alone
+does not, and a body with the members of more than one form is refused.
+Release 0.4.27 checks five of the rules.
+
+The test's table `DISAGREEMENTS` lists what is left, each with the reason,
+and the test fails when the two differ on anything the table does not
+list:
+
+- **One rule that `inspect` does not refuse for.** A vCon with no `vcon`
+  member breaks `4.1.1-present` in the model, which is of 0.5.0 alone. The
+  reader takes it when it keeps the rest of the rules of 0.5.0 or of 0.4.0,
+  so that a vCon written before the member was required still reads.
+  `violations` reports the rule; `inspect` does not refuse for it.
+- **33 rules the reader has and the model does not.** They are on what the
+  model does not read, as the next section says: the syntax of a date, a
+  uuid, a DID, a media type, a content hash and a URL; inline and external
+  content; the members of a party; the types of the members that hold no
+  index; the channels of a recording; and `must_support`, the name
+  `critical` had before 0.4.0, which the reader still reads on purpose. The
+  test checks that the table lists exactly these rules.
 
 CI builds the model, runs the oracle again and fails when its output is not
 the committed file byte for byte.

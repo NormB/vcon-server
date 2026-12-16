@@ -157,6 +157,8 @@ fn the_docs_example_is_refused_without_the_shared_choice() {
         run(DOC_BEFORE, 0, false),
         Err(Refusal::Shared {
             dialog: vec![1],
+            sessions: vec![],
+            events: vec![],
             analysis: vec![],
             attachments: vec![]
         }),
@@ -281,6 +283,8 @@ fn a_shared_dialog_is_refused_and_erased_when_the_request_allows() {
         run(&input, 0, false),
         Err(Refusal::Shared {
             dialog: vec![0],
+            sessions: vec![],
+            events: vec![],
             analysis: vec![],
             attachments: vec![]
         }),
@@ -339,6 +343,8 @@ fn an_analysis_of_an_erased_dialog_and_another_is_shared() {
         run(RICH, 0, false),
         Err(Refusal::Shared {
             dialog: vec![1],
+            sessions: vec![],
+            events: vec![],
             analysis: vec![1],
             attachments: vec![1]
         }),
@@ -619,6 +625,8 @@ fn the_shared_refusal_lists_every_shared_part() {
         run(input, 0, false),
         Err(Refusal::Shared {
             dialog: vec![0, 2],
+            sessions: vec![],
+            events: vec![],
             analysis: vec![],
             attachments: vec![0, 2]
         }),
@@ -716,7 +724,15 @@ fn nothing_of_the_party_survives_and_nothing_of_the_others_is_lost() {
 #[test]
 fn the_output_is_read_by_vcon_and_has_the_shape_of_the_table() {
     let erased = done(RICH, 0, true);
-    assert_eq!(inspected(&erased.body), Form::Unsigned, "an unsigned vCon");
+    // RICH has every member an erasure touches, and so some that the
+    // draft does not let stand together: it is read as a stored vCon is,
+    // which is not judged again.
+    assert!(
+        vcon::read::fields(&erased.body, &Limits::new(1 << 24))
+            .expect("vcon reads the output")
+            .is_some(),
+        "an unsigned vCon"
+    );
     let out = json_of(&erased.body);
     assert_eq!(out["parties"][0], json!({}), "the placeholder");
     assert_eq!(
@@ -1285,4 +1301,415 @@ fn only_an_object_with_no_member_is_the_placeholder() {
     assert!(super::is_placeholder("{ }"), "{{ }} spaced");
     assert!(!super::is_placeholder(r#"{"a":1}"#), "a member");
     assert!(!super::is_placeholder("[]"), "an array");
+}
+
+// A vCon of 0.5.0: sessions, events, `redacted_from` and redacted strings.
+
+/// A vCon that keeps every rule of core-05. Party 0 is the one erased;
+/// "ZZ0" marks what is hers, "ZZ1" what is not. Parts, by index:
+///
+/// - session 0 is hers with party 1 and lists dialogs 0 to 2, session 1 is
+///   of parties 1 and 2 and lists dialog 3;
+/// - event 0 is her join, 1 a key she pressed, 2 a key party 1 pressed, 3
+///   a transfer by party 1 of her, 4 says she is the voice of a channel of
+///   dialog 1 and has a member of an extension;
+/// - dialog 0 is a message she sent, 1 a recording of both, 2 a message
+///   party 1 sent in her session, 3 a message in the other session;
+/// - analysis 0 is of dialog 0, 1 of session 0, 2 of analysis 0, 3 of
+///   analyses 2 and 4, 4 of dialog 3, 5 of nothing, 6 of attachment 0;
+/// - attachment 0 is hers, 1 is party 1's on her session, 2 is party 2's
+///   on the other session;
+/// - redacted string 1 stands in her name alone, 2 in the subject.
+const RICH_0_5_0: &str = r#"{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+  "created_at": "2022-06-21T13:53:00-04:00",
+  "subject": "ZZ1-subject __REDACTED_REF_2",
+  "parties": [
+    {"mailto": "ZZ0@example.com", "tel": "+15555550100", "name": "__REDACTED_REF_1", "x-ext": "ZZ0"},
+    {"mailto": "ZZ1@example.com", "tel": "+15555550101"},
+    {"mailto": "ZZ1b@example.com"}
+  ],
+  "sessions": [
+    {"start": "2022-06-21T17:53:26.000+00:00", "duration": 60, "parties": [0, 1],
+     "originator": 0, "dialog": [0, 1, 2],
+     "session_id": {"local": "ZZ0-local", "remote": "ZZ0-remote"},
+     "sessions": [{"session": 1, "type": "child", "description": "ZZ0-description"}],
+     "x-ext": "ZZ0"},
+    {"start": "2022-06-21T17:54:26.000+00:00", "parties": [1, 2], "dialog": [3],
+     "session_id": {"local": "ZZ1-local", "remote": "ZZ1-remote"}}
+  ],
+  "events": [
+    {"type": "join", "time": "2022-06-21T17:53:26.000+00:00", "sessions": 0, "party": 0},
+    {"type": "keydown", "time": "2022-06-21T17:53:27.000+00:00", "sessions": 0, "party": 0,
+     "button": "ZZ0-button"},
+    {"type": "keydown", "time": "2022-06-21T17:53:28.000+00:00", "sessions": 0, "party": 1,
+     "button": "ZZ1-button"},
+    {"type": "blind-transfer", "time": "2022-06-21T17:53:29.000+00:00", "sessions": 0,
+     "party": 1, "transferee": 0, "transfer_target": 2, "target_session": 1},
+    {"type": "channel-contributors", "time": "2022-06-21T17:53:30.000+00:00", "dialog": 1,
+     "channel": 0, "contributors": [0], "x-ext": "ZZ0-contributor"}
+  ],
+  "dialog": [
+    {"type": "text", "start": "2022-06-21T17:53:26.000+00:00", "parties": 0,
+     "mediatype": "text/plain", "body": "ZZ0-body", "encoding": "none", "x-ext": "ZZ0"},
+    {"type": "recording", "start": "2022-06-21T17:53:30.000+00:00",
+     "duration": 33.12, "parties": [0, 1], "mediatype": "audio/x-mp3",
+     "url": "https://media.example.com/ZZ0.mp3", "content_hash": "sha512-ZZ0"},
+    {"type": "text", "start": "2022-06-21T17:53:40.000+00:00", "parties": 1,
+     "mediatype": "text/plain", "body": "ZZ0-was-told-this", "encoding": "none"},
+    {"type": "text", "start": "2022-06-21T17:54:30.000+00:00", "parties": 1,
+     "mediatype": "text/plain", "body": "ZZ1-body", "encoding": "none"}
+  ],
+  "analysis": [
+    {"type": "summary", "dialog": 0, "vendor": "example", "body": "ZZ0-summary", "encoding": "none"},
+    {"type": "summary", "sessions": 0, "vendor": "example", "body": "ZZ0-of-session", "encoding": "none"},
+    {"type": "summary", "analysis": 0, "vendor": "example", "body": "ZZ0-of-summary", "encoding": "none"},
+    {"type": "summary", "analysis": [2, 4], "vendor": "example", "body": "ZZ0-mixed", "encoding": "none"},
+    {"type": "summary", "dialog": 3, "vendor": "example", "body": "ZZ1-summary", "encoding": "none"},
+    {"type": "summary", "vendor": "example", "body": "ZZ1-unattributed", "encoding": "none"},
+    {"type": "summary", "attachment": 0, "vendor": "example", "body": "ZZ0-of-note", "encoding": "none"}
+  ],
+  "attachments": [
+    {"purpose": "note", "party": 0, "dialog": 0, "mediatype": "text/plain",
+     "body": "ZZ0-note", "encoding": "none"},
+    {"purpose": "note", "party": 1, "session": 0, "mediatype": "text/plain",
+     "body": "ZZ0-session-note", "encoding": "none"},
+    {"purpose": "note", "party": 2, "session": 1, "mediatype": "text/plain",
+     "body": "ZZ1-note", "encoding": "none"}
+  ],
+  "redacted_strings": [
+    {"ref": 1, "type": "CONTACT_INFO", "orig": "ZZ0-orig"},
+    {"ref": 2, "type": "FIN_ID_NUM", "orig": "ZZ1-orig"}
+  ]
+}"#;
+
+/// The version whose rules `body` keeps, as `vcon` judges it.
+fn kept_rules(body: &[u8]) -> Result<vcon::rules::Version, vcon::rules::Violation> {
+    let Value::Object(vcon) = json_of(body) else {
+        panic!("a vCon is an object")
+    };
+    vcon::rules::check(&vcon, &BTreeSet::new())
+}
+
+#[test]
+fn a_vcon_of_0_5_0_is_erased_in_the_syntax_of_core_05() {
+    assert_eq!(
+        kept_rules(RICH_0_5_0.as_bytes()),
+        Ok(vcon::rules::Version::V0_5_0),
+        "the fixture keeps every rule of core-05 before the erasure"
+    );
+    let erased = done(RICH_0_5_0, 0, true);
+    assert_eq!(
+        kept_rules(&erased.body),
+        Ok(vcon::rules::Version::V0_5_0),
+        "and after it"
+    );
+    assert_eq!(inspected(&erased.body), Form::Unsigned, "inspect takes it");
+    let out = json_of(&erased.body);
+    assert_eq!(
+        out["redacted_from"],
+        json!({"type": "party-erasure"}),
+        "the marker of core-05, with no uuid: no less redacted version is left"
+    );
+    assert!(
+        out.get("redacted").is_none(),
+        "the member core-05 renamed is not written into a vCon of 0.5.0"
+    );
+    assert_eq!(out["parties"][0], json!({}), "the placeholder");
+    assert_eq!(
+        out["sessions"][0],
+        json!({"start": "2022-06-21T17:53:26.000+00:00", "duration": 60, "parties": [0, 1],
+               "originator": 0, "dialog": [0, 1, 2],
+               "sessions": [{"session": 1, "type": "child"}]}),
+        "her session keeps its indices and times, and loses its session_id and free text"
+    );
+    assert_eq!(
+        out["sessions"][1],
+        json_of(RICH_0_5_0.as_bytes())["sessions"][1],
+        "a session she is not in is not touched"
+    );
+    let types: Vec<&str> = out["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|event| event["type"].as_str().expect("a type"))
+        .collect();
+    assert_eq!(
+        types,
+        ["join", "keydown", "blind-transfer"],
+        "the key she pressed and the event with an extension's member are taken out; her \
+         join and the transfer hold indices and a time only, and stay"
+    );
+    assert_eq!(
+        out["events"][1]["party"],
+        json!(1),
+        "the key party 1 pressed"
+    );
+    assert_eq!(
+        out["dialog"],
+        json!([
+            {"type": "text", "start": "2022-06-21T17:53:26.000+00:00", "parties": 0,
+             "mediatype": "text/plain"},
+            {"type": "recording", "start": "2022-06-21T17:53:30.000+00:00", "duration": 33.12,
+             "parties": [0, 1], "mediatype": "audio/x-mp3"},
+            {"type": "text", "start": "2022-06-21T17:53:40.000+00:00", "parties": 1,
+             "mediatype": "text/plain"},
+            {"type": "text", "start": "2022-06-21T17:54:30.000+00:00", "parties": 1,
+             "mediatype": "text/plain", "body": "ZZ1-body", "encoding": "none"}
+        ]),
+        "every dialog of her session loses its content, the message she received included"
+    );
+    assert_eq!(
+        out["redacted_strings"],
+        json!([
+            {"ref": 1, "type": "CONTACT_INFO"},
+            {"ref": 2, "type": "FIN_ID_NUM", "orig": "ZZ1-orig"}
+        ]),
+        "the entry that stood in her name alone keeps no orig; one still referenced does"
+    );
+    assert_eq!(erased.sessions, [0], "sessions");
+    assert_eq!(erased.events, [1, 4], "events, by their index before");
+    assert_eq!(erased.dialog, [0, 1, 2], "dialogs");
+    assert_eq!(erased.external, [1], "the recording had a url");
+    assert_eq!(erased.analysis, [0, 1, 2, 3, 6], "analyses");
+    assert_eq!(
+        erased.not_attributed_analysis,
+        [5],
+        "an analysis of nothing"
+    );
+    assert_eq!(erased.attachments, [0, 1], "attachments");
+    assert!(
+        erased.not_attributed_attachments.is_empty(),
+        "every attachment has a party"
+    );
+}
+
+#[test]
+fn nothing_of_the_party_survives_in_a_vcon_of_0_5_0() {
+    let erased = done(RICH_0_5_0, 0, true);
+    let output = text(&erased);
+    assert!(
+        !output.contains("ZZ0"),
+        "no member of party 0's data survives: {output}"
+    );
+    for kept in [
+        "ZZ1-subject",
+        "ZZ1-body",
+        "ZZ1-summary",
+        "ZZ1-unattributed",
+        "ZZ1-note",
+        "ZZ1-button",
+        "ZZ1-local",
+        "ZZ1-orig",
+        "ZZ1@example.com",
+        "ZZ1b@example.com",
+    ] {
+        assert!(output.contains(kept), "{kept} is not the party's");
+    }
+    let again = done(output, 0, true);
+    assert!(!again.changed, "a second erasure finds nothing to erase");
+    assert_eq!(again.body, erased.body, "and writes the same bytes");
+}
+
+#[test]
+fn the_parts_of_a_session_are_shared_with_its_other_parties() {
+    assert_eq!(
+        run(RICH_0_5_0, 0, false),
+        Err(Refusal::Shared {
+            dialog: vec![0, 1, 2],
+            sessions: vec![0],
+            events: vec![],
+            analysis: vec![3],
+            attachments: vec![1]
+        }),
+        "her session names party 1, so do its dialogs; analysis 3 is of an analysis that \
+         is not hers too; attachment 1 is party 1's"
+    );
+    // Party 2 is in session 1 with party 1, and is the target of the
+    // transfer: the transfer event holds indices only and is not touched.
+    assert_eq!(
+        run(RICH_0_5_0, 2, false),
+        Err(Refusal::Shared {
+            dialog: vec![3],
+            sessions: vec![1],
+            events: vec![],
+            analysis: vec![3],
+            attachments: vec![]
+        }),
+        "the other session and its dialog; analysis 3 is of analysis 4, which is of that \
+         dialog, and of analysis 2, which is not"
+    );
+}
+
+#[test]
+fn a_session_alone_with_the_party_is_erased_without_the_shared_choice() {
+    let voicemail = r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+      "created_at":"2022-06-21T13:53:00-04:00",
+      "parties":[{"name":"ZZ0"},{"name":"ZZ1"}],
+      "sessions":[{"parties":[0],"dialog":[0],"session_id":{"local":"ZZ0","remote":"ZZ0"}},
+                  {"parties":[1],"dialog":[1]}],
+      "events":[{"type":"keyup","time":"2022-06-21T17:53:27Z","sessions":0,"party":0,"button":"ZZ0"}],
+      "dialog":[{"type":"recording","start":"2022-06-21T17:53:26Z","parties":0,
+                 "mediatype":"audio/x-wav","body":"WlowLWJvZHk","encoding":"base64url"},
+                {"type":"text","start":"2022-06-21T17:53:26Z","parties":1,
+                 "mediatype":"text/plain","body":"ZZ1","encoding":"none"}]}"#;
+    let erased = done(voicemail, 0, false);
+    let out = json_of(&erased.body);
+    assert_eq!(
+        out["sessions"][0],
+        json!({"parties": [0], "dialog": [0]}),
+        "the session"
+    );
+    assert_eq!(
+        out["events"],
+        json!([]),
+        "the one event is taken out, and events stays an array"
+    );
+    assert_eq!(
+        out["dialog"][0],
+        json!({"type": "recording", "start": "2022-06-21T17:53:26Z", "parties": 0,
+               "mediatype": "audio/x-wav"}),
+        "the recording"
+    );
+    assert_eq!(
+        kept_rules(&erased.body),
+        Ok(vcon::rules::Version::V0_5_0),
+        "the result keeps every rule of core-05"
+    );
+    assert!(!text(&erased).contains("ZZ0"), "nothing of hers is left");
+}
+
+#[test]
+fn a_vcon_of_0_5_0_with_amended_from_is_refused() {
+    let amended = RICH_0_5_0.replacen(
+        "\"subject\"",
+        "\"amended_from\": {\"uuid\": \"01a07da8-c2bb-83e5-b9a2-279e0d16bc47\"},\n  \"subject\"",
+        1,
+    );
+    assert_eq!(
+        run(&amended, 0, true),
+        Err(Refusal::Amended),
+        "core-05 forbids redacted_from beside amended_from"
+    );
+}
+
+#[test]
+fn an_existing_redacted_from_is_kept_as_it_is() {
+    let marked = RICH_0_5_0.replacen(
+        "\"subject\"",
+        "\"redacted_from\": {\"uuid\": \"01a07da8-c2bb-83e5-b9a2-279e0d16bc47\", \"type\": \"FIN_ID_NUM\"},\n  \"subject\"",
+        1,
+    );
+    let out = json_of(&done(&marked, 0, true).body);
+    assert_eq!(
+        out["redacted_from"],
+        json!({"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc47", "type": "FIN_ID_NUM"}),
+        "the vCon already says it is redacted, and from what"
+    );
+}
+
+#[test]
+fn a_vcon_is_marked_in_the_syntax_it_is_stored_in() {
+    let parts = r#""uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2022-06-21T13:53:00-04:00","parties":[{"name":"A"}]"#;
+    for (head, marker, other) in [
+        (r#""vcon":"0.4.0","#, "redacted", "redacted_from"),
+        (r#""vcon":"0.5.0","#, "redacted_from", "redacted"),
+        // No version, and nothing only core-05 defines: read as 0.4.0.
+        ("", "redacted", "redacted_from"),
+        // A version no draft names, as vCons stored before the check have.
+        (r#""vcon":"0.0.1","#, "redacted", "redacted_from"),
+        (r#""sessions":[],"#, "redacted_from", "redacted"),
+        (
+            r#""vcon":"0.0.1","events":[],"#,
+            "redacted_from",
+            "redacted",
+        ),
+    ] {
+        let body = format!("{{{head}{parts}}}");
+        let erased = done(&body, 0, false);
+        let out = json_of(&erased.body);
+        assert_eq!(
+            out[marker],
+            json!({"type": "party-erasure"}),
+            "{body} is marked {marker}"
+        );
+        assert!(out.get(other).is_none(), "{body} is not marked {other}");
+        if head.contains("0.4.0") || head.contains("0.5.0") {
+            assert_eq!(
+                inspected(&erased.body),
+                Form::Unsigned,
+                "{body}: the result is a vCon of the version it names"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_vcon_of_0_5_0_that_keeps_members_of_core_04_has_them_read() {
+    // Stored before the rules were checked: it says 0.5.0 and its dialog
+    // names the party as core-04 did.
+    let body = r#"{"vcon":"0.5.0","parties":[{"name":"ZZ0"},{"name":"B"}],
+      "dialog":[{"type":"text","originator":0,"body":"ZZ0","encoding":"none"}]}"#;
+    let erased = done(body, 0, false);
+    assert_eq!(
+        json_of(&erased.body)["dialog"][0],
+        json!({"type": "text"}),
+        "the dialog is hers, and keeps only what core-05 has for it"
+    );
+    assert!(!text(&erased).contains("ZZ0"), "nothing of hers is left");
+}
+
+#[test]
+fn the_ietf_examples_of_core_05_are_erased_and_still_keep_its_rules() {
+    for (name, body) in [
+        (
+            "ab_call_ext_rec",
+            include_str!("../../../vcon/tests/fixtures/ietf/core-05/ab_call_ext_rec.vcon"),
+        ),
+        (
+            "ab_call_int_rec",
+            include_str!("../../../vcon/tests/fixtures/ietf/core-05/ab_call_int_rec.vcon"),
+        ),
+        (
+            "ab_call_ext_rec_redacted",
+            include_str!("../../../vcon/tests/fixtures/ietf/core-05/ab_call_ext_rec_redacted.vcon"),
+        ),
+    ] {
+        assert_eq!(
+            kept_rules(body.as_bytes()),
+            Ok(vcon::rules::Version::V0_5_0),
+            "{name} keeps the rules before"
+        );
+        for party in [0, 1] {
+            assert!(
+                matches!(run(body, party, false), Err(Refusal::Shared { .. })),
+                "{name}: the two parties share the call"
+            );
+            let erased = done(body, party, true);
+            assert_eq!(
+                kept_rules(&erased.body),
+                Ok(vcon::rules::Version::V0_5_0),
+                "{name}, party {party}: the result keeps every rule of core-05"
+            );
+            let out = json_of(&erased.body);
+            assert_eq!(out["parties"][party], json!({}), "{name}: the placeholder");
+            assert!(
+                out["dialog"][0].get("body").is_none() && out["dialog"][0].get("url").is_none(),
+                "{name}: the recording of the call has no content left"
+            );
+            assert_eq!(
+                out["parties"].as_array().map(Vec::len),
+                Some(2),
+                "{name}: no index moved"
+            );
+        }
+    }
+    let amended =
+        include_str!("../../../vcon/tests/fixtures/ietf/core-05/ab_call_ext_rec_amended.vcon");
+    assert_eq!(
+        run(amended, 0, true),
+        Err(Refusal::Amended),
+        "the amended example is refused"
+    );
 }

@@ -12,7 +12,8 @@ recording_law = true
 
 A vCon is sent as one of three forms, as the IETF vCon draft defines them:
 
-- **unsigned:** a JSON object with at least `uuid` and `created_at`;
+- **unsigned:** a JSON object with `uuid`, `created_at` and at least one of
+  `parties`, `dialog`, `analysis`, `attachments`, `sessions` and `events`;
 - **signed:** a JWS in general JSON serialization whose payload is the vCon,
   itself possibly signed again;
 - **encrypted:** a JWE in general JSON serialization.
@@ -41,26 +42,100 @@ it. In order:
    [fixed limit](@/docs/configuration.md#fixed-limits) ([`too-deep`](@/problems/too-deep.md)).
    Parsers disagree on which duplicate wins, so a vCon with one could mean
    different things to different readers.
-3. The form is clear: not both signed and encrypted
-   ([`ambiguous-form`](@/problems/ambiguous-form.md)), and one of the three
-   ([`no-form`](@/problems/no-form.md)).
-4. The uuid is found: in an unsigned vCon, `uuid` in RFC 9562 text form
-   ([`missing-uuid`](@/problems/missing-uuid.md), [`bad-uuid`](@/problems/bad-uuid.md))
-   and `created_at` present ([`missing-created-at`](@/problems/missing-created-at.md));
-   in a signed one, inside the payload ([`bad-payload`](@/problems/bad-payload.md))
-   of at most the [fixed number](@/docs/configuration.md#fixed-limits) of
-   signed layers ([`too-deep`](@/problems/too-deep.md)),
-   and every uuid a signature header names must agree
-   ([`uuid-mismatch`](@/problems/uuid-mismatch.md)); in an encrypted one,
-   from its unprotected header. The signatures of each signed layer are
-   checked before its payload is read, and the members of an encrypted
-   vCon before its uuid, as
-   [the next section](#the-members-and-headers-of-a-signed-or-encrypted-vcon)
-   says.
-5. `critical` (or `must_support`) is a list of names
+3. The form is clear: the members of one of the three forms
+   ([`no-form`](@/problems/no-form.md)) and of no other
+   ([`ambiguous-form`](@/problems/ambiguous-form.md)). `uuid` alone marks
+   no form.
+4. The vCon is found: an unsigned one is the body; a signed one is inside
+   the payload ([`bad-payload`](@/problems/bad-payload.md)) of at most the
+   [fixed number](@/docs/configuration.md#fixed-limits) of signed layers
+   ([`too-deep`](@/problems/too-deep.md)). The signatures of each signed
+   layer are checked before its payload is read, and the members of an
+   encrypted vCon before its uuid, as
+   [a later section](#the-members-and-headers-of-a-signed-or-encrypted-vcon)
+   says. An encrypted vCon cannot be read: only those members and the uuid
+   in its unprotected header are checked.
+5. The vCon keeps every rule of the draft it is written to, as
+   [the next section](#the-rules-of-the-vcon-s-draft) says. Among them:
+   `uuid` is there, in RFC 9562 text form
+   ([`missing-uuid`](@/problems/missing-uuid.md), [`bad-uuid`](@/problems/bad-uuid.md)),
+   `created_at` is there ([`missing-created-at`](@/problems/missing-created-at.md)),
+   and `critical` (or `must_support`) is a list of names
    ([`bad-critical`](@/problems/bad-critical.md)), each one supported
-   ([`unsupported-extension`](@/problems/unsupported-extension.md)). An
-   encrypted vCon's list cannot be read, so it is not checked.
+   ([`unsupported-extension`](@/problems/unsupported-extension.md)).
+6. Every uuid a signature header names is the vCon's
+   ([`uuid-mismatch`](@/problems/uuid-mismatch.md)).
+
+### The rules of the vCon's draft
+
+This section describes `main`. Release 0.4.27 checks the form, `uuid`,
+`created_at` and `critical` only, and stores a vCon that breaks any other
+rule.
+
+A vCon names the version of the syntax it is written in, in its `vcon`
+member, and is held to every MUST of that version's draft:
+
+| `vcon` | Held to |
+|---|---|
+| `"0.5.0"` | [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) |
+| `"0.4.0"` | [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) |
+| absent | either: the vCon is stored when it keeps the rules of one of them |
+| anything else | refused, [`bad-version`](@/problems/bad-version.md) |
+
+The same holds for create, replace and the MCP tools `vcon_store` and
+`vcon_replace`, and for the vCon inside a signed one. A vCon already
+stored is never checked again: it is read, exported and erased as it was
+stored.
+
+A vCon that breaks a rule is refused 422, and the answer names the rule,
+its draft and the place:
+
+```json
+{
+  "type": "https://vcon-server.com/problems/missing-session",
+  "title": "A dialog or an event has no session",
+  "status": 422,
+  "rule": "4.1.10-session-must",
+  "draft": "draft-ietf-vcon-vcon-core-05",
+  "pointer": "/sessions",
+  "detail": "sessions holds a Session Object when dialog or events holds an object. Stricter reading: an empty Dialog Object counts."
+}
+```
+
+`rule` is the section of the draft that states the rule, and a word. The
+problem type says what kind of rule it is:
+
+| Problem type | What is wrong |
+|---|---|
+| [`bad-version`](@/problems/bad-version.md) | `vcon` is neither `"0.4.0"` nor `"0.5.0"` |
+| [`bad-date`](@/problems/bad-date.md) | A date is not an RFC 3339 date and time |
+| [`bad-extensions`](@/problems/bad-extensions.md) | `extensions` does not list what the vCon uses |
+| [`bad-member-type`](@/problems/bad-member-type.md) | A member is not of the JSON type its draft gives it |
+| [`bad-prior-version`](@/problems/bad-prior-version.md) | `redacted_from` or `amended_from` is not well formed |
+| [`not-in-version`](@/problems/not-in-version.md) | A member or a type is one the vCon's version does not have |
+| [`missing-session`](@/problems/missing-session.md) | A dialog or an event is there and no session is |
+| [`bad-index`](@/problems/bad-index.md) | An index names no element of its array |
+| [`bad-session`](@/problems/bad-session.md) | A session or a session reference is not well formed |
+| [`bad-event`](@/problems/bad-event.md) | An event lacks a member of its type, or has one of another |
+| [`bad-party`](@/problems/bad-party.md) | A member of a party is not well formed |
+| [`bad-dialog`](@/problems/bad-dialog.md) | A dialog is not well formed |
+| [`bad-attachment`](@/problems/bad-attachment.md) | An attachment is not well formed |
+| [`bad-analysis`](@/problems/bad-analysis.md) | An analysis is not well formed |
+| [`bad-content`](@/problems/bad-content.md) | Inline or external content is not well formed |
+| [`bad-mediatype`](@/problems/bad-mediatype.md) | A `mediatype` is not a type and a subtype |
+| [`bad-redacted-string`](@/problems/bad-redacted-string.md) | `redacted_strings` is not a list of entries, each with a `ref` of its own from 1 to 99999 |
+
+The rules, and the places where a draft can be read in two ways and the
+stricter reading is taken, are listed with
+[the vcon library](@/docs/library.md#the-rules-of-each-draft). A
+`content_hash` beside a `body`, with no `url`, is compared with the body:
+with its decoded bytes under `base64url`, with its text under `none`,
+for SHA-512, SHA-384 and SHA-256, and a hash that differs is refused with
+[`bad-content`](@/problems/bad-content.md). A body under `json`, and a hash
+of another algorithm, are not compared. The file at a `url` is never
+fetched, so its `content_hash` is checked for its form only. The
+[conformance vectors](@/docs/conformance.md) list the vCons that test each
+rule, and the ones still stored.
 
 ### The members and headers of a signed or encrypted vCon
 
@@ -72,10 +147,13 @@ says in its `vcon` member: `"0.5.0"` is
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
 (section 6.2), and `"0.4.0"` is
 [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/)
-(section 5.2). A vCon with no `vcon` member, or with another value, is
-taken when its signatures meet the rules of either version. Every signed
-layer of a vCon that was signed again is judged by the version of the one
-vCon inside.
+(section 5.2). A vCon with no `vcon` member is taken when its signatures
+meet the rules of either version, and is then held to one version in
+both: signatures that only draft -05 allows around a vCon that only draft
+-04 allows are refused, for the rule of draft -04 the signatures break,
+and the other way round. A vCon with another value in `vcon` is refused
+([`bad-version`](@/problems/bad-version.md)). Every signed layer of a vCon
+that was signed again is judged by the version of the one vCon inside.
 
 For every Signature Object, in both versions:
 
@@ -175,6 +253,13 @@ has both:
   the vCon's `dialog` array (the IETF draft's "index or indices of the
   dialog(s) the analysis was derived from");
 - a `vendor` that is a non-empty string.
+
+In a vCon of 0.5.0 the source may be any of the four members core-05 has
+for it (sections 4.7.2 to 4.7.5): `dialog`, `sessions`, `attachment` or
+`analysis`, each an index or a non-empty array of indices of its own
+array. One of them must be there, each that is there must name entries
+that exist, and an analysis is not its own source. In a vCon of 0.4.0
+only `dialog` is a source.
 
 A vCon with no `analysis`, or an empty one, passes. Any other is refused with
 [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), the refusal

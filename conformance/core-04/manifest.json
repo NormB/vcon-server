@@ -204,6 +204,7 @@
       "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with a uuid and the members of no form is in none.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "no-form",
       "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
     },
     {
@@ -309,7 +310,9 @@
       "level": "MUST",
       "requirement": "A Date is a string that MUST have the form of an RFC 3339 date.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-date",
+      "rule": "4.1.5-date"
     },
     {
       "id": "signed-without-chain",

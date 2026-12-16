@@ -6752,7 +6752,7 @@
             "enum": [
               "erase"
             ],
-            "description": "Allow the erasure of a dialog, analysis or attachment that another party shares: the other party's content in it is lost too"
+            "description": "Allow the erasure of a dialog, session, event, analysis or attachment that another party shares: the other party's content in it is lost too"
           }
         }
       },
@@ -6782,12 +6782,32 @@
             "additionalProperties": false,
             "required": [
               "dialog",
+              "sessions",
+              "events",
               "analysis",
               "attachments"
             ],
             "properties": {
               "dialog": {
                 "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "sessions": {
+                "type": "array",
+                "description": "Sessions of a 0.5.0 vCon that lost members; always empty for a 0.4.0 vCon",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "events": {
+                "type": "array",
+                "description": "Events of a 0.5.0 vCon that were taken out of events, by their index in the version erased from; always empty for a 0.4.0 vCon",
                 "items": {
                   "type": "integer",
                   "minimum": 0
@@ -7004,9 +7024,26 @@
               "https://vcon-server.com/problems/at-capacity",
               "https://vcon-server.com/problems/audit-failed",
               "https://vcon-server.com/problems/audit-rolled-back",
+              "https://vcon-server.com/problems/bad-analysis",
+              "https://vcon-server.com/problems/bad-attachment",
               "https://vcon-server.com/problems/bad-body",
               "https://vcon-server.com/problems/bad-chain",
+              "https://vcon-server.com/problems/bad-content",
               "https://vcon-server.com/problems/bad-critical",
+              "https://vcon-server.com/problems/bad-date",
+              "https://vcon-server.com/problems/bad-dialog",
+              "https://vcon-server.com/problems/bad-event",
+              "https://vcon-server.com/problems/bad-extensions",
+              "https://vcon-server.com/problems/bad-index",
+              "https://vcon-server.com/problems/bad-mediatype",
+              "https://vcon-server.com/problems/bad-member-type",
+              "https://vcon-server.com/problems/bad-party",
+              "https://vcon-server.com/problems/bad-prior-version",
+              "https://vcon-server.com/problems/bad-redacted-string",
+              "https://vcon-server.com/problems/bad-session",
+              "https://vcon-server.com/problems/bad-version",
+              "https://vcon-server.com/problems/missing-session",
+              "https://vcon-server.com/problems/not-in-version",
               "https://vcon-server.com/problems/bad-gzip",
               "https://vcon-server.com/problems/bad-jwe",
               "https://vcon-server.com/problems/bad-jws",
@@ -7106,10 +7143,6 @@
             "type": "integer",
             "description": "quota-exceeded only: the quota"
           },
-          "detail": {
-            "type": "string",
-            "description": "encrypted-refused only: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked"
-          },
           "unchecked": {
             "type": "array",
             "description": "encrypted-refused only: the checks in force that cannot run on an encrypted vCon; empty when the tenant's encrypted_vcons is refuse",
@@ -7122,11 +7155,45 @@
               ]
             }
           },
+          "rule": {
+            "type": "string",
+            "description": "a vCon that breaks a rule of its version only: the rule's id, the section of the draft that states it and a word, such as 4.3.8-button"
+          },
+          "draft": {
+            "type": "string",
+            "enum": [
+              "draft-ietf-vcon-vcon-core-04",
+              "draft-ietf-vcon-vcon-core-05"
+            ],
+            "description": "with rule: the Internet-Draft that states the rule, the one the vCon's vcon member names"
+          },
+          "pointer": {
+            "type": "string",
+            "description": "with rule: where the vCon breaks it, a JSON Pointer (RFC 6901) of member names the draft defines and array indices, such as /events/0/button; the empty string is the vCon itself"
+          },
+          "detail": {
+            "type": "string",
+            "description": "encrypted-refused: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked; with rule: what the rule requires, in a sentence"
+          },
           "shared": {
             "type": "object",
-            "description": "party-shared only: the indices of the dialogs, analyses and attachments the erasure would touch and another party shares",
+            "description": "party-shared only: the indices of the dialogs, sessions, events, analyses and attachments the erasure would touch and another party shares",
             "properties": {
               "dialog": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "events": {
                 "type": "array",
                 "items": {
                   "type": "integer",

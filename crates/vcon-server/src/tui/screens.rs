@@ -367,8 +367,9 @@ impl Screen {
 }
 
 /// The vCon the detail screens show, as a server stores it: synthetic, with
-/// reserved names (example.com, a 555-01xx number).
-pub const SHOWN_VCON: &str = r#"{"vcon":"0.0.1","uuid":"0193f1c2-5b7a-8e4d-9f60-2a1b3c4d5e6f","created_at":"2026-11-09T16:40:12Z","subject":"Renewal of the annual service plan","parties":[{"tel":"+12125550142","name":"Ada Example"},{"mailto":"support@example.com","name":"Example Support"}],"dialog":[{"type":"text","start":"2026-11-09T16:40:12Z","duration":95,"parties":[0,1],"encoding":"none","body":"Ada: I would like to renew the plan.\nSupport: It is renewed until November 2027."}],"analysis":[{"type":"summary","dialog":0,"vendor":"example","encoding":"none","body":"The customer renewed the annual plan."}],"attachments":[{"type":"invoice","url":"https://files.example.com/invoices/2026-11-09.pdf"}]}"#;
+/// reserved names (example.com, a 555-01xx number), in the syntax of
+/// core-05 (`"vcon": "0.5.0"`), every rule of which it keeps.
+pub const SHOWN_VCON: &str = r#"{"vcon":"0.5.0","uuid":"0193f1c2-5b7a-8e4d-9f60-2a1b3c4d5e6f","created_at":"2026-11-09T16:40:12Z","subject":"Renewal of the annual service plan","parties":[{"tel":"+12125550142","name":"Ada Example"},{"mailto":"support@example.com","name":"Example Support"}],"sessions":[{"start":"2026-11-09T16:40:12Z","duration":95,"parties":[0,1],"originator":0,"dialog":[0]}],"dialog":[{"type":"text","start":"2026-11-09T16:40:12Z","duration":95,"parties":[0,1],"mediatype":"text/plain","encoding":"none","body":"Ada: I would like to renew the plan.\nSupport: It is renewed until November 2027."}],"analysis":[{"type":"summary","dialog":0,"vendor":"example","encoding":"none","body":"The customer renewed the annual plan."}],"attachments":[{"purpose":"invoice","party":1,"dialog":0,"url":"https://files.example.com/invoices/2026-11-09.pdf","content_hash":"sha512-JzWu1EvOp71dBmlPXZ1oDH7bPP3YVg1HZZhMuDiIKD_02o4j3rXoclI8FIomUCu4pDs4cRkL5bpHzqteNTAxCg"}]}"#;
 
 /// `state`, a detail view whose masked view was asked for, once the
 /// masked view of [`SHOWN_VCON`] arrived.

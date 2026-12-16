@@ -350,8 +350,9 @@ It is refused, with nothing printed, for:
 - a `transfer` dialog without `start`, `transferor`, `transferee` or
   `original`, which 0.4.0 lets it leave out and every transfer event of
   0.5.0 must have; standard error names the dialog and the member;
-- a member or a dialog type 0.4.0 does not define when the vCon lists no
-  extension, because 0.5.0 requires the name of every extension used;
+- a member 0.4.0 does not define when the vCon lists no extension, because
+  0.5.0 requires the name of every extension used;
+- a dialog type 0.4.0 does not define;
 - a vCon that breaks a 0.4.0 rule the conversion rests on, such as an index
   that names no party; standard error names the member.
 

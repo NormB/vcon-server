@@ -2391,6 +2391,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1_smol",
+ "sha2",
  "time",
  "uuid",
  "zeroize",

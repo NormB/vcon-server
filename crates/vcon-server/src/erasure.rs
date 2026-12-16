@@ -6,11 +6,19 @@
 //! catalog and no file.
 //!
 //! The rule is the table in `website/content/docs/per-party-erasure.md`
-//! ("What the first version will erase"): `parties[i]` becomes `{}` in place,
-//! so no index moves; a dialog, an analysis or an attachment that belongs to
+//! ("What the first version will erase", and "A vCon of 0.5.0" for the
+//! syntax of core-05): `parties[i]` becomes `{}` in place, so no index
+//! moves; a dialog, a session, an analysis or an attachment that belongs to
 //! the party keeps only the members its allow-list names and loses every
-//! other member, extensions included; whatever the vCon does not attribute to
-//! the party is not touched.
+//! other member, extensions included; an event of the party that holds
+//! more than its allow-list is taken out of `events`, which nothing points
+//! into; whatever the vCon does not attribute to the party is not touched.
+//!
+//! The vCon is rewritten in the syntax it is stored in
+//! ([`vcon::rules::Version::of_stored`]): one of 0.5.0 is read by the
+//! members of core-05 and is marked `redacted_from`, one of 0.4.0 by
+//! those of core-04 and is marked `redacted`. A vCon that kept the rules
+//! of its version keeps them after the rewrite.
 //!
 //! The body is edited as text, not parsed and written again: a small scanner
 //! records the byte span of every member and element, and the erasure is a
@@ -21,6 +29,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use serde_json::Value;
+use vcon::read::{Piece, RedactedStrings};
+use vcon::rules::Version;
 
 use crate::envelope::{self, Key};
 
@@ -31,7 +41,7 @@ mod tests;
 /// the scanner's recursion has a bound.
 const MAX_DEPTH: usize = 64;
 
-/// A dialog keeps these members and no others.
+/// A dialog of a 0.4.0 vCon keeps these members and no others.
 const DIALOG_KEEP: &[&str] = &[
     "type",
     "start",
@@ -51,7 +61,7 @@ const DIALOG_KEEP: &[&str] = &[
     "voice_signal",
 ];
 
-/// An analysis keeps these members and no others.
+/// An analysis of a 0.4.0 vCon keeps these members and no others.
 const ANALYSIS_KEEP: &[&str] = &[
     "type",
     "dialog",
@@ -62,8 +72,83 @@ const ANALYSIS_KEEP: &[&str] = &[
     "mediatype",
 ];
 
-/// An attachment keeps these members and no others.
+/// An attachment of a 0.4.0 vCon keeps these members and no others.
 const ATTACHMENT_KEEP: &[&str] = &["purpose", "start", "party", "dialog", "mediatype"];
+
+/// A dialog of a 0.5.0 vCon keeps these members and no others: the ones
+/// Table 5 of core-05 has that hold no content, and `voice_signal`.
+const DIALOG_KEEP_0_5_0: &[&str] = &[
+    "type",
+    "start",
+    "duration",
+    "parties",
+    "mediatype",
+    "disposition",
+    "voice_signal",
+];
+
+/// A session keeps these members and no others (core-05 4.2). Its
+/// `session_id` goes: it is the party's call.
+const SESSION_KEEP: &[&str] = &[
+    "start",
+    "duration",
+    "parties",
+    "originator",
+    "dialog",
+    "sessions",
+];
+
+/// A reference from a kept session to another keeps these members and no
+/// others (core-05 4.2.8). Its `description` is free text.
+const SESSION_REFERENCE_KEEP: &[&str] = &["session", "type"];
+
+/// An event whose members are all among these holds nothing of a party but
+/// indices and a time, and stays (core-05 4.3). An event of the party with
+/// any other member, such as the `button` it pressed or the members of an
+/// extension, is taken out of `events`.
+const EVENT_KEEP: &[&str] = &[
+    "type",
+    "time",
+    "sessions",
+    "party",
+    "dialog",
+    "channel",
+    "contributors",
+    "transferee",
+    "transfer_target",
+    "consultation",
+    "target_session",
+];
+
+/// The members of an event that point at a party by index.
+const EVENT_PARTY_MEMBERS: &[&str] = &["party", "transferee", "transfer_target"];
+
+/// An analysis of a 0.5.0 vCon keeps these members and no others.
+const ANALYSIS_KEEP_0_5_0: &[&str] = &[
+    "type",
+    "dialog",
+    "sessions",
+    "attachment",
+    "analysis",
+    "vendor",
+    "product",
+    "schema",
+    "mediatype",
+];
+
+/// An attachment of a 0.5.0 vCon keeps these members and no others.
+const ATTACHMENT_KEEP_0_5_0: &[&str] = &[
+    "purpose",
+    "start",
+    "party",
+    "dialog",
+    "session",
+    "mediatype",
+];
+
+/// A redacted string whose every reference was erased keeps these members
+/// and no others: not the `orig` that held the substring (core-05 4.8.3).
+const REDACTED_STRING_KEEP: &[&str] = &["ref", "type"];
 
 /// The members of a dialog that point at a party by index.
 const DIALOG_PARTY_MEMBERS: &[&str] =
@@ -89,6 +174,12 @@ pub struct Erased {
     pub party: Option<Range<usize>>,
     /// The dialogs whose content was erased, ascending.
     pub dialog: Vec<usize>,
+    /// The sessions that lost members, ascending. None in a 0.4.0 vCon,
+    /// which has no sessions.
+    pub sessions: Vec<usize>,
+    /// The events taken out of `events`, by their index in the input,
+    /// ascending. None in a 0.4.0 vCon.
+    pub events: Vec<usize>,
     /// The analyses erased, ascending.
     pub analysis: Vec<usize>,
     /// The attachments erased, ascending.
@@ -111,8 +202,9 @@ pub enum Refusal {
     /// The body is not one JSON object, nests too deep, or repeats a member
     /// name in an object the rewrite reads.
     NotAnObject,
-    /// The vCon has an `amended` member, and core-04 forbids a vCon that has
-    /// both `amended` and `redacted`.
+    /// The vCon has an `amended` member, or one of 0.5.0 an `amended_from`:
+    /// its draft forbids a vCon that has both that and the member an
+    /// erasure marks it with.
     Amended,
     /// `parties` is missing, is not an array, or has no such index.
     PartyNotFound,
@@ -121,6 +213,10 @@ pub enum Refusal {
     Shared {
         /// The shared dialogs.
         dialog: Vec<usize>,
+        /// The shared sessions.
+        sessions: Vec<usize>,
+        /// The shared events.
+        events: Vec<usize>,
         /// The shared analyses.
         analysis: Vec<usize>,
         /// The shared attachments.
@@ -129,13 +225,14 @@ pub enum Refusal {
 }
 
 /// Erases party `request.party` from the vCon in `body`, the plaintext JSON
-/// of an unsigned, unencrypted vCon.
+/// of an unsigned, unencrypted vCon, in the syntax the vCon is stored in.
 ///
 /// # Errors
 ///
 /// A [`Refusal`] says why: the body is not one JSON object, the vCon has an
-/// `amended` member, the party does not exist, or a part shared with another
-/// party would be erased without `request.shared`.
+/// `amended` member (`amended_from` in 0.5.0), the party does not exist, or
+/// a part shared with another party would be erased without
+/// `request.shared`.
 pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
     let src = std::str::from_utf8(body).map_err(|_| Refusal::NotAnObject)?;
     let root = Parser::parse(src).ok_or(Refusal::NotAnObject)?;
@@ -145,7 +242,12 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
     if !unique(src, top) {
         return Err(Refusal::NotAnObject);
     }
-    if find(src, top, "amended").is_some() {
+    let version = version_of(src, top);
+    let (amended, marker) = match version {
+        Version::V0_5_0 => ("amended_from", "redacted_from"),
+        _ => ("amended", "redacted"),
+    };
+    if find(src, top, amended).is_some() {
         return Err(Refusal::Amended);
     }
     let party = match find(src, top, "parties").map(|m| &m.value.kind) {
@@ -162,131 +264,493 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
         edits.push(Edit::replace(party, "{}"));
     }
 
+    let parts = match version {
+        Version::V0_5_0 => parts_0_5_0(src, top, request.party, &mut edits)?,
+        _ => parts_0_4_0(src, top, request.party, &mut edits)?,
+    };
+
+    if !request.shared && !parts.nothing_shared() {
+        return Err(Refusal::Shared {
+            dialog: parts.dialog.shared,
+            sessions: parts.sessions.shared,
+            events: parts.events.shared,
+            analysis: parts.analysis.shared,
+            attachments: parts.attachments.shared,
+        });
+    }
+
+    // A vCon that lost content says so, unless it already says something.
+    if !edits.is_empty() && find(src, top, marker).is_none() {
+        edits.extend(marker_member(src, &root, top, marker));
+    }
+    // A redacted string that was only in what is now erased keeps no copy
+    // of what it stood for.
+    if version == Version::V0_5_0 && !edits.is_empty() {
+        orphaned_origs(src, top, body, &mut edits)?;
+    }
+
+    let changed = !edits.is_empty();
+    let body = apply(body, &mut edits)?;
+    Ok(Erased {
+        body,
+        party: span,
+        dialog: parts.dialog.erased,
+        sessions: parts.sessions.erased,
+        events: parts.events.erased,
+        analysis: parts.analysis.erased,
+        attachments: parts.attachments.erased,
+        not_attributed_analysis: parts.not_attributed_analysis,
+        not_attributed_attachments: parts.not_attributed_attachments,
+        external: parts.external,
+        changed,
+    })
+}
+
+/// The version whose syntax the vCon is stored in.
+fn version_of(src: &str, top: &[Member]) -> Version {
+    let named = find(src, top, "vcon").and_then(|m| string_of(src, &m.value));
+    Version::of_stored(named.as_deref(), |name| find(src, top, name).is_some())
+}
+
+/// The text of a string node, with its escapes resolved; none for any
+/// other value.
+fn string_of<'a>(src: &'a str, node: &Node) -> Option<Cow<'a, str>> {
+    let raw = src.get(node.start..node.end)?;
+    let inside = raw.strip_prefix('"')?.strip_suffix('"')?;
+    Some(if inside.contains('\\') {
+        Cow::Owned(unescape(inside))
+    } else {
+        Cow::Borrowed(inside)
+    })
+}
+
+/// What the rewrite found of the party in the parts of a vCon.
+#[derive(Default)]
+struct Parts {
+    dialog: Found,
+    sessions: Found,
+    events: Found,
+    analysis: Found,
+    attachments: Found,
+    not_attributed_analysis: Vec<usize>,
+    not_attributed_attachments: Vec<usize>,
+    external: Vec<usize>,
+}
+
+impl Parts {
+    fn nothing_shared(&self) -> bool {
+        self.dialog.shared.is_empty()
+            && self.sessions.shared.is_empty()
+            && self.events.shared.is_empty()
+            && self.analysis.shared.is_empty()
+            && self.attachments.shared.is_empty()
+    }
+}
+
+/// The members of `node`, an element of a top-level array, when it is an
+/// object the rewrite can read.
+///
+/// # Errors
+///
+/// [`Refusal::NotAnObject`] when it repeats a member name.
+fn object_of<'a>(src: &str, node: &'a Node) -> Result<Option<&'a [Member]>, Refusal> {
+    let Kind::Object(members) = &node.kind else {
+        return Ok(None);
+    };
+    if unique(src, members) {
+        Ok(Some(members))
+    } else {
+        Err(Refusal::NotAnObject)
+    }
+}
+
+/// Erases the dialogs, analyses and attachments of party `party` from a
+/// vCon in the syntax of core-04, as edits.
+fn parts_0_4_0(
+    src: &str,
+    top: &[Member],
+    party: usize,
+    edits: &mut Vec<Edit>,
+) -> Result<Parts, Refusal> {
+    let mut parts = Parts::default();
     // Dialogs: those that name the party. For the analyses and attachments
     // below, every one of them counts as erased, shared or not; a shared one
-    // with content to lose is refused further down unless the request allows.
+    // with content to lose is refused by the caller unless the request
+    // allows.
     let dialogs = items(src, top, "dialog");
     let mut named = vec![false; dialogs.len()];
-    let mut dialog = Found::default();
-    let mut external = Vec::new();
     for (n, node) in dialogs.iter().enumerate() {
-        let Kind::Object(members) = &node.kind else {
+        let Some(members) = object_of(src, node)? else {
             continue;
         };
-        if !unique(src, members) {
-            return Err(Refusal::NotAnObject);
-        }
-        let names = dialog_names(src, members, request.party);
-        if !names.has_party {
+        let names = dialog_names(src, members);
+        if !names.contains(&party) {
             continue;
         }
         named[n] = true;
         let gone = removable(src, members, DIALOG_KEEP);
         if gone.iter().any(|&d| d) {
-            remove_members(&mut edits, node, members, &gone);
-            dialog.erased.push(n);
+            remove_members(edits, node, members, &gone);
+            parts.dialog.erased.push(n);
             if find(src, members, "url").is_some() {
-                external.push(n);
+                parts.external.push(n);
             }
-            if names.has_other {
-                dialog.shared.push(n);
+            if names.iter().any(|&p| p != party) {
+                parts.dialog.shared.push(n);
             }
         }
     }
 
-    let mut analysis = Found::default();
-    let mut not_attributed_analysis = Vec::new();
     for (n, node) in items(src, top, "analysis").iter().enumerate() {
-        let Kind::Object(members) = &node.kind else {
+        let Some(members) = object_of(src, node)? else {
             continue;
         };
-        if !unique(src, members) {
-            return Err(Refusal::NotAnObject);
+        let refs = indices(src, members, "dialog");
+        if refs.is_empty() {
+            parts.not_attributed_analysis.push(n);
+            continue;
         }
-        let Some(refs) = dialog_refs(src, members) else {
-            not_attributed_analysis.push(n);
-            continue;
-        };
-        let inside = refs
-            .iter()
-            .filter(|&&d| named.get(d).copied().unwrap_or(false))
-            .count();
+        let inside = within(&refs, &named);
         if inside == 0 {
             continue;
         }
         let gone = removable(src, members, ANALYSIS_KEEP);
         if gone.iter().any(|&d| d) {
-            remove_members(&mut edits, node, members, &gone);
-            analysis.erased.push(n);
+            remove_members(edits, node, members, &gone);
+            parts.analysis.erased.push(n);
             if inside < refs.len() {
-                analysis.shared.push(n);
+                parts.analysis.shared.push(n);
             }
         }
     }
 
-    let mut attachments = Found::default();
-    let mut not_attributed_attachments = Vec::new();
     for (n, node) in items(src, top, "attachments").iter().enumerate() {
-        let Kind::Object(members) = &node.kind else {
+        let Some(members) = object_of(src, node)? else {
             continue;
         };
-        if !unique(src, members) {
-            return Err(Refusal::NotAnObject);
-        }
         let owner = find(src, members, "party").and_then(|m| as_index(src, &m.value));
-        let dialogs = dialog_refs(src, members);
-        if owner.is_none() && dialogs.is_none() {
-            not_attributed_attachments.push(n);
+        let refs = indices(src, members, "dialog");
+        if owner.is_none() && refs.is_empty() {
+            parts.not_attributed_attachments.push(n);
             continue;
         }
-        let refs = dialogs.unwrap_or_default();
-        let inside = refs
-            .iter()
-            .filter(|&&d| named.get(d).copied().unwrap_or(false))
-            .count();
-        if owner != Some(request.party) && inside == 0 {
+        let inside = within(&refs, &named);
+        if owner != Some(party) && inside == 0 {
             continue;
         }
         let gone = removable(src, members, ATTACHMENT_KEEP);
         if gone.iter().any(|&d| d) {
-            remove_members(&mut edits, node, members, &gone);
-            attachments.erased.push(n);
-            if owner != Some(request.party) && (owner.is_some() || inside < refs.len()) {
-                attachments.shared.push(n);
+            remove_members(edits, node, members, &gone);
+            parts.attachments.erased.push(n);
+            if owner != Some(party) && (owner.is_some() || inside < refs.len()) {
+                parts.attachments.shared.push(n);
+            }
+        }
+    }
+    Ok(parts)
+}
+
+/// Erases the sessions, events, dialogs, attachments and analyses of party
+/// `party` from a vCon in the syntax of core-05, as edits.
+///
+/// A session **names** the party through its `parties` and `originator`;
+/// an event through `party`, `transferee`, `transfer_target` and
+/// `contributors`. A dialog names the parties in its own `parties`, those
+/// of every session that lists it in `dialog`, and those of every event
+/// that points at it: core-05 keeps the receivers of a message in the
+/// session and the speakers of a channel in an event. A dialog of a vCon
+/// that was stored before the rules were checked may still have the
+/// members of core-04 (`originator`, the transfer members,
+/// `party_history`); they name the party too.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass per array of the vCon, each short; split, the passes would share \
+              eight tables through their signatures"
+)]
+fn parts_0_5_0(
+    src: &str,
+    top: &[Member],
+    party: usize,
+    edits: &mut Vec<Edit>,
+) -> Result<Parts, Refusal> {
+    let mut parts = Parts::default();
+    let dialogs = items(src, top, "dialog");
+    // The parties each dialog is given by the sessions and events that
+    // point at it.
+    let mut given: Vec<Vec<usize>> = vec![Vec::new(); dialogs.len()];
+
+    let sessions = items(src, top, "sessions");
+    let mut session_named = vec![false; sessions.len()];
+    for (n, node) in sessions.iter().enumerate() {
+        let Some(members) = object_of(src, node)? else {
+            continue;
+        };
+        let mut names = indices(src, members, "parties");
+        names.extend(find(src, members, "originator").and_then(|m| as_index(src, &m.value)));
+        for d in indices(src, members, "dialog") {
+            if let Some(dialog) = given.get_mut(d) {
+                dialog.extend_from_slice(&names);
+            }
+        }
+        if !names.contains(&party) {
+            continue;
+        }
+        session_named[n] = true;
+        let gone = removable(src, members, SESSION_KEEP);
+        let mut lost = gone.iter().any(|&d| d);
+        if lost {
+            remove_members(edits, node, members, &gone);
+        }
+        // The references of a kept `sessions` member lose their free text.
+        if let Some(Kind::Array(references)) = find(src, members, "sessions").map(|m| &m.value.kind)
+        {
+            for reference in references {
+                let Some(fields) = object_of(src, reference)? else {
+                    continue;
+                };
+                let gone = removable(src, fields, SESSION_REFERENCE_KEEP);
+                if gone.iter().any(|&d| d) {
+                    remove_members(edits, reference, fields, &gone);
+                    lost = true;
+                }
+            }
+        }
+        if lost {
+            parts.sessions.erased.push(n);
+            if names.iter().any(|&p| p != party) {
+                parts.sessions.shared.push(n);
             }
         }
     }
 
-    if !request.shared
-        && !(dialog.shared.is_empty()
-            && analysis.shared.is_empty()
-            && attachments.shared.is_empty())
+    if let Some(member) = find(src, top, "events")
+        && let Kind::Array(events) = &member.value.kind
     {
-        return Err(Refusal::Shared {
-            dialog: dialog.shared,
-            analysis: analysis.shared,
-            attachments: attachments.shared,
-        });
+        let mut gone = vec![false; events.len()];
+        for (n, node) in events.iter().enumerate() {
+            let Some(members) = object_of(src, node)? else {
+                continue;
+            };
+            let mut names = indices(src, members, "contributors");
+            for name in EVENT_PARTY_MEMBERS {
+                names.extend(find(src, members, name).and_then(|m| as_index(src, &m.value)));
+            }
+            if let Some(d) = find(src, members, "dialog").and_then(|m| as_index(src, &m.value))
+                && let Some(dialog) = given.get_mut(d)
+            {
+                dialog.extend_from_slice(&names);
+            }
+            if names.contains(&party) && removable(src, members, EVENT_KEEP).iter().any(|&d| d) {
+                gone[n] = true;
+                parts.events.erased.push(n);
+                if names.iter().any(|&p| p != party) {
+                    parts.events.shared.push(n);
+                }
+            }
+        }
+        if gone.iter().any(|&d| d) {
+            let spans: Vec<Range<usize>> = events.iter().map(|e| e.start..e.end).collect();
+            remove_spans(edits, &member.value, &spans, &gone, "[]");
+        }
     }
 
-    // A vCon that lost content says so, unless it already says something.
-    if !edits.is_empty() && find(src, top, "redacted").is_none() {
-        edits.extend(redacted_member(src, &root, top));
+    let mut named = vec![false; dialogs.len()];
+    for (n, node) in dialogs.iter().enumerate() {
+        let Some(members) = object_of(src, node)? else {
+            continue;
+        };
+        let mut names = dialog_names(src, members);
+        names.append(&mut given[n]);
+        if !names.contains(&party) {
+            continue;
+        }
+        named[n] = true;
+        let gone = removable(src, members, DIALOG_KEEP_0_5_0);
+        if gone.iter().any(|&d| d) {
+            remove_members(edits, node, members, &gone);
+            parts.dialog.erased.push(n);
+            if find(src, members, "url").is_some() {
+                parts.external.push(n);
+            }
+            if names.iter().any(|&p| p != party) {
+                parts.dialog.shared.push(n);
+            }
+        }
     }
 
-    let changed = !edits.is_empty();
-    let body = apply(body, edits)?;
-    Ok(Erased {
-        body,
-        party: span,
-        dialog: dialog.erased,
-        analysis: analysis.erased,
-        attachments: attachments.erased,
-        not_attributed_analysis,
-        not_attributed_attachments,
-        external,
-        changed,
-    })
+    // Attachments: by `party`, by `dialog` and by `session`.
+    let attachments = items(src, top, "attachments");
+    let mut attachment_named = vec![false; attachments.len()];
+    for (n, node) in attachments.iter().enumerate() {
+        let Some(members) = object_of(src, node)? else {
+            continue;
+        };
+        let owner = find(src, members, "party").and_then(|m| as_index(src, &m.value));
+        let of_dialogs = indices(src, members, "dialog");
+        let of_sessions = indices(src, members, "session");
+        let total = of_dialogs.len() + of_sessions.len();
+        if owner.is_none() && total == 0 {
+            parts.not_attributed_attachments.push(n);
+            continue;
+        }
+        let inside = within(&of_dialogs, &named) + within(&of_sessions, &session_named);
+        if owner != Some(party) && inside == 0 {
+            continue;
+        }
+        attachment_named[n] = true;
+        let gone = removable(src, members, ATTACHMENT_KEEP_0_5_0);
+        if gone.iter().any(|&d| d) {
+            remove_members(edits, node, members, &gone);
+            parts.attachments.erased.push(n);
+            if owner != Some(party) && (owner.is_some() || inside < total) {
+                parts.attachments.shared.push(n);
+            }
+        }
+    }
+
+    // Analyses: by `dialog`, `sessions`, `attachment` and `analysis`
+    // (core-05 4.7.2 to 4.7.5). An analysis of an analysis of the party is
+    // of the party, so the last is followed until nothing more is found.
+    let analyses = items(src, top, "analysis");
+    let mut sources = Vec::with_capacity(analyses.len());
+    for node in analyses {
+        sources.push(object_of(src, node)?.map(|members| {
+            let of_dialogs = indices(src, members, "dialog");
+            let of_sessions = indices(src, members, "sessions");
+            let of_attachments = indices(src, members, "attachment");
+            (
+                members,
+                within(&of_dialogs, &named)
+                    + within(&of_sessions, &session_named)
+                    + within(&of_attachments, &attachment_named),
+                of_dialogs.len() + of_sessions.len() + of_attachments.len(),
+                indices(src, members, "analysis"),
+            )
+        }));
+    }
+    let mut analysis_named: Vec<bool> = sources
+        .iter()
+        .map(|source| source.as_ref().is_some_and(|(_, inside, ..)| *inside > 0))
+        .collect();
+    loop {
+        let mut grew = false;
+        for (n, source) in sources.iter().enumerate() {
+            if !analysis_named[n]
+                && let Some((.., of_analyses)) = source
+                && within(of_analyses, &analysis_named) > 0
+            {
+                analysis_named[n] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (n, (node, source)) in analyses.iter().zip(&sources).enumerate() {
+        let Some((members, inside, others, of_analyses)) = source else {
+            continue;
+        };
+        let total = others + of_analyses.len();
+        if total == 0 {
+            parts.not_attributed_analysis.push(n);
+            continue;
+        }
+        if !analysis_named[n] {
+            continue;
+        }
+        let gone = removable(src, members, ANALYSIS_KEEP_0_5_0);
+        if gone.iter().any(|&d| d) {
+            remove_members(edits, node, members, &gone);
+            parts.analysis.erased.push(n);
+            if inside + within(of_analyses, &analysis_named) < total {
+                parts.analysis.shared.push(n);
+            }
+        }
+    }
+    Ok(parts)
+}
+
+/// How many of `refs` are indices that `named` marks.
+fn within(refs: &[usize], named: &[bool]) -> usize {
+    refs.iter()
+        .filter(|&&index| named.get(index).copied().unwrap_or(false))
+        .count()
+}
+
+/// Adds to `edits` the removal of every member but `ref` and `type` from
+/// each entry of `redacted_strings` whose references were all in text the
+/// edits erase: its `orig` is the substring itself (core-05 4.8.3), and no
+/// text is left that it stands for. `body` is the input and `edits` what
+/// the rewrite does to it so far.
+fn orphaned_origs(
+    src: &str,
+    top: &[Member],
+    body: &[u8],
+    edits: &mut Vec<Edit>,
+) -> Result<(), Refusal> {
+    let entries = items(src, top, "redacted_strings");
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let Ok(Value::Object(before)) = serde_json::from_slice::<Value>(body) else {
+        return Err(Refusal::NotAnObject);
+    };
+    let after = apply(body, edits)?;
+    let Ok(Value::Object(after)) = serde_json::from_slice::<Value>(&after) else {
+        return Err(Refusal::NotAnObject);
+    };
+    let redacted = RedactedStrings::of(&before);
+    let mut was = Vec::new();
+    let mut is = Vec::new();
+    references(&before, &redacted, &mut was);
+    references(&after, &redacted, &mut is);
+    was.retain(|reference| !is.contains(reference));
+    if was.is_empty() {
+        return Ok(());
+    }
+    for entry in entries {
+        let Some(fields) = object_of(src, entry)? else {
+            continue;
+        };
+        let reference = find(src, fields, "ref")
+            .and_then(|m| as_index(src, &m.value))
+            .and_then(|reference| u32::try_from(reference).ok());
+        if reference.is_some_and(|reference| was.contains(&reference)) {
+            let gone = removable(src, fields, REDACTED_STRING_KEEP);
+            if gone.iter().any(|&d| d) {
+                remove_members(edits, entry, fields, &gone);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pushes the `ref` of every reference to a redacted string in the string
+/// values of `vcon`, but for those of `redacted_strings` itself.
+fn references(
+    vcon: &serde_json::Map<String, Value>,
+    redacted: &RedactedStrings<'_>,
+    out: &mut Vec<u32>,
+) {
+    fn walk(value: &Value, redacted: &RedactedStrings<'_>, out: &mut Vec<u32>) {
+        match value {
+            Value::String(text) => {
+                out.extend(redacted.pieces(text).filter_map(|piece| match piece {
+                    Piece::Redacted(entry) => Some(entry.reference),
+                    _ => None,
+                }))
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, redacted, out)),
+            Value::Object(members) => members.values().for_each(|item| walk(item, redacted, out)),
+            _ => {}
+        }
+    }
+    for (name, value) in vcon {
+        if name != "redacted_strings" {
+            walk(value, redacted, out);
+        }
+    }
 }
 
 /// The text of party `index` of the vCon in `body`, as the body holds it.
@@ -410,11 +874,11 @@ impl Edit {
 
 /// Applies `edits` to `body`. The edits never overlap by construction; if
 /// two did, the body is refused rather than written with data left in it.
-fn apply(body: &[u8], mut edits: Vec<Edit>) -> Result<Vec<u8>, Refusal> {
+fn apply(body: &[u8], edits: &mut [Edit]) -> Result<Vec<u8>, Refusal> {
     edits.sort_by_key(|e| (e.start, e.end));
     let mut out = Vec::with_capacity(body.len());
     let mut cursor = 0;
-    for edit in &edits {
+    for edit in edits.iter() {
         if edit.start < cursor || edit.end < edit.start {
             return Err(Refusal::NotAnObject);
         }
@@ -426,11 +890,13 @@ fn apply(body: &[u8], mut edits: Vec<Edit>) -> Result<Vec<u8>, Refusal> {
     Ok(out)
 }
 
-/// The edit that adds `"redacted": {"type": "party-erasure"}` as the new
-/// last member of the top-level object, which has at least one member. The
-/// separator and spacing are those of the member before it, so a formatted
-/// body stays formatted.
-fn redacted_member(src: &str, root: &Node, top: &[Member]) -> Option<Edit> {
+/// The edit that adds `"<marker>": {"type": "party-erasure"}` as the new
+/// last member of the top-level object, which has at least one member:
+/// `redacted` in a vCon of 0.4.0 and `redacted_from` in one of 0.5.0, with
+/// no `uuid`, since no less redacted version exists once the erasure is
+/// done (core-05 4.1.8). The separator and spacing are those of the member
+/// before it, so a formatted body stays formatted.
+fn marker_member(src: &str, root: &Node, top: &[Member], marker: &str) -> Option<Edit> {
     let (separator, at) = match top {
         [.., prev, last] => (src[prev.value.end..last.start].to_owned(), last.value.end),
         [only] => (
@@ -448,7 +914,7 @@ fn redacted_member(src: &str, root: &Node, top: &[Member]) -> Option<Edit> {
         start: at,
         end: at,
         text: Cow::Owned(format!(
-            "{separator}\"redacted\":{space}{{\"type\":{space}\"party-erasure\"}}"
+            "{separator}\"{marker}\":{space}{{\"type\":{space}\"party-erasure\"}}"
         )),
     })
 }
@@ -466,48 +932,56 @@ fn removable(src: &str, members: &[Member], keep: &[&str]) -> Vec<bool> {
 /// neighbours, and leave the separators between kept members as they were.
 /// An object that loses every member becomes `{}`.
 fn remove_members(edits: &mut Vec<Edit>, node: &Node, members: &[Member], gone: &[bool]) {
+    let spans: Vec<Range<usize>> = members.iter().map(|m| m.start..m.value.end).collect();
+    remove_spans(edits, node, &spans, gone, "{}");
+}
+
+/// Edits that remove from the container `node` the members or elements
+/// whose `spans` are flagged in `gone`, with the comma and white space
+/// that join each to its neighbours. A container that loses everything
+/// becomes `empty`.
+fn remove_spans(
+    edits: &mut Vec<Edit>,
+    node: &Node,
+    spans: &[Range<usize>],
+    gone: &[bool],
+    empty: &'static str,
+) {
     if gone.iter().all(|&d| d) {
-        edits.push(Edit::replace(node, "{}"));
+        edits.push(Edit::replace(node, empty));
         return;
     }
     let mut k = 0;
-    while k < members.len() {
+    while k < spans.len() {
         if !gone[k] {
             k += 1;
             continue;
         }
         let first = k;
-        while k < members.len() && gone[k] {
+        while k < spans.len() && gone[k] {
             k += 1;
         }
-        let end = members[k - 1].value.end;
+        let end = spans[k - 1].end;
         match (
-            members.get(k),
-            first.checked_sub(1).and_then(|p| members.get(p)),
+            spans.get(k),
+            first.checked_sub(1).and_then(|p| spans.get(p)),
         ) {
-            // A run with a member after it goes with the white space up to
-            // that member's key.
-            (Some(next), _) => edits.push(Edit::delete(members[first].start, next.start)),
+            // A run with a kept one after it goes with the white space up
+            // to that one's start.
+            (Some(next), _) => edits.push(Edit::delete(spans[first].start, next.start)),
             // The last run goes with the comma and white space before it.
-            (None, Some(prev)) => edits.push(Edit::delete(prev.value.end, end)),
-            // Not reached: an object that loses every member is replaced
+            (None, Some(prev)) => edits.push(Edit::delete(prev.end, end)),
+            // Not reached: a container that loses everything is replaced
             // above.
-            (None, None) => edits.push(Edit::replace(node, "{}")),
+            (None, None) => edits.push(Edit::replace(node, empty)),
         }
     }
 }
 
-/// What a dialog says about a party.
-struct Names {
-    /// It names the party being erased.
-    has_party: bool,
-    /// It names another party.
-    has_other: bool,
-}
-
-/// Which parties a dialog names: through `parties`, `originator`,
-/// `transferee`, `transferor`, `transfer_target` and `party_history[].party`.
-fn dialog_names(src: &str, members: &[Member], party: usize) -> Names {
+/// The parties a dialog names itself: through `parties`, and through the
+/// members of core-04 `originator`, `transferee`, `transferor`,
+/// `transfer_target` and `party_history[].party`.
+fn dialog_names(src: &str, members: &[Member]) -> Vec<usize> {
     let mut found = Vec::new();
     for m in members {
         let name = key(src, m);
@@ -530,19 +1004,18 @@ fn dialog_names(src: &str, members: &[Member], party: usize) -> Names {
             _ => {}
         }
     }
-    Names {
-        has_party: found.contains(&party),
-        has_other: found.iter().any(|&p| p != party),
-    }
+    found
 }
 
-/// The dialogs an analysis or attachment names by its `dialog` member, or
-/// none if it names no dialog.
-fn dialog_refs(src: &str, members: &[Member]) -> Option<Vec<usize>> {
-    let member = find(src, members, "dialog")?;
+/// The indices the member `name` of an object holds: one index, or an
+/// array of them. None if it has no such member, or the member holds no
+/// index.
+fn indices(src: &str, members: &[Member], name: &str) -> Vec<usize> {
     let mut found = Vec::new();
-    index_leaves(src, &member.value, 1, &mut found);
-    (!found.is_empty()).then_some(found)
+    if let Some(member) = find(src, members, name) {
+        index_leaves(src, &member.value, 1, &mut found);
+    }
+    found
 }
 
 /// Pushes the indices `node` holds: itself if it is an index, and, for

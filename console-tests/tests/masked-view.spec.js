@@ -26,7 +26,7 @@ function call(uuid, extra = {}) {
       { tel: "+15555550123", name: "Alice Example" },
       { mailto: "bob@example.com", name: "Bob Example" },
     ],
-    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], body: "hello there", duration: 30 }],
+    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
     ...extra,
   };
 }
@@ -210,7 +210,7 @@ test("a deleted vCon found in the Legal view says so, masked", async ({ page, re
 
 test("a dialog with a recording the server lists has a Play button", async ({ page, request, tenant }) => {
   const uuid = randomUUID();
-  await stored(request, tenant, call(uuid, { dialog: [{ type: "text", body: "hi" }, inline(wav())] }));
+  await stored(request, tenant, call(uuid, { dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0], mediatype: "text/plain", encoding: "none", body: "hi" }, inline(wav())] }));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
   await expect(page.locator("#vcon-recordings button")).toHaveCount(1);

@@ -38,6 +38,7 @@ fn recording(signal: Value) -> Value {
         "parties": [0, 1],
         "mediatype": "audio/ogg",
         "url": format!("https://example.test/{MARKER}.ogg"),
+        "content_hash": "sha512-AAAA",
     });
     if !signal.is_null() {
         dialog["voice_signal"] = signal;
@@ -46,7 +47,10 @@ fn recording(signal: Value) -> Value {
 }
 
 fn specified() -> Value {
-    json!([recording(signal()), {"type": "text", "body": "hello"}])
+    json!([
+        recording(signal()),
+        {"type": "text", "mediatype": "text/plain", "body": "hello", "encoding": "none"}
+    ])
 }
 
 fn unspecified() -> Value {
@@ -166,16 +170,21 @@ async fn a_required_signal_refuses_a_recording_without_one_records_it_and_keeps_
 
 #[tokio::test]
 async fn a_required_signal_stores_a_vcon_whose_audio_recordings_all_have_one() {
-    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z"});
+    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
     let video = json!({"type": "recording", "mediatype": "video/mp4", "parties": [0]});
-    let no_type = json!({"type": "recording", "parties": [0], "url": "https://example.test/a"});
+    let no_type = json!({
+        "type": "recording", "parties": [0],
+        "url": "https://example.test/a", "content_hash": "sha512-AAAA"
+    });
     for (what, body) in [
         ("specified recordings", body_of(specified())),
         ("no dialog", body_of(json!([]))),
         ("no dialog member", bare.to_string().into_bytes()),
         (
             "text only",
-            body_of(json!([{"type": "text", "body": "hi"}])),
+            body_of(json!([{
+                "type": "text", "mediatype": "text/plain", "body": "hi", "encoding": "none"
+            }])),
         ),
         ("a video recording", body_of(json!([video]))),
         ("a recording with no mediatype", body_of(json!([no_type]))),
@@ -384,7 +393,7 @@ async fn both_settings_on_refuse_with_the_problem_of_the_first_check_that_fails(
         .expect("a setting");
     let writer = s.key(&[Scope::Write]);
     let mut both = vcon(unspecified());
-    both["analysis"] = json!([{"type": "summary"}]);
+    both["analysis"] = json!([{"type": "summary", "vendor": "acme"}]);
     let answer = post(
         &s,
         &writer,

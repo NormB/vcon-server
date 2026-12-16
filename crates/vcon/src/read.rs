@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! Reading and checking a vCon: which form it is in, whether it is
-//! gzipped, its uuid, and whether it needs extensions the caller does not
-//! support. [`inspect`] does no I/O and returns no bytes.
+//! gzipped, its uuid, and whether it keeps the rules of the version of the
+//! vCon syntax it names ([`crate::rules`]), for a caller that supports a
+//! given set of extensions. [`inspect`] does no I/O and returns no bytes.
 //!
 //! [`Inspection`], [`Limits`] and [`Rejection`] are `#[non_exhaustive]`, so
 //! a later release can add a field or a refusal without breaking a caller.
@@ -37,6 +38,7 @@
 //!         BadJwe => "bad-jwe", MissingAlgorithm => "missing-algorithm",
 //!         AlgNone => "alg-none", MissingChain => "missing-chain",
 //!         RepeatedHeaderParameter => "repeated", BadChain => "bad-chain",
+//!         Rule(_) => "rule",
 //!     }
 //! }
 //! ```
@@ -45,7 +47,8 @@ use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
-use crate::{Form, analysis, critical, form, gzip, identity, jose, json, signed, voice};
+use crate::rules::Violation;
+use crate::{Form, analysis, form, gzip, identity, jose, json, rules, signed, voice};
 
 /// The most signed (JWS) layers a body may have, counting from the body to
 /// the unsigned vCon: one for a vCon signed once. A layer is added each time
@@ -94,8 +97,14 @@ pub struct Inspection {
 
 /// Reads `body` without changing it. `content_type` is the media type it
 /// arrived with, if any, and `supported` the extension names this server
-/// accepts in `critical`. An encrypted vCon's `critical` cannot be read and
-/// is not checked.
+/// accepts in `critical`.
+///
+/// An unsigned vCon, and the vCon inside a signed one, is held to every
+/// rule of the version its `vcon` member names ([`rules::check`]):
+/// `"0.5.0"` to draft-ietf-vcon-vcon-core-05, `"0.4.0"` to
+/// draft-ietf-vcon-vcon-core-04, and one with no `vcon` member is taken
+/// when it keeps the rules of either. An encrypted vCon cannot be read, so
+/// only the uuid in its unprotected header is checked.
 ///
 /// The members and headers of a signed or encrypted vCon are checked, in
 /// every signed layer, by the rules of the version the vCon says it is in:
@@ -109,15 +118,16 @@ pub struct Inspection {
 ///
 /// A [`Rejection`] naming the first reason found that `body` is not a vCon
 /// this caller can store: too large or too deep, bad gzip, not one JSON
-/// object, a repeated member name, no form or two, a missing or bad uuid, no
+/// object, a repeated member name, no form or more than one, a missing or bad uuid, no
 /// created_at, a signature or an encrypted vCon without its members, an
 /// `alg` or `enc` that is missing, an `alg` of `none` in a 0.5.0 vCon, a
 /// header parameter in two headers with two values (or, in a 0.5.0 vCon or
 /// an encrypted one, at all), a signature without a well-formed `x5c` or
 /// `x5u`, an
-/// unreadable signed payload, a uuid that differs between layers, or a
+/// unreadable signed payload, a uuid that differs between layers, a
 /// `critical` that is not an array of strings or names extensions
-/// `supported` does not list.
+/// `supported` does not list, or any other rule of its version that it
+/// breaks.
 pub fn inspect(
     body: &[u8],
     content_type: Option<&str>,
@@ -132,11 +142,7 @@ pub fn inspect(
     let object = json::parse_object(&inflated)?;
     let form = form::form_of(&object)?;
     let uuid = match form {
-        Form::Unsigned => {
-            let uuid = identity::unsigned_identity(&object)?;
-            critical::check_critical(&object, supported)?;
-            uuid
-        }
+        Form::Unsigned => rules::accept(&object, supported)?,
         Form::Signed => signed::signed_identity(&object, &mut budget, supported)?,
         Form::Encrypted => {
             jose::check_encrypted(&object)?;
@@ -146,10 +152,17 @@ pub fn inspect(
     Ok(Inspection { form, gzip, uuid })
 }
 
+pub use crate::redacted::{Piece, RedactedStrings, Redaction};
+
 /// The members of a vCon that an export may copy into clear columns, read
 /// from an unsigned vCon or from the vCon inside a signed one. A member
 /// that is missing, or not of the type the vCon core draft gives it, is
 /// `None`.
+///
+/// In a vCon of 0.5.0 a reference to a redacted string
+/// (`__REDACTED_REF_n` with an entry in `redacted_strings`) is not text of
+/// the conversation: each text here holds `[redacted TYPE]` in its place
+/// ([`RedactedStrings::shown`]), and never the entry's `orig`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Fields {
@@ -193,7 +206,7 @@ pub fn fields(body: &[u8], limits: &Limits) -> Result<Option<Fields>, Rejection>
         budget -= inflated.len() as u64;
     }
     let object = json::parse_object(&inflated)?;
-    Ok(match form::form_of(&object)? {
+    Ok(match form::stored_form_of(&object)? {
         Form::Unsigned => Some(crate::fields::fields_of(&object)),
         Form::Signed => Some(crate::fields::fields_of(&signed::stored_vcon(
             &object,
@@ -209,8 +222,12 @@ pub fn fields(body: &[u8], limits: &Limits) -> Result<Option<Fields>, Rejection>
 pub enum Sourcing {
     /// Every `analysis` entry is an object with a non-empty string `vendor`
     /// and a `dialog` that is an index, or a non-empty array of indices,
-    /// each below the number of entries in the vCon's `dialog`. A vCon with
-    /// no `analysis` or an empty one is sourced.
+    /// each below the number of entries in the vCon's `dialog`. In a vCon
+    /// of 0.5.0 the entry may name `sessions`, `attachment` or `analysis`
+    /// in place of `dialog` or beside it (core-05, sections 4.7.2 to
+    /// 4.7.5): one of the four is there, each that is there names entries
+    /// of its array, and no entry names itself. A vCon with no `analysis`
+    /// or an empty one is sourced.
     Sourced,
     /// An entry lacks that, or `analysis` is not an array.
     Unsourced,
@@ -238,8 +255,12 @@ pub enum Voice {
     /// Every `recording` dialog whose `mediatype` (or `mimetype`) is `audio/*` has a
     /// `voice_signal` object with a non-empty string `codec` and a positive
     /// whole `sampling_rate_hz`. A vCon with no such dialog is specified.
+    /// A vCon of 0.5.0 in which a dialog has `voice_signal` also lists
+    /// `voice_signal` in `extensions`, as core-05 4.1.3 requires of a
+    /// parameter the draft does not define.
     Specified,
-    /// An audio recording lacks that.
+    /// An audio recording lacks that, or a vCon of 0.5.0 uses the
+    /// convention and does not list it.
     Unspecified,
     /// The vCon is encrypted: nothing in it can be read without its key.
     Unreadable,
@@ -272,7 +293,7 @@ fn judged<T>(
         budget -= inflated.len() as u64;
     }
     let object = json::parse_object(&inflated)?;
-    Ok(match form::form_of(&object)? {
+    Ok(match form::stored_form_of(&object)? {
         Form::Unsigned => judge(&object),
         Form::Signed => judge(&signed::stored_vcon(&object, &mut budget)?),
         Form::Encrypted => unreadable,
@@ -294,7 +315,7 @@ pub enum Rejection {
     NotJson,
     /// An object in the body repeats a member name.
     DuplicateKey,
-    /// The body has the members of both the signed and the encrypted form.
+    /// The body has the members of more than one form.
     AmbiguousForm,
     /// The body has the members of no form.
     NoForm,
@@ -344,6 +365,9 @@ pub enum Rejection {
     /// An `x5c` is not an array of one base64 string or more, or an `x5u` is
     /// not an https URL.
     BadChain,
+    /// The vCon breaks a rule of the version of the syntax it names, other
+    /// than the ones the refusals above name.
+    Rule(Violation),
 }
 
 #[cfg(test)]
@@ -402,8 +426,10 @@ mod tests {
             }
             Rejection::NoForm => b"{}".to_vec(),
             Rejection::MissingUuid => br#"{"parties": []}"#.to_vec(),
-            Rejection::BadUuid => br#"{"uuid": "x"}"#.to_vec(),
-            Rejection::MissingCreatedAt => format!(r#"{{"uuid": "{ID}"}}"#).into_bytes(),
+            Rejection::BadUuid => br#"{"uuid": "x", "parties": []}"#.to_vec(),
+            Rejection::MissingCreatedAt => {
+                format!(r#"{{"uuid": "{ID}", "parties": []}}"#).into_bytes()
+            }
             Rejection::BadPayload => jws("%", &json!({"alg": "RS256", "x5c": ["Yw=="]})),
             Rejection::UuidMismatch => jws(
                 &b64(unsigned().to_string().as_bytes()),
@@ -414,12 +440,20 @@ mod tests {
                 }),
             ),
             Rejection::BadCritical => {
-                format!(r#"{{"uuid": "{ID}", "created_at": "x", "critical": 1}}"#).into_bytes()
+                let mut vcon = unsigned();
+                vcon["critical"] = json!(1);
+                vcon.to_string().into_bytes()
             }
             Rejection::UnsupportedCritical(names) => {
-                json!({"uuid": ID, "created_at": "x", "critical": names})
-                    .to_string()
-                    .into_bytes()
+                let mut vcon = unsigned();
+                vcon["critical"] = json!(names);
+                vcon.to_string().into_bytes()
+            }
+            Rejection::Rule(_) => {
+                let mut vcon = unsigned();
+                vcon["vcon"] = json!("0.5.0");
+                vcon["created_at"] = json!("yesterday");
+                vcon.to_string().into_bytes()
             }
             Rejection::BadJws => br#"{"payload": "", "signatures": []}"#.to_vec(),
             Rejection::BadJwe => br#"{"ciphertext": "", "recipients": []}"#.to_vec(),
@@ -480,6 +514,12 @@ mod tests {
             Rejection::RepeatedHeaderParameter,
             Rejection::MissingChain,
             Rejection::BadChain,
+            Rejection::Rule(Violation {
+                rule: "4.1.5-date",
+                version: rules::Version::V0_5_0,
+                kind: rules::Kind::Date,
+                at: rules::Location::top("created_at"),
+            }),
         ];
         for rejection in every {
             assert_eq!(

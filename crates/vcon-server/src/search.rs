@@ -322,15 +322,40 @@ impl Counts {
 /// The party fields a search matches.
 const PARTY_FIELDS: [&str; 5] = ["name", "tel", "mailto", "sip", "did"];
 
+/// A query, and the redacted strings of the vCon it is matched in. A
+/// reference to a redacted string (core-05 4.1.16) is not text of the
+/// conversation: neither the reference nor its type is matched, text on
+/// its two sides is matched apart, and the `orig` an entry may keep is
+/// not searched.
+struct Sought<'a> {
+    query: &'a Query,
+    redacted: vcon::read::RedactedStrings<'a>,
+}
+
+impl Sought<'_> {
+    /// 1 when `text`, one string value of the vCon, matches.
+    fn hit(&self, text: &str) -> u32 {
+        if !self.redacted.redacts(text) {
+            return u32::from(self.query.is_match(text));
+        }
+        u32::from(self.redacted.pieces(text).any(
+            |piece| matches!(piece, vcon::read::Piece::Text(said) if self.query.is_match(said)),
+        ))
+    }
+}
+
 /// The fields of `vcon` that match `query`, counted by part.
 fn counted(vcon: &Map<String, Value>, query: &Query) -> Counts {
     let mut counts = Counts::default();
-    let hit = |text: &str| u32::from(query.is_match(text));
+    let matcher = Sought {
+        query,
+        redacted: vcon::read::RedactedStrings::of(vcon),
+    };
     if query.parts.parties {
         for party in items(vcon.get("parties")) {
             for field in PARTY_FIELDS {
                 if let Some(text) = party.get(field).and_then(Value::as_str) {
-                    counts.parties += hit(text);
+                    counts.parties += matcher.hit(text);
                 }
             }
         }
@@ -338,13 +363,13 @@ fn counted(vcon: &Map<String, Value>, query: &Query) -> Counts {
     if query.parts.subject
         && let Some(text) = vcon.get("subject").and_then(Value::as_str)
     {
-        counts.subject = hit(text);
+        counts.subject = matcher.hit(text);
     }
     if query.parts.dialog {
-        counts.dialog = bodies(items(vcon.get("dialog")), query);
+        counts.dialog = bodies(items(vcon.get("dialog")), &matcher);
     }
     if query.parts.analysis {
-        counts.analysis = bodies(items(vcon.get("analysis")), query);
+        counts.analysis = bodies(items(vcon.get("analysis")), &matcher);
     }
     counts
 }
@@ -354,16 +379,18 @@ fn items(value: Option<&Value>) -> &[Value] {
 }
 
 /// The text fields of the inline bodies of `items` (dialogs or analyses)
-/// that match: a body by its encoding, never one held at a url.
-fn bodies(items: &[Value], query: &Query) -> u32 {
+/// that match: a body by its encoding, never one held at a url. A body
+/// under `base64url` is bytes, not a string of the vCon, so no reference
+/// is read in it.
+fn bodies(items: &[Value], matcher: &Sought<'_>) -> u32 {
     let mut matched = 0;
     for item in items {
         let encoding = item.get("encoding").and_then(Value::as_str);
         match item.get("body") {
             Some(Value::String(text)) => match encoding {
                 Some("json") => match serde_json::from_str::<Value>(text) {
-                    Ok(inner) => matched += strings(&inner, query),
-                    Err(_) => matched += u32::from(query.is_match(text)),
+                    Ok(inner) => matched += strings(&inner, matcher),
+                    Err(_) => matched += matcher.hit(text),
                 },
                 Some("base64url") => {
                     let mediatype = item.get("mediatype").and_then(Value::as_str);
@@ -371,13 +398,14 @@ fn bodies(items: &[Value], query: &Query) -> u32 {
                         m.starts_with("text/") || m.starts_with("application/json")
                     });
                     if textual && let Ok(bytes) = crate::masked::FORGIVING.decode(text) {
-                        matched += u32::from(query.is_match(&String::from_utf8_lossy(&bytes)));
+                        matched +=
+                            u32::from(matcher.query.is_match(&String::from_utf8_lossy(&bytes)));
                     }
                 }
-                _ => matched += u32::from(query.is_match(text)),
+                _ => matched += matcher.hit(text),
             },
             Some(inner @ (Value::Object(_) | Value::Array(_))) => {
-                matched += strings(inner, query);
+                matched += strings(inner, matcher);
             }
             _ => {}
         }
@@ -386,11 +414,11 @@ fn bodies(items: &[Value], query: &Query) -> u32 {
 }
 
 /// The string values in `value` that match; keys never.
-fn strings(value: &Value, query: &Query) -> u32 {
+fn strings(value: &Value, matcher: &Sought<'_>) -> u32 {
     match value {
-        Value::String(text) => u32::from(query.is_match(text)),
-        Value::Array(items) => items.iter().map(|item| strings(item, query)).sum(),
-        Value::Object(object) => object.values().map(|item| strings(item, query)).sum(),
+        Value::String(text) => matcher.hit(text),
+        Value::Array(items) => items.iter().map(|item| strings(item, matcher)).sum(),
+        Value::Object(object) => object.values().map(|item| strings(item, matcher)).sum(),
         _ => 0,
     }
 }

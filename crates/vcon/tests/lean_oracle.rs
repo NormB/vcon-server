@@ -7,229 +7,130 @@
 //! output is committed as `formal/lean/vectors/core-05.jsonl`; CI builds the
 //! model, runs the executable again and fails when the file differs.
 //!
-//! This test gives each vector to [`vcon::read::inspect`] and compares the
-//! two verdicts. The model and the reader were written apart from the same
-//! text, so where they differ one of them is wrong against the draft, or
-//! one of them does not cover the rule. Every such difference is listed in
-//! [`DISAGREEMENTS`], by rule id, and the test fails:
+//! The reader states the same rules, under the same ids, in
+//! [`vcon::rules`]. The two were written apart from the same text, so where
+//! they differ one of them is wrong against the draft. This test gives each
+//! vector to both ends of the reader:
 //!
-//! - when the two differ on a rule that is not listed,
-//! - when the reader starts to refuse what a listed rule forbids, so that
-//!   the entry is removed with the change that closes the gap, and
-//! - when no vector shows a listed difference any more.
+//! - [`vcon::rules::violations`] must name, of the model's rules, exactly
+//!   the ones the model says the vector breaks, and the first of them must
+//!   be the model's first;
+//! - [`vcon::read::inspect`] must tell the form the model tells, and must
+//!   take the vector when it breaks no rule and refuse it when it breaks
+//!   one.
+//!
+//! What is left of a difference is in [`DISAGREEMENTS`]: the rules the
+//! reader has and the model does not, each with the reason, and the one
+//! rule of the model that `inspect` does not refuse for. The test fails
+//! when the two differ on anything else, and when a listed entry no longer
+//! describes the reader.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::Value;
 use vcon::read::{Limits, Rejection, inspect};
+use vcon::rules::{Version, rules, violations};
 
 /// Why the reader and the model differ on a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
-    /// The draft states the rule and the reader does not check it yet: the
-    /// reader accepts what the model refuses. The second field of the entry
-    /// is the row of the -05 gap analysis that records it as missing. A
-    /// row named for a fourth-level section has that level after a colon
-    /// (`4.2.8:1` for the first subsection of 4.2.8), since the commit scan
-    /// reads four numbers joined by dots as an address.
-    ReaderLacks,
-    /// The reader refuses what the model accepts. The second field of the
-    /// entry says which of the two is right against the draft.
-    ReaderStricter,
+    /// The model has no such rule: it does not read what the rule is on.
+    /// The reader refuses what the model accepts, and the second field of
+    /// the entry says what the model leaves out.
+    ReaderOnly,
+    /// The model has the rule and [`violations`] reports it, but [`inspect`]
+    /// does not refuse a vCon that breaks it alone. The second field says
+    /// why.
+    InspectTakes,
 }
 
-/// Every rule on which the reader and the model differ today. The first
-/// field is the rule id the oracle prints, or, for the form of a body and
-/// for a refusal the model does not have, an id given by [`form_difference`]
-/// and [`stricter`].
+/// What the model leaves out, by the kind of thing.
+const SYNTAX: &str = "the model's String is any text; it has no syntax of a date, a uuid, a \
+                      DID, a media type, a hash or a URL";
+const CONTENT: &str = "the model does not read inline or external content: body, encoding, \
+                       url, content_hash, mediatype";
+const SCALAR: &str = "the model gives a type to the members that hold an index or an array \
+                      of objects, and to no other";
+const PARTY: &str = "the model reads no member of a Party Object";
+const REDACTION: &str = "the model reads neither redacted_strings nor the members of a \
+                         Redacted_segments Object";
+
+/// Every rule on which the reader and the model differ.
 const DISAGREEMENTS: &[(&str, &str, Side)] = &[
-    // The form (-05 section 6.4).
     (
-        "6.4-unsigned-marker",
-        "4-contain-one/R: the reader takes `uuid` alone as the unsigned marker; \
-         the model takes the six markers of section 6.4 only",
-        Side::ReaderLacks,
+        "4.1.1-present",
+        "a vCon with no `vcon` member is taken when it keeps the rest of the rules of 0.5.0 \
+         or of 0.4.0, so that what was written before the member was required still reads; \
+         the model, of 0.5.0 alone, refuses it",
+        Side::InspectTakes,
     ),
+    ("4.1.2-uuid-syntax", SYNTAX, Side::ReaderOnly),
     (
-        "6.4-sessions-events",
-        "6.4-forms: the reader does not take `sessions` or `events` as an unsigned marker",
-        Side::ReaderLacks,
-    ),
-    (
-        "6.4-one-form",
-        "6.4-forms: the reader reads a body with an unsigned marker and the signed or the \
-         encrypted pair as signed or encrypted; the model refuses it as ambiguous, the stricter reading",
-        Side::ReaderLacks,
-    ),
-    // The unsigned vCon, in the order of the draft.
-    ("4.1.1-present", "4.1.1-value/R", Side::ReaderLacks),
-    ("4.1.1-value", "4.1.1-value/R", Side::ReaderLacks),
-    ("4.1.3-type", "4.1.3-present", Side::ReaderLacks),
-    (
-        "4.1.3-critical-subset",
-        "4.1.3-critical-subset/R",
-        Side::ReaderLacks,
-    ),
-    ("4.1.5-type", "4.1.5-type", Side::ReaderLacks),
-    ("4.1.6-type", "2.2-date/R", Side::ReaderLacks),
-    ("4.1.8-exclusive", "4.1.8-exclusive/R", Side::ReaderLacks),
-    ("4.1.8-from-type", "4.1.8:1-type", Side::ReaderLacks),
-    ("4.1.8-from-hash", "4.1.8:1-hash", Side::ReaderLacks),
-    ("4.1.9-from-uuid", "4.1.9-ref", Side::ReaderLacks),
-    ("4.1.9-from-hash", "4.1.9:1-hash", Side::ReaderLacks),
-    ("4.1.8-renamed", "4-refer-prior", Side::ReaderLacks),
-    ("4.1.9-renamed", "4-refer-prior", Side::ReaderLacks),
-    (
-        "7.3.2-group-reserved",
-        "2.12 vCon `group`",
-        Side::ReaderLacks,
-    ),
-    ("4.1.10-type", "2.12 vCon `sessions`", Side::ReaderLacks),
-    ("4.1.11-type", "2.12 vCon `parties`", Side::ReaderLacks),
-    ("4.1.12-type", "2.12 vCon `events`", Side::ReaderLacks),
-    ("4.1.13-type", "2.12 vCon `dialog`", Side::ReaderLacks),
-    ("4.1.14-type", "2.12 vCon `analysis`", Side::ReaderLacks),
-    ("4.1.15-type", "2.12 vCon `attachments`", Side::ReaderLacks),
-    (
-        "4.1.10-session-must",
-        "4.1.10-session-must",
-        Side::ReaderLacks,
-    ),
-    ("4.2.3-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.2.4-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.2.6-type", "2.12 Session `sessions`", Side::ReaderLacks),
-    ("4.2.7-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.2.8-session", "4.2.8:1-session", Side::ReaderLacks),
-    ("4.2.8-type", "4.2.8:2-type", Side::ReaderLacks),
-    ("4.3.1-type", "4.3.1-type", Side::ReaderLacks),
-    ("4.3.2-time", "4.3.2-time", Side::ReaderLacks),
-    ("4.3.3-present", "4.3.3-present", Side::ReaderLacks),
-    ("4.3.3-single", "4.3.3-single", Side::ReaderLacks),
-    ("4.3.3-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.3.4-party", "4.3.4-party", Side::ReaderLacks),
-    ("4.3.4-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.3.5-dialog", "4.3.5-dialog", Side::ReaderLacks),
-    ("4.3.5-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.3.5-recording", "4.3.5-recording", Side::ReaderLacks),
-    ("4.3.6-present", "4.3.6-present", Side::ReaderLacks),
-    (
-        "4.3.7-contributors",
-        "4.3.7-contributors",
-        Side::ReaderLacks,
-    ),
-    ("4.3.7-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.3.8-button", "4.3.8-button", Side::ReaderLacks),
-    ("4.3.9-transferee", "4.3.9-transferee", Side::ReaderLacks),
-    ("4.3.9-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.3.10-target", "4.3.10-target", Side::ReaderLacks),
-    ("4.3.10-range", "2.2-uint/R", Side::ReaderLacks),
-    (
-        "4.3.11-consultation",
-        "4.3.11-consultation",
-        Side::ReaderLacks,
-    ),
-    ("4.3.11-range", "2.2-uint/R", Side::ReaderLacks),
-    (
-        "4.3.12-target-session",
-        "4.3.12-target-session",
-        Side::ReaderLacks,
-    ),
-    ("4.3.12-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.5.1-empty", "4.5.1-empty/R", Side::ReaderLacks),
-    ("4.5.1-type", "4.5.1-type/R", Side::ReaderLacks),
-    (
-        "4.5-removed-transfer",
-        "4.5-removed-transfer",
-        Side::ReaderLacks,
-    ),
-    ("4.5-removed-set", "4.5-removed-set", Side::ReaderLacks),
-    (
-        "4.5-removed-history",
-        "4.5-removed-history",
-        Side::ReaderLacks,
-    ),
-    (
-        "4.5-removed-originator",
-        "4.5-removed-originator",
-        Side::ReaderLacks,
-    ),
-    ("4.5.4-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.5.1-table5-x", "4.5.1:4-T5-X/R", Side::ReaderLacks),
-    ("4.5.8-must", "4.5.8/R", Side::ReaderLacks),
-    ("4.6.3-party", "4.6.3-party/R", Side::ReaderLacks),
-    ("4.6.3-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.6.4-either", "4.6.4-either/R", Side::ReaderLacks),
-    ("4.6.4-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.6.5-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.7.2-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.7.3-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.7.4-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.7.5-range", "2.2-uint/R", Side::ReaderLacks),
-    ("4.7.5-no-self", "4.7.5-no-self", Side::ReaderLacks),
-    ("4.7.8-vendor", "4.7.8-vendor/R", Side::ReaderLacks),
-    // Refusals the model does not have.
-    (
-        "4.1.2-uuid-syntax",
-        "the reader is right: it wants the RFC 9562 text form; to the model a uuid is any String",
-        Side::ReaderStricter,
+        "4.1.4-legacy-type",
+        "core-05 has no `must_support`, so the model does not read it; the reader reads it \
+         as `critical`, on purpose",
+        Side::ReaderOnly,
     ),
     (
         "4.1.4-legacy",
-        "4.1.4-legacy: the reader reads `must_support` as `critical`; -05 has no such \
-         member, so the model ignores it; the reader keeps it on purpose",
-        Side::ReaderStricter,
+        "core-05 has no `must_support`, so the model does not read it; the reader reads it \
+         as `critical`, on purpose",
+        Side::ReaderOnly,
     ),
+    ("4.1.5-date", SYNTAX, Side::ReaderOnly),
+    ("4.1.6-date", SYNTAX, Side::ReaderOnly),
+    ("4.1.7-type", SCALAR, Side::ReaderOnly),
+    ("4.1.16-type", REDACTION, Side::ReaderOnly),
+    (
+        "4.1.3-present",
+        "the model takes any token for a type, a disposition and an encoding; the reader \
+         wants `extensions` to name an extension when a token is not one the draft defines",
+        Side::ReaderOnly,
+    ),
+    ("4.2.1-date", SYNTAX, Side::ReaderOnly),
+    ("4.2.2-duration", SCALAR, Side::ReaderOnly),
+    ("4.2.5-session-id", SCALAR, Side::ReaderOnly),
+    ("4.2.8-description", SCALAR, Side::ReaderOnly),
+    ("4.3.2-date", SYNTAX, Side::ReaderOnly),
+    (
+        "4.3.6-range",
+        "the model does not count the channels of a recording",
+        Side::ReaderOnly,
+    ),
+    ("4.3.8-type", SCALAR, Side::ReaderOnly),
+    ("4.4-types", PARTY, Side::ReaderOnly),
+    ("4.4.6-did", PARTY, Side::ReaderOnly),
+    ("4.4.9-civic", PARTY, Side::ReaderOnly),
+    ("4.5.2-date", SYNTAX, Side::ReaderOnly),
+    ("4.5.3-duration", SCALAR, Side::ReaderOnly),
+    ("4.5.5-inline", CONTENT, Side::ReaderOnly),
+    ("4.5.9-session-id", SCALAR, Side::ReaderOnly),
+    ("4.5.12-type", REDACTION, Side::ReaderOnly),
+    ("4.5.12-members", REDACTION, Side::ReaderOnly),
+    ("4.5.12-date", SYNTAX, Side::ReaderOnly),
+    ("4.5.12-range", REDACTION, Side::ReaderOnly),
+    ("4.5-types", SCALAR, Side::ReaderOnly),
+    ("4.6.2-date", SYNTAX, Side::ReaderOnly),
+    ("4.6.6-inline", CONTENT, Side::ReaderOnly),
+    ("4.6-types", SCALAR, Side::ReaderOnly),
+    ("4.7-types", SCALAR, Side::ReaderOnly),
+    ("4.8.1-ref", REDACTION, Side::ReaderOnly),
+    ("4.8.1-unique", REDACTION, Side::ReaderOnly),
+    ("4.8-types", REDACTION, Side::ReaderOnly),
+    ("2.2-mediatype", SYNTAX, Side::ReaderOnly),
+    ("2.2-content-hash", SYNTAX, Side::ReaderOnly),
+    ("2.3.2-encoding", CONTENT, Side::ReaderOnly),
+    ("2.3.2-body", CONTENT, Side::ReaderOnly),
+    ("2.4-content-hash", CONTENT, Side::ReaderOnly),
+    ("2.4.1-https", SYNTAX, Side::ReaderOnly),
+    ("2.4.2-inline", CONTENT, Side::ReaderOnly),
 ];
 
-/// The rules of the model that the reader checks: a vector that breaks one
-/// is refused by both.
-const READER_CHECKS: &[&str] = &[
-    "4.1.2-present",
-    "4.1.2-type",
-    "4.1.4-type",
-    "2.5-critical-refuse",
-    "4.1.5-present",
-];
+/// The rule of the model that `inspect` does not refuse for.
+const VERSION_PRESENT: &str = "4.1.1-present";
 
 const LIMITS: Limits = Limits::new(1 << 20);
-
-/// What the reader makes of the form of a body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReaderForm {
-    None,
-    Ambiguous,
-    Found,
-}
-
-/// The id of the listed difference between the model's form and the
-/// reader's, `Ok(None)` when they agree, and `Err` when they differ in a way
-/// no entry describes.
-fn form_difference(model: &str, reader: ReaderForm) -> Result<Option<&'static str>, ()> {
-    match (model, reader) {
-        ("none", ReaderForm::None) | ("ambiguous", ReaderForm::Ambiguous) => Ok(None),
-        ("unsigned" | "signed" | "encrypted", ReaderForm::Found) => Ok(None),
-        ("none", ReaderForm::Found) => Ok(Some("6.4-unsigned-marker")),
-        ("unsigned", ReaderForm::None) => Ok(Some("6.4-sessions-events")),
-        ("ambiguous", ReaderForm::Found) => Ok(Some("6.4-one-form")),
-        _ => Err(()),
-    }
-}
-
-/// The id of the refusal the model does not have, when `refusal` is one.
-fn stricter(vcon: &Value, refusal: &Rejection) -> Option<&'static str> {
-    match refusal {
-        Rejection::BadUuid if vcon.get("uuid").is_some_and(Value::is_string) => {
-            Some("4.1.2-uuid-syntax")
-        }
-        Rejection::BadCritical | Rejection::UnsupportedCritical(_)
-            if vcon.get("must_support").is_some() =>
-        {
-            Some("4.1.4-legacy")
-        }
-        _ => None,
-    }
-}
 
 /// The text of the vCon of one line of the vector file, byte for byte as the
 /// oracle printed it. `"vcon"` is the last member of the line's object, and
@@ -249,6 +150,11 @@ fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The first few of `items`, for a failure message.
+fn first_few(items: &[String]) -> &[String] {
+    &items[..items.len().min(10)]
+}
+
 #[test]
 fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
     let path =
@@ -259,38 +165,53 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         serde_json::from_str(lines.next().expect("a header line")).expect("the header is JSON");
     let supported: BTreeSet<String> = strings(&header["supported"]).into_iter().collect();
     let model_rules = strings(&header["rules"]);
+    let in_model = |rule: &str| model_rules.iter().any(|r| r == rule);
 
-    let listed: BTreeMap<&str, Side> = DISAGREEMENTS
+    // Every rule of the reader is a rule of the model, in the model's
+    // order, or is listed as the reader's own; and nothing else is listed.
+    let reader_rules: Vec<&str> = rules(Version::V0_5_0)
         .iter()
-        .map(|(id, _, side)| (*id, *side))
+        .map(|rule| rule.id())
+        .collect();
+    let shared: Vec<&str> = reader_rules
+        .iter()
+        .copied()
+        .filter(|rule| in_model(rule))
         .collect();
     assert_eq!(
-        listed.len(),
-        DISAGREEMENTS.len(),
-        "a rule id is listed twice in DISAGREEMENTS"
+        shared, model_rules,
+        "the reader states every rule of the model, under its id and in its order"
     );
-    // Every rule of the model is on exactly one side: the reader checks it,
-    // or it is listed. A rule added to the model has to be placed.
-    for rule in &model_rules {
-        let checked = READER_CHECKS.contains(&rule.as_str());
-        let lacking = listed.get(rule.as_str()) == Some(&Side::ReaderLacks);
-        assert!(
-            checked != lacking,
-            "model rule {rule} must be in READER_CHECKS or in DISAGREEMENTS as ReaderLacks, not both"
-        );
-    }
-    for rule in READER_CHECKS {
-        assert!(
-            model_rules.iter().any(|r| r == rule),
-            "READER_CHECKS names {rule}, which is not a rule of the model"
-        );
-    }
+    let own: Vec<&str> = reader_rules
+        .iter()
+        .copied()
+        .filter(|rule| !in_model(rule))
+        .collect();
+    let listed_own: Vec<&str> = DISAGREEMENTS
+        .iter()
+        .filter(|(_, _, side)| *side == Side::ReaderOnly)
+        .map(|(id, _, _)| *id)
+        .collect();
+    assert_eq!(
+        own, listed_own,
+        "DISAGREEMENTS lists the rules the reader has and the model does not, in the reader's order"
+    );
+    let taken: Vec<&str> = DISAGREEMENTS
+        .iter()
+        .filter(|(_, _, side)| *side == Side::InspectTakes)
+        .map(|(id, _, _)| *id)
+        .collect();
+    assert_eq!(
+        taken,
+        [VERSION_PRESENT],
+        "inspect takes a vCon that breaks one rule of the model, and no other"
+    );
 
     let mut count = 0usize;
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut differ: Vec<String> = Vec::new();
     let mut refused_for: BTreeSet<String> = BTreeSet::new();
-    let mut unlisted: Vec<String> = Vec::new();
-    let mut now_refused: BTreeSet<String> = BTreeSet::new();
+    let mut taken_without_version = 0usize;
+    let mut own_seen: BTreeSet<&str> = BTreeSet::new();
 
     for line in lines {
         count += 1;
@@ -299,77 +220,79 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         let model_form = vector["form"].as_str().expect("a form");
         let verdict = vector["verdict"].as_str().expect("a verdict");
         let broken = strings(&vector["rules"]);
-        let vcon = &vector["vcon"];
 
         let read = inspect(vcon_text(line).as_bytes(), None, &LIMITS, &supported);
         let reader_form = match &read {
-            Err(Rejection::NoForm) => ReaderForm::None,
-            Err(Rejection::AmbiguousForm) => ReaderForm::Ambiguous,
-            _ => ReaderForm::Found,
+            Err(Rejection::NoForm) => "none",
+            Err(Rejection::AmbiguousForm) => "ambiguous",
+            Ok(found) => found.form.as_str(),
+            // A refusal past the form: the form was told, and only an
+            // unsigned vCon or a signed one is read further.
+            Err(_) => model_form,
         };
-        match form_difference(model_form, reader_form) {
-            Ok(None) => {}
-            Ok(Some(difference)) => {
-                seen.insert(difference);
-                continue;
-            }
-            Err(()) => {
-                unlisted.push(format!(
-                    "vector {id}: the model's form is {model_form}, the reader's {reader_form:?}"
-                ));
-                continue;
-            }
+        if reader_form != model_form {
+            differ.push(format!(
+                "vector {id}: the model's form is {model_form}, the reader's {reader_form}"
+            ));
+            continue;
         }
         if model_form != "unsigned" {
-            // The model reads no signed or encrypted content, and both took
-            // a body with no form, or with two, as such.
+            // The model reads no signed or encrypted content.
             continue;
         }
 
-        let extra = read
-            .as_ref()
-            .err()
-            .and_then(|refusal| stricter(vcon, refusal));
-        match (verdict, &read) {
-            ("valid", Ok(_)) => {}
-            ("valid", Err(refusal)) => match extra {
-                Some(difference) => {
-                    seen.insert(difference);
-                }
-                None => unlisted.push(format!(
-                    "vector {id}: the model accepts it, the reader refuses it as {refusal:?}"
-                )),
-            },
-            ("invalid", _) => {
-                let reader_should_refuse = broken
-                    .iter()
-                    .any(|rule| listed.get(rule.as_str()) != Some(&Side::ReaderLacks));
-                match (reader_should_refuse, &read) {
-                    (true, Err(_)) => refused_for.extend(broken.iter().cloned()),
-                    (true, Ok(_)) => unlisted.push(format!(
-                        "vector {id}: the reader accepts it, the model refuses it for {broken:?}"
-                    )),
-                    (false, Ok(_)) => {
-                        for rule in &broken {
-                            let (listed_id, _) = listed
-                                .get_key_value(rule.as_str())
-                                .expect("every broken rule is listed here");
-                            seen.insert(listed_id);
-                        }
-                    }
-                    (false, Err(_)) => match extra {
-                        Some(difference) => {
-                            seen.insert(difference);
-                        }
-                        None => {
-                            now_refused.insert(format!("{broken:?}"));
-                        }
-                    },
-                }
-            }
-            (other, _) => {
-                panic!("vector {id} has the verdict {other}, which this test does not know")
-            }
+        let Value::Object(vcon) = &vector["vcon"] else {
+            panic!("vector {id} is not an object")
+        };
+        let found = violations(vcon, Version::V0_5_0, &supported);
+        let of_model: Vec<&str> = found
+            .iter()
+            .map(|v| v.rule)
+            .filter(|rule| in_model(rule))
+            .collect();
+        own_seen.extend(found.iter().map(|v| v.rule).filter(|rule| !in_model(rule)));
+        if of_model != broken {
+            differ.push(format!(
+                "vector {id}: the model says it breaks {broken:?}, the reader {of_model:?}"
+            ));
+            continue;
+        }
+        match (verdict, broken.is_empty()) {
+            ("valid", true) | ("invalid", false) => {}
+            _ => panic!("vector {id} has the verdict {verdict} and breaks {broken:?}"),
+        }
+        if vector["rule"].as_str() != broken.first().map(String::as_str) {
+            panic!("vector {id}: the model's first rule is not the first of its rules");
+        }
+
+        // inspect holds a vCon to the version it names. Every vector that
+        // names one names 0.5.0 or what is no version; one that names none
+        // is taken when all it breaks, of 0.5.0 or of 0.4.0, is the rule
+        // that requires the member.
+        let only_version = |version| {
+            violations(vcon, version, &supported)
+                .iter()
+                .all(|v| v.rule == VERSION_PRESENT)
+        };
+        let expected = if vcon.contains_key("vcon") {
+            found.is_empty()
+        } else {
+            only_version(Version::V0_5_0) || only_version(Version::V0_4_0)
+        };
+        if read.is_ok() != expected {
+            differ.push(format!(
+                "vector {id}: the reader's rules say {}, inspect says {read:?}",
+                if expected { "take it" } else { "refuse it" }
+            ));
+            continue;
+        }
+        match (&read, of_model.as_slice()) {
+            (Ok(_), []) => {}
+            (Ok(_), [VERSION_PRESENT]) => taken_without_version += 1,
+            (Ok(_), _) => differ.push(format!(
+                "vector {id}: inspect takes it, the model refuses it for {broken:?}"
+            )),
+            (Err(_), _) => refused_for.extend(broken.iter().cloned()),
         }
     }
 
@@ -380,32 +303,31 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
     );
     assert!(count >= 3000, "the vector file holds only {count} vectors");
     assert!(
-        unlisted.is_empty(),
+        differ.is_empty(),
         "the reader and the model differ where DISAGREEMENTS lists nothing ({} vectors); \
          the first: {:?}",
-        unlisted.len(),
-        &unlisted[..unlisted.len().min(10)]
+        differ.len(),
+        first_few(&differ)
     );
     assert!(
-        now_refused.is_empty(),
-        "the reader now refuses vectors that break only listed rules; remove from DISAGREEMENTS \
-         the rule it now checks, among: {now_refused:?}"
+        taken_without_version > 0,
+        "no vector without a vcon member was taken; remove {VERSION_PRESENT} from DISAGREEMENTS"
     );
-    let stale: Vec<&str> = DISAGREEMENTS
+    // Every rule of the model but the one inspect takes is shown to refuse:
+    // some vector that breaks it was refused.
+    let unproved: Vec<&String> = model_rules
         .iter()
-        .map(|(id, _, _)| *id)
-        .filter(|id| !seen.contains(id))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "no vector shows these listed differences any more; remove them from DISAGREEMENTS: {stale:?}"
-    );
-    let unproved: Vec<&&str> = READER_CHECKS
-        .iter()
-        .filter(|rule| !refused_for.contains(**rule))
+        .filter(|rule| *rule != VERSION_PRESENT && !refused_for.contains(*rule))
         .collect();
     assert!(
         unproved.is_empty(),
         "no vector that breaks these rules was refused by the reader: {unproved:?}"
+    );
+    // The model's own vectors hold a hash that is no hash (`sha512-x`), so
+    // the reader's rule on its syntax is seen; this guards the count of the
+    // reader's own rules above against a table that is never consulted.
+    assert!(
+        own_seen.contains("2.2-content-hash"),
+        "the reader's own rules are run on the vectors: {own_seen:?}"
     );
 }

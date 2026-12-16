@@ -11,18 +11,24 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::Form;
-use crate::critical::check_critical;
-use crate::form::form_of;
+use crate::form::{form_of, stored_form_of};
 use crate::gzip::inflate;
-use crate::identity::{parse_uuid_text, unsigned_identity};
+use crate::identity::parse_uuid_text;
 use crate::jose::{Profile, Syntax, check_signature};
 use crate::json::parse_object;
 use crate::read::{MAX_SIGNED_LAYERS, Rejection};
 
 /// Returns the uuid of the vCon inside a signed body, once every layer's
 /// Signature Objects are checked by the rules of the version the vCon is
-/// written in ([`crate::jose`]), the uuid is checked against the `uuid` in
-/// every layer's headers, and its `critical` against `supported`.
+/// written in ([`crate::jose`]), the vCon is held to the rules of that
+/// version as an unsigned one is ([`crate::rules`]), for a reader that
+/// supports the extensions `supported`, and the uuid is checked against
+/// the `uuid` in every layer's headers.
+///
+/// A vCon that names no version keeps the rules of one version in both its
+/// signatures and its body: signatures that only core-05 allows around a
+/// body that only core-04 allows are refused, for the rule of core-04 the
+/// signatures break, and the other way round.
 pub(crate) fn signed_identity(
     object: &Map<String, Value>,
     budget: &mut u64,
@@ -30,12 +36,18 @@ pub(crate) fn signed_identity(
 ) -> Result<Uuid, Rejection> {
     let mut header_uuids = Vec::new();
     let mut profile = Profile::default();
-    let inner = innermost(object, budget, |layer| {
+    let inner = innermost(object, budget, form_of, |layer| {
         check_signatures(layer, &mut profile, &mut header_uuids)
     })?;
-    profile.judge(Syntax::of(&inner))?;
-    let uuid = unsigned_identity(&inner)?;
-    check_critical(&inner, supported)?;
+    let syntax = Syntax::of(&inner);
+    let one_version = profile.one_version();
+    profile.judge(syntax)?;
+    let uuid = crate::rules::accept(&inner, supported)?;
+    if let (Syntax::Undeclared, Some((version, broken_in_the_other))) = (syntax, one_version)
+        && !crate::rules::keeps(&inner, supported, version)
+    {
+        return Err(broken_in_the_other);
+    }
     for header_uuid in &header_uuids {
         match header_uuid {
             Value::String(text) if parse_uuid_text(text) == Ok(uuid) => {}
@@ -46,14 +58,15 @@ pub(crate) fn signed_identity(
 }
 
 /// Returns the unsigned vCon inside a signed body that was stored. Its
-/// signatures and their headers are not read: they were checked as the
-/// release that stored the body checked them, and a body is not refused
-/// after it is stored.
+/// signatures and their headers are not read, and the form of each payload
+/// is told as a stored vCon's is: they were checked as the release that
+/// stored the body checked them, and a body is not refused after it is
+/// stored.
 pub(crate) fn stored_vcon(
     object: &Map<String, Value>,
     budget: &mut u64,
 ) -> Result<Map<String, Value>, Rejection> {
-    innermost(object, budget, |_| Ok(()))
+    innermost(object, budget, stored_form_of, |_| Ok(()))
 }
 
 /// Returns the unsigned vCon inside a signed body, opening nested JWS
@@ -61,10 +74,13 @@ pub(crate) fn stored_vcon(
 /// the depth; past [`MAX_SIGNED_LAYERS`] the body is too deep. Each layer
 /// is given to `check` before its payload is read, the outermost first.
 /// `budget` is what is left of the inflation limit and shrinks with every
-/// gzip layer, so all layers together stay within one limit.
+/// gzip layer, so all layers together stay within one limit. `form_of`
+/// tells the form of each payload: as a received vCon's is told, or as a
+/// stored one's.
 fn innermost(
     object: &Map<String, Value>,
     budget: &mut u64,
+    form_of: fn(&Map<String, Value>) -> Result<Form, Rejection>,
     mut check: impl FnMut(&Map<String, Value>) -> Result<(), Rejection>,
 ) -> Result<Map<String, Value>, Rejection> {
     check(object)?;
@@ -521,13 +537,16 @@ mod tests {
 
     #[test]
     fn checks_the_inner_vcon_like_an_unsigned_one() {
-        let no_uuid = json!({"created_at": "x", "parties": []});
+        let no_uuid = json!({"created_at": "2026-10-23T00:00:00Z", "parties": []});
         assert_eq!(
             run(&sign(&no_uuid, json!({})), LIMIT, &[]),
             Err(Rejection::MissingUuid),
             "a signed vCon's payload needs a uuid as an unsigned vCon does"
         );
-        let critical = json!({"uuid": ID, "created_at": "x", "critical": ["x"]});
+        let critical = json!({
+            "uuid": ID, "created_at": "2026-10-23T00:00:00Z", "parties": [],
+            "extensions": ["x"], "critical": ["x"]
+        });
         assert_eq!(
             run(&sign(&critical, json!({})), LIMIT, &[]),
             Err(Rejection::UnsupportedCritical(vec!["x".to_owned()])),
@@ -538,6 +557,17 @@ mod tests {
             Ok(id()),
             "the same payload passes once the caller supports x"
         );
+        let dangling = json!({
+            "vcon": "0.5.0", "uuid": ID, "created_at": "2026-10-23T00:00:00Z",
+            "parties": [], "sessions": [{"originator": 0}]
+        });
+        assert!(
+            matches!(
+                run(&sign(&dangling, json!({})), LIMIT, &[]),
+                Err(Rejection::Rule(broken)) if broken.rule == "4.2.4-range"
+            ),
+            "the payload is held to the rules of its version: an originator that names no party"
+        );
         let dup = jws(b64(br#"{"uuid": "a", "uuid": "b"}"#), json!({}));
         assert_eq!(
             run(&dup, LIMIT, &[]),
@@ -546,9 +576,69 @@ mod tests {
         );
     }
 
+    /// A vCon that names no version is of one version in both its
+    /// signatures and its body.
+    #[test]
+    fn a_vcon_that_names_no_version_is_held_to_one_in_signatures_and_body() {
+        const AT: &str = "2026-10-23T00:00:00Z";
+        // A text dialog with no session: core-04 allows it, core-05 does not.
+        let mut of_04 = unsigned();
+        of_04["parties"] = json!([{"name": "Alice Example"}]);
+        of_04["dialog"] = json!([{
+            "type": "text", "start": AT, "parties": 0,
+            "mediatype": "text/plain", "encoding": "none", "body": "hello"
+        }]);
+        // An empty Dialog Object in a session: core-05 allows it, and
+        // core-04 asks every dialog for its type.
+        let mut of_05 = unsigned();
+        of_05["parties"] = json!([{"name": "Alice Example"}]);
+        of_05["sessions"] = json!([{"start": AT, "parties": [0], "dialog": [0]}]);
+        of_05["dialog"] = json!([{}]);
+        // No `protected` member: core-05 asks for that of an empty
+        // protected header, and core-04 asks for the member.
+        let as_05 = json!({"header": {"alg": "RS256", "x5c": ["Yw=="]}, "signature": "cw"});
+        let as_04 = json!({
+            "header": {"alg": "RS256", "x5c": ["Yw=="]},
+            "protected": b64(b"{}"),
+            "signature": "cw"
+        });
+        let signed = |vcon: &Value, entry: &Value| json!({"payload": b64(vcon.to_string().as_bytes()), "signatures": [entry]});
+        assert_eq!(
+            run(&signed(&of_04, &as_04), LIMIT, &[]),
+            Ok(id()),
+            "core-04 in both"
+        );
+        assert_eq!(
+            run(&signed(&of_05, &as_05), LIMIT, &[]),
+            Ok(id()),
+            "core-05 in both"
+        );
+        assert_eq!(
+            run(&signed(&of_04, &as_05), LIMIT, &[]),
+            Err(Rejection::BadJws),
+            "a body of core-04 alone under signatures of core-05 alone"
+        );
+        assert_eq!(
+            run(&signed(&of_05, &as_04), LIMIT, &[]),
+            Err(Rejection::BadJws),
+            "a body of core-05 alone under signatures of core-04 alone"
+        );
+        assert_eq!(
+            run(&signed(&unsigned(), &as_05), LIMIT, &[]),
+            Ok(id()),
+            "a body both drafts allow under signatures of core-05 alone"
+        );
+        assert_eq!(
+            run(&signed(&unsigned(), &as_04), LIMIT, &[]),
+            Ok(id()),
+            "a body both drafts allow under signatures of core-04 alone"
+        );
+    }
+
     #[test]
     fn all_layers_share_one_inflation_budget() {
-        let padded = json!({"uuid": ID, "created_at": "x", "pad": " ".repeat(3000)});
+        let mut padded = unsigned();
+        padded["pad"] = json!(" ".repeat(3000));
         let inner = jws(b64(&gz(padded.to_string().as_bytes())), json!({}));
         let outer = jws(b64(&gz(inner.to_string().as_bytes())), json!({}));
         let inner_size = padded.to_string().len() as u64;

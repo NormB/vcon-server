@@ -86,13 +86,16 @@ whose `critical` lists one. Each entry of `vectors` has these members:
 | `expect` | `accept` or `refuse` |
 | `form` | For a vector to accept: `unsigned`, `signed` or `encrypted` |
 | `problem` | For a vector to refuse: the problem type vcon-server answers with |
+| `rule` | For a vector that breaks a rule of its draft: the rule's id, which vcon-server answers in the problem's `rule` |
 | `jose_defect` | When `true`, the vector breaks a rule of JWS or JWE itself, so a JOSE library refuses it too |
 | `note` | What a reader may do otherwise and still conform, or how the vector reads the draft |
 
 A `problem` names one of vcon-server's
 [problem types](@/problems/_index.md). Another
 implementation maps them to its own errors. A vector to refuse with no
-`problem` is one that vcon-server does not refuse yet.
+`problem` is one that vcon-server does not refuse yet. A `rule` is the id
+of a rule of the [vcon library](@/docs/library.md): the section of the
+draft that states it, and a word, such as `4.3.8-button`.
 
 A `section` has at most three numbers. Core-05 has subsections one level
 deeper, such as the Redacted_from Object under `redacted_from`. A vector
@@ -127,6 +130,7 @@ its section.
 | `unsigned-dialog-inline-recording` | 2.3 | MUST | stored |
 | `unsigned-dialog-external` | 2.4 | MUST | stored |
 | `unsigned-content-hash-array` | 2.4.2 | MAY (inferred) | stored |
+| `unsigned-inline-content-hash` | 2.4.2 | MAY (inferred) | stored |
 | `unsigned-dialog-incomplete` | 4.5.8 | MUST | stored |
 | `unsigned-party-did` | 4.4.6 | MUST | stored |
 | `unsigned-events-party-and-key` | 4.3.1 | MUST | stored |
@@ -140,6 +144,8 @@ its section.
 | `unsigned-amended-from-url` | 4.1.9 | MUST | stored |
 | `unsigned-redacted-strings` | 4.1.16 | MUST | stored |
 | `unsigned-redacted-ref-literal` | 4.1.16 | MUST | stored |
+| `unsigned-redacted-ref-inside-string` | 4.1.16 | MUST | stored |
+| `unsigned-redacted-string-other-type` | 4.8.2 | MAY | stored |
 | `unsigned-redacted-segments` | 4.5.12 | SHOULD | stored |
 | `unsigned-attachment-by-session` | 4.6.4 | MUST | stored |
 | `unsigned-attachment-by-dialog` | 4.6.4 | MUST | stored |
@@ -169,7 +175,7 @@ its section.
 | `missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `critical-unsupported` | 4.1.4 | MUST | refused, `unsupported-extension` |
 | `critical-not-names` | 4.1.4 | MUST | refused, `bad-critical` |
-| `no-form` | 6.4 | SHOULD | refused |
+| `no-form` | 6.4 | SHOULD | refused, `no-form` |
 | `signed-and-encrypted` | 6.4 | SHOULD (inferred) | refused, `ambiguous-form` |
 | `not-an-object` | 3 | MUST (inferred) | refused, `not-json` |
 | `not-json` | 3 | MUST (inferred) | refused, `not-json` |
@@ -180,60 +186,70 @@ its section.
 | `signed-vcon-missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `encrypted-without-uuid` | 6.3.1 | SHOULD | refused, `missing-uuid` |
 | `encrypted-uuid-not-a-uuid` | 6.3.1 | SHOULD (inferred) | refused, `bad-uuid` |
-| `created-at-not-a-date` | 2.2 | MUST | refused |
-| `updated-at-not-a-date` | 2.2 | MUST | refused |
-| `version-not-0-5-0` | 4.1.1 | MUST | refused |
-| `critical-not-in-extensions` | 4.1.3 | MUST | refused |
-| `redacted-from-and-amended-from` | 4.1.8 | MUST (inferred) | refused |
-| `redacted-from-url-without-content-hash` | 4.1.8 | MUST | refused |
-| `amended-from-url-without-content-hash` | 4.1.9 | MUST | refused |
-| `party-did-not-a-did` | 4.4.6 | MUST | refused |
-| `dialog-without-session` | 4.1.10 | MUST | refused |
-| `events-without-session` | 4.1.10 | MUST | refused |
-| `session-reference-without-session` | 4.2.8 | MUST | refused |
-| `signed-vcon-dialog-without-session` | 4.1.10 | MUST | refused |
-| `event-without-time` | 4.3.2 | MUST | refused |
-| `event-without-type` | 4.3.1 | MUST | refused |
-| `event-join-without-party` | 4.3.4 | MUST | refused |
-| `event-join-without-sessions` | 4.3.3 | MUST | refused |
-| `event-join-with-button` | 4.3.8 | MUST NOT | refused |
-| `event-keydown-without-button` | 4.3.8 | MUST | refused |
-| `event-join-with-channel` | 4.3.6 | MUST NOT | refused |
-| `event-join-with-contributors` | 4.3.7 | MUST NOT | refused |
-| `event-transfer-sessions-array` | 4.3.3 | MUST | refused |
-| `event-transfer-without-transferee` | 4.3.9 | MUST | refused |
-| `event-transfer-without-transfer-target` | 4.3.10 | MUST | refused |
-| `event-consultation-start-without-consultation` | 4.3.11 | MUST | refused |
-| `event-blind-transfer-with-consultation` | 4.3.11 | MUST NOT | refused |
-| `event-blind-transfer-without-target-session` | 4.3.1 | MUST | refused |
-| `event-consultation-start-with-target-session` | 4.3.1 | MUST NOT | refused |
-| `event-channel-contributors-with-party` | 4.3.4 | MUST NOT | refused |
-| `event-channel-contributors-with-sessions` | 4.3.3 | MUST NOT | refused |
-| `event-channel-contributors-without-dialog` | 4.3.5 | MUST | refused |
-| `event-channel-contributors-on-text-dialog` | 4.3.5 | MUST | refused |
-| `event-channel-contributors-without-channel` | 4.3.6 | MUST | refused |
-| `event-channel-contributors-channel-out-of-range` | 4.3.6 | MUST | refused |
-| `event-channel-contributors-channel-on-single-channel` | 4.3.6 | MUST | refused |
-| `dialog-without-type` | 4.5.1 | MUST | refused |
-| `dialog-incomplete-without-disposition` | 4.5.8 | MUST | refused |
-| `dialog-incomplete-with-mediatype` | 4.5.5 | MUST NOT | refused |
-| `dialog-incomplete-with-filename` | 4.5.6 | MUST NOT | refused |
-| `dialog-incomplete-with-message-id` | 4.5.11 | MUST NOT | refused |
-| `dialog-incomplete-with-body` | 4.5.7 | MUST NOT | refused |
-| `dialog-inline-without-encoding` | 2.3.2 | MUST | refused |
-| `dialog-inline-without-mediatype` | 4.5.5 | MUST | refused |
-| `dialog-url-without-content-hash` | 2.4 | MUST | refused |
-| `dialog-url-not-https` | 2.4.1 | MUST | refused |
-| `content-hash-uppercase-algorithm` | 2.2 | MUST | refused |
-| `content-hash-without-hyphen` | 2.2 | MUST | refused |
-| `mediatype-not-type-subtype` | 2.2 | MUST | refused |
-| `attachment-without-party` | 4.6.3 | MUST | refused |
-| `attachment-without-dialog-or-session` | 4.6.4 | MUST | refused |
-| `attachment-inline-without-mediatype` | 4.6.6 | MUST | refused |
-| `analysis-references-itself` | 4.7.5 | MUST NOT | refused |
-| `redacted-string-ref-zero` | 4.8.1 | MUST (inferred) | refused |
-| `redacted-string-ref-too-large` | 4.8.1 | MUST (inferred) | refused |
-| `redacted-string-without-ref` | 4.8.1 | MUST | refused |
+| `created-at-not-a-date` | 2.2 | MUST | refused, `bad-date` |
+| `updated-at-not-a-date` | 2.2 | MUST | refused, `bad-date` |
+| `version-not-0-5-0` | 4.1.1 | MUST | refused, `bad-version` |
+| `critical-not-in-extensions` | 4.1.3 | MUST | refused, `bad-extensions` |
+| `redacted-from-and-amended-from` | 4.1.8 | MUST (inferred) | refused, `bad-prior-version` |
+| `redacted-from-url-without-content-hash` | 4.1.8 | MUST | refused, `bad-prior-version` |
+| `amended-from-url-without-content-hash` | 4.1.9 | MUST | refused, `bad-prior-version` |
+| `party-did-not-a-did` | 4.4.6 | MUST | refused, `bad-party` |
+| `dialog-without-session` | 4.1.10 | MUST | refused, `missing-session` |
+| `events-without-session` | 4.1.10 | MUST | refused, `missing-session` |
+| `session-reference-without-session` | 4.2.8 | MUST | refused, `bad-session` |
+| `signed-vcon-dialog-without-session` | 4.1.10 | MUST | refused, `missing-session` |
+| `event-without-time` | 4.3.2 | MUST | refused, `bad-event` |
+| `event-without-type` | 4.3.1 | MUST | refused, `bad-event` |
+| `event-join-without-party` | 4.3.4 | MUST | refused, `bad-event` |
+| `event-join-without-sessions` | 4.3.3 | MUST | refused, `bad-event` |
+| `event-join-with-button` | 4.3.8 | MUST NOT | refused, `bad-event` |
+| `event-keydown-without-button` | 4.3.8 | MUST | refused, `bad-event` |
+| `event-join-with-channel` | 4.3.6 | MUST NOT | refused, `bad-event` |
+| `event-join-with-contributors` | 4.3.7 | MUST NOT | refused, `bad-event` |
+| `event-transfer-sessions-array` | 4.3.3 | MUST | refused, `bad-event` |
+| `event-transfer-without-transferee` | 4.3.9 | MUST | refused, `bad-event` |
+| `event-transfer-without-transfer-target` | 4.3.10 | MUST | refused, `bad-event` |
+| `event-consultation-start-without-consultation` | 4.3.11 | MUST | refused, `bad-event` |
+| `event-blind-transfer-with-consultation` | 4.3.11 | MUST NOT | refused, `bad-event` |
+| `event-blind-transfer-without-target-session` | 4.3.1 | MUST | refused, `bad-event` |
+| `event-consultation-start-with-target-session` | 4.3.1 | MUST NOT | refused, `bad-event` |
+| `event-channel-contributors-with-party` | 4.3.4 | MUST NOT | refused, `bad-event` |
+| `event-channel-contributors-with-sessions` | 4.3.3 | MUST NOT | refused, `bad-event` |
+| `event-channel-contributors-without-dialog` | 4.3.5 | MUST | refused, `bad-event` |
+| `event-channel-contributors-on-text-dialog` | 4.3.5 | MUST | refused, `bad-event` |
+| `event-channel-contributors-without-channel` | 4.3.6 | MUST | refused, `bad-event` |
+| `event-channel-contributors-channel-out-of-range` | 4.3.6 | MUST | refused, `bad-event` |
+| `event-channel-contributors-channel-on-single-channel` | 4.3.6 | MUST | refused, `bad-event` |
+| `dialog-without-type` | 4.5.1 | MUST | refused, `bad-dialog` |
+| `dialog-incomplete-without-disposition` | 4.5.8 | MUST | refused, `bad-dialog` |
+| `dialog-incomplete-with-mediatype` | 4.5.5 | MUST NOT | refused, `bad-dialog` |
+| `dialog-incomplete-with-filename` | 4.5.6 | MUST NOT | refused, `bad-dialog` |
+| `dialog-incomplete-with-message-id` | 4.5.11 | MUST NOT | refused, `bad-dialog` |
+| `dialog-incomplete-with-body` | 4.5.7 | MUST NOT | refused, `bad-dialog` |
+| `dialog-inline-without-encoding` | 2.3.2 | MUST | refused, `bad-content` |
+| `dialog-inline-without-mediatype` | 4.5.5 | MUST | refused, `bad-dialog` |
+| `dialog-url-without-content-hash` | 2.4 | MUST | refused, `bad-content` |
+| `dialog-url-not-https` | 2.4.1 | MUST | refused, `bad-content` |
+| `inline-content-hash-mismatch` | 2.4.2 | MUST (inferred) | refused, `bad-content` |
+| `content-hash-uppercase-algorithm` | 2.2 | MUST | refused, `bad-content` |
+| `content-hash-without-hyphen` | 2.2 | MUST | refused, `bad-content` |
+| `mediatype-not-type-subtype` | 2.2 | MUST | refused, `bad-mediatype` |
+| `attachment-without-party` | 4.6.3 | MUST | refused, `bad-attachment` |
+| `attachment-without-dialog-or-session` | 4.6.4 | MUST | refused, `bad-attachment` |
+| `attachment-inline-without-mediatype` | 4.6.6 | MUST | refused, `bad-attachment` |
+| `analysis-references-itself` | 4.7.5 | MUST NOT | refused, `bad-analysis` |
+| `dialog-not-an-array` | 4.1.13 | MUST (inferred) | refused, `bad-member-type` |
+| `dialog-party-out-of-range` | 4.5.4 | MUST (inferred) | refused, `bad-index` |
+| `dialog-type-transfer` | 4.5.1 | MUST | refused, `not-in-version` |
+| `redacted-string-ref-zero` | 4.8.1 | MUST (inferred) | refused, `bad-redacted-string` |
+| `redacted-string-ref-too-large` | 4.8.1 | MUST (inferred) | refused, `bad-redacted-string` |
+| `redacted-string-without-ref` | 4.8.1 | MUST | refused, `bad-redacted-string` |
+| `redacted-strings-not-an-array` | 4.1.16 | MUST (inferred) | refused, `bad-redacted-string` |
+| `redacted-string-ref-not-a-number` | 4.8.1 | MUST | refused, `bad-redacted-string` |
+| `redacted-string-ref-twice` | 4.1.16 | MUST (inferred) | refused, `bad-redacted-string` |
+| `redacted-string-type-not-a-string` | 4.8.2 | MUST (inferred) | refused, `bad-redacted-string` |
+| `redacted-segment-without-end` | 4.5.12 | MUST | refused, `bad-dialog` |
+| `redacted-segment-party-out-of-range` | 4.5.12 | MUST (inferred) | refused, `bad-index` |
 | `signed-alg-none` | 6.2.2 | MUST NOT | refused, `alg-none` |
 | `signed-without-alg` | 6.2.2 | MUST | refused, `missing-algorithm` |
 | `signed-alg-in-both-headers` | 6.2.2 | MUST NOT | refused, `repeated-header-parameter` |
@@ -252,8 +268,8 @@ Four vectors test a SHOULD that this suite refuses: `no-form`,
 is this suite's choice, and their entries say so in `note`: a reader that
 takes them still conforms. vcon-server refuses an encrypted vCon with no
 unprotected `uuid`, or one that is not a uuid, which it cannot file, and a
-header `uuid` that differs
-from the vCon's. It stores `no-form`, as the last sections say.
+header `uuid` that differs from the vCon's. It refuses `no-form` too: a
+`uuid` alone marks no form.
 
 Two vectors are taken by this suite's choice: `encrypted-uuid-without-hyphens`
 and `encrypted-uuid-upper-case` write the unprotected `uuid` of an encrypted
@@ -264,14 +280,27 @@ more; vcon-server files both under the lower-case hyphenated uuid, as
 Where core-05 can be read in two ways, a vector takes the stricter one and
 its `note` says which:
 
-- `unsigned-redacted-strings` ends each string value with its reference.
-  The draft's regular expression ends with `$`, while its prose says a
-  reference is any substring.
+- `unsigned-redacted-ref-inside-string` has a reference in the middle of a
+  string value. The draft's regular expression ends with `$`, while its
+  prose says a reference is any substring; the `$` is taken for the end of
+  the digits. `unsigned-redacted-strings` ends each string value with its
+  reference, so it is one under either reading.
+- `redacted-string-ref-twice` gives two entries one `ref`. The draft says
+  a `ref` uniquely identifies its substring, and does not say what a
+  reader does with two.
+- `inline-content-hash-mismatch` has a `content_hash` beside an inline
+  `body` and no `url`, and the hash is of other bytes. The draft defines
+  the hash for a file at a `url` and is silent on one beside a body; a hash
+  that is there is taken to be of the body. No vector asks a reader to
+  fetch a `url` and compare.
 - `event-blind-transfer-without-target-session` and
   `event-consultation-start-with-target-session` follow Table 3. The
   section on `target_session` ends in the middle of its sentence.
 - `signed-empty-protected-present` has a `protected` member that encodes
   an empty object, which the draft says MUST be absent.
+- `dialog-type-transfer` says `"vcon": "0.5.0"` and has the `transfer`
+  dialog of core-04, which core-05 replaced with transfer events. The
+  draft does not say what a reader does with a removed type.
 
 ## The core-04 vectors
 
@@ -296,7 +325,7 @@ its `note` says which:
 | `missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `critical-unsupported` | 4.1.4 | MUST | refused, `unsupported-extension` |
 | `critical-not-names` | 4.1.4 | MUST | refused, `bad-critical` |
-| `no-form` | 5.4 | SHOULD | refused |
+| `no-form` | 5.4 | SHOULD | refused, `no-form` |
 | `signed-and-encrypted` | 5.4 | SHOULD | refused, `ambiguous-form` |
 | `not-an-object` | 3 | MUST (inferred) | refused, `not-json` |
 | `not-json` | 3 | MUST (inferred) | refused, `not-json` |
@@ -306,7 +335,7 @@ its `note` says which:
 | `signed-header-uuid-mismatch` | 5.2.2 | SHOULD | refused, `uuid-mismatch` |
 | `signed-vcon-missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `encrypted-without-uuid` | 5.3.1 | SHOULD | refused, `missing-uuid` |
-| `created-at-not-a-date` | 2.2 | MUST | refused |
+| `created-at-not-a-date` | 2.2 | MUST | refused, `bad-date` |
 | `signed-without-chain` | 5.2.2 | MUST | refused, `missing-chain` |
 
 Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
@@ -317,7 +346,8 @@ Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
 A test sends each vector of each suite to `POST /vcons` of a server, as its
 entry says. The server supports the extensions the suite's
 `supported_critical` names. A vector to accept must be stored (201). A
-vector to refuse must be refused 422 with the entry's problem type. The one
+vector to refuse must be refused 422 with the entry's problem type, and
+with the entry's `rule` when it has one. The one
 exception is a vector listed in the suite's `vcon-server.json`, which must
 still be stored. A gap therefore cannot be closed without the list
 changing, and a new refusal cannot go unnoticed. A second test reads each
@@ -355,83 +385,30 @@ implementation names its errors the same way.
 
 ## The work that closes the gaps
 
-vcon-server stores some vectors although the draft says they are invalid.
-Each suite's `vcon-server.json` lists them, and names for each the piece of
-work that makes the server refuse it:
+Each suite's `vcon-server.json` lists the vectors vcon-server stores
+although the draft says they are invalid, and names for each the piece of
+work that makes the server refuse it. Both lists are empty: the server
+refuses every invalid vector of both suites.
 
 | Work | What it adds |
 |---|---|
-| S3 | The reader checks that created_at and updated_at are RFC 3339 dates. |
-| S8 | The reader checks the members of a vCon against the draft its vcon member names. |
-| S11 | The reader checks redacted_strings and the references to its entries. |
 
-Each piece of work changes which vCons the server takes: a producer that
+A piece of work changes which vCons the server takes: a producer that
 sends such a vCon is answered 422 from the release that has the work. When
 it lands, its vectors leave the list and gain a `problem`.
 
 ## What vcon-server does not check yet of core-05
 
+Nothing in the suite: the server refuses every invalid vector of core-05,
+and the table has no row.
+
 | Vector | Section | Closed by | Why it is stored |
 |---|---|---|---|
-| `no-form` | 6.4 | S8 | A body with a uuid and created_at, but none of the members of a form, is stored as an unsigned vCon. |
-| `created-at-not-a-date` | 2.2 | S3 | created_at and updated_at are checked for presence only; their values are stored as sent. |
-| `updated-at-not-a-date` | 2.2 | S3 | created_at and updated_at are checked for presence only; their values are stored as sent. |
-| `version-not-0-5-0` | 4.1.1 | S8 | The vcon member is not read at ingest. |
-| `critical-not-in-extensions` | 4.1.3 | S8 | critical is checked for support only, not against extensions. |
-| `redacted-from-and-amended-from` | 4.1.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `redacted-from-url-without-content-hash` | 4.1.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `amended-from-url-without-content-hash` | 4.1.9 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `party-did-not-a-did` | 4.4.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-without-session` | 4.1.10 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `events-without-session` | 4.1.10 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `session-reference-without-session` | 4.2.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `signed-vcon-dialog-without-session` | 4.1.10 | S8 | The vCon in a signed payload is read for its uuid, created_at and critical only. |
-| `event-without-time` | 4.3.2 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-without-type` | 4.3.1 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-join-without-party` | 4.3.4 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-join-without-sessions` | 4.3.3 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-join-with-button` | 4.3.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-keydown-without-button` | 4.3.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-join-with-channel` | 4.3.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-join-with-contributors` | 4.3.7 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-transfer-sessions-array` | 4.3.3 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-transfer-without-transferee` | 4.3.9 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-transfer-without-transfer-target` | 4.3.10 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-consultation-start-without-consultation` | 4.3.11 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-blind-transfer-with-consultation` | 4.3.11 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-blind-transfer-without-target-session` | 4.3.1 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-consultation-start-with-target-session` | 4.3.1 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-with-party` | 4.3.4 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-with-sessions` | 4.3.3 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-without-dialog` | 4.3.5 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-on-text-dialog` | 4.3.5 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-without-channel` | 4.3.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-channel-out-of-range` | 4.3.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `event-channel-contributors-channel-on-single-channel` | 4.3.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-without-type` | 4.5.1 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-incomplete-without-disposition` | 4.5.8 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-incomplete-with-mediatype` | 4.5.5 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-incomplete-with-filename` | 4.5.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-incomplete-with-message-id` | 4.5.11 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-incomplete-with-body` | 4.5.7 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-inline-without-encoding` | 2.3.2 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-inline-without-mediatype` | 4.5.5 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-url-without-content-hash` | 2.4 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `dialog-url-not-https` | 2.4.1 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `content-hash-uppercase-algorithm` | 2.2 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `content-hash-without-hyphen` | 2.2 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `mediatype-not-type-subtype` | 2.2 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `attachment-without-party` | 4.6.3 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `attachment-without-dialog-or-session` | 4.6.4 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `attachment-inline-without-mediatype` | 4.6.6 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `analysis-references-itself` | 4.7.5 | S8 | The members of a vCon beyond uuid, created_at and critical are not read at ingest. |
-| `redacted-string-ref-zero` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
-| `redacted-string-ref-too-large` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
-| `redacted-string-without-ref` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
 
 ## What vcon-server does not check yet of core-04
 
+Nothing in the suite: the server refuses every invalid vector of core-04,
+and the table has no row.
+
 | Vector | Section | Closed by | Why it is stored |
 |---|---|---|---|
-| `created-at-not-a-date` | 2.2 | S3 | created_at is checked for presence only; its value is stored as sent. |
-| `no-form` | 5.4 | S8 | A body with a uuid and created_at, but none of the members of a form, is stored as an unsigned vCon. |

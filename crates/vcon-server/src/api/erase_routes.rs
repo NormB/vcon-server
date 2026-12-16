@@ -66,6 +66,8 @@ fn answer(done: &Erasure) -> Value {
         "party": done.party,
         "erased": {
             "dialog": done.dialog,
+            "sessions": done.sessions,
+            "events": done.events,
             "analysis": done.analysis,
             "attachments": done.attachments,
         },
@@ -84,6 +86,8 @@ fn shared_problem(shared: &Shared) -> Response {
     let mut document = Problem::PartyShared.document();
     document["shared"] = json!({
         "dialog": shared.dialog,
+        "sessions": shared.sessions,
+        "events": shared.events,
         "analysis": shared.analysis,
         "attachments": shared.attachments,
     });
@@ -317,6 +321,165 @@ mod tests {
             log.iter().any(|(action, _, _, _)| action == "purge"),
             "log.iter().any(|(action, _, _, _)| action == \"purge\")"
         );
+    }
+
+    /// Alice and Bob in one session of a vCon of 0.5.0: a message of hers,
+    /// a recording of both, two events of hers, and an analysis and an
+    /// attachment of the session.
+    fn body_0_5_0() -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "vcon": "0.5.0", "uuid": ERASE, "created_at": "2026-10-23T12:00:00Z",
+            "subject": "s",
+            "parties": [{"tel": "+15555550100", "name": "Alice"},
+                        {"tel": "+15555550101", "name": "Bob"}],
+            "sessions": [{"start": "2026-10-23T12:00:00Z", "parties": [0, 1], "originator": 0,
+                          "dialog": [0, 1],
+                          "session_id": {"local": "alice-leg", "remote": "bob-leg"}}],
+            "events": [
+                {"type": "join", "time": "2026-10-23T12:00:00Z", "sessions": 0, "party": 0},
+                {"type": "keydown", "time": "2026-10-23T12:00:04Z", "sessions": 0, "party": 0,
+                 "button": "5"}
+            ],
+            "dialog": [
+                {"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0,
+                 "mediatype": "text/plain", "body": "hello from alice", "encoding": "none"},
+                {"type": "recording", "start": "2026-10-23T12:00:03Z", "duration": 3.5,
+                 "parties": [0, 1], "mediatype": "audio/x-mp3",
+                 "url": "https://media.example.com/call.mp3", "content_hash": "sha512-abc"}
+            ],
+            "analysis": [{"type": "summary", "sessions": 0, "vendor": "example",
+                          "body": "alice called bob", "encoding": "none"}],
+            "attachments": [{"purpose": "note", "party": 0, "session": 0,
+                             "mediatype": "text/plain", "body": "a note of alice",
+                             "encoding": "none"}]
+        }))
+        .expect("json")
+    }
+
+    /// The uuid of `body` as the reader takes it for a create: every rule
+    /// of the version the vCon names holds.
+    fn taken(body: &[u8]) -> Result<String, vcon::read::Rejection> {
+        vcon::read::inspect(
+            body,
+            None,
+            &vcon::read::Limits::new(1 << 20),
+            &std::collections::BTreeSet::new(),
+        )
+        .map(|found| found.uuid.to_string())
+    }
+
+    /// Every body the server makes or returns of an erased vCon is a vCon
+    /// of the version it names: a producer can send it back.
+    #[tokio::test]
+    async fn what_the_server_returns_of_an_erased_vcon_keeps_the_rules_of_its_version() {
+        let mut legacy: Value = serde_json::from_slice(&body(true)).expect("json");
+        legacy["vcon"] = json!("0.4.0");
+        let legacy = serde_json::to_vec(&legacy).expect("json");
+        for (stored_body, marker, other) in [
+            (body_0_5_0(), "redacted_from", "redacted"),
+            (legacy, "redacted", "redacted_from"),
+        ] {
+            let s = server().await;
+            assert_eq!(
+                taken(&stored_body).as_deref(),
+                Ok(ERASE),
+                "the vCon keeps the rules before the erasure"
+            );
+            let tag = stored_as(&s, "application/vcon", stored_body).await;
+            let (deleter, reader, legal) = (
+                s.key(&[Scope::Delete]),
+                s.key(&[Scope::Read]),
+                s.key(&[Scope::Legal]),
+            );
+            let answer = post(
+                &s,
+                ERASE,
+                &deleter,
+                &tag,
+                &json!({"party": 0, "shared": "erase"}),
+            )
+            .await;
+            assert_eq!(answer.status(), 200, "the erasure is done ({marker})");
+            let said: Value = answer.json().await.expect("json");
+            if marker == "redacted_from" {
+                assert_eq!(said["erased"]["sessions"], json!([0]), "her session");
+                assert_eq!(said["erased"]["events"], json!([1]), "the key she pressed");
+                assert_eq!(said["erased"]["analysis"], json!([0]), "of her session");
+                assert_eq!(said["erased"]["attachments"], json!([0]), "her note");
+            } else {
+                assert_eq!(
+                    said["erased"]["sessions"],
+                    json!([]),
+                    "0.4.0 has no session"
+                );
+                assert_eq!(said["erased"]["events"], json!([]), "0.4.0 has no event");
+            }
+            assert_eq!(
+                said["erased"]["dialog"].as_array().map(Vec::len),
+                Some(2),
+                "dialogs"
+            );
+
+            // The read, the legal read and the body behind every other
+            // view are the bytes of the new version.
+            let read = get(&s, &format!("/vcons/{ERASE}"), &reader).await;
+            assert_eq!(read.status(), 200, "the read ({marker})");
+            let read = read.bytes().await.expect("body");
+            assert_eq!(
+                taken(&read).as_deref(),
+                Ok(ERASE),
+                "the erased vCon keeps every rule of its version ({marker})"
+            );
+            let now: Value = serde_json::from_slice(&read).expect("json");
+            assert_eq!(
+                now[marker],
+                json!({"type": "party-erasure"}),
+                "marked in its own syntax"
+            );
+            assert!(now.get(other).is_none(), "and not in the other's ({other})");
+            assert_eq!(now["parties"][0], json!({}), "the placeholder");
+            let text = String::from_utf8_lossy(&read).to_lowercase();
+            assert!(
+                !text.contains("alice") && !text.contains("+15555550100"),
+                "nothing of her is left: {text}"
+            );
+
+            let legal_read = get(&s, &format!("/legal/vcons/{ERASE}"), &legal).await;
+            assert_eq!(legal_read.status(), 200, "the legal read ({marker})");
+            assert_eq!(
+                legal_read.bytes().await.expect("body"),
+                read,
+                "the legal read answers the same vCon"
+            );
+
+            // What an export at `full` copies is read from it.
+            let fields = vcon::read::fields(&read, &vcon::read::Limits::new(1 << 20))
+                .expect("a vCon")
+                .expect("unsigned");
+            assert_eq!(
+                fields.parties.as_ref().map(Vec::len),
+                Some(2),
+                "both parties are still counted"
+            );
+            assert_eq!(
+                fields.parties.expect("parties")[0],
+                vcon::read::Party::default(),
+                "the erased party has no member to export"
+            );
+
+            let masked = get(&s, &format!("/vcons/{ERASE}?view=masked"), &reader).await;
+            assert_eq!(masked.status(), 200, "the masked view ({marker})");
+            let view: Value = masked.json().await.expect("json");
+            assert_eq!(
+                view["parties"][0], "Party 1: no number, address or name",
+                "the masked view of the erased party"
+            );
+            let dialogs = if marker == "redacted_from" { 2 } else { 3 };
+            assert_eq!(
+                view["dialogs"], dialogs,
+                "and of the dialogs, which stay in their places"
+            );
+        }
     }
 
     #[tokio::test]

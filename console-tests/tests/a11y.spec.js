@@ -74,7 +74,7 @@ for (const scheme of SCHEMES) {
 
       test("the vCons view with a recording to play, and one refused", async ({ page, request, tenant }) => {
         const uuid = randomUUID();
-        const body = { uuid, created_at: "2026-10-23T12:00:00Z", parties: [], dialog: [inline(wav()), inline(Buffer.from("<svg/>"), "audio/wav")] };
+        const body = { uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav()), inline(Buffer.from("<svg/>"), "audio/wav")] };
         await store(request, await tenant.key(["write"]), Buffer.from(JSON.stringify(body)));
         await signIn(page, await tenant.key(["read"]));
         await openView(page, "vcons");
@@ -90,7 +90,7 @@ for (const scheme of SCHEMES) {
 
       test("the recording player, waiting, with a recording and after it ends", async ({ page, request, tenant }) => {
         const uuid = randomUUID();
-        const body = { uuid, created_at: "2026-10-23T12:00:00Z", parties: [], dialog: [inline(wav())] };
+        const body = { uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav())] };
         await store(request, await tenant.key(["write"]), Buffer.from(JSON.stringify(body)));
         await signIn(page, await tenant.key(["read"]));
         await openView(page, "vcons");

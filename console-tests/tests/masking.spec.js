@@ -16,7 +16,7 @@ function call(uuid) {
       { tel: "+15555550123", name: "Alice Example" },
       { mailto: "bob@example.com", name: "Bob Example" },
     ],
-    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], body: "hello there", duration: 30 }],
+    dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
   };
   return Buffer.from(JSON.stringify(body));
 }

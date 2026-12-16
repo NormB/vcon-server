@@ -44,7 +44,13 @@ recording_law = true
   ```
 
   The `type` is a page on this site; [problem types](@/problems/_index.md)
-  lists them all. No problem repeats any part of the request. A later
+  lists them all. No problem repeats any part of the request. On `main`, a
+  vCon that breaks a rule of its draft is refused with four more members:
+  `rule`, the rule's id; `draft`, the Internet-Draft that states it;
+  `pointer`, a JSON Pointer to the place in the vCon; and `detail`, what
+  the rule requires (see
+  [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)).
+  A later
   release may add types: handle a type you do not know by the status code
   ([stability](@/docs/stability.md#problem-types-and-open-lists)).
 - **Every request is recorded** in an [audit log](@/docs/audit-logs.md),
@@ -250,7 +256,8 @@ content:
 {
   "version": "0f3c9a6e2b1d4e5f8a7b6c5d4e3f2a1b",
   "party": 0,
-  "erased": {"dialog": [0, 1], "analysis": [], "attachments": []},
+  "erased": {"dialog": [0, 1], "sessions": [], "events": [],
+             "analysis": [], "attachments": []},
   "not_attributed": {"analysis": [2], "attachments": []},
   "external": [1],
   "versions_purged": 2
@@ -260,16 +267,24 @@ content:
 `external` lists erased dialogs that had a `url`: the server drops the link,
 and the file stays where it is. `not_attributed` lists analyses and
 attachments that name no dialog or party, which the server does not erase.
+`sessions` and `events` are of a vCon of 0.5.0, and empty for one of 0.4.0:
+the sessions that lost their `session_id`, and the events that were taken
+out, by their indices in the version that was read.
+
+The vCon is erased by the rules of its own version, and the new version
+keeps them: a vCon of 0.5.0 is marked
+`"redacted_from": {"type": "party-erasure"}`, one of 0.4.0
+`"redacted": {"type": "party-erasure"}`.
 
 The refusals, each recorded as `erase_party`:
 [`immutable`](@/problems/immutable.md) (409) for a signed or encrypted
 vCon, [`under-hold`](@/problems/under-hold.md) (409) for a legal hold,
-[`party-shared`](@/problems/party-shared.md) (409) when a dialog, analysis or
-attachment the erasure would touch is shared with another party, with the
-indices in the problem's `shared` member,
+[`party-shared`](@/problems/party-shared.md) (409) when a dialog, session,
+analysis or attachment the erasure would touch is shared with another party,
+with the indices in the problem's `shared` member,
 [`party-not-found`](@/problems/party-not-found.md) (404),
 [`erasure-unsupported`](@/problems/erasure-unsupported.md) (422) for a vCon
-with an `amended` member, [`precondition-required`](@/problems/precondition-required.md)
+with an `amended` or `amended_from` member, [`precondition-required`](@/problems/precondition-required.md)
 (428) and [`precondition-failed`](@/problems/precondition-failed.md) (412),
 [`invalid-body`](@/problems/invalid-body.md) (422), and
 [`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
@@ -442,8 +457,8 @@ as the plain read, and this body:
 | `form` | `unsigned`, `signed (JWS)`, `encrypted (JWE)`, `not JSON` or `not a JSON object`; a signed vCon's payload is read, an encrypted one is not |
 | `created`, and the start in each `dialog` line | the time in UTC, shown only when it is an RFC 3339 date-time; otherwise empty, or `no start` |
 | `subject` | `present, hidden`, `none`, or `not readable` |
-| `parties` | for each party: the last four digits of a number of at least 8 digits, the domain of an address, and `name hidden` when it has a name |
-| `dialogs`, `dialog`, `seconds` | how many dialogs, one line for each (type, start, length, parties, whether it has content), and the sum of their lengths |
+| `parties` | for each party: the last four digits of a number of at least 8 digits, the domain of an address, and `name hidden` when it has a name. In a vCon of 0.5.0, a number, an address or a name that holds a reference to a redacted string is `number redacted`, `address redacted` or `name redacted`, with no part of it shown |
+| `dialogs`, `dialog`, `seconds` | how many dialogs, one line for each (type, start, length, parties, whether it has content), and the sum of their lengths. The type is `recording`, `text`, `incomplete` or, in a vCon of 0.4.0, `transfer`; any other is `other type`. The empty Dialog Object of a vCon of 0.5.0 is `Dialog N: empty` |
 | `attachments`, `analyses`, `links` | how many of each; a link is a `url` in the dialog, attachments or analysis |
 | `signature` | a signed vCon's `alg`, `kid` and `x5t`, each from the first signature's protected header or else its `header`, and empty when neither holds it; `null` otherwise |
 | `recordings` | the dialogs that hold, inside the vCon, a recording the [console plays](@/docs/console.md#play-a-recording): each dialog's number, counted from one, and the type it plays as (`audio/wav`, `audio/mpeg`, `audio/ogg` or `audio/opus`); new in 0.4.8, absent from 0.4.7's answer |

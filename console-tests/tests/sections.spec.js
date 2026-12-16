@@ -12,10 +12,10 @@ function call(uuid, extra = {}) {
     subject: "Billing question",
     parties: [{ tel: "+15555550123", name: "Alice Example" }, { mailto: "bob@example.com" }],
     dialog: [
-      { type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], body: "hello there", duration: 30 },
-      { type: "recording", start: "2026-10-23T12:01:00Z", parties: 0, url: "https://media.example.com/a.wav" },
+      { type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 },
+      { type: "recording", start: "2026-10-23T12:01:00Z", parties: 0, url: "https://media.example.com/a.wav", content_hash: "sha512-AAAA" },
     ],
-    analysis: [{ type: "transcript", dialog: 0, vendor: "example", body: "Alice: hello there" }],
+    analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "Alice: hello there" }],
     ...extra,
   };
 }
@@ -94,9 +94,14 @@ test("a link is shown as text with a label, and nothing is loaded from it", asyn
 });
 
 test("a hostile link is text: it is not a link and does not run", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = await opened(page, request, tenant);
+  // The server refuses a vCon whose `url` is not https, so no test can store
+  // one; a vCon stored by an earlier release may hold one. The read a Reveal
+  // makes is answered here with such a body.
   const body = call(uuid, { attachments: [{ url: "javascript:window.ran=1" }, { url: "data:text/html,<script>window.ran=2</script>" }] });
-  await opened(page, request, tenant, body);
+  await page.route(`**/vcons/${uuid}?reveal=*`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/vcon", headers: { ETag: '"hostile"' }, body: JSON.stringify(body) }),
+  );
   await page.click("#vcon-reveal-links");
   await expect(page.locator("#vcon-links li")).toHaveCount(3);
   await expect(page.locator("#vcon-links")).toContainText("javascript:window.ran=1");
@@ -176,7 +181,7 @@ test("Download saves the vCon under its uuid, and is a recorded read", async ({ 
 
 test("a vCon past the display limit is cut, and says to download the rest", async ({ page, request, tenant }) => {
   const uuid = randomUUID();
-  const body = call(uuid, { analysis: [{ type: "transcript", body: "word ".repeat(450000) }] });
+  const body = call(uuid, { analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "word ".repeat(450000) }] });
   await opened(page, request, tenant, body);
   await page.click("#reveal");
   await expect(page.locator("#vcon-cut")).toBeVisible();
