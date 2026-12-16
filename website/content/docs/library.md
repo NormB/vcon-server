@@ -228,6 +228,15 @@ section 6.2.2), from 0.4.27; releases up to 0.4.26 wrote `alg` in
 `header`. A `Signer` whose `alg` is `none`, in any letter case, is refused
 with `WriteError::AlgNone`.
 
+An encrypted vCon is written as section 6.3 of that draft lays it out:
+`enc`, `cty` and the vCon's `uuid`, in the lower-case hyphenated form, in
+`unprotected`; each recipient's `alg` in its `header`; no protected header,
+so no name is in two headers. A recipient's `encrypted_key` is left out
+when its `KeyEncrypter` returns an empty key, as an algorithm that wraps no
+key does (section 6.3.2); releases up to 0.4.27 wrote an empty string
+there. Reading takes the `unprotected.uuid` of an encrypted vCon with or
+without its hyphens, and `Inspection::uuid` is the same for both.
+
 ## Migrate a 0.4.0 vCon
 
 `vcon::migrate::to_0_5_0`, after 0.4.27, gives the 0.5.0 vCon that an

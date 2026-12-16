@@ -28,7 +28,7 @@
       "post": {
         "operationId": "storeVcon",
         "summary": "Store a new vCon",
-        "description": "Needs a key with the write scope.",
+        "description": "Needs a key with the write scope. An encrypted (JWE) vCon is filed by its unprotected.uuid, written with or without hyphens, and stored without being read: the server holds no producer's key, so it does not check the vCon's content, its lawful basis or any consent recorded inside it. The sender answers for them, and whoever decrypts the vCon must check them. Each such store is counted in vcon_encrypted_vcons_total and logged. An encrypted vCon is refused, encrypted-refused, when the tenant's setting encrypted_vcons is refuse, and, while that setting is unset or auto, when the tenant's analysis_sources or voice_metadata is require or the server's signatures.require is on: those checks cannot run on it. Setting encrypted_vcons to accept stores it unchecked.",
         "security": [
           {
             "bearer": []
@@ -658,7 +658,7 @@
       "put": {
         "operationId": "replaceVcon",
         "summary": "Replace the current version named by If-Match",
-        "description": "Needs a key with the write scope.",
+        "description": "Needs a key with the write scope. An encrypted (JWE) vCon is stored without being read, as POST /vcons stores one: its content, its lawful basis and any consent recorded inside it are not checked, and it is refused, encrypted-refused, as POST /vcons refuses one.",
         "security": [
           {
             "bearer": []
@@ -1833,7 +1833,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The metrics: vcon_erase_party_total, vcon_purges_total, vcon_purges_rotated_total, vcon_purges_awaiting_rotation and vcon_metrics_tenants_unread",
+            "description": "The metrics: vcon_erase_party_total, vcon_encrypted_vcons_total, vcon_purges_total, vcon_purges_rotated_total, vcon_purges_awaiting_rotation and vcon_metrics_tenants_unread",
             "content": {
               "text/plain; version=0.0.4; charset=utf-8": {
                 "schema": {
@@ -7024,6 +7024,7 @@
               "https://vcon-server.com/problems/consent-scope",
               "https://vcon-server.com/problems/damaged",
               "https://vcon-server.com/problems/duplicate-member",
+              "https://vcon-server.com/problems/encrypted-refused",
               "https://vcon-server.com/problems/erasure-unsupported",
               "https://vcon-server.com/problems/forbidden",
               "https://vcon-server.com/problems/party-not-found",
@@ -7104,6 +7105,22 @@
           "quota": {
             "type": "integer",
             "description": "quota-exceeded only: the quota"
+          },
+          "detail": {
+            "type": "string",
+            "description": "encrypted-refused only: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked"
+          },
+          "unchecked": {
+            "type": "array",
+            "description": "encrypted-refused only: the checks in force that cannot run on an encrypted vCon; empty when the tenant's encrypted_vcons is refuse",
+            "items": {
+              "type": "string",
+              "enum": [
+                "analysis_sources",
+                "voice_metadata",
+                "signatures.require"
+              ]
+            }
           },
           "shared": {
             "type": "object",
@@ -7704,7 +7721,7 @@
       },
       "Settings": {
         "type": "object",
-        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed. voice_metadata is off while unset, or require to refuse a stored vCon with an audio recording dialog that lacks a voice_signal with a codec and a sampling_rate_hz.",
+        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed. voice_metadata is off while unset, or require to refuse a stored vCon with an audio recording dialog that lacks a voice_signal with a codec and a sampling_rate_hz. encrypted_vcons says whether an encrypted (JWE) vCon, which the server cannot read, is stored: auto while unset, which stores one unless analysis_sources or voice_metadata is require or the server's signatures.require is on, since none of them can be checked on it; accept, which stores it unchecked whatever is in force; or refuse.",
         "required": [
           "masking.reader",
           "masking.producer",
@@ -7717,7 +7734,8 @@
           "consent_required",
           "analysis_sources",
           "live_retention",
-          "voice_metadata"
+          "voice_metadata",
+          "encrypted_vcons"
         ],
         "additionalProperties": false,
         "properties": {
@@ -7770,6 +7788,14 @@
             "enum": [
               "off",
               "require"
+            ]
+          },
+          "encrypted_vcons": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "accept",
+              "refuse"
             ]
           }
         }
@@ -7863,6 +7889,18 @@
             "enum": [
               "off",
               "require",
+              null
+            ]
+          },
+          "encrypted_vcons": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "accept",
+              "refuse",
               null
             ]
           }

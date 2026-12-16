@@ -748,6 +748,102 @@ fn a_signed_vcon_is_encrypted_as_rfc_7516_writes_it() {
     );
 }
 
+/// A recipient whose algorithm wraps no key, as direct key agreement.
+struct NoWrappedKey;
+
+impl KeyEncrypter for NoWrappedKey {
+    fn alg(&self) -> &str {
+        "ECDH-ES"
+    }
+
+    fn encrypt_key(&self, _cek: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_recipient_with_an_empty_encrypted_key_has_no_encrypted_key_member() {
+    let bytes = encrypt(
+        &signed_base(),
+        Compression::None,
+        &TestContent::new(),
+        &[&NoWrappedKey, &TestKey::new(0x5a)],
+        LIMITS,
+    )
+    .expect("encrypted");
+    let jwe = json(&bytes);
+    assert_eq!(
+        jwe["recipients"][0],
+        json!({"header": {"alg": "ECDH-ES"}}),
+        "core-05 6.3.2: encrypted_key is present when the key is not empty"
+    );
+    assert_eq!(
+        jwe["recipients"][1],
+        json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": b64(&xor(&CEK, &[0x5a]))}),
+        "a recipient with a wrapped key keeps the member"
+    );
+    assert_eq!(
+        found(&bytes),
+        (Form::Encrypted, false, id()),
+        "inspect takes a recipient without the member"
+    );
+}
+
+/// What core-05 6.3 and 6.3.1 ask of the headers, as the writer meets
+/// them: `enc` once, in a header every recipient shares; `alg` once for
+/// each recipient; the vCon's uuid in `unprotected`; no name in two
+/// headers.
+#[test]
+fn the_encrypted_form_names_alg_enc_and_uuid_once_each_where_core_05_puts_them() {
+    let bytes = encrypt(
+        &signed_base(),
+        Compression::None,
+        &TestContent::new(),
+        &[&TestKey::new(0x5a), &TestKey::new(0xa5)],
+        LIMITS,
+    )
+    .expect("encrypted");
+    let jwe = json(&bytes);
+    assert!(
+        jwe.get("protected").is_none(),
+        "no protected header, so its parameters cannot repeat another's"
+    );
+    let unprotected = jwe["unprotected"].as_object().expect("unprotected");
+    assert_eq!(
+        unprotected.get("enc"),
+        Some(&json!("A256CBC-HS512")),
+        "enc is in unprotected"
+    );
+    assert_eq!(
+        unprotected.get("uuid"),
+        Some(&json!(ID)),
+        "the uuid is in unprotected, in the lower-case hyphenated form"
+    );
+    assert!(
+        unprotected.get("alg").is_none(),
+        "alg is each recipient's own"
+    );
+    for (n, recipient) in jwe["recipients"]
+        .as_array()
+        .expect("recipients")
+        .iter()
+        .enumerate()
+    {
+        let header = recipient["header"].as_object().expect("a header");
+        assert_eq!(
+            header.get("alg"),
+            Some(&json!("RSA-OAEP")),
+            "recipient {n} names its alg"
+        );
+        for name in header.keys() {
+            assert!(
+                !unprotected.contains_key(name),
+                "recipient {n} repeats {name} of unprotected"
+            );
+        }
+    }
+}
+
 #[test]
 fn each_recipient_opens_the_same_plaintext() {
     let signed = signed_base();

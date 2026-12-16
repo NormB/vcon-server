@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"analysis_sources":"off","consent_required":false,"live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"voice_metadata":"off"}
+{"analysis_sources":"off","consent_required":false,"encrypted_vcons":"auto","live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"voice_metadata":"off"}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -83,6 +83,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `analysis_sources` | `off` or `require` | `off` | whether storing a vCon needs each `analysis` entry to name its `dialog` and `vendor` |
 | `live_retention` | `off`, or a period such as `7y`, `18m` or `90d` | `off` | whether the purge sweep expires a live vCon that has not been renewed for that period |
 | `voice_metadata` | `off` or `require` | `off` | whether storing a vCon needs each audio `recording` dialog to carry the codec and sampling rate of the [voice signal convention](@/docs/voice-signal.md) |
+| `encrypted_vcons` | `auto`, `accept` or `refuse` | `auto` | whether an [encrypted vCon](@/docs/storing-vcons.md#encrypted-vcons), which the server cannot read or check, is stored |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -99,9 +100,9 @@ rule, the refusals and what it does not cover are in
 A change is in force at once on the server that took it. On another server
 that shares the registry it is in force within about 10 seconds, as a change
 of [tenant limits](@/docs/tenant-limits.md) is.
-A tenant whose stored settings cannot be read is held to all three rules
+A tenant whose stored settings cannot be read is held to all four rules
 (`consent_required` on, `analysis_sources` and `voice_metadata` at
-`require`), and the server
+`require`, `encrypted_vcons` at `refuse`), and the server
 logs the damage.
 
 While `analysis_sources` is `require`, a vCon sent to `POST /vcons`,
@@ -120,6 +121,26 @@ audio `recording` dialog that has no `voice_signal` with a `codec` and a
 It does not check who spoke. A vCon already stored is not changed, and a
 change is in force as for `analysis_sources`.
 
+`encrypted_vcons` says what the same routes do with an encrypted (JWE)
+vCon. The server holds no producer's key and cannot read one, so none of
+the checks above can run on it, and neither can a check of a lawful basis
+or a consent recorded inside it.
+
+- `auto`, as it is while unset: an encrypted vCon is stored as received,
+  unless `analysis_sources` or `voice_metadata` is `require`, or the
+  server's [`signatures.require`](@/docs/configuration.md#signed-vcons) is
+  `true`. Then it is refused with
+  [`encrypted-refused`](@/problems/encrypted-refused.md) (422), and the
+  answer names the setting that cannot be checked.
+- `accept`: it is stored as received whatever is in force. Set this to
+  say that the tenant stores encrypted vCons unchecked.
+- `refuse`: it is refused.
+
+Each one stored is logged and counted as unchecked, and each refusal is
+recorded. A vCon already stored is not changed, and a change is in force
+as for `analysis_sources`. See
+[encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
 `live_retention` makes live vCons expire, which no other setting does. While
 it is `off`, a live vCon is kept for ever. Set to a period such as `7y`,
 `18m` or `90d`, each live vCon expires when that period has passed since the
@@ -132,7 +153,7 @@ expired vCon as `DELETE /vcons/{uuid}` does and records `expire`; a vCon under
 a legal hold never expires. A period of zero is refused. What it means with
 the tenant's own `retention`, the renewal and the limits are in
 [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
-Unlike the three settings above, it is not carried in the table of limits the
+Unlike the four settings above, it is not carried in the table of limits the
 requests read: the sweep reads it from the registry, so a change is in force
 at the next sweep, up to `purge_interval` later. A tenant whose stored
 settings cannot be read expires nothing.
@@ -426,7 +447,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
 - **`422` [`bad-setting`](@/problems/bad-setting.md):** the body names a
   setting outside the table above, gives a masking setting something other
   than `true` or `false`, `analysis_sources` or `voice_metadata` something
-  other than `off` or `require`, `live_retention` something other than `off`
+  other than `off` or `require`, `encrypted_vcons` something other than
+  `auto`, `accept` or `refuse`, `live_retention` something other than `off`
   or a period of `1` or more followed by `y`, `m` or `d`, gives a limit
   outside its bounds, or would leave
   `session.idle_seconds` above `session.absolute_seconds`. To raise both

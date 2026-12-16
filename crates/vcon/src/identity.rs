@@ -22,12 +22,30 @@ pub(crate) fn unsigned_identity(object: &Map<String, Value>) -> Result<Uuid, Rej
 }
 
 /// Returns the uuid of an encrypted vCon, the only member a server without
-/// the key can read: `unprotected.uuid`, in RFC 9562 text form.
+/// the key can read: `unprotected.uuid`, in RFC 9562 text form or as its 32
+/// hexadecimal digits without the hyphens.
+///
+/// Section 6.3.1 of draft-ietf-vcon-vcon-core-05 says the member SHOULD be
+/// provided. It is required here: a reader that cannot decrypt the vCon has
+/// nothing else to tell it from another.
 pub(crate) fn encrypted_identity(object: &Map<String, Value>) -> Result<Uuid, Rejection> {
     match object.get("unprotected").and_then(|u| u.get("uuid")) {
         None => Err(Rejection::MissingUuid),
-        Some(Value::String(text)) => parse_uuid_text(text),
+        Some(Value::String(text)) => parse_header_uuid(text),
         Some(_) => Err(Rejection::BadUuid),
+    }
+}
+
+/// Parses the `uuid` header parameter of an encrypted vCon: the RFC 9562
+/// text form, or the same 32 hexadecimal digits with no hyphen, in either
+/// case. Both name one uuid, which a caller writes in the text form.
+fn parse_header_uuid(text: &str) -> Result<Uuid, Rejection> {
+    // `Uuid::parse_str` takes 32 characters only as the digits alone; the
+    // braced (38) and URN (45) forms have other lengths.
+    match text.len() {
+        36 => parse_uuid_text(text),
+        32 => Uuid::parse_str(text).map_err(|_| Rejection::BadUuid),
+        _ => Err(Rejection::BadUuid),
     }
 }
 
@@ -120,6 +138,57 @@ mod tests {
             encrypted(&no_created_at),
             Ok(ID.parse().expect("test uuid")),
             "nothing else is required"
+        );
+    }
+
+    #[test]
+    fn reads_an_unprotected_uuid_with_or_without_hyphens_as_one_uuid() {
+        let id = Uuid::from_u128(0x01a07da8_c2bb_83e5_b9a2_279e0d16bc46);
+        for text in [
+            ID,
+            "01A07DA8-C2BB-83E5-B9A2-279E0D16BC46",
+            "01a07da8c2bb83e5b9a2279e0d16bc46",
+            "01A07DA8C2BB83E5B9A2279E0D16BC46",
+            "01a07DA8c2BB83e5B9a2279e0d16BC46",
+        ] {
+            let body = format!(r#"{{"unprotected": {{"uuid": "{text}"}}}}"#);
+            let found = encrypted(&body);
+            assert_eq!(found, Ok(id), "{text} names the uuid");
+            assert_eq!(
+                found.map(|uuid| uuid.to_string()).as_deref(),
+                Ok(ID),
+                "{text} is written in the lower-case hyphenated form"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_an_unprotected_uuid_in_any_other_spelling() {
+        for text in [
+            "",
+            "01a07da8c2bb83e5b9a2279e0d16bc4",
+            "01a07da8c2bb83e5b9a2279e0d16bc466",
+            "01a07da8c2bb83e5b9a2279e0d16bc4g",
+            "01a07da8-c2bb83e5-b9a2279e0d16bc46",
+            "01a07da8c2bb-83e5-b9a2-279e0d16bc46",
+            "{01a07da8c2bb83e5b9a2279e0d16bc46}",
+            "{01a07da8-c2bb-83e5-b9a2-279e0d16bc46}",
+            "urn:uuid:01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+            " 01a07da8c2bb83e5b9a2279e0d16bc46",
+            "01a07da8c2bb83e5b9a2279e0d16bc4\u{e9}",
+        ] {
+            let body = serde_json::json!({"unprotected": {"uuid": text}}).to_string();
+            assert_eq!(encrypted(&body), Err(Rejection::BadUuid), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_unsigned_vcon_takes_its_uuid_in_the_text_form_only() {
+        let body = r#"{"uuid": "01a07da8c2bb83e5b9a2279e0d16bc46", "created_at": "x"}"#;
+        assert_eq!(
+            identity(body),
+            Err(Rejection::BadUuid),
+            "the digits alone are taken in the header of an encrypted vCon only"
         );
     }
 

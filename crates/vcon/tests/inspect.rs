@@ -121,22 +121,22 @@ fn reads_the_ietf_examples() {
 /// The signed and the encrypted example of core-04 repeat header
 /// parameters with one value: `alg` and `x5c` in both headers of A.6's
 /// signature, `enc` in all three headers of A.7. Core-05 Appendix A.1 lets
-/// a reader take such a 0.4.0 vCon, and this reader does.
+/// a reader take such a 0.4.0 vCon, and this reader takes the signed one,
+/// which says its version. The encrypted one does not, so it is held to
+/// core-05 6.3 and refused.
 #[test]
 fn reads_the_core_04_examples_that_repeat_a_header_parameter() {
-    let cases: [(&[u8], Form); 2] = [
-        (
-            include_bytes!("fixtures/ietf/ab_call_ext_rec_signed.vcon"),
-            Form::Signed,
-        ),
-        (
-            include_bytes!("fixtures/ietf/ab_call_ext_rec_encrypted.vcon"),
-            Form::Encrypted,
-        ),
-    ];
-    for (body, form) in cases {
-        assert_eq!(run(body), ok(form, false), "core-04, {form:?}");
-    }
+    assert_eq!(
+        run(include_bytes!("fixtures/ietf/ab_call_ext_rec_signed.vcon")),
+        ok(Form::Signed, false),
+        "core-04 A.6, a signed 0.4.0 vCon"
+    );
+    let a7: &[u8] = include_bytes!("fixtures/ietf/ab_call_ext_rec_encrypted.vcon");
+    assert_eq!(
+        run(a7),
+        Err(Rejection::RepeatedHeaderParameter),
+        "core-04 A.7, whose version cannot be read"
+    );
 }
 
 /// A call as sipnab 0.5.292 signs it (fixtures/sipnab/README.md): a vCon

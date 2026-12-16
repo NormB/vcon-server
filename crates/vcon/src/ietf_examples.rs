@@ -124,8 +124,8 @@ fn the_encrypted_example_reads_as_encrypted() {
     );
     assert_eq!(
         check_encrypted(&object),
-        Ok(()),
-        "A.7 has enc in three headers, with one value"
+        Err(crate::read::Rejection::RepeatedHeaderParameter),
+        "A.7 has enc in three headers, which core-05 6.3 forbids"
     );
     assert_eq!(
         encrypted_identity(&object),

@@ -112,8 +112,9 @@ pub struct Inspection {
 /// object, a repeated member name, no form or two, a missing or bad uuid, no
 /// created_at, a signature or an encrypted vCon without its members, an
 /// `alg` or `enc` that is missing, an `alg` of `none` in a 0.5.0 vCon, a
-/// header parameter in two headers with two values (or, in a 0.5.0 vCon, at
-/// all), a signature without a well-formed `x5c` or `x5u`, an
+/// header parameter in two headers with two values (or, in a 0.5.0 vCon or
+/// an encrypted one, at all), a signature without a well-formed `x5c` or
+/// `x5u`, an
 /// unreadable signed payload, a uuid that differs between layers, or a
 /// `critical` that is not an array of strings or names extensions
 /// `supported` does not list.
@@ -336,7 +337,7 @@ pub enum Rejection {
     /// A header parameter is in both the protected header and the `header`
     /// of a signature: with two values, or, for a 0.5.0 vCon, at all. Or, in
     /// an encrypted vCon, it is in more than one of the protected header,
-    /// `unprotected` and a recipient's `header` with two values.
+    /// `unprotected` and a recipient's `header`, with one value or with two.
     RepeatedHeaderParameter,
     /// The `header` of a signature has neither `x5c` nor `x5u`.
     MissingChain,

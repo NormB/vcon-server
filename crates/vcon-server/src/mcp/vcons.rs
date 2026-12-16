@@ -191,6 +191,9 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             Created::New(version) => (version, true),
             Created::Same(version) => (version, false),
         };
+        if created {
+            api::stored_unchecked(&server.app, tenant, limits, &found);
+        }
         Ok(json!({
             "uuid": found.uuid.to_string(),
             "version": version.to_string(),
@@ -240,6 +243,7 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         })
         .await
         .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+        api::stored_unchecked(&server.app, tenant, limits, &found);
         Ok(json!({"uuid": uuid.to_string(), "version": version.to_string()}))
     })
 }

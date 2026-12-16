@@ -156,6 +156,8 @@ its section.
 | `encrypted` | 6.3 | MUST | stored |
 | `encrypted-protected-alg-enc` | 6.3 | MUST | stored |
 | `encrypted-recipient-without-header` | 6.3.2 | MAY (inferred) | stored |
+| `encrypted-uuid-without-hyphens` | 6.3.1 | MAY (inferred) | stored |
+| `encrypted-uuid-upper-case` | 6.3.1 | MAY (inferred) | stored |
 | `legacy-0-4-0-party-history` | 4.1.1 | MAY (inferred) | stored |
 | `legacy-0-4-0-transfer` | 4.1.1 | MAY (inferred) | stored |
 | `legacy-0-4-0-recording-set` | 4.1.1 | MAY (inferred) | stored |
@@ -177,6 +179,7 @@ its section.
 | `signed-header-uuid-mismatch` | 6.2.2 | SHOULD | refused, `uuid-mismatch` |
 | `signed-vcon-missing-created-at` | 4.1.5 | MUST | refused, `missing-created-at` |
 | `encrypted-without-uuid` | 6.3.1 | SHOULD | refused, `missing-uuid` |
+| `encrypted-uuid-not-a-uuid` | 6.3.1 | SHOULD (inferred) | refused, `bad-uuid` |
 | `created-at-not-a-date` | 2.2 | MUST | refused |
 | `updated-at-not-a-date` | 2.2 | MUST | refused |
 | `version-not-0-5-0` | 4.1.1 | MUST | refused |
@@ -241,14 +244,22 @@ its section.
 | `signed-empty-protected-present` | 6.2.1 | MUST | refused, `bad-jws` |
 | `encrypted-without-enc` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-without-alg` | 6.3 | MUST | refused, `missing-algorithm` |
-| `encrypted-enc-in-two-places` | 6.3 | MUST NOT | refused |
+| `encrypted-enc-in-two-places` | 6.3 | MUST NOT | refused, `repeated-header-parameter` |
 
-Three vectors test a SHOULD that this suite refuses: `no-form`,
-`signed-header-uuid-mismatch` and `encrypted-without-uuid`. Refusing them
+Four vectors test a SHOULD that this suite refuses: `no-form`,
+`signed-header-uuid-mismatch`, `encrypted-without-uuid` and
+`encrypted-uuid-not-a-uuid`. Refusing them
 is this suite's choice, and their entries say so in `note`: a reader that
 takes them still conforms. vcon-server refuses an encrypted vCon with no
-unprotected `uuid`, which it cannot file, and a header `uuid` that differs
+unprotected `uuid`, or one that is not a uuid, which it cannot file, and a
+header `uuid` that differs
 from the vCon's. It stores `no-form`, as the last sections say.
+
+Two vectors are taken by this suite's choice: `encrypted-uuid-without-hyphens`
+and `encrypted-uuid-upper-case` write the unprotected `uuid` of an encrypted
+vCon without its hyphens and in upper case. The draft says a String and no
+more; vcon-server files both under the lower-case hyphenated uuid, as
+[encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons) says.
 
 Where core-05 can be read in two ways, a vector takes the stricter one and
 its `note` says which:
@@ -353,7 +364,6 @@ work that makes the server refuse it:
 | S3 | The reader checks that created_at and updated_at are RFC 3339 dates. |
 | S8 | The reader checks the members of a vCon against the draft its vcon member names. |
 | S11 | The reader checks redacted_strings and the references to its entries. |
-| S12 | The reader holds an encrypted vCon to the JWE rules of draft -05 alone. |
 
 Each piece of work changes which vCons the server takes: a producer that
 sends such a vCon is answered 422 from the release that has the work. When
@@ -418,7 +428,6 @@ it lands, its vectors leave the list and gain a `problem`.
 | `redacted-string-ref-zero` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
 | `redacted-string-ref-too-large` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
 | `redacted-string-without-ref` | 4.8.1 | S11 | redacted_strings is not read at ingest. |
-| `encrypted-enc-in-two-places` | 6.3 | S12 | The version of an encrypted vCon cannot be read, so a parameter repeated with one value is stored, as a 0.4.0 vCon may have it. |
 
 ## What vcon-server does not check yet of core-04
 

@@ -63,7 +63,11 @@ frozen: maintained for security and correctness, no new features until a user as
 says which they are.
 
 - **Input checks:** the three vCon forms, plain or gzipped, checked by the
-  `vcon` library crate.
+  `vcon` library crate. An encrypted vCon is stored unread: the server
+  cannot check its content, lawful basis or consent, which stay the
+  sender's and the decrypter's to check, and it is refused where a tenant
+  requires a check that needs to read it; see
+  [encrypted vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons).
 - **Writing vCons:** `vcon::write` builds a vCon and writes it unsigned,
   gzipped, signed or encrypted.
 - **Encrypted storage:** AES-256-GCM per version, tenant keys wrapped by the

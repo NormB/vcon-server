@@ -567,10 +567,10 @@ once, for every entry here:
 The site is built from the `main` branch, so a page can describe what no
 release holds yet. Release 0.4.27 does not have these:
 
-- **Conformance vectors for core-05, in `conformance/core-05/`.** 135
+- **Conformance vectors for core-05, in `conformance/core-05/`.** 138
   vCons, valid and invalid, each citing its section of
   draft-ietf-vcon-vcon-core-05, beside the `core-04` suite; CI sends each
-  to the server's `POST /vcons`. The server still stores 66 of the invalid
+  to the server's `POST /vcons`. The server still stores 55 of the invalid
   ones, and `vcon-server.json` lists each with the work that closes it.
   See [conformance vectors](@/docs/conformance.md).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
@@ -587,6 +587,19 @@ release holds yet. Release 0.4.27 does not have these:
   not make a recording lawful; `serve --help` and the foot of the console
   name the page too. See
   [configuration](@/docs/configuration.md#recording-law).
+- **A tenant setting for encrypted vCons, and a count of them.**
+  The server cannot read an encrypted (JWE) vCon, so it stores one without
+  any check of its content, its lawful basis or a consent recorded inside
+  it. A tenant's setting `encrypted_vcons` set to `refuse` makes create,
+  replace and the MCP tools `vcon_store` and `vcon_replace` refuse one with
+  [`encrypted-refused`](@/problems/encrypted-refused.md). While it is
+  unset, one is refused only when `analysis_sources`, `voice_metadata` or
+  the server's `signatures.require` is in force, since none can be checked
+  on it; `accept` stores it all the same. `GET /metrics` counts them
+  in `vcon_encrypted_vcons_total` by outcome (stored unchecked, refused,
+  skipped by a search, shown unread in a masked view), and each store
+  writes a log line that says its lawful basis was not checked. See
+  [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
 - **`vcon-server convert`, and `vcon::migrate` in the library.** The
   command prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as

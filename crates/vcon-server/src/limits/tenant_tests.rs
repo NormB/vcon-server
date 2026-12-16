@@ -890,6 +890,44 @@ fn a_change_of_limits_keeps_voice_metadata_and_it_keeps_the_other_settings() {
 }
 
 #[test]
+fn a_change_of_limits_keeps_encrypted_vcons_and_it_keeps_the_other_settings() {
+    use crate::settings::{EncryptedVcons, Rule};
+    let now = Instant::now();
+    let table = Arc::new(Table::new(HashMap::new(), now));
+    table.put_encrypted_vcons(tenant(1), EncryptedVcons::Refuse);
+    table.put_voice_metadata(tenant(1), Rule::Require);
+    let limits = with(|l| l.vcons = Some(Setting::Value(3)));
+    table.put(tenant(1), limits);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(
+        found.encrypted_vcons,
+        EncryptedVcons::Refuse,
+        "left at refuse by a change of limits"
+    );
+    assert_eq!(found.voice_metadata, Rule::Require, "the other stayed");
+    assert_eq!(found.vcons, limits.vcons, "and the limits are in force");
+    table.put_encrypted_vcons(tenant(1), EncryptedVcons::Accept);
+    let (found, _) = table.of(tenant(1), now);
+    assert_eq!(
+        found.encrypted_vcons,
+        EncryptedVcons::Accept,
+        "changed to accept"
+    );
+    assert_eq!(
+        found.voice_metadata,
+        Rule::Require,
+        "without touching the other"
+    );
+    table.put_encrypted_vcons(tenant(2), EncryptedVcons::Refuse);
+    table.remove(tenant(2));
+    assert_eq!(
+        table.of(tenant(2), now).0.encrypted_vcons,
+        EncryptedVcons::Auto,
+        "a removed tenant keeps none"
+    );
+}
+
+#[test]
 fn the_consent_flag_is_in_no_row_and_no_view_of_the_limits() {
     let on = TenantLimits {
         consent_required: true,
