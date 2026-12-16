@@ -712,9 +712,8 @@ release holds yet. Release 0.4.27 does not have these:
   object model of -05, the reader holds a vCon of 0.5.0 to every MUST of
   the draft for an unsigned vCon, and the server reads redacted strings
   and erases a party by the vCon's version. Left: nothing decrypts an
-  encrypted vCon, the file at a `url` is not fetched, a stored vCon is not
-  checked again or migrated, and the masked view has no line for sessions
-  or events.
+  encrypted vCon, the file at a `url` is not fetched, and a stored vCon is
+  not checked again or migrated.
   [Standards](@/standards.md#how-far-draft-05-is-followed) lists what is
   followed and what is not.
 - **Review:** a review of the code against its design, a review of every

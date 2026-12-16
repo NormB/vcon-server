@@ -6,7 +6,7 @@ template = "page.html"
 
 | Specification | Where it applies |
 |---|---|
-| [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) | The vCon format, syntax `0.5.0`. On `main`, a vCon that says `"vcon": "0.5.0"` is held to every MUST of sections 2 and 4 for an unsigned vCon, 114 rules: the top-level members, sessions, events, parties, dialogs, attachments and analyses, redacted strings and segments, every date, index, media type, content hash and URL ([what is checked](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)). 74 of them are also stated in a [Lean model](@/docs/formal-model.md) that a test compares the reader with. A reference to a redacted string that has an entry is not shown, matched or exported as text of the conversation. A `content_hash` beside an inline `body` is compared with it; the file at a `url` is not fetched. The `vcon` library writes this syntax. Release 0.4.27 checks the three forms, `uuid`, `created_at` and `critical` only. [How far draft -05 is followed](#how-far-draft-05-is-followed) lists what is followed and what is not. |
+| [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) | The vCon format, syntax `0.5.0`. On `main`, a vCon that says `"vcon": "0.5.0"` is held to every MUST of sections 2 and 4 for an unsigned vCon, 114 rules: the top-level members, sessions, events, parties, dialogs, attachments and analyses, redacted strings and segments, every date, index, media type, content hash and URL ([what is checked](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)). All but two of them are also stated in a [Lean model](@/docs/formal-model.md) that a test compares the reader with. A reference to a redacted string that has an entry is not shown, matched or exported as text of the conversation. A `content_hash` beside an inline `body` is compared with it; the file at a `url` is not fetched. The `vcon` library writes this syntax. Release 0.4.27 checks the three forms, `uuid`, `created_at` and `critical` only. [How far draft -05 is followed](#how-far-draft-05-is-followed) lists what is followed and what is not. |
 | [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) | The vCon format, syntax `0.4.0`. On `main`, a vCon that says `"vcon": "0.4.0"` is held to every MUST of that draft for an unsigned vCon, 67 rules, and a vCon with no `vcon` member is stored when it keeps the rules of either draft. The draft's own examples are the `vcon` crate's test fixtures. `must_support`, `critical`'s name before syntax 0.4.0, is read too. |
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) JWS | Signed vCons, in general JSON serialization: the payload is read for the vCon's uuid, and each signature's members and headers are checked by the rules of the vCon's version: section 6.2 of [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) for `0.5.0` (`alg` present and not `none`, `x5c` or `x5u` in `header`, no parameter in both headers) and section 5.2 of draft -04 for `0.4.0`; see [storing vCons](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon). A signature is verified only when `signatures.require` is set: `RS256`, `ES256`, `ES384` and `EdDSA` against the keys of `signatures.trusted_keys` (JWK Set, RFC 7517; `RSA` of 2048 to 8192 bits, `EC` on `P-256` and `P-384`, `OKP` on `Ed25519`, RFC 7518 and RFC 8037), with `alg` in either header as draft-ietf-vcon-vcon-core-05 section 6.2.2 allows. |
 | [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) JWE | Encrypted vCons, in general JSON serialization: stored as received; the uuid is read from the unprotected header, with or without its hyphens, and the members and the place of `alg` and `enc` are checked as section 6.3 of draft -05 writes them: `enc` in the protected header or the unprotected object, `iv`, `ciphertext` and `tag` present, a recipient's `header` and `encrypted_key` optional, and no parameter in more than one header. The version of the vCon inside cannot be read, so every encrypted vCon is held to draft -05. Nothing is decrypted; whether one is stored at all is the tenant's setting `encrypted_vcons`. See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons). |
@@ -63,6 +63,11 @@ the row says so, or names no release. Section numbers are those of -05.
 | An unsigned 0.4.0 vCon is rewritten in the syntax of 0.5.0 | Appendix A.1 | `vcon::migrate` in the library and [`vcon-server convert`](@/docs/command-line.md#convert-a-0-4-0-vcon), on `main` only; a signed or an encrypted vCon is refused |
 | Date, UnsignedInt, UnsignedFloat and ContentHash; `body` with `encoding`; `url`, https only, with `content_hash` | 2.2, 2.3, 2.4 | the writer |
 | The members of the Party Object, which -05 leaves as they were in -04 | 4.4 | the writer; it does not check the value of `tel` or `type` |
+| `updated_at` is set when an unsigned vCon is modified | 4.1.6 | the erasure of a party from a 0.5.0 vCon, on `main` only; a stored 0.4.0 vCon keeps the `updated_at` it had |
+| The Session Objects and Event Objects of a vCon are shown with its parties and dialogs | 4.2, 4.3 | the [masked view](@/docs/http-api.md#masked-view) of a 0.5.0 vCon, the console and the terminal UI, on `main` only; a `session_id`, a `description` and a `button` are never shown |
+| A reference to a redacted string is shown as `[redacted TYPE]` and its `orig` is not | 4.1.16, 4.8 | a revealed part in the console and the terminal UI, on `main` only; the whole vCon as stored, under the `read` scope, is the one place an `orig` appears |
+| The bytes of an externally referenced file are held to its `content_hash` | 2.4.2, 6.1 | `ContentHash::check` in the library, for SHA-512, SHA-384 and SHA-256, on `main` only; the caller fetches the file |
+| The rules are stated a second time, apart from the reader | 2, 4 | the [Lean model](@/docs/formal-model.md) states 113 of the reader's 115 rules of 0.5.0 on `main`, and the two agree on about 6,900 vCons; release 0.4.27 has 74 |
 
 The server refuses every invalid vector of the
 [conformance suite](@/docs/conformance.md) for -05, 151 vCons valid and
@@ -89,17 +94,9 @@ invalid, on `main`.
 - **Only what the draft requires with MUST is checked.** A vCon that
   leaves out what the draft says it SHOULD have is stored, but for the
   two checks named last in this list.
-- **The erasure of a party does not set `updated_at`** (4.1.6): it edits
-  the stored text and adds no member but `redacted_from`.
-- **The masked view has no line for sessions or events,** and a reveal
-  shows a `__REDACTED_REF_n` as it is stored, not its entry.
 - **The server redacts no string.** String redaction is the `vcon`
   crate's writer's; the server writes into a vCon only when it erases a
   party.
-- **The [Lean model](@/docs/formal-model.md) states 74 of the rules,**
-  those on a vCon's structure. It reads neither `redacted_strings` nor
-  the members of a redacted segment, nor the syntax of a date, a uuid, a
-  media type, a content hash or a URL.
 - **Some checks are stricter than the draft.** An encrypted vCon with no
   `uuid` in its unprotected header is refused, since the server could not
   file it, and so is a signed vCon whose header `uuid` differs from the
@@ -108,3 +105,65 @@ invalid, on `main`.
   can be read in two ways the stricter reading is taken;
   [the vcon library](@/docs/library.md#the-rules-of-each-draft) lists
   those.
+
+### What the draft asks that is not done, by level
+
+Section numbers are those of -05. What is not listed is checked by the
+reader or done by the writer.
+
+MUST:
+
+- **`vcon` is `"0.5.0"`** (4.1.1): a vCon with no `vcon` member is taken, as
+  the list above says.
+- **`extensions` lists every extension used** (2.5, 4.1.3): a name is asked
+  for only when a value is not the draft's: a dialog type, a disposition,
+  an event type, a session reference type or an encoding. A member no
+  draft defines is not asked for one, and the name is not checked to be
+  the right one.
+- **The channels of a recording** (4.5.4): `parties` is not compared with
+  the number of channels in the file, since no media is decoded.
+- **A placeholder for a consultative call is a `recording` or an
+  `incomplete` dialog** (4.5): not checked.
+- **`mediatype` when the file's HTTPS response has no Content-Type**
+  (4.5.5, 4.6.6), **and the integrity of a file at a `url`** (2.4, 6.1):
+  no `url` is fetched.
+- **The unredacted vCon is encrypted and its URL restricted** (4.1.8, 6):
+  that vCon is elsewhere.
+- **Signed first, then encrypted** (6.3): the writer does so; a stored
+  encrypted vCon is not opened.
+
+SHOULD:
+
+- **A version 8 `uuid`** (4.1.2): any UUID is taken; the library has
+  `uuid_v8`.
+- **Signing when a vCon leaves a security domain, and signing a
+  redaction** (4, 4.1.8, 6): the server signs nothing it returns, exports
+  or rewrites; the library signs and encrypts.
+- **`redacted_from` holds the `uuid` of the less redacted version**
+  (4.1.8, 5): the erasure of a party writes none, since that version is
+  destroyed.
+- **`updated_at` on every change** (4.1.6): `vcon-server convert` and
+  `vcon::migrate` do not set it.
+- **Members that should be present**: a session's `start` and `parties`
+  (4.2.1, 4.2.3), every dialog in a session (4.2.7), a dialog's `start`,
+  `parties` and content (4.5.2, 4.5.4, 4.5.7), content in an attachment
+  and an analysis (4.6.8, 4.7.11), an inline analysis's `mediatype`
+  (4.7.6), `validation` beside `name` (4.4.7), and the cells Tables 2, 3
+  and 5 mark as "should not". None is refused.
+- **Values that should be one of a list**: a `tel` URL (4.4.1), a party's
+  `type` (4.4.11), the media types (4.5.5), an analysis's `type` (4.7.1),
+  and `RS256`, `RSA-OAEP`, `A256CBC-HS512` and `cty` in a vCon that is
+  read (6.2.2, 6.3.1, 6.3.3). Any value is taken.
+- **One Session Object for each role of a transfer** (4.3.1, the transfer event types), **and the
+  time of a `channel-contributors` event inside its dialog** (4.3.1, the channel contributors event type):
+  not checked.
+
+MAY:
+
+- **Deriving a missing `encoding`** from the media type or the file name
+  (2.3.2): not done; a body without `encoding` is refused.
+- **A redaction `type` that is not known is UNSPECIFIED** (4.8.2): the
+  views show the type as it is written.
+- **Regenerating a vCon** so that no redaction shows (5.5): not offered.
+- **`amended_from`** (4.1.9): the server never writes one; the library
+  does.
