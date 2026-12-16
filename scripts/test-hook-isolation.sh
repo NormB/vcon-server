@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs each named hook test from inside a real git hook, the way the commit
 # hook runs scripts/test-scan-commit-messages.sh, and checks that it leaves
 # the repository the hook belongs to alone.

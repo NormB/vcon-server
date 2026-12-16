@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/published_metrics.py: the home page's numbers are derived
 from CI's own runs, by one rule each, and a run that cannot be counted is
 refused rather than published.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests the AI-attribution rule in scripts/scan_forbidden.py: any AI
 assistant credited in a co-author trailer or a "generated with/by" line is
 refused, on every line, # lines and lines below a scissors line included;

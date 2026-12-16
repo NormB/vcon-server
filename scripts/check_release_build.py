@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Builds the libraries and binaries of the workspace with no test target,
 so a cargo feature that only a dev-dependency turns on is not in the build.
 

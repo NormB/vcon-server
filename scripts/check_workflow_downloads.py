@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every download of a toolchain or tool retries.
 
 A runner's network fails now and then: on 2026-10-28 main's "fuzz config"

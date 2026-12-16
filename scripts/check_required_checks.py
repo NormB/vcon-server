@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the main branch's required checks against the workflows, both ways.
 
 1. Every check the ruleset requires is reported on every pull request: a

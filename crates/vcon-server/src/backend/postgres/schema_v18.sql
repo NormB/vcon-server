@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 18: every audit log is a hash tree.
 --
 -- Until this version a record of an audit log was evidence only of what

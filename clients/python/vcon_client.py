@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Works through the HTTP API with the Python standard library only: stores
 a vCon, finds it in the list, reads it back, stores and reads back a
 gzipped vCon, pages through both with a cursor, replaces the first under

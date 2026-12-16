@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/codeql_extraction.py: CI fails when the CodeQL Rust
 analysis extracts more files with errors than recorded (or fewer, until the
 record is lowered), and the CodeQL workflow runs that check after the Rust

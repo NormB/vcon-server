@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests of scripts/docs_test.py, the runner that holds the how-to pages to
 a live server: how it reads a page, how it compares what a command printed
 with what the page says it prints, the script it writes, and the rules it

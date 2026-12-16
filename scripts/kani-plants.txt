@@ -1,0 +1,13 @@
+# Planted-fault check: scripts/kani.sh plant. Each line: package, file, the
+# text of the one line of that file to change, the text put in its place, and
+# the proofs that must then fail (separated by spaces), tab-separated. Each
+# fault is one a change could make: a check dropped, a set read too widely, an
+# offset moved by one. Every proof is named by at least one line.
+vcon	crates/vcon/src/form.rs	_ => Err(Rejection::AmbiguousForm),	_ => Ok(Form::Signed),	proofs::every_combination_of_markers_is_one_form_or_refused
+vcon	crates/vcon/src/form.rs	(false, false, true) => Ok(Form::Unsigned),	(_, false, true) => Ok(Form::Unsigned),	proofs::every_combination_of_markers_is_one_form_or_refused
+vcon	crates/vcon/src/critical.rs	.filter(|name| !supports(name))	.filter(|name| !supports(name) && required.len() < 2)	proofs::an_unsupported_critical_extension_is_always_refused
+vcon-server	crates/vcon-server/src/access.rs	self.0 & scope.bit() != 0	self.0 != 0	access::proofs::a_key_never_passes_for_a_scope_it_lacks access::proofs::no_scope_grants_another access::proofs::a_set_holds_exactly_the_scopes_it_was_made_from
+vcon-server	crates/vcon-server/src/access.rs	let of_its_kind = scope.of_operator() == caller.tenant.is_none();	let of_its_kind = true;	access::proofs::the_check_passes_only_for_a_held_scope_of_the_keys_kind
+vcon-server	crates/vcon-server/src/access.rs	require(caller, scope)?;	let _ = require(caller, scope);	access::proofs::the_tenant_of_a_request_is_the_keys_own access::proofs::a_key_never_passes_for_a_scope_it_lacks
+vcon-server	crates/vcon-server/src/access.rs	Scopes(self.0 | other.0)	Scopes(self.0 | other.0 | 1)	access::proofs::union_and_subset_add_no_scope
+vcon-server	crates/vcon-server/src/envelope.rs	let text = out.get_mut(..sealed.len()).ok_or(OpenError)?;	let text = out.get_mut(..=sealed.len()).ok_or(OpenError)?;	envelope::proofs::opening_stays_inside_the_blob_and_the_output envelope::proofs::the_buffer_open_makes_always_fits

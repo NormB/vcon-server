@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that a commit leaves the released part of CHANGELOG.md as its base
 has it.
 

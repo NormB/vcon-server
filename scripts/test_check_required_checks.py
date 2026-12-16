@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_required_checks.py: every check the main branch's
 ruleset requires is a job that reports on every pull request, and every job
 that runs on every pull request is required or gated by a required job.

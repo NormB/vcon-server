@@ -16,6 +16,8 @@ use crate::ids::{KeyId, TenantId, VersionId};
 
 mod column;
 mod locked;
+#[cfg(kani)]
+mod proofs;
 
 pub use column::{
     ColumnContext, ColumnKeys, REGISTRY, SEALED_COLUMN_OVERHEAD, mac, open_column, seal_column,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_repo_links.py: every file or directory that
 .bestpractices.json links to on main must exist in the tree.
 

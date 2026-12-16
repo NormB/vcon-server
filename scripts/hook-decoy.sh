@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Sourced by .githooks/pre-commit: points git's GIT_* variables at a decoy
 # repository before the hook runs its tests, and refuses, by name, a test
 # that changed it. Backlog TEST-GIT-ENV-LEAK-NOT-GATED.

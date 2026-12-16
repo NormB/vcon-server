@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // What the console shows, worked out from what the server sent: times,
 // the server's masked view of a vCon, the parts a Reveal shows, a
 // recording to play and what a refusal means. The masked view is the

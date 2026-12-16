@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // A console page that breaks its content-security policy: the browser
 // blocks what the page tried, reports it to the path the policy names, and
 // the server counts the report in the admin audit log. The page here is a

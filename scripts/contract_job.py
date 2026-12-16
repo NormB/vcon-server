@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The advisory `Contract` job (.github/workflows/contract.yml): compares
 this tree's contract with the newest release tag.
 

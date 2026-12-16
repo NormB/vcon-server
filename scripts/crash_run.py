@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Kills a server with SIGKILL again and again under writers and readers of
 one tenant, and checks after each kill that nothing it answered was lost.
 

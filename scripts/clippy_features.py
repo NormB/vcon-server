@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Lints each feature set of .github/clippy-feature-sets.txt with clippy,
 warnings denied, and checks that the commit hook and CI both lint from that
 list.

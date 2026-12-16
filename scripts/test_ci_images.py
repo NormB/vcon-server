@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/ci_images.py: the CI images' table, the build matrix, the
 label that ties an image to its Dockerfile, and the references the
 workflows and the how-to runner make to each image.

@@ -72,6 +72,25 @@ All notable changes to this project are recorded here. The format follows
   - Docs:
     [Metrics](https://vcon-server.com/docs/http-api/#metrics)
 
+- **Bounded proofs of three decisions, checked by Kani: `scripts/kani.sh`.**
+  - Effect: The scope check, the reader's form and `critical` decisions and
+    a sealed blob's offsets hold for every input within stated bounds.
+  - Do: Run `scripts/kani.sh install`, then `scripts/kani.sh prove`.
+  - Limit: Proofs start after the JSON is read; the cipher is a model;
+    blobs over 64 bytes are not covered.
+  - Docs:
+    [Development](https://vcon-server.com/docs/development/#proofs)
+
+- **Mutation testing of the security-critical modules: `scripts/mutants.sh`.**
+  - Effect: A weekly run lists each change to the scope check, erasure,
+    key sealing, signatures and the `vcon` library that no test notices.
+  - Do: Run `gh workflow run mutants.yml`; read the `surviving-mutants`
+    artifact.
+  - Limit: No floor and no pull-request check; `vcon-server` mutants are
+    judged by its unit tests alone.
+  - Docs:
+    [Development](https://vcon-server.com/docs/development/#mutation-testing)
+
 ### Changed
 
 - **A tenant that requires a content check no longer stores encrypted vCons.**
@@ -193,6 +212,13 @@ All notable changes to this project are recorded here. The format follows
     vCon; an encrypted vCon is not read.
   - Docs: [The vcon
     library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
+
+- **Every script, page and schema file names its licence and holder.**
+  - Effect: Python, shell, JavaScript, SQL, HTML, CSS and other source
+    files open with the SPDX lines the Rust files carry; a test refuses one
+    without.
+  - Limit: The CI image Dockerfiles, test fixtures and the two queries
+    copied from CodeQL carry none.
 
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
   new API.**

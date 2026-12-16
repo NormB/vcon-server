@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks what each crate published from this workspace would hold.
 
 Builds every published crate's package with `cargo package --no-verify`

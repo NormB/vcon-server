@@ -30,7 +30,13 @@ const UNSIGNED_MARKERS: [&str; 6] = [
 /// refused, where the draft does not say which wins; and `uuid` alone
 /// marks no form, since the draft does not list it.
 pub(crate) fn form_of(object: &Map<String, Value>) -> Result<Form, Rejection> {
-    let has = |name: &str| object.contains_key(name);
+    form_by(|name| object.contains_key(name))
+}
+
+/// The form of an object that holds the members `has` says it holds: the
+/// whole decision, apart from the lookup, so that the proofs
+/// (src/proofs.rs) run it for every combination of members.
+pub(crate) fn form_by(has: impl Fn(&str) -> bool) -> Result<Form, Rejection> {
     let signed = has("payload") && has("signatures");
     let encrypted = has("ciphertext") && has("recipients");
     let unsigned = UNSIGNED_MARKERS.iter().any(|m| has(m));

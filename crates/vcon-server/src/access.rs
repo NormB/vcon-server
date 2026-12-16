@@ -21,6 +21,9 @@ const SECRET_LEN: usize = 32;
 
 /// What a key may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// The proofs (access/proofs.rs) quantify over every scope: derived, so a
+// scope added here is in them without a list to keep.
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum Scope {
     /// Stores vCons: `POST /vcons` and `PUT /vcons/{uuid}`.
     Write,
@@ -397,6 +400,9 @@ pub fn parse(token: &str) -> Result<KeyId, AuthError> {
     }
     Ok(id)
 }
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod tests {

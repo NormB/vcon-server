@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Writers that replace vCons of a tenant while vcon-scale reads from it.
 
 scripts/scale-run.sh runs this when SCALE_WRITERS is set, so a run measures

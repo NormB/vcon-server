@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Every page the site builds, from its sitemap, meets WCAG 2.2 AA: axe-core's
 // rules in light and dark on a phone and a desktop, and three AA criteria axe
 // does not test: reflow at 320 px (1.4.10), focus not obscured by the sticky

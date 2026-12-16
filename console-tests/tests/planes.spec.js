@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The console on a server with an operator listener: each address serves
 // one kind of key, and a key of the other kind is told to use the other
 // address. scripts/test-console.sh starts that second server and passes

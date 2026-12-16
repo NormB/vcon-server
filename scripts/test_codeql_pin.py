@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/codeql_pin.py: the CodeQL workflow analyzes with the one
 pinned CodeQL bundle, fetched through the pinned-download rule, on the whole
 tree; a scheduled run fails while a newer bundle is released; and the Rust

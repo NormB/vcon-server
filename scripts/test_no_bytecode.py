@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """No script of scripts/ writes bytecode beside the scripts.
 
 A script that loads another by path (importlib's spec_from_file_location

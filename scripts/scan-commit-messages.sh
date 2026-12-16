@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Scans the whole stored message (%B) of each commit named, every line,
 # with the same rules the commit-msg hook applies (scripts/scan_forbidden.py
 # --commit-message): no AI attribution, no personal data, no private

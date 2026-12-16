@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that Dependabot watches every dependency file in the tree.
 
 Each tracked file below must be covered by an entry in

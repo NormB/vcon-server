@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/release_notes.py: the text of a GitHub release, taken from
 the changelog section of the version, with the line that says how to
 verify a download.

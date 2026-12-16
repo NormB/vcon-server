@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 /**
  * The lines the repository's rust/cleartext-logging reports in this
  * directory's files, by path and line: Reported.expected lists

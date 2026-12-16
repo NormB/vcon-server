@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/crash_run.py: the process-crash harness that kills a server
 under writers and readers and checks that nothing answered was lost.
 

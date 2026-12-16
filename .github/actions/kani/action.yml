@@ -1,0 +1,34 @@
+name: Install the pinned Kani
+description: >-
+  Installs the Kani that scripts/kani.sh pins: its release bundle through
+  .github/actions/pinned-download (from the actions cache when main has
+  saved it, else from its release, its sha256 checked either way), the
+  nightly toolchain the bundle is built against, and cargo-kani from
+  crates.io at the same version.
+
+# The proofs under crates/ run under Kani (scripts/kani.sh). Its version,
+# the bundle's sha256 and the toolchain are pinned in scripts/kani.sh and
+# nowhere else: `kani.sh pin` prints them for this CPU, and `kani.sh
+# install` checks the bundle again with scripts/fetch-pinned.sh before it
+# sets Kani up from it, so the set-up downloads no bundle of its own.
+runs:
+  using: composite
+  steps:
+    - name: Read the pin
+      id: pick
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/kani.sh" pin >> "$GITHUB_OUTPUT"
+    - name: Get the pinned bundle
+      id: bundle
+      uses: ./.github/actions/pinned-download
+      with:
+        name: kani
+        version: ${{ steps.pick.outputs.version }}
+        sha256: ${{ steps.pick.outputs.sha256 }}
+        url: ${{ steps.pick.outputs.url }}
+        file: ${{ steps.pick.outputs.file }}
+    - name: Install it
+      shell: bash
+      env:
+        ARCHIVE: ${{ steps.bundle.outputs.path }}
+      run: KANI_ARCHIVE_DIR="$(dirname "$ARCHIVE")" bash "$GITHUB_WORKSPACE/scripts/kani.sh" install

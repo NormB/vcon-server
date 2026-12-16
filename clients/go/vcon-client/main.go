@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Command vcon-client works through the HTTP API with the Go standard
 // library only: it stores a vCon, finds it in the list, reads it back,
 // stores and reads back a gzipped vCon, pages through both with a cursor,

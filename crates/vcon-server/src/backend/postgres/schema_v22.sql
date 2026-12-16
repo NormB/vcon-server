@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 22: the fingerprint of the party an erasure erased.
 --
 -- vcon.audit and vcon.admin_audit gain the member an erase_party record

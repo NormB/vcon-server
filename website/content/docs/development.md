@@ -214,6 +214,9 @@ plain `cc` for aarch64, so the binaries released are linked as before.
   removal during a request.
 - **Time controlled.** Retention and the sweep run on a clock the tests set.
 - **Fuzzed.** Every parser of outside input has a fuzz target; see below.
+- **Proved, within bounds.** The scope check, the reader's form and
+  `critical` decisions and the sealed blob's offsets have proofs that
+  cover every input within a stated bound; see [proofs](#proofs).
 - **The command line held to a snapshot.** contract/cli.json holds every
   command, flag and argument of the binary and the exit codes, read from
   `--help` and the [command line page](@/docs/command-line.md#output-and-exit-codes)
@@ -290,6 +293,59 @@ plain `cc` for aarch64, so the binaries released are linked as before.
   VCON_SERVER_WRITE_CONTRACT=1 cargo test -p vcon-server --test audit_contract
   ```
 
+## Unsafe code under Miri and AddressSanitizer
+
+The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
+call into C: the system's, or SQLCipher's.
+[`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
+runs that code two ways, when a pull request or a push to `main` changes
+`crates/` and each Thursday. It is not a required check, since a workflow
+filtered by path cannot be one.
+
+[Miri](https://github.com/rust-lang/miri) interprets the Rust and checks
+every pointer, borrow and read of memory. It runs no C, and it knows only
+some of the system's calls. It runs the tests of the three modules whose
+unsafe code it can run:
+
+| Module | Unsafe code | Under Miri |
+| --- | --- | --- |
+| `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
+| `datadir.rs` | `flock` on the data directory's lock file. | Every test, on real files. |
+| `secret_file.rs` | `geteuid`, for the owner a secret file must have. | The tests of the rule and of each refusal; one, on a directory, reaches the call. Miri does not ask the system for the user: its `geteuid` is always 1000, while a file's owner is the real one, so the ten tests that read a file the process must own are ignored. So are the one that makes a FIFO (Miri cannot start another program, here `mkfifo`) and the one of a missing file's text (under Miri the text of an OS error holds its number twice). |
+
+The last two read real files, so Miri's isolation from the system is off
+for them (`-Zmiri-disable-isolation`) and only for them.
+
+Miri cannot run the rest. Each was tried on the pinned nightly, on
+2026-12-14, with a test of the one call:
+
+| Unsafe code | In | Why Miri does not run it |
+| --- | --- | --- |
+| `mlockall`, `setrlimit` | `envelope.rs` | Miri does not know the call: "can't call foreign function". |
+| `prctl(PR_SET_DUMPABLE)` | `envelope.rs` | "Miri does not support `prctl` syscall with op=4". |
+| `mallopt` | `runtime.rs` | Miri does not know the call. |
+| `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
+| `faccessat` | `catalog.rs` | Miri does not know the call. |
+| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
+| `gethostname` | `backend/postgres/lease.rs` | Miri runs the call, but the file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C. |
+
+AddressSanitizer covers what Miri cannot: the crate's tests, the
+library's and the binary's, run against a standard library built with the
+sanitizer. It checks the Rust side of every call above and what the C
+libraries copy and compare through the sanitizer's own `memcpy`, `strlen`
+and the like. SQLCipher, OpenSSL and AWS-LC themselves are not built with
+it. The workflow lists the tests left out, each with its reason.
+
+To run Miri as CI does, with the nightly `fuzz/rust-toolchain.toml` names:
+
+```sh
+nightly="$(sed -n 's/^channel = "\(nightly-[0-9-]*\)"$/\1/p' fuzz/rust-toolchain.toml)"
+rustup toolchain install "$nightly" --profile minimal --component miri,rust-src
+cargo "+$nightly" miri test -p vcon-server --lib -- 'envelope::locked::'
+MIRIFLAGS=-Zmiri-disable-isolation \
+  cargo "+$nightly" miri test -p vcon-server --lib -- 'datadir::' 'secret_file::'
+```
+
 ## Fuzzing
 
 Each target in `fuzz/fuzz_targets/` feeds random input, grown from its seeds,
@@ -339,6 +395,243 @@ code a target reads, runs that target (300 seconds at most, set by
 `PLANT_SECONDS`), and expects the crash. It then puts the file back and
 compares it with its copy, byte for byte. A target that misses its plant
 fails the check.
+
+## Proofs
+
+Three decisions have bounded proofs, checked by the
+[Kani](https://model-checking.github.io/kani/) model checker, version
+0.68.0. A test tries the inputs someone thought of. A proof covers every
+input within its bound, and on every path within that bound Kani also
+checks that nothing panics, no arithmetic overflows and no index is out of
+bounds. A proof says nothing about inputs beyond its bound, or about code
+it does not run; each part below says what that leaves out.
+
+A proof is a function marked `#[kani::proof]` in a module compiled only
+under `cfg(kani)`, which only `cargo kani` sets. No other build, clippy run
+or coverage run compiles one.
+
+```sh
+scripts/kani.sh install   # Kani 0.68.0, its bundle checked by sha256
+scripts/kani.sh list      # the proofs, as "<package> <proof>"
+scripts/kani.sh prove     # run every proof
+scripts/kani.sh plant     # plant each fault, expect its proofs to fail
+```
+
+`scripts/kani.sh prove` fails unless Kani verified as many proofs as the
+source holds, so a proof that a filter or a `cfg` left out is noticed.
+
+### The scope check
+
+`crates/vcon-server/src/access/proofs.rs` proves `access::require` and
+`access::tenant_for`, the two functions every route asks whether a key may
+do what the request wants, and the set of scopes they read (`Scopes::of`,
+`contains`, `is_empty`, `with`, `within`).
+
+| Proof | What holds | For |
+| --- | --- | --- |
+| `a_key_never_passes_for_a_scope_it_lacks` | A scope the key's list does not name is refused with `Forbidden` naming that scope, and `tenant_for` gives no tenant. | Every list of 0 to 9 scopes, every scope asked for, a key of any tenant or of the operator. |
+| `no_scope_grants_another` | A key that holds exactly one scope passes for no other. | Every pair of the 8 scopes, either kind of key. |
+| `the_check_passes_only_for_a_held_scope_of_the_keys_kind` | The check passes exactly when the set holds the scope and the scope is of the key's kind: `admin` and `metrics` for the operator's key, the other six for a tenant's. A refusal names the scope asked for. | All 256 values of a set's byte, all 8 scopes, any tenant or none. |
+| `the_tenant_of_a_request_is_the_keys_own` | `tenant_for` gives a tenant only when the check passes, and then the key's own; an operator's key gets none. | As above. |
+| `a_set_holds_exactly_the_scopes_it_was_made_from` | A set holds a scope exactly when the list it was made from names it, and is empty exactly when the list is. | Every list of 0 to 9 scopes, every scope. |
+| `union_and_subset_add_no_scope` | A union holds a scope only if one side does; a set within another holds no scope the other lacks, and one not within it holds some scope beyond it. | Every pair of the 256 sets, every scope. |
+
+These have no bound beyond the types: a set is one byte and there are 8
+scopes, so every value is covered. A list is at most 9 long, one more than
+there are scopes; the unwind bound of 10 is for that list. The other four
+read no list and loop over no input; their bound of 18 is past the 16
+bytes of an id, so a loop added to the code later fails the proof.
+
+Not covered: authentication, which reads the key table and compares a
+SHA-256 in AWS-LC, C code Kani does not read, so a revoked or expired key
+is the tests' to refuse; which scopes a new key may hold, decided inside a
+catalog transaction in `tenants/keys.rs`; which scope each route asks
+for; a role's scopes (`roles.rs`); and sessions.
+
+### The reader's two decisions
+
+`crates/vcon/src/proofs.rs` proves two decisions `vcon::read::inspect`
+makes on a body once it is parsed.
+
+| Proof | What holds | For |
+| --- | --- | --- |
+| `every_combination_of_markers_is_one_form_or_refused` | A body is told to be exactly one form or is refused. The signed pair whole (`payload`, `signatures`), the encrypted pair whole (`ciphertext`, `recipients`) and any of `parties`, `dialog`, `analysis`, `attachments`, `sessions` or `events` each mark a form. Exactly one marked: that form. More than one: refused as ambiguous, never read as any. None: no form. The decision asks for no other member's name, so `uuid` marks nothing. | All 1,024 combinations of the ten members, present or absent. |
+| `an_unsupported_critical_extension_is_always_refused` | The check of the extension names a vCon requires passes only when every name is supported; otherwise it refuses with `UnsupportedCritical`, naming each unsupported name and no other. | Every list of 0 to 3 required names, each any of three names, with every set of supported names among the three. |
+
+Each proof starts after the read of the JSON, because Kani did not finish
+on a `serde_json` value. `form_of` looks each member up in the object, and
+the proof runs `form_by`, which is `form_of` with that lookup handed in:
+an object of nine members, a search of the standard library's B-tree, had
+no answer in ten minutes. `check_critical` reads `critical` and
+`must_support` into one list of names, and the proof runs
+`refuse_unsupported`, the rest of it: reading one name out of an array of
+strings did not end in four minutes.
+
+Not covered: that `critical` and `must_support` are both read, that a
+value which is not an array of strings is refused as `BadCritical`, and
+the lookups themselves; the unit tests of `critical.rs` and `form.rs` and
+the [conformance vectors](@/docs/conformance.md) check those. Names longer
+than one byte or lists longer than three. The bytes of a body, gzip and
+the JSON parser, which the [fuzz targets](#fuzzing) read. An encrypted
+vCon's `critical`, which cannot be read and is not checked.
+
+### The sealed blob's layout
+
+Every stored body and every wrapped key is a blob of one layout: the
+format byte, a 12-byte nonce, the ciphertext and a 16-byte tag.
+`envelope::open_into` splits a blob read from disk or from a bucket and
+copies its ciphertext to where it is decrypted: for a wrapped key, the
+locked page the key will live in. `crates/vcon-server/src/envelope/proofs.rs`
+proves its lengths and offsets.
+
+| Proof | What holds | For |
+| --- | --- | --- |
+| `opening_stays_inside_the_blob_and_the_output` | No arithmetic overflows, no index is out of bounds and nothing panics. A blob shorter than 13 bytes, or one whose ciphertext and tag are longer than the output, is refused before the cipher sees it and before a byte of the output changes. Otherwise the cipher gets the blob's own format byte and nonce and exactly the bytes after them, copied to the start of the output; no byte after them is written; and a plaintext's length is the blob's less 29, inside the output. | Every blob of 0 to 64 bytes and every output buffer of 0 to 64 bytes, with any bytes, any key and any context. |
+| `the_buffer_open_makes_always_fits` | The buffer `open` allocates, the blob's length less 13 or nothing for a shorter blob, is never too short: every blob of 13 bytes or more reaches the cipher, and one under 29 bytes is refused. | Every blob of 0 to 64 bytes. |
+
+The bound is 64 bytes for the blob and for the output. The layout has
+three lengths that matter, 1, 13 and 29, and the longest value `unwrap`
+accepts, a wrapped key, is 61 bytes; 64 is past all four. A blob of 65
+bytes or more is not covered.
+
+The cipher is not in the proofs. AES-256-GCM is AWS-LC's, C code Kani does
+not read, so each proof puts a model in its place. The model records the
+nonce, the format byte and the length it was handed, leaves the buffer as
+it was, and answers by length as the cipher does: a buffer shorter than a
+tag never opens, and one that opens gives the bytes before its tag.
+Whether it opens is left free, so both answers are explored. Nothing here
+says that the cipher decrypts or authenticates; the tests hold it to the
+published vectors.
+
+Not covered: `open` and `unwrap` themselves, which take a key in a locked
+page that only `mmap` and `mlock` make (the page's own code runs under
+Miri, in
+[`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml));
+the second proof states `open`'s buffer size again, so a change to it
+there must be made in the proof too. Sealing
+(`seal_with_nonce`), whose blob is built on the heap: Kani did not end in
+six minutes on it for plaintexts of 0 to 64 bytes, and the tests check its
+layout for the sizes they try. The column blobs of the catalogs
+(`envelope/column.rs`) and the pack files' offsets.
+
+### Proofs that fail on a fault
+
+A proof that passes on broken code proves nothing, so
+`scripts/kani.sh plant` checks the proofs themselves, as
+`scripts/fuzz.sh plant` checks the fuzz targets. Each line of
+`scripts/kani-plants.txt` names one line of the code under proof, a fault
+to put in its place, and the proofs that must then fail. The script
+plants the fault, runs those proofs, and expects each to fail by a failed
+check: a build error or a time limit is not a failure of the proof. It
+then puts the file back and compares it with its copy, byte for byte. A
+proof with no plant fails the check.
+
+| Fault planted | In | Proofs that fail |
+| --- | --- | --- |
+| A body with the members of more than one form is read as signed. | `form.rs` | `every_combination_of_markers_is_one_form_or_refused` |
+| An unsigned marker beside the signed pair is read as unsigned. | `form.rs` | `every_combination_of_markers_is_one_form_or_refused` |
+| A list of two or more required names is never refused. | `critical.rs` | `an_unsupported_critical_extension_is_always_refused` |
+| A set that holds any scope holds every scope. | `access.rs` | `a_key_never_passes_for_a_scope_it_lacks`, `no_scope_grants_another`, `a_set_holds_exactly_the_scopes_it_was_made_from` |
+| The check no longer asks whether a scope is of the key's kind. | `access.rs` | `the_check_passes_only_for_a_held_scope_of_the_keys_kind` |
+| `tenant_for` ignores what the check answered. | `access.rs` | `the_tenant_of_a_request_is_the_keys_own`, `a_key_never_passes_for_a_scope_it_lacks` |
+| A union also holds `write`. | `access.rs` | `union_and_subset_add_no_scope` |
+| Opening takes one byte more of the output than the blob holds. | `envelope.rs` | `opening_stays_inside_the_blob_and_the_output`, `the_buffer_open_makes_always_fits` |
+
+`.github/workflows/kani.yml` runs both commands when a pull request or a
+push to `main` changes `crates/`, a `Cargo` file, the script or its
+plants, each Saturday, and by hand: one job for `prove`, and one `plant`
+job for each package. It is not a required check, since a workflow
+filtered by path cannot be one. `scripts/test-kani.sh`, which the commit
+hook and CI's scan job run, tests the script with a stand-in for Kani and
+holds each plant to one line of the source.
+
+To bump Kani, change `version` in `scripts/kani.sh`, the two hashes (see
+[pinned tool downloads](#pinned-tool-downloads)) and `toolchain`, which is
+the nightly the new bundle's `rust-toolchain-version` file names.
+
+## Mutation testing
+
+A test suite can run every line and still not check what the line
+computes. [cargo-mutants](https://mutants.rs/), version 27.1.0, measures
+that: it changes the code one place at a time (a function's body for a
+fixed value such as `Ok(())` or `true`, a `<` for a `<=`, a `&&` for a
+`||`), builds, and runs the tests. A change the tests fail on is caught. A
+change they pass on is a missed mutant: a place where the code could be
+wrong and no test would say so.
+
+`scripts/mutants-groups.txt` names the code it changes, the modules where
+a wrong answer lets a caller read or change what it may not, leaves data
+that was to be destroyed, or accepts what was to be refused:
+
+| Group | Code | Mutants | Judged by |
+| --- | --- | --- | --- |
+| `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 210 | the unit tests of `vcon-server` |
+| `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 227 | the unit tests of `vcon-server` |
+| `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 232 | the unit tests of `vcon-server` |
+| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 54 | the unit tests of `vcon-server` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 412 | every test of `vcon` |
+
+The counts are of 2026-12-14; `scripts/mutants.sh list <group>` prints
+today's.
+
+```sh
+cargo install --locked cargo-mutants --version 27.1.0
+scripts/mutants.sh list scope        # the mutants of one group; builds nothing
+scripts/mutants.sh run scope 0/50    # test a fiftieth of them
+scripts/mutants.sh summary target/mutants/scope-0-of-50
+```
+
+`scripts/mutants.sh install` installs the release's binary, checked by
+its sha256, on x86_64 Linux, the only one the release publishes. A run of
+a whole group takes hours: each mutant of `vcon-server` is a build of the
+crate and a run of its unit tests, about two minutes on the 14-core
+machine it was measured on.
+
+`.github/workflows/mutants.yml` runs every group each Sunday, and by hand
+(`gh workflow run mutants.yml`, with `-f group=scope -f shard=0/50` for a
+part of one group). It never runs on a pull request or a push. Each group
+is split over the jobs its line of `scripts/mutants-groups.txt` asks for,
+four jobs at a time. Each job writes its counts and its missed mutants to
+its summary. The last job, `Surviving mutants`, writes one table and one
+list for the whole run to its summary and keeps them for 90 days as the
+artifact `surviving-mutants` (`surviving-mutants.txt`, a mutant a line,
+and `surviving-mutants.md`). Each job's own artifact holds the diff of
+every mutant for 30 days.
+
+There is no floor: a run passes however many mutants are missed, and no
+check of a pull request reads the list. A job fails only when its result
+would mislead: the tests fail on the code as it is, cargo-mutants fails,
+or a job reaches five hours before every mutant was tested, in which case
+it still publishes what it found and the group needs more jobs.
+
+To read the list, take a line such as
+`crates/vcon-server/src/signature.rs:60:9: replace Alg::named -> Option<Alg> with None`,
+make that change, and ask which test should have failed. Then one of
+three is true. A test is missing: write it, see it fail on the mutant,
+and the mutant is caught from then on. The mutant is equivalent, a change
+that alters no answer (a bound no input reaches): leave it, or leave it
+out by an `exclude_re` line in `.cargo/mutants.toml` that says why. Or
+the tests that would catch it are not the ones that judged it, which is
+the first limit below.
+
+What the list does not say:
+
+- A missed mutant of `vcon-server` is one its unit tests miss. The
+  integration tests under `crates/vcon-server/tests/`, which drive the
+  server over HTTP, are not run on a mutant: a build and a run of them for
+  each of some 700 mutants would take days. One of them may catch a mutant
+  the list calls missed.
+- A caught mutant says a test fails, not that the test checks the right
+  thing.
+- The mutants are cargo-mutants' own: one change at a time, of the kinds
+  above. A fault that needs two changes, or a kind it does not make (a
+  wrong constant, a missing call), is not tried.
+- A mutant that does not build is unviable and says nothing. One that
+  makes the tests run more than five times their usual time is counted as
+  timed out, and listed apart.
+- The request pipeline (`api.rs`), the store, the catalogs and the rest of
+  `tenants/` are not mutated. The Kani proofs (`proofs.rs`) are left out:
+  no test build compiles them.
 
 ## Code style
 
@@ -1061,6 +1354,9 @@ for each scenario it lists, against the server built from the commit (see
 runs it for 60 seconds, then `scripts/fuzz.sh plant` for it; the targets are
 read from `fuzz/Cargo.toml`, so a new one joins with no list to edit. A
 crash input is kept as a workflow artifact for 7 days.
+`.github/workflows/kani.yml` runs the [proofs](#proofs) and their planted
+faults when a pull request or a push to `main` changes `crates/`, and each
+Saturday.
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) builds the same
 targets in its own image (`.clusterfuzzlite/`) and runs them when a pull
 request or a push to `main` changes `crates/` or `fuzz/` (five and ten
@@ -1761,7 +2057,8 @@ pin again. `scripts/test_check_changelog_released.py` tests the script.
 ## Pinned tool downloads
 
 CI installs cargo-nextest, DuckDB, MinIO, cargo-llvm-cov, cargo-deny, Zola,
-resvg, cargo-fuzz, cargo-cyclonedx and Lean from GitHub release assets, and the
+resvg, cargo-fuzz, cargo-cyclonedx, Lean and Kani's bundle from GitHub release
+assets, and the
 how-to scenarios download vcon-server releases, cosign, RustFS, MinIO, mc and
 DuckDB. Each one is pinned by version and by sha256.
 
@@ -1799,6 +2096,12 @@ Every such download now goes through one rule:
   `scripts/nextest.sh pin` prints, gets the archive through
   `pinned-download`, and runs `scripts/nextest.sh install`, which checks it
   again.
+- `.github/actions/kani` does the same with `scripts/kani.sh pin` and
+  `scripts/kani.sh install` for Kani's bundle (CBMC and Kani's compiler).
+  The install then sets Kani up from that file, so Kani downloads no
+  bundle of its own, and builds `cargo-kani`, the small program that finds
+  the bundle, from crates.io at the same version with the `Cargo.lock` it
+  was published with, on the nightly the script pins.
 - `release.yml` runs the script for cargo-cyclonedx without the cache: a
   release runs on a tag, and a cache entry a tag run saves is readable only
   by that tag.
@@ -1825,8 +2128,8 @@ Every such download now goes through one rule:
 To bump a tool in a workflow:
 
 1. Change its `_VERSION` value. cargo-nextest's version and hashes are in
-   `scripts/nextest.sh`; cargo-fuzz's are in
-   `.github/actions/fuzz-setup/action.yml`.
+   `scripts/nextest.sh`; Kani's are in `scripts/kani.sh`; cargo-fuzz's are
+   in `.github/actions/fuzz-setup/action.yml`.
 2. Read the new asset's sha256 from GitHub, which computes one for every
    release asset:
 

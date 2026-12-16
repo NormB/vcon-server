@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/ci_sampler.py: what it reads from /proc, the line it
 writes each period and the peak it keeps.
 

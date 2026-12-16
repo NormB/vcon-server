@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The console under a tenant that requires consent: a read that is refused
 // for want of a purpose asks the operator for one and goes again with it,
 // each refusal is shown as a reason, and a vCon's consent record can be

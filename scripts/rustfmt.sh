@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs rustfmt over the workspace and the fuzz package with rustfmt.toml.
 # One script, so the commit hook, CI and a developer format the same way.
 #

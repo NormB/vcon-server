@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/tests_for_paths.py: the tests to run in the quick slot for a
 change, the whole-tree gates among them.
 

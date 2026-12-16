@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The documentation sidebar on a narrow screen. Where the sidebar sits above
 // the page rather than beside it (52rem and narrower, the same width as in
 // style.scss), its links are folded behind one button, so the page's own

@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 15: the registry records its tenant creates under way,
 -- and each tenant its pack files under way; the registry holds the leases
 -- of the work one server does for every server.

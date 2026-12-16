@@ -17,11 +17,39 @@ name: Sanitizers
 #
 # What runs where, per crate:
 # - vcon: nothing. It has no unsafe code of its own.
-# - vcon-server, Miri: the locked page's tests (envelope::locked). Miri
-#   maps the page but does not support madvise with MADV_DONTDUMP, so the
-#   test of a real page is ignored under Miri and the others run the same
-#   pure-Rust code on pages placed on the heap. Every other test in the
-#   crate reaches aws-lc or SQLCipher, C code Miri cannot run.
+# - vcon-server, Miri: the tests of three modules, the only ones whose
+#   unsafe code Miri can run.
+#   - envelope::locked, the locked page. Miri maps the page but does not
+#     support madvise with MADV_DONTDUMP, so the test of a real page is
+#     ignored under Miri and the others run the same pure-Rust code on
+#     pages placed on the heap.
+#   - datadir, the data directory's lock: flock, which Miri runs on the
+#     real file once its isolation is off.
+#   - secret_file, the rule for every secret file: geteuid, and the
+#     metadata of real files. Miri does not ask the system for the user:
+#     its geteuid is always 1000, while a file's owner is the real one. So
+#     the ten tests that read a file the process must own are ignored
+#     under Miri; the tests of the rule and of each refusal run, and one of
+#     them, on a directory, reaches the call. Two more are ignored: the
+#     test that makes a FIFO, since Miri cannot start another program
+#     (mkfifo), and the test of a missing file's text, since under Miri the
+#     text of an OS error holds its number twice.
+#   The rest Miri cannot run, each tried on the pinned nightly on
+#   2026-12-14 with a one-line test of the call:
+#   - mlockall, setrlimit and prctl(PR_SET_DUMPABLE) (envelope.rs),
+#     mallopt (runtime.rs), renameat2 (fs.rs) and faccessat (catalog.rs):
+#     "can't call foreign function", or for prctl "does not support
+#     prctl syscall with op=4". fs.rs's one test of the real filesystem
+#     also syncs a directory, which Miri refuses ("fsync is only supported
+#     on file-backed file descriptors").
+#   - sqlite3_config, sqlite3_initialize, sqlite3_key, sqlite3_key_v2 and
+#     the walk of a connection's statements (catalog.rs): SQLCipher is C,
+#     and Miri runs no C.
+#   - gethostname (backend/postgres/lease.rs): Miri runs the call, but the
+#     file is built only with the postgres feature, which this job does not
+#     build, and its one caller draws random bytes from AWS-LC first.
+#   Every other test in the crate reaches aws-lc or SQLCipher, C code Miri
+#   cannot run; AddressSanitizer runs those.
 # - vcon-server, AddressSanitizer: the crate's tests, the library's and the
 #   binary's, built against an instrumented standard library. The C
 #   libraries (SQLCipher, OpenSSL, aws-lc) are not rebuilt instrumented; the
@@ -64,7 +92,7 @@ env:
 
 jobs:
   miri:
-    name: Miri (vcon-server locked pages)
+    name: Miri (vcon-server)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -83,6 +111,19 @@ jobs:
           cargo "+$nightly" miri setup
       - name: Run the locked page's tests under Miri
         run: cargo "+$NIGHTLY" miri test --locked -p vcon-server --lib -- 'envelope::locked::'
+      - name: Run the data directory lock's and the secret-file rule's tests under Miri
+        # These read and lock real files in a temporary directory, so Miri's
+        # isolation from the system is off for them, and only for them. The
+        # counts are checked: a filter that matched nothing would pass.
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+        run: |
+          set -euo pipefail
+          for module in datadir secret_file; do
+            cargo "+$NIGHTLY" miri test --locked -p vcon-server --lib -- "${module}::" 2>&1 | tee miri.log
+            ran="$(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; .*/\1/p' miri.log)"
+            [ -n "$ran" ] && [ "$ran" -gt 0 ] || { echo "::error::no test of ${module} ran under Miri"; exit 1; }
+          done
 
   asan:
     name: AddressSanitizer (vcon-server)

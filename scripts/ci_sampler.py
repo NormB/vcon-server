@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Samples the memory of a CI test step: every period, the host's available
 memory and load, and the resident (VmRSS) and locked (VmLck) memory and
 threads of the server and test-runner processes, with the peak so far.

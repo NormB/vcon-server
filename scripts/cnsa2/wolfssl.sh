@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Builds wolfSSL and wolfCLU from their release tarballs, checked by SHA-256,
 # and then does what the arguments ask, in order:
 #

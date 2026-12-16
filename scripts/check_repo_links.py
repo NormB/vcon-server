@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every file or directory .bestpractices.json links to on the
 main branch exists in the tree, so moving or renaming a file cannot leave
 an answer pointing at nothing.

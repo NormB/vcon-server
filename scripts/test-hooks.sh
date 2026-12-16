@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests the git hooks in a throwaway repository: each forbidden item, staged
 # or written in the commit message, must be refused; clean changes and the
 # reserved test values (RFC 2606 domains, 555-01xx numbers, RFC 5737 and
@@ -135,6 +137,24 @@ cp "$src/crates/vcon-server/openapi.json" crates/vcon-server/
 # the fuzz server's search rates. No module of the fixture's lib.rs names
 # it, so it is not built.
 cp "$src/crates/vcon-server/src/search.rs" crates/vcon-server/src/
+# The files scripts/kani-plants.txt plants its faults in and the files that
+# hold the Kani proofs, which scripts/test-kani.sh holds that list to. No
+# module of the fixture names them either.
+(cd "$src" && { grep -vE '^(#|$)' scripts/kani-plants.txt | cut -f2; grep -rl --include='*.rs' -F '#[kani::proof' crates; } | sort -u) \
+  | while read -r file; do
+    mkdir -p "$(dirname "$file")"
+    cp "$src/$file" "$file"
+  done
+# A stand-in for each file scripts/mutants-groups.txt names, which
+# scripts/test-mutants.sh holds that list to: the name is all it reads. A
+# file the fixture already has stays, and no module of the fixture names
+# the others, so they are not built.
+(cd "$src" && shopt -s globstar nullglob && printf '%s\n' $(grep -vE '^(#|$)' scripts/mutants-groups.txt | cut -f4)) \
+  | while read -r file; do
+    [ ! -e "$file" ] || continue
+    mkdir -p "$(dirname "$file")"
+    printf '//! A stand-in for a file the mutation testing groups name.\n' > "$file"
+  done
 mkdir -p contract
 cp "$src/contract/cli.json" "$src/contract/config.json" "$src/contract/mcp.json" \
   "$src/contract/env.json" "$src/contract/formats.json" "$src/contract/audit.json" \

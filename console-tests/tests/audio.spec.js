@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // A dialog's inline recording plays in the player: a page of its own,
 // opened in a new tab, whose policy lets a blob play and lets the page make
 // no request. The console reads the vCon with the key, as a reveal of

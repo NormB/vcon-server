@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The documentation's sidebar and index: the pages under the heading of
 // their group, in the order a new reader needs them, with the page being
 // read marked. The groups are docs_groups in website/config.toml, and

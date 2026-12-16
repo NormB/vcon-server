@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The performance regression gate: counts that do not depend on the CPU's
 speed or the host's load, per operation, held to scripts/perf-baseline.json.
 

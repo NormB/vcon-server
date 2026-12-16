@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Which release the website may name, and whether a commit may be deployed.
 
     advertised_release.py decide --repo OWNER/NAME [--expect X.Y.Z] [--github-output FILE] [--root DIR]

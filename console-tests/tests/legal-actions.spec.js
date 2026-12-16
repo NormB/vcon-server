@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The legal view's actions: hold, release and restore, each leaving the
 // same audit record as the same request made straight to the API.
 import { randomUUID } from "node:crypto";

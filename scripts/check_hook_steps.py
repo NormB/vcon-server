@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every script a workflow runs is run by a git hook too.
 
 A check that only CI runs reports a failure 10 to 30 minutes after the push,
@@ -79,7 +81,10 @@ CI_ONLY = {
     # audit of 2026-12-02 (workspace 173 s, postgres feature 153 s, fuzz).
     "scripts/nextest.sh run": "runs the test suites (workspace, postgres feature, fuzz, sanitizers), a repeat of CI's job \"fmt, clippy, tests\", which CI success needs; scripts/check_test_runner.py holds that job to every run",
     "scripts/fuzz.sh run": "runs a fuzz target for a fixed time on the nightly toolchain",
+    "scripts/mutants.sh run": "tests each mutant of a group, a build and a test run apiece, hours for a group; the hook runs scripts/test-mutants.sh, which tests the script with a stand-in for cargo-mutants",
     "scripts/fuzz.sh plant": "plants a panic and runs a fuzz target until it finds it",
+    "scripts/kani.sh prove": "runs the Kani proofs, which need Kani's bundle (CBMC and its compiler) and the nightly it names; the hook runs scripts/test-kani.sh, which tests the script with a stand-in for Kani",
+    "scripts/kani.sh plant": "plants each fault of scripts/kani-plants.txt and runs Kani on it, one build of the package per fault; the hook runs scripts/test-kani.sh, which holds each plant to one line of the source",
     "scripts/reproducible-build.sh check": "builds the release binary twice in the release container",
     "scripts/advertised_release.py decide": "reads the repository's GitHub releases; the hook runs its tests, scripts/test_advertised_release.py",
     "scripts/advertised_release.py live": "reads the live website; the hook runs the script's tests",
@@ -102,6 +107,13 @@ CI_ONLY = {
     "scripts/pg-test-server.sh stop": "stops the PostgreSQL servers of a CI job",
     "scripts/pg-test-server.sh leftovers": "lists what the PostgreSQL tests of a CI job left behind",
     "scripts/rustfmt.sh install": "installs the pinned rustfmt on the runner",
+    "scripts/kani.sh install": "installs the pinned Kani on the runner",
+    "scripts/kani.sh pin": "prints the pinned Kani bundle for the step that downloads it",
+    "scripts/mutants.sh install": "installs the pinned cargo-mutants on the runner",
+    "scripts/mutants.sh pin": "prints the pinned cargo-mutants for the step that downloads it",
+    "scripts/mutants.sh matrix": "prints the jobs of a mutation testing run for the job matrix",
+    "scripts/mutants.sh summary": "writes the counts and the missed mutants of the results a mutation testing job made",
+    "scripts/mutants.sh missed": "lists the missed mutants of the results a mutation testing run made",
     "scripts/nextest.sh install": "installs the pinned cargo-nextest on the runner",
     "scripts/nextest.sh pin": "prints the pinned cargo-nextest for the step that downloads it",
     "scripts/nextest.sh check": "checks the cargo-nextest that the coverage job installed",

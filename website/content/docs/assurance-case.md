@@ -93,7 +93,7 @@ each stolen part gives.
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
 | SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, an atomic rename, an access check, the user id and the host name) and SQLite's (its page cache at start and SQLCipher's key calls); the tests run under AddressSanitizer, the locked-memory code under Miri |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, an atomic rename, an access check, the user id and the host name) and SQLite's (its page cache at start and SQLCipher's key calls); the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
 | Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
@@ -102,8 +102,17 @@ each stolen part gives.
 - The tests, run on every push and pull request
   ([Development](@/docs/development.md)), with the test for each change
   written first.
-- AddressSanitizer over the tests and Miri over the locked-memory code
-  ([`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)).
+- AddressSanitizer over the tests, and Miri over the unsafe code it can
+  run: the locked-memory page, the data directory's lock and the
+  secret-file rule
+  ([`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml);
+  [Development](@/docs/development.md#unsafe-code-under-miri-and-addresssanitizer)
+  lists what Miri cannot run, and why).
+- Bounded proofs, by the Kani model checker, of the scope check, of the
+  reader's form and `critical` decisions and of the offsets a sealed blob
+  is read by, each checked to fail on a planted fault
+  ([Development](@/docs/development.md#proofs) says what each covers and
+  what it does not).
 - Twelve fuzz targets, over the vCon reader, the request and query parsers,
   the configuration, tokens, ids, retention and the sealed format, in CI and in
   ClusterFuzzLite

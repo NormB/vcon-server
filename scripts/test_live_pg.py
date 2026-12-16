@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/live_pg.py: which pushes need the live PostgreSQL suites
 (`needed`), the stamps a run leaves, what .githooks/pre-push accepts
 (`check`), and how a run starts, tests and removes the servers (`push`,

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/api_fuzz.py and scripts/api_fuzz_hooks.py: the API schema
 fuzz of CI's "api-fuzz" job.
 

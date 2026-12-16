@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests deny.toml, CI's `deny` job and scripts/deny_yanked_probe.py: a
 yanked crate version fails cargo-deny's advisories check, a GPL-family
 license is never on the allow list, and an advisory ignored for cargo-deny

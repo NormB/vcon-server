@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // A Reveal reads the vCon again with a marker that names the part, so the
 // audit log records a reveal of that part and not an ordinary read. The
 // marker is the only thing the reveal adds: the key is sent as on every

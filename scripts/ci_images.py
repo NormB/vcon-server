@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The CI images: the table that names them, the build matrix, the label that
 ties each published image to the Dockerfile and target it was built from,
 and the rules for the references the workflows and the how-to runner make.

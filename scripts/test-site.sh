@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs the website's browser tests: builds a copy of website/ in a temporary
 # directory, serves it on a port the server picks, runs the Playwright tests in
 # site-tests/ against it, then stops the server and removes everything it

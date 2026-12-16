@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks the Rust style rules that rustfmt and clippy do not.
 
 The rules are the Google Rust Style Guide's

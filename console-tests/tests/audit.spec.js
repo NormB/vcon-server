@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // The audit view: the key's tenant log for an audit key, the admin log for
 // an operator key, a page at a time, as the API serves them.
 import { randomUUID } from "node:crypto";

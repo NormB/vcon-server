@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // Search over the docs with the index Zola builds (search_index.en.js) and
 // elasticlunr. The search box stays hidden until this script runs, so a
 // browser without JavaScript never shows a box that does nothing. The index

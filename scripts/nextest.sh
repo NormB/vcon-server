@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs the tests with cargo-nextest at one pinned version, with the
 # repository's .config/nextest.toml (the per-test deadline). One script, so
 # the commit hook, CI and a developer run the tests the same way.

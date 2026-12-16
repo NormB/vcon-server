@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 17: each tenant's storage counter.
 --
 -- One row a tenant at most: the bytes of every kept version as it was

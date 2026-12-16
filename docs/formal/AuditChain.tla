@@ -1,3 +1,5 @@
+\* SPDX-License-Identifier: MIT OR Apache-2.0
+\* SPDX-FileCopyrightText: The vcon-server contributors
 ----------------------------- MODULE AuditChain -----------------------------
 (***************************************************************************)
 (* The audit chain's checkpoint, anchor and restore protocol, as branch    *)

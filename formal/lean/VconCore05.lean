@@ -1,3 +1,7 @@
+/-
+SPDX-License-Identifier: MIT OR Apache-2.0
+SPDX-FileCopyrightText: The vcon-server contributors
+-/
 import VconCore05.Json
 import VconCore05.Form
 import VconCore05.Rules

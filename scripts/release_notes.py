@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Writes the text of a GitHub release: the changelog section of the
 version, then the line that says how to verify a download.
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs scripts/check_package.py on copies of this tree, as builds really
 # reuse target directories:
 #   1. after a change to vcon's public API with no version bump, a second

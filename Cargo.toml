@@ -22,8 +22,10 @@ homepage = "https://vcon-server.com"
 missing_docs = "deny"
 missing_debug_implementations = "deny"
 # The performance gate's measurement build: only `scripts/perf_gate.py
-# build` passes it (crates/vcon-server/src/perf_inputs.rs).
-unexpected_cfgs = { level = "deny", check-cfg = ["cfg(vcon_perf_inputs)"] }
+# build` passes vcon_perf_inputs (crates/vcon-server/src/perf_inputs.rs).
+# Only `cargo kani` sets kani: the proof harnesses are compiled under it
+# and by no other build (scripts/kani.sh).
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(vcon_perf_inputs)", "cfg(kani)"] }
 
 [workspace.lints.clippy]
 borrowed_box = "deny"
@@ -47,3 +49,10 @@ allow_attributes_without_reason = "deny"
 # each would publish and refuses if one is missing or says publish = false.
 [workspace.metadata]
 published = ["vcon", "vcon-server"]
+
+# The builds cargo-mutants makes (scripts/mutants.sh): the test profile
+# without debugging information, which no mutant's verdict reads and which
+# is most of the time to link the server's test binary.
+[profile.mutants]
+inherits = "test"
+debug = "none"

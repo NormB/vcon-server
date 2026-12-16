@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
 // What every console test shares: a tenant of its own and keys for it,
 // made through the admin API with the operator key the run was given, and
 // checks that the page broke no content-security rule and kept nothing in

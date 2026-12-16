@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 20: when each uuid was last renewed.
 --
 -- vcon.vcon gains renewed_at, the time (nanoseconds since the epoch, as

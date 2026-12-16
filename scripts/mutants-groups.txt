@@ -1,0 +1,20 @@
+# The code scripts/mutants.sh mutates, in groups: one line each, separated
+# by tabs.
+#
+#   group     a name, letters and hyphens
+#   package   the cargo package the files are in
+#   shards    how many jobs the workflow splits the group's mutants over
+#             (.github/workflows/mutants.yml); each job has five hours
+#   files     the source files, as globs from the repository's root,
+#             separated by spaces
+#
+# A file listed here is one where a wrong answer lets a caller read or
+# change what it may not, leaves data that was to be destroyed, or accepts
+# what was to be refused. The development page (website/content/docs/
+# development.md, "Mutation testing") says what each group is, which tests
+# judge its mutants, and what is not here.
+scope	vcon-server	5	crates/vcon-server/src/access.rs crates/vcon-server/src/roles.rs crates/vcon-server/src/tenants/role_cap.rs crates/vcon-server/src/tenants/keys.rs crates/vcon-server/src/tenants/key_life.rs
+erasure	vcon-server	6	crates/vcon-server/src/erasure.rs
+keys	vcon-server	6	crates/vcon-server/src/envelope.rs crates/vcon-server/src/envelope/**/*.rs crates/vcon-server/src/key_wrap.rs crates/vcon-server/src/key_wrap/**/*.rs crates/vcon-server/src/secret_file.rs
+signature	vcon-server	2	crates/vcon-server/src/signature.rs
+vcon	vcon	4	crates/vcon/src/**/*.rs

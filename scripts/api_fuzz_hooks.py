@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """The checks of this server that scripts/api_fuzz.py adds to every
 schemathesis pass (SCHEMATHESIS_HOOKS=api_fuzz_hooks). Each one is a rule
 of api_fuzz.py, which scripts/test_api_fuzz.py tests; this module only

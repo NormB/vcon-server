@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Makes an ML-DSA-87 chain with OpenSSL 3.5 or later: a private CA, a
 # server certificate for localhost and 127.0.0.1, and a client certificate,
 # in the directory given (default: the current one). The same commands as

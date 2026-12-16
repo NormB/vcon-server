@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/contend_writes.py: the writers scripts/scale-run.sh runs
 beside vcon-scale when SCALE_WRITERS is set, so reads are measured while
 other clients of the same tenant replace vCons.

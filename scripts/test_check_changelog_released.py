@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_changelog_released.py: a commit leaves the released
 part of CHANGELOG.md as its base has it.
 

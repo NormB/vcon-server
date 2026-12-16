@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests the pre-push hook in a throwaway repository with its own SSH signing
 # key and a local bare remote: a push succeeds only when every outgoing
 # commit has a good signature from an allowed signer and its author and

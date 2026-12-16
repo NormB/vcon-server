@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 12: the database names the key the registry is sealed
 -- under, and the registry's audit log has a key of its own.
 --

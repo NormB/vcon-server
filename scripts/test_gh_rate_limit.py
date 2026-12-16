@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/gh_rate_limit.py: a GitHub API call that failed because the
 token's hourly budget is spent waits for the budget's reset, when the reset
 is near enough, and is then made once more; any other failure is left to the

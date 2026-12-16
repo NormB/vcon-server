@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests scripts/cc-lld.sh and where it applies: test and development
 # builds for aarch64 Linux link with the Rust toolchain's own lld when the
 # toolchain has it, and with the plain cc (GNU ld) when it does not; release

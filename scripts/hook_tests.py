@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Whether a push must run the hook tests that CI's "git hooks" job runs.
 
     git log --name-only --format= <range> | hook_tests.py needed [--root DIR]

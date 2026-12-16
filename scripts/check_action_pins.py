@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Checks that every `uses:` in the workflows and composite actions is pinned.
 
 A tag or a branch is a name its owner can move to other code at any time;

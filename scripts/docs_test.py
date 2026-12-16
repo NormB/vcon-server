@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Runs the commands the install and how-to pages show, in a fresh system,
 and checks that each prints what the page says it prints.
 

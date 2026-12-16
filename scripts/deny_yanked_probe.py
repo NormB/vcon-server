@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Proves that cargo-deny, run with this repository's deny.toml, refuses a
 yanked crate version.
 

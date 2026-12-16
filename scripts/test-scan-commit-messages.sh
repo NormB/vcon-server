@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Tests scripts/scan-commit-messages.sh in a throwaway repository: a clean
 # message passes; an AI credit on a line that starts with #, a plan task id
 # and a real-looking email address are each refused and named, with the

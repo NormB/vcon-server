@@ -1,3 +1,5 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+-- SPDX-FileCopyrightText: The vcon-server contributors
 -- Schema version 11: each tenant's audit log has a key of its own.
 --
 -- Until this version the target of an audit record was sealed under the

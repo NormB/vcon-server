@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Runs the console's browser tests against the real server: builds the
 # binary, makes a data directory, master key, certificate and operator key
 # in a temporary directory, starts `vcon-server serve` on a port the kernel

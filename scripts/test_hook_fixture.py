@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/hook_fixture.py: which script tests the commit hook runs,
 which of them the hook tests' fixture replaces, what a stand-in does when
 the hook runs it, and how the calls it records are checked.

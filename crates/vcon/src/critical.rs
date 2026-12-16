@@ -34,10 +34,22 @@ pub(crate) fn check_critical(
             }
         }
     }
+    refuse_unsupported(&required, |name| supported.contains(name))
+}
+
+/// Refuses the extension names a vCon requires unless `supports` holds for
+/// every one; the refusal lists each name it does not hold for, in the
+/// order given. This is the whole decision once the names are read, apart
+/// from the lookup, so that the proofs (src/proofs.rs) run it for every
+/// list they bound.
+pub(crate) fn refuse_unsupported(
+    required: &[&str],
+    supports: impl Fn(&str) -> bool,
+) -> Result<(), Rejection> {
     let unsupported: Vec<String> = required
-        .into_iter()
-        .filter(|name| !supported.contains(*name))
-        .map(str::to_owned)
+        .iter()
+        .filter(|name| !supports(name))
+        .map(|name| (*name).to_owned())
         .collect();
     if unsupported.is_empty() {
         Ok(())

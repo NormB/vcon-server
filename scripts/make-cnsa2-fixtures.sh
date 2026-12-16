@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Regenerates the ML-DSA-87 chains the cnsa2 TLS profile's tests use
 # (crates/vcon-server/tests/data/cnsa2/<tool>/), each made by an outside tool
 # in a container pinned by digest, as an operator would make them:

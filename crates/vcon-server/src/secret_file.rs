@@ -447,6 +447,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn a_0600_file_is_read_whole() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", b"the secret\n", 0o600);
@@ -458,6 +462,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn a_0640_file_is_read() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", b"x", 0o640);
@@ -465,6 +473,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn a_0644_file_is_refused_with_its_key_and_path() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", b"x", 0o644);
@@ -488,6 +500,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn a_symlink_to_a_0600_file_is_followed_and_read() {
         let dir = tempfile::tempdir().expect("dir");
         let target = file(&dir, "real", b"via link", 0o600);
@@ -501,6 +517,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn a_symlink_to_a_0644_file_is_refused_by_the_target_s_mode() {
         let dir = tempfile::tempdir().expect("dir");
         let target = file(&dir, "real", b"x", 0o644);
@@ -523,6 +543,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "under Miri the text of an OS error holds its number twice"
+    )]
     fn a_missing_file_names_the_key_the_path_and_the_os_error() {
         let err = read(Path::new("/nonexistent/vcon-secret"), "master_key").expect_err("refused");
         assert_eq!(
@@ -543,6 +567,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot start another program, here mkfifo")]
     fn a_fifo_is_refused_without_blocking() {
         let dir = tempfile::tempdir().expect("dir");
         let fifo = dir.path().join("fifo");
@@ -591,6 +616,10 @@ mod tests {
     // break, the message would carry the secret into the test's log.
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn the_redaction_text_is_pinned() {
         assert_eq!(
             REDACTED, "Zeroizing { .. }",
@@ -606,6 +635,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn debug_of_a_read_secret_holds_no_byte_of_it() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", SECRET, 0o600);
@@ -618,6 +651,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn an_expect_err_on_a_read_that_passed_does_not_log_the_secret() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", SECRET, 0o600);
@@ -635,6 +672,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn alternate_debug_of_a_read_secret_is_redacted_too() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", SECRET, 0o600);
@@ -647,6 +688,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "Miri's geteuid is always 1000, not the owner of the file"
+    )]
     fn debug_of_an_empty_secret_file_does_not_say_it_is_empty() {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", b"", 0o600);

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/check_site_links.py: in the built site every internal
 link names a built file, every #fragment names an id on its page, and the
 problem types in openapi.json are exactly the built problems/ pages.

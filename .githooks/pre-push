@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 # Refuses a push unless every outgoing commit has a good signature from an
 # allowed signer (git verify-commit), its author and committer both match
 # the pusher's configured user.name and user.email, and its whole message

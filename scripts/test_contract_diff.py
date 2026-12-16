@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
 """Tests scripts/contract_diff.py: the classifier that tells a breaking
 change to the HTTP API from an additive one.
 
