@@ -261,14 +261,15 @@ fn the_release_table_lists_exactly_the_releases_with_a_fixture() {
 
 #[test]
 fn every_released_binary_since_0_4_0_has_a_fixture() {
-    // The pins name each release's archives; each release from 0.4.0 on
-    // must have its data here.
+    // The pins name each release's archives; each release of vcon-server
+    // from 0.4.0 on must have its data here. The pins hold other projects'
+    // releases too, so a line counts by its repository.
     let pins = std::fs::read_to_string(root().join("scripts/docs-test-pins.txt")).expect("pins");
     let mut pinned: Vec<String> = pins
         .lines()
-        .filter_map(|l| l.split("/releases/download/v").nth(1))
+        .filter_map(|l| l.split("/NormB/vcon-server/releases/download/v").nth(1))
         .filter_map(|rest| rest.split('/').next())
-        .filter(|r| r.starts_with("0.4."))
+        .filter(|r| release_order(r) >= release_order("0.4.0"))
         .map(str::to_owned)
         .collect();
     pinned.sort_by_key(|r| release_order(r));
@@ -276,7 +277,7 @@ fn every_released_binary_since_0_4_0_has_a_fixture() {
     assert_eq!(
         pinned,
         fixture_releases(),
-        "a fixture for every pinned 0.4 release"
+        "a fixture for every pinned release from 0.4.0 on"
     );
 }
 
@@ -1871,6 +1872,7 @@ release!(release_0_4_24, "0.4.24", older);
 release!(release_0_4_25, "0.4.25", older);
 release!(release_0_4_26, "0.4.26");
 release!(release_0_4_27, "0.4.27");
+release!(release_0_5_0, "0.5.0");
 // release_list.py: end
 
 #[test]
@@ -4486,4 +4488,5 @@ pg_release!(pg_release_0_4_24, "0.4.24");
 pg_release!(pg_release_0_4_25, "0.4.25");
 pg_release!(pg_release_0_4_26, "0.4.26");
 pg_release!(pg_release_0_4_27, "0.4.27");
+pg_release!(pg_release_0_5_0, "0.5.0");
 // release_list.py: end
