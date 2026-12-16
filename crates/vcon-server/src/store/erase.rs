@@ -340,7 +340,7 @@ impl Store {
         {
             return Err(self.refused(&entry(409, None), EraseError::NotTheParty));
         }
-        let erased = match erasure::erase_party(&plain, request) {
+        let erased = match erasure::erase_party(&plain, request, self.clock.now()) {
             Ok(erased) => erased,
             Err(refusal) => {
                 let (status, error) = match refusal {

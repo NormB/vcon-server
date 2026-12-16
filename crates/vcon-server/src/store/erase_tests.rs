@@ -911,3 +911,62 @@ fn an_erasure_run_again_with_no_fingerprint_takes_the_index_as_the_party() {
         "party 1 erased"
     );
 }
+
+/// core-05 4.1.6: an unsigned vCon that is modified has its `updated_at`
+/// set. The time is the store's clock's.
+#[test]
+fn an_erasure_of_a_vcon_of_0_5_0_sets_updated_at_from_the_stores_clock() {
+    let f = fixture();
+    let body = serde_json::to_vec(&json!({
+        "vcon": "0.5.0",
+        "uuid": UUID,
+        "created_at": "2026-10-23T12:00:00Z",
+        "updated_at": "2026-10-23T12:00:05Z",
+        "parties": [{"name": "Alice"}, {"name": "Bob"}],
+        "sessions": [{"parties": [0], "dialog": [0]}],
+        "dialog": [{"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0,
+                    "mediatype": "text/plain", "body": "hello from alice",
+                    "encoding": "none"}]
+    }))
+    .expect("json");
+    let found = inspect(&body, None, &Limits::new(LIMIT), &BTreeSet::new()).expect("a vCon");
+    let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
+        panic!("a new vCon")
+    };
+    let at = time::macros::datetime!(2026-11-05 04:03:02.5 UTC);
+    f.clock.set(at);
+
+    let erasure = erase(&f, found.uuid, version, 0, false).expect("erased");
+
+    let after = current_body(&f, found.uuid);
+    assert_eq!(
+        after["updated_at"],
+        json!("2026-11-05T04:03:02Z"),
+        "the time the store's clock gave, to the second"
+    );
+    assert_eq!(
+        after["created_at"],
+        json!("2026-10-23T12:00:00Z"),
+        "created_at does not change (core-05 4.1.5)"
+    );
+
+    // Nothing left to erase: nothing is modified, so the time stays.
+    f.clock.set(at + Duration::days(1));
+    erase(&f, found.uuid, erasure.version, 0, false).expect("answers");
+    assert_eq!(
+        current_body(&f, found.uuid)["updated_at"],
+        json!("2026-11-05T04:03:02Z"),
+        "an erasure that writes nothing does not move updated_at"
+    );
+}
+
+#[test]
+fn an_erasure_of_a_vcon_of_0_4_0_adds_no_updated_at() {
+    let f = fixture();
+    let (uuid, version) = stored(&f, "first", false);
+    erase(&f, uuid, version, 0, false).expect("erased");
+    assert!(
+        current_body(&f, uuid).get("updated_at").is_none(),
+        "a vCon of 0.4.0 is erased as it was before"
+    );
+}

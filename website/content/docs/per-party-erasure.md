@@ -298,9 +298,16 @@ version that was read of the events that were removed.
 The new version is marked `"redacted_from": {"type": "party-erasure"}`,
 the member core-05 has in place of `redacted`; a `redacted_from` that is
 there already is kept. A vCon with `amended_from` is refused with
-`erasure-unsupported`, as one of 0.4.0 with `amended` is. The erasure
-does not set `updated_at`: it edits the stored text and adds no member
-but the mark.
+`erasure-unsupported`, as one of 0.4.0 with `amended` is.
+
+The new version's `updated_at` is the time of the erasure, by the
+server's clock, in UTC and to the second (`2026-11-05T04:03:02Z`):
+section 4.1.6 of core-05 says an unsigned vCon's `updated_at` should be
+updated as the vCon is modified. An `updated_at` that is there is
+replaced where it is; one that is not is added before the mark.
+`created_at` does not change. An erasure that finds nothing left to
+erase writes no version and so sets no time. A vCon of 0.4.0 keeps its
+`updated_at`, or its lack of one, as before.
 
 What the first version will **not** erase, and the answer will say so where
 it can:

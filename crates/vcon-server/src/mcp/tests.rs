@@ -1153,6 +1153,7 @@ mod read {
                     party: 0,
                     shared: false,
                 },
+                time::macros::datetime!(2026-10-24 09:00:00 UTC),
             )
             .expect("the party is erased");
             assert!(erased.changed, "the vCon of {version} lost the party");

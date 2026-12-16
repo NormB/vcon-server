@@ -588,6 +588,9 @@ release holds yet. Release 0.4.27 does not have these:
   before you send it one. The rules are in the `vcon` library, as
   `vcon::rules`. See
   [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
+  an erased vCon says when it was changed, as section 4.1.6 of core-05
+  asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
   replaces a substring with `__REDACTED_REF_n` in every string of a vCon
   and writes its entry in `redacted_strings`, as section 4.1.16 of draft

@@ -18,7 +18,10 @@
 //! ([`vcon::rules::Version::of_stored`]): one of 0.5.0 is read by the
 //! members of core-05 and is marked `redacted_from`, one of 0.4.0 by
 //! those of core-04 and is marked `redacted`. A vCon that kept the rules
-//! of its version keeps them after the rewrite.
+//! of its version keeps them after the rewrite. One of 0.5.0 that the
+//! rewrite changed also has its `updated_at` set to the time of the
+//! rewrite (core-05 4.1.6: "the updated_at of the vcon object SHOULD be
+//! updated as it is modified"); one of 0.4.0 is left as it was written.
 //!
 //! The body is edited as text, not parsed and written again: a small scanner
 //! records the byte span of every member and element, and the erasure is a
@@ -29,6 +32,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use serde_json::Value;
+use time::OffsetDateTime;
 use vcon::read::{Piece, RedactedStrings};
 use vcon::rules::Version;
 
@@ -226,6 +230,8 @@ pub enum Refusal {
 
 /// Erases party `request.party` from the vCon in `body`, the plaintext JSON
 /// of an unsigned, unencrypted vCon, in the syntax the vCon is stored in.
+/// `now` is the time of the rewrite: a vCon of 0.5.0 that the rewrite
+/// changes gets it as its `updated_at`, in UTC and to the second.
 ///
 /// # Errors
 ///
@@ -233,7 +239,7 @@ pub enum Refusal {
 /// `amended` member (`amended_from` in 0.5.0), the party does not exist, or
 /// a part shared with another party would be erased without
 /// `request.shared`.
-pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
+pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result<Erased, Refusal> {
     let src = std::str::from_utf8(body).map_err(|_| Refusal::NotAnObject)?;
     let root = Parser::parse(src).ok_or(Refusal::NotAnObject)?;
     let Kind::Object(top) = &root.kind else {
@@ -279,17 +285,34 @@ pub fn erase_party(body: &[u8], request: Request) -> Result<Erased, Refusal> {
         });
     }
 
-    // A vCon that lost content says so, unless it already says something.
-    if !edits.is_empty() && find(src, top, marker).is_none() {
-        edits.extend(marker_member(src, &root, top, marker));
-    }
+    let changed = !edits.is_empty();
     // A redacted string that was only in what is now erased keeps no copy
     // of what it stood for.
-    if version == Version::V0_5_0 && !edits.is_empty() {
+    if version == Version::V0_5_0 && changed {
         orphaned_origs(src, top, body, &mut edits)?;
     }
+    if changed {
+        let mut added = Vec::with_capacity(2);
+        // A vCon of 0.5.0 that was modified says when (core-05 4.1.6).
+        if version == Version::V0_5_0 {
+            let text = format!("\"{}\"", stamp(now));
+            match find(src, top, "updated_at") {
+                Some(member) => edits.push(Edit {
+                    start: member.value.start,
+                    end: member.value.end,
+                    text: Cow::Owned(text),
+                }),
+                None => added.push(("updated_at", Added::Text(text))),
+            }
+        }
+        // A vCon that lost content says so, unless it already says
+        // something.
+        if find(src, top, marker).is_none() {
+            added.push((marker, Added::Marker));
+        }
+        edits.extend(last_members(src, &root, top, &added));
+    }
 
-    let changed = !edits.is_empty();
     let body = apply(body, &mut edits)?;
     Ok(Erased {
         body,
@@ -890,13 +913,31 @@ fn apply(body: &[u8], edits: &mut [Edit]) -> Result<Vec<u8>, Refusal> {
     Ok(out)
 }
 
-/// The edit that adds `"<marker>": {"type": "party-erasure"}` as the new
-/// last member of the top-level object, which has at least one member:
-/// `redacted` in a vCon of 0.4.0 and `redacted_from` in one of 0.5.0, with
-/// no `uuid`, since no less redacted version exists once the erasure is
-/// done (core-05 4.1.8). The separator and spacing are those of the member
-/// before it, so a formatted body stays formatted.
-fn marker_member(src: &str, root: &Node, top: &[Member], marker: &str) -> Option<Edit> {
+/// The time of a rewrite as a vCon's `updated_at` holds it: RFC 3339, in
+/// UTC, to the second.
+fn stamp(now: OffsetDateTime) -> String {
+    crate::audit::rfc3339(now.replace_nanosecond(0).unwrap_or(now))
+}
+
+/// The value of a member the rewrite adds to the top-level object.
+enum Added {
+    /// `{"type": "party-erasure"}`: the value of `redacted` in a vCon of
+    /// 0.4.0 and of `redacted_from` in one of 0.5.0, with no `uuid`, since
+    /// no less redacted version exists once the erasure is done (core-05
+    /// 4.1.8).
+    Marker,
+    /// JSON text, written as it is.
+    Text(String),
+}
+
+/// The edit that adds `members`, in their order, as the new last members
+/// of the top-level object, which has at least one member. The separator
+/// and spacing are those of the member before them, so a formatted body
+/// stays formatted. None when there is nothing to add.
+fn last_members(src: &str, root: &Node, top: &[Member], members: &[(&str, Added)]) -> Option<Edit> {
+    if members.is_empty() {
+        return None;
+    }
     let (separator, at) = match top {
         [.., prev, last] => (src[prev.value.end..last.start].to_owned(), last.value.end),
         [only] => (
@@ -910,12 +951,19 @@ fn marker_member(src: &str, root: &Node, top: &[Member], marker: &str) -> Option
     } else {
         ""
     };
+    let mut text = String::new();
+    for (name, value) in members {
+        text.push_str(&separator);
+        text.push_str(&format!("\"{name}\":{space}"));
+        match value {
+            Added::Marker => text.push_str(&format!("{{\"type\":{space}\"party-erasure\"}}")),
+            Added::Text(value) => text.push_str(value),
+        }
+    }
     Some(Edit {
         start: at,
         end: at,
-        text: Cow::Owned(format!(
-            "{separator}\"{marker}\":{space}{{\"type\":{space}\"party-erasure\"}}"
-        )),
+        text: Cow::Owned(text),
     })
 }
 

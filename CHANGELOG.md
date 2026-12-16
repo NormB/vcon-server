@@ -157,13 +157,13 @@ All notable changes to this project are recorded here. The format follows
     or exported.
   - Docs: [Search](https://vcon-server.com/docs/search-text/#what-is-matched)
 - **Breaking: the erasure of a party follows core-05 in a 0.5.0 vCon.**
-  - Effect: The new version keeps every rule of 0.5.0 and is marked
-    `redacted_from`; the party's sessions lose `session_id`, and its key
-    events go.
+  - Effect: The new version keeps every rule of 0.5.0, is marked
+    `redacted_from` and has `updated_at` set; the party's sessions lose
+    `session_id`.
   - Do: Read `erased.sessions` and `erased.events` in the answer, and
     the same two lists in `party-shared`.
-  - Limit: A 0.4.0 vCon is erased as before and marked `redacted`;
-    `updated_at` is not set.
+  - Limit: A 0.4.0 vCon is erased as before, marked `redacted`, with
+    its `updated_at` as it was.
   - Docs: [Per-party
     erasure](https://vcon-server.com/docs/per-party-erasure/#a-vcon-of-0-5-0)
 - **`analysis_sources` takes the four sources of core-05 in a 0.5.0
