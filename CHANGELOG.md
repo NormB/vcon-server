@@ -247,6 +247,21 @@ All notable changes to this project are recorded here. The format follows
     copies or moves them repeats it under its title.
   - Docs: [Recording and data-protection
     law](https://vcon-server.com/docs/recording-law/)
+- **The documentation cites draft -05 of the vCon core, and says how far.**
+  - Effect: The standards page lists what of -05 is followed and what is
+    not; the voice-signal page cites -05 sections.
+  - Limit: Nothing decrypts, no file at a `url` is fetched, and a stored
+    vCon is not checked again.
+  - Docs:
+    [Standards](https://vcon-server.com/standards/)
+
+### Fixed
+
+- **Documentation that had fallen behind the code.**
+  - Effect: The scope tables list the consent, renew, erase-party, search
+    and checkpoint routes; the roadmap says per-party erasure is built.
+  - Docs:
+    [Tenants and keys](https://vcon-server.com/docs/tenants-and-keys/)
 
 ### Removed
 

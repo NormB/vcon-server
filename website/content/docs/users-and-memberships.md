@@ -13,10 +13,13 @@ one tenant, or the operator role on the server. This how-to makes users and
 memberships with the commands `vcon-server user` and `vcon-server
 membership`, on the server's host.
 
-This is the first part of sign-in, and the only part there is yet. The
+This is the first part of sign-in. The
 server keeps users and memberships and records every change to them. No
-request reads them: nobody can sign in as a user, and a membership lets
-nobody do anything, until a later release adds a sign-in method. API keys work as
+request is allowed by one: nobody can sign in as a user, and a membership lets
+nobody do anything, until a later release adds a sign-in method. The one
+request that reads them is `GET /tenant/memberships`, which lists a
+tenant's memberships for a key that holds `tenant_admin` (see
+[administer a tenant with a key](@/docs/tenant-administration.md)). API keys work as
 before. Use these commands now to prepare the list of people and roles, or
 leave them until sign-in is released.
 

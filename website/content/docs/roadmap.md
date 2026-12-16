@@ -53,8 +53,12 @@ first for production, needs.
   - Status: the first part is in 0.4.26:
     [conformance vectors](@/docs/conformance.md) for the three forms,
     gzip, `uuid`, `created_at` and `critical`, each citing its section,
-    which CI runs against the server. [Standards](@/standards.md) lists the
-    drafts the server follows today, and how far.
+    which CI runs against the server. On `main`, a second suite has
+    vectors for what draft -05 adds, and the server refuses every invalid
+    vector of both.
+    [Standards](@/standards.md) lists the
+    drafts the server follows today, and
+    [how far draft -05 is followed](@/standards.md#how-far-draft-05-is-followed).
 - **April 2027: events, metrics and traces.**
   - Work: events for ingest, redaction, hold, release, purge and key
     rotation, sent to HMAC-signed webhooks, NATS JetStream and Kafka, with
@@ -84,8 +88,10 @@ first for production, needs.
     ([per-party erasure](@/docs/per-party-erasure.md)); [Retention and
     holds](@/docs/retention-and-holds.md) describes erasure of a whole vCon
     and legal holds.
-    [Per-party erasure](@/docs/per-party-erasure.md) is the design for the
-    first item, a proposal under review; nothing of it is built.
+    [Recording and data-protection law](@/docs/recording-law.md) lists the
+    rules of each jurisdiction, the two-party consent laws among them, and
+    the features that relate to each. The redaction of card numbers and
+    Social Security numbers, and a page on SOC 2, are not built.
 - **August 2027: search for compliance.**
   - Work: per-tenant blind (HMAC) indexes of party phone, email and name,
     tags, subject, analysis types and extensions. An optional encrypted

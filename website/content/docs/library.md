@@ -317,6 +317,8 @@ name is in both
 section 6.2.2), from 0.4.27; releases up to 0.4.26 wrote `alg` in
 `header`. A `Signer` whose `alg` is `none`, in any letter case, is refused
 with `WriteError::AlgNone`.
+[Standards](@/standards.md#how-far-draft-05-is-followed) says what else of
+draft -05 the crate follows, and what it does not.
 
 An encrypted vCon is written as section 6.3 of that draft lays it out:
 `enc`, `cty` and the vCon's `uuid`, in the lower-case hyphenated form, in

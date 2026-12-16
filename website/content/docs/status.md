@@ -675,6 +675,16 @@ release holds yet. Release 0.4.27 does not have these:
   0.4.6 on it serves (see [the PostgreSQL catalog preview](#the-postgresql-catalog-preview)). `vcon-server migrate` makes the schema, with every
   table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 16 and 18 in CI, and its how-to against Debian 13's PostgreSQL 17. See
   [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md).
+- **Draft -05 of the vCon core.** The server and the `vcon` crate were
+  written to draft -04. On `main`, after 0.4.27, the writer writes the
+  object model of -05, the reader holds a vCon of 0.5.0 to every MUST of
+  the draft for an unsigned vCon, and the server reads redacted strings
+  and erases a party by the vCon's version. Left: nothing decrypts an
+  encrypted vCon, the file at a `url` is not fetched, a stored vCon is not
+  checked again or migrated, and the masked view has no line for sessions
+  or events.
+  [Standards](@/standards.md#how-far-draft-05-is-followed) lists what is
+  followed and what is not.
 - **Review:** a review of the code against its design, a review of every
   feature against its tests, and a full fault-injection run. The reviews
   made so far, each of some changes, are recorded on

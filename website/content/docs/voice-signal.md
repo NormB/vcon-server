@@ -23,28 +23,34 @@ says what the server checks of it: nothing unless a tenant turns on
 
 ## What the draft gives, and what it does not
 
-The server follows
-[draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/)
-(see [Standards](@/standards.md)). Of it:
+This page cites
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/);
+[Standards](@/standards.md#how-far-draft-05-is-followed) says how much of
+that draft the server follows. What this page uses of it is the same in
+draft -04, except where it says otherwise. Of the draft:
 
-- A `dialog` of type `recording` has a `mediatype`, which the draft says
-  SHOULD be one of `audio/x-wav`, `audio/x-mp3`, `audio/x-mp4`, `audio/ogg`,
-  `video/x-mp4` and `video/ogg`. That names the file's container. It does
+- A `dialog` of type `recording` has a `mediatype` (section 4.5.5), which
+  the draft says SHOULD be one of a short list; for a recording that is
+  `audio/x-wav`, `audio/x-mp3`, `audio/x-mp4`, `audio/ogg`, `video/x-mp4`
+  or `video/ogg`. That names the file's container. It does
   not give the codec, and a WAV or an Ogg file can hold audio at any rate.
-- A dialog's `parties` lists, for each channel of a multi-channel recording
-  (a single value for one channel), the indices of the parties heard on it;
-  `originator` names who began the dialog. A party has `tel`, `sip`,
+- A dialog's `parties` (section 4.5.4) lists, for each channel of a
+  multi-channel recording (a single value for one channel), the indices of
+  the parties heard on it. A party (section 4.4) has `tel`, `sip`,
   `mailto`, `did`, `name`, `uuid`, `type` (`person`, `bot` or
   `organization`) and others, which say how a participant was reached or
   what the operator knows of them. None of them says whether the voice on
-  the channel is the person the address belongs to.
+  the channel is the person the address belongs to. Nor does `originator`,
+  which names who began a call: draft -04 has it on the dialog, and -05
+  moves it to the Session Object (section 4.2.4).
 - The draft defines no field for a codec, a sampling rate or a speaker. Its
   one place for what it does not define is its extension mechanism
   (section 2.5): an extension may add parameters at any level of the
-  schema, names its parameters in snake case, is named by a token in the
-  vCon's `extensions` list, and should be *compatible*, so that a reader
-  that does not know it can ignore it; only an incompatible one goes in
-  `critical`. The draft's registry of extension names (section 6.4) holds no
+  schema, names its parameters in snake case, is named by a token that
+  MUST be in the vCon's `extensions` list (draft -04 said SHOULD; section
+  4.1.3), and should be *Compatible*, so that a reader
+  that does not know it can ignore it; only an *Incompatible* one goes in
+  `critical`. The draft's registry of extension names (section 7.4) holds no
   names yet.
 - The draft has no `meta` object on a dialog or a party to put such data in.
 
@@ -55,8 +61,8 @@ reads it.
 ## The convention
 
 The extension's name is `voice_signal`. A vCon that uses it lists the name
-in its top-level `extensions` array, as the draft asks of any parameter it
-does not define, and never in `critical`: a reader that ignores it loses
+in its top-level `extensions` array, as the draft requires of any parameter
+it does not define, and never in `critical`: a reader that ignores it loses
 nothing it needs to read the vCon.
 
 ### The capture signal of a recording
@@ -178,7 +184,8 @@ The limits, plainly:
   `voice_speaker`, which the server does not read.
 - A recording whose `mediatype` is absent (the draft allows that for a file
   that a `url` points to, whose type is then in the HTTP header), a `video`
-  recording and a `recording-set` are not asked for the entry.
+  recording and a `recording-set`, a dialog type of draft -04 that -05
+  removes, are not asked for the entry.
 - The check is on storing only. A vCon already stored is not touched, and a
   change of the setting is in force at once on the server that took it and
   within about 10 seconds on another server that shares the registry.
@@ -197,3 +204,43 @@ The limits, plainly:
   and hide what they did before.
 
 The `vcon` crate gives the check as `vcon::read::voice`.
+
+## The extension, as the draft asks an extension to be described
+
+Section 2.5 of the draft lists what a document that defines an extension
+states. This page is not an Internet-Draft, and the extension is not
+registered; these are its answers.
+
+### Compatibility
+
+`voice_signal` is Compatible under all conditions. It adds two members and
+changes none: `voice_signal` on a Dialog Object and `voice_speaker` on a
+Party Object. It adds no value to a parameter the draft defines, no Object
+to an array and no new array, and it changes the meaning of nothing the
+draft defines. A reader that does not know the extension ignores the two
+members and reads the vCon as it would without them: every index, every
+dialog and every party is as it was.
+
+### Incompatibility
+
+There is none, so the name is never listed in `critical`. No processing of
+the vCon depends on the two members: a transcriber, a player and a
+redactor that ignore them still find the recording, its `mediatype` and
+its parties where the draft puts them.
+
+### Privacy and integrity
+
+- `voice_speaker.id` identifies a person. It is party-identifying data, as
+  `tel` and `name` are, and a redactor that removes a party's identity
+  must remove `voice_speaker` with it. The string redaction of draft -05
+  (section 4.1.16) can replace the `id`, since it is a string; the server
+  redacts no string itself.
+- `voice_signal` describes the recording and names no person.
+  `sampling_rate_hz` and `channels` are numbers, which string redaction
+  cannot replace; nothing in them needs it.
+- The extension adds no reference to content outside the vCon, so it needs
+  no `content_hash` of its own.
+- What the server does with the two members: the
+  [masked view](@/docs/http-api.md#masked-view) shows neither, and
+  [per-party erasure](@/docs/per-party-erasure.md) replaces the whole
+  party object, `voice_speaker` included, with `{}`.
