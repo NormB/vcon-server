@@ -68,6 +68,17 @@ Read these five before you upgrade:
   upgrade migrates no stored vCon. See
   [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
 
+One thing changes on the listeners, with no setting: the key-exchange
+group of a TLS 1.3 connection. Release 0.4.27 took the first group in the
+client's list that it supports. Release 0.5.0 takes the strongest one,
+wherever the client lists it: X25519MLKEM768 for a client that has it,
+then secp384r1, then the first of X25519 and secp256r1 in the client's
+order. A client without the hybrid group that sent an X25519 key share,
+as OpenSSL 3.4 and earlier do by default, is asked for a secp384r1 share
+and pays one more round trip; a monitor that expects X25519 on such a
+connection reads secp384r1. See
+[post-quantum TLS](@/docs/post-quantum-tls.md).
+
 On disk the upgrade is the binary alone: the catalogs stay at schema
 version 17, a PostgreSQL database at schema version 22, and no format
 changes. Copy the data directory first, as in
