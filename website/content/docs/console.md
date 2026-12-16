@@ -148,6 +148,11 @@ console the whole vCon, and the console masks it in the browser.
    again, as a [reveal](@/docs/audit-logs.md#reveals) of that part, and
    shows that part alone as text. Inline media (a body with a
    `base64url` or `base64` encoding) is named by its size and not shown.
+   On `main`, a reference to a redacted string of a vCon of 0.5.0
+   (`__REDACTED_REF_1`) is shown as `[redacted TYPE]`, with the type its
+   entry in `redacted_strings` gives, or `[redacted]` when it gives none:
+   the words an [export](@/docs/export-parquet.md) writes. No part shows an
+   entry's `orig`.
 4. To see where the vCon links to, choose **Reveal links**. Each link is
    shown as text with where it is, such as `dialog 2`, and
    `points outside the server and is never loaded`. The console makes no
@@ -156,7 +161,19 @@ console the whole vCon, and the console masks it in the browser.
 5. To see the whole vCon, choose **Reveal the whole vCon** (in the Legal
    view, **Reveal this version** or **Reveal the opened version**). The
    console reads it again and shows it as text. Past 2,097,152 characters
-   the text is cut there, and a line says how many more there are.
+   the text is cut there, and a line says how many more there are. On
+   `main`, a list above the text of a vCon of 0.5.0 names each redacted
+   string, such as `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`, up to 20 of
+   them. The text below is the vCon as stored, with its references as they
+   are and its `redacted_strings`: this reveal and **Download** are the
+   only places that show an entry's `orig`. Both read the vCon with
+   `GET /vcons/{uuid}?reveal=all`, which needs the `read` scope and is
+   recorded as `reveal_all`; in the Legal view they need the `legal` scope
+   and are recorded as `legal_reveal_all`. A tenant that
+   [requires consent](@/docs/http-api.md#reading-under-consent) refuses
+   them without a purpose and a record, as it refuses any read. The server
+   has no scope for `orig` alone: a key that reads a vCon reads the `orig`
+   its producer left in it.
 6. To keep a copy, choose **Download**. The console reads the vCon again
    and the browser saves it as `<uuid>.json`, as plain bytes
    (`application/octet-stream`), under the uuid and never under a name

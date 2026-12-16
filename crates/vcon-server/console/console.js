@@ -9,6 +9,7 @@
 import {
   utc,
   maskedView,
+  redactionNotes,
   maskedPath,
   VIEW_UNREADABLE,
   refusalText,
@@ -247,7 +248,7 @@ function save(name, text) {
  * Download, which reveals nothing on the page.
  * `say` shows a line of text beside the vCon. The ids are `<name>-etag`,
  * `<name>-summary`, `<name>-reveal-<part>`, `<name>-section`,
- * `<name>-links`, `<name>-download`, `<name>-body`, `<name>-recordings`,
+ * `<name>-links`, `<name>-download`, `<name>-body`, `<name>-redactions`, `<name>-recordings`,
  * `<name>-play-<dialog number>`, `<name>-recordings-state` and `reveal`.
  */
 function maskedVcon(name, reveal, label, say) {
@@ -263,6 +264,7 @@ function maskedVcon(name, reveal, label, say) {
   const linkState = el("p", "", { id: `${name}-links-state`, class: "state", role: "status" });
   const whole = el("button", `Reveal ${label}`, { id: reveal, type: "button" });
   const cut = el("p", "", { id: `${name}-cut`, class: "note", hidden: "" });
+  const redactions = el("ul", "", { id: `${name}-redactions`, class: "note", hidden: "" });
   const body = el("pre", "", { id: `${name}-body`, hidden: "", tabindex: "0", role: "group", "aria-label": `${label}, as text` });
   let again = null;
   let saveAs = "";
@@ -275,6 +277,8 @@ function maskedVcon(name, reveal, label, say) {
     clear(linkList);
     linkState.textContent = "";
     cut.hidden = true;
+    clear(redactions);
+    redactions.hidden = true;
     body.textContent = "";
     body.hidden = true;
     whole.hidden = false;
@@ -405,12 +409,20 @@ function maskedVcon(name, reveal, label, say) {
         ? ""
         : `Only the first ${DISPLAY_LIMIT} characters are shown; ${fits.left} more are not. Download has all of it.`;
     cut.hidden = fits.left === 0;
+    // What the references in the text stand for; the text itself is the
+    // vCon as stored.
+    clear(redactions);
+    const notes = redactionNotes(got.text);
+    for (const line of notes) {
+      redactions.append(el("li", line));
+    }
+    redactions.hidden = notes.length === 0;
     body.hidden = false;
     whole.hidden = true;
     body.focus();
   });
   return {
-    nodes: [etag, masked, note, buttons, playList, playState, partTitle, part, linkList, linkState, whole, cut, body],
+    nodes: [etag, masked, note, buttons, playList, playState, partTitle, part, linkList, linkState, whole, cut, redactions, body],
     /**
      * Shows `got`, the server's masked view with its version, and a Play
      * button for each recording the view lists. `read` reads the same

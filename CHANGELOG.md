@@ -183,6 +183,15 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Stored bytes and reads do not change; `orig` is never searched
     or exported.
   - Docs: [Search](https://vcon-server.com/docs/search-text/#what-is-matched)
+- **A reveal shows a redacted string as `[redacted TYPE]`.**
+  - Effect: In the console and the TUI, a part of a 0.5.0 vCon shows the
+    export's words for `__REDACTED_REF_n`, and never `orig`.
+  - Do: Reveal the whole vCon, or download it, to see the stored text; a
+    list above it names each redacted string.
+  - Limit: `orig` is in the whole vCon, under the `read` scope and
+    recorded as `reveal_all`; no scope covers `orig` alone.
+  - Docs:
+    [Console](https://vcon-server.com/docs/console/#open-a-vcon-masked)
 - **Breaking: the erasure of a party follows core-05 in a 0.5.0 vCon.**
   - Effect: The new version keeps every rule of 0.5.0, is marked
     `redacted_from` and has `updated_at` set; the party's sessions lose

@@ -17,9 +17,17 @@
 //! size limit are the console player's (console/format.js), held equal by
 //! tests here.
 //!
-//! The parts a reveal shows (`section`, `links`) are ported here from
-//! console/format.js, for the terminal UI, which shows a reveal as the
-//! console does.
+//! The parts a reveal shows (`section`, `links`, `redaction_notes`) are
+//! here and in console/format.js, for the terminal UI, which shows a reveal
+//! as the console does. tests/data/reveal-cases.json holds the cases both
+//! are tested against.
+//!
+//! A reference to a redacted string (`__REDACTED_REF_n` with an entry in
+//! `redacted_strings`, core-05 4.1.16) is shown in a part as `[redacted
+//! TYPE]`, the words an export writes ([`RedactedStrings::shown`]). No
+//! part shows an entry's `orig`: only the whole vCon as stored holds it.
+
+use std::borrow::Cow;
 
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
@@ -889,12 +897,86 @@ pub struct Link {
 }
 
 /// Every link in a vCon body, in the order of the console; none when the
-/// body cannot be read in parts.
+/// body cannot be read in parts. A reference to a redacted string in an
+/// address is shown as `[redacted TYPE]`.
 #[must_use]
 pub fn links(text: &str) -> Vec<Link> {
-    readable(text)
-        .map(|vcon| links_of(&vcon))
-        .unwrap_or_default()
+    let Some(vcon) = readable(text) else {
+        return Vec::new();
+    };
+    let redacted = RedactedStrings::of(&vcon);
+    let mut found = links_of(&vcon);
+    for link in &mut found {
+        if let Cow::Owned(shown) = redacted.shown(&link.url) {
+            link.url = shown;
+        }
+    }
+    found
+}
+
+/// Every string in `value`, at any depth, with each reference to a
+/// redacted string written `[redacted TYPE]`. Member names are not text
+/// of the conversation and are left as they are.
+fn resolve(value: &mut Value, redacted: &RedactedStrings<'_>) {
+    match value {
+        Value::String(text) => {
+            if let Cow::Owned(shown) = redacted.shown(text) {
+                *text = shown;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| resolve(item, redacted)),
+        Value::Object(members) => members
+            .values_mut()
+            .for_each(|item| resolve(item, redacted)),
+        _ => {}
+    }
+}
+
+/// The most entries of `redacted_strings` that [`redaction_notes`] names.
+pub const REDACTIONS_NAMED: usize = 20;
+
+/// What a reveal of the whole vCon says above its text when the vCon has
+/// redacted strings: how many, and for each of the first
+/// [`REDACTIONS_NAMED`], by `ref`, the reference and what it stands for,
+/// in the words of a part's reveal and of an export. The text of the vCon
+/// is shown as stored, references and `redacted_strings` included, so an
+/// entry's `orig` is in it where the vCon keeps one; a line here says
+/// which entries do, and shows none. No lines for a vCon without redacted
+/// strings and for a body that cannot be read in parts.
+#[must_use]
+pub fn redaction_notes(text: &str) -> Vec<String> {
+    let Some(vcon) = readable(text) else {
+        return Vec::new();
+    };
+    let redacted = RedactedStrings::of(&vcon);
+    if redacted.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "Redacted strings: {}. Each reference in the text below stands for text that was \
+         taken out of the vCon:",
+        redacted.len()
+    )];
+    lines.extend(redacted.iter().take(REDACTIONS_NAMED).map(|entry| {
+        format!(
+            "__REDACTED_REF_{} is [redacted {}]{}",
+            entry.reference,
+            entry.kind,
+            if entry.orig.is_some() {
+                "; its entry in redacted_strings holds the original text"
+            } else {
+                ""
+            }
+        )
+    }));
+    if let Some(more) = redacted
+        .len()
+        .checked_sub(REDACTIONS_NAMED)
+        .filter(|n| *n > 0)
+    {
+        lines.push(format!("and {more} more"));
+    }
+    lines
 }
 
 /// The most characters of a vCon shown at once: 2 MiB, as in the console.
@@ -912,9 +994,10 @@ pub fn shown(text: &str) -> (&str, usize) {
     }
 }
 
-/// Items as indented JSON, with inline media named by its size, not shown;
+/// Items as indented JSON, with inline media named by its size, not shown,
+/// and each reference to a redacted string written `[redacted TYPE]`;
 /// `none` for no items.
-fn listed(value: Option<&Value>) -> String {
+fn listed(value: Option<&Value>, redacted: &RedactedStrings<'_>) -> String {
     let made = items(value);
     if made.is_empty() {
         return "none".to_owned();
@@ -935,6 +1018,9 @@ fn listed(value: Option<&Value>) -> String {
                     Value::String(format!("[{length} characters of {encoding}, not shown]")),
                 );
             }
+            if !redacted.is_empty() {
+                resolve(&mut item, redacted);
+            }
             item
         })
         .collect();
@@ -944,20 +1030,25 @@ fn listed(value: Option<&Value>) -> String {
 
 /// One part of a vCon body as text, as the console shows a reveal of it:
 /// the parties, the dialog or the analysis as indented JSON with inline
-/// media named by its size, or the subject. None for any other part and for
-/// a body that cannot be read in parts.
+/// media named by its size, or the subject. A reference to a redacted
+/// string is written `[redacted TYPE]` in each, and no part holds
+/// `redacted_strings`, so none shows an `orig`. None for any other part
+/// and for a body that cannot be read in parts.
 #[must_use]
 pub fn section(text: &str, part: Part) -> Option<String> {
     let vcon = readable(text)?;
+    let redacted = RedactedStrings::of(&vcon);
     match part {
-        Part::Parties => Some(listed(vcon.get("parties"))),
-        Part::Dialog => Some(listed(vcon.get("dialog"))),
-        Part::Analysis => Some(listed(vcon.get("analysis"))),
+        Part::Parties => Some(listed(vcon.get("parties"), &redacted)),
+        Part::Dialog => Some(listed(vcon.get("dialog"), &redacted)),
+        Part::Analysis => Some(listed(vcon.get("analysis"), &redacted)),
         Part::Subject => Some(
             text_field(&vcon, "subject")
                 .filter(|subject| !subject.is_empty())
-                .unwrap_or("none")
-                .to_owned(),
+                .map_or_else(
+                    || "none".to_owned(),
+                    |subject| redacted.shown(subject).into_owned(),
+                ),
         ),
         Part::Links | Part::All | Part::Audio => None,
     }
@@ -1867,5 +1958,97 @@ mod tests {
         let read: Summary = serde_json::from_value(older).expect("still a summary");
         assert_eq!((read.sessions, read.events), (None, None), "none of either");
         assert!(read.session.is_empty() && read.event.is_empty(), "no lines");
+    }
+
+    // References to redacted strings in a reveal.
+
+    /// The cases of a reveal; console/format.js is tested against them too
+    /// (console-tests/tests/format.spec.js).
+    const REVEAL_CASES: &str = include_str!("../tests/data/reveal-cases.json");
+
+    #[test]
+    fn each_reveal_case_is_shown_as_the_case_states() {
+        let cases: Vec<Value> = serde_json::from_str(REVEAL_CASES).expect("the cases are JSON");
+        assert!(cases.len() > 3, "there are cases to compare");
+        for case in cases {
+            let name = case["name"].as_str().expect("a name");
+            let body = case["body"].as_str().expect("a body");
+            for (part, wanted) in case["sections"].as_object().expect("sections") {
+                let part = Part::ALL
+                    .into_iter()
+                    .find(|known| known.name() == part)
+                    .expect("a part");
+                assert_eq!(
+                    section(body, part).as_deref(),
+                    wanted.as_str(),
+                    "{name}: {part:?}"
+                );
+                assert!(
+                    !section(body, part).expect("a section").contains("ZZ-ORIG"),
+                    "{name}: {part:?} shows no orig"
+                );
+            }
+            let linked: Vec<Value> = links(body)
+                .into_iter()
+                .map(|link| json!([link.place, link.url]))
+                .collect();
+            assert_eq!(Value::Array(linked), case["links"], "{name}: links");
+            let notes = redaction_notes(body);
+            assert_eq!(json!(notes), case["notes"], "{name}: notes");
+            assert!(
+                !notes.join("\n").contains("ZZ-ORIG"),
+                "{name}: the notes show no orig"
+            );
+        }
+    }
+
+    #[test]
+    fn the_notes_name_the_first_entries_by_ref_and_count_the_rest() {
+        let entries: Vec<Value> = (1..=REDACTIONS_NAMED + 5)
+            .rev()
+            .map(|reference| json!({"ref": reference}))
+            .collect();
+        let notes =
+            redaction_notes(&json!({"vcon": "0.5.0", "redacted_strings": entries}).to_string());
+        assert_eq!(
+            notes.len(),
+            REDACTIONS_NAMED + 2,
+            "a heading, the first, the rest"
+        );
+        assert_eq!(
+            notes[1], "__REDACTED_REF_1 is [redacted UNSPECIFIED]",
+            "by ref, ascending"
+        );
+        assert_eq!(
+            notes.last().map(String::as_str),
+            Some("and 5 more"),
+            "the rest"
+        );
+    }
+
+    #[test]
+    fn a_body_that_cannot_be_read_in_parts_has_no_notes() {
+        for text in [
+            "",
+            "not JSON",
+            "[]",
+            r#"{"ciphertext":"eA","redacted_strings":[{"ref":1}]}"#,
+            r#"{"vcon":"0.5.0","parties":[]}"#,
+        ] {
+            assert!(redaction_notes(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_member_name_is_not_rewritten_in_a_reveal() {
+        let text = json!({"vcon": "0.5.0",
+            "parties": [{"__REDACTED_REF_1": "__REDACTED_REF_1"}],
+            "redacted_strings": [{"ref": 1, "type": "LOC_INFO"}]})
+        .to_string();
+        assert_eq!(
+            section(&text, Part::Parties).as_deref(),
+            Some("[\n  {\n    \"__REDACTED_REF_1\": \"[redacted LOC_INFO]\"\n  }\n]"),
+            "the value is shown by its type; the name stays"
+        );
     }
 }

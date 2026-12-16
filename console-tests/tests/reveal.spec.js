@@ -172,3 +172,65 @@ test("the masked note says a reveal is recorded with the part it showed", async 
     "The audit log records each Reveal with the part it showed, and each Download as a read.",
   );
 });
+
+/** A vCon of 0.5.0 whose subject and party hold references to redacted strings. */
+function redactedCall(uuid) {
+  return Buffer.from(
+    JSON.stringify({
+      vcon: "0.5.0",
+      uuid,
+      created_at: "2026-10-23T12:00:00Z",
+      subject: "Card __REDACTED_REF_1",
+      parties: [{ name: "__REDACTED_REF_2" }],
+      redacted_strings: [
+        { ref: 1, type: "FIN_ID_NUM", orig: "4929-ZZ-ORIG" },
+        { ref: 2, type: "CONTACT_INFO" },
+      ],
+    }),
+  );
+}
+
+test("a reveal of a part shows a redacted string by its type, and only the whole vCon holds orig", async ({ page, request, tenant }) => {
+  const uuid = randomUUID();
+  await store(request, await tenant.key(["write"]), redactedCall(uuid));
+  await signIn(page, await tenant.key(["read"]));
+  await openView(page, "vcons");
+  await page.click(`#vcon-list tbody tr:has-text("${uuid}") button.open`);
+  await expect(page.locator("#vcon")).toBeVisible();
+
+  await page.click("#vcon-reveal-subject");
+  await expect(page.locator("#vcon-section")).toHaveText("Card [redacted FIN_ID_NUM]");
+  await page.click("#vcon-reveal-parties");
+  await expect(page.locator("#vcon-section")).toContainText("[redacted CONTACT_INFO]");
+  await expect(page.locator("#vcon-section")).not.toContainText("__REDACTED_REF_");
+  await expect(page.locator("#vcon-redactions")).toBeHidden();
+  expect(await page.locator("#view").innerText()).not.toContain("ZZ-ORIG");
+
+  await page.click("#reveal");
+  await expect(page.locator("#vcon-redactions li")).toHaveText([
+    "Redacted strings: 2. Each reference in the text below stands for text that was taken out of the vCon:",
+    "__REDACTED_REF_1 is [redacted FIN_ID_NUM]; its entry in redacted_strings holds the original text",
+    "__REDACTED_REF_2 is [redacted CONTACT_INFO]",
+  ]);
+  await expect(page.locator("#vcon-body")).toContainText('"subject":"Card __REDACTED_REF_1"');
+  await expect(page.locator("#vcon-body")).toContainText("4929-ZZ-ORIG");
+  expect(await actions(request, tenant, uuid)).toEqual(["read_masked", "reveal_subject", "reveal_parties", "reveal_all"]);
+});
+
+test("opening another vCon hides the notes on redacted strings", async ({ page, request, tenant }) => {
+  const first = randomUUID();
+  const second = randomUUID();
+  await store(request, await tenant.key(["write"]), redactedCall(first));
+  await store(request, await tenant.key(["write"]), call(second));
+  await signIn(page, await tenant.key(["read"]));
+  await openView(page, "vcons");
+  await page.click(`#vcon-list tbody tr:has-text("${first}") button.open`);
+  await page.click("#reveal");
+  await expect(page.locator("#vcon-redactions li")).toHaveCount(3);
+  await page.click(`#vcon-list tbody tr:has-text("${second}") button.open`);
+  await expect(page.locator("#vcon-redactions")).toBeHidden();
+  await expect(page.locator("#vcon-redactions li")).toHaveCount(0);
+  await page.click("#reveal");
+  await expect(page.locator("#vcon-body")).toBeVisible();
+  await expect(page.locator("#vcon-redactions")).toBeHidden();
+});

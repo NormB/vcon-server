@@ -19,6 +19,8 @@ import {
   consentRows,
   section,
   links,
+  redactionNotes,
+  REDACTIONS_NAMED,
   shown,
   DISPLAY_LIMIT,
 } from "../../crates/vcon-server/console/format.js";
@@ -322,6 +324,62 @@ test.describe("refusals", () => {
   });
   test("no answer at all is told to check the connection", () => {
     expect(refusalText(0, undefined)).toBe("The server could not be reached. Check the connection and try again.");
+  });
+});
+
+/** The cases the server's reveals are tested against (src/masked.rs). */
+const REVEAL_CASES = JSON.parse(
+  readFileSync(new URL("../../crates/vcon-server/tests/data/reveal-cases.json", import.meta.url), "utf8"),
+);
+
+test.describe("references to redacted strings in a reveal", () => {
+  test("there are cases", () => {
+    expect(REVEAL_CASES.length).toBeGreaterThan(3);
+  });
+  for (const { name, body, sections, links: linked, notes } of REVEAL_CASES) {
+    test(`reveal case: ${name}`, () => {
+      for (const [part, wanted] of Object.entries(sections)) {
+        expect(section(body, part), part).toBe(wanted);
+      }
+      expect(
+        links(body).map(({ where, url }) => [where, url]),
+        "links",
+      ).toEqual(linked);
+      expect(redactionNotes(body), "notes").toEqual(notes);
+    });
+  }
+  test("no part and no note shows an orig", () => {
+    for (const { body, notes } of REVEAL_CASES) {
+      for (const part of ["parties", "subject", "dialog", "analysis"]) {
+        expect(section(body, part), part).not.toContain("ZZ-ORIG");
+      }
+      expect(notes.join("\n")).not.toContain("ZZ-ORIG");
+    }
+  });
+  test("the notes name the first entries by ref and count the rest", () => {
+    const entries = [];
+    for (let ref = REDACTIONS_NAMED + 5; ref >= 1; ref -= 1) {
+      entries.push({ ref });
+    }
+    const notes = redactionNotes(JSON.stringify({ vcon: "0.5.0", redacted_strings: entries }));
+    expect(notes.length).toBe(REDACTIONS_NAMED + 2);
+    expect(notes[0]).toContain(`Redacted strings: ${REDACTIONS_NAMED + 5}.`);
+    expect(notes[1]).toBe("__REDACTED_REF_1 is [redacted UNSPECIFIED]");
+    expect(notes[REDACTIONS_NAMED]).toBe(`__REDACTED_REF_${REDACTIONS_NAMED} is [redacted UNSPECIFIED]`);
+    expect(notes.at(-1)).toBe("and 5 more");
+  });
+  test("a body that cannot be read in parts has no notes", () => {
+    for (const text of ["", "not JSON", "[]", JSON.stringify({ ciphertext: "eA", redacted_strings: [{ ref: 1 }] })]) {
+      expect(redactionNotes(text), text).toEqual([]);
+    }
+  });
+  test("a member's name is not text of the conversation and is not rewritten", () => {
+    const text = JSON.stringify({
+      vcon: "0.5.0",
+      parties: [{ __REDACTED_REF_1: "__REDACTED_REF_1", __proto__x: 1 }],
+      redacted_strings: [{ ref: 1, type: "LOC_INFO" }],
+    });
+    expect(JSON.parse(section(text, "parties"))).toEqual([{ __REDACTED_REF_1: "[redacted LOC_INFO]", __proto__x: 1 }]);
   });
 });
 

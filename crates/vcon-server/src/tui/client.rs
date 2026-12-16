@@ -299,20 +299,28 @@ const NO_PARTS: &str = "This vCon cannot be read in parts. Reveal the whole vCon
 
 /// `part` of the vCon `text`, as the detail view shows it: as the console
 /// shows each reveal (src/masked.rs `section`), links one a line, and the
-/// whole vCon as stored, cut at [`masked::DISPLAY_LIMIT`] characters.
+/// whole vCon as stored, cut at [`masked::DISPLAY_LIMIT`] characters, under
+/// what its references to redacted strings stand for
+/// ([`masked::redaction_notes`]).
 #[must_use]
 pub fn reveal_text(text: &str, part: Part) -> String {
     match part {
         Part::All | Part::Audio => {
-            let (kept, left) = masked::shown(text);
-            if left == 0 {
-                kept.to_owned()
-            } else {
-                format!(
-                    "{kept}\n\nOnly the first {} characters are shown; {left} more are not.",
-                    masked::DISPLAY_LIMIT
-                )
+            // What the references in the text stand for, then the text as
+            // stored.
+            let mut shown = masked::redaction_notes(text).join("\n");
+            if !shown.is_empty() {
+                shown.push_str("\n\n");
             }
+            let (kept, left) = masked::shown(text);
+            shown.push_str(kept);
+            if left > 0 {
+                shown.push_str(&format!(
+                    "\n\nOnly the first {} characters are shown; {left} more are not.",
+                    masked::DISPLAY_LIMIT
+                ));
+            }
+            shown
         }
         Part::Links => {
             if masked::section(text, Part::Subject).is_none() {
@@ -846,6 +854,36 @@ mod tests {
             empty.contains(&"Sessions      0".to_owned())
                 && empty.contains(&"Events        0".to_owned()),
             "a vCon of 0.5.0 with neither says so: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn a_reveal_shows_a_redacted_string_by_its_type_and_the_whole_vcon_under_its_notes() {
+        let text = r#"{"vcon":"0.5.0","subject":"Card __REDACTED_REF_1","parties":[{"name":"__REDACTED_REF_1"}],"redacted_strings":[{"ref":1,"type":"FIN_ID_NUM","orig":"ZZ-ORIG"}]}"#;
+        assert_eq!(
+            reveal_text(text, Part::Subject),
+            "Card [redacted FIN_ID_NUM]",
+            "the subject"
+        );
+        let parties = reveal_text(text, Part::Parties);
+        assert!(
+            parties.contains("\"name\": \"[redacted FIN_ID_NUM]\"") && !parties.contains("ZZ-ORIG"),
+            "{parties}"
+        );
+        assert_eq!(
+            reveal_text(text, Part::All),
+            format!(
+                "Redacted strings: 1. Each reference in the text below stands for text that \
+                 was taken out of the vCon:\n__REDACTED_REF_1 is [redacted FIN_ID_NUM]; its \
+                 entry in redacted_strings holds the original text\n\n{text}"
+            ),
+            "the whole vCon is the stored text, under what its references stand for"
+        );
+        let plain = r#"{"vcon":"0.5.0","subject":"x","parties":[]}"#;
+        assert_eq!(
+            reveal_text(plain, Part::All),
+            plain,
+            "a vCon with no redacted strings is shown as before"
         );
     }
 

@@ -386,6 +386,15 @@ parties, dialog and analysis are shown as JSON, with inline media named by
 its size in place of its bytes; the links are listed, never loaded; the
 whole vCon is its text as stored, up to 2,097,152 characters.
 
+On `main`, a part of a vCon of 0.5.0 shows a reference to a redacted
+string (`__REDACTED_REF_1`) as `[redacted TYPE]`, the words an export
+writes, and never the entry's `orig`. The whole vCon is shown as stored,
+under lines that name each redacted string, such as
+`__REDACTED_REF_1 is [redacted FIN_ID_NUM]`: it is the one reveal that shows
+an `orig`. It reads `GET /vcons/{uuid}?reveal=all` with the key's `read`
+scope and is recorded as `reveal_all`; the server has no scope for `orig`
+alone.
+
 ### Read under consent
 
 A tenant whose setting `consent_required` is on refuses a read of a vCon that states no purpose, or one that the vCon's [consent record](@/docs/http-api.md#consent-records) does not list. The masked view and every reveal are such reads, and [reading under consent](@/docs/http-api.md#reading-under-consent) has the rule.

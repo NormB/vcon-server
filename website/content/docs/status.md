@@ -595,6 +595,13 @@ release holds yet. Release 0.4.27 does not have these:
   name; a `session_id`, a `description` and a `button` are never shown.
   The console and the terminal UI show the lines. See the
   [masked view](@/docs/http-api.md#masked-view).
+- **A reveal shows a redacted string as an export writes it.** In the
+  console and the terminal UI, a part of a vCon of 0.5.0 shows
+  `[redacted TYPE]` where the text holds `__REDACTED_REF_n`, and never the
+  entry's `orig`. The whole vCon is shown as stored, under a list that
+  names each redacted string; that reveal and a download are the only
+  places an `orig` appears, both under the `read` scope and recorded as
+  `reveal_all`. See the [console](@/docs/console.md#open-a-vcon-masked).
 - **An erasure sets `updated_at` in a vCon of 0.5.0.** The new version of
   an erased vCon says when it was changed, as section 4.1.6 of core-05
   asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
