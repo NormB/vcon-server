@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - **Conformance vectors for core-05, in `conformance/core-05/`.**
@@ -157,12 +159,12 @@ All notable changes to this project are recorded here. The format follows
   names.**
   - Effect: `"0.5.0"` is held to core-05, `"0.4.0"` to core-04, none to
     either; a broken rule is 422 with `rule`, `draft`, `pointer`.
-  - Do: Read what `main` refuses on the upgrade page, and fix each
+  - Do: Read what 0.5.0 refuses on the upgrade page, and fix each
     producer before you upgrade.
   - Limit: Stored vCons are not checked again; the file at a `url` is
     not fetched.
-  - Docs: [What `main`
-    refuses](https://vcon-server.com/docs/upgrading/#what-main-refuses-that-0-4-27-stores)
+  - Docs: [What 0.5.0
+    refuses](https://vcon-server.com/docs/upgrading/#what-0-5-0-refuses-that-0-4-27-stores)
 - **Breaking: `redacted_strings` and redacted segments of a 0.5.0 vCon
   are checked.**
   - Effect: 422 `bad-redacted-string` for a `ref` that is missing, outside
@@ -171,8 +173,8 @@ All notable changes to this project are recorded here. The format follows
     upgrade page.
   - Limit: A reference in the text is never refused; one with no entry is
     text. Stored vCons are not checked again.
-  - Docs: [What `main`
-    refuses](https://vcon-server.com/docs/upgrading/#what-main-refuses-that-0-4-27-stores)
+  - Docs: [What 0.5.0
+    refuses](https://vcon-server.com/docs/upgrading/#what-0-5-0-refuses-that-0-4-27-stores)
 - **A reference to a redacted string is no longer text of the
   conversation.**
   - Effect: In a 0.5.0 vCon, search skips `__REDACTED_REF_n` with an
@@ -2345,7 +2347,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.4.27...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/NormB/vcon-server/releases/tag/v0.5.0
 [0.4.27]: https://github.com/NormB/vcon-server/releases/tag/v0.4.27
 [0.4.26]: https://github.com/NormB/vcon-server/releases/tag/v0.4.26
 [0.4.25]: https://github.com/NormB/vcon-server/releases/tag/v0.4.25

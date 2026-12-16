@@ -36,7 +36,7 @@ attachment and analysis rules, `redacted_from` and `amended_from`,
 redacted strings, and where a signed or an encrypted vCon carries `alg`
 and `enc`. Neither suite has a table of results from other implementations
 yet. The `core-04` vectors are in the repository from 0.4.26. The `core-05`
-vectors are on `main` and in no release yet.
+vectors are in the repository from 0.5.0.
 
 vcon-server takes a vCon of either draft, so both suites stay. Five vectors
 of `core-05`, named `legacy-0-4-0-` and what they hold, say

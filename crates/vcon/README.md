@@ -13,7 +13,7 @@ exactly as received.
 It also writes vCons, in `vcon::write`: an object model of the
 vCon core draft (draft-ietf-vcon-vcon-core-05: sessions, events, dialogs,
 analyses and attachments), written unsigned, gzipped, signed (a JWS) or
-encrypted (a JWE). Releases up to 0.4.27 write the syntax of draft -04. The cryptography is the caller's, through the `Signer`,
+encrypted (a JWE). It writes the syntax of draft -05, `"vcon": "0.5.0"`; earlier releases wrote that of draft -04. The cryptography is the caller's, through the `Signer`,
 `ContentEncrypter` and `KeyEncrypter` traits, or, with the `aws-lc`
 feature, the draft's recommended algorithms: `Rs256`, `RsaOaep` and
 `A256CbcHs512`, made with AWS-LC. What the draft does not allow
@@ -29,7 +29,7 @@ it cannot.
 `created_at`, `updated_at`, `subject`, each party's `tel`, `mailto` and
 `name`, and the number of dialogs.
 
-**Status: 0.4.27 released, not yet for production.** The API may change in
+**Status: 0.5.0 released, not yet for production.** The API may change in
 any release before 1.0.
 
 [vcon-server](https://crates.io/crates/vcon-server) uses this crate to check

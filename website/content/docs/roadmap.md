@@ -53,7 +53,7 @@ first for production, needs.
   - Status: the first part is in 0.4.26:
     [conformance vectors](@/docs/conformance.md) for the three forms,
     gzip, `uuid`, `created_at` and `critical`, each citing its section,
-    which CI runs against the server. On `main`, a second suite has
+    which CI runs against the server. From 0.5.0, a second suite has
     vectors for what draft -05 adds, and the server refuses every invalid
     vector of both.
     [Standards](@/standards.md) lists the

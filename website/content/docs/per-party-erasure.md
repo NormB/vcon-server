@@ -207,7 +207,7 @@ The vCon core draft's party model decides what the server can attribute to
 a party. This page reads draft core-04, the syntax (`0.4.0`) the erasure
 works on, and that draft's own examples, which the `vcon` crate keeps as
 test fixtures (the redacted example is Appendix A.8, the amended one A.9).
-The crate's writer wrote that syntax up to vcon 0.4.27; after it, it
+The crate's writer wrote that syntax up to vcon 0.4.27; from 0.5.0 it
 writes core-05's, where the members named below as `originator`,
 `party_history` and the transfer members are Session and Event Objects.
 A vCon is erased by the rules of the syntax it is stored in:

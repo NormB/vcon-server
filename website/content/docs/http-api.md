@@ -44,7 +44,7 @@ recording_law = true
   ```
 
   The `type` is a page on this site; [problem types](@/problems/_index.md)
-  lists them all. No problem repeats any part of the request. On `main`, a
+  lists them all. No problem repeats any part of the request. From release 0.5.0, a
   vCon that breaks a rule of its draft is refused with four more members:
   `rule`, the rule's id; `draft`, the Internet-Draft that states it;
   `pointer`, a JSON Pointer to the place in the vCon; and `detail`, what
@@ -456,7 +456,7 @@ as the plain read, and this body:
 }
 ```
 
-The last four fields are on `main` only: release 0.4.27 does not send
+The last four fields are sent from release 0.5.0: release 0.4.27 does not send
 them. An event's line reads
 `Event 1: join, 2026-11-10 09:15:06 UTC+00:00; session 1; party 2`.
 

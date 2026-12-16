@@ -15,7 +15,7 @@ what that protects, which connections it covers, and how to check which
 group a connection agreed. Release 0.4.21 names this order in the code and
 logs the first connection on each group. Earlier releases already agreed on
 X25519MLKEM768 with a client that lists it first. Releases up to 0.4.27
-follow the client's order; later ones pick the hybrid group wherever the
+follow the client's order; releases from 0.5.0 pick the hybrid group wherever the
 client lists it, and secp384r1 before X25519 and secp256r1.
 
 - **The hybrid group.** X25519MLKEM768 runs X25519 and ML-KEM-768 in the
