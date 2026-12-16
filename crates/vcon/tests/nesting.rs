@@ -44,7 +44,7 @@ fn gz(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn unsigned() -> Value {
-    json!({"uuid": ID, "created_at": "2026-10-26T00:00:00Z"})
+    json!({"uuid": ID, "created_at": "2026-10-26T00:00:00Z", "parties": []})
 }
 
 /// A JWS whose payload is `inner`, gzipped or not, with one signature
@@ -87,8 +87,10 @@ fn deep_json(depth: usize) -> Vec<u8> {
         }
     }
     let close: String = close.chars().rev().collect();
-    format!(r#"{{"uuid":"{ID}","created_at":"2026-10-26T00:00:00Z","x":{open}0{close}}}"#)
-        .into_bytes()
+    format!(
+        r#"{{"uuid":"{ID}","created_at":"2026-10-26T00:00:00Z","parties":[],"x":{open}0{close}}}"#
+    )
+    .into_bytes()
 }
 
 /// What `inspect` found, as its fields, which a test outside the crate can
@@ -189,7 +191,7 @@ fn one_signed_layer_past_the_limit_is_too_deep() {
 fn the_depth_is_refused_before_what_lies_deeper() {
     // Past the limit nothing more is read: not the inner vCon, and not the
     // header uuids, which are compared only once the vCon's uuid is known.
-    let mut no_uuid = json!({"created_at": "2026-10-26T00:00:00Z"})
+    let mut no_uuid = json!({"created_at": "2026-10-26T00:00:00Z", "parties": []})
         .to_string()
         .into_bytes();
     let mut mismatch = unsigned().to_string().into_bytes();

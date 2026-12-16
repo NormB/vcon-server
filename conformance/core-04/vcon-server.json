@@ -1,19 +1,5 @@
 {
   "implementation": "vcon-server",
-  "slices": {
-    "S3": "The reader checks that created_at and updated_at are RFC 3339 dates.",
-    "S8": "The reader checks the members of a vCon against the draft its vcon member names."
-  },
-  "gaps": [
-    {
-      "id": "created-at-not-a-date",
-      "slice": "S3",
-      "why": "created_at is checked for presence only; its value is stored as sent."
-    },
-    {
-      "id": "no-form",
-      "slice": "S8",
-      "why": "A body with a uuid and created_at, but none of the members of a form, is stored as an unsigned vCon."
-    }
-  ]
+  "slices": {},
+  "gaps": []
 }

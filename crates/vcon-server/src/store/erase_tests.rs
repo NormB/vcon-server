@@ -406,6 +406,8 @@ fn a_shared_dialog_is_refused_unless_the_request_allows_its_erasure() {
         erase(&f, uuid, version, 0, false),
         Err(EraseError::PartyShared(Shared {
             dialog: vec![2],
+            sessions: vec![],
+            events: vec![],
             analysis: vec![],
             attachments: vec![]
         })),

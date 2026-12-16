@@ -180,7 +180,7 @@ test("the console's own page still can play nothing: its policy is as it was", a
 test("a recording at a link has no Play button, and nothing asks for the link", async ({ page, request, tenant, context }) => {
   const asked = [];
   context.on("request", (r) => asked.push(r.url()));
-  await opened(page, request, tenant, [{ type: "recording", start: "2026-10-23T12:00:00Z", parties: [0], mediatype: "audio/wav", url: "https://media.example.com/a.wav" }]);
+  await opened(page, request, tenant, [{ type: "recording", start: "2026-10-23T12:00:00Z", parties: [0], mediatype: "audio/wav", url: "https://media.example.com/a.wav", content_hash: "sha512-AAAA" }]);
   await expect(page.locator("#vcon-summary")).toContainText("content at a link outside the server");
   await expect(page.locator("#vcon-recordings button")).toHaveCount(0);
   expect(asked.filter((u) => !u.startsWith("https://localhost:"))).toEqual([]);

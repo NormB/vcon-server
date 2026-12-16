@@ -9,13 +9,20 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - **Conformance vectors for core-05, in `conformance/core-05/`.**
-  - Effect: 138 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
+  - Effect: 151 vCons test a reader of draft-ietf-vcon-vcon-core-05; CI
     sends each to `POST /vcons`, with the core-04 suite.
   - Do: Read `manifest.json` and run the vectors against your own reader.
-  - Limit: The server still stores 55 invalid vectors; `vcon-server.json`
-    lists each with the work that closes it.
   - Docs:
     [Conformance vectors](https://vcon-server.com/docs/conformance/)
+- **`vcon::read::RedactedStrings` reads the redacted strings of a vCon.**
+  - Effect: `pieces` cuts a string into text and references that have an
+    entry; `shown` writes `[redacted TYPE]` for each, never `orig`.
+  - Do: Call `RedactedStrings::of` on a parsed vCon before you show or
+    match its text.
+  - Limit: A reference with no entry is text; a vCon that says `"0.4.0"`
+    has no redacted strings.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#redacted-strings)
 - **String redaction in `vcon::write`: `redact_string` and
   `redacted_segments`.**
   - Effect: A substring is replaced by `__REDACTED_REF_n` in every string of
@@ -100,6 +107,93 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Releases up to 0.4.27 wrote an empty string there.
   - Docs:
     [The vcon library](https://vcon-server.com/docs/library/)
+- **Breaking: a vCon is checked against every rule of the draft its `vcon`
+  names.**
+  - Effect: `"0.5.0"` is held to core-05, `"0.4.0"` to core-04, none to
+    either; a broken rule is 422 with `rule`, `draft`, `pointer`.
+  - Do: Read what `main` refuses on the upgrade page, and fix each
+    producer before you upgrade.
+  - Limit: Stored vCons are not checked again; the file at a `url` is
+    not fetched.
+  - Docs: [What `main`
+    refuses](https://vcon-server.com/docs/upgrading/#what-main-refuses-that-0-4-27-stores)
+- **Breaking: `redacted_strings` and redacted segments of a 0.5.0 vCon
+  are checked.**
+  - Effect: 422 `bad-redacted-string` for a `ref` that is missing, outside
+    1 to 99999 or used twice; a segment needs `start` and `end`.
+  - Do: Give each redacted substring one entry with its own `ref`; see the
+    upgrade page.
+  - Limit: A reference in the text is never refused; one with no entry is
+    text. Stored vCons are not checked again.
+  - Docs: [What `main`
+    refuses](https://vcon-server.com/docs/upgrading/#what-main-refuses-that-0-4-27-stores)
+- **A reference to a redacted string is no longer text of the
+  conversation.**
+  - Effect: In a 0.5.0 vCon, search skips `__REDACTED_REF_n` with an
+    entry; the masked view says `redacted`; export `full` writes
+    `[redacted TYPE]`.
+  - Do: Expect `[redacted TYPE]` in the `subject` and `parties` columns of
+    new exports, and fewer search hits on references.
+  - Limit: Stored bytes and reads do not change; `orig` is never searched
+    or exported.
+  - Docs: [Search](https://vcon-server.com/docs/search-text/#what-is-matched)
+- **Breaking: the erasure of a party follows core-05 in a 0.5.0 vCon.**
+  - Effect: The new version keeps every rule of 0.5.0 and is marked
+    `redacted_from`; the party's sessions lose `session_id`, and its key
+    events go.
+  - Do: Read `erased.sessions` and `erased.events` in the answer, and
+    the same two lists in `party-shared`.
+  - Limit: A 0.4.0 vCon is erased as before and marked `redacted`;
+    `updated_at` is not set.
+  - Docs: [Per-party
+    erasure](https://vcon-server.com/docs/per-party-erasure/#a-vcon-of-0-5-0)
+- **`analysis_sources` takes the four sources of core-05 in a 0.5.0
+  vCon.**
+  - Effect: Under `require`, an analysis with a `vendor` that names
+    `sessions`, `attachment` or `analysis` is stored; before, only
+    `dialog` was a source.
+  - Do: Nothing for a vCon whose analyses name a `dialog`.
+  - Limit: In a 0.4.0 vCon only `dialog` is a source; an analysis that
+    names itself is unsourced.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#a-source-for-each-insight)
+- **Breaking: `voice_metadata = require` asks a 0.5.0 vCon to list
+  `voice_signal` in `extensions`.**
+  - Effect: 422 `voice-unspecified` when a dialog has `voice_signal` and
+    `extensions` does not list it.
+  - Do: Write `"extensions": ["voice_signal"]` in each 0.5.0 vCon that
+    uses the convention.
+  - Limit: A 0.4.0 vCon is not asked; a party's `voice_speaker` alone
+    is not read; the setting is off unless a tenant sets it.
+  - Docs: [Voice
+    signal](https://vcon-server.com/docs/voice-signal/#what-the-server-checks)
+- **The masked view names the dialogs of a 0.5.0 vCon by core-05's
+  types.**
+  - Effect: A `transfer` dialog of a 0.5.0 vCon is `other type`, and the
+    empty Dialog Object is `empty`.
+  - Do: Nothing; a 0.4.0 vCon is shown as before.
+  - Docs:
+    [HTTP API](https://vcon-server.com/docs/http-api/#masked-view)
+- **Breaking: a body with `uuid` alone, or with the members of two forms,
+  is refused.**
+  - Effect: `no-form` without `parties`, `dialog`, `analysis`,
+    `attachments`, `sessions` or `events`; `ambiguous-form` when a signed
+    or encrypted pair has one.
+  - Do: Send `"parties": []` in an unsigned vCon that has none of the six
+    members yet.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#what-is-checked)
+- **Breaking: `vcon::read::inspect` refuses with `Rejection::Rule`;
+  `vcon::rules` lists the rules.**
+  - Effect: 115 rules of core-05 and 68 of core-04, each with its
+    section's id, its sentence and a JSON Pointer to the fault.
+  - Do: Match `Rejection::Rule` beside the other refusals; call
+    `rules::check` to judge a parsed vCon.
+  - Limit: The rules are on an unsigned vCon and the one inside a signed
+    vCon; an encrypted vCon is not read.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#the-rules-of-each-draft)
+
 - **Breaking: `vcon::write` writes core-05's syntax, `"vcon": "0.5.0"`, with a
   new API.**
   - Effect: Sessions, events, `redacted_from`, `amended_from` and the empty
@@ -145,6 +239,25 @@ All notable changes to this project are recorded here. The format follows
     logged as unchecked.
   - Docs:
     [Storing vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **A vCon's dates, indices, hashes and URLs are checked before it is
+  stored.**
+  - Effect: A date that is not RFC 3339, an index past its array, a `url`
+    that is not https or has no `content_hash` is refused 422.
+  - Do: Nothing for a vCon that follows its draft; any other is answered
+    with the rule's id and the place.
+  - Limit: The `content_hash` of a file at a `url` is checked for its
+    form only; a stored vCon is not checked again.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#the-rules-of-the-vcon-s-draft)
+- **A `content_hash` beside an inline body is compared with the body.**
+  - Effect: 422 `bad-content`, rule `2.4.2-inline`, for a SHA-512,
+    SHA-384 or SHA-256 hash that is not the hash of the body.
+  - Do: Send the hash of the decoded bytes of a `base64url` body, of the
+    text of a `none` body, or no hash.
+  - Limit: A `json` body, another algorithm and a file at a `url` are not
+    compared; stored vCons are not checked again.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#the-rules-of-the-vcon-s-draft)
 
 ## [0.4.27] - 2026-12-14
 

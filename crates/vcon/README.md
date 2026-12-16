@@ -4,7 +4,8 @@ A Rust library for [vCons](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon
 the IETF conversation-record format.
 
 It reads and checks a vCon: which of the three forms it is in (unsigned,
-signed or encrypted), whether it is gzipped, its uuid, and whether it needs
+signed or encrypted), whether it is gzipped, its uuid, whether it keeps
+every rule of the vCon core draft it is written to, and whether it needs
 extensions the caller does not support. If the vCon is refused, it says why.
 Reading does no I/O and returns no bytes, so the caller can keep the body
 exactly as received.
@@ -63,6 +64,7 @@ assert_eq!(found.uuid.to_string(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
 let needs = br#"{
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
+  "parties": [],
   "critical": ["example-extension"]
 }"#;
 assert_eq!(
@@ -84,13 +86,14 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
   objects open at once.
 - The form, told from the members present: `payload` and `signatures` for a
   signed vCon (a JWS), `ciphertext` and `recipients` for an encrypted one (a
-  JWE), otherwise the members of an unsigned vCon.
+  JWE), and for an unsigned vCon any of `parties`, `dialog`, `analysis`,
+  `attachments`, `sessions` and `events`. A body with the members of no
+  form, or of more than one, is refused; `uuid` alone marks no form.
 - The uuid, in RFC 9562 text form: from the vCon itself, from the innermost
   signed payload, or from the unprotected header of an encrypted vCon. A
   `uuid` in a JWS header must match the signed vCon's. Nested signed layers
   are read in a loop, at most `read::MAX_SIGNED_LAYERS` (64) of them; deeper
   nesting is `read::Rejection::TooDeep`.
-- `created_at` is present.
 - The members and headers of a signed or encrypted vCon, in every signed
   layer: each signature has `header` and `signature`, an `alg`, and `x5c`
   or `x5u` in `header`; an encrypted vCon has `unprotected`, `recipients`,
@@ -100,9 +103,21 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
   syntax (no `alg` of `none`, no parameter in both headers), by section
   5.2 of draft-ietf-vcon-vcon-core-04 for that one's (a `protected`
   member), and by either for a vCon that names none.
+- Every rule of the draft the vCon is written to, for an unsigned vCon and
+  for the vCon inside a signed one. The `vcon` member names the syntax
+  version, and so the draft: draft-ietf-vcon-vcon-core-05 or
+  draft-ietf-vcon-vcon-core-04. A vCon with no `vcon` member is taken when
+  it keeps the rules of either, and any other version is refused.
+  `vcon::rules` lists the rules of each draft, each under the section that
+  states it; a broken one is `read::Rejection::Rule`, with the rule's id and
+  a JSON Pointer to the place. Among them: `uuid` and `created_at` are
+  present, every date is an RFC 3339 date and time, every index names an
+  element of its array, and an Event Object has the members of its type.
+  A signed vCon that names no version keeps the rules of one draft in both
+  its signatures and its body.
 - `critical` (and `must_support`, its earlier name) lists only extensions the
-  caller supports. An encrypted vCon's `critical` cannot be read and is not
-  checked.
+  caller supports. An encrypted vCon cannot be read, so only the uuid in its
+  unprotected header is checked.
 
 It does not verify signatures or decrypt.
 

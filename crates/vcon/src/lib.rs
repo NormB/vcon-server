@@ -20,6 +20,8 @@ mod jose;
 mod json;
 pub mod migrate;
 pub mod read;
+mod redacted;
+pub mod rules;
 mod signed;
 mod voice;
 pub mod write;

@@ -117,7 +117,7 @@ curl -sS --cacert $CA -X POST "$URL/vcons/$UUID/erase-party" \
 ```
 
 ```text
-{"status":409,"type":"https://vcon-server.com/problems/party-shared","shared":{"analysis":[],"attachments":[],"dialog":[2]}}
+{"status":409,"type":"https://vcon-server.com/problems/party-shared","shared":{"analysis":[],"attachments":[],"dialog":[2],"events":[],"sessions":[]}}
 ```
 
 Nothing changed. The server cannot take one party's voice out of a
@@ -133,7 +133,7 @@ ERASED=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 ```
 
 ```text
-{"erased":{"analysis":[],"attachments":[],"dialog":[1,2]},"external":[2],"not_attributed":{"analysis":[],"attachments":[]},"party":1,"versions_purged":2}
+{"erased":{"analysis":[],"attachments":[],"dialog":[1,2],"events":[],"sessions":[]},"external":[2],"not_attributed":{"analysis":[],"attachments":[]},"party":1,"versions_purged":2}
 ```
 
 - `erased`: the agent's text (dialog 1) and the recording (dialog 2).

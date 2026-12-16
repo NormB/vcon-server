@@ -87,6 +87,13 @@ level adds to the one before:
 | `counts` | also `form`, `gzip`, `size`, `created_at`, `updated_at`, `party_count`, `dialog_count` | how the vCon arrived, its own times, and how many parties and dialogs it has |
 | `full` | also `uuid`, `subject`, `parties` | the vCon's uuid, its subject, and each party's `tel`, `mailto` and `name`: personal data, in clear |
 
+On `main`, the `subject` and the parties' members of a vCon that says
+`"vcon": "0.5.0"` hold `[redacted TYPE]` where the vCon holds a reference
+to a redacted string, `__REDACTED_REF_n` with an entry in
+`redacted_strings`: `TYPE` is the entry's `type`, or `UNSPECIFIED`. The
+`orig` an entry may keep is not written. Release 0.4.27 writes the
+reference as it is.
+
 An encrypted vCon shows only `form`, `gzip`, `size` and, at `full`, `uuid`:
 its other columns are empty (NULL). The level applies to the next export; a
 file already written keeps the level it was written at, which it records in

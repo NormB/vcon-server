@@ -63,7 +63,8 @@ table below to the audit actions and pages it names.
 - **Checks on insights (9.2).** The server checks that an insight names its
   source only when a tenant turns the check on: `analysis_sources` is `off`
   while unset. It then checks only that each `analysis` entry has a `dialog`
-  index below the number of dialogs and a non-empty `vendor`. It does not
+  index below the number of dialogs (in a vCon of 0.5.0, or an index of
+  `sessions`, `attachment` or `analysis`) and a non-empty `vendor`. It does not
   check what an insight says, nor that the dialog named is the one it came
   from, and an encrypted vCon is not read: it is refused while the check is
   on, unless the tenant's `encrypted_vcons` is `accept`. Nothing marks a vCon as reviewed

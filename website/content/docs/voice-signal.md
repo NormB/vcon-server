@@ -166,8 +166,16 @@ The limits, plainly:
 - **A claim, not a measurement.** The server does not open the audio. It
   checks that the codec and rate are written down, not that the file has
   them.
-- Only the two members are checked: `channels`, the `extensions` entry and
-  the shape of anything else in `voice_signal` are not.
+- Only the two members are checked: `channels` and the shape of anything
+  else in `voice_signal` are not.
+- **A vCon of 0.5.0 lists the extension.** Core-05 (section 4.1.3) says
+  `extensions` "MUST contain the list of names of all vCon extensions which
+  define any parameters" the vCon uses. So while `voice_metadata` is
+  `require`, a vCon of 0.5.0 in which a dialog has `voice_signal` is
+  refused with `voice-unspecified` unless its `extensions` lists
+  `voice_signal`. A vCon of 0.4.0 is not asked for the entry, and neither
+  is a vCon whose only member of the convention is a party's
+  `voice_speaker`, which the server does not read.
 - A recording whose `mediatype` is absent (the draft allows that for a file
   that a `url` points to, whose type is then in the HTTP header), a `video`
   recording and a `recording-set` are not asked for the entry.

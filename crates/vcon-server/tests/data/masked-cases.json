@@ -1,7 +1,7 @@
 [
   {
-    "name": "an unsigned vCon with two parties and a recording",
-    "body": "{\"vcon\":\"0.0.1\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc00\",\"created_at\":\"2026-11-10T09:15:00Z\",\"subject\":\"Renewal call\",\"parties\":[{\"tel\":\"+12125550142\",\"name\":\"Ada Example\"},{\"mailto\":\"bo@Example.COM\",\"name\":\"Bo Example\"}],\"dialog\":[{\"type\":\"recording\",\"start\":\"2026-11-10T09:15:05Z\",\"duration\":95,\"parties\":[0,1],\"body\":\"AAAA\",\"encoding\":\"base64url\",\"mediatype\":\"audio/wav\"}],\"analysis\":[{\"type\":\"transcript\",\"body\":\"hello\",\"encoding\":\"none\"}],\"attachments\":[]}",
+    "name": "an unsigned vCon of 0.5.0 with two parties and a recording",
+    "body": "{\"vcon\":\"0.5.0\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc00\",\"created_at\":\"2026-11-10T09:15:00Z\",\"subject\":\"Renewal call\",\"parties\":[{\"tel\":\"+12125550142\",\"name\":\"Ada Example\"},{\"mailto\":\"bo@Example.COM\",\"name\":\"Bo Example\"}],\"sessions\":[{\"start\":\"2026-11-10T09:15:05Z\",\"parties\":[0,1],\"dialog\":[0]}],\"dialog\":[{\"type\":\"recording\",\"start\":\"2026-11-10T09:15:05Z\",\"duration\":95,\"parties\":[0,1],\"body\":\"AAAA\",\"encoding\":\"base64url\",\"mediatype\":\"audio/wav\"}],\"analysis\":[{\"type\":\"transcript\",\"dialog\":0,\"vendor\":\"example\",\"body\":\"hello\",\"encoding\":\"none\"}],\"attachments\":[]}",
     "summary": {
       "form": "unsigned",
       "created": "2026-11-10 09:15:00 UTC+00:00",
@@ -573,6 +573,50 @@
       "created": "",
       "subject": "not readable",
       "parties": [],
+      "dialogs": 0,
+      "dialog": [],
+      "recordings": [],
+      "seconds": 0,
+      "attachments": 0,
+      "analyses": 0,
+      "links": 0,
+      "signature": null
+    }
+  },
+  {
+    "name": "a 0.5.0 vCon whose parties hold references to redacted strings",
+    "body": "{\"vcon\":\"0.5.0\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc01\",\"created_at\":\"2026-11-10T09:15:00Z\",\"subject\":\"Account __REDACTED_REF_1\",\"parties\":[{\"tel\":\"__REDACTED_REF_2\",\"mailto\":\"__REDACTED_REF_3@example.com\",\"name\":\"__REDACTED_REF_4\"},{\"tel\":\"+1212555__REDACTED_REF_12345\",\"name\":\"Bo __REDACTED_REF_9\"},{\"tel\":\"+12125550142 __REDACTED_REF_9\",\"mailto\":\"__REDACTED_REF_0@example.com\"}],\"redacted_strings\":[{\"ref\":1,\"type\":\"FIN_ID_NUM\"},{\"ref\":2,\"type\":\"CONTACT_INFO\",\"orig\":\"+12125550199\"},{\"ref\":3},{\"ref\":4,\"type\":\"CONTACT_INFO\"},{\"ref\":12345}]}",
+    "summary": {
+      "form": "unsigned",
+      "created": "2026-11-10 09:15:00 UTC+00:00",
+      "subject": "present, hidden",
+      "parties": [
+        "Party 1: number redacted; address redacted; name redacted",
+        "Party 2: number redacted; name hidden",
+        "Party 3: number ending 1429; address at example.com"
+      ],
+      "dialogs": 0,
+      "dialog": [],
+      "recordings": [],
+      "seconds": 0,
+      "attachments": 0,
+      "analyses": 0,
+      "links": 0,
+      "signature": null
+    }
+  },
+  {
+    "name": "a 0.4.0 vCon has no redacted strings, so the same text is the party's",
+    "body": "{\"vcon\":\"0.4.0\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc01\",\"created_at\":\"2026-11-10T09:15:00Z\",\"subject\":\"Account __REDACTED_REF_1\",\"parties\":[{\"tel\":\"__REDACTED_REF_2\",\"mailto\":\"__REDACTED_REF_3@example.com\",\"name\":\"__REDACTED_REF_4\"},{\"tel\":\"+1212555__REDACTED_REF_12345\",\"name\":\"Bo __REDACTED_REF_9\"},{\"tel\":\"+12125550142 __REDACTED_REF_9\",\"mailto\":\"__REDACTED_REF_0@example.com\"}],\"redacted_strings\":[{\"ref\":1,\"type\":\"FIN_ID_NUM\"},{\"ref\":2,\"type\":\"CONTACT_INFO\",\"orig\":\"+12125550199\"},{\"ref\":3},{\"ref\":4,\"type\":\"CONTACT_INFO\"},{\"ref\":12345}]}",
+    "summary": {
+      "form": "unsigned",
+      "created": "2026-11-10 09:15:00 UTC+00:00",
+      "subject": "present, hidden",
+      "parties": [
+        "Party 1: number hidden; address at example.com; name hidden",
+        "Party 2: number ending 2345; name hidden",
+        "Party 3: number ending 1429; address at example.com"
+      ],
       "dialogs": 0,
       "dialog": [],
       "recordings": [],

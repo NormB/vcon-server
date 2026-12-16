@@ -98,6 +98,111 @@ shows for any setting.
 A vCon already stored is not touched. See
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
+## What `main` refuses that 0.4.27 stores
+
+No release has this yet. The server built from `main` checks a vCon
+against every rule of the draft its `vcon` member names (see
+[storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)),
+where 0.4.27 checks the form, `uuid`, `created_at` and `critical` only.
+Nothing changes for the vCons already stored: they are not checked again,
+and are read, exported and erased as before. What changes is what a
+producer may send. Each of these is stored by 0.4.27 and answered 422 by
+`main`, with the rule's id and the place in the answer:
+
+- **A body with `uuid` and `created_at` and none of `parties`, `dialog`,
+  `analysis`, `attachments`, `sessions` and `events`**:
+  [`no-form`](@/problems/no-form.md). Send `"parties": []`.
+- **A signed or an encrypted vCon with one of those six members beside its
+  `payload` or `ciphertext`**:
+  [`ambiguous-form`](@/problems/ambiguous-form.md).
+- **A `vcon` member that is neither `"0.4.0"` nor `"0.5.0"`**, such as
+  `"0.3.0"` or `"0.0.1"`: [`bad-version`](@/problems/bad-version.md). A
+  vCon with no `vcon` member is still taken, when it keeps the rules of
+  either version.
+- **A date that is not an RFC 3339 date and time**: `created_at`,
+  `updated_at`, a `start`, an event's `time`. A date with no time, a time
+  with no offset and a space in place of `T` are refused:
+  [`bad-date`](@/problems/bad-date.md).
+- **An index that names nothing**: a dialog's `parties`, an attachment's
+  `party` or `dialog`, an analysis's `dialog`, and every other index, past
+  the end of its array, negative, or written `7.0` or `"7"`:
+  [`bad-index`](@/problems/bad-index.md).
+- **An analysis with no `vendor`**:
+  [`bad-analysis`](@/problems/bad-analysis.md), whatever the tenant's
+  `analysis_sources` is. With `analysis_sources` set to `require`, an entry
+  with no `dialog` is still
+  [`analysis-unsourced`](@/problems/analysis-unsourced.md); in a vCon of
+  0.5.0, `sessions`, `attachment` or `analysis` is a source too.
+- **An attachment with no `party`**, or in a vCon of 0.4.0 with no
+  `dialog`, and in one of 0.5.0 with neither `dialog` nor `session`:
+  [`bad-attachment`](@/problems/bad-attachment.md).
+- **A dialog with no `type`**, an `incomplete` dialog with no
+  `disposition` or with content, a `recording` or `text` dialog with a
+  `body` and no `mediatype`: [`bad-dialog`](@/problems/bad-dialog.md).
+- **A `body` with no `encoding`**, a `url` with no `content_hash`, a `url`
+  that is not `https`, a `content_hash` that is not an algorithm, a hyphen
+  and a base64url digest, and a `content_hash` beside a `body` and no `url`
+  that is not the hash of the body:
+  [`bad-content`](@/problems/bad-content.md).
+- **A `mediatype` with no slash**:
+  [`bad-mediatype`](@/problems/bad-mediatype.md).
+- **Both `redacted` and `amended`** (in 0.5.0, `redacted_from` and
+  `amended_from`), a redaction link with no `type`, or a link with a `url`
+  and no `content_hash`:
+  [`bad-prior-version`](@/problems/bad-prior-version.md).
+- **`parties`, `dialog`, `analysis` or `attachments` that is not an array
+  of objects**: [`bad-member-type`](@/problems/bad-member-type.md).
+- **In a vCon that says `"0.5.0"`**: a dialog or an event with no session
+  ([`missing-session`](@/problems/missing-session.md)); `redacted`,
+  `amended`, `group`, a `transfer` or `recording-set` dialog,
+  `party_history` or `originator` in a dialog
+  ([`not-in-version`](@/problems/not-in-version.md)); an event without the
+  members of its type ([`bad-event`](@/problems/bad-event.md)); and a name
+  in `critical` that `extensions` does not list
+  ([`bad-extensions`](@/problems/bad-extensions.md)).
+- **In a vCon that says `"0.5.0"`, a `redacted_strings` that is not a
+  list of entries**, an entry with no `ref` or one outside 1 to 99999, two
+  entries with one `ref`, or a `type` or an `orig` that is not a string:
+  [`bad-redacted-string`](@/problems/bad-redacted-string.md). A redacted
+  segment of a recording with no `start` or no `end`
+  ([`bad-dialog`](@/problems/bad-dialog.md)), or with a `parties` that
+  names no party ([`bad-index`](@/problems/bad-index.md)). A reference in
+  the text, `__REDACTED_REF_` and digits, is never refused.
+- **In a vCon that says `"0.5.0"`, for a tenant whose `voice_metadata` is
+  `require`**: a dialog with `voice_signal` in a vCon whose `extensions`
+  does not list `voice_signal`:
+  [`voice-unspecified`](@/problems/voice-unspecified.md).
+- **In a vCon that says `"0.4.0"`**: a dialog `type` other than
+  `recording`, `recording-set`, `text`, `transfer` and `incomplete`, a
+  member Table 1 of the draft forbids for the dialog's type, and a
+  `party_history` entry without `party`, `time` or `event`
+  ([`bad-dialog`](@/problems/bad-dialog.md),
+  [`bad-index`](@/problems/bad-index.md),
+  [`bad-date`](@/problems/bad-date.md)).
+
+One thing changes for a vCon that is already stored, if it says
+`"0.5.0"` and has `redacted_strings`: a reference with an entry,
+`__REDACTED_REF_n`, is no longer read as text of the conversation. A
+search does not match the reference, the masked view says `number
+redacted`, `address redacted` or `name redacted` for a party's member that
+holds one, and a Parquet export at the level `full` writes
+`[redacted TYPE]` in its place. The stored bytes do not change, and a read
+returns them as before.
+
+The answer of `POST /vcons/{uuid}/erase-party`, and the `shared` member
+of [`party-shared`](@/problems/party-shared.md), have two more lists,
+`sessions` and `events`, which are empty for a vCon of 0.4.0. A vCon of
+0.5.0 is erased by core-05's party model and marked `redacted_from`;
+[per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0) has the
+rules. A client that reads the answer with a closed list of members must
+take the two.
+
+To find what a producer sends that `main` refuses, send its vCons to a
+server built from `main` on a data directory of its own, and read the
+`rule` and `pointer` of each 422. The `vcon` library does the same check
+without a server: `vcon::read::inspect`, or `vcon::rules::check` on a
+parsed vCon.
+
 ## From 0.4.26 to 0.4.27
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a

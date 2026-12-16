@@ -34,6 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::json::parse_object;
 use crate::read::Rejection;
+use crate::rules::Version;
 use crate::write::is_https;
 
 /// The version of the vCon syntax, as the top-level `vcon` member says it
@@ -85,6 +86,18 @@ impl Profile {
         match (&self.v04, &self.v05) {
             (Some(_), Some(rule)) => Err(rule.clone()),
             _ => Ok(()),
+        }
+    }
+
+    /// For signatures that meet the rules of one version only: that
+    /// version, and the rule of the other that they break. A vCon that
+    /// does not say its own version is then one of that version, and its
+    /// body is held to it.
+    pub(crate) fn one_version(&self) -> Option<(Version, Rejection)> {
+        match (&self.v04, &self.v05) {
+            (Some(rule), None) => Some((Version::V0_5_0, rule.clone())),
+            (None, Some(rule)) => Some((Version::V0_4_0, rule.clone())),
+            _ => None,
         }
     }
 

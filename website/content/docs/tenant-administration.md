@@ -108,7 +108,8 @@ logs the damage.
 While `analysis_sources` is `require`, a vCon sent to `POST /vcons`,
 `PUT /vcons/{uuid}` or the MCP tools `vcon_store` and `vcon_replace` is
 refused with [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422)
-unless every entry of its `analysis` has a `dialog` and a `vendor`; see
+unless every entry of its `analysis` has a `dialog` (or, in a vCon of
+0.5.0, `sessions`, `attachment` or `analysis`) and a `vendor`; see
 [what is checked](@/docs/storing-vcons.md#a-source-for-each-insight). A vCon
 already stored is not changed. A change is in force at once on the server
 that took it, and within about 10 seconds on another that shares the

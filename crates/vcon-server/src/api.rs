@@ -2321,8 +2321,50 @@ pub(crate) enum Invalid {
     /// is `refuse`, or is `auto` while the checks named, which cannot run
     /// on it, are in force; an explicit `refuse` names none.
     EncryptedRefused(Unchecked),
+    /// The vCon breaks a rule of the version of the syntax its `vcon`
+    /// member names (`vcon::rules`), other than the ones named above.
+    Rule(Broken),
     /// A refusal from the vcon crate that this server does not name.
     Other,
+}
+
+/// A rule of its version that a vCon breaks, and where. Nothing in it is
+/// the vCon's own text: the rule's id and kind are the vcon crate's, and
+/// the place is a JSON Pointer of member names its draft defines and of
+/// array indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Broken {
+    kind: vcon::rules::Kind,
+    rule: &'static str,
+    version: vcon::rules::Version,
+    at: vcon::rules::Location,
+}
+
+impl Invalid {
+    /// The refusal for the rule `rule` of `version`, of the kind `kind`,
+    /// broken at `at`. The five kinds this server named before it checked
+    /// every rule keep their problem types.
+    fn broken(
+        kind: vcon::rules::Kind,
+        rule: &'static str,
+        version: vcon::rules::Version,
+        at: vcon::rules::Location,
+    ) -> Invalid {
+        use vcon::rules::Kind;
+        match kind {
+            Kind::MissingUuid => Invalid::MissingUuid,
+            Kind::BadUuid => Invalid::BadUuid,
+            Kind::MissingCreatedAt => Invalid::MissingCreatedAt,
+            Kind::BadCritical => Invalid::BadCritical,
+            Kind::UnsupportedExtension => Invalid::UnsupportedExtension,
+            kind => Invalid::Rule(Broken {
+                kind,
+                rule,
+                version,
+                at,
+            }),
+        }
+    }
 }
 
 /// The problem for Format's refusal. Inflating past the limit is a body
@@ -2351,6 +2393,9 @@ fn rejected(rejection: &Rejection) -> Problem {
         Rejection::RepeatedHeaderParameter => Invalid::RepeatedHeaderParameter,
         Rejection::MissingChain => Invalid::MissingChain,
         Rejection::BadChain => Invalid::BadChain,
+        Rejection::Rule(broken) => {
+            Invalid::broken(broken.kind, broken.rule, broken.version, broken.at)
+        }
         // A refusal a later vcon release adds, before this server names it.
         // Every refusal there is today is named above, so no test reaches
         // this arm; the problem it answers with is tested on its own.
@@ -2481,7 +2526,7 @@ impl Problem {
                 Invalid::NotJson => ("not-json", "The body is not one JSON object"),
                 Invalid::DuplicateMember => ("duplicate-member", "An object repeats a member"),
                 Invalid::AmbiguousForm => {
-                    ("ambiguous-form", "The body is both signed and encrypted")
+                    ("ambiguous-form", "The body is in more than one vCon form")
                 }
                 Invalid::NoForm => ("no-form", "The body is in no vCon form"),
                 Invalid::MissingUuid => ("missing-uuid", "The vCon has no uuid"),
@@ -2527,6 +2572,7 @@ impl Problem {
                     "encrypted-refused",
                     "The tenant does not store encrypted vCons",
                 ),
+                Invalid::Rule(broken) => (broken.kind.slug(), broken.kind.title()),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
             Problem::Store(error) => match error {
@@ -2668,6 +2714,17 @@ impl Problem {
             }
             .into();
             document["unchecked"] = names.into();
+        }
+        if let Problem::Invalid(Invalid::Rule(broken)) = self {
+            document["rule"] = broken.rule.into();
+            document["draft"] = broken.version.draft().into();
+            document["pointer"] = broken.at.to_string().into();
+            let stated = vcon::rules::rules(broken.version)
+                .iter()
+                .find(|rule| rule.id() == broken.rule);
+            if let Some(rule) = stated {
+                document["detail"] = rule.text().into();
+            }
         }
         document
     }
@@ -3483,6 +3540,65 @@ pub(crate) mod tests {
         assert_eq!(
             (problem.status().as_u16(), problem.name().0),
             (422, "not-a-vcon")
+        );
+    }
+
+    /// A vCon that breaks a rule of its version is refused with the kind
+    /// of the rule as the problem type, and the answer names the rule, its
+    /// draft and the place, and says what the rule requires.
+    #[test]
+    fn a_broken_rule_is_named_with_its_draft_and_place() {
+        let refused = |vcon: serde_json::Value| {
+            let body = vcon.to_string();
+            let limits = vcon::read::Limits::new(1 << 20);
+            let rejection = vcon::read::inspect(body.as_bytes(), None, &limits, &BTreeSet::new())
+                .expect_err("the vCon breaks a rule");
+            rejected(&rejection).document()
+        };
+        let uuid = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+        let at = "2026-10-23T00:00:00Z";
+        assert_eq!(
+            refused(serde_json::json!({
+                "vcon": "0.5.0", "uuid": uuid, "created_at": at, "parties": [{}],
+                "sessions": [{}],
+                "events": [{"type": "join", "time": at, "sessions": 0}]
+            })),
+            serde_json::json!({
+                "type": "https://vcon-server.com/problems/bad-event",
+                "title": "An event is not well formed",
+                "status": 422,
+                "rule": "4.3.4-party",
+                "draft": "draft-ietf-vcon-vcon-core-05",
+                "pointer": "/events/0/party",
+                "detail": "party is present in an event of a type the draft defines, and \
+                           absent from a channel-contributors event."
+            }),
+            "a rule of core-05, for a vCon that says it is 0.5.0"
+        );
+        let of_0_4_0 = refused(serde_json::json!({
+            "vcon": "0.4.0", "uuid": uuid, "created_at": at, "parties": [],
+            "dialog": [{"type": "recording", "start": "yesterday"}]
+        }));
+        assert_eq!(
+            (
+                &of_0_4_0["type"],
+                &of_0_4_0["rule"],
+                &of_0_4_0["draft"],
+                &of_0_4_0["pointer"]
+            ),
+            (
+                &serde_json::json!("https://vcon-server.com/problems/bad-date"),
+                &serde_json::json!("4.3.2-date"),
+                &serde_json::json!("draft-ietf-vcon-vcon-core-04"),
+                &serde_json::json!("/dialog/0/start")
+            ),
+            "a rule of core-04, by that draft's section, for a vCon that says it is 0.4.0"
+        );
+        let old = refused(serde_json::json!({"created_at": at, "parties": []}));
+        assert_eq!(
+            (old["type"].as_str(), old.get("rule")),
+            (Some("https://vcon-server.com/problems/missing-uuid"), None),
+            "a refusal this server named before it checked every rule is answered as it was"
         );
     }
 
@@ -5131,7 +5247,7 @@ pub(crate) mod tests {
         use serde_json::json;
 
         const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
-        const VCON: &str = r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z"}"#;
+        const VCON: &str = r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z","parties":[]}"#;
 
         fn b64(bytes: &[u8]) -> String {
             URL_SAFE_NO_PAD.encode(bytes)
@@ -7317,7 +7433,20 @@ mod site_pages {
             Invalid::EncryptedRefused(Unchecked::default()),
             Invalid::Other,
         ];
-        for kind in invalid {
+        // The kinds of rule of the vcon crate: five of them are refusals
+        // above, and each of the others is a problem type of its own.
+        let rules = vcon::rules::Kind::ALL
+            .into_iter()
+            .map(|kind| {
+                Invalid::broken(
+                    kind,
+                    "4.1.1-value",
+                    vcon::rules::Version::V0_5_0,
+                    vcon::rules::Location::default(),
+                )
+            })
+            .filter(|invalid| matches!(invalid, Invalid::Rule(_)));
+        for kind in invalid.into_iter().chain(rules) {
             match kind {
                 Invalid::BadGzip
                 | Invalid::NotJson
@@ -7343,6 +7472,7 @@ mod site_pages {
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice
                 | Invalid::EncryptedRefused(_)
+                | Invalid::Rule(_)
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }
         }

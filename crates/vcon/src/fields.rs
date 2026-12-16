@@ -7,14 +7,19 @@
 
 use serde_json::{Map, Value};
 
-use crate::read::{Fields, Party};
+use crate::read::{Fields, Party, RedactedStrings};
 
 /// The fields of `object`, an unsigned vCon. A member that is missing, or
 /// is not of the type the vCon core draft gives it, is left out: these are
-/// copies for analytics, never the vCon itself.
+/// copies for analytics, never the vCon itself. A reference to a redacted
+/// string is copied as `[redacted TYPE]` (core-05 4.1.16).
 pub(crate) fn fields_of(object: &Map<String, Value>) -> Fields {
+    let redacted = RedactedStrings::of(object);
     let text = |object: &Map<String, Value>, name: &str| {
-        object.get(name).and_then(Value::as_str).map(str::to_owned)
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .map(|text| redacted.shown(text).into_owned())
     };
     let parties = object.get("parties").and_then(Value::as_array).map(|all| {
         all.iter()
@@ -144,6 +149,51 @@ mod tests {
         .to_string()
         .into_bytes();
         assert_eq!(fields(&body, &LIMITS), Ok(None), "nothing can be read");
+    }
+
+    /// A reference to a redacted string is not the party's name or the
+    /// subject: the copy says what was redacted, and never the `orig`.
+    #[test]
+    fn a_redacted_string_is_copied_by_its_type() {
+        let body = json!({
+            "vcon": "0.5.0",
+            "uuid": ID,
+            "created_at": "2026-10-23T00:00:00Z",
+            "subject": "Closing account __REDACTED_REF_1 and not __REDACTED_REF_9",
+            "parties": [{"tel": "__REDACTED_REF_3", "name": "__REDACTED_REF_2"}],
+            "redacted_strings": [
+                {"ref": 1, "type": "FIN_ID_NUM"},
+                {"ref": 2, "type": "CONTACT_INFO", "orig": "Alice Example"},
+                {"ref": 3}
+            ]
+        });
+        let read = fields(body.to_string().as_bytes(), &LIMITS)
+            .expect("a vCon")
+            .expect("unsigned");
+        assert_eq!(
+            read.subject.as_deref(),
+            Some("Closing account [redacted FIN_ID_NUM] and not __REDACTED_REF_9"),
+            "the reference with an entry is named by its type; the one without is text"
+        );
+        assert_eq!(
+            read.parties,
+            Some(vec![Party {
+                tel: Some("[redacted UNSPECIFIED]".to_owned()),
+                mailto: None,
+                name: Some("[redacted CONTACT_INFO]".to_owned()),
+            }]),
+            "a party's members are resolved, and orig is not copied"
+        );
+        let mut legacy = body;
+        legacy["vcon"] = json!("0.4.0");
+        let read = fields(legacy.to_string().as_bytes(), &LIMITS)
+            .expect("a vCon")
+            .expect("unsigned");
+        assert_eq!(
+            read.subject.as_deref(),
+            Some("Closing account __REDACTED_REF_1 and not __REDACTED_REF_9"),
+            "core-04 has no redacted strings: the text is copied as written"
+        );
     }
 
     /// Members of another type are left out, as are missing ones.

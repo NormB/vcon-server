@@ -71,6 +71,7 @@ assert_eq!(found.uuid.to_string(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
 let needs = br#"{
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
+  "parties": [],
   "critical": ["example-extension"]
 }"#;
 assert_eq!(
@@ -81,6 +82,95 @@ assert_eq!(
 // A body that is not a vCon is refused too.
 assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
 ```
+
+### The rules of each draft
+
+`inspect` holds an unsigned vCon, and the vCon inside a signed one, to
+every rule of the draft it is written to. Its `vcon` member names the
+syntax version: `"0.5.0"` is
+[draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
+and `"0.4.0"` is
+[draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/).
+A vCon with no `vcon` member is taken when it keeps the rules of either,
+and any other value is refused. This is on `main` and in no release yet:
+0.4.27 checks the form, `uuid`, `created_at` and `critical` only.
+
+`vcon::rules` holds the rules: 115 of core-05 and 68 of core-04.
+`rules::rules(version)` lists them in the order of the draft. Each has an
+id, which is the section of the draft that states it and a word, such as
+`4.3.8-button`; the kind of fault it finds; and a sentence that says what
+it requires. `rules::check` judges a parsed vCon and answers the version
+whose rules it keeps, or the first rule it breaks as a `Violation`: the
+rule's id, its version and kind, and a JSON Pointer (RFC 6901) to the
+member that is wrong or missing, such as `/events/0/button`.
+`rules::violations` lists every rule of one version that a vCon breaks.
+`inspect` refuses with `Rejection::Rule` and the `Violation`; the refusals
+it had before keep their names: `MissingUuid`, `BadUuid`,
+`MissingCreatedAt`, `BadCritical` and `UnsupportedCritical`.
+
+The 74 rules of core-05 that are about the structure of a vCon have the ids
+of the [Lean model](@/docs/formal-model.md), which states them apart from
+this code, and a test compares the two on about 3,500 vCons. The other 41
+are on what the model does not read: the syntax of a date, a uuid, a DID, a
+media type, a content hash and a URL, inline and external content, the
+members of a party, `redacted_strings` and the members of a redacted
+segment.
+
+Where a draft can be read in two ways, the stricter reading is taken, and
+the rule's sentence says so. The ones a producer is most likely to meet:
+
+- A body with the members of more than one form is refused, and `uuid`
+  alone marks no form.
+- A member with no "(optional)" mark is required: `vcon` in a vCon that
+  names a version, `type` in `redacted_from` and in a session reference.
+- In a vCon that says `"0.5.0"`, a name that core-05 removed or renamed is
+  refused: `redacted`, `amended`, a `transfer` or `recording-set` dialog,
+  `party_history` and `originator` in a dialog. The reserved `group` is
+  refused too.
+- An index is a JSON number with no fraction and no exponent: `7.0` is not
+  one.
+- A date and its time are joined by `T`, not by a space.
+- `button`, `transferee`, `transfer_target` and `consultation` are refused
+  in an event of any other type, an extension's type included.
+- A dialog's `session_id` that is an array follows its `parties` entry for
+  entry.
+- A value that only an extension can define, such as a dialog `type` the
+  draft does not list, needs a name in `extensions`.
+- A `content_hash` beside an inline `body`, with no `url`, is the hash of
+  the body: of its decoded bytes under `base64url`, of its text under
+  `none`. The draft defines the hash for a file at a `url`. SHA-512,
+  SHA-384 and SHA-256 are compared; a `json` body and a file at a `url`
+  are not.
+
+### Redacted strings
+
+A vCon of 0.5.0 may replace a substring of any of its strings with
+`__REDACTED_REF_n` and describe it in `redacted_strings` (section 4.1.16
+of the draft). `inspect` holds the array to its shape: an array of
+objects, each with a `ref` that is a whole number from 1 to 99999 and that
+no other entry has, and a `type` and an `orig` that are strings. Two
+entries with one `ref` are refused, the stricter reading of "uniquely
+identifies". A reference in the text is never refused: the draft says that
+one with no entry is what the conversation held.
+
+`vcon::read::RedactedStrings::of` reads the entries of a parsed vCon.
+`pieces` cuts a string value into the text between references and the
+references that have an entry, and `shown` writes the string for a person,
+with `[redacted TYPE]` in place of each such reference. A reference is the
+prefix and the longest run of digits after it, anywhere in the string, as
+the writer has it; digits with a leading zero, more than five digits and a
+number with no entry are text. A `type` the draft does not define, and no
+`type`, are read as `UNSPECIFIED`, and the `orig` an entry may keep is
+never written by `shown`. A vCon that says `"0.4.0"` has no redacted
+strings: core-04 does not define the member.
+
+With the entry `{"ref": 1, "type": "FIN_ID_NUM"}` alone, `shown` writes
+the subject `Account __REDACTED_REF_1, not __REDACTED_REF_3` as
+`Account [redacted FIN_ID_NUM], not __REDACTED_REF_3`; the type's own
+documentation has the example, which runs as a doc test.
+
+`vcon::read::fields` gives the subject and the parties' members in that
+form. This is on `main` and in no release yet.
 
 ## Write a vCon
 

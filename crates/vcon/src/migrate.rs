@@ -218,8 +218,8 @@ pub enum MigrateError {
         /// `transferor`, `transferee` or `original`.
         member: &'static str,
     },
-    /// The vCon has a member or a dialog type 0.4.0 does not define and
-    /// lists no extension. 0.5.0 requires the name of every extension
+    /// The vCon has a member 0.4.0 does not define and lists no
+    /// extension. 0.5.0 requires the name of every extension
     /// used, and the name cannot be told from the member.
     UnlistedExtension {
         /// The first such member, as a path from the vCon.
@@ -272,8 +272,11 @@ impl std::error::Error for MigrateError {}
 
 /// The 0.5.0 vCon that the unsigned 0.4.0 vCon `body` becomes, as JSON
 /// text. `body` may be gzipped; the result is not. `limits` and `supported`
-/// are those of [`read::inspect`], which reads `body` first and the result
-/// last.
+/// are those of [`read::inspect`], which reads `body` and then the result.
+///
+/// What the migration itself refuses is said before the reader's refusal
+/// of `body`: the reader holds `body` to every rule of the version it
+/// names, and a [`MigrateError`] of the migration says what to change.
 ///
 /// A vCon with no `vcon` member is taken as 0.4.0 when it has no name only
 /// 0.5.0 defines: the examples of core-04 have none.
@@ -300,8 +303,8 @@ pub fn to_0_5_0(
         Form::Unsigned => {}
         other => return Err(MigrateError::NotUnsigned(other)),
     }
-    read::inspect(body, None, limits, supported).map_err(MigrateError::Rejected)?;
     let plan = plan(&vcon)?;
+    read::inspect(body, None, limits, supported).map_err(MigrateError::Rejected)?;
 
     vcon.insert("vcon".to_owned(), json!(write::VERSION));
     for (old, new) in [("redacted", "redacted_from"), ("amended", "amended_from")] {
@@ -652,8 +655,13 @@ fn dialog_plan(
     };
     no_later_names(dialog, &["redacted_segments"], at)?;
     unknown.names(dialog, DIALOG, at);
-    if unknown.0.is_none() && !DIALOG_TYPES.contains(&kind.as_str()) {
-        unknown.0 = Some(join(at, "type"));
+    // core-04 section 4.3.1: the type "MUST have the value of either" of
+    // the five, with no value left to an extension.
+    if !DIALOG_TYPES.contains(&kind.as_str()) {
+        return Err(invalid(
+            join(at, "type"),
+            "is not a dialog type 0.4.0 defines",
+        ));
     }
     let in_dialog = refs(Shape::Channels, dialog, "parties", at, parties, "parties")?;
     let originator = one(dialog, "originator", at, parties, "parties")?;

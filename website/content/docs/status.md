@@ -567,17 +567,54 @@ once, for every entry here:
 The site is built from the `main` branch, so a page can describe what no
 release holds yet. Release 0.4.27 does not have these:
 
-- **Conformance vectors for core-05, in `conformance/core-05/`.** 138
+- **Conformance vectors for core-05, in `conformance/core-05/`.** 151
   vCons, valid and invalid, each citing its section of
   draft-ietf-vcon-vcon-core-05, beside the `core-04` suite; CI sends each
-  to the server's `POST /vcons`. The server still stores 55 of the invalid
-  ones, and `vcon-server.json` lists each with the work that closes it.
+  to the server's `POST /vcons`. The server refuses every invalid one:
+  `vcon-server.json`, the list of those it still stores, is empty.
   See [conformance vectors](@/docs/conformance.md).
+- **A vCon is checked against every rule of the draft it names.** A vCon
+  that says `"vcon": "0.5.0"` is held to every MUST of
+  draft-ietf-vcon-vcon-core-05 for an unsigned vCon, one that says
+  `"0.4.0"` to draft-ietf-vcon-vcon-core-04, and one with no `vcon` member
+  is stored when it keeps the rules of either. Any other version is
+  refused. A broken rule is answered 422 with the rule's id, its draft and
+  a JSON Pointer to the place, by create, replace and the MCP tools alike.
+  A vCon already stored is not checked again. A `content_hash` beside an
+  inline `body` is compared with it; the file at a `url` is not fetched.
+  Release
+  0.4.27 stores a vCon that breaks these rules, so read
+  [what `main` refuses](@/docs/upgrading.md#what-main-refuses-that-0-4-27-stores)
+  before you send it one. The rules are in the `vcon` library, as
+  `vcon::rules`. See
+  [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
 - **String redaction in the `vcon` library.** `Vcon::redact_string`
   replaces a substring with `__REDACTED_REF_n` in every string of a vCon
   and writes its entry in `redacted_strings`, as section 4.1.16 of draft
   -05 says; `Dialog::redacted_segments` writes the parts of a recording
   that were rewritten. See [the vcon library](@/docs/library.md).
+- **Redacted strings are checked and read.** In a vCon that says
+  `"vcon": "0.5.0"`, `redacted_strings` must be an array of entries, each
+  with a `ref` of its own from 1 to 99999, and a redacted segment of a
+  recording must have `start` and `end`; a vCon that breaks this is
+  answered 422 ([`bad-redacted-string`](@/problems/bad-redacted-string.md),
+  [`bad-dialog`](@/problems/bad-dialog.md),
+  [`bad-index`](@/problems/bad-index.md)). A reference with an entry is no
+  longer text of the conversation: a search does not match it, the masked
+  view says `number redacted`, `address redacted` or `name redacted`, and
+  an export at `full` writes `[redacted TYPE]`. The library reads the
+  entries with `vcon::read::RedactedStrings`. See
+  [the vcon library](@/docs/library.md#redacted-strings).
+- **What the server writes into a vCon of 0.5.0 is core-05.** Erasing a
+  party of a vCon of 0.5.0 follows core-05's sessions and events, marks
+  the new version `redacted_from`, and leaves a vCon that keeps every rule
+  of 0.5.0; the answer lists `sessions` and `events`. A vCon of 0.4.0 is
+  erased as before. `analysis_sources` takes `sessions`, `attachment` and
+  `analysis` as sources in a vCon of 0.5.0, `voice_metadata` asks it to
+  list `voice_signal` in `extensions`, and the masked view names its
+  dialogs by core-05's types. A `content_hash` beside an inline `body` is
+  compared with the body, and a hash of other bytes is refused. See
+  [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
 
 - **A warning on recording law at each start, and the setting that ends
   it.** `serve` logs one `WARN` line after `serving`: you are responsible

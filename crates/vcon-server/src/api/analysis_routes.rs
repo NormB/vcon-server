@@ -30,12 +30,14 @@ fn vcon(analysis: Value) -> Value {
 }
 
 fn sourced() -> Value {
-    json!([{"type": "summary", "dialog": [0, 1], "vendor": "acme", "body": MARKER}])
+    json!([{
+        "type": "summary", "dialog": [0, 1], "vendor": "acme", "body": MARKER, "encoding": "none"
+    }])
 }
 
 fn unsourced() -> Value {
     json!([{"type": "summary", "dialog": 0, "vendor": "acme"},
-           {"type": "summary", "dialog": 1, "body": MARKER}])
+           {"type": "summary", "vendor": "acme", "body": MARKER, "encoding": "none"}])
 }
 
 fn gzip(body: &[u8]) -> Vec<u8> {
@@ -114,11 +116,18 @@ async fn get(s: &Server, token: &str) -> reqwest::Response {
 /// The refusal's text: it must be `analysis-unsourced`, 422, and free of
 /// the request body.
 async fn unsourced_text(answer: reqwest::Response, what: &str) -> String {
+    refused_text(answer, what, "analysis-unsourced").await
+}
+
+/// The refusal's text: it must be the problem `problem`, 422, and free of
+/// the request body.
+async fn refused_text(answer: reqwest::Response, what: &str, problem: &str) -> String {
     assert_eq!(answer.status(), 422, "{what}");
     let text = answer.text().await.expect("text");
     let body: Value = serde_json::from_str(&text).expect("a problem");
     assert_eq!(
-        body["type"], "https://vcon-server.com/problems/analysis-unsourced",
+        body["type"],
+        format!("https://vcon-server.com/problems/{problem}"),
         "{what}: the type"
     );
     assert!(
@@ -146,7 +155,7 @@ async fn a_required_source_refuses_an_entry_without_one_records_it_and_keeps_not
     require(&s, "require");
     let (writer, reader) = (s.key(&[Scope::Write]), s.key(&[Scope::Read]));
     let answer = post(&s, &writer, "application/vcon", body_of(unsourced())).await;
-    unsourced_text(answer, "an entry with no vendor").await;
+    unsourced_text(answer, "an entry with no dialog").await;
     let log = s.tenant_log("create");
     assert_eq!(log.len(), 1, "one record of the refused create: {log:?}");
     assert_eq!(log[0]["status"], 422, "the refusal is in the audit log");
@@ -155,7 +164,7 @@ async fn a_required_source_refuses_an_entry_without_one_records_it_and_keeps_not
 
 #[tokio::test]
 async fn a_required_source_stores_a_vcon_whose_entries_all_have_one() {
-    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z"});
+    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
     for (what, body) in [
         ("sourced entries", body_of(sourced())),
         ("an empty analysis", body_of(json!([]))),
@@ -178,32 +187,68 @@ async fn each_kind_of_missing_source_is_refused() {
     require(&s, "require");
     let writer = s.key(&[Scope::Write]);
     for (what, entry) in [
-        ("no dialog", json!({"vendor": "v", "body": MARKER})),
         (
-            "an index past the dialogs",
-            json!({"dialog": 2, "vendor": "v", "body": MARKER}),
+            "no dialog",
+            json!({"vendor": "v", "body": MARKER, "encoding": "none"}),
         ),
         (
             "an empty list",
-            json!({"dialog": [], "vendor": "v", "body": MARKER}),
+            json!({"dialog": [], "vendor": "v", "body": MARKER, "encoding": "none"}),
         ),
-        (
-            "a negative index",
-            json!({"dialog": -1, "vendor": "v", "body": MARKER}),
-        ),
-        ("no vendor", json!({"dialog": 0, "body": MARKER})),
         (
             "an empty vendor",
-            json!({"dialog": 0, "vendor": "", "body": MARKER}),
+            json!({"dialog": 0, "vendor": "", "body": MARKER, "encoding": "none"}),
         ),
-        ("an entry that is no object", json!(MARKER)),
     ] {
         let answer = post(&s, &writer, "application/vcon", body_of(json!([entry]))).await;
         unsourced_text(answer, what).await;
     }
-    let not_a_list = body_of(json!({"dialog": 0, "vendor": "v", "body": MARKER}));
-    let answer = post(&s, &writer, "application/vcon", not_a_list).await;
-    unsourced_text(answer, "analysis that is no array").await;
+}
+
+/// An entry that breaks a rule of the vCon's draft is refused for the
+/// rule, whatever the setting is: the rules are checked first.
+#[tokio::test]
+async fn an_entry_the_draft_forbids_is_refused_for_its_rule_under_either_setting() {
+    for setting in ["off", "require"] {
+        let s = server().await;
+        require(&s, setting);
+        let writer = s.key(&[Scope::Write]);
+        for (what, analysis, problem) in [
+            (
+                "an index past the dialogs",
+                json!([{"dialog": 2, "vendor": "v", "body": MARKER, "encoding": "none"}]),
+                "bad-index",
+            ),
+            (
+                "a negative index",
+                json!([{"dialog": -1, "vendor": "v", "body": MARKER, "encoding": "none"}]),
+                "bad-index",
+            ),
+            (
+                "no vendor",
+                json!([{"dialog": 0, "body": MARKER, "encoding": "none"}]),
+                "bad-analysis",
+            ),
+            (
+                "a body with no encoding",
+                json!([{"dialog": 0, "vendor": "v", "body": MARKER}]),
+                "bad-content",
+            ),
+            (
+                "an entry that is no object",
+                json!([MARKER]),
+                "bad-member-type",
+            ),
+            (
+                "analysis that is no array",
+                json!({"dialog": 0, "vendor": "v", "body": MARKER, "encoding": "none"}),
+                "bad-member-type",
+            ),
+        ] {
+            let answer = post(&s, &writer, "application/vcon", body_of(analysis)).await;
+            refused_text(answer, &format!("{setting}: {what}"), problem).await;
+        }
+    }
 }
 
 #[tokio::test]

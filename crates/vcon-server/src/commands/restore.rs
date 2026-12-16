@@ -502,10 +502,10 @@ fn refusal(error: &EraseError) -> String {
         }
         EraseError::PartyNotFound => "the vCon has no party at the index".to_owned(),
         EraseError::PartyShared(shared) => format!(
-            "parts the party shares with another party would be erased (dialog {:?}, analysis \
-             {:?}, attachments {:?}); the record does not say whether the erasure allowed it: \
-             run again with --erase-shared to erase them",
-            shared.dialog, shared.analysis, shared.attachments
+            "parts the party shares with another party would be erased (dialog {:?}, sessions \
+             {:?}, events {:?}, analysis {:?}, attachments {:?}); the record does not say \
+             whether the erasure allowed it: run again with --erase-shared to erase them",
+            shared.dialog, shared.sessions, shared.events, shared.analysis, shared.attachments
         ),
         EraseError::Unsupported => "the vCon cannot be rewritten: it is not one JSON object, or \
                                     it has an amended member"

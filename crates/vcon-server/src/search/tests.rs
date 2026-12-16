@@ -423,6 +423,66 @@ fn a_redacted_reference_and_attachments_are_not_matched() {
 }
 
 #[test]
+fn a_reference_to_a_redacted_string_is_not_text_that_matches() {
+    let vcon = json!({
+        "vcon": "0.5.0",
+        "subject": "Closing account __REDACTED_REF_1 today",
+        "parties": [{"name": "__REDACTED_REF_2"}, {"name": "__REDACTED_REF_3 said Bob"}],
+        "dialog": [{"type": "text", "encoding": "none", "mediatype": "text/plain",
+                    "body": "my number is __REDACTED_REF_1, thanks"}],
+        "analysis": [{"type": "transcript", "vendor": "Example", "encoding": "json",
+                      "body": {"text": "number __REDACTED_REF_1"}}],
+        "redacted_strings": [
+            {"ref": 1, "type": "FIN_ID_NUM", "orig": "293827344"},
+            {"ref": 2, "type": "CONTACT_INFO"}
+        ]
+    });
+    for word in [
+        "REF_1",
+        "FIN_ID_NUM",
+        "293827344",
+        "account  today",
+        "REF_2",
+    ] {
+        assert!(
+            !read(&vcon, &query(word, &json!({}))).is_hit(),
+            "{word:?} is of a reference, of its entry or across one: not what was said"
+        );
+    }
+    assert_eq!(
+        read(&vcon, &query("account", &json!({}))),
+        Counts {
+            subject: 1,
+            ..Counts::default()
+        },
+        "the text beside a reference is matched"
+    );
+    assert_eq!(
+        read(&vcon, &query("number", &json!({}))),
+        Counts {
+            dialog: 1,
+            analysis: 1,
+            ..Counts::default()
+        },
+        "in a text body and in a JSON body"
+    );
+    assert_eq!(
+        read(&vcon, &query("REF_3", &json!({}))),
+        Counts {
+            parties: 1,
+            ..Counts::default()
+        },
+        "a reference with no entry is what was said, and is matched"
+    );
+    let mut legacy = vcon;
+    legacy["vcon"] = json!("0.4.0");
+    assert!(
+        read(&legacy, &query("REF_1", &json!({}))).is_hit(),
+        "core-04 has no redacted strings: the text is matched as written"
+    );
+}
+
+#[test]
 fn a_body_larger_than_the_limit_is_too_large() {
     let stored = body(&json!({"subject": "refund"}));
     let limit = u64::try_from(stored.len() - 1).expect("small");

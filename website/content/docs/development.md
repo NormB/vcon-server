@@ -1472,8 +1472,10 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 - **Troubleshoot.** A failed proof names its file and line. The audit names
   each declaration that rests on a refused axiom. When the vectors differ,
   commit the new file with the change that caused it. When the replay test
-  fails, its message names the rule ids: add or remove the entry of
-  `DISAGREEMENTS` it names, with the reason.
+  fails, its message names the vectors and the rule ids on which the reader
+  and the model differ: one of the two is wrong against the draft. Change
+  `DISAGREEMENTS` only for a rule that one of them does not have, with the
+  reason.
 - **Updating Lean.** Change `formal/lean/lean-toolchain`, `LEAN_VERSION`
   and `LEAN_SHA256` together; the digest is the one GitHub shows for
   `lean-<version>-linux.tar.zst` on the release.

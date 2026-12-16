@@ -316,6 +316,73 @@ fn a_stored_signed_vcon_outside_the_profile_is_still_read() {
     );
 }
 
+/// Every example of the two drafts keeps the rules of its own draft: the
+/// examples of core-04, which name no version, and those of core-05. The
+/// encrypted example of core-04 is not here: its version cannot be read,
+/// and it is refused by core-05 6.3.
+#[test]
+fn every_example_of_both_drafts_is_taken() {
+    let examples: [(&str, &[u8], Form); 10] = [
+        (
+            "core-04, unsigned",
+            include_bytes!("fixtures/ietf/ab_call_ext_rec.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-04, redacted",
+            include_bytes!("fixtures/ietf/ab_call_ext_rec_redacted.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-04, amended",
+            include_bytes!("fixtures/ietf/ab_call_ext_rec_amended.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-04, signed",
+            include_bytes!("fixtures/ietf/ab_call_ext_rec_signed.vcon"),
+            Form::Signed,
+        ),
+        (
+            "core-05, unsigned",
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-05, inline recording",
+            include_bytes!("fixtures/ietf/core-05/ab_call_int_rec.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-05, redacted",
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_redacted.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-05, amended",
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_amended.vcon"),
+            Form::Unsigned,
+        ),
+        (
+            "core-05, signed",
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_signed.vcon"),
+            Form::Signed,
+        ),
+        (
+            "core-05, encrypted",
+            include_bytes!("fixtures/ietf/core-05/ab_call_ext_rec_encrypted.vcon"),
+            Form::Encrypted,
+        ),
+    ];
+    for (what, body, form) in examples {
+        assert_eq!(
+            run(body).map(|(form, _, _)| form),
+            Ok(form),
+            "the draft's own example is taken: {what}"
+        );
+    }
+}
+
 #[test]
 fn the_media_type_and_supported_list_are_used() {
     let text = unsigned().to_string();
@@ -329,7 +396,14 @@ fn the_media_type_and_supported_list_are_used() {
         Err(Rejection::BadGzip),
         "the gzip media type makes plain JSON a bad gzip stream"
     );
-    let critical = json!({"uuid": ID, "created_at": "x", "critical": ["x"]}).to_string();
+    let mut critical = unsigned();
+    critical["critical"] = json!(["x"]);
+    let critical = critical.to_string();
+    assert_eq!(
+        run(critical.as_bytes()),
+        Err(Rejection::UnsupportedCritical(vec!["x".to_owned()])),
+        "an extension in critical is refused when the caller does not support it"
+    );
     let supported = BTreeSet::from(["x".to_owned()]);
     assert_eq!(
         inspect(critical.as_bytes(), None, &LIMITS, &supported).map(|i| (i.form, i.gzip, i.uuid)),
@@ -339,8 +413,76 @@ fn the_media_type_and_supported_list_are_used() {
 }
 
 #[test]
+fn a_vcon_is_held_to_the_rules_of_the_version_it_names() {
+    let rule = |vcon: &Value| match run(vcon.to_string().as_bytes()) {
+        Err(Rejection::Rule(broken)) => Some((broken.rule, broken.at.to_string())),
+        _ => None,
+    };
+    let mut vcon = unsigned();
+    vcon["dialog"] = json!([{
+        "type": "recording", "start": "2026-10-23T00:00:00Z", "parties": 0, "originator": 0
+    }]);
+    vcon["parties"] = json!([{"name": "Alice"}]);
+    assert_eq!(
+        run(vcon.to_string().as_bytes()),
+        ok(Form::Unsigned, false),
+        "with no vcon member it is taken: it keeps the rules of 0.4.0"
+    );
+    vcon["vcon"] = json!("0.4.0");
+    assert_eq!(
+        run(vcon.to_string().as_bytes()),
+        ok(Form::Unsigned, false),
+        "named 0.4.0 it is held to core-04, which has an originator in a dialog"
+    );
+    vcon["vcon"] = json!("0.5.0");
+    assert_eq!(
+        rule(&vcon),
+        Some(("4.1.10-session-must", "/sessions".to_owned())),
+        "named 0.5.0 it is held to core-05, where a dialog needs a session"
+    );
+    vcon["sessions"] = json!([{"originator": 0, "dialog": [0]}]);
+    assert_eq!(
+        rule(&vcon),
+        Some(("4.5-removed-originator", "/dialog/0/originator".to_owned())),
+        "core-05 moved the originator to the session"
+    );
+    vcon["dialog"][0]
+        .as_object_mut()
+        .expect("a dialog")
+        .remove("originator");
+    assert_eq!(
+        run(vcon.to_string().as_bytes()),
+        ok(Form::Unsigned, false),
+        "and takes the vCon once it is written as core-05 has it"
+    );
+    vcon["created_at"] = json!("23 October 2026");
+    assert_eq!(
+        rule(&vcon),
+        Some(("4.1.5-date", "/created_at".to_owned())),
+        "created_at is an RFC 3339 date and time"
+    );
+    vcon["created_at"] = json!("2026-10-23T00:00:00Z");
+    vcon["vcon"] = json!("0.3.0");
+    assert_eq!(
+        rule(&vcon),
+        Some(("4.1.1-value", "/vcon".to_owned())),
+        "a version that is neither 0.4.0 nor 0.5.0 is refused"
+    );
+    let signed = sign(vcon.to_string().as_bytes()).to_string();
+    assert!(
+        matches!(
+            run(signed.as_bytes()),
+            Err(Rejection::Rule(broken)) if broken.rule == "4.1.1-value"
+        ),
+        "the vCon inside a signed one is held to the same rules"
+    );
+}
+
+#[test]
 fn the_body_and_every_payload_share_one_inflation_budget() {
-    let padded = json!({"uuid": ID, "created_at": "x", "pad": " ".repeat(3000)}).to_string();
+    let mut padded = unsigned();
+    padded["pad"] = json!(" ".repeat(3000));
+    let padded = padded.to_string();
     let signed = json!({"payload": b64(&gz(padded.as_bytes())), "signatures": [signature(None)]})
         .to_string();
     let body = gz(signed.as_bytes());

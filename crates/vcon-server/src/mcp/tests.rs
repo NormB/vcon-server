@@ -1131,6 +1131,59 @@ mod read {
         );
     }
 
+    /// An erased vCon is read back through the tools as a vCon of its
+    /// version: `store` here holds it to `vcon::read::inspect`.
+    #[tokio::test]
+    async fn the_tools_return_an_erased_vcon_that_keeps_the_rules_of_its_version() {
+        for (version, marker) in [("0.5.0", "redacted_from"), ("0.4.0", "redacted")] {
+            let s = server().await;
+            let mut vcon = json!({
+                "vcon": version, "uuid": UUID, "created_at": "2026-10-23T12:00:00Z",
+                "parties": [{"name": "Alice"}, {"name": "Bob"}],
+                "dialog": [{"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0,
+                            "mediatype": "text/plain", "body": "hello from alice",
+                            "encoding": "none"}],
+            });
+            if version == "0.5.0" {
+                vcon["sessions"] = json!([{"parties": [0], "dialog": [0]}]);
+            }
+            let erased = crate::erasure::erase_party(
+                &serde_json::to_vec(&vcon).expect("JSON"),
+                crate::erasure::Request {
+                    party: 0,
+                    shared: false,
+                },
+            )
+            .expect("the party is erased");
+            assert!(erased.changed, "the vCon of {version} lost the party");
+            store(&s, s.tenant, &erased.body);
+            let legal = s.key(&[Scope::Read, Scope::Legal]);
+            for tool in ["vcon_get", "legal_get"] {
+                let got = result(&s, &legal, tool, json!({"uuid": UUID})).await;
+                let text = unfenced(got["vcon"].as_str().expect("text"));
+                assert_eq!(
+                    text.as_bytes(),
+                    erased.body.as_slice(),
+                    "{tool} returns the erased vCon of {version}"
+                );
+                let found = vcon::read::inspect(
+                    text.as_bytes(),
+                    None,
+                    &vcon::read::Limits::new(1 << 20),
+                    &BTreeSet::new(),
+                )
+                .unwrap_or_else(|refused| panic!("{tool}, {version}: {refused:?}"));
+                assert_eq!(found.uuid.to_string(), UUID, "{tool}: the same vCon");
+                let read: Value = serde_json::from_str(text).expect("JSON");
+                assert_eq!(
+                    read[marker],
+                    json!({"type": "party-erasure"}),
+                    "{tool}: a vCon of {version} is marked {marker}"
+                );
+            }
+        }
+    }
+
     /// Sets the consent record of `UUID` as the store keeps it.
     fn consent(s: &Server, record: &Value) {
         let key = crate::access::parse(&s.key(&[Scope::Write])).expect("a key");
@@ -2106,7 +2159,7 @@ mod write {
             })
             .to_string()
         };
-        let unsourced = with(json!([{"type": "summary", "dialog": 0}]));
+        let unsourced = with(json!([{"type": "summary", "vendor": "acme"}]));
         let sourced = with(json!([{"type": "summary", "dialog": 0, "vendor": "acme"}]));
         let (made, error) = tool(&s, &writer, "vcon_store", json!({"vcon": unsourced})).await;
         assert!(!error, "while the setting is off: {made}");
@@ -2288,6 +2341,7 @@ mod write {
             json!({
                 "uuid": A,
                 "created_at": "2026-10-23T12:00:00Z",
+                "parties": [{"name": "Alice"}],
                 "dialog": [recording],
             })
             .to_string()

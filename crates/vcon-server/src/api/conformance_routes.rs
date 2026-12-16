@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::tests::pipeline::{Server, problem, server_with};
+use super::tests::pipeline::{Server, server_with};
 use crate::access::Scope;
 
 /// The suites, each a directory of `conformance/` named for its draft.
@@ -88,11 +88,26 @@ async fn post(s: &Server, token: &str, suite: &str, vector: &Value) -> reqwest::
 }
 
 /// What the server answered: `accept` for a store, or the refusal's status
-/// and problem type.
+/// and problem type, with the rule the problem names when it names one.
 async fn outcome(answer: reqwest::Response) -> String {
-    match answer.status().as_u16() {
-        201 => "accept".to_owned(),
-        status => format!("{status} {}", problem(answer).await),
+    let status = answer.status().as_u16();
+    if status == 201 {
+        return "accept".to_owned();
+    }
+    let document: Value = serde_json::from_str(&answer.text().await.expect("a body"))
+        .expect("a refusal is a problem document");
+    let name = document["type"]
+        .as_str()
+        .and_then(|url| url.strip_prefix("https://vcon-server.com/problems/"))
+        .expect("a problem type");
+    refusal(status, name, document["rule"].as_str())
+}
+
+/// A refusal as this test compares it.
+fn refusal(status: u16, problem: &str, rule: Option<&str>) -> String {
+    match rule {
+        Some(rule) => format!("{status} {problem}, rule {rule}"),
+        None => format!("{status} {problem}"),
     }
 }
 
@@ -102,11 +117,12 @@ fn expected(vector: &Value, gaps: &BTreeSet<String>) -> String {
     match vector["expect"].as_str() {
         Some("accept") => "accept".to_owned(),
         Some("refuse") if gaps.contains(id) => "accept".to_owned(),
-        Some("refuse") => format!(
-            "422 {}",
+        Some("refuse") => refusal(
+            422,
             vector["problem"]
                 .as_str()
-                .expect("a refused vector names its problem")
+                .expect("a refused vector names its problem"),
+            vector["rule"].as_str(),
         ),
         other => panic!("{id}: expect is accept or refuse, not {other:?}"),
     }

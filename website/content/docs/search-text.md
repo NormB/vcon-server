@@ -188,8 +188,17 @@ curl -sS --cacert $CA "$URL/audit" -H "Authorization: Bearer $AUDIT" | jq -c 'se
 
 Never matched: content held at a `url` (a search makes no request), audio,
 video and images, attachments, extensions, a reference to another vCon
-(`redacted`, `appended`, `amended`), deleted and older versions, and an
-encrypted (JWE) vCon, which is counted in `skipped.encrypted`.
+(`redacted`, `appended`, `amended`, `redacted_from`, `amended_from`),
+deleted and older versions, and an encrypted (JWE) vCon, which is counted
+in `skipped.encrypted`.
+
+On `main`, in a vCon that says `"vcon": "0.5.0"`, a reference to a redacted
+string is not text of the conversation. Where a string holds
+`__REDACTED_REF_n` and `redacted_strings` has the entry `n`, neither the
+reference nor the entry's `type` is matched, the text before it and the
+text after it are matched apart, and the `orig` an entry may keep is not
+searched. A reference with no entry is what was said, and is matched as
+text. Release 0.4.27 matches a reference as text.
 Case-insensitive matching lowers both sides (Unicode lower case, not full
 case folding: `ß` does not match `SS`). A regular expression's `case:
 insensitive` is ASCII only.

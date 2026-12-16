@@ -1976,12 +1976,6 @@
       [
         {
           "class": "",
-          "text": "Attachments   1"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "Analyses      1"
         }
       ],
@@ -2039,6 +2033,12 @@
         {
           "class": "",
           "text": "    \"encoding\": \"none\","
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "    \"mediatype\": \"text/plain\","
         }
       ],
       [
@@ -2676,24 +2676,6 @@
       [
         {
           "class": "",
-          "text": "Dialogs       1, 95 s in all"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "  Dialog 1: text, 2026-11-09 16:40:12 UTC+00:00, 95 s, parties 1, 2; content"
-        }
-      ],
-      [
-        {
-          "class": "",
-          "text": "hidden"
-        }
-      ],
-      [
-        {
-          "class": "",
           "text": "Attachments   1"
         }
       ],
@@ -2726,7 +2708,7 @@
       [
         {
           "class": "",
-          "text": "{\"vcon\":\"0.0.1\",\"uuid\":\"0193f1c2-5b7a-8e4d-9f60-2a1b3c4d5e6f\",\"created_at\":\"2026"
+          "text": "{\"vcon\":\"0.5.0\",\"uuid\":\"0193f1c2-5b7a-8e4d-9f60-2a1b3c4d5e6f\",\"created_at\":\"2026"
         }
       ],
       [
@@ -2750,19 +2732,31 @@
       [
         {
           "class": "",
-          "text": "Support\"}],\"dialog\":[{\"type\":\"text\",\"start\":\"2026-11-09T16:40:12Z\",\"duration\":95"
+          "text": "Support\"}],\"sessions\":[{\"start\":\"2026-11-09T16:40:12Z\",\"duration\":95,\"parties\":["
         }
       ],
       [
         {
           "class": "",
-          "text": ",\"parties\":[0,1],\"encoding\":\"none\",\"body\":\"Ada: I would like to renew the"
+          "text": "0,1],\"originator\":0,\"dialog\":[0]}],\"dialog\":[{\"type\":\"text\",\"start\":\"2026-11-09T"
         }
       ],
       [
         {
           "class": "",
-          "text": "plan.\\nSupport: It is renewed until November"
+          "text": "16:40:12Z\",\"duration\":95,\"parties\":[0,1],\"mediatype\":\"text/plain\",\"encoding\":\"no"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "ne\",\"body\":\"Ada: I would like to renew the plan.\\nSupport: It is renewed until"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "November"
         }
       ],
       [
@@ -2780,13 +2774,19 @@
       [
         {
           "class": "",
-          "text": "plan.\"}],\"attachments\":[{\"type\":\"invoice\",\"url\":\"https://files.example.com/invoi"
+          "text": "plan.\"}],\"attachments\":[{\"purpose\":\"invoice\",\"party\":1,\"dialog\":0,\"url\":\"https:/"
         }
       ],
       [
         {
           "class": "",
-          "text": "ces/2026-11-09.pdf\"}]}"
+          "text": "/files.example.com/invoices/2026-11-09.pdf\",\"content_hash\":\"sha512-JzWu1EvOp71dB"
+        }
+      ],
+      [
+        {
+          "class": "",
+          "text": "mlPXZ1oDH7bPP3YVg1HZZhMuDiIKD_02o4j3rXoclI8FIomUCu4pDs4cRkL5bpHzqteNTAxCg\"}]}"
         }
       ],
       [

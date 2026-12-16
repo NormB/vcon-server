@@ -126,7 +126,8 @@ console the whole vCon, and the console masks it in the browser.
    - each dialog as a line such as
      `Dialog 1: text, 2026-10-23 12:00:00 UTC+00:00, 30 s, parties 1, 2; content hidden`,
      with its type, start, length and parties and never what was said. A
-     type the vCon format does not name shows as `other type`;
+     type the vCon's draft does not name shows as `other type`, and the
+     empty Dialog Object of a vCon of 0.5.0 as `Dialog 1: empty`;
    - how many links the vCon holds to places outside the server;
    - each party as a line such as
      `Party 1: number ending 0123; address at example.com; name hidden`.
