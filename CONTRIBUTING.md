@@ -123,7 +123,8 @@ pull request, `CI success` and `DCO` are green.
   `git rebase --exec 'git commit --amend --no-edit -S' origin/main`.
 - The pre-push hook refuses a commit whose author or committer is not your
   configured `user.name` and `user.email`: set them, and sign again as
-  above.
+  above. A push to a remote other than `origin` skips the commits
+  `origin/main` already holds; fetch `origin` before mirroring `main`.
 - The commit hook refuses personal data: test data uses reserved values only
   (`example.com` addresses, 555-01xx numbers, RFC 5737 and RFC 3849
   addresses).

@@ -5653,7 +5653,23 @@ class PushRangeRule(unittest.TestCase):
         self.assertEqual(self.rng("R", known=False), ["L", "--not", "origin/main"])
 
     def test_edge_another_remote_name_is_used_for_its_main(self):
-        self.assertEqual(self.rng("R", ancestor=False, remote="fork"), ["L", "--not", "fork/main"])
+        self.assertEqual(self.rng("R", ancestor=False, remote="fork", main=False), ["R..L"],
+                         "a force push to fork without its main reads from the old head")
+        ref = dt.Ref("refs/heads/b", "L", "refs/heads/b", "R")
+        got = dt.pushed_range(ref, "fork", known=lambda s: True, is_ancestor=lambda a, b: False,
+                              exists=lambda r: r == "fork/main")
+        self.assertEqual(got, ["L", "--not", "fork/main"], "a force push to fork reads from fork's main")
+
+    def test_success_a_mirror_push_leaves_out_what_githubs_main_holds(self):
+        self.assertEqual(self.rng("R", remote="forgejo"), ["^refs/remotes/origin/main", "R..L"],
+                         "a push to another remote skips the commits origin/main holds")
+        self.assertEqual(self.rng(dt.ZERO_SHA, remote="forgejo"),
+                         ["^refs/remotes/origin/main", "L", "--not", "--remotes=forgejo"],
+                         "a new ref on another remote skips the commits origin/main holds")
+
+    def test_failure_a_push_to_origin_keeps_every_commit_new_to_its_main(self):
+        self.assertNotIn("^refs/remotes/origin/main", self.rng("R"),
+                         "a push to origin checks the commits its main lacks")
 
     def test_edge_no_main_on_the_remote_keeps_the_range_from_a_known_old_head(self):
         self.assertEqual(self.rng("R", ancestor=False, main=False), ["R..L"])

@@ -193,6 +193,30 @@ git fetch -q origin
 expect accept "a stranger's commit the remote holds, onto a topic branch" --force origin origin/stranger:refs/heads/rebased
 why='has no good signature from an allowed signer' expect refuse "a stranger's commit the remote holds, onto main" origin origin/stranger:refs/heads/main
 
+# A mirror: a remote other than origin, behind origin's main. The commits
+# origin's main holds passed GitHub's checks to get there, and GitHub made
+# and signed its squash merges, so a push to the mirror checks none of
+# them; every other commit it sends is checked as a push to origin is.
+git init -q --bare "$work/mirror.git"
+git remote add mirror "$work/mirror.git"
+git push -q --no-verify mirror "$(git rev-list --max-parents=0 origin/main):refs/heads/main"
+(cd "$work/other" && git checkout -q main && git pull -q --ff-only origin main && git -c user.name="Someone Else" -c user.email="someone@example.com" commit -q --allow-empty --no-gpg-sign -m "Squash merged on GitHub" && git push -q --no-verify origin main)
+git fetch -q origin
+git fetch -q mirror
+git reset -q --hard origin/main
+expect accept "main to a mirror, every new commit on origin's main" mirror main
+commit -S --author "Someone Else <someone@example.com>"
+why='author is not the configured identity' expect refuse "main to a mirror, with a local commit by another identity" mirror main
+# That refusal names the local commit and none of origin's main.
+n=$((n + 1))
+if grep 'pre-push: refused: ' "$work/out" | grep -vqF -- "$(git rev-parse HEAD)"; then
+  fail=$((fail + 1)); echo "FAIL (a refusal names a commit of origin's main): a mirror push with a local commit"
+  sed 's/^/    /' "$work/out" | tail -15
+else
+  pass=$((pass + 1))
+fi
+git reset -q --hard origin/main
+
 # The hook tests: run once a push changes a file they read, never otherwise.
 # called <names...>: the stand-ins that ran since the last check, in order.
 called() {

@@ -800,7 +800,13 @@ git config core.hooksPath .githooks
   sections of `CHANGELOG.md` against its parents
   (`scripts/check_changelog_released.py`): a rebase runs no
   commit hook. CI checks every commit of a push or pull request the same
-  way.
+  way. A push to a remote other than `origin`, such as a mirror, skips
+  the commits GitHub's `main` already holds (`origin/main` as last
+  fetched): they passed GitHub's required checks, and GitHub, not the
+  pusher, made and signed their merges. It checks every other commit it
+  sends in the same way, and so do the how-to and live PostgreSQL checks
+  below. Fetch `origin` first, then
+  `git push <mirror> origin/main:refs/heads/main`.
 
 Inside a hook git exports `GIT_DIR` and `GIT_INDEX_FILE`. A test that runs
 git in a temporary repository without removing them acts on the repository

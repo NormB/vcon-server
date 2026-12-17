@@ -2386,6 +2386,9 @@ def since_range(base: str, sha: str) -> list[str]:
     return [sha, "--not", base]
 
 
+CHECKED_MAIN = "refs/remotes/origin/main"
+
+
 def pushed_range(ref: Ref, remote: str, *, known, is_ancestor, exists) -> list[str]:
     """The rev-list arguments for the commits a push of `ref` sends, as
     `check` (pre-push) reads them. A new ref sends the commits no branch of
@@ -2396,7 +2399,16 @@ def pushed_range(ref: Ref, remote: str, *, known, is_ancestor, exists) -> list[s
     count as sent (DOCS-TEST-CHECK-RANGE-FORCE-PUSH), and the refusal's own
     command would never stamp the scenarios they need. A clone without the
     remote's main keeps the range from the old head when it holds it, and
-    otherwise takes what no branch of the remote has."""
+    otherwise takes what no branch of the remote has. A push to a remote
+    other than origin (a mirror) leaves out the commits GitHub's main holds
+    (`CHECKED_MAIN`), as pre-push does: CI ran on them to get there."""
+    sent = _sent_range(ref, remote, known=known, is_ancestor=is_ancestor, exists=exists)
+    if remote != "origin" and exists(CHECKED_MAIN):
+        return [f"^{CHECKED_MAIN}", *sent]
+    return sent
+
+
+def _sent_range(ref: Ref, remote: str, *, known, is_ancestor, exists) -> list[str]:
     if ref.remote_sha == ZERO_SHA:
         return [ref.local_sha, "--not", f"--remotes={remote}"]
     old_known = known(ref.remote_sha)

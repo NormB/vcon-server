@@ -6,13 +6,23 @@
 # the pusher's configured user.name and user.email, and its whole message
 # passes scripts/scan-commit-messages.sh: a commit made with --no-verify or
 # by another tool never ran the commit-msg hook. Each outgoing commit also
-# keeps the released part of CHANGELOG.md of its parents.
+# keeps the released part of CHANGELOG.md of its parents. A push to a
+# remote other than origin (a mirror) checks none of the commits GitHub's
+# main already holds (refs/remotes/origin/main, as last fetched): they
+# passed GitHub's required checks to get there, and GitHub, not the
+# pusher, made and signed its squash merges. Every other commit it sends
+# is checked as above.
 set -euo pipefail
 remote="$1"
 root="$(git rev-parse --show-toplevel)"
 zero="0000000000000000000000000000000000000000"
 name="$(git config user.name)"
 email="$(git config user.email)"
+# The commits a mirror push leaves unchecked: those on GitHub's main.
+checked=()
+if [ "$remote" != origin ] && git rev-parse -q --verify "refs/remotes/origin/main^{commit}" >/dev/null; then
+  checked=(^refs/remotes/origin/main)
+fi
 bad=0
 # The files the outgoing commits change, over every ref pushed, and the
 # pushed refs that send commits, one line each as git gave them.
@@ -34,6 +44,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   else
     range=("$local_sha" --not "$remote_sha" "--remotes=$remote")
   fi
+  range=(${checked[@]+"${checked[@]}"} "${range[@]}")
   # Captured first, so a failing rev-list stops the push instead of
   # silently yielding no commits to check.
   if ! commits="$(git rev-list "${range[@]}" 2>/dev/null)"; then
