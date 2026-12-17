@@ -30,6 +30,14 @@
   <link rel="icon" href="{{ get_url(path='favicon.ico') }}" sizes="32x32">
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ get_url(path='apple-touch-icon.png') }}">
+  {# The fonts are this site's own files (style.scss names them). The latin
+     faces every page draws are fetched while the head is read, so they are
+     in time for `font-display: optional`; `crossorigin` because a font is
+     always fetched in CORS mode, and a preload without it is fetched twice. #}
+  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-400-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-600-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-700-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ get_url(path='fonts/jetbrains-mono/jetbrains-mono-latin-400-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ get_url(path='style.css', cachebust=true) }}">
   {# The search library and index are not loaded here: js/search.js fetches
      them, from the addresses on the search box, when the box is first used.
@@ -38,17 +46,21 @@
      drawn, so a phone never draws the sidebar's links and then folds them. #}
   <script src="{{ get_url(path='js/nav.js', cachebust=true) }}"></script>
   <script src="{{ get_url(path='js/search.js', cachebust=true) }}" defer></script>
+  <script src="{{ get_url(path='js/copy.js', cachebust=true) }}" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
     <div class="top-inner">
-      <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="24" height="24"> vcon-server</a>
-      <nav class="top-nav" aria-label="Site">
+      <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="28" height="28"> vcon-server</a>
+      {# On a narrow screen js/nav.js shows this button and folds the links
+         behind it, as it does the documentation's sidebar. #}
+      <button type="button" class="top-nav-toggle" id="top-nav-toggle" aria-expanded="false" aria-controls="top-nav" hidden>Menu</button>
+      <nav class="top-nav" id="top-nav" aria-label="Site">
+        <a href="{{ get_url(path=config.extra.start_link) }}">Get started</a>
         <a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>
         <a href="{{ get_url(path='@/docs/http-api.md') }}">API</a>
-        <a href="{{ get_url(path='@/problems/_index.md') }}">Problems</a>
-        <a href="{{ get_url(path='@/standards.md') }}">Standards</a>
+        <a href="{{ get_url(path='@/docs/security.md') }}">Security</a>
         <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law</a>
         <a href="{{ config.extra.repo | safe }}">GitHub</a>
       </nav>
@@ -67,7 +79,7 @@
        own; no script and no way to dismiss it. Its words are held by
        crates/vcon-server/tests/recording_law_docs.rs, and its presence on
        every built page by scripts/check-site.sh and the browser tests. #}
-    <p class="legal-strip" role="note" aria-label="Recording law">{{ <icon name="alert" /> }}<span>Recording conversations and keeping them is regulated. You are responsible for making sure yours is lawful: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>.</span></p>
+    <p class="legal-strip" role="note" aria-label="Recording law">{{ <icon name="alert" /> }}<span><strong class="legal-strip-label">Important:</strong> Recording conversations and keeping them is regulated. You are responsible for making sure yours is lawful: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>.</span></p>
     <div class="page">
     {% block content %}{% endblock content %}
     </div>
@@ -76,13 +88,15 @@
     <div class="foot-inner">
       <div class="foot-brand">
         <a class="name" href="{{ get_url(path='/') }}"><img src="{{ get_url(path='favicon.svg') }}" alt="" width="24" height="24"> vcon-server</a>
-        <p>Open source under MIT OR Apache-2.0.</p>
+        <p>Encrypted, multi-tenant, audited storage for vCons. Open source under MIT OR Apache-2.0.</p>
       </div>
       <nav class="foot-group" aria-label="Project">
         <h2>Project</h2>
         <ul>
+          <li><a href="{{ get_url(path=config.extra.start_link) }}">Get started</a></li>
           <li><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a></li>
           <li><a href="{{ get_url(path='@/docs/http-api.md') }}">HTTP API</a></li>
+          <li><a href="{{ get_url(path='@/docs/security.md') }}">Security</a></li>
           <li><a href="{{ get_url(path='@/problems/_index.md') }}">Problem types</a></li>
           <li><a href="{{ get_url(path='@/standards.md') }}">Standards</a></li>
           <li><a href="{{ get_url(path='llms.txt') }}">llms.txt</a></li>

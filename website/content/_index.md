@@ -21,11 +21,26 @@ pq_line = "Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with
 # (crates/vcon-server/tests/recording_law_docs.rs).
 recording_title = "Check that you may record and keep these conversations"
 recording_notice = "Recording conversations, and keeping the recordings, transcripts and personal data in them, is regulated. If you run vcon-server, you are responsible for determining that capturing and storing your conversations is lawful where you and each party are. [Recording and data-protection law](@/docs/recording-law.md) lists the rules by jurisdiction, with their sources. It is not legal advice."
-# The target of the hero's primary button.
-install_link = "@/docs/install.md"
+# The hero, after the headline: a line of facts above it, one sentence
+# under it, and one command under the buttons. `lead` and `quick_note` are
+# inline markdown; the others are plain text.
+eyebrow = "Open source · Written in Rust · One binary for Linux"
+lead = "Send vCons, the IETF format for conversation records ([draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)), over an HTTP API. vcon-server keeps each one encrypted under its tenant's keys, for as long as its retention period and legal holds say, and records every request."
+quick_label = "Install with one command"
+quick_command = "cargo install vcon-server --locked"
+quick_note = "Needs Rust 1.99 or later and a C compiler; the build takes several minutes. Or [download a signed release](@/docs/install.md#download-a-release) for Linux on x86_64 or aarch64."
+features_intro = "Each guarantee is a property of the code, tested in CI on every change, with the page that explains it."
+# "Get started in 5 minutes": the first-visit path, one card per page.
+start_intro = "Three pages, in order. Each gives every command to paste and what it prints, and CI runs each from top to bottom on every change."
+# The encryption section: its first panel, one line per link of the key
+# chain; the second panel is the body's post-quantum section.
+encryption_intro = "Every stored version has its own key, every key is wrapped by the one above it, and every connection prefers a key exchange that a quantum computer cannot break later."
+# The closing call to action, plain text.
+closing_title = "Ready to store your first vCon?"
+closing_body = "Install the binary, start the server, and send it a vCon with a key that may write. Each step is a page of commands to paste."
 
 # The texts around "A first look", inline markdown.
-first_look_intro = "Send a vCon with a key that holds the `write` scope, then read it back."
+first_look_intro = "Send a draft -05 vCon (`\"vcon\": \"0.5.0\"`) with a key that holds the `write` scope, then read it back."
 first_look_outro = "Sending the same bytes again answers `200` with the same version, so a producer can retry safely."
 # The terminal UI section, inline markdown; its screen comes from
 # data/tui-screens.json.
@@ -37,6 +52,45 @@ tui_outro = "It shows what `GET /vcons` lists and each vCon's masked view, with 
 # key sits above the first [[...]] table, or TOML puts it inside that table.
 install_intro = "vcon-server is one binary for Linux on x86_64 or aarch64. These are the release path's steps on Debian or Ubuntu. The install page also covers Fedora, cargo install, a build from source and a container, and what to do when a step fails. CI runs every one of these commands on each change."
 howto_intro = "Each guide gives every command and what it prints, and CI runs each against a live server."
+
+[[extra.start]]
+title = "Install"
+body = "Download a signed release for Linux on x86_64 or aarch64 and check it, or build it with cargo."
+code = "vcon-server --version"
+link = "@/docs/install.md"
+link_text = "Install"
+
+[[extra.start]]
+title = "Start it"
+body = "Make the master key, a certificate, the configuration and the first tenant's keys, then start it under systemd or in the foreground."
+code = "curl -sS --cacert ca.pem https://vcon.example.com:8443/health -H \"Authorization: Bearer $MONITOR\""
+link = "@/docs/getting-started.md"
+link_text = "Getting started"
+
+[[extra.start]]
+title = "Store your first vCon"
+body = "Store one, read it back, list it and delete it, with a key for each scope, and see what each key is refused."
+code = "curl -sS -i --cacert ca.pem \"$URL/vcons\" -H \"Authorization: Bearer $WRITER\" -H \"Content-Type: application/vcon\" --data-binary @call.vcon"
+link = "@/docs/first-vcon.md"
+link_text = "Store your first vCon"
+
+# The encryption section's key chain, from the root down. `body` is inline
+# markdown.
+[[extra.encryption]]
+title = "The master key"
+body = "A 32-byte file the server reads at start and never stores. It wraps each tenant key."
+
+[[extra.encryption]]
+title = "Each tenant's key"
+body = "Wraps a data key for each stored version. The key of the tenant's catalog, a SQLCipher database, is derived from it."
+
+[[extra.encryption]]
+title = "Each version's data key"
+body = "Seals that version with AES-256-GCM, bound to its tenant, uuid and version, so a sealed body moved elsewhere does not open."
+
+[[extra.encryption]]
+title = "In memory"
+body = "The process locks its memory, writes no core dump, and zeroes each key when it is dropped."
 
 # "What it guarantees": one card each. `body` is inline markdown; `icon` names
 # a drawing in templates/components.html.
@@ -50,7 +104,7 @@ link_text = "Security"
 [[extra.features]]
 title = "Stored exactly as received"
 icon = "file"
-body = "Unsigned, signed (JWS) and encrypted (JWE) vCons, plain or gzipped, are checked and stored byte for byte. Nothing is rewritten, so a signature stays valid."
+body = "Unsigned, signed (JWS, [draft -05 section 6.2](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)) and encrypted (JWE, section 6.3) vCons, plain or gzipped, are checked and stored byte for byte. Nothing is rewritten, so a signature stays valid."
 link = "@/docs/storing-vcons.md"
 link_text = "Storing vCons"
 
@@ -187,7 +241,7 @@ link = "@/docs/how-to.md"
 summary = "Every how-to guide, with the install and getting-started pages."
 +++
 
-> **Status: 0.6.0 released, not yet for production.** The store, the HTTP API
+> **Status: 0.6.0 released.** The store, the HTTP API
 > with its client routes and OpenAPI description, tenants and their keys,
 > retention and the purge sweep, legal holds, the audit logs, the console, the
 > terminal UI, the command line, key rotation, `check` and the MCP server
@@ -195,23 +249,8 @@ summary = "Every how-to guide, with the install and getting-started pages."
 > (RustFS, MinIO or AWS S3) and packed there into Parquet files, and a
 > tenant's vCons can be exported as Parquet files. See
 > [what is built](@/docs/status.md), and
-> [the 1.0 checklist](@/docs/production-checklist.md) for what production
-> needs.
-
-## Post-quantum key exchange first
-
-By default (the `hybrid` TLS profile), every TLS connection the server makes
-offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
-on it with a client that offers it: X25519 combined with ML-KEM-768, the
-NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
-1.3. A peer without it agrees on a classical group (X25519, secp256r1 or
-secp384r1), and the connection goes ahead. A connection that agrees on the
-hybrid group is protected against decryption later by a quantum computer;
-the certificates and their signatures stay classical. The opt-in
-[CNSA 2.0 profile](@/docs/cnsa2-tls.md) (`tls.profile = "cnsa2"`) uses
-ML-KEM-1024 alone.
-[Post-quantum TLS](@/docs/post-quantum-tls.md) lists each connection and
-how to check the group a connection agreed.
+> [the 1.0 checklist](@/docs/production-checklist.md) for the work planned
+> before release 1.0.
 
 ## What it is for
 
@@ -241,3 +280,18 @@ request recorded, and retention periods and legal holds applied to each vCon.
   [recording and data-protection law](@/docs/recording-law.md).
 - **AI agents**, and the people who connect them:
   [connect an AI agent over MCP](@/docs/connect-mcp.md).
+
+## Post-quantum key exchange first
+
+By default (the `hybrid` TLS profile), every TLS connection the server makes
+offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
+on it with a client that offers it: X25519 combined with ML-KEM-768, the
+NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
+1.3. A peer without it agrees on a classical group (X25519, secp256r1 or
+secp384r1), and the connection goes ahead. A connection that agrees on the
+hybrid group is protected against decryption later by a quantum computer;
+the certificates and their signatures stay classical. The opt-in
+[CNSA 2.0 profile](@/docs/cnsa2-tls.md) (`tls.profile = "cnsa2"`) uses
+ML-KEM-1024 alone.
+[Post-quantum TLS](@/docs/post-quantum-tls.md) lists each connection and
+how to check the group a connection agreed.

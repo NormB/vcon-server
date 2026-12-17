@@ -14,8 +14,8 @@ and this page changes when it does. Work on a feature that is
 [frozen](@/docs/status.md#feature-status), such as the scale harness or
 the PostgreSQL catalog preview, waits until a user asks for it.
 [What is built](@/docs/status.md) says what works today, and
-[the 1.0 checklist](@/docs/production-checklist.md) what release 1.0, the
-first for production, needs.
+[the 1.0 checklist](@/docs/production-checklist.md) the work planned before
+release 1.0, the first stable release.
 
 ## Milestones
 

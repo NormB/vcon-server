@@ -1,14 +1,15 @@
 +++
 title = "The 1.0 checklist"
-description = "What vcon-server needs before release 1.0, the first release for production: each item's state, what is left, and the evidence."
+description = "The work planned before vcon-server's release 1.0, the first stable release: each item's state, what is left, and the evidence."
 weight = 74
 
 [extra]
 group = "project"
 +++
 
-Release 1.0 is the first release of vcon-server for production. These are
-the things it needs. Each item states what is done and what is left, and
+Release 1.0 is the first stable release of vcon-server: from it on, a release
+that breaks a surface of the [contract](@/docs/stability.md) is a new major
+version. These are the things planned before it. Each item states what is done and what is left, and
 links its evidence: a page of this site, a file in the repository, a test
 or a CI job. An item is stated as done only when a CI job runs its
 evidence. [What is built](@/docs/status.md) says what works today, and the

@@ -456,10 +456,10 @@ fn the_span_reader_skips_fenced_blocks() {
 
 #[test]
 fn the_status_reader_takes_the_bold_sentence() {
-    let note = "> **Status: 9.8.7 released, not yet for production.** More text.";
+    let note = "> **Status: 9.8.7 released.** More text.";
     assert_eq!(
         status_sentence(note).as_deref(),
-        Some("**Status: 9.8.7 released, not yet for production.**"),
+        Some("**Status: 9.8.7 released.**"),
         "the bold sentence, with its markers"
     );
     assert_eq!(

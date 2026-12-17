@@ -81,6 +81,6 @@ below open each page's source in the repository.
 - [Development](../website/content/docs/development.md): The code's layout, how it is tested, the gates every commit passes, and how to work on this site.
 - [What is built](../website/content/docs/status.md): Which parts of vcon-server work today, and which are being built.
 - [Roadmap](../website/content/docs/roadmap.md): What vcon-server plans to do through December 2027, by target month, and what it does not plan to do.
-- [The 1.0 checklist](../website/content/docs/production-checklist.md): What vcon-server needs before release 1.0, the first release for production: each item's state, what is left, and the evidence.
+- [The 1.0 checklist](../website/content/docs/production-checklist.md): The work planned before vcon-server's release 1.0, the first stable release: each item's state, what is left, and the evidence.
 - [Scale numbers](../website/content/docs/scale.md): Measured ingest rates, read latencies and disk use, each with the machine, the commit and the vCon count, and how to run the harness that measures them.
 - [Lean model of the vCon draft](../website/content/docs/formal-model.md): A Lean 4 model of the rules of draft-ietf-vcon-vcon-core-05 for an unsigned vCon: what it models, what is proved of it, the vectors it judges, how the reader and the migration are compared with it, and what it does not cover.
