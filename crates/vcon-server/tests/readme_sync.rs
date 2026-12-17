@@ -239,7 +239,8 @@ fn status_sentence(text: &str) -> Option<String> {
     Some(format!("**{}**", &rest[..end]))
 }
 
-/// The release numbers, `x.y.z`, in `text`.
+/// The release numbers, `x.y.z`, in `text`. A number in double quotes,
+/// such as `"vcon": "0.5.0"`, is a vCon's syntax version, not a release.
 fn release_numbers(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let chars: Vec<char> = text.chars().collect();
@@ -257,7 +258,8 @@ fn release_numbers(text: &str) -> Vec<String> {
         let token: String = chars[i..j].iter().collect();
         let token = token.trim_end_matches('.');
         let parts: Vec<&str> = token.split('.').collect();
-        if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) {
+        let quoted = i > 0 && chars[i - 1] == '"' && chars.get(j) == Some(&'"');
+        if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) && !quoted {
             found.push(token.to_string());
         }
         i = j;
@@ -475,6 +477,11 @@ fn the_release_reader_finds_three_part_numbers_only() {
         release_numbers(text),
         ["0.3.0", "1.2.3"],
         "x.y.z only: not two parts, not four"
+    );
+    assert_eq!(
+        release_numbers(r#"0.6.0 writes {"vcon": "0.5.0"}; "0.4.0 and" too"#),
+        ["0.6.0", "0.4.0"],
+        "a number in double quotes is a syntax version; one quote is not enough"
     );
 }
 

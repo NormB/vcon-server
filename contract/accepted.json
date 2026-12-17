@@ -1,12 +1,4 @@
 {
   "about": "Breaking changes of the contract that a reviewed commit accepts against one release tag (scripts/contract_diff.py, ACCEPTED_PATH): corrections of the document to what the server already did. Each proof is a request the document at the tag allowed and the server refuses, with that status and problem type; crates/vcon-server/src/api.rs, accepted_contract_changes_are_refusals, sends every one. An entry with \"intended\": \"response\" has no proof: it accepts one change at one place of a response body, in every response with that place, for a release that breaks clients on purpose; never a change of a request. An entry against an older tag than the newest release fails the contract job: delete it then.",
-  "entries": [
-    {
-      "surface": "openapi",
-      "against": "v0.5.0",
-      "intended": "response",
-      "change": "$.unchecked[]: closed enum gained ['url_fetch']",
-      "reason": "0.6.0 breaks on purpose: a tenant's url_fetch is a check in force that an encrypted vCon cannot take, so encrypted-refused names it in unchecked beside analysis_sources, voice_metadata and signatures.require."
-    }
-  ]
+  "entries": []
 }

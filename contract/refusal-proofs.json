@@ -108,6 +108,13 @@
         "status": 422,
         "problem": "not-json"
       }
+    },
+    {
+      "surface": "openapi",
+      "released_in": "v0.6.0",
+      "intended": "response",
+      "change": "$.unchecked[]: closed enum gained ['url_fetch']",
+      "reason": "0.6.0 breaks on purpose: a tenant's url_fetch is a check in force that an encrypted vCon cannot take, so encrypted-refused names it in unchecked beside analysis_sources, voice_metadata and signatures.require."
     }
   ]
 }

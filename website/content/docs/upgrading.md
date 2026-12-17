@@ -29,10 +29,10 @@ PostgreSQL 16 and 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
-## From 0.5.0 to the next release
+## From 0.5.0 to 0.6.0
 
-The next release refuses bodies that 0.5.0 stored, so it is a breaking
-release. Nothing stored changes until `recheck --apply` is run, and no
+Release 0.6.0 refuses bodies that 0.5.0 stored, so the version moves from
+0.5 to 0.6. Nothing stored changes until `recheck --apply` is run, and no
 catalog moves.
 
 - **A vCon with no `vcon` member is refused** with
@@ -81,6 +81,25 @@ catalog moves.
   with the server stopped to list those the new rules refuse and the
   0.4.0 ones `convert` would rewrite; back up, then run it with `--apply`
   to store the rewrites.
+
+On disk the upgrade is the binary alone: the catalogs stay at schema
+version 17, a PostgreSQL database at schema version 22, and no format
+changes. Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.0 and start it.
+
+A downgrade is possible: install 0.5.0 again and start it on the same
+data directory; it opens the data 0.6.0 wrote, and a version that
+`recheck --apply` stored is a vCon of 0.5.0, which it reads. What 0.5.0
+does not know comes out first:
+
+- The `[url_fetch]` and `[decryption]` tables of the configuration file:
+  0.5.0 refuses a configuration that holds a key it does not know.
+- The settings `unversioned_vcons`, `unlisted_members` and `url_fetch` of
+  each tenant that set one: `PUT /tenant/settings` with, for example, the
+  body `{"unversioned_vcons":null}`. Release 0.5.0 reads the settings of a
+  tenant that still has one as damaged, and holds that tenant to its
+  strictest rules.
 
 ## From 0.4.27 to 0.5.0
 
@@ -1330,7 +1349,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.5.0
+NEW_VERSION=0.6.0
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

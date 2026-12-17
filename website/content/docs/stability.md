@@ -11,7 +11,7 @@ This page says which parts of vcon-server a program or an operator can
 build on, which changes to them break that program, and how to check two
 releases against each other.
 
-vcon-server is at 0.5. Until 1.0, a release may change any surface, and
+vcon-server is at 0.6. Until 1.0, a release may change any surface, and
 the [changelog](https://github.com/NormB/vcon-server/blob/main/CHANGELOG.md)
 names each change. The versions follow
 [Semantic Versioning](https://semver.org/): from 1.0 on, a release that

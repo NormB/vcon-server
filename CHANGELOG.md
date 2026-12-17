@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 
 - **`vcon-server migrate` brings the catalogs in the data directory up to
@@ -2500,7 +2502,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/NormB/vcon-server/releases/tag/v0.6.0
 [0.5.0]: https://github.com/NormB/vcon-server/releases/tag/v0.5.0
 [0.4.27]: https://github.com/NormB/vcon-server/releases/tag/v0.4.27
 [0.4.26]: https://github.com/NormB/vcon-server/releases/tag/v0.4.26
