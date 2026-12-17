@@ -7,7 +7,7 @@ weight = 71
 group = "project"
 +++
 
-vcon-server 0.5.0 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.0 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
 production: [the 1.0 checklist](@/docs/production-checklist.md) says what
@@ -595,6 +595,41 @@ directory under `clients/` needs a row.
   encrypted vCon is refused, and so is a vCon the appendix gives no valid
   0.5.0 form, with the member at fault named. See
   [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
+- **`vcon-server migrate` brings the catalogs in the data directory up to
+  date**, from release 0.6.0, one line for `server.sqlite` and one for each tenant's catalog
+  it migrated, and `check` migrates no catalog: on an older schema it
+  names the version and `migrate`, and changes no file. See
+  [the command line](@/docs/command-line.md#storage).
+- **Warnings**, from release 0.6.0. `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
+  `vcon_replace` answer what the vCon's draft asks with SHOULD that it does
+  not do, when it leaves any of it out, never refusing it. See
+  [warnings](@/docs/storing-vcons.md#warnings).
+- **The tenant settings `unversioned_vcons` and `unlisted_members`**, from release 0.6.0. A
+  vCon with no `vcon` member, and a 0.5.0 vCon with a member no draft
+  defines that `extensions` does not account for, are refused unless the
+  tenant sets one of them to `accept`. See
+  [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
+- **26 more conformance vectors in `conformance/core-05/`**, from release 0.6.0, 177 in all.
+  See [conformance vectors](@/docs/conformance.md).
+- **The channels of a recording**, from release 0.6.0. A recording of two channels or more,
+  counted from the header of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or
+  MP3 body, needs a `parties` of one entry per channel. See
+  [the rules of the vCon's draft](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **The tenant setting `url_fetch`, and `[url_fetch]` in the
+  configuration**, from release 0.6.0. Each file a vCon refers to by `url` is fetched, from
+  the hosts the operator lists, and held to its hash, its media type and
+  its channels. See [files at a url](@/docs/storing-vcons.md#files-at-a-url).
+- **Encrypted vCons a tenant's key opens**, from release 0.6.0. With a tenant's private key
+  in `[decryption]`, each of its encrypted vCons is opened in memory and
+  the vCon inside checked as any vCon is. See
+  [encrypted vCons a tenant's key opens](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens).
+  The library's `vcon::decrypt` does the same for a producer, with
+  `RsaOaepKey` and `A256CbcHs512`; see
+  [open an encrypted vCon](@/docs/library.md#open-an-encrypted-vcon).
+- **`vcon-server recheck`**, from release 0.6.0. It reads every stored vCon again under the
+  rules of this release, and with `--apply` rewrites each unsigned 0.4.0
+  vCon in the syntax of 0.5.0, the old version kept. See
+  [recheck stored vCons](@/docs/command-line.md#recheck-stored-vcons).
 
 ## The PostgreSQL catalog preview
 
@@ -686,47 +721,6 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.5.0 does not have these:
-
-- **`vcon-server migrate` brings the catalogs in the data directory up to
-  date**, one line for `server.sqlite` and one for each tenant's catalog
-  it migrated, and `check` migrates no catalog: on an older schema it
-  names the version and `migrate`, and changes no file. See
-  [the command line](@/docs/command-line.md#storage).
-- **Warnings.** `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
-  `vcon_replace` answer what the vCon's draft asks with SHOULD that it does
-  not do, when it leaves any of it out, never refusing it. See
-  [warnings](@/docs/storing-vcons.md#warnings).
-- **The tenant settings `unversioned_vcons` and `unlisted_members`.** A
-  vCon with no `vcon` member, and a 0.5.0 vCon with a member no draft
-  defines that `extensions` does not account for, are refused unless the
-  tenant sets one of them to `accept`. See
-  [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
-- **26 more conformance vectors in `conformance/core-05/`**, 177 in all.
-  See [conformance vectors](@/docs/conformance.md).
-- **The channels of a recording.** A recording of two channels or more,
-  counted from the header of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or
-  MP3 body, needs a `parties` of one entry per channel. See
-  [the rules of the vCon's draft](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
-- **The tenant setting `url_fetch`, and `[url_fetch]` in the
-  configuration.** Each file a vCon refers to by `url` is fetched, from
-  the hosts the operator lists, and held to its hash, its media type and
-  its channels. See [files at a url](@/docs/storing-vcons.md#files-at-a-url).
-- **Encrypted vCons a tenant's key opens.** With a tenant's private key
-  in `[decryption]`, each of its encrypted vCons is opened in memory and
-  the vCon inside checked as any vCon is. See
-  [encrypted vCons a tenant's key opens](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens).
-  The library's `vcon::decrypt` does the same for a producer, with
-  `RsaOaepKey` and `A256CbcHs512`; see
-  [open an encrypted vCon](@/docs/library.md#open-an-encrypted-vcon).
-- **`vcon-server recheck`.** It reads every stored vCon again under the
-  rules of this release, and with `--apply` rewrites each unsigned 0.4.0
-  vCon in the syntax of 0.5.0, the old version kept. See
-  [recheck stored vCons](@/docs/command-line.md#recheck-stored-vcons).
-
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,
@@ -744,9 +738,11 @@ release holds yet. Release 0.5.0 does not have these:
   written to draft -04. From 0.5.0, the writer writes the
   object model of -05, the reader holds a vCon of 0.5.0 to every MUST of
   the draft for an unsigned vCon, and the server reads redacted strings
-  and erases a party by the vCon's version. Left: nothing decrypts an
-  encrypted vCon, the file at a `url` is not fetched, and a stored vCon is
-  not checked again or migrated.
+  and erases a party by the vCon's version. From 0.6.0, the reader also
+  holds a vCon to the SHOULDs as warnings, the server fetches and checks
+  the file at a `url` for a tenant that asks, opens an encrypted vCon with
+  a tenant's key, and `recheck` checks stored vCons again and migrates
+  them. Left: only what cannot apply to a server.
   [Standards](@/standards.md#how-far-draft-05-is-followed) lists what is
   followed and what is not.
 - **Review:** a review of the code against its design, a review of every

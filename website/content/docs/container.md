@@ -71,7 +71,7 @@ CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 Build it, naming the version:
 
 ```sh
-VERSION=0.5.0
+VERSION=0.6.0
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION --version
 ```

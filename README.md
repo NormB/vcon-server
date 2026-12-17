@@ -33,7 +33,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.5.0 released, not yet for production.** The `vcon` and
+**Status: 0.6.0 released, not yet for production.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -243,6 +243,21 @@ says which they are.
   `scripts/mutants.sh`, each Sunday.
 - **`vcon-server convert`, and `vcon::migrate` in the library:** a vCon in
   the syntax of core-04 rewritten in that of core-05.
+- **`vcon-server migrate` brings the catalogs up to date:** `check`
+  migrates none and names the command.
+- **Warnings:** what the vCon's draft asks with SHOULD is answered in the
+  body of a store or replace, never refused.
+- **A vCon needs `vcon`, and a member no draft defines needs
+  `extensions`:** the tenant settings `unversioned_vcons` and
+  `unlisted_members` relax each for older producers.
+- **The channels of a recording:** read from the header of an inline WAV,
+  FLAC, Ogg Opus, Ogg Vorbis or MP3 body, one `parties` entry each.
+- **Files at a `url`, fetched and checked:** the tenant setting
+  `url_fetch` and the hosts in `[url_fetch]`.
+- **Encrypted vCons a tenant's key opens:** `[decryption]`, and
+  `vcon::decrypt` in the library.
+- **`vcon-server recheck`:** stored vCons read again under the rules, and
+  with `--apply` 0.4.0 ones rewritten as 0.5.0.
 
 ## Install
 
