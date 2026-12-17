@@ -179,7 +179,13 @@ and refuses a catalog one version past the build. From 0.4.6 to 0.5.0 it
 also keeps each release's deployment with its catalogs in PostgreSQL and
 its objects in Parquet storage, which CI restores and opens the same way on
 PostgreSQL 16 and 18. CI also upgrades the previous release to this one and
-back. [Stability](@/docs/stability.md) states what 1.0 keeps unchanged
+back. Each week, and on each pull request that changes the pinned releases,
+a CI job runs the upgrade and downgrade matrix: each release from 0.4.0 to
+the newest stores a set of vCons on the data directory, and from 0.4.6 on
+PostgreSQL 16 and 18; the next release (this build for the newest) reads
+each back byte-equal; the release is started again on that data; and this
+build reads each back last. A test holds the matrix to the downgrade
+sentences of the [upgrade](@/docs/upgrading.md) page. [Stability](@/docs/stability.md) states what 1.0 keeps unchanged
 and which changes break a client, and `scripts/contract_diff.py` tells a
 breaking change from an additive one, against any release tag, for the
 HTTP API and its problem types, the command line and its exit codes, the
@@ -234,3 +240,10 @@ Evidence:
 - CI job `docs` in
   [ci.yml](https://github.com/NormB/vcon-server/blob/main/.github/workflows/ci.yml),
   which runs the upgrade how-to from the previous release
+- CI job `upgrade-matrix` in
+  [upgrade-matrix.yml](https://github.com/NormB/vcon-server/blob/main/.github/workflows/upgrade-matrix.yml),
+  which measures the upgrade and downgrade of each release
+- the measured matrix, in
+  [upgrade-matrix.json](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/data/upgrade-matrix.json)
+- test `the_upgrade_page_states_each_downgrade_as_measured` in
+  [upgrade_matrix.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/upgrade_matrix.rs)

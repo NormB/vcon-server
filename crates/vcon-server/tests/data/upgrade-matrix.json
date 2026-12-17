@@ -1,0 +1,197 @@
+{
+ "window": [
+  "0.4.0",
+  "0.4.1",
+  "0.4.2",
+  "0.4.3",
+  "0.4.4",
+  "0.4.5",
+  "0.4.6",
+  "0.4.7",
+  "0.4.8",
+  "0.4.9",
+  "0.4.10",
+  "0.4.11",
+  "0.4.12",
+  "0.4.13",
+  "0.4.14",
+  "0.4.15",
+  "0.4.16",
+  "0.4.17",
+  "0.4.18",
+  "0.4.19",
+  "0.4.20",
+  "0.4.21",
+  "0.4.22",
+  "0.4.23",
+  "0.4.24",
+  "0.4.25",
+  "0.4.26",
+  "0.4.27",
+  "0.5.0"
+ ],
+ "cells": {
+  "0.4.0": {
+   "to": "0.4.1",
+   "sqlite": "possible"
+  },
+  "0.4.1": {
+   "to": "0.4.2",
+   "sqlite": "possible"
+  },
+  "0.4.2": {
+   "to": "0.4.3",
+   "sqlite": "possible"
+  },
+  "0.4.3": {
+   "to": "0.4.4",
+   "sqlite": "refused"
+  },
+  "0.4.4": {
+   "to": "0.4.5",
+   "sqlite": "possible"
+  },
+  "0.4.5": {
+   "to": "0.4.6",
+   "sqlite": "possible"
+  },
+  "0.4.6": {
+   "to": "0.4.7",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.7": {
+   "to": "0.4.8",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.8": {
+   "to": "0.4.9",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.9": {
+   "to": "0.4.10",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.10": {
+   "to": "0.4.11",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.11": {
+   "to": "0.4.12",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.12": {
+   "to": "0.4.13",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.13": {
+   "to": "0.4.14",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.14": {
+   "to": "0.4.15",
+   "sqlite": "possible",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.15": {
+   "to": "0.4.16",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.16": {
+   "to": "0.4.17",
+   "sqlite": "refused",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.17": {
+   "to": "0.4.18",
+   "sqlite": "possible",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.18": {
+   "to": "0.4.19",
+   "sqlite": "refused",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.19": {
+   "to": "0.4.20",
+   "sqlite": "refused",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.20": {
+   "to": "0.4.21",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.21": {
+   "to": "0.4.22",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.22": {
+   "to": "0.4.23",
+   "sqlite": "refused",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.23": {
+   "to": "0.4.24",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.24": {
+   "to": "0.4.25",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.25": {
+   "to": "0.4.26",
+   "sqlite": "refused",
+   "postgres-16": "refused",
+   "postgres-18": "refused"
+  },
+  "0.4.26": {
+   "to": "0.4.27",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.4.27": {
+   "to": "0.5.0",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  },
+  "0.5.0": {
+   "to": "head",
+   "sqlite": "possible",
+   "postgres-16": "possible",
+   "postgres-18": "possible"
+  }
+ }
+}

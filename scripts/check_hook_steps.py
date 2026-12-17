@@ -76,6 +76,8 @@ CI_ONLY = {
     "scripts/jose_interop.py run": "needs the Python packages of scripts/jose-requirements.txt and a build of the vcon crate's jose_interop example; the hook runs scripts/test_jose_interop.py, which tests its rules",
     "scripts/conformance_jose.py run": "needs the Python packages of scripts/jose-requirements.txt; CI's job that runs it installs them for jose_interop.py",
     "scripts/docs_test.py run": "runs a how-to scenario in a container, against a built server",
+    "scripts/upgrade_matrix.py run": "runs each pinned release and a release build in containers, on PostgreSQL and RustFS for two of its catalogs (about a minute a release here on 2026-12-17); the hook runs scripts/test_upgrade_matrix.py and tests/upgrade_matrix.rs holds the recorded matrix",
+    "scripts/upgrade_matrix.py compare": "compares the result `run` measured in the same job with the recorded matrix; the hook runs its tests, scripts/test_upgrade_matrix.py",
     # The test suites: CI's job "fmt, clippy, tests" runs them on every pull
     # request and CI success needs it. The hook ran them too until the gate
     # audit of 2026-12-02 (workspace 173 s, postgres feature 153 s, fuzz).
@@ -97,6 +99,7 @@ CI_ONLY = {
     "scripts/release-build-env.sh": "prepares the release build container",
     "scripts/ci_images.py matrix": "lists the build jobs of the CI images; the hook runs its tests, scripts/test_ci_images.py",
     "scripts/ci_images.py recipe": "prints the label a CI image is built with; the hook runs its tests",
+    "scripts/upgrade_matrix.py images": "lists the pinned images the upgrade matrix job pulls; the hook runs its tests",
     "scripts/ci_images.py check-refs": "checks the references to the CI images; the hook runs the same rule on the tree through scripts/test_ci_images.py",
     "scripts/ci_images.py check-labels": "reads each pinned CI image's label from the registry",
     "scripts/reproducible-build.sh build": "builds the release binary",
