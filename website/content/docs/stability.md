@@ -545,10 +545,16 @@ changed. The script exits 0 when no change is breaking,
   the status and problem type the server refuses it with. A test of the
   server sends every proof. The script then prints the change as
   `accepted`. An entry against an older tag than the newest release, or
-  one that matches no change, fails the check: delete it. When a release
-  holds the change, move the entry's proof to
-  `contract/refusal-proofs.json`, which the same test sends on every run,
-  so the server's refusal stays tested.
+  one that matches no change, fails the check: delete it. The release
+  pull request retires the entries: its `Cargo.toml` version is newer
+  than the newest tag, and the job fails while `contract/accepted.json`
+  holds an entry against that tag, naming each. Move each entry to
+  `contract/refusal-proofs.json`, with `"released_in": "vX.Y.Z"` (the
+  version being released) in place of `"against"`. On the release pull
+  request those proofs are accepted against the newest tag as the
+  entries were; after the tag they are only proofs, which the same test
+  sends on every run, so the server's refusal stays tested and the first
+  pull request after the tag passes.
 - **`'v9' names no commit; nothing was decided`.** The clone has no such
   tag: run `git fetch --tags`, and check the name with `git tag`.
 - **`is not local to the document; nothing was decided`.** A `$ref` names

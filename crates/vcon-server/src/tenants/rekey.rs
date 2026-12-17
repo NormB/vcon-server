@@ -164,12 +164,19 @@ impl Tenants {
                     .map_err(io)?,
                 None => {
                     let master_id = self.wrap.key_id();
-                    if envelope::wrap_limit(tx.master_wraps(master_id)?) == WrapLimit::Refuse {
+                    let wraps = tx.master_wraps(master_id)?;
+                    if envelope::wrap_limit(wraps) == WrapLimit::Refuse {
                         self.record(&mut tx, &entry(503))?;
                         commit(tx)?;
                         return Err(TenantError::LimitReached);
                     }
                     tx.add_master_wrap(master_id, nanos(self.clock.now()))?;
+                    envelope::warn_on_crossing(
+                        envelope::WrapKey::Master,
+                        master_id,
+                        wraps,
+                        wraps + 1,
+                    );
                     let new = Key::generate().map_err(io)?;
                     // A wrap that fails drops the transaction, and with it
                     // the count above: nothing is pending, nothing counted.
@@ -608,6 +615,26 @@ mod rekey_tests {
             Err(TenantError::NotFound)
         );
         assert_eq!(f.admin_records("rekey_tenant")[0]["status"], 404);
+    }
+
+    /// The rotation whose new tenant key is the master key's 2^31st wrap
+    /// logs the master key's warning, and the rotation is made.
+    #[test]
+    fn a_rekey_that_crosses_half_the_master_keys_limit_warns() {
+        let f = fixture();
+        let (id, _) = tenant_with_vcons(&f);
+        f.conn()
+            .execute("UPDATE master_key_use SET wraps = ?1", [(1_i64 << 31) - 1])
+            .expect("one short of half");
+        let (rotated, log) = crate::store::tests::logged(|| f.tenants.rekey_tenant(Actor::Cli, id));
+        rotated.expect("rotated: the warning refuses nothing");
+        assert_eq!(
+            log.matches("a master key has made half the wraps it may make")
+                .count(),
+            1,
+            "the crossing: {log}"
+        );
+        assert!(log.contains("rekey master"), "names the rotation: {log}");
     }
 
     #[test]

@@ -417,6 +417,33 @@ mod on_a_server {
         assert_eq!(counted(&db, &t), LIMIT, "exactly the limit");
     }
 
+    /// Two servers on one catalog log one warning between them: the
+    /// reservation that crosses 2^31 is made under the tenant's lock, and
+    /// the other server's next one reads the count past it.
+    #[test]
+    fn two_servers_crossing_half_the_limit_log_one_warning() {
+        let (db, t) = tenant();
+        create(&t, &server(&t), FIRST).expect("the key's row made");
+        leave(&db, &t, LIMIT / 2 + 1);
+        let (one, two) = (server(&t), server(&t));
+        let (stored, log) = crate::store::tests::logged(|| {
+            create(&t, &one, 1)?;
+            create(&t, &two, 2)
+        });
+        stored.expect("both stored");
+        assert_eq!(
+            log.matches("a tenant key has made half the wraps it may make")
+                .count(),
+            1,
+            "one line between the two servers: {log}"
+        );
+        assert!(
+            log.contains(&format!("wraps={}", LIMIT / 2 - 1 + BLOCK)),
+            "the count read back from the database: {log}"
+        );
+        assert_eq!(counted(&db, &t), LIMIT / 2 - 1 + 2 * BLOCK, "two blocks");
+    }
+
     #[test]
     fn the_warning_counts_reserved_wraps() {
         let (db, t) = tenant();

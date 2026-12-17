@@ -7,7 +7,7 @@
 //! the reserved count, and a reservation never crosses it.
 
 use super::testing::vcon;
-use super::tests::{Fixture, UUID, count, fixture, restart};
+use super::tests::{Fixture, UUID, count, fixture, logged, restart};
 use super::{Created, StoreError, WRAP_RESERVE};
 use crate::backend::CommitError;
 use crate::fs::Op;
@@ -421,4 +421,152 @@ fn a_crash_at_any_step_of_a_create_from_the_reserve_leaves_every_wrap_covered() 
             reserved(&f)
         );
     }
+}
+
+// The warning at half the limit (envelope::warn_on_crossing).
+
+/// The words of the warning a tenant key's crossing logs.
+const WARNING: &str = "a tenant key has made half the wraps it may make";
+
+/// A store whose key has `counted` wraps, with no reserve held.
+fn counted_at(counted: i64) -> Fixture {
+    near_the_limit(LIMIT - counted)
+}
+
+#[test]
+fn a_reservation_that_crosses_half_the_limit_logs_one_warning() {
+    let f = counted_at(LIMIT / 2 - 1);
+    let (created, log) = logged(|| create(&f, 1));
+    created.expect("stored: the warning refuses nothing");
+    assert_eq!(log.matches(WARNING).count(), 1, "one warning: {log}");
+    assert!(log.contains("WARN"), "at warning level: {log}");
+    assert!(
+        log.contains(&format!("key={}", f.store.tenant_key.id())),
+        "names the key: {log}"
+    );
+    assert!(
+        log.contains(&format!("wraps={}", LIMIT / 2 - 1 + WRAP_RESERVE as i64)),
+        "the count with the block: {log}"
+    );
+    assert!(log.contains("rekey tenant"), "names the rotation: {log}");
+    assert!(
+        !log.contains(&f.store.tenant.to_string()),
+        "the tenant is not named: {log}"
+    );
+}
+
+#[test]
+fn a_reservation_that_ends_exactly_at_half_the_limit_warns() {
+    let f = counted_at(LIMIT / 2 - WRAP_RESERVE as i64);
+    let (created, log) = logged(|| create(&f, 1));
+    created.expect("stored");
+    assert_eq!(
+        log.matches(WARNING).count(),
+        1,
+        "the block ends at 2^31: {log}"
+    );
+}
+
+#[test]
+fn a_reservation_that_ends_one_short_of_half_the_limit_logs_nothing() {
+    let f = counted_at(LIMIT / 2 - WRAP_RESERVE as i64 - 1);
+    let (created, log) = logged(|| create(&f, 1));
+    created.expect("stored");
+    assert_eq!(log.matches(WARNING).count(), 0, "below 2^31: {log}");
+}
+
+#[test]
+fn a_key_far_from_the_limit_logs_nothing() {
+    let f = fixture();
+    let (created, log) = logged(|| {
+        (0..=WRAP_RESERVE as u32)
+            .map(|n| create(&f, n))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    created.expect("stored");
+    assert_eq!(
+        log.matches(WARNING).count(),
+        0,
+        "two blocks, no warning: {log}"
+    );
+}
+
+#[test]
+fn the_next_block_past_half_the_limit_logs_no_second_warning() {
+    let f = counted_at(LIMIT / 2 - 1);
+    let (_, first) = logged(|| create(&f, 1).expect("stored"));
+    assert_eq!(first.matches(WARNING).count(), 1, "the crossing: {first}");
+    let (created, log) = logged(|| {
+        (2..=WRAP_RESERVE as u32 + 1)
+            .map(|n| create(&f, n))
+            .collect::<Result<Vec<_>, _>>()
+    });
+    created.expect("stored");
+    assert_eq!(
+        reserved(&f),
+        LIMIT / 2 - 1 + 2 * WRAP_RESERVE as i64,
+        "a second block was reserved"
+    );
+    assert_eq!(
+        log.matches(WARNING).count(),
+        0,
+        "one line per crossing: {log}"
+    );
+}
+
+#[test]
+fn a_restart_past_half_the_limit_logs_no_second_warning() {
+    let mut f = counted_at(LIMIT / 2 - 1);
+    create(&f, 1).expect("stored");
+    restart(&mut f);
+    let (created, log) = logged(|| create(&f, 2));
+    created.expect("stored");
+    assert_eq!(log.matches(WARNING).count(), 0, "already past: {log}");
+}
+
+#[test]
+fn a_replace_whose_reservation_crosses_half_the_limit_warns() {
+    let mut f = fixture();
+    let (found, body) = vcon(UUID, "first");
+    let Ok(Created::New(first)) = f.store.create(&f.caller, &found, &body) else {
+        panic!("stored")
+    };
+    f.store
+        .conn()
+        .execute_batch(&format!("UPDATE key_use SET wraps = {}", LIMIT / 2 - 1))
+        .expect("sets the count");
+    restart(&mut f);
+    let (found, body) = vcon(UUID, "second");
+    let (replaced, log) = logged(|| f.store.replace(&f.caller, first, &found, &body));
+    replaced.expect("replaced");
+    assert_eq!(
+        log.matches(WARNING).count(),
+        1,
+        "the replace's block: {log}"
+    );
+}
+
+#[test]
+fn a_rewrap_that_crosses_half_the_limit_of_the_new_key_warns() {
+    let f = fixture();
+    create(&f, 1).expect("stored");
+    let new = crate::envelope::Key::generate().expect("a key");
+    f.store
+        .conn()
+        .execute(
+            "INSERT INTO key_use (tenant_key_id, wraps) VALUES (?1, ?2)",
+            rusqlite::params![new.id().bytes(), LIMIT / 2 - 1],
+        )
+        .expect("sets the new key's count");
+    let (rewrapped, log) = logged(|| f.store.rewrap(&new, 10));
+    assert_eq!(rewrapped, Ok(1), "the one data key rewrapped");
+    assert_eq!(
+        log.matches(WARNING).count(),
+        1,
+        "the new key crossed: {log}"
+    );
+    assert!(
+        log.contains(&format!("key={}", new.id())),
+        "names the new key: {log}"
+    );
 }

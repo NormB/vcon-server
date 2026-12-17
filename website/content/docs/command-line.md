@@ -244,12 +244,17 @@ gives:
 The summary gives `tenants`, the number of tenants;
 `removed_tenants_awaiting_master_rotation` and
 `oldest_removal_awaiting_master_rotation`, the tenants removed since the
-master key was last rotated, and since when; and the total `problems`. A problem is damage, a catalog that does not open (under its
+master key was last rotated, and since when; `master_key_wraps`, the wraps
+counted against the master key, and `master_key_problem`, the problem of a
+master key with 2^31 or more of them (`null` below); and the total
+`problems`. A problem is damage, a catalog that does not open (under its
 tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,
 packed versions with no `[storage.parquet]` in the configuration (`serve`
 refuses to start then), a stopped rotation, a storage counter that differs
-from the rows, a version that has waited
+from the rows, a tenant key or the master key with 2^31 or more wraps
+counted (half the 2^32 after which its writes are refused; rotate it), a
+version that has waited
 longer than `purge_interval` (a sweep that is not keeping up), or an audit
 log behind, or different from, what the newest server checkpoint holds of it
 (the tenant's catalog was put back from an older copy, and `serve` refuses

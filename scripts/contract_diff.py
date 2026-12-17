@@ -953,10 +953,12 @@ def _report(label: str, changes: list[Change]) -> int:
     return n
 
 
-def against(ref: str, root, git) -> int:
+def against(ref: str, root, git, extra=()) -> int:
     """Compares the work tree at `root` with `ref`, each surface in turn,
-    reading `ref` through `git(args) -> (code, stdout)`. Returns the exit
-    status: 0, 1 or 2."""
+    reading `ref` through `git(args) -> (code, stdout)`. `extra` are
+    accepted entries beside those of ACCEPTED_PATH (scripts/contract_job.py
+    passes the proofs a release being made moved out of it). Returns the
+    exit status: 0, 1 or 2."""
     root = pathlib.Path(root)
     rc, _ = git(["rev-parse", "--verify", f"{ref}^{{commit}}"])
     if rc != 0:
@@ -964,7 +966,7 @@ def against(ref: str, root, git) -> int:
         return 2
     broken = 0
     try:
-        entries = _accepted_entries(root)
+        entries = _accepted_entries(root) + list(extra)
         rc, text = git(["show", f"{ref}:{OPENAPI_PATH}"])
         if rc != 0:
             print(f"openapi: no baseline at {ref}")

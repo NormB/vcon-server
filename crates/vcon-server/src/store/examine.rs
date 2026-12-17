@@ -41,6 +41,9 @@ pub struct Examination {
     pub usage: Option<crate::limits::Usage>,
     /// The storage counted from the rows, which the counter must equal.
     pub counted: crate::limits::Usage,
+    /// The wraps counted against the tenant key (reserved ones included),
+    /// which [`envelope::wrap_limit`](crate::envelope::wrap_limit) judges.
+    pub key_wraps: u64,
 }
 
 /// Why a Store could not be examined.
@@ -107,6 +110,7 @@ impl Store {
             oldest_purge_since_key: None,
             usage: tx.usage()?,
             counted: tx.counted_usage()?,
+            key_wraps: tx.wraps(self.tenant_key.id())?,
         };
         for row in &rows {
             let (version, stored_at, held) = (row.version, row.stored_at, row.held);
@@ -258,6 +262,7 @@ mod examine_tests {
                 oldest_due_since: None,
                 purges_since_key: 0,
                 oldest_purge_since_key: None,
+                key_wraps: crate::store::WRAP_RESERVE,
                 usage: None,
                 counted: crate::limits::Usage {
                     bytes: 2 * vcon("01a07da8-c2bb-83e5-b9a2-279e0d16bc40", "kept").1.len() as u64,

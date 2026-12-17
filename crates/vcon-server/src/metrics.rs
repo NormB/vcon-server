@@ -37,6 +37,8 @@ pub struct TenantPurges {
     /// Those made since its key was last rotated: their copies are
     /// destroyed only by the next `rekey tenant`.
     pub awaiting_rotation: u64,
+    /// The wraps counted against its tenant key, reserved ones included.
+    pub key_wraps: u64,
 }
 
 /// The purges of every tenant whose catalog could be read.
@@ -47,6 +49,8 @@ pub struct Purges {
     /// The tenants whose catalog could not be opened or read, which have no
     /// line of their own.
     pub unread: u64,
+    /// The wraps counted against the master key.
+    pub master_key_wraps: u64,
 }
 
 /// What the server did with an encrypted (JWE) vCon. It holds no producer's
@@ -215,6 +219,12 @@ fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &
             "Purges made since the tenant key's last rotation: their copies stay readable on backups until the next rekey tenant.",
             |p| p.awaiting_rotation,
         ),
+        (
+            "vcon_tenant_key_wraps",
+            "gauge",
+            "Wraps counted against the tenant key, reserved ones included: check warns from 2147483648 (2^31), and writes are refused at 4294967296 (2^32) until rekey tenant.",
+            |p| p.key_wraps,
+        ),
     ];
     for (name, kind, help, value) in per_tenant {
         head(&mut out, name, kind, help);
@@ -234,6 +244,27 @@ fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &
         "Tenants whose catalog the last reading could not open or read, and which have no purge lines.",
     );
     let _ = writeln!(out, "vcon_metrics_tenants_unread {}", purges.unread);
+    head(
+        &mut out,
+        "vcon_master_key_wraps",
+        "gauge",
+        "Wraps counted against the master key: check warns from 2147483648 (2^31), and tenant creations and rotations are refused at 4294967296 (2^32) until rekey master.",
+    );
+    let _ = writeln!(out, "vcon_master_key_wraps {}", purges.master_key_wraps);
+    let warned = purges
+        .tenants
+        .iter()
+        .map(|t| t.key_wraps)
+        .chain([purges.master_key_wraps])
+        .filter(|&wraps| crate::envelope::wrap_limit(wraps) != crate::envelope::WrapLimit::Allow)
+        .count();
+    head(
+        &mut out,
+        "vcon_keys_past_wrap_warning",
+        "gauge",
+        "Tenant keys and the master key with 2^31 or more wraps counted: each needs rotating before writes are refused at 2^32.",
+    );
+    let _ = writeln!(out, "vcon_keys_past_wrap_warning {warned}");
     out
 }
 
@@ -251,15 +282,62 @@ mod tests {
                     tenant: A,
                     recorded: 5,
                     awaiting_rotation: 2,
+                    key_wraps: 64,
                 },
                 TenantPurges {
                     tenant: B,
                     recorded: 0,
                     awaiting_rotation: 0,
+                    key_wraps: 0,
                 },
             ],
             unread: 1,
+            master_key_wraps: 2,
         }
+    }
+
+    fn sample<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
+    }
+
+    /// Keys from 2^31 wraps on are counted as past the warning, the master
+    /// key with the tenant keys; one short of it is not.
+    #[test]
+    fn keys_past_half_their_wrap_limit_are_counted() {
+        let at = |a: u64, b: u64, master: u64| {
+            let mut read = purges();
+            read.tenants[0].key_wraps = a;
+            read.tenants[1].key_wraps = b;
+            read.master_key_wraps = master;
+            let text = Metrics::default().text(&read);
+            sample(&text, "vcon_keys_past_wrap_warning")
+                .expect("the sample")
+                .to_owned()
+        };
+        assert_eq!(at((1 << 31) - 1, 0, (1 << 31) - 1), "0", "each one short");
+        assert_eq!(at(1 << 31, 0, 0), "1", "a tenant key at half");
+        assert_eq!(at(0, 0, 1 << 31), "1", "the master key at half");
+        assert_eq!(
+            at(1 << 32, 1 << 31, u64::MAX),
+            "3",
+            "all three, the limit too"
+        );
+    }
+
+    #[test]
+    fn each_tenants_key_wraps_and_the_master_keys_are_gauges() {
+        let text = Metrics::default().text(&purges());
+        assert_eq!(
+            sample(&text, &format!("vcon_tenant_key_wraps{{tenant=\"{A}\"}}")),
+            Some("64"),
+            "{text}"
+        );
+        assert_eq!(sample(&text, "vcon_master_key_wraps"), Some("2"), "{text}");
+        assert!(
+            text.contains("# HELP vcon_tenant_key_wraps ") && text.contains("2147483648 (2^31)"),
+            "the help names where the warning starts: {text}"
+        );
     }
 
     /// The lines a scraper reads: each sample once, `done` first and
@@ -291,7 +369,11 @@ mod tests {
                 format!("vcon_purges_rotated_total{{tenant=\"{b}\"}} 0"),
                 format!("vcon_purges_awaiting_rotation{{tenant=\"{a}\"}} 2"),
                 format!("vcon_purges_awaiting_rotation{{tenant=\"{b}\"}} 0"),
+                format!("vcon_tenant_key_wraps{{tenant=\"{a}\"}} 64"),
+                format!("vcon_tenant_key_wraps{{tenant=\"{b}\"}} 0"),
                 "vcon_metrics_tenants_unread 1".to_owned(),
+                "vcon_master_key_wraps 2".to_owned(),
+                "vcon_keys_past_wrap_warning 0".to_owned(),
             ],
             "the samples, in order"
         );
@@ -301,7 +383,10 @@ mod tests {
             ("vcon_purges_total", "counter"),
             ("vcon_purges_rotated_total", "counter"),
             ("vcon_purges_awaiting_rotation", "gauge"),
+            ("vcon_tenant_key_wraps", "gauge"),
             ("vcon_metrics_tenants_unread", "gauge"),
+            ("vcon_master_key_wraps", "gauge"),
+            ("vcon_keys_past_wrap_warning", "gauge"),
         ] {
             assert_eq!(
                 text.matches(&format!("# TYPE {name} {kind}\n")).count(),

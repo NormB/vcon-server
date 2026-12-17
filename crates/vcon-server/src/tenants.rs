@@ -921,14 +921,15 @@ impl Tenants {
         let master_id = self.wrap.key_id();
         {
             let mut tx = self.registry.immediate()?;
+            let mut wraps = 0;
             let refused = if !good_name(name) {
                 Some((422, TenantError::BadName))
             } else if tx.name_taken(name)? {
                 Some((409, TenantError::NameTaken))
-            } else if envelope::wrap_limit(tx.master_wraps(master_id)?) == WrapLimit::Refuse {
-                Some((503, TenantError::LimitReached))
             } else {
-                None
+                wraps = tx.master_wraps(master_id)?;
+                (envelope::wrap_limit(wraps) == WrapLimit::Refuse)
+                    .then_some((503, TenantError::LimitReached))
             };
             if let Some((status, error)) = refused {
                 self.record(&mut tx, &entry(status, None))?;
@@ -943,6 +944,7 @@ impl Tenants {
             // server keeps the space of a create under way.
             tx.add_creating(id, now)?;
             commit(tx)?;
+            envelope::warn_on_crossing(envelope::WrapKey::Master, master_id, wraps, wraps + 1);
         }
 
         let tenant_key = Key::generate().map_err(|_| TenantError::Io)?;
@@ -2286,6 +2288,72 @@ mod tests {
         assert_eq!(f.master_wraps(), 1_i64 << 32, "nothing counted");
         assert_eq!(f.count("SELECT count(*) FROM tenant"), 0);
         assert_eq!(f.admin_log()[0]["status"], 503);
+    }
+
+    /// The words of the warning a master key's crossing logs.
+    const MASTER_WARNING: &str = "a master key has made half the wraps it may make";
+
+    fn master_wraps_at(f: &Fixture, wraps: i64) {
+        f.conn()
+            .execute(
+                "INSERT INTO master_key_use (master_key_id, wraps, since) VALUES (?1, ?2, 1)",
+                params![f.master.key().id().bytes(), wraps],
+            )
+            .expect("a count");
+    }
+
+    /// The create whose wrap is the master key's 2^31st logs the warning,
+    /// once; the next logs nothing, and both are made.
+    #[test]
+    fn the_create_that_crosses_half_the_master_keys_limit_warns_once() {
+        let f = fixture();
+        master_wraps_at(&f, (1_i64 << 31) - 1);
+        let (made, log) =
+            crate::store::tests::logged(|| f.tenants.create(Actor::Cli, "acme", None));
+        made.expect("made: the warning refuses nothing");
+        assert_eq!(
+            log.matches(MASTER_WARNING).count(),
+            1,
+            "the crossing: {log}"
+        );
+        assert!(
+            log.contains(&format!("key={}", f.master.key().id())),
+            "names the master key: {log}"
+        );
+        assert!(log.contains("rekey master"), "names the rotation: {log}");
+        let (made, log) =
+            crate::store::tests::logged(|| f.tenants.create(Actor::Cli, "beta", None));
+        made.expect("made");
+        assert_eq!(
+            log.matches(MASTER_WARNING).count(),
+            0,
+            "already past: {log}"
+        );
+        assert_eq!(f.master_wraps(), (1_i64 << 31) + 1, "both counted");
+    }
+
+    #[test]
+    fn a_create_below_half_the_master_keys_limit_logs_nothing() {
+        let f = fixture();
+        master_wraps_at(&f, (1_i64 << 31) - 2);
+        let (made, log) =
+            crate::store::tests::logged(|| f.tenants.create(Actor::Cli, "acme", None));
+        made.expect("made");
+        assert_eq!(log.matches(MASTER_WARNING).count(), 0, "one short: {log}");
+    }
+
+    /// A refused create counts no wrap, so it crosses nothing.
+    #[test]
+    fn a_refused_create_logs_no_warning() {
+        let f = fixture();
+        master_wraps_at(&f, (1_i64 << 31) - 1);
+        let (made, log) = crate::store::tests::logged(|| f.tenants.create(Actor::Cli, "", None));
+        assert_eq!(made, Err(TenantError::BadName), "refused");
+        assert_eq!(
+            log.matches(MASTER_WARNING).count(),
+            0,
+            "nothing counted: {log}"
+        );
     }
 
     #[test]

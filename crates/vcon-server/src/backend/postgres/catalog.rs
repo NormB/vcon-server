@@ -2475,7 +2475,12 @@ impl CatalogTx for PgTx<'_> {
     /// added. `old` takes no row lock: a lock on the row this statement's
     /// own upsert changes skips that row, and the whole count would then be
     /// taken for the rise.
-    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError> {
+    fn reserve_wraps(
+        &mut self,
+        key: KeyId,
+        most: u64,
+        limit: u64,
+    ) -> Result<crate::backend::Reservation, StoreError> {
         let tenant = self.tenant.0.to_vec();
         let key = key.0.to_vec();
         let most = i64::try_from(most).map_err(io)?;
@@ -2491,7 +2496,8 @@ impl CatalogTx for PgTx<'_> {
                  DO UPDATE SET wraps = k.wraps + LEAST($3, GREATEST($4 - k.wraps, 0))
                  RETURNING wraps
              )
-             SELECT (SELECT wraps FROM new) - coalesce((SELECT wraps FROM old), 0)",
+             SELECT (SELECT wraps FROM new) - coalesce((SELECT wraps FROM old), 0),
+                    (SELECT wraps FROM new)",
             &[
                 (&tenant, Type::BYTEA),
                 (&key, Type::BYTEA),
@@ -2499,8 +2505,13 @@ impl CatalogTx for PgTx<'_> {
                 (&limit, Type::INT8),
             ],
         )?;
-        let granted: i64 = rows.first().ok_or(StoreError::Io)?.try_get(0).map_err(io)?;
-        u64::try_from(granted).map_err(io)
+        let row = rows.first().ok_or(StoreError::Io)?;
+        let granted: i64 = row.try_get(0).map_err(io)?;
+        let counted: i64 = row.try_get(1).map_err(io)?;
+        Ok(crate::backend::Reservation {
+            granted: u64::try_from(granted).map_err(io)?,
+            counted: u64::try_from(counted).map_err(io)?,
+        })
     }
 
     /// The time is the transaction's reading of the database's clock

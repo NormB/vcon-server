@@ -24,6 +24,22 @@ All notable changes to this project are recorded here. The format follows
     and every file stays as it was.
   - Do: After an upgrade run `vcon-server migrate`, then `check`.
   - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
+- **A key nearing its wrap limit is warned about before writes are
+  refused.**
+  - Effect: From 2^31 wraps a tenant key or the master key is logged
+    once, listed by `check` and counted on `GET /metrics`.
+  - Do: Rotate the key named with `rekey tenant` or `rekey master`; alert
+    on `vcon_keys_past_wrap_warning` above 0.
+  - Docs:
+    [Operations](https://vcon-server.com/docs/operations/#key-rotation)
+- **The first pull request after a release no longer fails `Contract`.**
+  - Effect: A release pull request fails `Contract` while
+    `contract/accepted.json` holds an entry the release holds, naming the
+    edit.
+  - Do: Move each named entry to `contract/refusal-proofs.json` with
+    `"released_in"` in place of `"against"`.
+  - Docs:
+    [Stability](https://vcon-server.com/docs/stability/)
 
 ## [0.5.0] - 2026-12-16
 
