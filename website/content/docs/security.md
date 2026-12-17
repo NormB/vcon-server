@@ -32,7 +32,9 @@ master key (32-byte file, never stored by the server)
   the first of them is made, so a crash or a restart leaves at most 63
   wraps per server counted and never made: the key reaches its limit
   sooner, never later. The refusal at 2^32 acts on that count, and no
-  block is counted past 2^32.
+  block is counted past 2^32. From 2^31 on, the key is warned about in
+  the log, by `check` and on `GET /metrics`
+  ([Operations](@/docs/operations.md#key-rotation)).
 - Catalogs are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
   key (no salt, info `vcon-server/v1 catalog`), with `secure_delete` on.
   SQLCipher encrypts each page with AES-256-CBC and an HMAC-SHA512, through

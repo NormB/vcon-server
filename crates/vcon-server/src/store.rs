@@ -1426,8 +1426,8 @@ impl Store {
         *self.hooks.before_object.lock().expect("hook") = Some(hook);
     }
 
-    /// The wraps the catalog counts for this Store's tenant key, for tests.
-    #[cfg(test)]
+    /// The wraps the catalog counts for this Store's tenant key, reserved
+    /// ones included: what `GET /metrics` reports.
     pub(crate) fn wraps_counted(&self) -> Result<u64, StoreError> {
         self.read(|tx| tx.wraps(self.tenant_key.id()))
     }
@@ -1688,7 +1688,14 @@ impl Store {
             *left -= 1;
             return Ok(Some(Wrap::Taken));
         }
-        let granted = tx.reserve_wraps(key, WRAP_RESERVE, envelope::MAX_WRAPS)?;
+        let reserved = tx.reserve_wraps(key, WRAP_RESERVE, envelope::MAX_WRAPS)?;
+        let granted = reserved.granted;
+        envelope::warn_on_crossing(
+            envelope::WrapKey::Tenant,
+            key,
+            reserved.counted - granted,
+            reserved.counted,
+        );
         Ok((granted > 0).then_some(Wrap::Reserved(granted, reserve)))
     }
 
@@ -2878,6 +2885,20 @@ pub(crate) mod tests {
         fn make_writer(&'a self) -> Capture {
             self.clone()
         }
+    }
+
+    /// What `run` returns, and the text the log wrote on this thread while
+    /// it ran.
+    pub(crate) fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .log_internal_errors(false)
+            .finish();
+        let out = tracing::subscriber::with_default(subscriber, run);
+        let log = String::from_utf8(capture.0.lock().expect("lock").clone()).expect("UTF-8");
+        (out, log)
     }
 
     /// The text of a storage failure that names the object's key and a

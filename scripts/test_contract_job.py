@@ -67,8 +67,18 @@ class FakeGit:
         raise AssertionError(f"unexpected git call {args}")
 
 
-def tree(tmp, openapi=UNMARKED, problems=("a.md",)):
+def tree(tmp, openapi=UNMARKED, problems=("a.md",), version=None, accepted=None, proofs=None):
     root = pathlib.Path(tmp)
+    if version is not None:
+        (root / "Cargo.toml").write_text(
+            f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{version}"\n'
+            '\n[workspace.dependencies]\nserde = { version = "9.9.9" }\n', encoding="utf-8")
+    if accepted is not None or proofs is not None:
+        (root / "contract").mkdir(parents=True, exist_ok=True)
+    if accepted is not None:
+        (root / cd.ACCEPTED_PATH).write_text(json.dumps({"entries": accepted}), encoding="utf-8")
+    if proofs is not None:
+        (root / job.PROOFS_PATH).write_text(json.dumps({"proofs": proofs}), encoding="utf-8")
     p = root / cd.OPENAPI_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(openapi, encoding="utf-8")
@@ -372,6 +382,124 @@ class Docs(unittest.TestCase):
         self.assertGreaterEqual(len(phrases), 7, phrases)
         note = " ".join(job.open_enum_note("v0.4.10", UNMARKED).split()).lower()
         self.assertEqual([p for p in phrases if p in note], [], note)
+
+
+# A release pull request: the work tree's version is newer than the newest
+# release tag. The baseline v1.0.0 has the problem type b; the tree drops
+# it, a breaking change accepted against v1.0.0.
+REMOVED = "breaking problems/b: problem type removed"
+PROOF = {"key": "read", "method": "GET", "path": "/x", "status": 404, "problem": "not-found"}
+
+
+def entry(against="v1.0.0", change=REMOVED):
+    return {"surface": "problems", "change": change, "against": against, "reason": "never served",
+            "proof": PROOF}
+
+
+def moved(released_in="v1.0.1", change=REMOVED):
+    return {"surface": "problems", "change": change, "released_in": released_in, "reason": "never served",
+            "proof": PROOF}
+
+
+def release_run(version="1.0.1", accepted=(), proofs=(), tags=("v0.9.0", "v1.0.0")):
+    return run_job(FakeGit(list(tags), baseline(problems=("a.md", "b.md"))), problems=("a.md",),
+                   version=version, accepted=list(accepted), proofs=list(proofs))
+
+
+class ReleasePasses(unittest.TestCase):
+    def test_a_release_with_the_entry_moved_passes(self):
+        rc, out, err = release_run(proofs=[moved()])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("problems: accepted problems/b: problem type removed", out, out)
+        self.assertIn("contract: the work tree is v1.0.1, a release not tagged yet", out, out)
+
+    def test_the_first_pull_request_after_the_tag_passes(self):
+        # v1.0.1 is tagged, and the tree is at it: the change is in the
+        # baseline, so nothing is compared and no entry is stale.
+        git = FakeGit(["v1.0.0", "v1.0.1"], baseline("v1.0.1"))
+        rc, out, err = run_job(git, version="1.0.1", accepted=[], proofs=[moved()])
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("a release not tagged yet", out, out)
+
+    def test_a_tree_at_the_newest_tag_is_no_release(self):
+        self.assertIsNone(job.releasing('version = "1.0.0"\n', "v1.0.0"), "the tag's own version")
+
+    def test_a_newer_patch_minor_or_major_is_a_release(self):
+        for version in ("1.0.1", "1.1.0", "2.0.0"):
+            self.assertEqual(job.releasing(f'version = "{version}"\n', "v1.0.0"), f"v{version}", version)
+
+    def test_versions_compare_as_numbers(self):
+        self.assertEqual(job.releasing('version = "0.4.10"\n', "v0.4.9"), "v0.4.10", "10 is past 9")
+
+    def test_a_release_with_nothing_accepted_passes(self):
+        rc, out, err = run_job(FakeGit(["v1.0.0"], baseline()), version="1.0.1", accepted=[], proofs=[])
+        self.assertEqual(rc, 0, out + err)
+
+    def test_proofs_released_earlier_are_not_entries(self):
+        self.assertEqual(job.released_proofs(json.dumps({"proofs": [moved("v1.0.0"), {"change": "x"}]}),
+                                             "v1.0.1", "v1.0.0"), [], "none released in v1.0.1")
+
+    def test_a_released_proof_is_an_entry_against_the_newest_tag(self):
+        got = job.released_proofs(json.dumps({"proofs": [moved()]}), "v1.0.1", "v1.0.0")
+        self.assertEqual(got, [{**moved(), "against": "v1.0.0"}], "against the tag the release follows")
+
+    def test_the_version_is_the_first_version_line(self):
+        cargo = '[workspace.package]\nversion = "1.2.0"\n[dependencies]\nx = { version = "9.0.0" }\n'
+        self.assertEqual(job.releasing(cargo, "v1.0.0"), "v1.2.0", "the package's, not a dependency's")
+
+
+class ReleaseFails(unittest.TestCase):
+    def test_a_release_that_keeps_the_entry_fails_and_names_the_edit(self):
+        rc, out, err = release_run(accepted=[entry()])
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"contract: v1.0.1 holds this change accepted against v1.0.0: move its entry from "
+                      f"{cd.ACCEPTED_PATH} to {job.PROOFS_PATH}, with \"released_in\": \"v1.0.1\" in place of "
+                      f"\"against\": {REMOVED}", out, out)
+        self.assertIn("problems: accepted problems/b: problem type removed", out, "still accepted against v1.0.0")
+
+    def test_each_kept_entry_is_named(self):
+        other = "breaking problems/c: problem type removed"
+        git = FakeGit(["v1.0.0"], baseline(problems=("a.md", "b.md", "c.md")))
+        rc, out, _ = run_job(git, problems=("a.md",), version="1.0.1",
+                             accepted=[entry(), entry(change=other)], proofs=[])
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.count("contract: v1.0.1 holds this change"), 2, out)
+
+    def test_a_proof_released_in_another_version_does_not_accept(self):
+        rc, out, _ = release_run(proofs=[moved("v1.0.2")])
+        self.assertEqual(rc, 1, out)
+        self.assertIn(REMOVED, out, "breaking: the proof is not of this release")
+
+    def test_a_released_proof_of_no_change_fails(self):
+        rc, out, _ = release_run(proofs=[moved(), moved(change="breaking problems/z: problem type removed")])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("accepts a change that is not there: breaking problems/z", out, out)
+
+    def test_a_proofs_file_without_a_list_decides_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, problems=("a.md",), version="1.0.1", accepted=[])
+            (root / job.PROOFS_PATH).write_text('{"proofs": {}}', encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = job.run(root, FakeGit(["v1.0.0"], baseline()))
+        self.assertEqual(rc, 2, out.getvalue())
+        self.assertIn("has no `proofs` list; nothing was decided", err.getvalue(), err.getvalue())
+
+    def test_an_entry_against_an_older_tag_is_stale_on_a_release_too(self):
+        rc, out, _ = release_run(accepted=[entry("v0.9.0")], proofs=[moved()])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("stale accepted change against v0.9.0", out, out)
+
+    def test_this_clones_proofs_file_reads(self):
+        text = (ROOT / job.PROOFS_PATH).read_text(encoding="utf-8")
+        self.assertIsInstance(job.released_proofs(text, "v99.0.0", "v98.0.0"), list, "the file parses")
+
+
+class ReleaseDocs(unittest.TestCase):
+    def test_the_stability_page_names_the_edit(self):
+        page = " ".join(STABILITY.read_text(encoding="utf-8").split())
+        self.assertIn('"released_in"', page, "the key the release edit writes")
+        self.assertIn("release pull request", page, "when it is made")
 
 
 if __name__ == "__main__":

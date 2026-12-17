@@ -361,6 +361,21 @@ procedure end to end with the binary
 purges a vCon, rotates, destroys the old master key, and then tries every
 key that still exists on the copy.
 
+A key also needs rotating when it nears its wrap limit. A tenant key or
+the master key that has wrapped 2^31 keys (2,147,483,648), half the 2^32
+NIST SP 800-38D allows, is warned about three ways: the server logs one
+warning line when the count crosses 2^31, naming the key's id and the
+command that rotates it; `check` lists it as a problem (the tenant's
+line for a tenant key, `master_key_problem` in the summary for the
+master key); and `GET /metrics` gives each count
+(`vcon_tenant_key_wraps`, `vcon_master_key_wraps`) and the number of keys
+past the warning (`vcon_keys_past_wrap_warning`), so an alert can fire
+on it. At 2^32 the key's writes are refused, with
+[`limit-reached`](@/problems/limit-reached.md) or
+[`master-key-limit`](@/problems/master-key-limit.md), until it is rotated
+with `rekey tenant` or `rekey master`. The count includes the wraps a
+server reserves ahead, 64 at a time.
+
 ## Open tenants and their keys
 
 A tenant's Store holds its tenant key and its catalog's key in locked

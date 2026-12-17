@@ -297,6 +297,16 @@ mod tests {
         );
         assert_eq!(tenant("vcon_purges_rotated_total"), Some(0), "{text}");
         assert_eq!(
+            tenant("vcon_tenant_key_wraps"),
+            Some(64),
+            "one block of wraps reserved for its two versions: {text}"
+        );
+        assert_eq!(
+            sample(&text, "vcon_keys_past_wrap_warning"),
+            Some(0),
+            "{text}"
+        );
+        assert_eq!(
             sample(&text, "vcon_metrics_tenants_unread"),
             Some(0),
             "{text}"

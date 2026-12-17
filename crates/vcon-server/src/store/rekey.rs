@@ -20,6 +20,12 @@ impl Store {
         if !rows.is_empty() && envelope::wrap_limit(after - 1) == WrapLimit::Refuse {
             return Err(StoreError::LimitReached);
         }
+        envelope::warn_on_crossing(
+            envelope::WrapKey::Tenant,
+            new.id(),
+            after - rows.len() as u64,
+            after,
+        );
         for row in &rows {
             let ctx = Context::Version {
                 tenant: self.tenant,

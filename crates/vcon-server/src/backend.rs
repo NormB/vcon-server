@@ -43,6 +43,15 @@ pub(crate) mod postgres;
 #[cfg(feature = "s3")]
 pub(crate) mod s3;
 
+/// What [`CatalogTx::reserve_wraps`] granted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reservation {
+    /// The wraps granted; 0 at the limit.
+    pub granted: u64,
+    /// The key's wraps counted, the granted ones included.
+    pub counted: u64,
+}
+
 /// A tenant's catalog row for a uuid, as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VconRow {
@@ -341,8 +350,14 @@ pub trait CatalogTx {
     /// inside the write transaction, which holds the tenant's one write
     /// order (a local catalog's immediate transaction, PostgreSQL's tenant
     /// lock), so two servers on one catalog never grant past `limit`
-    /// together. The wraps granted; 0 at the limit.
-    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError>;
+    /// together. The wraps granted (0 at the limit), and the key's count
+    /// with them.
+    fn reserve_wraps(
+        &mut self,
+        key: KeyId,
+        most: u64,
+        limit: u64,
+    ) -> Result<Reservation, StoreError>;
     /// Records that a write of `version` began, before its object is
     /// written: until the row that names the object is added, this
     /// pending row tells recovery the object is a write under way. `at` is

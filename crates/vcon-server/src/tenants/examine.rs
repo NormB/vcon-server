@@ -44,6 +44,8 @@ pub struct RegistryExamination {
     pub removed_since_master: u64,
     /// When the oldest of those removals was made.
     pub oldest_removed_since_master: Option<OffsetDateTime>,
+    /// The wraps counted against the master key.
+    pub master_key_wraps: u64,
 }
 
 /// Whether every tenant's data is under its current key, as `serve`
@@ -234,22 +236,29 @@ impl Tenants {
         let mut purges = crate::metrics::Purges::default();
         for row in rows {
             let key_since = from_nanos(row.key_since).ok_or(TenantError::Io)?;
-            let counted = self
-                .store(row.id)
-                .ok()
-                .and_then(|store| store.purge_counts(key_since).ok());
+            let counted = self.store(row.id).ok().and_then(|store| {
+                let (recorded, awaiting_rotation) = store.purge_counts(key_since).ok()?;
+                Some((recorded, awaiting_rotation, store.wraps_counted().ok()?))
+            });
             match counted {
-                Some((recorded, awaiting_rotation)) => {
+                Some((recorded, awaiting_rotation, key_wraps)) => {
                     purges.tenants.push(crate::metrics::TenantPurges {
                         tenant: row.id,
                         recorded,
                         awaiting_rotation,
+                        key_wraps,
                     });
                 }
                 None => purges.unread += 1,
             }
         }
+        purges.master_key_wraps = self.master_key_wraps()?;
         Ok(purges)
+    }
+
+    /// The wraps counted against the master key.
+    fn master_key_wraps(&self) -> Result<u64, TenantError> {
+        self.registry.snapshot()?.master_wraps(self.wrap.key_id())
     }
 
     /// The process's metrics, which every listener counts in.
@@ -327,6 +336,7 @@ impl Tenants {
             tenants,
             removed_since_master,
             oldest_removed_since_master,
+            master_key_wraps: self.master_key_wraps()?,
         };
         Ok(found)
     }

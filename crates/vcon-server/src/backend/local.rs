@@ -724,8 +724,14 @@ impl CatalogTx for LocalTx<'_> {
 
     /// Inside the catalog's one immediate transaction at a time, which
     /// holds the file's write lock from the read to the add.
-    fn reserve_wraps(&mut self, key: KeyId, most: u64, limit: u64) -> Result<u64, StoreError> {
-        let granted = limit.saturating_sub(self.wraps(key)?).min(most);
+    fn reserve_wraps(
+        &mut self,
+        key: KeyId,
+        most: u64,
+        limit: u64,
+    ) -> Result<crate::backend::Reservation, StoreError> {
+        let counted = self.wraps(key)?;
+        let granted = limit.saturating_sub(counted).min(most);
         if granted > 0 {
             let n = i64::try_from(granted).map_err(io)?;
             self.conn
@@ -736,7 +742,10 @@ impl CatalogTx for LocalTx<'_> {
                 )
                 .map_err(io)?;
         }
-        Ok(granted)
+        Ok(crate::backend::Reservation {
+            granted,
+            counted: counted + granted,
+        })
     }
 
     fn add_pending(&mut self, version: VersionId, at: i64) -> Result<(), StoreError> {

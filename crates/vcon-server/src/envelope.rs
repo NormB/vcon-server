@@ -413,6 +413,43 @@ pub fn wrap_limit(wraps: u64) -> WrapLimit {
     }
 }
 
+/// Which wrapping key a wrap-limit warning is about, and the command that
+/// rotates it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrapKey {
+    /// A tenant key: `rekey tenant`.
+    Tenant,
+    /// The master key: `rekey master`.
+    Master,
+}
+
+/// Logs the warning of a key whose count of wraps rose from `before` to
+/// `after`, if that rise crossed into [`WrapLimit::Warn`]: one line per
+/// key, since a count only rises and each rise is made under the one
+/// write order of its catalog or registry. Says whether it logged.
+pub fn warn_on_crossing(
+    which: WrapKey,
+    key: impl std::fmt::Display,
+    before: u64,
+    after: u64,
+) -> bool {
+    if wrap_limit(before) != WrapLimit::Allow || wrap_limit(after) == WrapLimit::Allow {
+        return false;
+    }
+    let (what, command) = match which {
+        WrapKey::Tenant => ("tenant", "rekey tenant"),
+        WrapKey::Master => ("master", "rekey master"),
+    };
+    tracing::warn!(
+        key = %key,
+        wraps = after,
+        limit = MAX_WRAPS,
+        "a {what} key has made half the wraps it may make; rotate it with `{command}` \
+         before it reaches the limit and writes are refused"
+    );
+    true
+}
+
 /// Decrypts `blob` into the start of `out` and returns the plaintext's
 /// length. `out` must hold the blob's ciphertext and tag.
 fn open_into(key: &[u8], ctx: &Context, blob: &[u8], out: &mut [u8]) -> Result<usize, OpenError> {
@@ -1011,6 +1048,29 @@ mod tests {
         ];
         for (wraps, expected) in cases {
             assert_eq!(wrap_limit(wraps), expected, "{wraps} wraps");
+        }
+    }
+
+    /// A rise logs the warning only when it starts below 2^31 and ends at
+    /// or past it; a key already past it, or still below, logs nothing.
+    #[test]
+    fn only_a_rise_into_the_warning_is_a_crossing() {
+        const HALF: u64 = 1 << 31;
+        for (before, after, crossed) in [
+            (0, 64, false),
+            (HALF - 65, HALF - 1, false),
+            (HALF - 64, HALF, true),
+            (HALF - 1, HALF, true),
+            (HALF - 1, HALF + 63, true),
+            (HALF, HALF + 64, false),
+            (HALF + 1, MAX_WRAPS, false),
+            (MAX_WRAPS, MAX_WRAPS, false),
+        ] {
+            assert_eq!(
+                warn_on_crossing(WrapKey::Tenant, "k", before, after),
+                crossed,
+                "{before} -> {after}"
+            );
         }
     }
 

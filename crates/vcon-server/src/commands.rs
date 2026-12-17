@@ -1239,12 +1239,16 @@ pub(crate) fn check(
             }),
         )?;
     }
+    let master_problem = wrap_problem("the master key", "rekey master", found.master_key_wraps);
+    total += usize::from(master_problem.is_some());
     line(
         out,
         &serde_json::json!({
             "tenants": found.tenants.len(),
             "removed_tenants_awaiting_master_rotation": found.removed_since_master,
             "oldest_removal_awaiting_master_rotation": time(found.oldest_removed_since_master),
+            "master_key_wraps": found.master_key_wraps,
+            "master_key_problem": master_problem,
             "problems": total,
         }),
     )?;
@@ -1276,6 +1280,25 @@ pub(crate) fn audit_problem(standing: Standing) -> Option<String> {
              and serve refuses its requests until a request finds it readable and whole"
                 .to_owned(),
         ),
+    }
+}
+
+/// `check`'s problem for a key (`what`) that has made `wraps` wraps: from
+/// half the limit on, the key needs rotating with `command`; at the limit,
+/// writes that need a wrap are refused until it is.
+pub(crate) fn wrap_problem(what: &str, command: &str, wraps: u64) -> Option<String> {
+    match crate::envelope::wrap_limit(wraps) {
+        crate::envelope::WrapLimit::Allow => None,
+        crate::envelope::WrapLimit::Warn => Some(format!(
+            "{what} has made {wraps} of the {} wraps it may make: rotate it with {command} \
+             before it reaches the limit and writes are refused",
+            crate::envelope::MAX_WRAPS
+        )),
+        crate::envelope::WrapLimit::Refuse => Some(format!(
+            "{what} has made the {} wraps it may make, and writes that need a new key are \
+             refused: rotate it with {command}",
+            crate::envelope::MAX_WRAPS
+        )),
     }
 }
 
@@ -1351,6 +1374,9 @@ pub fn problems(
             }
             for version in &store.damaged {
                 found.push(format!("version {version} is missing or does not open"));
+            }
+            if let Some(problem) = wrap_problem("its tenant key", "rekey tenant", store.key_wraps) {
+                found.push(problem);
             }
             if let Some(since) = store.oldest_due_since
                 && now - since > purge_interval
@@ -2121,6 +2147,7 @@ mod tests {
                 oldest_due_since: None,
                 purges_since_key: 4,
                 oldest_purge_since_key: Some(datetime!(2026-10-01 00:00 UTC)),
+                key_wraps: 64,
                 usage: Some(crate::limits::Usage {
                     bytes: 300,
                     versions: 3,
@@ -2132,6 +2159,57 @@ mod tests {
                     vcons: 2,
                 },
             }
+        }
+
+        /// A tenant key is a problem from half its wrap limit on: before
+        /// the refusal, so the operator rotates it while writes still work.
+        #[test]
+        fn a_tenant_key_from_half_its_wrap_limit_is_a_problem() {
+            let at = |key_wraps| {
+                problems(
+                    &tenant(
+                        Ok(Examination {
+                            key_wraps,
+                            ..sound()
+                        }),
+                        false,
+                    ),
+                    HOUR,
+                    NOW,
+                    true,
+                )
+            };
+            assert_eq!(at((1 << 31) - 1), Vec::<String>::new(), "one short of half");
+            let half = at(1 << 31);
+            assert_eq!(half.len(), 1, "half the limit: {half:?}");
+            assert!(
+                half[0].contains("its tenant key has made 2147483648 of the 4294967296"),
+                "the count and the limit: {half:?}"
+            );
+            assert!(half[0].contains("rekey tenant"), "the rotation: {half:?}");
+            let refused = at(1 << 32);
+            assert_eq!(refused.len(), 1, "the limit: {refused:?}");
+            assert!(
+                refused[0].contains("are refused: rotate it with rekey tenant"),
+                "the refusal: {refused:?}"
+            );
+            assert_eq!(at(u64::MAX).len(), 1, "past the limit, one problem");
+        }
+
+        #[test]
+        fn wrap_problem_names_the_key_and_its_command() {
+            assert_eq!(
+                wrap_problem("the master key", "rekey master", 0),
+                None,
+                "none made"
+            );
+            let problem =
+                wrap_problem("the master key", "rekey master", 3 << 30).expect("past half");
+            assert!(
+                problem.starts_with("the master key has made 3221225472 of"),
+                "{problem}"
+            );
+            assert!(problem.contains("rekey master"), "{problem}");
         }
 
         #[test]
@@ -2337,6 +2415,62 @@ mod tests {
                 ],
                 "one second past purge_interval is a stalled sweep"
             );
+        }
+
+        /// `check` names a tenant key and the master key past half their
+        /// wrap limits, counts each as a problem, and prints the master
+        /// key's count; nothing below half is a problem.
+        #[test]
+        fn check_names_keys_past_half_their_wrap_limit() {
+            let s = setup();
+            let id = s.create("acme");
+            let out = s.run(Command::Check).expect("nothing wrong");
+            assert_eq!(out[1]["master_key_wraps"], 1, "acme's key wrapped once");
+            assert_eq!(out[1]["master_key_problem"], Value::Null, "below half");
+            {
+                let tenants = s.tenants();
+                let tenant = TenantId::parse(&id).expect("id");
+                let store = tenants.store(tenant).expect("store");
+                store
+                    .conn_for_test()
+                    .execute(
+                        "INSERT INTO key_use (tenant_key_id, wraps) VALUES (?1, ?2)",
+                        rusqlite::params![tenants.tenant_key_id_for_test(tenant), 1_i64 << 31],
+                    )
+                    .expect("a count past half");
+                tenants
+                    .conn_for_test()
+                    .execute("UPDATE master_key_use SET wraps = ?1", [(1_i64 << 31) + 5])
+                    .expect("a count past half");
+            }
+            let mut printed = Vec::new();
+            let found = run(&s.config, &Command::Check, &mut printed);
+            assert!(
+                matches!(found, Err(CommandError::CheckFound(2))),
+                "two keys: {found:?}"
+            );
+            let lines: Vec<Value> = String::from_utf8(printed)
+                .expect("text")
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("json"))
+                .collect();
+            let tenant_problems = lines[0]["problems"].as_array().expect("a list");
+            assert_eq!(tenant_problems.len(), 1, "{tenant_problems:?}");
+            assert!(
+                tenant_problems[0]
+                    .as_str()
+                    .is_some_and(|p| p.contains("its tenant key has made 2147483648")),
+                "{tenant_problems:?}"
+            );
+            assert_eq!(lines[1]["master_key_wraps"], (1_u64 << 31) + 5, "the count");
+            assert!(
+                lines[1]["master_key_problem"]
+                    .as_str()
+                    .is_some_and(|p| p.contains("rekey master")),
+                "{}",
+                lines[1]
+            );
+            assert_eq!(lines[1]["problems"], 2, "both keys");
         }
 
         #[test]

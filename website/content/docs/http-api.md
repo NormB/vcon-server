@@ -708,7 +708,10 @@ minute. A health check that cannot be counted is answered as unhealthy.
 | `vcon_purges_total` | counter | `tenant` | the purges the tenant's audit log records: the purge sweep's, a delete's under a period of `0d`, and each version an erasure destroys |
 | `vcon_purges_rotated_total` | counter | `tenant` | those made before the tenant key's last rotation, which destroyed their copies |
 | `vcon_purges_awaiting_rotation` | gauge | `tenant` | those made since, whose copies stay readable on backups until the next `rekey tenant`: the `purges_awaiting_rotation` of [`check`](@/docs/command-line.md) |
+| `vcon_tenant_key_wraps` | gauge | `tenant` | the wraps counted against the tenant key, reserved ones included: from 2147483648 (2^31) the key needs rotating with `rekey tenant`, and at 4294967296 (2^32) its writes are refused |
 | `vcon_metrics_tenants_unread` | gauge | | the tenants whose catalog the reading could not open or read, such as one being removed, which have no purge lines |
+| `vcon_master_key_wraps` | gauge | | the wraps counted against the master key: from 2^31 it needs rotating with `rekey master`, and at 2^32 tenant creations and rotations are refused |
+| `vcon_keys_past_wrap_warning` | gauge | | the tenant keys and the master key with 2^31 or more wraps counted ([Operations](@/docs/operations.md#key-rotation)) |
 
 A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
 metric holds a uuid, a party or any content of a vCon.
