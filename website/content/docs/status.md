@@ -698,7 +698,7 @@ release holds yet. Release 0.5.0 does not have these:
   [the command line](@/docs/command-line.md#storage).
 - **Warnings.** `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
   `vcon_replace` answer what the vCon's draft asks with SHOULD that it does
-  not do, never refusing it. See
+  not do, when it leaves any of it out, never refusing it. See
   [warnings](@/docs/storing-vcons.md#warnings).
 - **The tenant settings `unversioned_vcons` and `unlisted_members`.** A
   vCon with no `vcon` member, and a 0.5.0 vCon with a member no draft

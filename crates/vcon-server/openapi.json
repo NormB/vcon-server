@@ -36,7 +36,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The same bytes are already current",
+            "description": "The same bytes are already current. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
@@ -44,17 +44,10 @@
                   "type": "string"
                 }
               }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Warnings"
-                }
-              }
             }
           },
           "201": {
-            "description": "Stored",
+            "description": "Stored. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
@@ -66,13 +59,6 @@
                 "description": "/vcons/{uuid}",
                 "schema": {
                   "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Warnings"
                 }
               }
             }
@@ -680,19 +666,12 @@
         ],
         "responses": {
           "200": {
-            "description": "Replaced",
+            "description": "Replaced. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
                 "schema": {
                   "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Warnings"
                 }
               }
             }
@@ -8469,7 +8448,7 @@
       },
       "Warnings": {
         "type": "object",
-        "description": "The answer to a store or a replace: what the vCon leaves out of what its draft asks with SHOULD, and each rule it breaks that the tenant's settings unversioned_vcons and unlisted_members relaxed. A warning is never a refusal. Nothing in it is the vCon's own text.",
+        "description": "The body of the answer to a store or a replace that has warnings: what the vCon leaves out of what its draft asks with SHOULD, and each rule it breaks that the tenant's settings unversioned_vcons and unlisted_members relaxed. A warning is never a refusal. Nothing in it is the vCon's own text.",
         "required": [
           "warnings"
         ],

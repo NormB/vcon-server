@@ -72,7 +72,7 @@ body before it stores it.
 ## Store it
 
 Send it with the write key. `-i` prints the answer's status line and
-headers before its body:
+headers:
 
 ```sh
 curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
@@ -83,19 +83,14 @@ curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
 
 ```text
 HTTP/2 201
-content-type: application/json
 location: /vcons/<uuid>
 etag: "<version>"
-content-length: 15
+content-length: 0
 date: <date>
-
-{"warnings":[]}
 ```
 
 `201 Created`: the server stored the vCon. `location` is its path, and
-`etag` names the version stored. The body lists the
-[warnings](@/docs/storing-vcons.md#warnings): what the vCon's draft asks
-with SHOULD that the vCon does not do. This one has none. A version is one stored body. Replacing
+`etag` names the version stored. A version is one stored body. Replacing
 the vCon later stores a new version.
 
 ## Store the same bytes again
@@ -112,12 +107,9 @@ curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
 
 ```text
 HTTP/2 200
-content-type: application/json
 etag: "<version>"
-content-length: 15
+content-length: 0
 date: <date>
-
-{"warnings":[]}
 ```
 
 So a producer can retry any `POST /vcons` without making a duplicate.

@@ -173,7 +173,7 @@ What the draft asks with SHOULD or SHOULD NOT is checked too, as far as the
 vCon alone shows it, and is never a refusal. `POST /vcons` and
 `PUT /vcons/{uuid}` answer, beside their status and headers, with a JSON
 body of the warnings, and the MCP tools `vcon_store` and `vcon_replace`
-with a `warnings` member:
+with a `warnings` member, when the vCon has any:
 
 ```json
 {
@@ -188,8 +188,10 @@ with a `warnings` member:
 }
 ```
 
-Each names the first place the vCon leaves the advice out. The list is
-empty for a vCon that follows all of it. Checked, for a 0.5.0 vCon:
+Each names the first place the vCon leaves the advice out. A vCon that
+follows all of it gets the answer it got before warnings were checked:
+no body, and no `warnings` member in the tools' results. Checked, for a
+0.5.0 vCon:
 
 | `rule` | What the draft asks |
 |---|---|

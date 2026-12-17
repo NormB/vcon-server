@@ -16,8 +16,8 @@ All notable changes to this project are recorded here. The format follows
     line](https://vcon-server.com/docs/command-line/#storage)
 - **Warnings: what the draft asks with SHOULD is checked, never refused.**
   - Effect: `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
-    `vcon_replace` answer `{"warnings": [...]}`, each with a JSON Pointer.
-  - Do: Log or show the warnings; a client may ignore the body.
+    `vcon_replace` add `{"warnings": [...]}` when there are any.
+  - Do: Log or show the warnings; with none, the answer is as before.
   - Docs: [Warnings](https://vcon-server.com/docs/storing-vcons/#warnings)
 - **Tenant settings `unversioned_vcons` and `unlisted_members`.**
   - Effect: Each is `refuse` while unset; `accept` relaxes its rule into

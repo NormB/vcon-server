@@ -47,9 +47,10 @@ release. Nothing stored changes, and no catalog moves.
   mark, and the schema of each draft requires both.
 - **A placeholder dialog of a consultative call that is not a `recording`
   or `incomplete` dialog is refused** (core-05 section 4.5).
-- **`POST /vcons` and `PUT /vcons/{uuid}` answer with a JSON body**, the
-  vCon's [warnings](@/docs/storing-vcons.md#warnings), where 0.5.0 sent
-  none. A client that ignores the body needs no change.
+- **`POST /vcons` and `PUT /vcons/{uuid}` answer with a JSON body** of
+  the vCon's [warnings](@/docs/storing-vcons.md#warnings) when it has
+  any, where 0.5.0 sent none. A vCon with none gets the answer 0.5.0
+  gave. A client that ignores the body needs no change.
 - **`vcon-server convert` sets `updated_at`** to the time of the
   conversion.
 

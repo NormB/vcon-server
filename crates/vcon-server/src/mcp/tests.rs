@@ -1969,6 +1969,47 @@ mod write {
         format!("https://vcon-server.com/problems/{name}")
     }
 
+    /// vcon_store and vcon_replace add `warnings` only for a vCon that has
+    /// some, as POST and PUT answer a body only then.
+    #[tokio::test]
+    async fn the_write_tools_name_warnings_only_when_there_are_some() {
+        let s = server().await;
+        let all = s.key(&[Scope::Read, Scope::Write]);
+        let (made, error) = tool(&s, &all, "vcon_store", json!({"vcon": vcon(A, "one")})).await;
+        assert!(!error, "{made}");
+        assert!(
+            made.get("warnings").is_none(),
+            "a vCon with no warnings: no warnings member: {made}"
+        );
+        // A version 4 uuid, where the draft asks for version 8.
+        let v4 = "01a07da8-c2bb-43e5-b9a2-279e0d16bc47";
+        let bare = json!({
+            "vcon": "0.5.0",
+            "uuid": v4,
+            "created_at": "2026-10-23T12:00:00Z",
+            "parties": [],
+        })
+        .to_string();
+        let (made, error) = tool(&s, &all, "vcon_store", json!({"vcon": bare})).await;
+        assert!(!error, "{made}");
+        assert_eq!(
+            made["warnings"][0]["rule"], "4.1.2-should-v8",
+            "a 0.5.0 vCon with a version 4 uuid is stored with that warning: {made}"
+        );
+        let (replaced, error) = tool(
+            &s,
+            &all,
+            "vcon_replace",
+            json!({"uuid": v4, "version": made["version"], "vcon": bare.replace("10-23", "10-24")}),
+        )
+        .await;
+        assert!(!error, "{replaced}");
+        assert_eq!(
+            replaced["warnings"], made["warnings"],
+            "vcon_replace names the same warning: {replaced}"
+        );
+    }
+
     #[tokio::test]
     async fn each_write_tool_leaves_the_records_its_route_leaves() {
         let s = server().await;

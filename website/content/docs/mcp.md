@@ -137,7 +137,7 @@ The limits are set in the [configuration](@/docs/configuration.md).
 
 ### `vcon_store`
 
-Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version. warnings lists what the vCon's draft asks with SHOULD that it does not do, and the relaxed rules it breaks.
+Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version. warnings, present only when there are any, lists what the vCon's draft asks with SHOULD that it does not do, and the relaxed rules it breaks.
 
 Scope: write. Hints: idempotent.
 
@@ -329,7 +329,7 @@ A call and its result, from a test server:
 
 ### `vcon_replace`
 
-Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid, the new version id and warnings, as vcon_store gives them. The replaced version is kept for legal reads.
+Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid, the new version id and any warnings, as vcon_store gives them. The replaced version is kept for legal reads.
 
 Scope: write. Hints: none.
 
