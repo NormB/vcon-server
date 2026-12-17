@@ -69,6 +69,13 @@ const DISAGREEMENTS: &[(&str, &str, Side)] = &[
         Side::ReaderOnly,
     ),
     (
+        "4.5.4-channels",
+        "the channels of a recording are read from the bytes of its inline body, and the \
+         model holds no content's bytes: inline content is the reader's (Rules.lean, its \
+         preamble)",
+        Side::ReaderOnly,
+    ),
+    (
         "4.5-consultation",
         "not stated in the model yet: the model's proof that the migration keeps every rule \
          (MigrateProof.lean) would have to cover the dialogs of a consultation session, \

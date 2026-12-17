@@ -20,6 +20,10 @@ const HASH: &str = "sha512-AA";
 /// The value of a patch that takes a member away.
 const ABSENT: &str = "<absent>";
 
+/// A WAV file's header, of one and of two channels, in base64url.
+const WAV_ONE: &str = "UklGRgAAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAAEABAA";
+const WAV_TWO: &str = "UklGRgAAAABXQVZFZm10IBAAAAABAAIAQB8AAAB9AAAEABAA";
+
 fn supported() -> BTreeSet<String> {
     BTreeSet::from(["x-supported".to_owned()])
 }
@@ -282,6 +286,14 @@ fn shared(version: Version) -> Vec<(&'static str, &'static str, Value)> {
             id("4.5.4-range", "4.3.4-range"),
             "/dialog/0/parties",
             dialog(json!({"type": "recording", "parties": [0, [1, 2]]})),
+        ),
+        (
+            id("4.5.4-channels", "4.3.4-channels"),
+            "/dialog/0/parties",
+            dialog(json!({
+                "type": "recording", "parties": [0], "mediatype": "audio/x-wav",
+                "body": WAV_TWO, "encoding": "base64url"
+            })),
         ),
         (
             id("4.5.5-inline", "4.3.8-inline"),
@@ -1589,6 +1601,21 @@ fn every_advice_has_a_vcon_that_does_not_follow_it() {
             recording(json!({"parties": ABSENT})),
         ),
         (
+            "4.5.4-should-single-channel",
+            "/dialog/0/parties",
+            recording(json!({
+                "parties": [[0, 1]], "url": ABSENT, "content_hash": ABSENT,
+                "body": WAV_ONE, "encoding": "base64url"
+            })),
+        ),
+        (
+            "4.5.4-channels-unread",
+            "/dialog/0/body",
+            recording(json!({
+                "url": ABSENT, "content_hash": ABSENT, "body": "aGVsbG8", "encoding": "base64url"
+            })),
+        ),
+        (
             "4.5.5-should-mediatype",
             "/dialog/0/mediatype",
             recording(json!({"mediatype": "audio/flac"})),
@@ -1693,5 +1720,18 @@ fn a_relaxed_rule_is_a_warning_and_advice_never_refuses() {
         rules,
         ["4.1.3-members", "4.2.1-should-start"],
         "the relaxed rule first, then the advice, each once"
+    );
+}
+
+#[test]
+fn a_tel_parameter_with_a_wide_character_is_advised_not_a_panic() {
+    use super::advise;
+    let mut v = advised();
+    // The 14th byte of the parameter is inside a three-byte character.
+    v["parties"][0]["tel"] = json!("5550101;abcdefghijkl\u{800}x");
+    let found = advise(&object(v), Version::V0_5_0, &supported());
+    assert!(
+        found.iter().any(|w| w.rule == "4.4.1-should-tel"),
+        "a local number with no phone-context is advised: {found:?}"
     );
 }

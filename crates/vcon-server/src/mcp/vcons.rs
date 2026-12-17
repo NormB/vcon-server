@@ -181,7 +181,7 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             }
             None => vcon::rules::Allow::default(),
         };
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
+        let (mut found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
@@ -191,9 +191,10 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             .tenant_limits(tenant)
             .await
             .map_err(Outcome::Refused)?;
-        api::check_stored(&server.app, limits, body.clone(), &found)
+        let warnings = api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
+        found.warnings.extend(warnings);
         // Store records its own outcome; the inspection comes back for the
         // result.
         let (made, found) = api::blocking(move || {
@@ -252,7 +253,7 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             }
             None => vcon::rules::Allow::default(),
         };
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
+        let (mut found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         if found.uuid != uuid {
@@ -265,9 +266,10 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             .tenant_limits(tenant)
             .await
             .map_err(Outcome::Refused)?;
-        api::check_stored(&server.app, limits, body.clone(), &found)
+        let warnings = api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
+        found.warnings.extend(warnings);
         let (replaced, found) = api::blocking(move || {
             let replaced =
                 at.store

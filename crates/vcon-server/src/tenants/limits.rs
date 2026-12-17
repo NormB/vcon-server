@@ -39,7 +39,8 @@ impl Tenants {
 
     /// Every tenant's limits as the registry holds them, and which
     /// tenants' settings `consent_required`, `analysis_sources`,
-    /// `voice_metadata` and `encrypted_vcons` are away from their defaults,
+    /// `voice_metadata`, `url_fetch` and `encrypted_vcons` are away from
+    /// their defaults,
     /// in one snapshot.
     fn read_limits(&self) -> Result<HashMap<TenantId, TenantLimits>, TenantError> {
         let mut tx = self.registry.snapshot()?;
@@ -68,6 +69,7 @@ impl Tenants {
             let required = stored.is_none_or(|settings| settings.consent_required());
             let sources = stored.map_or(Rule::Require, |settings| settings.analysis_sources());
             let voice = stored.map_or(Rule::Require, |settings| settings.voice_metadata());
+            let fetch = stored.map_or(Rule::Require, |settings| settings.url_fetch());
             let encrypted = stored.map_or(EncryptedVcons::Refuse, |settings| {
                 settings.encrypted_vcons()
             });
@@ -79,6 +81,9 @@ impl Tenants {
             }
             if voice != Rule::Off {
                 table.entry(tenant).or_default().voice_metadata = voice;
+            }
+            if fetch != Rule::Off {
+                table.entry(tenant).or_default().url_fetch = fetch;
             }
             if encrypted != EncryptedVcons::Auto {
                 table.entry(tenant).or_default().encrypted_vcons = encrypted;

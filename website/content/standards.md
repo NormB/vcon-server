@@ -6,8 +6,8 @@ template = "page.html"
 
 | Specification | Where it applies |
 |---|---|
-| [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) | The vCon format, syntax `0.5.0`. From release 0.5.0, a vCon that says `"vcon": "0.5.0"` is held to every MUST of sections 2 and 4 for an unsigned vCon: the top-level members, sessions, events, parties, dialogs, attachments and analyses, redacted strings and segments, every date, index, media type, content hash and URL ([what is checked](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)); from release 0.6.0 that is 121 rules, among them `vcon` itself and the members no draft defines, and what it asks with SHOULD is answered as warnings. All but eight of the rules are also stated in a [Lean model](@/docs/formal-model.md) that a test compares the reader with. A reference to a redacted string that has an entry is not shown, matched or exported as text of the conversation. A `content_hash` beside an inline `body` is compared with it; the file at a `url` is not fetched. The `vcon` library writes this syntax. Release 0.4.27 checks the three forms, `uuid`, `created_at` and `critical` only. [How far draft -05 is followed](#how-far-draft-05-is-followed) lists what is followed and what is not. |
-| [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) | The vCon format, syntax `0.4.0`. From release 0.5.0, a vCon that says `"vcon": "0.4.0"` is held to every MUST of that draft for an unsigned vCon, 70 rules from release 0.6.0. A vCon with no `vcon` member is refused from release 0.6.0 unless its tenant's setting `unversioned_vcons` is `accept`; then, as in 0.5.0, it is stored when it keeps the rules of either draft. The draft's own examples are the `vcon` crate's test fixtures. `must_support`, `critical`'s name before syntax 0.4.0, is read too. |
+| [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) | The vCon format, syntax `0.5.0`. From release 0.5.0, a vCon that says `"vcon": "0.5.0"` is held to every MUST of sections 2 and 4 for an unsigned vCon: the top-level members, sessions, events, parties, dialogs, attachments and analyses, redacted strings and segments, every date, index, media type, content hash and URL ([what is checked](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)); from release 0.6.0 that is 122 rules, among them `vcon` itself and the members no draft defines, and what it asks with SHOULD is answered as warnings. All but nine of the rules are also stated in a [Lean model](@/docs/formal-model.md) that a test compares the reader with. A reference to a redacted string that has an entry is not shown, matched or exported as text of the conversation. A `content_hash` beside an inline `body` is compared with it; the file at a `url` is not fetched. The `vcon` library writes this syntax. Release 0.4.27 checks the three forms, `uuid`, `created_at` and `critical` only. [How far draft -05 is followed](#how-far-draft-05-is-followed) lists what is followed and what is not. |
+| [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) | The vCon format, syntax `0.4.0`. From release 0.5.0, a vCon that says `"vcon": "0.4.0"` is held to every MUST of that draft for an unsigned vCon, 71 rules from release 0.6.0. A vCon with no `vcon` member is refused from release 0.6.0 unless its tenant's setting `unversioned_vcons` is `accept`; then, as in 0.5.0, it is stored when it keeps the rules of either draft. The draft's own examples are the `vcon` crate's test fixtures. `must_support`, `critical`'s name before syntax 0.4.0, is read too. |
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) JWS | Signed vCons, in general JSON serialization: the payload is read for the vCon's uuid, and each signature's members and headers are checked by the rules of the vCon's version: section 6.2 of [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) for `0.5.0` (`alg` present and not `none`, `x5c` or `x5u` in `header`, no parameter in both headers) and section 5.2 of draft -04 for `0.4.0`; see [storing vCons](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon). A signature is verified only when `signatures.require` is set: `RS256`, `ES256`, `ES384` and `EdDSA` against the keys of `signatures.trusted_keys` (JWK Set, RFC 7517; `RSA` of 2048 to 8192 bits, `EC` on `P-256` and `P-384`, `OKP` on `Ed25519`, RFC 7518 and RFC 8037), with `alg` in either header as draft-ietf-vcon-vcon-core-05 section 6.2.2 allows. |
 | [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) JWE | Encrypted vCons, in general JSON serialization: stored as received; the uuid is read from the unprotected header, with or without its hyphens, and the members and the place of `alg` and `enc` are checked as section 6.3 of draft -05 writes them: `enc` in the protected header or the unprotected object, `iv`, `ciphertext` and `tag` present, a recipient's `header` and `encrypted_key` optional, and no parameter in more than one header. The version of the vCon inside cannot be read, so every encrypted vCon is held to draft -05. Nothing is decrypted; whether one is stored at all is the tenant's setting `encrypted_vcons`. See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons). |
 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) gzip | Gzipped bodies, inflated within `limits.inflated` for checking only; stored as received. |
@@ -72,12 +72,14 @@ where the row says so, or names no release. Section numbers are those of -05.
 | A placeholder dialog of a consultative call is a `recording` or an `incomplete` dialog | 4.5 | the reader, at every store, from release 0.6.0: a dialog with no content in the session a `consultation-start` or `consultative-transfer` event names |
 | An attachment has `start` and an analysis has `type` | 4.6.2, 4.7.1 | the reader, at every store, in both drafts, from release 0.6.0 |
 | What the draft asks with SHOULD and SHOULD NOT, as far as the vCon shows it: the members that should be present, the values that should be one of a list, a version 8 `uuid`, a Session Object for each role of a transfer, the time of a `channel-contributors` event, and the headers of a signed or encrypted vCon | 4 to 6.4 | the reader, from release 0.6.0: never refused, answered as [warnings](@/docs/storing-vcons.md#warnings) in the body of `POST /vcons` and `PUT /vcons/{uuid}` |
+| A recording of two channels or more has a `parties` of one entry per channel | 4.5.4 | the reader, at every store, from release 0.6.0: the channels of an inline `base64url` body in WAV, FLAC, Ogg Opus, Ogg Vorbis or MP3 are counted from its header, and so are those of a file fetched for `url_fetch`; a recording in another format gets the warning `4.5.4-channels-unread`, since its channels cannot be counted without a decoder for it |
+| The file at a `url` is the one its `content_hash` names, and a dialog or an attachment has `mediatype` where the file's HTTPS answer has no `Content-Type` | 2.4, 4.5.5, 4.6.6, 6.1 | the server, from release 0.6.0, for a tenant whose setting [`url_fetch`](@/docs/storing-vcons.md#files-at-a-url) is `require`: each file is fetched over HTTPS from the hosts the operator lists and checked before the vCon is stored. Fetching reaches out of the server to hosts the vCon names, so it is the tenant's and the operator's choice and off while unset; then a `content_hash` beside a `url` is checked for its form only. A `content_hash` beside an inline `body` is compared with it under `base64url` and `none`; a body under `json` has no bytes the draft names |
 | `updated_at` is set when a vCon is modified | 4.1.6 | `vcon-server convert`, from release 0.6.0; `vcon::migrate` is a pure function and leaves the member to its caller |
 | A redaction `type` that is not known is UNSPECIFIED | 4.8.2 | the `vcon` library, the masked view, exports, the console and the terminal UI |
-| The rules are stated a second time, apart from the reader | 2, 4 | the [Lean model](@/docs/formal-model.md) states 113 of the reader's 121 rules of 0.5.0 from release 0.6.0 (of 115 in release 0.5.0), and the two agree on about 6,900 vCons; release 0.4.27 has 74 |
+| The rules are stated a second time, apart from the reader | 2, 4 | the [Lean model](@/docs/formal-model.md) states 113 of the reader's 122 rules of 0.5.0 from release 0.6.0 (of 115 in release 0.5.0), and the two agree on about 6,900 vCons; release 0.4.27 has 74 |
 
 The server refuses every invalid vector of the
-[conformance suite](@/docs/conformance.md) for -05, 165 vCons valid and
+[conformance suite](@/docs/conformance.md) for -05, 173 vCons valid and
 invalid from release 0.6.0 (151 in release 0.5.0).
 
 ### Not followed yet
@@ -91,10 +93,6 @@ invalid from release 0.6.0 (151 in release 0.5.0).
   earlier release, or one of 0.4.0, stays as it was stored and is returned
   so; `vcon-server convert` prints the 0.5.0 syntax of a 0.4.0 vCon in a
   file and changes nothing stored.
-- **The file at a `url` is not fetched,** so its `content_hash` is checked
-  for its form only (2.4). A `content_hash` beside an inline `body` is
-  compared with it under `base64url` and `none`; a body under `json` is
-  not compared.
 - **The server redacts no string.** String redaction is the `vcon`
   crate's writer's; the server writes into a vCon only when it erases a
   party.
@@ -114,11 +112,6 @@ reader or done by the writer.
 
 MUST:
 
-- **The channels of a recording** (4.5.4): `parties` is not compared with
-  the number of channels in the file, since no media is decoded.
-- **`mediatype` when the file's HTTPS response has no Content-Type**
-  (4.5.5, 4.6.6), **and the integrity of a file at a `url`** (2.4, 6.1):
-  no `url` is fetched.
 - **The unredacted vCon is encrypted and its URL restricted** (4.1.8, 6):
   that vCon is elsewhere.
 - **Signed first, then encrypted** (6.3): the writer does so; a stored

@@ -94,6 +94,10 @@ pub struct Config {
     /// The `[signatures]` table: the keys whose signatures count, and
     /// whether a signed vCon needs one.
     pub signatures: SignatureSettings,
+    /// The `[url_fetch]` table: where and how much the server fetches of
+    /// the files a vCon refers to by `url`, for a tenant whose `url_fetch`
+    /// is `require`; nothing unless `url_fetch.hosts` lists a host.
+    pub url_fetch: crate::fetch::Settings,
     /// Whether the operator has read the notice on recording law
     /// (`recording_law.acknowledged`); false unless configured, and a start
     /// then logs [`crate::recording_law::notice`]. It changes nothing else.
@@ -133,6 +137,38 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
     Ok(SignatureSettings {
         trusted_keys: raw.trusted_keys,
         require,
+    })
+}
+
+/// The `[url_fetch]` table, checked: each host is a lower-case DNS name or
+/// `*.` and one, and each number is more than zero.
+fn url_fetch(raw: RawUrlFetch) -> Result<crate::fetch::Settings, ConfigError> {
+    let hosts = raw.hosts.unwrap_or_default();
+    if let Some(bad) = hosts
+        .iter()
+        .find(|host| !crate::fetch::is_host_pattern(host))
+    {
+        return Err(ConfigError(format!(
+            "url_fetch.hosts: {bad:?} is not a host name in lower case, or *. and one"
+        )));
+    }
+    let max_files = match raw.max_files {
+        None => crate::fetch::MAX_FILES,
+        Some(files) => usize::try_from(positive("url_fetch.max_files", files)?)
+            .map_err(|_| ConfigError("url_fetch.max_files is too large".to_owned()))?,
+    };
+    Ok(crate::fetch::Settings {
+        hosts,
+        max_bytes: match raw.max_bytes {
+            None => crate::fetch::MAX_BYTES,
+            Some(bytes) => positive("url_fetch.max_bytes", bytes)?,
+        },
+        timeout: seconds(
+            "url_fetch.timeout_seconds",
+            raw.timeout_seconds,
+            crate::fetch::TIMEOUT,
+        )?,
+        max_files,
     })
 }
 
@@ -500,6 +536,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "key_wrap",
     "audit",
     "signatures",
+    "url_fetch",
     "recording_law",
 ];
 
@@ -575,6 +612,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     answers_fit(&search, &mcp)?;
     let audit = audit(raw.audit, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
+    let url_fetch = url_fetch(raw.url_fetch)?;
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -616,6 +654,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         key_wrap: key_wrap(raw.key_wrap)?,
         audit,
         signatures,
+        url_fetch,
         recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
     })
 }
@@ -1454,7 +1493,19 @@ struct Raw {
     #[serde(default)]
     signatures: RawSignatures,
     #[serde(default)]
+    url_fetch: RawUrlFetch,
+    #[serde(default)]
     recording_law: RawRecordingLaw,
+}
+
+/// The `[url_fetch]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawUrlFetch {
+    hosts: Option<Vec<String>>,
+    max_bytes: Option<u64>,
+    timeout_seconds: Option<u64>,
+    max_files: Option<u64>,
 }
 
 /// The `[recording_law]` table as written.
@@ -1792,6 +1843,12 @@ file = "/var/log/vcon-server/anchor.log"
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
 require = true
 
+[url_fetch]
+hosts = ["media.example.com", "*.recordings.example.net"]
+max_bytes = 1048576
+timeout_seconds = 5
+max_files = 4
+
 [recording_law]
 acknowledged = true
 
@@ -2025,6 +2082,15 @@ lock_timeout = 20
                 signatures: SignatureSettings {
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
                     require: true,
+                },
+                url_fetch: crate::fetch::Settings {
+                    hosts: vec![
+                        "media.example.com".to_owned(),
+                        "*.recordings.example.net".to_owned(),
+                    ],
+                    max_bytes: 1 << 20,
+                    timeout: Duration::from_secs(5),
+                    max_files: 4,
                 },
                 recording_law_acknowledged: true,
             }),
@@ -3985,6 +4051,22 @@ key = "/etc/vcon-server/key.pem"
                 "signatures.require",
                 full.signatures.require != least.signatures.require,
             ),
+            (
+                "url_fetch.hosts",
+                full.url_fetch.hosts != least.url_fetch.hosts,
+            ),
+            (
+                "url_fetch.max_bytes",
+                full.url_fetch.max_bytes != least.url_fetch.max_bytes,
+            ),
+            (
+                "url_fetch.timeout_seconds",
+                full.url_fetch.timeout != least.url_fetch.timeout,
+            ),
+            (
+                "url_fetch.max_files",
+                full.url_fetch.max_files != least.url_fetch.max_files,
+            ),
         ] {
             assert!(
                 differs,
@@ -4924,7 +5006,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 93, "{all:?}");
+            assert_eq!(all.len(), 97, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -4999,6 +5081,15 @@ key = "/etc/vcon-server/key.pem"
                     "none".to_owned()
                 }
                 "signatures.require" => format!("`{}`", defaults.signatures.require),
+                "url_fetch.hosts" => {
+                    assert!(defaults.url_fetch.hosts.is_empty(), "the page says none");
+                    "none".to_owned()
+                }
+                "url_fetch.max_bytes" => format!("`{}`", defaults.url_fetch.max_bytes),
+                "url_fetch.timeout_seconds" => {
+                    format!("`{}`", defaults.url_fetch.timeout.as_secs())
+                }
+                "url_fetch.max_files" => format!("`{}`", defaults.url_fetch.max_files),
                 "recording_law.acknowledged" => {
                     format!("`{}`", defaults.recording_law_acknowledged)
                 }
@@ -5936,7 +6027,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 93, "FULL sets 93 keys: {keys:?}");
+            assert_eq!(keys.len(), 97, "FULL sets 97 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

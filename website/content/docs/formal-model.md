@@ -271,14 +271,17 @@ The test's table `DISAGREEMENTS` lists what is left, each with the reason,
 and the test fails when the two differ on anything the table does not
 list:
 
-- **Eight rules the reader has and the model does not.** Two are on
+- **Nine rules the reader has and the model does not.** Two are on
   `must_support`, the name `critical` had before 0.4.0: that it is an array
   of Strings, and that the reader supports every extension it names. -05
   has no such member, so the model does not read it. The reader reads it as
   `critical` on purpose, which is stricter than the draft. Two are rules on
   the characters of a name, which the model leaves to the reader: an
   extension name is a token (`4.1.3-names`), and a member no draft defines
-  has no upper-case letter in its name (`2.5-member-name`). Four are not stated in the
+  has no upper-case letter in its name (`2.5-member-name`). One reads the
+  bytes of content, which the model does not hold: the channels of a
+  recording, counted from the header of its inline body
+  (`4.5.4-channels`). Four are not stated in the
   model yet, from release 0.6.0, because its proof that the migration keeps
   every rule would have to cover them: a consultative call's placeholder
   dialog (`4.5-consultation`), an attachment's `start` (`4.6.2-start`), an

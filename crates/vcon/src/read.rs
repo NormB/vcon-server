@@ -14,6 +14,7 @@
 //!     form: vcon::Form::Unsigned,
 //!     gzip: false,
 //!     uuid: "01a07da8-c2bb-83e5-b9a2-279e0d16bc46".parse().unwrap(),
+//!     version: vcon::rules::Version::V0_5_0,
 //!     warnings: Vec::new(),
 //! };
 //! ```
@@ -94,6 +95,9 @@ pub struct Inspection {
     /// Its uuid: from the vCon itself, from the innermost signed payload, or
     /// from the unprotected header of an encrypted vCon.
     pub uuid: Uuid,
+    /// The version whose rules the vCon keeps: of the vCon inside a signed
+    /// one, and 0.5.0 for an encrypted one, which cannot be read.
+    pub version: Version,
     /// What the vCon leaves out of what its draft asks with SHOULD, and the
     /// rules it breaks that the caller relaxed ([`crate::rules::Checked`]),
     /// with the advice on the headers of a signed or encrypted 0.5.0 vCon
@@ -196,6 +200,7 @@ pub fn inspect_allowing(
         form,
         gzip,
         uuid,
+        version,
         warnings,
     })
 }
@@ -326,6 +331,25 @@ pub fn voice(body: &[u8], limits: &Limits) -> Result<Voice, Rejection> {
     judged(body, limits, Voice::Unreadable, voice::voice_of)
 }
 
+/// Reads `body`, a vCon [`inspect`] has accepted as `version`
+/// ([`Inspection::version`]), within the same `limits`, and lists the
+/// files it refers to by `url` ([`crate::external::references`]): of
+/// the unsigned vCon, or of the vCon inside the innermost layer of a
+/// signed one. `None` for an encrypted vCon, which cannot be read.
+///
+/// # Errors
+///
+/// The [`Rejection`] [`sourcing`] gives.
+pub fn references(
+    body: &[u8],
+    limits: &Limits,
+    version: Version,
+) -> Result<Option<Vec<crate::external::Reference>>, Rejection> {
+    judged(body, limits, None, |vcon| {
+        Some(crate::external::references(vcon, version))
+    })
+}
+
 /// Reads `body` as `inspect` does and gives what `judge` says of the
 /// unsigned vCon, or of the innermost one of a signed vCon, or
 /// `unreadable` for an encrypted one.
@@ -333,7 +357,7 @@ fn judged<T>(
     body: &[u8],
     limits: &Limits,
     unreadable: T,
-    judge: fn(&serde_json::Map<String, serde_json::Value>) -> T,
+    judge: impl Fn(&serde_json::Map<String, serde_json::Value>) -> T,
 ) -> Result<T, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, None, limits.inflated)?;
     let mut budget = limits.inflated;

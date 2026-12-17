@@ -289,6 +289,14 @@ its section.
 | `consultation-placeholder-text` | 4.5 | MUST | refused, `bad-dialog` |
 | `attachment-without-start` | 4.6.2 | MUST | refused, `bad-attachment` |
 | `analysis-without-type` | 4.7.1 | MUST | refused, `bad-analysis` |
+| `unsigned-recording-wav-two-channels` | 4.5.4 | MUST | stored |
+| `recording-wav-two-channels-one-entry` | 4.5.4 | MUST | refused, `bad-dialog` |
+| `unsigned-recording-flac-two-channels` | 4.5.4 | MUST | stored |
+| `recording-flac-two-channels-one-entry` | 4.5.4 | MUST | refused, `bad-dialog` |
+| `unsigned-recording-opus-two-channels` | 4.5.4 | MUST | stored |
+| `recording-opus-two-channels-one-entry` | 4.5.4 | MUST | refused, `bad-dialog` |
+| `unsigned-recording-mp3-two-channels` | 4.5.4 | MUST | stored |
+| `recording-mp3-two-channels-one-entry` | 4.5.4 | MUST | refused, `bad-dialog` |
 
 Four vectors test a SHOULD that this suite refuses: `no-form`,
 `signed-header-uuid-mismatch`, `encrypted-without-uuid` and

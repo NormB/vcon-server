@@ -25,9 +25,25 @@ All notable changes to this project are recorded here. The format follows
   - Do: Set one with `PUT /tenant/settings` while producers catch up.
   - Docs: [Tenant
     administration](https://vcon-server.com/docs/tenant-administration/)
-- **14 more conformance vectors in `conformance/core-05/`, 165 in all.**
+- **Tenant setting `url_fetch` and the `[url_fetch]` table: files at a
+  `url` are checked.**
+  - Effect: At `require`, each file is fetched from the listed hosts and
+    held to its `content_hash`, its media type and its channels.
+  - Do: List hosts in `url_fetch.hosts`, then set `url_fetch` for the
+    tenant; failures are `url-unfetched`.
+  - Docs: [Files at a
+    url](https://vcon-server.com/docs/storing-vcons/#files-at-a-url)
+- **`vcon::media` reads the channels of a recording; `vcon::external`
+  checks a fetched file.**
+  - Effect: WAV, FLAC, Ogg Opus, Ogg Vorbis and MP3 headers are read;
+    `Reference::check` holds fetched bytes to the draft's rules.
+  - Do: Call `read::references`, fetch each URL, then `check` it.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#relaxed-rules-and-warnings)
+- **22 more conformance vectors in `conformance/core-05/`, 173 in all.**
   - Effect: They test `vcon`, members no draft defines, extension names,
-    placeholders, attachment `start`, analysis `type` and a SHOULD.
+    placeholders, attachment `start`, analysis `type`, channels and a
+    SHOULD.
   - Do: Run them against your reader; suite core-04 runs with
     `unversioned_vcons` at `accept`.
   - Docs: [Conformance
@@ -60,6 +76,25 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `bad-attachment` and `bad-analysis`; neither member is marked
     optional, and each draft's schema requires both.
   - Do: Write both members.
+- **Breaking: `encrypted-refused` may name `url_fetch` in `unchecked`.**
+  - Effect: A tenant fetching files at a `url` refuses an encrypted vCon,
+    which hides them, under `encrypted_vcons` at `auto`.
+  - Do: Read `unchecked` as a list that may hold `url_fetch`.
+  - Docs: [Encrypted
+    vCons](https://vcon-server.com/docs/storing-vcons/#encrypted-vcons)
+- **`Contract` accepts an intended break of a response.**
+  - Effect: An entry with `"intended": "response"` in
+    `contract/accepted.json` names one place of a response body and its
+    change, with no proof.
+  - Do: Use it only for a release that breaks clients on purpose.
+  - Docs: [Stability](https://vcon-server.com/docs/stability/)
+- **Breaking: a recording of two channels or more needs one `parties` entry
+  per channel.**
+  - Effect: `bad-dialog`, rule `4.5.4-channels`, counted from the header
+    of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or MP3 body.
+  - Do: Write an entry, or `null`, for each channel.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#the-rules-of-the-vcon-s-draft)
 - **Breaking: a consultative call's placeholder dialog is `recording` or
   `incomplete`.**
   - Effect: `bad-dialog`, rule `4.5-consultation`, for a dialog with no

@@ -533,6 +533,15 @@ pub(super) static RULES: &[Rule] = &[
         |v| c::refs(v, "dialog", "parties", Shape::Channels, "parties"),
     ),
     Rule::new(
+        "4.5.4-channels",
+        Kind::Dialog,
+        "A recording of two or more channels has parties: an array of one entry per \
+         channel. The channels are counted from the header of an inline base64url body \
+         in WAV, FLAC, Ogg Opus, Ogg Vorbis or MP3. Stricter reading: such a recording \
+         with no parties breaks the rule.",
+        c::recording_channels,
+    ),
+    Rule::new(
         "4.5.1-table5-x",
         Kind::Dialog,
         "An incomplete dialog has none of mediatype, filename, body, encoding, url, \
@@ -890,6 +899,21 @@ pub(super) static ADVICE: &[Rule] = &[
         Kind::Dialog,
         "A recording or text dialog's parties SHOULD be present.",
         |v| c::should_dialog_have(v, &["recording", "text"], "parties"),
+    ),
+    Rule::new(
+        "4.5.4-should-single-channel",
+        Kind::Dialog,
+        "A single-channel recording's parties SHOULD be an index of parties or an array \
+         of indices, not the form of a recording of several channels.",
+        c::should_single_channel,
+    ),
+    Rule::new(
+        "4.5.4-channels-unread",
+        Kind::Dialog,
+        "Not a statement of the draft: the inline body of a recording is in no format \
+         whose channels vcon-server counts (WAV, FLAC, Ogg Opus, Ogg Vorbis, MP3), so \
+         rule 4.5.4-channels was not checked.",
+        c::channels_unread,
     ),
     Rule::new(
         "4.5.5-should-mediatype",

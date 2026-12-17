@@ -71,6 +71,10 @@ allowed a group to write them. To check a host before an upgrade, see
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
+| `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |
+| `url_fetch.max_bytes` | The largest file fetched; a larger one is not read past that size | `67108864` (64 MiB) |
+| `url_fetch.timeout_seconds` | Seconds one fetch may take, its redirects and its body with it | `30` |
+| `url_fetch.max_files` | The most files of one vCon fetched; a vCon that refers to more is refused unfetched | `16` |
 | `recording_law.acknowledged` | Whether you have read the notice on [recording law](#recording-law). With `false`, each start logs it as one `WARN` line. `true` ends that line and changes nothing else; it does not make a recording lawful | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
@@ -613,6 +617,29 @@ An encrypted vCon holds its signature where the server cannot see it. With
 [`encrypted-refused`](@/problems/encrypted-refused.md) (422), unless its
 tenant's setting `encrypted_vcons` is `accept`; see
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
+## Files at a url
+
+A tenant whose setting `url_fetch` is `require` has the server fetch each
+file a vCon refers to by `url`, and hold it to its `content_hash`, its
+media type and the channels of a recording; see
+[storing vCons](@/docs/storing-vcons.md#files-at-a-url). The keys of
+`[url_fetch]`, in the table above, say where and how much the server
+fetches, for every tenant, such as
+`hosts = ["media.example.com", "*.recordings.example.net"]`.
+
+A fetch is held to more than those keys: HTTPS only, checked against the
+system's certificate authorities under the server's `tls.profile`, and
+never through a proxy; a host that is,
+or resolves to, an address that is not public (loopback, private,
+link-local, shared, documentation, multicast or reserved, of IPv4 or IPv6,
+an IPv4 address inside IPv6 judged as IPv4) is refused, and the
+connection goes to the addresses that were checked, so a name cannot be
+pointed elsewhere between the check and the fetch; a redirect is followed
+only to the same host and port over HTTPS, five at most. A fetch that
+fails refuses the vCon with [`url-unfetched`](@/problems/url-unfetched.md)
+(422); the URL is never logged. The table is read at start, so a change
+takes a restart.
 
 ## Recording law
 

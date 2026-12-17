@@ -464,6 +464,26 @@
       "default": "`hybrid`",
       "required": "no",
       "type": "string"
+    },
+    "url_fetch.hosts": {
+      "default": "none",
+      "required": "no",
+      "type": "array of string"
+    },
+    "url_fetch.max_bytes": {
+      "default": "`67108864`",
+      "required": "no",
+      "type": "integer"
+    },
+    "url_fetch.max_files": {
+      "default": "`16`",
+      "required": "no",
+      "type": "integer"
+    },
+    "url_fetch.timeout_seconds": {
+      "default": "`30`",
+      "required": "no",
+      "type": "integer"
     }
   }
 }

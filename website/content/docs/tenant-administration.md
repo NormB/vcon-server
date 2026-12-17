@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"analysis_sources":"off","consent_required":false,"encrypted_vcons":"auto","live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"unlisted_members":"refuse","unversioned_vcons":"refuse","voice_metadata":"off"}
+{"analysis_sources":"off","consent_required":false,"encrypted_vcons":"auto","live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"unlisted_members":"refuse","unversioned_vcons":"refuse","url_fetch":"off","voice_metadata":"off"}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -86,6 +86,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `encrypted_vcons` | `auto`, `accept` or `refuse` | `auto` | whether an [encrypted vCon](@/docs/storing-vcons.md#encrypted-vcons), which the server cannot read or check, is stored |
 | `unversioned_vcons` | `refuse` or `accept` | `refuse` | whether a vCon with no `vcon` member, which the drafts require, is stored when it keeps the rules of draft -05 or -04, with a warning; for producers written before the member was checked |
 | `unlisted_members` | `refuse` or `accept` | `refuse` | whether a 0.5.0 vCon with a [member no draft defines](@/docs/storing-vcons.md#members-no-draft-defines) is stored while `extensions` lists no extension, or whatever the member's name, with a warning |
+| `url_fetch` | `off` or `require` | `off` | whether storing a vCon [fetches each file it refers to by `url`](@/docs/storing-vcons.md#files-at-a-url) and refuses it unless every file is fetched and keeps the draft's rules |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -102,9 +103,9 @@ rule, the refusals and what it does not cover are in
 A change is in force at once on the server that took it. On another server
 that shares the registry it is in force within about 10 seconds, as a change
 of [tenant limits](@/docs/tenant-limits.md) is.
-A tenant whose stored settings cannot be read is held to all four rules
-(`consent_required` on, `analysis_sources` and `voice_metadata` at
-`require`, `encrypted_vcons` at `refuse`), and the server
+A tenant whose stored settings cannot be read is held to all five rules
+(`consent_required` on, `analysis_sources`, `voice_metadata` and
+`url_fetch` at `require`, `encrypted_vcons` at `refuse`), and the server
 logs the damage.
 
 While `analysis_sources` is `require`, a vCon sent to `POST /vcons`,
@@ -124,14 +125,25 @@ audio `recording` dialog that has no `voice_signal` with a `codec` and a
 It does not check who spoke. A vCon already stored is not changed, and a
 change is in force as for `analysis_sources`.
 
+While `url_fetch` is `require`, the same routes fetch each file a vCon
+refers to by `url`, where the server's
+[`[url_fetch]`](@/docs/configuration.md#files-at-a-url) table lets them,
+and refuse the vCon unless every file is fetched and keeps the rules only
+the file can judge: its `content_hash`, its media type, and the channels
+of a recording. What is checked, and the refusals, are on
+[storing vCons](@/docs/storing-vcons.md#files-at-a-url). A server whose
+`url_fetch.hosts` lists no host fetches nothing, so the setting refuses
+every vCon with a `url`. A vCon already stored is not changed, and a
+change is in force as for `analysis_sources`.
+
 `encrypted_vcons` says what the same routes do with an encrypted (JWE)
 vCon. The server holds no producer's key and cannot read one, so none of
 the checks above can run on it, and neither can a check of a lawful basis
 or a consent recorded inside it.
 
 - `auto`, as it is while unset: an encrypted vCon is stored as received,
-  unless `analysis_sources` or `voice_metadata` is `require`, or the
-  server's [`signatures.require`](@/docs/configuration.md#signed-vcons) is
+  unless `analysis_sources`, `voice_metadata` or `url_fetch` is
+  `require`, or the server's [`signatures.require`](@/docs/configuration.md#signed-vcons) is
   `true`. Then it is refused with
   [`encrypted-refused`](@/problems/encrypted-refused.md) (422), and the
   answer names the setting that cannot be checked.
@@ -449,8 +461,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   went to it. The routes under `/tenant` are served at `listen`.
 - **`422` [`bad-setting`](@/problems/bad-setting.md):** the body names a
   setting outside the table above, gives a masking setting something other
-  than `true` or `false`, `analysis_sources` or `voice_metadata` something
-  other than `off` or `require`, `encrypted_vcons` something other than
+  than `true` or `false`, `analysis_sources`, `voice_metadata` or
+  `url_fetch` something other than `off` or `require`, `encrypted_vcons` something other than
   `auto`, `accept` or `refuse`, `unversioned_vcons` or `unlisted_members`
   something other than `refuse` or `accept`, `live_retention` something other than `off`
   or a period of `1` or more followed by `y`, `m` or `d`, gives a limit

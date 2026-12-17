@@ -206,6 +206,11 @@ pub struct TenantLimits {
     /// and does not look at the body. It is in none of the rows, the view or
     /// the change of the limits.
     pub voice_metadata: Rule,
+    /// Not a limit: the tenant's setting `url_fetch`, carried here for the
+    /// same reason: a store by a tenant that does not fetch the files of a
+    /// vCon asks the registry nothing, and does not look at the body. It is
+    /// in none of the rows, the view or the change of the limits.
+    pub url_fetch: Rule,
     /// Not a limit: the tenant's setting `encrypted_vcons`, carried here for
     /// the same reason: a store by a tenant asks the registry nothing to
     /// learn whether an encrypted vCon is stored. It is in none of the
@@ -477,6 +482,7 @@ impl Table {
             consent_required: held.is_some_and(|held| held.consent_required),
             analysis_sources: held.map_or_else(Rule::default, |held| held.analysis_sources),
             voice_metadata: held.map_or_else(Rule::default, |held| held.voice_metadata),
+            url_fetch: held.map_or_else(Rule::default, |held| held.url_fetch),
             encrypted_vcons: held.map_or_else(EncryptedVcons::default, |held| held.encrypted_vcons),
             allow: held.map_or_else(vcon::rules::Allow::default, |held| held.allow),
             ..limits
@@ -505,6 +511,12 @@ impl Table {
     /// its limits as they are.
     pub fn put_voice_metadata(&self, tenant: TenantId, rule: Rule) {
         self.put_setting(tenant, |limits| limits.voice_metadata = rule);
+    }
+
+    /// Puts `tenant`'s `url_fetch` in force on this server at once, its
+    /// limits as they are.
+    pub fn put_url_fetch(&self, tenant: TenantId, rule: Rule) {
+        self.put_setting(tenant, |limits| limits.url_fetch = rule);
     }
 
     /// Puts `tenant`'s `encrypted_vcons` in force on this server at once,

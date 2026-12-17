@@ -491,6 +491,23 @@ class ReleaseFails(unittest.TestCase):
         self.assertIn("stale accepted change against v0.9.0", out, out)
 
 
+    def test_a_release_that_keeps_an_intended_entry_fails_and_names_the_edit(self):
+        old = json.dumps({"paths": {"/x": {"get": {"responses": {"200": {"content": {"application/json": {
+            "schema": {"type": "string", "enum": ["a"]}}}}}}}}})
+        new = json.dumps({"paths": {"/x": {"get": {"responses": {"200": {"content": {"application/json": {
+            "schema": {"type": "string", "enum": ["a", "b"]}}}}}}}}})
+        e = {"surface": "openapi", "intended": "response", "change": "$: closed enum gained ['b']",
+             "against": "v1.0.0", "reason": "1.0.1 breaks on purpose"}
+        git = FakeGit(["v1.0.0"], baseline(openapi=old))
+        rc, out, _ = run_job(git, openapi=new, version="1.0.1", accepted=[e], proofs=[])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("contract: v1.0.1 holds this change accepted against v1.0.0: move its entry", out, out)
+        moved_e = {k: v for k, v in e.items() if k != "against"} | {"released_in": "v1.0.1"}
+        rc, out, _ = run_job(git, openapi=new, version="1.0.1", accepted=[], proofs=[moved_e])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("openapi: accepted GET /x 200 application/json $: closed enum gained ['b']", out, out)
+
+
 class ReleaseDocs(unittest.TestCase):
     def test_the_stability_page_names_the_edit(self):
         page = " ".join(STABILITY.read_text(encoding="utf-8").split())

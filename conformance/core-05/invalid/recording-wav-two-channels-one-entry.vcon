@@ -1,0 +1,45 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c208",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice",
+      "validation": "none"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob",
+      "validation": "none"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        0
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "recording",
+      "start": "2026-10-23T12:00:00Z",
+      "duration": 1,
+      "parties": [
+        [
+          0,
+          1
+        ]
+      ],
+      "mediatype": "audio/x-wav",
+      "encoding": "base64url",
+      "body": "UklGRiQAAABXQVZFZm10IBAAAAABAAIAQB8AAAB9AAAEABAAZGF0YQAAAAA"
+    }
+  ]
+}

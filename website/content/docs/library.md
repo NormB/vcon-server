@@ -101,7 +101,7 @@ other value is refused. This is so from 0.6.0; 0.5.0 took a vCon with no
 `vcon` member when it kept the rules of either, and 0.4.27 checks the
 form, `uuid`, `created_at` and `critical` only.
 
-`vcon::rules` holds the rules: 121 of core-05 and 70 of core-04.
+`vcon::rules` holds the rules: 122 of core-05 and 71 of core-04.
 `rules::rules(version)` lists them in the order of the draft. Each has an
 id, which is the section of the draft that states it and a word, such as
 `4.3.8-button`; the kind of fault it finds; and a sentence that says what
@@ -114,10 +114,10 @@ member that is wrong or missing, such as `/events/0/button`.
 it had before keep their names: `MissingUuid`, `BadUuid`,
 `MissingCreatedAt`, `BadCritical` and `UnsupportedCritical`.
 
-Of the 121 rules of core-05, 113 have the ids of the
+Of the 122 rules of core-05, 113 have the ids of the
 [Lean model](@/docs/formal-model.md), which states them apart from this
 code, and a test compares the two on about 6,900 vCons. Two of the other
-eight are on `must_support`, the name `critical` had before 0.4.0, which
+nine are on `must_support`, the name `critical` had before 0.4.0, which
 core-05 does not have and the reader still reads; the model's page names
 the rest. A second set of vectors compares `migrate::to_0_5_0` with the
 model's migration.
@@ -136,7 +136,8 @@ vCon. A relaxed rule that is broken becomes a warning, never a refusal.
 breaks and what core-05 asks with SHOULD or SHOULD NOT that it does not
 do: `rules::advice(version)` lists those rules, and `rules::stated(version,
 id)` finds the sentence of any rule or advice by id. A vCon of 0.4.0 has
-no advice, since core-05 replaced its draft. From 0.6.0.
+no advice, since core-05 replaced its draft, but for the crate's own
+note `4.3.4-channels-unread`. From 0.6.0.
 
 Where a draft can be read in two ways, the stricter reading is taken, and
 the rule's sentence says so. The ones a producer is most likely to meet:
@@ -165,7 +166,20 @@ the rule's sentence says so. The ones a producer is most likely to meet:
   SHA-384 and SHA-256 are compared; a `json` body and a file at a `url`
   are not.
 
-The reader fetches no `url`. For the bytes your own code fetched, from 0.5.0
+- A recording of two channels or more needs a `parties` of one entry per
+  channel, and one without `parties` is refused too. The channels of an
+  inline `base64url` body are counted from its header: `vcon::media`
+  reads WAV, FLAC, Ogg Opus, Ogg Vorbis and MP3 headers, decoding only
+  the header's bytes, never the audio.
+
+The reader fetches no `url`. From 0.6.0, `external::references` (and
+`read::references` for a body as received, signed or not) lists the files
+a vCon refers to, and `Reference::check` holds the bytes your code
+fetched, with the answer's `Content-Type`, to every rule only the file can
+judge: its hashes (`2.4-integrity`, one of SHA-512, SHA-384 or SHA-256
+needed), the media type of a dialog or an attachment that has no
+`mediatype`, and the channels of a recording; it answers the warnings, or
+the rule broken, with the place. For the bytes your own code fetched, from 0.5.0
 `ContentHash::matches` says whether they have one hash, and
 `ContentHash::check` what every hash of a `content_hash` says of them:
 `Verified`, `Differs`, or `Unverified` when no hash is of an algorithm the
