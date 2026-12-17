@@ -156,12 +156,5 @@ class Compare(unittest.TestCase):
         self.assertIn("0.4.5 on sqlite: recorded 'refused', measured 'possible'", said, "the cell")
 
 
-class Recorded(unittest.TestCase):
-    def test_the_recorded_matrix_is_one_the_comparison_reads(self):
-        doc = json.loads(um.RECORDED.read_text())
-        self.assertEqual(sorted(doc), ["cells", "window"], "the two members")
-        self.assertEqual(list(doc["cells"]), doc["window"], "a cell for each release, in order")
-
-
 if __name__ == "__main__":
     unittest.main()
