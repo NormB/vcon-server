@@ -1,0 +1,91 @@
+name: Upgrade matrix
+
+# The upgrade and downgrade matrix, scripts/upgrade_matrix.py: for every
+# release of the support window (each one with a fixture under
+# crates/vcon-server/tests/data/formats), on each catalog (the data
+# directory, and PostgreSQL 16 and 18 for the releases from 0.4.6), the
+# release's pinned binary stores the synthetic set, the next release (this
+# build for the newest) upgrades it and reads every version back
+# byte-equal, the release is started again on the upgraded data, and this
+# build reads every version back last. The job fails when a step fails or
+# when a downgrade's outcome is not the one
+# crates/vcon-server/tests/data/upgrade-matrix.json records, which
+# tests/upgrade_matrix.rs holds to the downgrade sentences of
+# website/content/docs/upgrading.md on every change.
+#
+# Weekly, and on a pull request that changes the pins (a release pins its
+# assets there), the matrix or the scripts that measure it.
+on:
+  pull_request:
+    paths:
+      - 'scripts/docs-test-pins.txt'
+      - 'scripts/upgrade_matrix.py'
+      - 'scripts/make-format-fixtures.py'
+      - 'scripts/pg-test-server.sh'
+      - 'crates/vcon-server/tests/data/upgrade-matrix.json'
+      - '.github/workflows/upgrade-matrix.yml'
+  schedule:
+    # Sundays 05:29 UTC, after mutants.yml's Sunday run (01:19).
+    - cron: '29 5 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  upgrade-matrix:
+    name: upgrade matrix (${{ matrix.catalog }})
+    runs-on: ubuntu-24.04
+    # Each release takes about a minute on the data directory and two on
+    # PostgreSQL (measured on 2026-12-16).
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        catalog: [sqlite, postgres-16, postgres-18]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build this build's binary
+        # As the release binaries are built (scripts/reproducible-build.sh):
+        # with the postgres feature and the release profile, whose S3 client
+        # starts in a container with no system roots, as a debug build's
+        # assertion does not.
+        run: cargo build --release --locked -p vcon-server --features postgres --bin vcon-server
+      - name: Pull the pinned images
+        env:
+          CATALOG: ${{ matrix.catalog }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/upgrade_matrix.py images --catalog "$CATALOG" | while read -r image; do
+            scripts/retry.sh docker pull --quiet "$image"
+          done
+      - name: Measure
+        env:
+          CATALOG: ${{ matrix.catalog }}
+        run: |
+          python3 -I scripts/upgrade_matrix.py run --cache "$RUNNER_TEMP/releases" \
+            --head target/release/vcon-server --catalog "$CATALOG" --out "$RUNNER_TEMP/measured.json"
+      - name: Compare with the recorded matrix
+        run: python3 -I scripts/upgrade_matrix.py compare --measured "$RUNNER_TEMP/measured.json"
+      - name: Keep the measured result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-matrix-${{ matrix.catalog }}
+          path: ${{ runner.temp }}/measured.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -32,6 +32,10 @@ All notable changes to this project are recorded here. The format follows
     `unversioned_vcons` at `accept`.
   - Docs: [Conformance
     vectors](https://vcon-server.com/docs/conformance/)
+- **A weekly upgrade and downgrade matrix of every release since 0.4.0.**
+  - Effect: CI upgrades each release's data and starts the release again;
+    the upgrade page states each downgrade as CI measured it.
+  - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
 
 ### Changed
 

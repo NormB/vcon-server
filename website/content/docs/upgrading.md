@@ -23,6 +23,11 @@ upgrade is the copy of the data directory taken just before it.
 CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
+Each week a second CI job runs every release from 0.4.0 on: it stores
+vCons with that release, on the data directory and, from 0.4.6, on
+PostgreSQL 16 and 18, upgrades them to the next release, and starts the
+release again on the upgraded data. Each section below states that
+downgrade as the job measured it.
 
 ## From 0.5.0 to the next release
 
@@ -63,6 +68,11 @@ another syntax, so the version moves from 0.4 to 0.5. The release 0.5.0
 and the vCon syntax `"0.5.0"` of that draft are two things with one
 number: this page writes "release 0.5.0" for the first and "a vCon of
 0.5.0" for the second.
+
+The catalogs stay at schema version 17, a PostgreSQL database at schema
+version 22. A downgrade is possible: 0.4.27 opens a data directory or a
+PostgreSQL catalog that 0.5.0 has served, and reads back every version
+stored before the upgrade.
 
 Read these five before you upgrade:
 
@@ -323,8 +333,8 @@ data directory first, as in
 [copy the data directory](#copy-the-data-directory), stop the server,
 install 0.4.27 and start it.
 
-To go back, install 0.4.26 again and start it on the same data directory;
-it opens the data 0.4.27 wrote. Release 0.4.26 refuses a
+A downgrade is possible: install 0.4.26 again and start it on the same
+data directory; it opens the data 0.4.27 wrote. Release 0.4.26 refuses a
 `signatures.trusted_keys` file that holds an `RSA` key: take such keys out
 before going back.
 
@@ -404,8 +414,8 @@ data directory first, as in
 [copy the data directory](#copy-the-data-directory), stop the server,
 install 0.4.25 and start it.
 
-To go back, install 0.4.24 again and start it on the same data directory;
-it opens the data 0.4.25 wrote.
+A downgrade is possible: install 0.4.24 again and start it on the same
+data directory; it opens the data 0.4.25 wrote.
 
 What is different in 0.4.25:
 
@@ -421,8 +431,8 @@ data directory first, as in
 [copy the data directory](#copy-the-data-directory), stop the server,
 install 0.4.24 and start it.
 
-To go back, install 0.4.23 again and start it on the same data directory;
-it opens the data 0.4.24 wrote. An erasure 0.4.24 made stays: 0.4.23 reads
+A downgrade is possible: install 0.4.23 again and start it on the same
+data directory; it opens the data 0.4.24 wrote. An erasure 0.4.24 made stays: 0.4.23 reads
 the new version and has no route to erase again. Its audit log keeps the
 `erase_party` records, and a 0.4.23 verifier checks them, since an action
 is text in the record and its leaf form is unchanged.
@@ -503,7 +513,8 @@ The upgrade is the binary alone. The catalogs stay at schema version 13,
 a PostgreSQL database at schema version 18, and the configuration is read
 as it was, so `vcon-server migrate` has nothing to do. Back up as
 [copy the data directory](#copy-the-data-directory) says, install 0.4.22
-and start it. To go back, install 0.4.21 again: it opens the same data.
+and start it. A downgrade is possible: install 0.4.21 again, and it opens
+the same data.
 Release 0.4.21 refuses a configuration with `profile` in `[tls]`, so take
 that line out before you go back.
 
@@ -518,7 +529,8 @@ The upgrade is the binary alone. The catalogs stay at schema version 13,
 a PostgreSQL database at schema version 18, and the configuration is read
 as it was, so `vcon-server migrate` has nothing to do. Back up as
 [copy the data directory](#copy-the-data-directory) says, install 0.4.21
-and start it. To go back, install 0.4.20 again: it opens the same data.
+and start it. A downgrade is possible: install 0.4.20 again, and it opens
+the same data.
 
 One thing is different in 0.4.21: the log names each TLS key-exchange
 group the listeners agree on, once per group since the start, so a client
@@ -662,7 +674,8 @@ the upgrade all the same, as in
 [copy the data directory](#copy-the-data-directory).
 
 A deployment with `catalog.backend = "postgres"` moves its database from
-schema version 14 to 15, and 0.4.17 refuses a database at version 15.
+schema version 14 to 15, and there is no downgrade for it: 0.4.17
+refuses a database at version 15.
 Version 15 adds the tables `pending_tenant`, `pending_file` and `lease`,
 each empty (see
 [schema versions](@/docs/postgres-catalog.md#schema-versions)). In this
@@ -734,7 +747,8 @@ copy is the only way back. The configuration is read as it was, and no
   then stops with `the registry cannot be opened: … schema version 10 is
   not one this build knows`. With `catalog.backend = "postgres"` the
   database stays at schema version 14: the upgrade there is the binary
-  alone, and 0.4.16 opens a database that 0.4.17 has served.
+  alone. A downgrade is possible there: 0.4.16 opens a database that 0.4.17
+  has served.
 - **A tenant's SQLite catalog serves concurrent writes and reads faster.**
   Commits of a tenant made at once share one disk sync, and every request
   is still answered only after its commit is on disk. See
@@ -770,7 +784,8 @@ the upgrade all the same, as in
 [copy the data directory](#copy-the-data-directory).
 
 A deployment with `catalog.backend = "postgres"` moves its database from
-schema version 13 to 14, and 0.4.14 refuses a database at version 14.
+schema version 13 to 14, and there is no downgrade for it: 0.4.14 refuses
+a database at version 14.
 Version 14 adds the table `pending_write`, empty, and the column
 `removing` to `tenant_lock`, false for every row (see
 [schema versions](@/docs/postgres-catalog.md#schema-versions)). In this
@@ -1117,9 +1132,9 @@ not changed by that setting.
 
 ## From 0.4.2 to 0.4.3
 
-The upgrade is the binary alone: the catalogs keep their schema version, so
-0.4.2 opens a data directory that 0.4.3 has served, and a 0.4.2
-configuration is read as it was. Four things need a look before it, and a
+The upgrade is the binary alone: the catalogs keep their schema version. A
+downgrade is possible: 0.4.2 opens a data directory that 0.4.3 has served,
+and a 0.4.2 configuration is read as it was. Four things need a look before it, and a
 fifth is new and optional.
 
 - **Readers of the audit log.** The console marks each Reveal, so a
@@ -1174,9 +1189,9 @@ fifth is new and optional.
 ## From 0.4.1 to 0.4.2
 
 Nothing in 0.4.2 needs a step of its own: the steps below, with the new
-binary, are the whole upgrade. The catalogs keep their schema version, so
-0.4.1 opens a data directory that 0.4.2 has served, and the configuration
-and the HTTP API's routes are as they were. `vcon-server migrate` is new and
+binary, are the whole upgrade. The catalogs keep their schema version. A
+downgrade is possible: 0.4.1 opens a data directory that 0.4.2 has served,
+and the configuration and the HTTP API's routes are as they were. `vcon-server migrate` is new and
 is for the [PostgreSQL catalog preview](@/docs/postgres-catalog.md) only; a
 server with the default catalogs does not run it.
 
@@ -1220,6 +1235,9 @@ run the command its error names, for example:
 - `sudo chmod 600 /etc/vcon-server/master.key` for a mode such as `644`;
 - `sudo chown vcon /etc/vcon-server/master.key` for a file another account
   owns.
+
+The catalogs keep their schema version. A downgrade is possible: 0.4.0
+opens a data directory that 0.4.1 has served.
 
 ## From 0.3.0 to 0.4.0
 
