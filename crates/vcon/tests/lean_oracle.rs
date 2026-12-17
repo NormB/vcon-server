@@ -21,8 +21,8 @@
 //!   one.
 //!
 //! What is left of a difference is in [`DISAGREEMENTS`]: the rules the
-//! reader has and the model does not, each with the reason, and the one
-//! rule of the model that `inspect` does not refuse for. The test fails
+//! reader has and the model does not, each with the reason. `inspect`
+//! refuses for every rule of the model. The test fails
 //! when the two differ on anything else, and when a listed entry no longer
 //! describes the reader.
 //!
@@ -46,21 +46,10 @@ enum Side {
     /// The reader refuses what the model accepts, and the second field of
     /// the entry says what the model leaves out.
     ReaderOnly,
-    /// The model has the rule and [`violations`] reports it, but [`inspect`]
-    /// does not refuse a vCon that breaks it alone. The second field says
-    /// why.
-    InspectTakes,
 }
 
 /// Every rule on which the reader and the model differ.
 const DISAGREEMENTS: &[(&str, &str, Side)] = &[
-    (
-        "4.1.1-present",
-        "a vCon with no `vcon` member is taken when it keeps the rest of the rules of 0.5.0 \
-         or of 0.4.0, so that what was written before the member was required still reads; \
-         the model, of 0.5.0 alone, refuses it",
-        Side::InspectTakes,
-    ),
     (
         "4.1.4-legacy-type",
         "core-05 has no `must_support`, so the model does not read it; the reader reads it \
@@ -73,10 +62,45 @@ const DISAGREEMENTS: &[(&str, &str, Side)] = &[
          as `critical`, on purpose",
         Side::ReaderOnly,
     ),
+    (
+        "4.1.3-names",
+        "the model reads no extension name's characters; a name's syntax is a rule on a \
+         string, which the model leaves to the reader (Rules.lean, its preamble)",
+        Side::ReaderOnly,
+    ),
+    (
+        "4.5-consultation",
+        "not stated in the model yet: the model's proof that the migration keeps every rule \
+         (MigrateProof.lean) would have to cover the dialogs of a consultation session, \
+         which a 0.4.0 transfer dialog's consultation becomes",
+        Side::ReaderOnly,
+    ),
+    (
+        "4.6.2-start",
+        "not stated in the model yet: the model's 0.4.0 rules (valid04) do not require it of \
+         the attachments the migration carries over, so its proof would have to",
+        Side::ReaderOnly,
+    ),
+    (
+        "4.7.1-type",
+        "not stated in the model yet: the model's 0.4.0 rules (valid04) do not require it of \
+         the analyses the migration carries over, so its proof would have to",
+        Side::ReaderOnly,
+    ),
+    (
+        "4.1.3-members",
+        "not stated in the model yet: it needs the member names of each object of the \
+         draft, and the model's proof that the migration keeps every rule would have to \
+         cover the members a 0.4.0 vCon carries over",
+        Side::ReaderOnly,
+    ),
+    (
+        "2.5-member-name",
+        "a member name's syntax is a rule on a string, which the model leaves to the \
+         reader (Rules.lean, its preamble)",
+        Side::ReaderOnly,
+    ),
 ];
-
-/// The rule of the model that `inspect` does not refuse for.
-const VERSION_PRESENT: &str = "4.1.1-present";
 
 const LIMITS: Limits = Limits::new(1 << 20);
 
@@ -144,21 +168,10 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         own, listed_own,
         "DISAGREEMENTS lists the rules the reader has and the model does not, in the reader's order"
     );
-    let taken: Vec<&str> = DISAGREEMENTS
-        .iter()
-        .filter(|(_, _, side)| *side == Side::InspectTakes)
-        .map(|(id, _, _)| *id)
-        .collect();
-    assert_eq!(
-        taken,
-        [VERSION_PRESENT],
-        "inspect takes a vCon that breaks one rule of the model, and no other"
-    );
 
     let mut count = 0usize;
     let mut differ: Vec<String> = Vec::new();
     let mut refused_for: BTreeSet<String> = BTreeSet::new();
-    let mut taken_without_version = 0usize;
     let mut own_seen: BTreeSet<&str> = BTreeSet::new();
 
     for line in lines {
@@ -213,20 +226,10 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
             panic!("vector {id}: the model's first rule is not the first of its rules");
         }
 
-        // inspect holds a vCon to the version it names. Every vector that
-        // names one names 0.5.0 or what is no version; one that names none
-        // is taken when all it breaks, of 0.5.0 or of 0.4.0, is the rule
-        // that requires the member.
-        let only_version = |version| {
-            violations(vcon, version, &supported)
-                .iter()
-                .all(|v| v.rule == VERSION_PRESENT)
-        };
-        let expected = if vcon.contains_key("vcon") {
-            found.is_empty()
-        } else {
-            only_version(Version::V0_5_0) || only_version(Version::V0_4_0)
-        };
+        // inspect holds a vCon to the version it names, and refuses one
+        // that names none: every vector names 0.5.0, what is no version, or
+        // none.
+        let expected = vcon.contains_key("vcon") && found.is_empty();
         if read.is_ok() != expected {
             differ.push(format!(
                 "vector {id}: the reader's rules say {}, inspect says {read:?}",
@@ -236,7 +239,6 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         }
         match (&read, of_model.as_slice()) {
             (Ok(_), []) => {}
-            (Ok(_), [VERSION_PRESENT]) => taken_without_version += 1,
             (Ok(_), _) => differ.push(format!(
                 "vector {id}: inspect takes it, the model refuses it for {broken:?}"
             )),
@@ -257,15 +259,11 @@ fn the_reader_and_the_lean_model_differ_only_on_the_listed_rules() {
         differ.len(),
         first_few(&differ)
     );
-    assert!(
-        taken_without_version > 0,
-        "no vector without a vcon member was taken; remove {VERSION_PRESENT} from DISAGREEMENTS"
-    );
-    // Every rule of the model but the one inspect takes is shown to refuse:
-    // some vector that breaks it was refused.
+    // Every rule of the model is shown to refuse: some vector that breaks
+    // it was refused.
     let unproved: Vec<&String> = model_rules
         .iter()
-        .filter(|rule| *rule != VERSION_PRESENT && !refused_for.contains(*rule))
+        .filter(|rule| !refused_for.contains(*rule))
         .collect();
     assert!(
         unproved.is_empty(),

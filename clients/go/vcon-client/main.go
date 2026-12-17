@@ -133,6 +133,7 @@ func encode(id, subject string) ([]byte, error) {
 		"parties":    []any{},
 		"subject":    subject,
 		"uuid":       id,
+		"vcon":       "0.5.0",
 	})
 }
 

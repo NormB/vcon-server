@@ -60,7 +60,7 @@ expect() {
 
 uuid="$(cat /proc/sys/kernel/random/uuid)"
 vcon="$(jq -cn --arg uuid "$uuid" \
-  '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "client example", uuid: $uuid}')"
+  '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "client example", uuid: $uuid, vcon: "0.5.0"}')"
 
 # Store: 201, with the new version in ETag.
 api POST /vcons -H "Content-Type: application/vcon" --data-binary "$vcon" > /dev/null
@@ -81,7 +81,7 @@ echo "read $uuid ${#body} bytes"
 # Gzip: a gzipped body is stored as sent, and read back with its media type.
 gzip_uuid="$(cat /proc/sys/kernel/random/uuid)"
 jq -cnj --arg uuid "$gzip_uuid" \
-  '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "gzip example", uuid: $uuid}' \
+  '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "gzip example", uuid: $uuid, vcon: "0.5.0"}' \
   | python3 -I -c 'import gzip, sys; sys.stdout.buffer.write(gzip.compress(sys.stdin.buffer.read(), mtime=0))' \
   > "$tmp/sent.gz"
 api POST /vcons -H "Content-Type: application/vcon+gzip" --data-binary "@$tmp/sent.gz" > /dev/null

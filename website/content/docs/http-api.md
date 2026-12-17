@@ -68,11 +68,11 @@ recording_law = true
 
 | Route | Scope | Takes | Answers |
 |---|---|---|---|
-| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current |
+| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current; each with a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings), `{"warnings": [...]}` |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
 | `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` to a `read` key while search is off |
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view); the header `Purpose`, needed when the tenant requires consent, see [reading under consent](#reading-under-consent) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
-| `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` |
+| `PUT /vcons/{uuid}` | `write` | `If-Match: "<current version>"` and a vCon body with that uuid | `200` with the new `ETag` and a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings) |
 | `DELETE /vcons/{uuid}` | `delete` | | `204`, also when already deleted or purged |
 | `GET /vcons/{uuid}/consent` | `read` | | `200` with the vCon's [consent record](#consent-records) as kept, revoked or expired or not; `404` when it has none |
 | `PUT /vcons/{uuid}/consent` | `write` | a JSON record: `purposes`, `scope`, optional `expires_at` and `granted_by` | `200` with the record as kept; it replaces any record and clears a revocation |
@@ -566,7 +566,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), and `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`) |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`), and `unversioned_vcons` and `unlisted_members` (`"refuse"` or `"accept"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |

@@ -79,7 +79,7 @@ fn admin_log(s: &Server, action: &str) -> Vec<Value> {
 
 fn vcon(n: u8) -> String {
     format!(
-        r#"{{"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc{n:02x}", "created_at": "2026-10-23T12:00:00Z", "subject": "s", "parties": []}}"#
+        r#"{{"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc{n:02x}", "created_at": "2026-10-23T12:00:00Z", "subject": "s", "parties": []}}"#
     )
 }
 

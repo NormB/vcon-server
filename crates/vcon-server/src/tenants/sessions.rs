@@ -172,7 +172,11 @@ fn limit(settings: &Settings, name: Name) -> i64 {
     match settings.get(name) {
         Value::Seconds(seconds) => i64::from(seconds),
         // `Settings::get` answers a limit's name with seconds.
-        Value::Flag(_) | Value::Rule(_) | Value::Live(_) | Value::Encrypted(_) => 0,
+        Value::Flag(_)
+        | Value::Rule(_)
+        | Value::Live(_)
+        | Value::Encrypted(_)
+        | Value::Admit(_) => 0,
     }
 }
 

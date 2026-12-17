@@ -14,7 +14,13 @@ use crate::form::form_of;
 use crate::identity::encrypted_identity;
 use crate::jose::check_encrypted;
 use crate::json::parse_object;
-use crate::rules::{Version, accept, check};
+use crate::rules::{Allow, Version, accept, check, check_allowing};
+
+/// What a reader allows of the examples of core-04, which have no `vcon`
+/// member.
+fn unversioned() -> Allow {
+    Allow::default().with_unversioned(true)
+}
 use crate::signed::signed_identity;
 
 const UNSIGNED: &[u8] = include_bytes!("../tests/fixtures/ietf/ab_call_ext_rec.vcon");
@@ -55,7 +61,7 @@ fn the_unsigned_example_of_core_05_reads_as_unsigned() {
         "B.4 keeps every rule of the draft it is an example of"
     );
     assert_eq!(
-        accept(&object, &BTreeSet::new()),
+        accept(&object, &BTreeSet::new(), Allow::default()).map(|(uuid, _)| uuid),
         Ok(id_05()),
         "B.4 carries the uuid the core-05 examples share, and needs no extension"
     );
@@ -70,12 +76,12 @@ fn the_unsigned_example_reads_as_unsigned() {
         "A.4 has neither the JWS nor the JWE members"
     );
     assert_eq!(
-        check(&object, &BTreeSet::new()),
+        check_allowing(&object, &BTreeSet::new(), unversioned()).map(|taken| taken.version),
         Ok(Version::V0_4_0),
         "A.4 keeps every rule of the draft it is an example of"
     );
     assert_eq!(
-        accept(&object, &BTreeSet::new()),
+        accept(&object, &BTreeSet::new(), unversioned()).map(|(uuid, _)| uuid),
         Ok(id()),
         "A.4 carries the uuid all three examples share, and needs no extension"
     );
@@ -91,7 +97,8 @@ fn the_signed_example_reads_as_signed() {
     );
     let mut budget = 1 << 20;
     assert_eq!(
-        signed_identity(&object, &mut budget, &BTreeSet::new()),
+        signed_identity(&object, &mut budget, &BTreeSet::new(), unversioned())
+            .map(|(uuid, ..)| uuid),
         Ok(id()),
         "A.6's payload is A.4, so it has A.4's uuid; it does not say its version, and its \
          alg and x5c are in both headers with one value, as a 0.4.0 vCon may have them"
@@ -108,7 +115,8 @@ fn the_signed_example_of_core_05_reads_as_signed() {
     );
     let mut budget = 1 << 20;
     assert_eq!(
-        signed_identity(&object, &mut budget, &BTreeSet::new()),
+        signed_identity(&object, &mut budget, &BTreeSet::new(), Allow::default())
+            .map(|(uuid, ..)| uuid),
         Ok(id_05()),
         "B.6's payload is B.4, a 0.5.0 vCon: alg is protected and x5c is in header"
     );

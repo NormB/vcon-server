@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::json::parse_object;
 use crate::read::Rejection;
-use crate::rules::Version;
+use crate::rules::{Kind, Location, Version, Violation};
 use crate::write::is_https;
 
 /// The version of the vCon syntax, as the top-level `vcon` member says it
@@ -385,6 +385,147 @@ fn encodes_octets(digits: &[u8], d62: u8, d63: u8) -> bool {
     };
     rest.iter().all(|&digit| value(digit).is_some())
         && value(last).is_some_and(|last| last & unused == 0)
+}
+
+/// What core-05 asks with SHOULD of the headers of a signed or encrypted
+/// vCon and of a gzipped one, by id, with what each says. A vCon that
+/// leaves one out is taken with a warning ([`crate::rules::stated`]).
+pub(crate) const ADVICE: &[(&str, &str)] = &[
+    (
+        "6.2.2-should-protected-alg",
+        "A signature's alg SHOULD be in its protected header.",
+    ),
+    ("6.2.2-should-rs256", "A signature's alg SHOULD be RS256."),
+    (
+        "6.2.2-should-uuid",
+        "A signature's header SHOULD carry the vCon's uuid.",
+    ),
+    (
+        "6.3.1-should-cty",
+        "The cty of an encrypted vCon SHOULD be application/vcon or application/vcon+gzip.",
+    ),
+    (
+        "6.3.1-should-enc",
+        "The enc of an encrypted vCon SHOULD be A256CBC-HS512.",
+    ),
+    (
+        "6.3.3-should-rsa-oaep",
+        "A recipient's alg SHOULD be RSA-OAEP.",
+    ),
+    (
+        "6.4-should-gzip-type",
+        "A gzipped vCon SHOULD be identified by the media type application/vcon+gzip where \
+         a media type is given.",
+    ),
+];
+
+/// Adds the advice `id` at `at` to `out`, unless it is there already: a
+/// warning names the first place only.
+pub(crate) fn note(out: &mut Vec<Violation>, id: &'static str, kind: Kind, at: Location) {
+    if !out.iter().any(|warning| warning.rule == id) {
+        out.push(Violation {
+            rule: id,
+            version: Version::V0_5_0,
+            kind,
+            at,
+        });
+    }
+}
+
+/// The advice of section 6.2.2 that the signatures of one signed layer,
+/// already checked, do not follow.
+pub(crate) fn signed_advice(layer: &Map<String, Value>, out: &mut Vec<Violation>) {
+    let Some(Value::Array(signatures)) = layer.get("signatures") else {
+        return;
+    };
+    for (i, entry) in signatures.iter().enumerate() {
+        let at = Location::element("signatures", i);
+        let protected = entry
+            .get("protected")
+            .filter(|value| value.as_str() != Some(""))
+            .and_then(|value| protected_header(value, Rejection::BadJws).ok())
+            .unwrap_or_default();
+        let header = entry.get("header").and_then(Value::as_object);
+        let alg = protected
+            .get("alg")
+            .or_else(|| header.and_then(|header| header.get("alg")));
+        if !protected.contains_key("alg") {
+            note(
+                out,
+                "6.2.2-should-protected-alg",
+                Kind::MemberType,
+                at.key("protected"),
+            );
+        }
+        if alg.and_then(Value::as_str) != Some("RS256") {
+            note(
+                out,
+                "6.2.2-should-rs256",
+                Kind::MemberType,
+                at.key("header").key("alg"),
+            );
+        }
+        if !header.is_some_and(|header| header.contains_key("uuid")) {
+            note(
+                out,
+                "6.2.2-should-uuid",
+                Kind::MemberType,
+                at.key("header").key("uuid"),
+            );
+        }
+    }
+}
+
+/// The advice of sections 6.3.1 and 6.3.3 that an encrypted vCon, already
+/// checked, does not follow.
+pub(crate) fn encrypted_advice(object: &Map<String, Value>, out: &mut Vec<Violation>) {
+    let protected = object
+        .get("protected")
+        .and_then(|value| protected_header(value, Rejection::BadJwe).ok())
+        .unwrap_or_default();
+    let unprotected = object.get("unprotected").and_then(Value::as_object);
+    let shared = |name: &str| {
+        protected
+            .get(name)
+            .or_else(|| unprotected.and_then(|header| header.get(name)))
+            .and_then(Value::as_str)
+    };
+    if !matches!(
+        shared("cty"),
+        Some("application/vcon" | "application/vcon+gzip")
+    ) {
+        note(
+            out,
+            "6.3.1-should-cty",
+            Kind::MemberType,
+            Location::top("unprotected").key("cty"),
+        );
+    }
+    if shared("enc") != Some("A256CBC-HS512") {
+        note(
+            out,
+            "6.3.1-should-enc",
+            Kind::MemberType,
+            Location::top("unprotected").key("enc"),
+        );
+    }
+    let recipients = object
+        .get("recipients")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for (i, recipient) in recipients.iter().enumerate() {
+        let alg = shared("alg").or_else(|| {
+            recipient
+                .get("header")
+                .and_then(|header| header.get("alg"))
+                .and_then(Value::as_str)
+        });
+        if alg != Some("RSA-OAEP") {
+            let at = Location::element("recipients", i).key("header").key("alg");
+            note(out, "6.3.3-should-rsa-oaep", Kind::MemberType, at);
+        }
+    }
 }
 
 #[cfg(test)]

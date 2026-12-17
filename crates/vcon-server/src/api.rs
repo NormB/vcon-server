@@ -276,26 +276,61 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
         admitted.caller.key,
     );
     let quota = app.quotas.of(&admitted.limits);
+    let stored = found.clone();
     // Store records its own outcomes.
     let create =
-        move || store.create_signed(&StoreCaller { key }, &found, signer.as_ref(), &body, quota);
+        move || store.create_signed(&StoreCaller { key }, &stored, signer.as_ref(), &body, quota);
     match blocking(create).await {
         Ok(Created::New(version)) => {
             stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
-            (
-                StatusCode::CREATED,
-                [
-                    (LOCATION, format!("/vcons/{}", found.uuid)),
-                    (ETAG, entity_tag(version)),
-                ],
-            )
-                .into_response()
+            let mut answer = warned(StatusCode::CREATED, &found);
+            let headers = answer.headers_mut();
+            if let Ok(location) = HeaderValue::from_str(&format!("/vcons/{}", found.uuid)) {
+                headers.insert(LOCATION, location);
+            }
+            if let Ok(tag) = HeaderValue::from_str(&entity_tag(version)) {
+                headers.insert(ETAG, tag);
+            }
+            answer
         }
         Ok(Created::Same(version)) => {
-            (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response()
+            let mut answer = warned(StatusCode::OK, &found);
+            if let Ok(tag) = HeaderValue::from_str(&entity_tag(version)) {
+                answer.headers_mut().insert(ETAG, tag);
+            }
+            answer
         }
         Err(error) => failed(error).into_response(),
     }
+}
+
+/// The warnings of a vCon that was stored, as an answer's body and the
+/// MCP tools' results write them: for each, the rule or the advice of its
+/// draft (`vcon::rules::stated`), the draft, a JSON Pointer to the first
+/// place in the vCon, and what the draft asks. Nothing in it is the vCon's
+/// own text.
+pub(crate) fn warnings_json(found: &Inspection) -> serde_json::Value {
+    found
+        .warnings
+        .iter()
+        .map(|warning| {
+            serde_json::json!({
+                "rule": warning.rule,
+                "draft": warning.version.draft(),
+                "pointer": warning.at.to_string(),
+                "detail": vcon::rules::stated(warning.version, warning.rule).unwrap_or_default(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// The answer to a store: `status`, and a body of the vCon's warnings.
+fn warned(status: StatusCode, found: &Inspection) -> Response {
+    json_answer(
+        status,
+        &serde_json::json!({ "warnings": warnings_json(found) }),
+    )
 }
 
 /// What Format makes of `body`, sent as `content_type`, within the
@@ -308,12 +343,19 @@ pub(crate) async fn read_vcon(
     app: &Arc<App>,
     body: Bytes,
     content_type: Option<String>,
+    allow: vcon::rules::Allow,
 ) -> Result<(Inspection, Option<crate::audit::chain::Signer>), Problem> {
     let worker = app.clone();
     blocking(move || {
         let limits = vcon::read::Limits::new(worker.limits.inflated);
-        let found = vcon::read::inspect(&body, content_type.as_deref(), &limits, &worker.supported)
-            .map_err(|r| rejected(&r))?;
+        let found = vcon::read::inspect_allowing(
+            &body,
+            content_type.as_deref(),
+            &limits,
+            &worker.supported,
+            allow,
+        )
+        .map_err(|r| rejected(&r))?;
         let signer = if found.form == vcon::Form::Signed {
             worker
                 .signatures
@@ -481,7 +523,13 @@ async fn inspect(
         .get(CONTENT_TYPE)
         .map(|v| v.to_str().unwrap_or("\u{0}").to_owned());
     let found = if content_type.as_deref().is_none_or(is_vcon_media_type) {
-        read_vcon(app, admitted.body.clone(), content_type).await
+        read_vcon(
+            app,
+            admitted.body.clone(),
+            content_type,
+            admitted.limits.allow,
+        )
+        .await
     } else {
         Err(Problem::UnsupportedMediaType)
     };
@@ -989,12 +1037,13 @@ async fn replace(
         admitted.caller.key,
     );
     let quota = app.quotas.of(&admitted.limits);
+    let stored = found.clone();
     // Store records its own outcomes.
     let replaced = blocking(move || {
         store.replace_signed(
             &StoreCaller { key },
             current,
-            &found,
+            &stored,
             signer.as_ref(),
             &body,
             quota,
@@ -1003,7 +1052,11 @@ async fn replace(
     match replaced.await {
         Ok(version) => {
             stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
-            (StatusCode::OK, [(ETAG, entity_tag(version))]).into_response()
+            let mut answer = warned(StatusCode::OK, &found);
+            if let Ok(tag) = HeaderValue::from_str(&entity_tag(version)) {
+                answer.headers_mut().insert(ETAG, tag);
+            }
+            answer
         }
         Err(error) => failed(error).into_response(),
     }
@@ -3215,6 +3268,19 @@ pub(crate) mod tests {
                 self._dir.path()
             }
 
+            /// Has the tenant take a vCon with no `vcon` member
+            /// (`unversioned_vcons` at `accept`), as the examples of
+            /// draft -04 and their signed form are written.
+            pub(crate) fn take_unversioned(&self) {
+                self.tenants
+                    .set_settings(
+                        Actor::Cli,
+                        self.tenant,
+                        &serde_json::json!({"unversioned_vcons": "accept"}),
+                    )
+                    .expect("a setting");
+            }
+
             pub(crate) fn url(&self, path: &str) -> String {
                 format!("https://localhost:{}{path}", self.addr.port())
             }
@@ -3594,7 +3660,7 @@ pub(crate) mod tests {
             ),
             "a rule of core-04, by that draft's section, for a vCon that says it is 0.4.0"
         );
-        let old = refused(serde_json::json!({"created_at": at, "parties": []}));
+        let old = refused(serde_json::json!({"vcon": "0.5.0", "created_at": at, "parties": []}));
         assert_eq!(
             (old["type"].as_str(), old.get("rule")),
             (Some("https://vcon-server.com/problems/missing-uuid"), None),
@@ -3805,7 +3871,7 @@ pub(crate) mod tests {
             let writer = s.key(&[Scope::Write]);
             let needing = |n: u8, extension: &str| {
                 format!(
-                    r#"{{"uuid": "{}", "created_at": "2026-10-23T12:00:00Z", "must_support": ["{extension}"], "parties": []}}"#,
+                    r#"{{"vcon": "0.4.0", "uuid": "{}", "created_at": "2026-10-23T12:00:00Z", "must_support": ["{extension}"], "parties": []}}"#,
                     uuid(n)
                 )
                 .into_bytes()
@@ -3946,7 +4012,9 @@ pub(crate) mod tests {
             }
             let open = "[".repeat(vcon::read::MAX_JSON_DEPTH);
             let close = "]".repeat(vcon::read::MAX_JSON_DEPTH);
-            let json = format!(r#"{{"uuid":"{UUID}","created_at":"x","a":{open}{close}}}"#);
+            let json = format!(
+                r#"{{"vcon": "0.4.0", "uuid":"{UUID}","created_at":"x","a":{open}{close}}}"#
+            );
             for body in [signed, json.into_bytes()] {
                 let answer = post(&s, &writer, None, body).await;
                 assert_eq!(answer.status(), 422);
@@ -3990,11 +4058,15 @@ pub(crate) mod tests {
         }
 
         fn a4() -> Vec<u8> {
-            std::fs::read(format!(
+            std::fs::read_to_string(format!(
                 "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
                 env!("CARGO_MANIFEST_DIR")
             ))
             .expect("A.4")
+            // A.4 has no `vcon` member, which the server asks for: it is
+            // sent as a producer of 0.4.0 that names its version sends it.
+            .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+            .into_bytes()
         }
 
         async fn call(s: &Server, method: Method, path: &str, token: &str) -> reqwest::Response {
@@ -4796,11 +4868,13 @@ pub(crate) mod tests {
 
         /// Stores A.4 in the server's tenant with a key of its own.
         async fn stored(s: &Server) {
-            let body = std::fs::read(format!(
+            let body = std::fs::read_to_string(format!(
                 "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
                 env!("CARGO_MANIFEST_DIR")
             ))
-            .expect("A.4");
+            .expect("A.4")
+            // A.4 has no `vcon` member, which the server asks for.
+            .replacen("{", "{\"vcon\": \"0.4.0\", ", 1);
             let answer = s
                 .client()
                 .post(s.url("/vcons"))
@@ -5154,11 +5228,14 @@ pub(crate) mod tests {
             let writer = s.key(&[Scope::Write]);
             let reader = s.key(&[Scope::Read]);
             let legal = s.key(&[Scope::Legal]);
-            let a4 = std::fs::read(format!(
+            let a4 = std::fs::read_to_string(format!(
                 "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
                 env!("CARGO_MANIFEST_DIR")
             ))
-            .expect("A.4");
+            .expect("A.4")
+            // A.4 has no `vcon` member, which the server asks for.
+            .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+            .into_bytes();
             let requests = || {
                 let client = s.client();
                 [
@@ -5247,7 +5324,7 @@ pub(crate) mod tests {
         use serde_json::json;
 
         const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
-        const VCON: &str = r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z","parties":[]}"#;
+        const VCON: &str = r#"{"vcon": "0.4.0", "uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z","parties":[]}"#;
 
         fn b64(bytes: &[u8]) -> String {
             URL_SAFE_NO_PAD.encode(bytes)
@@ -5693,13 +5770,30 @@ pub(crate) mod tests {
     }
 
     mod by_uuid {
-        use super::pipeline::{START, Server, problem, server, server_keeping};
+        use super::pipeline::{self, START, Server, problem};
         use crate::access::{Scope, Scopes};
         use crate::audit::Actor;
         use crate::ids::TenantId;
         use crate::retention::Retention;
 
         const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+
+        /// A server whose tenant takes the examples of draft -04 as they
+        /// are written, with no `vcon` member: this module sends them byte
+        /// for byte, signed form included.
+        async fn server() -> Server {
+            let s = pipeline::server().await;
+            s.take_unversioned();
+            s
+        }
+
+        /// [`server`], keeping vCons for `default` when the tenant sets no
+        /// retention period.
+        async fn server_keeping(default: Retention) -> Server {
+            let s = pipeline::server_keeping(default).await;
+            s.take_unversioned();
+            s
+        }
 
         fn fixture(name: &str) -> Vec<u8> {
             let path = format!(
@@ -5778,6 +5872,15 @@ pub(crate) mod tests {
                         .tenants
                         .create(Actor::Cli, &format!("t{n}{gzipped}"), None)
                         .expect("a tenant");
+                    // A.4 and A.6 are sent as draft -04 writes them, with
+                    // no `vcon` member.
+                    s.tenants
+                        .set_settings(
+                            Actor::Cli,
+                            tenant,
+                            &serde_json::json!({"unversioned_vcons": "accept"}),
+                        )
+                        .expect("a setting");
                     let token = key_in(&s, tenant, &[Scope::Write, Scope::Read]);
                     let (sent, content_type) = if gzipped {
                         (gzip(&plain), "application/vcon+gzip")
@@ -8163,11 +8266,14 @@ mod openapi_description {
             .expect("an operator key")
             .token;
         let writer = s.key(&[Scope::Write]);
-        let a4 = std::fs::read(format!(
+        let a4 = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .expect("A.4");
+        .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes();
         let uuid = serde_json::from_slice::<serde_json::Value>(&a4).expect("A.4 is JSON")["uuid"]
             .as_str()
             .expect("a uuid")

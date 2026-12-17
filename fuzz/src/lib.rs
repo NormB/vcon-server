@@ -91,13 +91,22 @@ pub fn gzip_agrees(
     }
     let expected = match plain {
         Ok(found) => {
-            let mut gzipped = *found;
+            let mut gzipped = found.clone();
             gzipped.gzip = true;
             Ok(gzipped)
         }
         Err(other) => Err(other.clone()),
     };
-    gzipped == &expected
+    read(gzipped) == read(&expected)
+}
+
+/// What was read of a body, without its warnings: a gzipped body with no
+/// media type, and a signature's headers, have warnings of their own.
+fn read(found: &Result<Inspection, Rejection>) -> Result<Inspection, Rejection> {
+    found.clone().map(|mut found| {
+        found.warnings.clear();
+        found
+    })
 }
 
 /// How many signed layers `body` has: JWS objects one inside the other,
@@ -158,7 +167,7 @@ pub fn signed_agrees(
                 Err(Rejection::UuidMismatch)
             }
             _ => {
-                let mut signed = *found;
+                let mut signed = found.clone();
                 signed.form = Form::Signed;
                 signed.gzip = false;
                 Ok(signed)
@@ -178,7 +187,7 @@ pub fn signed_agrees(
         }
         Err(other) => Err(other.clone()),
     };
-    signed == &expected
+    read(signed) == read(&expected)
 }
 
 #[cfg(test)]
@@ -192,8 +201,10 @@ mod tests {
     }
 
     fn unsigned() -> Vec<u8> {
-        format!(r#"{{"uuid":"{ID}","created_at":"2026-10-25T00:00:00Z","parties":[]}}"#)
-            .into_bytes()
+        format!(
+            r#"{{"vcon":"0.5.0","uuid":"{ID}","created_at":"2026-10-25T00:00:00Z","parties":[]}}"#
+        )
+        .into_bytes()
     }
 
     #[test]

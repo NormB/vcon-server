@@ -319,6 +319,13 @@ pub(super) static RULES: &[Rule] = &[
         },
     ),
     Rule::new(
+        "4.4.2-start",
+        Kind::Attachment,
+        "An attachment has start: the member has no \"(optional)\" mark, and the schema \
+         of the draft requires it.",
+        |v| c::each_has(v, "attachments", "start"),
+    ),
+    Rule::new(
         "4.4.2-date",
         Kind::Date,
         "An attachment's start is an RFC 3339 date and time with an offset.",
@@ -372,6 +379,13 @@ pub(super) static RULES: &[Rule] = &[
         Kind::Index,
         "An analysis's attachment is an index of attachments, or an array of them.",
         |v| c::refs(v, "analysis", "attachment", Shape::Either, "attachments"),
+    ),
+    Rule::new(
+        "4.5.1-type",
+        Kind::Analysis,
+        "An analysis has a string type: the member has no \"(optional)\" mark, and the \
+         schema of the draft requires it.",
+        |v| c::each_has_str(v, "analysis", "type"),
     ),
     Rule::new(
         "4.5.6-vendor",

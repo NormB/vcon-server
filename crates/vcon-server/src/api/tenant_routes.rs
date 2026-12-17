@@ -102,6 +102,8 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "live_retention": "off",
             "voice_metadata": "off",
             "encrypted_vcons": "auto",
+            "unversioned_vcons": "refuse",
+            "unlisted_members": "refuse",
         }),
         "every name, each with its default"
     );

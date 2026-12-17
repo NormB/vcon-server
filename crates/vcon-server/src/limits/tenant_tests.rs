@@ -896,6 +896,8 @@ fn a_change_of_limits_keeps_encrypted_vcons_and_it_keeps_the_other_settings() {
     let table = Arc::new(Table::new(HashMap::new(), now));
     table.put_encrypted_vcons(tenant(1), EncryptedVcons::Refuse);
     table.put_voice_metadata(tenant(1), Rule::Require);
+    let unversioned = vcon::rules::Allow::default().with_unversioned(true);
+    table.put_allow(tenant(1), unversioned);
     let limits = with(|l| l.vcons = Some(Setting::Value(3)));
     table.put(tenant(1), limits);
     let (found, _) = table.of(tenant(1), now);
@@ -903,6 +905,10 @@ fn a_change_of_limits_keeps_encrypted_vcons_and_it_keeps_the_other_settings() {
         found.encrypted_vcons,
         EncryptedVcons::Refuse,
         "left at refuse by a change of limits"
+    );
+    assert_eq!(
+        found.allow, unversioned,
+        "the relaxed rules are left by a change of limits"
     );
     assert_eq!(found.voice_metadata, Rule::Require, "the other stayed");
     assert_eq!(found.vcons, limits.vcons, "and the limits are in force");

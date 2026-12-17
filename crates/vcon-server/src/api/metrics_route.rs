@@ -121,6 +121,7 @@ mod tests {
 
     fn vcon() -> Vec<u8> {
         serde_json::to_vec(&json!({
+            "vcon": "0.4.0",
             "uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "subject": "s",
             "parties": [{"tel": "+15555550100", "name": "Alice"},
                         {"tel": "+15555550101", "name": "Bob"}],

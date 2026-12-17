@@ -1008,6 +1008,7 @@ mod read {
     /// fence characters, bidirectional controls and U+2028 stay raw.
     fn body(uuid: &str, subject: &str) -> Vec<u8> {
         serde_json::to_vec(&json!({
+            "vcon": "0.4.0",
             "uuid": uuid,
             "created_at": "2026-10-23T12:00:00Z",
             "subject": subject,
@@ -1900,6 +1901,7 @@ mod write {
 
     fn vcon(uuid: &str, subject: &str) -> String {
         json!({
+            "vcon": "0.4.0",
             "uuid": uuid,
             "created_at": "2026-10-23T12:00:00Z",
             "subject": subject,
@@ -2153,6 +2155,7 @@ mod write {
         let writer = s.key(&[Scope::Write]);
         let with = |analysis: Value| {
             json!({
+                "vcon": "0.4.0",
                 "uuid": A,
                 "created_at": "2026-10-23T12:00:00Z",
                 "dialog": [{"type": "text"}],
@@ -2232,7 +2235,7 @@ mod write {
             .to_string()
         };
         let plain =
-            json!({"uuid": B, "created_at": "2026-10-23T12:00:00Z", "parties": []}).to_string();
+            json!({"vcon": "0.4.0", "uuid": B, "created_at": "2026-10-23T12:00:00Z", "parties": []}).to_string();
         let rule = |on: bool| if on { "require" } else { "off" };
         for (analysis, voice, signatures) in [
             (false, false, false),
@@ -2340,6 +2343,7 @@ mod write {
                 recording["voice_signal"] = signal;
             }
             json!({
+                "vcon": "0.4.0",
                 "uuid": A,
                 "created_at": "2026-10-23T12:00:00Z",
                 "parties": [{"name": "Alice"}],
@@ -2746,7 +2750,7 @@ mod admin {
         let s = server().await;
         let operator = s.operator();
         let writer = s.key(&[Scope::Write]);
-        let vcon = json!({"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+        let vcon = json!({"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
                           "created_at": "2026-10-23T12:00:00Z", "parties": []})
         .to_string();
         let a = s

@@ -233,6 +233,15 @@ async fn a_signature_is_judged_by_the_version_of_its_vcon() {
         ),
     ];
     let s = server().await;
+    // A vCon that does not say its version is refused unless the tenant
+    // takes one; this tenant does, so that its signature is judged.
+    s.tenants
+        .set_settings(
+            crate::audit::Actor::Cli,
+            s.tenant,
+            &json!({"unversioned_vcons": "accept"}),
+        )
+        .expect("a setting");
     let writer = s.key(&[Scope::Write]);
     let mut n = 0;
     for (what, entry, expected) in cases {
@@ -368,7 +377,10 @@ async fn the_examples_of_both_drafts_are_stored_but_the_encrypted_one_of_core_04
     ];
     for (example, body) in examples {
         // Each draft's examples share one uuid, so each has its own server.
+        // The payload of core-04 A.6 has no `vcon` member, as the draft
+        // writes it.
         let s = server().await;
+        s.take_unversioned();
         let answer = post(&s, &s.key(&[Scope::Write]), body.to_vec()).await;
         assert_eq!(answer.status(), 201, "{example}");
     }
@@ -389,12 +401,14 @@ async fn a_signed_vcon_stored_before_the_rules_is_still_read() {
     assert_eq!(refused.status(), 422, "today the body is refused");
     assert_eq!(problem(refused).await, "missing-chain", "for its chain");
     // What the earlier release learned of the body is what a body that
-    // passes today holds: the form and the uuid.
-    let found = vcon::read::inspect(
+    // passes today holds: the form and the uuid. Its payload names no
+    // version, as the earlier release took it.
+    let found = vcon::read::inspect_allowing(
         &jws(None, signature()),
         None,
         &vcon::read::Limits::new(1 << 20),
         &std::collections::BTreeSet::new(),
+        vcon::rules::Allow::default().with_unversioned(true),
     )
     .expect("a signed vCon");
     s.tenants

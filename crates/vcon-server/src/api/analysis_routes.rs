@@ -21,6 +21,7 @@ const MARKER: &str = "needle-7f3a91";
 
 fn vcon(analysis: Value) -> Value {
     json!({
+        "vcon": "0.4.0",
         "uuid": UUID,
         "created_at": "2026-10-23T12:00:00Z",
         "parties": [],
@@ -164,13 +165,14 @@ async fn a_required_source_refuses_an_entry_without_one_records_it_and_keeps_not
 
 #[tokio::test]
 async fn a_required_source_stores_a_vcon_whose_entries_all_have_one() {
-    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
+    let bare =
+        json!({"vcon": "0.4.0", "uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
     for (what, body) in [
         ("sourced entries", body_of(sourced())),
         ("an empty analysis", body_of(json!([]))),
         (
             "a single index",
-            body_of(json!([{"dialog": 1, "vendor": "v"}])),
+            body_of(json!([{"type": "summary", "dialog": 1, "vendor": "v"}])),
         ),
         ("no analysis", bare.to_string().into_bytes()),
     ] {
@@ -189,15 +191,15 @@ async fn each_kind_of_missing_source_is_refused() {
     for (what, entry) in [
         (
             "no dialog",
-            json!({"vendor": "v", "body": MARKER, "encoding": "none"}),
+            json!({"type": "summary", "vendor": "v", "body": MARKER, "encoding": "none"}),
         ),
         (
             "an empty list",
-            json!({"dialog": [], "vendor": "v", "body": MARKER, "encoding": "none"}),
+            json!({"type": "summary", "dialog": [], "vendor": "v", "body": MARKER, "encoding": "none"}),
         ),
         (
             "an empty vendor",
-            json!({"dialog": 0, "vendor": "", "body": MARKER, "encoding": "none"}),
+            json!({"type": "summary", "dialog": 0, "vendor": "", "body": MARKER, "encoding": "none"}),
         ),
     ] {
         let answer = post(&s, &writer, "application/vcon", body_of(json!([entry]))).await;
@@ -216,22 +218,22 @@ async fn an_entry_the_draft_forbids_is_refused_for_its_rule_under_either_setting
         for (what, analysis, problem) in [
             (
                 "an index past the dialogs",
-                json!([{"dialog": 2, "vendor": "v", "body": MARKER, "encoding": "none"}]),
+                json!([{"type": "summary", "dialog": 2, "vendor": "v", "body": MARKER, "encoding": "none"}]),
                 "bad-index",
             ),
             (
                 "a negative index",
-                json!([{"dialog": -1, "vendor": "v", "body": MARKER, "encoding": "none"}]),
+                json!([{"type": "summary", "dialog": -1, "vendor": "v", "body": MARKER, "encoding": "none"}]),
                 "bad-index",
             ),
             (
                 "no vendor",
-                json!([{"dialog": 0, "body": MARKER, "encoding": "none"}]),
+                json!([{"type": "summary", "dialog": 0, "body": MARKER, "encoding": "none"}]),
                 "bad-analysis",
             ),
             (
                 "a body with no encoding",
-                json!([{"dialog": 0, "vendor": "v", "body": MARKER}]),
+                json!([{"type": "summary", "dialog": 0, "vendor": "v", "body": MARKER}]),
                 "bad-content",
             ),
             (

@@ -131,11 +131,14 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
         .expect("a client");
     let url = |path: &str| format!("https://localhost:{}{path}", addr.port());
     let token = key.token.clone();
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     // A search's text is in its body only: a hit, a miss and a refused
     // request each carry a term the log must not hold.
     let since = (time::OffsetDateTime::now_utc() - time::Duration::days(1))

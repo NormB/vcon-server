@@ -44,6 +44,13 @@
                   "type": "string"
                 }
               }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
+                }
+              }
             }
           },
           "201": {
@@ -59,6 +66,13 @@
                 "description": "/vcons/{uuid}",
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
                 }
               }
             }
@@ -672,6 +686,13 @@
                 "description": "The version id as a strong entity tag",
                 "schema": {
                   "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
                 }
               }
             }
@@ -7830,7 +7851,7 @@
       },
       "Settings": {
         "type": "object",
-        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed. voice_metadata is off while unset, or require to refuse a stored vCon with an audio recording dialog that lacks a voice_signal with a codec and a sampling_rate_hz. encrypted_vcons says whether an encrypted (JWE) vCon, which the server cannot read, is stored: auto while unset, which stores one unless analysis_sources or voice_metadata is require or the server's signatures.require is on, since none of them can be checked on it; accept, which stores it unchecked whatever is in force; or refuse.",
+        "description": "Every setting of a tenant. A masking name is true while the console masks personal data for a user holding the role. session.idle_seconds is never above session.absolute_seconds. consent_required is false while unset. analysis_sources is off while unset, or require to refuse a stored vCon whose analysis entries lack a dialog index and a vendor. live_retention is off while unset, or a period after which the purge sweep expires a live vCon that was not renewed. voice_metadata is off while unset, or require to refuse a stored vCon with an audio recording dialog that lacks a voice_signal with a codec and a sampling_rate_hz. encrypted_vcons says whether an encrypted (JWE) vCon, which the server cannot read, is stored: auto while unset, which stores one unless analysis_sources or voice_metadata is require or the server's signatures.require is on, since none of them can be checked on it; accept, which stores it unchecked whatever is in force; or refuse. unversioned_vcons and unlisted_members are refuse while unset, or accept to store, with a warning, a vCon that breaks the rule each names.",
         "required": [
           "masking.reader",
           "masking.producer",
@@ -7844,7 +7865,9 @@
           "analysis_sources",
           "live_retention",
           "voice_metadata",
-          "encrypted_vcons"
+          "encrypted_vcons",
+          "unversioned_vcons",
+          "unlisted_members"
         ],
         "additionalProperties": false,
         "properties": {
@@ -7906,6 +7929,22 @@
               "accept",
               "refuse"
             ]
+          },
+          "unversioned_vcons": {
+            "type": "string",
+            "enum": [
+              "refuse",
+              "accept"
+            ],
+            "description": "refuse while unset, or accept to store a vCon with no vcon member when it keeps the rules of draft -05 or -04, with a warning"
+          },
+          "unlisted_members": {
+            "type": "string",
+            "enum": [
+              "refuse",
+              "accept"
+            ],
+            "description": "refuse while unset, or accept to store a 0.5.0 vCon with a member no draft defines while extensions lists no extension, or whose name breaks the draft's naming rules, with a warning"
           }
         }
       },
@@ -8012,6 +8051,30 @@
               "refuse",
               null
             ]
+          },
+          "unversioned_vcons": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "refuse",
+              "accept",
+              null
+            ],
+            "description": "refuse while unset, or accept to store a vCon with no vcon member when it keeps the rules of draft -05 or -04, with a warning; null for the default"
+          },
+          "unlisted_members": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "refuse",
+              "accept",
+              null
+            ],
+            "description": "refuse while unset, or accept to store a 0.5.0 vCon with a member no draft defines while extensions lists no extension, or whose name breaks the draft's naming rules, with a warning; null for the default"
           }
         }
       },
@@ -8401,6 +8464,45 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "Warnings": {
+        "type": "object",
+        "description": "The answer to a store or a replace: what the vCon leaves out of what its draft asks with SHOULD, and each rule it breaks that the tenant's settings unversioned_vcons and unlisted_members relaxed. A warning is never a refusal. Nothing in it is the vCon's own text.",
+        "required": [
+          "warnings"
+        ],
+        "properties": {
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "rule",
+                "draft",
+                "pointer",
+                "detail"
+              ],
+              "properties": {
+                "rule": {
+                  "type": "string",
+                  "description": "The section of the draft and a word, such as 4.2.1-should-start"
+                },
+                "draft": {
+                  "type": "string",
+                  "description": "The draft the rule is of, such as draft-ietf-vcon-vcon-core-05"
+                },
+                "pointer": {
+                  "type": "string",
+                  "description": "A JSON Pointer (RFC 6901) to the first place in the vCon, or to the object that holds a member no draft defines"
+                },
+                "detail": {
+                  "type": "string",
+                  "description": "What the draft asks"
+                }
+              }
+            }
           }
         }
       }

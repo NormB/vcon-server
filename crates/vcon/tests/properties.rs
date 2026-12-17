@@ -15,7 +15,19 @@ use proptest::{collection, prop_assert, prop_assert_eq, prop_assume, prop_oneof,
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Limits, Rejection, inspect};
+use vcon::read::{Limits, Rejection};
+
+/// `vcon::read::inspect` for the vCons here, generated with no `vcon`
+/// member as a producer of 0.4.0 wrote them: the caller allows that.
+fn inspect(
+    body: &[u8],
+    content_type: Option<&str>,
+    limits: &Limits,
+    supported: &BTreeSet<String>,
+) -> Result<vcon::read::Inspection, Rejection> {
+    let unversioned = vcon::rules::Allow::default().with_unversioned(true);
+    vcon::read::inspect_allowing(body, content_type, limits, supported, unversioned)
+}
 
 const LIMIT: u64 = 4096;
 

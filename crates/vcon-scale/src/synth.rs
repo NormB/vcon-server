@@ -68,6 +68,7 @@ fn text(id: &str, index: u64, parties: &[serde_json::Value], body: &str) -> Vec<
         "parties": parties,
         "subject": format!("scale harness vCon {index}"),
         "uuid": id,
+        "vcon": "0.4.0",
     })
     .to_string()
     .into_bytes()

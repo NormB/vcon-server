@@ -19,7 +19,9 @@ each draft:
 - [`core-04/`](https://github.com/NormB/vcon-server/tree/main/conformance/core-04)
   tests
   [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/),
-  whose vCons say `"vcon": "0.4.0"`.
+  whose unsigned valid vCons say `"vcon": "0.4.0"`; its signed vectors and
+  most of its invalid ones have no `vcon` member, as the section below on
+  versions says.
 
 Each vector cites the section and the requirement it tests. The valid vCons
 must be taken; the invalid ones must be refused. The vectors are files, and
@@ -43,6 +45,18 @@ of `core-05`, named `legacy-0-4-0-` and what they hold, say
 `"vcon": "0.4.0"` and use members that core-05 removed. Taking them is
 vcon-server's choice, and their entries say so in `note`: a reader of
 core-05 alone refuses them.
+
+From release 0.6.0 vcon-server refuses a vCon with no `vcon` member, as
+both drafts ask, unless the tenant's setting `unversioned_vcons` is
+`accept` ([storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)).
+The signed vectors of `core-04`, and the invalid ones that test another
+rule, were written before that and have no `vcon` member. A signed
+payload cannot be given one without signing it again, and `core-04`
+publishes no private key, only the certificate of `keys/signer.pem`. So
+CI runs the `core-04` suite against a tenant with `unversioned_vcons` at
+`accept`, and the `core-05` suite against one with the default, `refuse`;
+the `core-05` vector `vcon-missing` tests the refusal. The unsigned valid
+vectors of `core-04` say `"vcon": "0.4.0"`.
 
 ## What a suite holds
 
@@ -261,6 +275,20 @@ its section.
 | `encrypted-without-enc` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-without-alg` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-enc-in-two-places` | 6.3 | MUST NOT | refused, `repeated-header-parameter` |
+| `unsigned-member-of-an-extension` | 4.1.3 | MUST | stored |
+| `unsigned-consultation-placeholder-incomplete` | 4.5 | MUST | stored |
+| `unsigned-consultation-placeholder-recording` | 4.5 | MUST | stored |
+| `unsigned-should-only` | 4.2.1 | SHOULD | stored |
+| `vcon-missing` | 4.1.1 | MUST | refused, `bad-version` |
+| `member-not-listed` | 4.1.3 | MUST | refused, `bad-extensions` |
+| `member-not-listed-in-a-dialog` | 4.1.3 | MUST | refused, `bad-extensions` |
+| `member-name-not-snake-case` | 2.5 | MUST | refused, `bad-extensions` |
+| `member-name-a-defined-name-but-for-case` | 7.3.1 | MUST | refused, `bad-extensions` |
+| `extension-name-not-a-token` | 7.4.1 | MUST | refused, `bad-extensions` |
+| `extension-names-same-but-for-case` | 7.4.1 | MUST | refused, `bad-extensions` |
+| `consultation-placeholder-text` | 4.5 | MUST | refused, `bad-dialog` |
+| `attachment-without-start` | 4.6.2 | MUST | refused, `bad-attachment` |
+| `analysis-without-type` | 4.7.1 | MUST | refused, `bad-analysis` |
 
 Four vectors test a SHOULD that this suite refuses: `no-form`,
 `signed-header-uuid-mismatch`, `encrypted-without-uuid` and
@@ -345,8 +373,10 @@ Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
 
 A test sends each vector of each suite to `POST /vcons` of a server, as its
 entry says. The server supports the extensions the suite's
-`supported_critical` names. A vector to accept must be stored (201). A
-vector to refuse must be refused 422 with the entry's problem type, and
+`supported_critical` names, and for `core-04` its tenant takes a vCon
+with no `vcon` member, as said above. A vector to accept must be stored
+(201). A vector to refuse must be refused 422 with the entry's problem
+type, and
 with the entry's `rule` when it has one. The one
 exception is a vector listed in the suite's `vcon-server.json`, which must
 still be stored. A gap therefore cannot be closed without the list

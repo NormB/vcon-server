@@ -343,11 +343,14 @@ async fn mlock_serve_stores_reads_keeps_its_memory_locked_and_stops_on_sigterm()
 
     let client = started.client(&s);
     let url = |path: &str| started.url(path);
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let stored = client
         .post(url("/vcons"))
         .bearer_auth(&s.token)
@@ -443,11 +446,14 @@ fn status_count(pid: u32, field: &str) -> u64 {
 /// of the reads.
 async fn read_burst(started: &Started, s: &Setup, reads: usize) -> Vec<u16> {
     let client = started.client(s);
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let stored = client
         .post(started.url("/vcons"))
         .bearer_auth(&s.token)
@@ -662,11 +668,14 @@ async fn a_server_whose_stderr_closed_still_stores_and_reads_a_vcon() {
     let s = setup();
     let (_running, addr) = start_then_close_stderr(serve(&s));
     let client = client_at(&s, addr);
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let stored = client
         .post(url_at(addr, "/vcons"))
         .bearer_auth(&s.token)
@@ -1233,11 +1242,14 @@ async fn a_server_whose_stderr_is_never_read_stores_and_reads_a_vcon() {
     let held = start_then_hold_stderr(serve(&s));
     held.health(&s, 0, 1000).await;
     let client = held.client(&s);
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let stored = client
         .post(held.url("/vcons"))
         .bearer_auth(&s.token)
@@ -2125,11 +2137,14 @@ fn serve_warns_when_key_rotation_is_overdue() {
     );
     let tenants = registry_on(&s, Arc::new(Behind(31 * DAY)));
     let store = tenants.store(s.tenant).expect("its store");
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let found = vcon::read::inspect(
         &body,
         Some("application/vcon"),
@@ -2239,11 +2254,14 @@ async fn serve_answers_audit_rolled_back_to_a_tenant_put_back_from_an_older_copy
         "the start refuses the tenant"
     );
     let client = started.client(&s);
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let tools_list = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let requests = [
         (
@@ -2353,11 +2371,14 @@ fn serve_purges_what_is_due_when_it_starts() {
     // to zero: due, and waiting for a sweep.
     let tenants = registry(&s);
     let store = tenants.store(s.tenant).expect("its store");
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let found = vcon::read::inspect(
         &body,
         Some("application/vcon"),
@@ -2538,11 +2559,14 @@ fn serve_logs_serving_before_the_rotation_warning() {
     let tenants = registry_on(&s, Arc::new(Behind(31 * DAY)));
     let store = tenants.store(s.tenant).expect("its store");
     let (found, body) = {
-        let body = std::fs::read(format!(
+        let body = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .expect("A.4");
+        .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes();
         let found = vcon::read::inspect(
             &body,
             Some("application/vcon"),
@@ -2612,11 +2636,14 @@ async fn the_audit_routes_answer_what_audit_export_writes() {
     let client = started.client(&s);
     let url = |path: &str| started.url(path);
     let tenant = s.tenant.to_string();
-    let body = std::fs::read(format!(
+    let body = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let stored = client
         .post(url("/vcons"))
         .bearer_auth(&s.token)
@@ -2679,11 +2706,14 @@ async fn a_backup_taken_under_write_load_checks_whole_and_serves() {
     let s = setup();
     let started = start(serve(&s));
     let client = started.client(&s);
-    let first = std::fs::read(format!(
+    let first = std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .expect("A.4");
+    .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes();
     let port = started.addr.port();
     let stored = client
         .post(format!("https://localhost:{port}/vcons"))
@@ -2709,7 +2739,7 @@ async fn a_backup_taken_under_write_load_checks_whole_and_serves() {
             let mut n = 0u64;
             while !stop.load(Ordering::SeqCst) {
                 let body = format!(
-                    r#"{{"uuid": "01a07da8-c2bb-83e5-b9a2-{n:012x}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#
+                    r#"{{"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-{n:012x}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#
                 );
                 let answer = client
                     .post(format!("https://localhost:{port}/vcons"))
@@ -2848,7 +2878,7 @@ async fn a_recount_beside_a_server_under_write_load_keeps_the_counter_exact() {
             let mut n = 0u64;
             while !stop.load(Ordering::SeqCst) {
                 let body = format!(
-                    r#"{{"uuid": "01a07da8-c2bb-83e5-b9a2-{n:012x}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#
+                    r#"{{"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-{n:012x}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#
                 );
                 let answer = client
                     .post(format!("https://localhost:{port}/vcons"))
@@ -3047,11 +3077,14 @@ mod s3 {
         let mut started = start(serve_with_keys(&s));
         let pid = started.running.0.id();
         let client = started.client(&s);
-        let body = std::fs::read(format!(
+        let body = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .expect("A.4");
+        .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes();
         let stored = client
             .post(started.url("/vcons"))
             .bearer_auth(&s.token)
@@ -3136,11 +3169,14 @@ mod s3 {
         std::fs::write(&s.config, text).expect("writes");
         let mut started = start(serve_with_keys(&s));
         let client = started.client(&s);
-        let body = std::fs::read(format!(
+        let body = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .expect("A.4");
+        .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes();
         let stored = client
             .post(started.url("/vcons"))
             .bearer_auth(&s.token)
@@ -3219,11 +3255,14 @@ mod s3 {
         std::fs::write(&s.config, &with).expect("writes");
         let started = start(serve_with_keys(&s));
         let client = started.client(&s);
-        let body = std::fs::read(format!(
+        let body = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
-        .expect("A.4");
+        .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes();
         let stored = client
             .post(started.url("/vcons"))
             .bearer_auth(&s.token)
@@ -3548,11 +3587,14 @@ mod postgres {
 
     /// The IETF draft's example vCon, whose uuid is `UUID`.
     fn example() -> Vec<u8> {
-        std::fs::read(format!(
+        std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
             env!("CARGO_MANIFEST_DIR")
         ))
         .expect("A.4")
+        // A.4 has no `vcon` member, which the server asks for.
+        .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+        .into_bytes()
     }
 
     fn store_example(started: &Started, s: &Setup) {

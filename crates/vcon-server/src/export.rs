@@ -416,6 +416,7 @@ pub(crate) mod tests {
 
     fn unsigned(n: u8) -> Vec<u8> {
         json!({
+            "vcon": "0.4.0",
             "uuid": uuid(n),
             "created_at": "2026-10-23T12:00:00Z",
             "subject": subject(n),

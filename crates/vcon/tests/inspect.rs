@@ -12,7 +12,20 @@ use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Limits, Rejection, inspect};
+use vcon::read::{Limits, Rejection};
+
+/// `vcon::read::inspect` for the vCons here, most with no `vcon` member as
+/// a producer of 0.4.0 wrote them: the caller allows that
+/// ([`vcon::rules::Allow::unversioned`]), which `inspect` alone does not.
+fn inspect(
+    body: &[u8],
+    content_type: Option<&str>,
+    limits: &Limits,
+    supported: &BTreeSet<String>,
+) -> Result<vcon::read::Inspection, Rejection> {
+    let unversioned = vcon::rules::Allow::default().with_unversioned(true);
+    vcon::read::inspect_allowing(body, content_type, limits, supported, unversioned)
+}
 
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 const LIMITS: Limits = Limits::new(1 << 20);
@@ -426,7 +439,7 @@ fn a_vcon_is_held_to_the_rules_of_the_version_it_names() {
     assert_eq!(
         run(vcon.to_string().as_bytes()),
         ok(Form::Unsigned, false),
-        "with no vcon member it is taken: it keeps the rules of 0.4.0"
+        "with no vcon member, where that is allowed, it is taken: it keeps the rules of 0.4.0"
     );
     vcon["vcon"] = json!("0.4.0");
     assert_eq!(
@@ -481,7 +494,7 @@ fn a_vcon_is_held_to_the_rules_of_the_version_it_names() {
 #[test]
 fn the_body_and_every_payload_share_one_inflation_budget() {
     let mut padded = unsigned();
-    padded["pad"] = json!(" ".repeat(3000));
+    padded["subject"] = json!(" ".repeat(3000));
     let padded = padded.to_string();
     let signed = json!({"payload": b64(&gz(padded.as_bytes())), "signatures": [signature(None)]})
         .to_string();
@@ -497,5 +510,24 @@ fn the_body_and_every_payload_share_one_inflation_budget() {
         inspect(&body, None, &Limits::new(total - 1), &BTreeSet::new()),
         Err(Rejection::TooLarge),
         "one byte less is not: the body and the payload draw on one budget"
+    );
+}
+
+#[test]
+fn a_vcon_with_no_vcon_member_is_refused_unless_the_caller_allows_it() {
+    let body = unsigned().to_string();
+    let strict = vcon::read::inspect(body.as_bytes(), None, &LIMITS, &BTreeSet::new());
+    assert!(
+        matches!(&strict, Err(Rejection::Rule(broken)) if broken.rule == "4.1.1-present"),
+        "inspect refuses it for rule 4.1.1-present: {strict:?}"
+    );
+    let taken = inspect(body.as_bytes(), None, &LIMITS, &BTreeSet::new()).expect("allowed");
+    assert!(
+        taken
+            .warnings
+            .iter()
+            .any(|warning| warning.rule == "4.1.1-present"),
+        "taken where allowed, with a warning for the rule: {:?}",
+        taken.warnings
     );
 }

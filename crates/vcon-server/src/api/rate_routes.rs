@@ -216,7 +216,7 @@ async fn a_refused_write_reaches_no_route() {
         .bearer_auth(&token)
         .header("content-type", "application/vcon")
         .body(format!(
-            r#"{{"uuid": "{}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#,
+            r#"{{"vcon": "0.4.0", "uuid": "{}", "created_at": "2026-10-23T12:00:00Z", "parties": []}}"#,
             uuid::Uuid::new_v4()
         ))
         .send()

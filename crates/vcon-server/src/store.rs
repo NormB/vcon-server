@@ -1829,7 +1829,7 @@ pub(crate) mod testing {
     /// An unsigned vCon with this uuid, and what `inspect` makes of it.
     pub(crate) fn vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
         let body = format!(
-            r#"{{"uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}", "parties": []}}"#
+            r#"{{"vcon": "0.4.0", "uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}", "parties": []}}"#
         )
         .into_bytes();
         let found =
@@ -3320,7 +3320,7 @@ pub(crate) mod tests {
         let f = Arc::new(fixture());
         let (found, old) = stored(&f, "first");
         let winner = f.clone();
-        let racer = found;
+        let racer = found.clone();
         *f.store.hooks.between.lock().expect("hook") = Some(Box::new(move || {
             let (_, body) = vcon(UUID, "winner");
             winner

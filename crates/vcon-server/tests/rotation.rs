@@ -116,7 +116,7 @@ fn store_vcon(s: &Setup, master: &str, tenant: TenantId) -> VersionId {
     )
     .expect("opens");
     let body = format!(
-        r#"{{"uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "to be purged", "parties": []}}"#
+        r#"{{"vcon": "0.4.0", "uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "to be purged", "parties": []}}"#
     );
     let found = vcon::read::inspect(
         body.as_bytes(),
@@ -360,7 +360,7 @@ fn open_tenants(s: &Setup, master: &str) -> Tenants {
 /// subject names the version.
 fn two_parties(subject: &str) -> (vcon::read::Inspection, Vec<u8>) {
     let body = format!(
-        r#"{{"uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "{subject}", "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}], "dialog": [{{"type": "text", "start": "2026-10-25T12:00:01Z", "parties": 0, "mediatype": "text/plain", "body": "hello from alice", "encoding": "none"}}, {{"type": "text", "start": "2026-10-25T12:00:02Z", "parties": 1, "mediatype": "text/plain", "body": "hello from bob", "encoding": "none"}}]}}"#
+        r#"{{"vcon": "0.4.0", "uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "{subject}", "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}], "dialog": [{{"type": "text", "start": "2026-10-25T12:00:01Z", "parties": 0, "mediatype": "text/plain", "body": "hello from alice", "encoding": "none"}}, {{"type": "text", "start": "2026-10-25T12:00:02Z", "parties": 1, "mediatype": "text/plain", "body": "hello from bob", "encoding": "none"}}]}}"#
     );
     let found = vcon::read::inspect(
         body.as_bytes(),
@@ -961,7 +961,7 @@ mod postgres {
             .expect("a token")
             .to_owned();
         let body = format!(
-            r#"{{"uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "to be purged", "parties": []}}"#
+            r#"{{"vcon": "0.4.0", "uuid": "{UUID}", "created_at": "2026-10-25T12:00:00Z", "subject": "to be purged", "parties": []}}"#
         );
         let server = w.serve();
         assert_eq!(

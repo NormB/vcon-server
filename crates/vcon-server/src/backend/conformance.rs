@@ -241,7 +241,7 @@ pub(crate) fn caller() -> Caller {
 /// An unsigned vCon of `uuid`.
 pub(crate) fn vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
     let body = format!(
-        r#"{{"uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}", "parties": []}}"#
+        r#"{{"vcon": "0.4.0", "uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}", "parties": []}}"#
     )
     .into_bytes();
     (found(&body), body)
@@ -1444,7 +1444,7 @@ fn delete_and_get(h: &dyn Harness) {
 /// A vCon of two parties, Alice (0) and Bob (1), with a text of each.
 fn parties_vcon(uuid: &str, subject: &str) -> (Inspection, Vec<u8>) {
     let body = format!(
-        r#"{{"uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}",
+        r#"{{"vcon": "0.4.0", "uuid": "{uuid}", "created_at": "2026-10-23T12:00:00Z", "subject": "{subject}",
         "parties": [{{"tel": "+15555550100", "name": "Alice"}}, {{"tel": "+15555550101", "name": "Bob"}}],
         "dialog": [{{"type": "text", "start": "2026-10-23T12:00:01Z", "parties": 0, "mediatype": "text/plain", "body": "from alice", "encoding": "none"}},
                    {{"type": "text", "start": "2026-10-23T12:00:02Z", "parties": 1, "mediatype": "text/plain", "body": "from bob", "encoding": "none"}}],

@@ -696,6 +696,17 @@ release holds yet. Release 0.5.0 does not have these:
   it migrated, and `check` migrates no catalog: on an older schema it
   names the version and `migrate`, and changes no file. See
   [the command line](@/docs/command-line.md#storage).
+- **Warnings.** `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
+  `vcon_replace` answer what the vCon's draft asks with SHOULD that it does
+  not do, never refusing it. See
+  [warnings](@/docs/storing-vcons.md#warnings).
+- **The tenant settings `unversioned_vcons` and `unlisted_members`.** A
+  vCon with no `vcon` member, and a 0.5.0 vCon with a member no draft
+  defines that `extensions` does not account for, are refused unless the
+  tenant sets one of them to `accept`. See
+  [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
+- **14 more conformance vectors in `conformance/core-05/`**, 165 in all.
+  See [conformance vectors](@/docs/conformance.md).
 
 ## Being built
 

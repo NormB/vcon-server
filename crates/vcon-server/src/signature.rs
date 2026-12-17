@@ -605,8 +605,7 @@ mod tests {
         object
     }
 
-    const VCON: &str =
-        r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z"}"#;
+    const VCON: &str = r#"{"vcon": "0.4.0", "uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-01-01T00:00:00Z"}"#;
 
     fn signed_by(signer: &Signer, kid: &str) -> Map<String, Value> {
         jws(

@@ -14,16 +14,19 @@ use crate::Form;
 use crate::form::{form_of, stored_form_of};
 use crate::gzip::inflate;
 use crate::identity::parse_uuid_text;
-use crate::jose::{Profile, Syntax, check_signature};
+use crate::jose::{Profile, Syntax, check_signature, signed_advice};
 use crate::json::parse_object;
 use crate::read::{MAX_SIGNED_LAYERS, Rejection};
+use crate::rules::{Allow, Version, Violation};
 
-/// Returns the uuid of the vCon inside a signed body, once every layer's
+/// Returns the uuid of the vCon inside a signed body, the version it is
+/// taken as and its warnings, with the advice on the signatures of a
+/// 0.5.0 vCon, once every layer's
 /// Signature Objects are checked by the rules of the version the vCon is
 /// written in ([`crate::jose`]), the vCon is held to the rules of that
 /// version as an unsigned one is ([`crate::rules`]), for a reader that
-/// supports the extensions `supported`, and the uuid is checked against
-/// the `uuid` in every layer's headers.
+/// supports the extensions `supported` and relaxing what `allow` names,
+/// and the uuid is checked against the `uuid` in every layer's headers.
 ///
 /// A vCon that names no version keeps the rules of one version in both its
 /// signatures and its body: signatures that only core-05 allows around a
@@ -33,20 +36,27 @@ pub(crate) fn signed_identity(
     object: &Map<String, Value>,
     budget: &mut u64,
     supported: &BTreeSet<String>,
-) -> Result<Uuid, Rejection> {
+    allow: Allow,
+) -> Result<(Uuid, Version, Vec<Violation>), Rejection> {
     let mut header_uuids = Vec::new();
     let mut profile = Profile::default();
+    let mut advice = Vec::new();
     let inner = innermost(object, budget, form_of, |layer| {
-        check_signatures(layer, &mut profile, &mut header_uuids)
+        check_signatures(layer, &mut profile, &mut header_uuids)?;
+        signed_advice(layer, &mut advice);
+        Ok(())
     })?;
     let syntax = Syntax::of(&inner);
     let one_version = profile.one_version();
     profile.judge(syntax)?;
-    let uuid = crate::rules::accept(&inner, supported)?;
+    let (uuid, mut checked) = crate::rules::accept(&inner, supported, allow)?;
     if let (Syntax::Undeclared, Some((version, broken_in_the_other))) = (syntax, one_version)
-        && !crate::rules::keeps(&inner, supported, version)
+        && !crate::rules::keeps(&inner, supported, version, allow)
     {
         return Err(broken_in_the_other);
+    }
+    if checked.version == Version::V0_5_0 {
+        checked.warnings.extend(advice);
     }
     for header_uuid in &header_uuids {
         match header_uuid {
@@ -54,7 +64,7 @@ pub(crate) fn signed_identity(
             _ => return Err(Rejection::UuidMismatch),
         }
     }
-    Ok(uuid)
+    Ok((uuid, checked.version, checked.warnings))
 }
 
 /// Returns the unsigned vCon inside a signed body that was stored. Its
@@ -189,7 +199,9 @@ mod tests {
         };
         let supported = supported.iter().map(|s| s.to_string()).collect();
         let mut budget = limit;
-        signed_identity(map, &mut budget, &supported)
+        // The vCons here have no `vcon` member, as 0.4.0 producers wrote.
+        let unversioned = Allow::default().with_unversioned(true);
+        signed_identity(map, &mut budget, &supported, unversioned).map(|(uuid, ..)| uuid)
     }
 
     fn id() -> Uuid {
@@ -638,7 +650,7 @@ mod tests {
     #[test]
     fn all_layers_share_one_inflation_budget() {
         let mut padded = unsigned();
-        padded["pad"] = json!(" ".repeat(3000));
+        padded["subject"] = json!(" ".repeat(3000));
         let inner = jws(b64(&gz(padded.to_string().as_bytes())), json!({}));
         let outer = jws(b64(&gz(inner.to_string().as_bytes())), json!({}));
         let inner_size = padded.to_string().len() as u64;

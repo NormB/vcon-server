@@ -16,11 +16,15 @@ use crate::reveal::Part;
 pub(super) const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 
 pub(super) fn a4() -> Vec<u8> {
-    std::fs::read(format!(
+    std::fs::read_to_string(format!(
         "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("A.4")
+    // A.4 has no `vcon` member, which the server asks for: it is sent as
+    // a producer of 0.4.0 that names its version sends it.
+    .replacen("{", "{\"vcon\": \"0.4.0\", ", 1)
+    .into_bytes()
 }
 
 pub(super) async fn call(s: &Server, method: Method, path: &str, token: &str) -> reqwest::Response {

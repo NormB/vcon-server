@@ -65,7 +65,8 @@ pub(super) fn specs() -> Vec<Spec> {
                 "vcon_store",
                 "Stores a new vCon, given as its JSON text, in the key's tenant, and returns \
                  its uuid, version id and created: true; the same bytes already current give \
-                 created: false and the current version.",
+                 created: false and the current version. warnings lists what the vCon's \
+                 draft asks with SHOULD that it does not do, and the relaxed rules it breaks.",
                 Hints {
                     idempotent: true,
                     ..Hints::NONE
@@ -79,7 +80,8 @@ pub(super) fn specs() -> Vec<Spec> {
                 "vcon_replace",
                 "Replaces the current version of the vCon with this uuid in the key's \
                  tenant, which version must name, with the JSON text given, and returns the \
-                 uuid and the new version id. The replaced version is kept for legal reads.",
+                 uuid, the new version id and warnings, as vcon_store gives them. The \
+                 replaced version is kept for legal reads.",
                 Hints::NONE,
             ),
             action: Action::Replace,
@@ -167,7 +169,18 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
     Box::pin(async move {
         let args: StoreArgs = arguments(args)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
+        let allow = match caller.tenant {
+            Some(tenant) => {
+                server
+                    .app
+                    .tenant_limits(tenant)
+                    .await
+                    .map_err(Outcome::Refused)?
+                    .allow
+            }
+            None => vcon::rules::Allow::default(),
+        };
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
@@ -180,10 +193,11 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
         api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
+        let stored = found.clone();
         // Store records its own outcome.
         let made = api::blocking(move || {
             at.store
-                .create_signed(&at.who, &found, signer.as_ref(), &body, at.quota)
+                .create_signed(&at.who, &stored, signer.as_ref(), &body, at.quota)
         })
         .await
         .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
@@ -198,6 +212,7 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
             "uuid": found.uuid.to_string(),
             "version": version.to_string(),
             "created": created,
+            "warnings": api::warnings_json(&found),
         }))
     })
 }
@@ -221,7 +236,18 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
         let current = VersionId::parse(&args.version).ok_or(Outcome::Arguments)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
+        let allow = match caller.tenant {
+            Some(tenant) => {
+                server
+                    .app
+                    .tenant_limits(tenant)
+                    .await
+                    .map_err(Outcome::Refused)?
+                    .allow
+            }
+            None => vcon::rules::Allow::default(),
+        };
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         if found.uuid != uuid {
@@ -237,14 +263,19 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
+        let stored = found.clone();
         let version = api::blocking(move || {
             at.store
-                .replace_signed(&at.who, current, &found, signer.as_ref(), &body, at.quota)
+                .replace_signed(&at.who, current, &stored, signer.as_ref(), &body, at.quota)
         })
         .await
         .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         api::stored_unchecked(&server.app, tenant, limits, &found);
-        Ok(json!({"uuid": uuid.to_string(), "version": version.to_string()}))
+        Ok(json!({
+            "uuid": uuid.to_string(),
+            "version": version.to_string(),
+            "warnings": api::warnings_json(&found),
+        }))
     })
 }
 

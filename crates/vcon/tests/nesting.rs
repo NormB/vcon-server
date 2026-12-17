@@ -18,7 +18,20 @@ use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vcon::Form;
-use vcon::read::{Limits, MAX_JSON_DEPTH, MAX_SIGNED_LAYERS, Rejection, inspect};
+use vcon::read::{Limits, MAX_JSON_DEPTH, MAX_SIGNED_LAYERS, Rejection};
+
+/// `vcon::read::inspect` for the vCons here, most with no `vcon` member as
+/// a producer of 0.4.0 wrote them: the caller allows that
+/// ([`vcon::rules::Allow::unversioned`]), which `inspect` alone does not.
+fn inspect(
+    body: &[u8],
+    content_type: Option<&str>,
+    limits: &Limits,
+    supported: &BTreeSet<String>,
+) -> Result<vcon::read::Inspection, Rejection> {
+    let unversioned = vcon::rules::Allow::default().with_unversioned(true);
+    vcon::read::inspect_allowing(body, content_type, limits, supported, unversioned)
+}
 
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 const OTHER: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc47";
@@ -88,7 +101,7 @@ fn deep_json(depth: usize) -> Vec<u8> {
     }
     let close: String = close.chars().rev().collect();
     format!(
-        r#"{{"uuid":"{ID}","created_at":"2026-10-26T00:00:00Z","parties":[],"x":{open}0{close}}}"#
+        r#"{{"vcon":"0.5.0","uuid":"{ID}","created_at":"2026-10-26T00:00:00Z","parties":[],"extensions":["example"],"x":{open}0{close}}}"#
     )
     .into_bytes()
 }

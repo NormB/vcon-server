@@ -306,7 +306,10 @@ pub fn to_0_5_0(
         other => return Err(MigrateError::NotUnsigned(other)),
     }
     let plan = plan(&vcon)?;
-    read::inspect(body, None, limits, supported).map_err(MigrateError::Rejected)?;
+    // A 0.4.0 vCon was written before the `vcon` member was required.
+    let unversioned = crate::rules::Allow::default().with_unversioned(true);
+    read::inspect_allowing(body, None, limits, supported, unversioned)
+        .map_err(MigrateError::Rejected)?;
 
     vcon.insert("vcon".to_owned(), json!(write::VERSION));
     for (old, new) in [("redacted", "redacted_from"), ("amended", "amended_from")] {

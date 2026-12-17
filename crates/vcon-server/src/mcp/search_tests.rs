@@ -20,6 +20,7 @@ const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
 /// Stores a vCon with this subject in the server's tenant.
 fn store(s: &Server, subject: &str) {
     let body = serde_json::to_vec(&json!({
+        "vcon": "0.4.0",
         "uuid": UUID,
         "created_at": "2026-10-25T12:00:00Z",
         "subject": subject,
@@ -227,6 +228,7 @@ fn refunds(s: &Server, n: u32) {
     let store = s.tenants.store(s.tenant).expect("a store");
     for k in 1..=n {
         let body = serde_json::to_vec(&json!({
+            "vcon": "0.4.0",
             "uuid": format!("01a07da8-c2bb-83e5-b9a2-{k:012x}"),
             "created_at": "2026-10-25T12:00:00Z",
             "subject": "refund asked",

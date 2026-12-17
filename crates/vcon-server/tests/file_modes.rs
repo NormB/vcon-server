@@ -193,7 +193,7 @@ async fn store_one(s: &Setup, token: &str) {
         .post(format!("https://localhost:{}/vcons", addr.port()))
         .bearer_auth(token)
         .header("content-type", "application/vcon")
-        .body(r#"{"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46", "created_at": "2026-10-23T12:00:00Z", "parties": []}"#)
+        .body(r#"{"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46", "created_at": "2026-10-23T12:00:00Z", "parties": []}"#)
         .send()
         .await
         .expect("an answer");
