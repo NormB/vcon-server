@@ -1722,3 +1722,16 @@ fn a_relaxed_rule_is_a_warning_and_advice_never_refuses() {
         "the relaxed rule first, then the advice, each once"
     );
 }
+
+#[test]
+fn a_tel_parameter_with_a_wide_character_is_advised_not_a_panic() {
+    use super::advise;
+    let mut v = advised();
+    // The 14th byte of the parameter is inside a three-byte character.
+    v["parties"][0]["tel"] = json!("5550101;abcdefghijkl\u{800}x");
+    let found = advise(&object(v), Version::V0_5_0, &supported());
+    assert!(
+        found.iter().any(|w| w.rule == "4.4.1-should-tel"),
+        "a local number with no phone-context is advised: {found:?}"
+    );
+}

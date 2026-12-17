@@ -1769,9 +1769,11 @@ fn is_tel(text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.!~*'()[]/:&+$%".contains(&b))
     };
-    let context = parameters
-        .split(';')
-        .any(|p| p.len() > 14 && p[..14].eq_ignore_ascii_case("phone-context="));
+    let context = parameters.split(';').any(|p| {
+        p.len() > 14
+            && p.get(..14)
+                .is_some_and(|name| name.eq_ignore_ascii_case("phone-context="))
+    });
     number_ok
         && (global || context)
         && (parameters.is_empty() || parameters.split(';').all(parameter_ok))

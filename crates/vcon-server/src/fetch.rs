@@ -249,9 +249,15 @@ impl Fetcher {
     /// # Errors
     ///
     /// The HTTP client could not be made: the profile has no cipher suite,
-    /// or the system's certificate authorities could not be read.
+    /// or the system's certificate authorities could not be read. With no
+    /// host listed nothing is fetched, so they are not read: a host
+    /// without them still starts.
     pub fn new(settings: Settings, profile: crate::tls::Profile) -> Result<Fetcher, String> {
         use rustls_platform_verifier::BuilderVerifierExt;
+        if settings.hosts.is_empty() {
+            let trusts_none = reqwest::Client::builder().tls_certs_only([]);
+            return Fetcher::build(settings, Addresses::Public, trusts_none);
+        }
         let cannot = |e: rustls::Error| format!("url_fetch: TLS cannot be set up: {e}");
         let mut tls = profile
             .client_builder()
