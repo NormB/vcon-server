@@ -705,8 +705,16 @@ release holds yet. Release 0.5.0 does not have these:
   defines that `extensions` does not account for, are refused unless the
   tenant sets one of them to `accept`. See
   [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
-- **14 more conformance vectors in `conformance/core-05/`**, 165 in all.
+- **22 more conformance vectors in `conformance/core-05/`**, 173 in all.
   See [conformance vectors](@/docs/conformance.md).
+- **The channels of a recording.** A recording of two channels or more,
+  counted from the header of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or
+  MP3 body, needs a `parties` of one entry per channel. See
+  [the rules of the vCon's draft](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft).
+- **The tenant setting `url_fetch`, and `[url_fetch]` in the
+  configuration.** Each file a vCon refers to by `url` is fetched, from
+  the hosts the operator lists, and held to its hash, its media type and
+  its channels. See [files at a url](@/docs/storing-vcons.md#files-at-a-url).
 
 ## Being built
 

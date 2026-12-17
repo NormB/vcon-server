@@ -28,7 +28,10 @@
 //! the rules of draft -05 or -04) and `unlisted_members` (`refuse` while
 //! unset, or `accept`: whether a 0.5.0 vCon with a member no draft defines
 //! is stored while its `extensions` lists no extension, or the member's
-//! name breaks the draft's naming rules).
+//! name breaks the draft's naming rules), and `url_fetch` (`off` while
+//! unset, or `require`: whether storing a vCon fetches each file it refers
+//! to by `url` and refuses the vCon unless the file is fetched and keeps
+//! the rules of its draft).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -84,6 +87,11 @@ pub enum Name {
     /// (`vcon::rules::Allow::unlisted_members`). An [`Admit`], `refuse`
     /// while unset.
     UnlistedMembers,
+    /// Whether storing a vCon fetches each file it refers to by `url`, as
+    /// the server's `[url_fetch]` table allows, and holds it to the rules
+    /// only the file can judge (`api::check_stored`, `vcon::external`). A
+    /// [`Rule`], `off` while unset.
+    UrlFetch,
 }
 
 /// What `unversioned_vcons` and `unlisted_members` hold: whether a vCon
@@ -202,7 +210,7 @@ impl LiveRetention {
     }
 }
 
-/// What `analysis_sources` and `voice_metadata` hold.
+/// What `analysis_sources`, `voice_metadata` and `url_fetch` hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Rule {
     /// No check of what is stored.
@@ -287,7 +295,7 @@ pub enum Value {
     Flag(bool),
     /// A limit's value.
     Seconds(u32),
-    /// The value of `analysis_sources` and of `voice_metadata`.
+    /// The value of `analysis_sources`, `voice_metadata` and `url_fetch`.
     Rule(Rule),
     /// `live_retention`'s value.
     Live(LiveRetention),
@@ -303,7 +311,8 @@ pub enum SettingError {
     /// A name outside [`Name::ALL`].
     UnknownName,
     /// A value that is not a flag for a masking name, a whole number for a
-    /// limit, `off` or `require` for `analysis_sources` or `voice_metadata`,
+    /// limit, `off` or `require` for `analysis_sources`, `voice_metadata` or
+    /// `url_fetch`,
     /// `auto`, `accept` or `refuse` for `encrypted_vcons`, `refuse` or
     /// `accept` for `unversioned_vcons` or `unlisted_members`, or a change
     /// that is not an object of names.
@@ -331,7 +340,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 15] = [
+    pub const ALL: [Name; 16] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -347,6 +356,7 @@ impl Name {
         Name::EncryptedVcons,
         Name::UnversionedVcons,
         Name::UnlistedMembers,
+        Name::UrlFetch,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -369,7 +379,16 @@ impl Name {
             Name::EncryptedVcons => "encrypted_vcons",
             Name::UnversionedVcons => "unversioned_vcons",
             Name::UnlistedMembers => "unlisted_members",
+            Name::UrlFetch => "url_fetch",
         }
+    }
+
+    /// Whether the name holds a [`Rule`].
+    fn rules(self) -> bool {
+        matches!(
+            self,
+            Name::AnalysisSources | Name::VoiceMetadata | Name::UrlFetch
+        )
     }
 
     /// Whether the name holds an [`Admit`].
@@ -393,7 +412,8 @@ impl Name {
             | Name::VoiceMetadata
             | Name::EncryptedVcons
             | Name::UnversionedVcons
-            | Name::UnlistedMembers => None,
+            | Name::UnlistedMembers
+            | Name::UrlFetch => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -404,9 +424,7 @@ impl Name {
     #[must_use]
     pub fn read(self, text: &str) -> Option<Value> {
         let value = match self.bounds() {
-            None if matches!(self, Name::AnalysisSources | Name::VoiceMetadata) => {
-                Value::Rule(Rule::parse(text)?)
-            }
+            None if self.rules() => Value::Rule(Rule::parse(text)?),
             None if self == Name::LiveRetention => Value::Live(LiveRetention::stored(text)?),
             None if self == Name::EncryptedVcons => Value::Encrypted(EncryptedVcons::parse(text)?),
             None if self.admits() => Value::Admit(Admit::parse(text)?),
@@ -424,7 +442,7 @@ impl Name {
     /// The value a change's JSON holds for this name.
     fn taken(self, value: &serde_json::Value) -> Result<Value, SettingError> {
         let Some(bounds) = self.bounds() else {
-            if matches!(self, Name::AnalysisSources | Name::VoiceMetadata) {
+            if self.rules() {
                 return value
                     .as_str()
                     .and_then(Rule::parse)
@@ -522,6 +540,8 @@ pub struct Settings {
     unversioned_vcons: Admit,
     /// Whether a member no draft defines is taken unlisted.
     unlisted_members: Admit,
+    /// Whether storing a vCon fetches and checks the files at its URLs.
+    url_fetch: Rule,
 }
 
 impl Default for Settings {
@@ -538,6 +558,7 @@ impl Default for Settings {
             encrypted_vcons: EncryptedVcons::Auto,
             unversioned_vcons: Admit::Refuse,
             unlisted_members: Admit::Refuse,
+            url_fetch: Rule::Off,
         }
     }
 }
@@ -557,6 +578,7 @@ impl Settings {
             Name::EncryptedVcons => Value::Encrypted(self.encrypted_vcons),
             Name::UnversionedVcons => Value::Admit(self.unversioned_vcons),
             Name::UnlistedMembers => Value::Admit(self.unlisted_members),
+            Name::UrlFetch => Value::Rule(self.url_fetch),
         }
     }
 
@@ -579,6 +601,7 @@ impl Settings {
             }
             (Name::UnversionedVcons, Value::Admit(admit)) => self.unversioned_vcons = admit,
             (Name::UnlistedMembers, Value::Admit(admit)) => self.unlisted_members = admit,
+            (Name::UrlFetch, Value::Rule(rule)) => self.url_fetch = rule,
             // `Name::read` and `Name::taken` give each name its own kind.
             _ => {}
         }
@@ -713,6 +736,12 @@ impl Settings {
         self.voice_metadata
     }
 
+    /// Whether storing a vCon fetches and checks the files at its URLs.
+    #[must_use]
+    pub fn url_fetch(&self) -> Rule {
+        self.url_fetch
+    }
+
     /// Whether an encrypted vCon is stored: `Auto` while unset.
     #[must_use]
     pub fn encrypted_vcons(&self) -> EncryptedVcons {
@@ -782,6 +811,7 @@ mod tests {
                 "encrypted_vcons",
                 "unversioned_vcons",
                 "unlisted_members",
+                "url_fetch",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -842,6 +872,7 @@ mod tests {
                 "encrypted_vcons": "auto",
                 "unversioned_vcons": "refuse",
                 "unlisted_members": "refuse",
+                "url_fetch": "off",
             }),
             "every name with its value"
         );

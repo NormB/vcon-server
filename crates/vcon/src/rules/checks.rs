@@ -1251,6 +1251,44 @@ pub(super) fn mediatype(vcon: &Vcon<'_>) -> Found {
     })
 }
 
+/// The header of the inline content of a `recording` dialog: a `body`
+/// under `base64url` in a format [`crate::media`] reads. `None` for any
+/// other dialog, and for a recording with no such body.
+fn recorded(dialog: &Value) -> Option<Option<crate::media::Header>> {
+    if !str_is(dialog, "type", "recording") || !str_is(dialog, "encoding", "base64url") {
+        return None;
+    }
+    let body = str_of(dialog, "body").filter(|body| !body.is_empty())?;
+    Some(crate::media::header_of_base64url(body))
+}
+
+/// A recording whose inline body has two or more channels has a `parties`
+/// of one entry per channel (core-05 4.5.4, core-04 4.3.4).
+pub(super) fn recording_channels(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "dialog", "parties", |dialog| {
+        recorded(dialog).flatten().is_some_and(|header| {
+            !crate::media::parties_fit(member(dialog, "parties"), header.channels)
+        })
+    })
+}
+
+/// A recording whose inline body has one channel has a `parties` of the
+/// form of a single channel, SHOULD.
+pub(super) fn should_single_channel(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "dialog", "parties", |dialog| {
+        recorded(dialog).flatten().is_some_and(|header| {
+            header.channels == 1 && !crate::media::single_channel_form(member(dialog, "parties"))
+        })
+    })
+}
+
+/// A recording's inline body is in a format whose channels are counted.
+pub(super) fn channels_unread(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "dialog", "body", |dialog| {
+        recorded(dialog).is_some_and(|header| header.is_none())
+    })
+}
+
 /// A `recording` or `text` dialog with inline content has `mediatype`.
 pub(super) fn dialog_inline_mediatype(vcon: &Vcon<'_>) -> Found {
     first_where(vcon, "dialog", "mediatype", |dialog| {

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod analysis;
 mod critical;
+pub mod external;
 mod fields;
 mod form;
 mod gzip;
@@ -18,6 +19,7 @@ mod identity;
 mod ietf_examples;
 mod jose;
 mod json;
+pub mod media;
 pub mod migrate;
 #[cfg(kani)]
 mod proofs;

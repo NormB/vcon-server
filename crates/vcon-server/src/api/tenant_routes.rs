@@ -104,6 +104,7 @@ async fn an_administrator_reads_every_setting_with_its_default() {
             "encrypted_vcons": "auto",
             "unversioned_vcons": "refuse",
             "unlisted_members": "refuse",
+            "url_fetch": "off",
         }),
         "every name, each with its default"
     );

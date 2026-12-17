@@ -14,6 +14,17 @@ use super::{Kind, Rule};
 /// The links to a prior vCon in 0.4.0.
 const LINKS: [&str; 2] = ["redacted", "amended"];
 
+/// The one warning of a 0.4.0 vCon: a note of this crate, not a statement
+/// of core-04 (`crate::rules::advice`).
+pub(super) static ADVICE: &[Rule] = &[Rule::new(
+    "4.3.4-channels-unread",
+    Kind::Dialog,
+    "Not a statement of the draft: the inline body of a recording is in no format \
+     whose channels vcon-server counts (WAV, FLAC, Ogg Opus, Ogg Vorbis, MP3), so rule \
+     4.3.4-channels was not checked.",
+    c::channels_unread,
+)];
+
 pub(super) static RULES: &[Rule] = &[
     Rule::new(
         "5.4-unsigned-marker",
@@ -223,6 +234,15 @@ pub(super) static RULES: &[Rule] = &[
         "A dialog's parties is an index of parties, an array of them, or an array with an \
          index, an array of indices or null for each channel.",
         |v| c::refs(v, "dialog", "parties", Shape::Channels, "parties"),
+    ),
+    Rule::new(
+        "4.3.4-channels",
+        Kind::Dialog,
+        "A recording of two or more channels has parties: an array of one entry per \
+         channel. The channels are counted from the header of an inline base64url body \
+         in WAV, FLAC, Ogg Opus, Ogg Vorbis or MP3. Stricter reading: such a recording \
+         with no parties breaks the rule.",
+        c::recording_channels,
     ),
     Rule::new(
         "4.3.5-range",

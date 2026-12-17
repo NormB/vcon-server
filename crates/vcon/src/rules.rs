@@ -613,17 +613,24 @@ pub fn rules(version: Version) -> &'static [Rule] {
 /// vCon alone. A vCon that leaves one out is taken; [`check_allowing`]
 /// gives it a warning. Core-04 is superseded, so none of its own is
 /// listed.
+///
+/// One note of this crate is listed with them for both versions, though
+/// no draft states it: `4.5.4-channels-unread` (`4.3.4-channels-unread`
+/// of core-04), a recording with an inline body in a format whose
+/// channels [`crate::media`] cannot count, so that rule `4.5.4-channels`
+/// was not checked.
 #[must_use]
 pub fn advice(version: Version) -> &'static [Rule] {
     match version {
-        Version::V0_4_0 => &[],
+        Version::V0_4_0 => core04::ADVICE,
         Version::V0_5_0 => core05::ADVICE,
     }
 }
 
 /// What the rule or the advice `id` of `version` says, in one sentence:
-/// from [`rules`], from [`advice`], or from what the draft asks of the
-/// headers of a signed or encrypted vCon and of a gzipped one with SHOULD.
+/// from [`rules`], from [`advice`], from the rules on a fetched file
+/// ([`crate::external`]), or from what the draft asks of the headers of a
+/// signed or encrypted vCon and of a gzipped one with SHOULD.
 #[must_use]
 pub fn stated(version: Version, id: &str) -> Option<&'static str> {
     rules(version)
@@ -631,6 +638,7 @@ pub fn stated(version: Version, id: &str) -> Option<&'static str> {
         .chain(advice(version))
         .find(|rule| rule.id == id)
         .map(Rule::text)
+        .or_else(|| crate::external::stated(version, id))
         .or_else(|| {
             crate::jose::ADVICE
                 .iter()

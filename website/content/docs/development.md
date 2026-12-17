@@ -52,6 +52,7 @@ crates/
         ├── tenants.rs     the registry: tenants, their keys, API keys, users, memberships, the admin log
         ├── envelope.rs    keys in locked memory; seal, wrap, HKDF
         ├── erasure.rs     the byte-exact rewrite that erases one party's data from a vCon body
+        ├── fetch.rs       url_fetch: fetching the files a vCon refers to, from listed public hosts
         ├── key_wrap.rs    the backend that holds the root key and wraps tenant keys
         ├── catalog.rs     SQLCipher catalogs
         ├── formats.rs     every on-disk format and its version

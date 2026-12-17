@@ -20,6 +20,10 @@ const HASH: &str = "sha512-AA";
 /// The value of a patch that takes a member away.
 const ABSENT: &str = "<absent>";
 
+/// A WAV file's header, of one and of two channels, in base64url.
+const WAV_ONE: &str = "UklGRgAAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAAEABAA";
+const WAV_TWO: &str = "UklGRgAAAABXQVZFZm10IBAAAAABAAIAQB8AAAB9AAAEABAA";
+
 fn supported() -> BTreeSet<String> {
     BTreeSet::from(["x-supported".to_owned()])
 }
@@ -282,6 +286,14 @@ fn shared(version: Version) -> Vec<(&'static str, &'static str, Value)> {
             id("4.5.4-range", "4.3.4-range"),
             "/dialog/0/parties",
             dialog(json!({"type": "recording", "parties": [0, [1, 2]]})),
+        ),
+        (
+            id("4.5.4-channels", "4.3.4-channels"),
+            "/dialog/0/parties",
+            dialog(json!({
+                "type": "recording", "parties": [0], "mediatype": "audio/x-wav",
+                "body": WAV_TWO, "encoding": "base64url"
+            })),
         ),
         (
             id("4.5.5-inline", "4.3.8-inline"),
@@ -1587,6 +1599,21 @@ fn every_advice_has_a_vcon_that_does_not_follow_it() {
             "4.5.4-should-parties",
             "/dialog/0/parties",
             recording(json!({"parties": ABSENT})),
+        ),
+        (
+            "4.5.4-should-single-channel",
+            "/dialog/0/parties",
+            recording(json!({
+                "parties": [[0, 1]], "url": ABSENT, "content_hash": ABSENT,
+                "body": WAV_ONE, "encoding": "base64url"
+            })),
+        ),
+        (
+            "4.5.4-channels-unread",
+            "/dialog/0/body",
+            recording(json!({
+                "url": ABSENT, "content_hash": ABSENT, "body": "aGVsbG8", "encoding": "base64url"
+            })),
         ),
         (
             "4.5.5-should-mediatype",

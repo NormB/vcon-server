@@ -196,6 +196,7 @@ impl Tenants {
             table.put_consent(tenant, after.consent_required());
             table.put_analysis_sources(tenant, after.analysis_sources());
             table.put_voice_metadata(tenant, after.voice_metadata());
+            table.put_url_fetch(tenant, after.url_fetch());
             table.put_encrypted_vcons(tenant, after.encrypted_vcons());
             table.put_allow(tenant, after.allow());
         }

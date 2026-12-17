@@ -82,6 +82,8 @@ pub enum ServeError {
         /// Why not.
         why: String,
     },
+    /// The client that fetches the files of `[url_fetch]` cannot be made.
+    UrlFetch(String),
 }
 
 impl fmt::Display for ServeError {
@@ -193,6 +195,7 @@ impl fmt::Display for ServeError {
                 "signatures.trusted_keys {} cannot be used: {why}",
                 file.display()
             ),
+            ServeError::UrlFetch(why) => f.write_str(why),
         }
     }
 }
@@ -353,6 +356,8 @@ async fn serve_opened(
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError> {
     let signatures = signature_policy(config)?;
+    let fetcher = crate::fetch::Fetcher::new(config.url_fetch.clone(), config.tls_profile)
+        .map_err(ServeError::UrlFetch)?;
     let tls = api::tls_config_named(
         &config.tls_cert,
         &config.tls_key,
@@ -467,7 +472,7 @@ async fn serve_opened(
     let both = async {
         let Some((operator_listener, operator_tls, _)) = operator else {
             let full = counts_full("listen");
-            let app = app_from(config, tenants, Plane::Both, &signatures);
+            let app = app_from(config, tenants, Plane::Both, &signatures, &fetcher);
             return api::serve_observed(
                 listener,
                 tls,
@@ -479,8 +484,14 @@ async fn serve_opened(
             .await;
         };
         let (tenant_full, operator_full) = (counts_full("listen"), counts_full("operator.listen"));
-        let tenant_app = app_from(config, tenants.clone(), Plane::Tenant, &signatures);
-        let operator_app = app_from(config, tenants, Plane::Operator, &signatures);
+        let tenant_app = app_from(
+            config,
+            tenants.clone(),
+            Plane::Tenant,
+            &signatures,
+            &fetcher,
+        );
+        let operator_app = app_from(config, tenants, Plane::Operator, &signatures, &fetcher);
         let (tenant, operator) = tokio::join!(
             api::serve_observed(
                 listener,
@@ -1048,6 +1059,7 @@ fn app_from(
     tenants: Arc<Tenants>,
     plane: Plane,
     signatures: &crate::signature::Policy,
+    fetcher: &crate::fetch::Fetcher,
 ) -> App {
     tenants.allow_no_expiry(config.keys_no_expiry);
     App {
@@ -1070,6 +1082,7 @@ fn app_from(
             settings: config.search,
             gate: crate::search::Gate::default(),
         },
+        fetcher: fetcher.clone(),
     }
 }
 
@@ -1495,6 +1508,7 @@ mod tests {
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
+            url_fetch: crate::fetch::Settings::default(),
             recording_law_acknowledged: false,
         };
         let other = tempfile::tempdir().expect("temp dir");
@@ -1534,7 +1548,15 @@ mod tests {
             tenants.no_expiry_allowed(),
             "before the configuration is applied a key may have no expiry"
         );
-        let app = app_from(&config, tenants.clone(), Plane::Tenant, &Default::default());
+        let fetcher = crate::fetch::Fetcher::new(config.url_fetch.clone(), config.tls_profile)
+            .expect("a client");
+        let app = app_from(
+            &config,
+            tenants.clone(),
+            Plane::Tenant,
+            &Default::default(),
+            &fetcher,
+        );
         assert!(
             !tenants.no_expiry_allowed(),
             "keys.no_expiry = false reaches the registry the API makes keys in"

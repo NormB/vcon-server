@@ -1808,6 +1808,98 @@
       "expect": "refuse",
       "problem": "bad-analysis",
       "rule": "4.7.1-type"
+    },
+    {
+      "id": "unsigned-recording-wav-two-channels",
+      "file": "valid/unsigned-recording-wav-two-channels.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A WAV file of two channels, inline: parties has an entry for each."
+    },
+    {
+      "id": "recording-wav-two-channels-one-entry",
+      "file": "invalid/recording-wav-two-channels-one-entry.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.4-channels",
+      "note": "A WAV file of two channels, inline: parties has one entry, the mix of both parties, which is the form of a single channel."
+    },
+    {
+      "id": "unsigned-recording-flac-two-channels",
+      "file": "valid/unsigned-recording-flac-two-channels.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A FLAC file of two channels, inline: parties has an entry for each."
+    },
+    {
+      "id": "recording-flac-two-channels-one-entry",
+      "file": "invalid/recording-flac-two-channels-one-entry.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.4-channels",
+      "note": "A FLAC file of two channels, inline: parties has one entry, the mix of both parties, which is the form of a single channel."
+    },
+    {
+      "id": "unsigned-recording-opus-two-channels",
+      "file": "valid/unsigned-recording-opus-two-channels.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A Ogg Opus file of two channels, inline: parties has an entry for each."
+    },
+    {
+      "id": "recording-opus-two-channels-one-entry",
+      "file": "invalid/recording-opus-two-channels-one-entry.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.4-channels",
+      "note": "A Ogg Opus file of two channels, inline: parties has one entry, the mix of both parties, which is the form of a single channel."
+    },
+    {
+      "id": "unsigned-recording-mp3-two-channels",
+      "file": "valid/unsigned-recording-mp3-two-channels.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A MP3 file of two channels, inline: parties has an entry for each."
+    },
+    {
+      "id": "recording-mp3-two-channels-one-entry",
+      "file": "invalid/recording-mp3-two-channels-one-entry.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "Multi-channel recordings MUST have a parties value that is an array of the same size as the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.4-channels",
+      "note": "A MP3 file of two channels, inline: parties has one entry, the mix of both parties, which is the form of a single channel."
     }
   ]
 }

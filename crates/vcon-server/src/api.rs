@@ -96,6 +96,9 @@ pub struct App {
     /// Whether search is on, its bounds, and the rate and running searches
     /// the route and the MCP tool share.
     pub search: crate::search::Search,
+    /// What fetches the files of a vCon for a tenant whose `url_fetch` is
+    /// `require` (`[url_fetch]`).
+    pub fetcher: crate::fetch::Fetcher,
 }
 
 /// The routes, served from `app`.
@@ -386,7 +389,14 @@ pub(crate) async fn read_vcon(
 /// - `analysis_sources` is `require` and an `analysis` entry has no source:
 ///   no `dialog` naming dialogs of the vCon, or no `vendor`;
 /// - `voice_metadata` is `require` and an audio `recording` dialog has no
-///   `voice_signal` with a `codec` and a `sampling_rate_hz`.
+///   `voice_signal` with a `codec` and a `sampling_rate_hz`;
+/// - `url_fetch` is `require` and a file the vCon refers to by `url` cannot
+///   be fetched as `[url_fetch]` allows ([`crate::fetch`]), or breaks a
+///   rule only the file can judge (`vcon::external`): its hash, its media
+///   type, the channels of a recording.
+///
+/// Answers the warnings the fetched files give, for the answer to add to
+/// the vCon's own.
 ///
 /// A signed vCon is judged by the vCon it signs. An encrypted one cannot be
 /// read: a tenant that requires a check of what it stores has it refused,
@@ -401,11 +411,11 @@ pub(crate) async fn check_stored(
     limits: TenantLimits,
     body: Bytes,
     found: &Inspection,
-) -> Result<(), Problem> {
+) -> Result<Vec<vcon::rules::Violation>, Problem> {
     if found.form == vcon::Form::Encrypted {
         let unchecked = Unchecked::of(app, &limits);
         if limits.encrypted_vcons.stores(unchecked.any()) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         app.tenants.metrics().encrypted(Encrypted::Refused, 1);
         // An explicit refusal names no check: it holds whatever is in force.
@@ -418,11 +428,13 @@ pub(crate) async fn check_stored(
     }
     let sources = limits.analysis_sources == Rule::Require;
     let voice = limits.voice_metadata == Rule::Require;
-    if !(sources || voice) {
-        return Ok(());
+    let fetch = limits.url_fetch == Rule::Require;
+    if !(sources || voice || fetch) {
+        return Ok(Vec::new());
     }
     let inflated = app.limits.inflated;
-    blocking(move || {
+    let version = found.version;
+    let references = blocking(move || {
         let limits = vcon::read::Limits::new(inflated);
         if sources
             && vcon::read::sourcing(&body, &limits).map_err(|r| rejected(&r))?
@@ -436,9 +448,58 @@ pub(crate) async fn check_stored(
         {
             return Err(Problem::Invalid(Invalid::UnspecifiedVoice));
         }
-        Ok(())
+        if !fetch {
+            return Ok(Vec::new());
+        }
+        Ok(vcon::read::references(&body, &limits, version)
+            .map_err(|r| rejected(&r))?
+            .unwrap_or_default())
     })
-    .await
+    .await?;
+    fetched(app, references).await
+}
+
+/// Fetches each file of `references` and holds it to the rules only the
+/// file can judge, in order; answers the warnings they give.
+async fn fetched(
+    app: &Arc<App>,
+    references: Vec<vcon::external::Reference>,
+) -> Result<Vec<vcon::rules::Violation>, Problem> {
+    let unfetched = |at, why| Problem::Invalid(Invalid::Unfetched(Unfetched { at, why }));
+    if let Some(over) = references.get(app.fetcher.max_files()) {
+        return Err(unfetched(over.at(), crate::fetch::Failure::TooManyFiles));
+    }
+    let mut warnings = Vec::new();
+    for reference in references {
+        let file = app
+            .fetcher
+            .fetch(reference.url())
+            .await
+            .map_err(|why| unfetched(reference.at(), why))?;
+        // Hashing a file of up to url_fetch.max_bytes is CPU work.
+        let checked =
+            blocking(move || reference.check(&file.bytes, file.content_type.as_deref())).await;
+        match checked {
+            Ok(more) => warnings.extend(more),
+            Err(broken) => {
+                return Err(Problem::Invalid(Invalid::broken(
+                    broken.kind,
+                    broken.rule,
+                    broken.version,
+                    broken.at,
+                )));
+            }
+        }
+    }
+    Ok(warnings)
+}
+
+/// A file a vCon refers to that was not fetched: where its `url` is, and
+/// why. Nothing in it is the vCon's own text: the URL is not repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unfetched {
+    at: vcon::rules::Location,
+    why: crate::fetch::Failure,
 }
 
 /// The checks in force for a store that have to read the vCon, and so
@@ -451,6 +512,7 @@ pub(crate) async fn check_stored(
 pub(crate) struct Unchecked {
     analysis_sources: bool,
     voice_metadata: bool,
+    url_fetch: bool,
     signatures: bool,
 }
 
@@ -460,13 +522,14 @@ impl Unchecked {
         Unchecked {
             analysis_sources: limits.analysis_sources == Rule::Require,
             voice_metadata: limits.voice_metadata == Rule::Require,
+            url_fetch: limits.url_fetch == Rule::Require,
             signatures: app.signatures.require,
         }
     }
 
     /// Whether any such check is in force.
     fn any(self) -> bool {
-        self.analysis_sources || self.voice_metadata || self.signatures
+        self.analysis_sources || self.voice_metadata || self.url_fetch || self.signatures
     }
 
     /// The name of each, as its setting is written.
@@ -474,6 +537,7 @@ impl Unchecked {
         [
             (self.analysis_sources, "analysis_sources"),
             (self.voice_metadata, "voice_metadata"),
+            (self.url_fetch, "url_fetch"),
             (self.signatures, "signatures.require"),
         ]
         .into_iter()
@@ -541,9 +605,14 @@ async fn inspect(
         Err(Problem::UnsupportedMediaType)
     };
     let found = match found {
-        Ok((found, signer)) => check_stored(app, admitted.limits, admitted.body.clone(), &found)
-            .await
-            .map(|()| (found, signer)),
+        Ok((mut found, signer)) => {
+            check_stored(app, admitted.limits, admitted.body.clone(), &found)
+                .await
+                .map(|warnings| {
+                    found.warnings.extend(warnings);
+                    (found, signer)
+                })
+        }
         Err(refused) => Err(refused),
     };
     match found {
@@ -2379,6 +2448,9 @@ pub(crate) enum Invalid {
     /// is `refuse`, or is `auto` while the checks named, which cannot run
     /// on it, are in force; an explicit `refuse` names none.
     EncryptedRefused(Unchecked),
+    /// The tenant's setting `url_fetch` is `require`, and a file the vCon
+    /// refers to was not fetched.
+    Unfetched(Unfetched),
     /// The vCon breaks a rule of the version of the syntax its `vcon`
     /// member names (`vcon::rules`), other than the ones named above.
     Rule(Broken),
@@ -2630,6 +2702,10 @@ impl Problem {
                     "encrypted-refused",
                     "The tenant does not store encrypted vCons",
                 ),
+                Invalid::Unfetched(_) => (
+                    "url-unfetched",
+                    "A file the vCon refers to could not be fetched",
+                ),
                 Invalid::Rule(broken) => (broken.kind.slug(), broken.kind.title()),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
@@ -2777,12 +2853,18 @@ impl Problem {
             document["rule"] = broken.rule.into();
             document["draft"] = broken.version.draft().into();
             document["pointer"] = broken.at.to_string().into();
-            let stated = vcon::rules::rules(broken.version)
-                .iter()
-                .find(|rule| rule.id() == broken.rule);
-            if let Some(rule) = stated {
-                document["detail"] = rule.text().into();
+            if let Some(text) = vcon::rules::stated(broken.version, broken.rule) {
+                document["detail"] = text.into();
             }
+        }
+        if let Problem::Invalid(Invalid::Unfetched(unfetched)) = self {
+            document["pointer"] = unfetched.at.to_string().into();
+            document["detail"] = format!(
+                "The tenant's setting url_fetch is require, and the file at this url was not \
+                 fetched: {}.",
+                unfetched.why
+            )
+            .into();
         }
         document
     }
@@ -3093,6 +3175,31 @@ pub(crate) mod tests {
             server_rated(&[], Retention::Years(7), Plane::Both, reports, true, rates).await
         }
 
+        /// The fetcher of a server whose `[url_fetch]` lists no host.
+        pub(crate) fn no_fetch() -> crate::fetch::Fetcher {
+            crate::fetch::Fetcher::new(
+                crate::fetch::Settings::default(),
+                crate::tls::Profile::Hybrid,
+            )
+            .expect("a client")
+        }
+
+        /// A server that fetches the files of a vCon with `fetcher`.
+        pub(crate) async fn server_fetching(fetcher: crate::fetch::Fetcher) -> Server {
+            server_rated_searching(
+                &[],
+                Retention::Years(7),
+                Plane::Both,
+                ReportLimits::DEFAULT,
+                true,
+                crate::config::RateLimits::default(),
+                searching(),
+                Default::default(),
+                fetcher,
+            )
+            .await
+        }
+
         /// A server under the signature policy `signatures`.
         pub(crate) async fn server_signing(signatures: crate::signature::Policy) -> Server {
             server_rated_searching(
@@ -3104,6 +3211,7 @@ pub(crate) mod tests {
                 crate::config::RateLimits::default(),
                 searching(),
                 signatures,
+                no_fetch(),
             )
             .await
         }
@@ -3145,6 +3253,7 @@ pub(crate) mod tests {
                 rates,
                 search,
                 Default::default(),
+                no_fetch(),
             )
             .await
         }
@@ -3191,6 +3300,7 @@ pub(crate) mod tests {
                 rates,
                 search,
                 Default::default(),
+                no_fetch(),
             )
             .await
         }
@@ -3210,6 +3320,7 @@ pub(crate) mod tests {
             rates: crate::config::RateLimits,
             search: crate::search::Settings,
             signatures: crate::signature::Policy,
+            fetcher: crate::fetch::Fetcher,
         ) -> Server {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let addr = listener.local_addr().expect("addr");
@@ -3249,6 +3360,7 @@ pub(crate) mod tests {
                     settings: search,
                     gate: crate::search::Gate::default(),
                 },
+                fetcher,
             });
             let certificate = certificate();
             let tls = tls_config(&certificate.cert, &certificate.key).expect("tls");
@@ -7463,6 +7575,9 @@ pub(crate) mod tests {
 mod analysis_routes;
 
 #[cfg(test)]
+mod fetch_routes;
+
+#[cfg(test)]
 mod voice_routes;
 
 #[cfg(test)]
@@ -7641,6 +7756,10 @@ mod site_pages {
             Invalid::UnsourcedAnalysis,
             Invalid::UnspecifiedVoice,
             Invalid::EncryptedRefused(Unchecked::default()),
+            Invalid::Unfetched(Unfetched {
+                at: vcon::rules::Location::default(),
+                why: crate::fetch::Failure::Timeout,
+            }),
             Invalid::Other,
         ];
         // The kinds of rule of the vcon crate: five of them are refusals
@@ -7682,6 +7801,7 @@ mod site_pages {
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice
                 | Invalid::EncryptedRefused(_)
+                | Invalid::Unfetched(_)
                 | Invalid::Rule(_)
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }

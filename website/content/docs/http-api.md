@@ -94,16 +94,19 @@ Typical refusals: [`conflict`](@/problems/conflict.md),
 (422), and, for a tenant whose `analysis_sources` setting is `require`,
 [`analysis-unsourced`](@/problems/analysis-unsourced.md) (422), or, for a
 tenant whose `voice_metadata` setting is `require`,
-[`voice-unspecified`](@/problems/voice-unspecified.md) (422), or, for an
-encrypted vCon that the tenant's `encrypted_vcons` setting does not
+[`voice-unspecified`](@/problems/voice-unspecified.md) (422), or, for a
+tenant whose `url_fetch` setting is `require`,
+[`url-unfetched`](@/problems/url-unfetched.md) (422) and the rule
+refusals of [files at a url](@/docs/storing-vcons.md#files-at-a-url), or,
+for an encrypted vCon that the tenant's `encrypted_vcons` setting does not
 store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422).
 
 An encrypted (JWE) vCon is filed by its `unprotected.uuid` and stored
 without being read. The server does not check its content, its lawful
 basis or any consent recorded inside it: the sender answers for them, and
 whoever decrypts the vCon must check them. It is refused while the
-tenant's `analysis_sources` or `voice_metadata` is `require`, or the
-server's `signatures.require` is `true`, unless the tenant has set
+tenant's `analysis_sources`, `voice_metadata` or `url_fetch` is
+`require`, or the server's `signatures.require` is `true`, unless the tenant has set
 `encrypted_vcons` to `accept`; and always while that setting is `refuse`.
 See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
@@ -566,7 +569,7 @@ and a tenant key without the scope get
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`), and `unversioned_vcons` and `unlisted_members` (`"refuse"` or `"accept"`) |
+| `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`), `unversioned_vcons` and `unlisted_members` (`"refuse"` or `"accept"`), and `url_fetch` (`"off"` or `"require"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
 | `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |

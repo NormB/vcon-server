@@ -135,6 +135,7 @@ async fn serving_under(
             settings: search,
             gate: crate::search::Gate::default(),
         },
+        fetcher: api::tests::pipeline::no_fetch(),
     });
     let made =
         rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("a certificate");

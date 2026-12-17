@@ -160,6 +160,12 @@ impl World {
                 },
                 gate: vcon_server::search::Gate::default(),
             },
+            // No [url_fetch] table: no host is listed, so nothing is fetched.
+            fetcher: vcon_server::fetch::Fetcher::new(
+                vcon_server::fetch::Settings::default(),
+                vcon_server::tls::Profile::default(),
+            )
+            .expect("a fetcher"),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()

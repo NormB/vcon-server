@@ -52,6 +52,17 @@ release. Nothing stored changes, and no catalog moves.
   mark, and the schema of each draft requires both.
 - **A placeholder dialog of a consultative call that is not a `recording`
   or `incomplete` dialog is refused** (core-05 section 4.5).
+- **A recording of two channels or more is refused unless its `parties`
+  has one entry per channel**, rule `4.5.4-channels` (`4.3.4-channels` of
+  draft -04), with [`bad-dialog`](@/problems/bad-dialog.md): the server
+  now counts the channels of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or
+  MP3 body from its header. A single `parties` index for a stereo file,
+  the mix of both parties, was stored by 0.5.0; write `[0, 1]`, or one
+  entry for each channel.
+- **A tenant may have the files at a `url` fetched and checked**, with
+  the new setting `url_fetch` (`off` while unset) and the operator's new
+  [`[url_fetch]`](@/docs/configuration.md#files-at-a-url) table. Nothing
+  is fetched until both are set.
 - **`POST /vcons` and `PUT /vcons/{uuid}` answer with a JSON body** of
   the vCon's [warnings](@/docs/storing-vcons.md#warnings) when it has
   any, where 0.5.0 sent none. A vCon with none gets the answer 0.5.0

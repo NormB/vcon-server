@@ -62,6 +62,7 @@ pub mod datadir;
 pub mod envelope;
 pub mod erasure;
 pub(crate) mod export;
+pub mod fetch;
 pub mod formats;
 pub mod fs;
 pub mod ids;

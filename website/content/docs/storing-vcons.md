@@ -134,12 +134,23 @@ with its decoded bytes under `base64url`, with its text under `none`,
 for SHA-512, SHA-384 and SHA-256, and a hash that differs is refused with
 [`bad-content`](@/problems/bad-content.md). A body under `json`, and a hash
 of another algorithm, are not compared: the draft names no bytes for a JSON
-value. The file at a `url` is never fetched, so its `content_hash` is
-checked for its form only, and so is one beside both a `url` and a `body`,
-which is the hash of the file at the URL. A client that fetches the file
-holds its bytes to the hash itself; the `vcon` library's
-[`ContentHash::check`](@/docs/library.md#the-rules-of-each-draft) does
-it. The
+value. The file at a `url` is fetched only for a tenant whose
+`url_fetch` is `require` ([files at a url](#files-at-a-url)); otherwise
+its `content_hash` is checked for its form only, and so is one beside
+both a `url` and a `body`, which is the hash of the file at the URL.
+
+A recording whose `body`, under `base64url`, is a WAV (RIFF, RF64 or
+BW64), FLAC, Ogg Opus, Ogg Vorbis or MP3 file has its channels counted
+from the file's header, and one of two channels or more needs a `parties`
+array of one entry per channel, as section 4.5.4 asks with MUST (4.3.4
+of draft -04): rule `4.5.4-channels`, refused with
+[`bad-dialog`](@/problems/bad-dialog.md). Only the header is decoded,
+never the audio. A recording of one channel whose `parties` has the form
+of several (an array that holds an array or `null`) gets the warning
+`4.5.4-should-single-channel`, and a recording in another format, whose
+channels the server cannot count, the warning `4.5.4-channels-unread`
+(`4.3.4-channels-unread` in a 0.4.0 vCon): vcon-server's note, not a
+statement of the draft. The
 [conformance vectors](@/docs/conformance.md) list the vCons that test each
 rule, and the ones still stored.
 
@@ -207,6 +218,8 @@ no body, and no `warnings` member in the tools' results. Checked, for a
 | `4.4.7-should-validation` | `validation` beside `name` |
 | `4.4.11-should-type` | a party's `type` `person`, `bot` or `organization` |
 | `4.5.2-should-start`, `4.5.4-should-parties` | a dialog's `start`, and a recording's or a text's `parties` |
+| `4.5.4-should-single-channel` | a single-channel recording's `parties` an index or an array of indices |
+| `4.5.4-channels-unread` | not the draft's: a recording in a format whose channels the server cannot count, so `4.5.4-channels` was not checked |
 | `4.5.5-should-mediatype` | a dialog's media type one of the eight the draft lists |
 | `4.5.7-should-content`, `4.6.8-should-content`, `4.7.11-should-content` | content in a recording or text dialog, an attachment and an analysis, but in a redacted vCon |
 | `4.5.8-should-not-disposition` | no `disposition` in a recording or text dialog |
@@ -218,10 +231,44 @@ no body, and no `warnings` member in the tools' results. Checked, for a
 | `6.2.2-should-protected-alg`, `6.2.2-should-rs256`, `6.2.2-should-uuid` | a signature's `alg` in its protected header, `RS256`, and `uuid` in its header |
 | `6.3.1-should-cty`, `6.3.1-should-enc`, `6.3.3-should-rsa-oaep` | an encrypted vCon's `cty`, `A256CBC-HS512` and `RSA-OAEP` |
 | `6.4-should-gzip-type` | a gzipped vCon sent as `application/vcon+gzip` where a media type is given |
+| `4.7.6-should-url-type` | an analysis's `mediatype` where its file at a `url` was answered with no `Content-Type`; only when the file is [fetched](#files-at-a-url) |
 
 A rule a tenant's setting relaxes (`4.1.1-present`, `4.1.3-members`,
 `2.5-member-name`) is a warning too, under its own id. Draft -04 is
-superseded, so a 0.4.0 vCon gets warnings for relaxed rules only.
+superseded, so a 0.4.0 vCon gets warnings for relaxed rules and
+`4.3.4-channels-unread` only.
+
+### Files at a url
+
+A tenant's administrator can set `url_fetch` to `require` (it is `off`
+while unset; see [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)).
+Then create, replace and the MCP tools `vcon_store` and `vcon_replace`
+fetch each file the vCon refers to by `url`, in a dialog, an attachment,
+an analysis, or `redacted_from` and `amended_from` (`redacted` and
+`amended` in a 0.4.0 vCon), and hold it to the rules only the file can
+judge:
+
+| Rule | Refused with | What the draft asks |
+|---|---|---|
+| `2.4-integrity` | [`bad-content`](@/problems/bad-content.md) | each `content_hash` of SHA-512, SHA-384 or SHA-256 is the hash of the file (2.4, 6.1). Stricter reading: a file that no hash of these covers is refused, since its integrity cannot be checked |
+| `4.5.5-url-type`, `4.6.6-url-type` (`4.3.8-url-type`, `4.4.5-url-type` of -04) | [`bad-mediatype`](@/problems/bad-mediatype.md) | a dialog or an attachment has `mediatype` when the file's HTTPS answer has no `Content-Type` |
+| `4.5.4-channels` (`4.3.4-channels` of -04) | [`bad-dialog`](@/problems/bad-dialog.md) | a recording of two channels or more has a `parties` of one entry per channel, counted from the file's header as for an inline body |
+
+An analysis with neither gets the warning `4.7.6-should-url-type`, and a
+recording whose channels cannot be counted the warning
+`4.5.4-channels-unread`. The server fetches only where the operator's
+[`[url_fetch]`](@/docs/configuration.md#files-at-a-url) table lets it:
+over HTTPS, from a host it lists, never from an address that is not
+public, following a redirect only to the same host, within a size and a
+time limit, and at most `url_fetch.max_files` files of one vCon. A file
+it cannot fetch refuses the vCon with
+[`url-unfetched`](@/problems/url-unfetched.md) (422), whose `pointer`
+names the `url` and whose `detail` says why; the URL itself is never
+repeated or logged, since it may hold a token. The file is not stored:
+the vCon is stored as received, and the next reader fetches the file
+again. An encrypted vCon cannot be read, so it is refused while
+`url_fetch` is `require` unless the tenant's `encrypted_vcons` is
+`accept`.
 
 ### The members and headers of a signed or encrypted vCon
 
@@ -480,7 +527,7 @@ an encrypted vCon, so nothing that looks inside a vCon runs on one:
 
 | `encrypted_vcons` | An encrypted vCon is |
 |---|---|
-| `auto`, as it is while unset | stored unchecked, unless the tenant's `analysis_sources` or `voice_metadata` is `require`, or the server's `signatures.require` is `true`: then it is refused |
+| `auto`, as it is while unset | stored unchecked, unless the tenant's `analysis_sources`, `voice_metadata` or `url_fetch` is `require`, or the server's `signatures.require` is `true`: then it is refused |
 | `accept` | stored unchecked, whatever is in force |
 | `refuse` | refused |
 
