@@ -4053,6 +4053,29 @@ mod live {
     ) {
         let r = Restored::as_written(release);
         let (rows, listing, files) = r.state();
+        let (from, to) = (
+            super::pg_schema(release),
+            i64::from(vcon_server::formats::POSTGRES_SCHEMA),
+        );
+        if from < to {
+            // `check` before `migrate`, on the same restored fixture (a
+            // restore of its own costs each release about 15 s on CI): an
+            // older schema is named with `migrate`, and nothing in the
+            // database, the bucket or the data directory changes.
+            let said = r.refusal(&["check"]);
+            assert!(
+                said.contains(&format!(
+                    "the database schema is version {from}, older than this binary's {to}: run \
+                     vcon-server migrate"
+                )),
+                "{release}: check names both versions and migrate: {said}"
+            );
+            assert_eq!(
+                r.state(),
+                (rows.clone(), listing.clone(), files.clone()),
+                "{release}: check migrated nothing and wrote nothing"
+            );
+        }
         let out = r.migrate();
         assert!(
             out.status.success(),
@@ -4060,10 +4083,6 @@ mod live {
             String::from_utf8_lossy(&out.stderr)
         );
         let said: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a JSON line");
-        let (from, to) = (
-            super::pg_schema(release),
-            i64::from(vcon_server::formats::POSTGRES_SCHEMA),
-        );
         assert_eq!(
             (
                 said["from"].as_i64(),
@@ -4260,34 +4279,6 @@ mod live {
             r.state(),
             before,
             "{release}: the refused deployment is left as it was"
-        );
-    }
-
-    /// `check` on the release's database before `migrate`: an older schema
-    /// is named with `migrate`, and nothing in the database, the bucket or
-    /// the data directory changes, so the release still opens it.
-    pub(super) fn check_of_an_older_schema_names_migrate_and_changes_nothing(release: &str) {
-        let r = Restored::as_written(release);
-        let from = super::pg_schema(release);
-        let build = i64::from(vcon_server::formats::POSTGRES_SCHEMA);
-        if from == build {
-            // The release wrote this build's schema: check passes, as
-            // check_passes_and_counts_every_kept_version shows.
-            return;
-        }
-        let before = r.state();
-        let said = r.refusal(&["check"]);
-        assert!(
-            said.contains(&format!(
-                "the database schema is version {from}, older than this binary's {build}: run \
-                 vcon-server migrate"
-            )),
-            "{release}: check names both versions and migrate: {said}"
-        );
-        assert_eq!(
-            r.state(),
-            before,
-            "{release}: check migrated nothing and wrote nothing"
         );
     }
 
@@ -4613,10 +4604,6 @@ macro_rules! pg_release {
                 #[test]
                 fn a_schema_one_version_past_this_build_is_refused_by_name() {
                     live::a_schema_one_version_past_this_build_is_refused_by_name($release);
-                }
-                #[test]
-                fn check_of_an_older_schema_names_migrate_and_changes_nothing() {
-                    live::check_of_an_older_schema_names_migrate_and_changes_nothing($release);
                 }
                 #[test]
                 fn a_wrong_master_key_opens_nothing_and_changes_nothing() {
