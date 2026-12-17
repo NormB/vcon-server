@@ -265,7 +265,12 @@ fn the_keys_the_page_names_are_there() {
         ("core-04", &["keys/signer.pem", "keys/recipient.jwk"][..]),
         (
             "core-05",
-            &["keys/signer.pem", "keys/signer.jwk", "keys/recipient.jwk"][..],
+            &[
+                "keys/signer.pem",
+                "keys/signer.jwk",
+                "keys/recipient.jwk",
+                "keys/recipient.pem",
+            ][..],
         ),
     ] {
         for key in keys {

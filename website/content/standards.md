@@ -9,7 +9,7 @@ template = "page.html"
 | [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) | The vCon format, syntax `0.5.0`. From release 0.5.0, a vCon that says `"vcon": "0.5.0"` is held to every MUST of sections 2 and 4 for an unsigned vCon: the top-level members, sessions, events, parties, dialogs, attachments and analyses, redacted strings and segments, every date, index, media type, content hash and URL ([what is checked](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)); from release 0.6.0 that is 122 rules, among them `vcon` itself and the members no draft defines, and what it asks with SHOULD is answered as warnings. All but nine of the rules are also stated in a [Lean model](@/docs/formal-model.md) that a test compares the reader with. A reference to a redacted string that has an entry is not shown, matched or exported as text of the conversation. A `content_hash` beside an inline `body` is compared with it; the file at a `url` is not fetched. The `vcon` library writes this syntax. Release 0.4.27 checks the three forms, `uuid`, `created_at` and `critical` only. [How far draft -05 is followed](#how-far-draft-05-is-followed) lists what is followed and what is not. |
 | [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) | The vCon format, syntax `0.4.0`. From release 0.5.0, a vCon that says `"vcon": "0.4.0"` is held to every MUST of that draft for an unsigned vCon, 71 rules from release 0.6.0. A vCon with no `vcon` member is refused from release 0.6.0 unless its tenant's setting `unversioned_vcons` is `accept`; then, as in 0.5.0, it is stored when it keeps the rules of either draft. The draft's own examples are the `vcon` crate's test fixtures. `must_support`, `critical`'s name before syntax 0.4.0, is read too. |
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515) JWS | Signed vCons, in general JSON serialization: the payload is read for the vCon's uuid, and each signature's members and headers are checked by the rules of the vCon's version: section 6.2 of [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) for `0.5.0` (`alg` present and not `none`, `x5c` or `x5u` in `header`, no parameter in both headers) and section 5.2 of draft -04 for `0.4.0`; see [storing vCons](@/docs/storing-vcons.md#the-members-and-headers-of-a-signed-or-encrypted-vcon). A signature is verified only when `signatures.require` is set: `RS256`, `ES256`, `ES384` and `EdDSA` against the keys of `signatures.trusted_keys` (JWK Set, RFC 7517; `RSA` of 2048 to 8192 bits, `EC` on `P-256` and `P-384`, `OKP` on `Ed25519`, RFC 7518 and RFC 8037), with `alg` in either header as draft-ietf-vcon-vcon-core-05 section 6.2.2 allows. |
-| [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) JWE | Encrypted vCons, in general JSON serialization: stored as received; the uuid is read from the unprotected header, with or without its hyphens, and the members and the place of `alg` and `enc` are checked as section 6.3 of draft -05 writes them: `enc` in the protected header or the unprotected object, `iv`, `ciphertext` and `tag` present, a recipient's `header` and `encrypted_key` optional, and no parameter in more than one header. The version of the vCon inside cannot be read, so every encrypted vCon is held to draft -05. Nothing is decrypted; whether one is stored at all is the tenant's setting `encrypted_vcons`. See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons). |
+| [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516) JWE | Encrypted vCons, in general JSON serialization: stored as received; the uuid is read from the unprotected header, with or without its hyphens, and the members and the place of `alg` and `enc` are checked as section 6.3 of draft -05 writes them: `enc` in the protected header or the unprotected object, `iv`, `ciphertext` and `tag` present, a recipient's `header` and `encrypted_key` optional, and no parameter in more than one header. Without a key the version of the vCon inside cannot be read, so every encrypted vCon is held to draft -05 and stored unread, or refused, by the tenant's setting `encrypted_vcons`. From release 0.6.0 an operator may give a tenant's private key (`RSA-OAEP` or `RSA-OAEP-256`, with `A256CBC-HS512`): each encrypted vCon of that tenant is then decrypted in memory and the signed vCon inside checked. See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons). |
 | [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952) gzip | Gzipped bodies, inflated within `limits.inflated` for checking only; stored as received. |
 | [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) JSON | Bodies; an object that repeats a member name is refused, since section 4 leaves its meaning to each parser. |
 | [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) UUIDs | A vCon's `uuid`, in text form, of any version. |
@@ -30,7 +30,7 @@ template = "page.html"
 `vcon` crate were written to
 [draft -04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/)
 (syntax 0.4.0). From release 0.5.0 they follow -05 for a vCon that says
-`"vcon": "0.5.0"`, and still take a vCon of 0.4.0, held to -04. The two
+`"vcon": "0.5.0"`, and still take a vCon of 0.4.0, held to -04. The
 lists below are the state of release 0.6.0. Release 0.4.27 has a row only
 where the row says so, or names no release. Section numbers are those of -05.
 
@@ -76,60 +76,92 @@ where the row says so, or names no release. Section numbers are those of -05.
 | The file at a `url` is the one its `content_hash` names, and a dialog or an attachment has `mediatype` where the file's HTTPS answer has no `Content-Type` | 2.4, 4.5.5, 4.6.6, 6.1 | the server, from release 0.6.0, for a tenant whose setting [`url_fetch`](@/docs/storing-vcons.md#files-at-a-url) is `require`: each file is fetched over HTTPS from the hosts the operator lists and checked before the vCon is stored. Fetching reaches out of the server to hosts the vCon names, so it is the tenant's and the operator's choice and off while unset; then a `content_hash` beside a `url` is checked for its form only. A `content_hash` beside an inline `body` is compared with it under `base64url` and `none`; a body under `json` has no bytes the draft names |
 | `updated_at` is set when a vCon is modified | 4.1.6 | `vcon-server convert`, from release 0.6.0; `vcon::migrate` is a pure function and leaves the member to its caller |
 | A redaction `type` that is not known is UNSPECIFIED | 4.8.2 | the `vcon` library, the masked view, exports, the console and the terminal UI |
+| An encrypted vCon holds a signed vCon (signed first, then encrypted), whose `uuid` is the one in the unprotected header and which keeps every rule of its version | 6.3, 6.3.1 | the server, from release 0.6.0, for a tenant whose private key the operator gives in [`[decryption]`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens): the vCon is decrypted in memory, checked as any vCon is, and its ciphertext stored as received |
+| A vCon stored under earlier rules is read again, and a 0.4.0 one rewritten in 0.5.0 syntax as a new version | 4.1.1, Appendix A.1 | [`vcon-server recheck`](@/docs/command-line.md#recheck-stored-vcons), from release 0.6.0: it reports each stored vCon the rules of this release refuse and each 0.4.0 one `convert` would rewrite; `--apply` stores the rewrite of an unsigned one, the old version kept and the replace in the audit log |
 | The rules are stated a second time, apart from the reader | 2, 4 | the [Lean model](@/docs/formal-model.md) states 113 of the reader's 122 rules of 0.5.0 from release 0.6.0 (of 115 in release 0.5.0), and the two agree on about 6,900 vCons; release 0.4.27 has 74 |
 
 The server refuses every invalid vector of the
-[conformance suite](@/docs/conformance.md) for -05, 173 vCons valid and
+[conformance suite](@/docs/conformance.md) for -05, 177 vCons valid and
 invalid from release 0.6.0 (151 in release 0.5.0).
+
+### Stricter than the draft
+
+An encrypted vCon with no `uuid` in its unprotected header is refused,
+since the server could not file it, and so is a signed vCon whose header
+`uuid` differs from the vCon's; the draft has a SHOULD for each (6.3.1,
+6.2.2). `must_support`, which -05 does not define, is honored as
+`critical` is. Where a rule can be read in two ways the stricter reading
+is taken; [the vcon library](@/docs/library.md#the-rules-of-each-draft)
+lists those.
 
 ### Not followed yet
 
-- **Nothing decrypts.** Of an encrypted vCon only the JWE members and the
-  `uuid` in its unprotected header are checked: no rule of sections 2 and
-  4 is checked on the vCon inside, and its `uuid` is not compared with the
-  header's (6.3.1). Whether one is stored at all is the tenant's setting
-  [`encrypted_vcons`](@/docs/storing-vcons.md#encrypted-vcons).
-- **No stored vCon is checked again or migrated.** A vCon stored by an
-  earlier release, or one of 0.4.0, stays as it was stored and is returned
-  so; `vcon-server convert` prints the 0.5.0 syntax of a 0.4.0 vCon in a
-  file and changes nothing stored.
-- **The server redacts no string.** String redaction is the `vcon`
-  crate's writer's; the server writes into a vCon only when it erases a
-  party.
-- **Some checks are stricter than the draft.** An encrypted vCon with no
-  `uuid` in its unprotected header is refused, since the server could not
-  file it, and so is a signed vCon whose header `uuid` differs from the
-  vCon's; the draft has a SHOULD for each (6.3.1, 6.2.2). `must_support`,
-  which -05 does not define, is honored as `critical` is. Where a rule
-  can be read in two ways the stricter reading is taken;
-  [the vcon library](@/docs/library.md#the-rules-of-each-draft) lists
-  those.
+Nothing the draft asks of a server that stores vCons. What is listed below
+asks something of a vCon's producer, of whoever redacts, signs or hosts it,
+or of a reader that holds a key the server is not given, and is not done
+by the server for the reason given.
+
+- **The vCon inside an encrypted vCon, without the tenant's key** (2, 4,
+  6.3): only a recipient's private key opens a JWE. The server checks the
+  vCon inside only when the operator gives it that key in `[decryption]`;
+  without it, it can read only the JWE's own members.
+- **String redaction** (4.1.16, 5.3, 5.4): choosing which strings of a
+  conversation are PII to replace with `__REDACTED_REF_n` means reading
+  and judging its content, which is whoever redacts it; the server never
+  interprets the content of a vCon. Its one redaction is the erasure of a
+  party at a client's request, which removes that party's content whole.
+  The `vcon` crate's writer redacts strings for a producer.
 
 ### What the draft asks that is not done, by level
 
 Section numbers are those of -05. What is not listed is checked by the
-reader or done by the writer.
+reader or done by the writer or the server. Each item asks something the
+server cannot do, for the reason given.
 
 MUST:
 
 - **The unredacted vCon is encrypted and its URL restricted** (4.1.8, 6):
-  that vCon is elsewhere.
-- **Signed first, then encrypted** (6.3): the writer does so; a stored
-  encrypted vCon is not opened.
+  this asks the one who keeps the unredacted vCon, and the host of its
+  URL. A host elsewhere enforces its own access; the server, which holds
+  no credentials of the parties, cannot tell who else may fetch a URL.
+  An unredacted vCon stored in vcon-server is read only with a key or a
+  session of the tenant that holds the `read` scope.
+- **Signed first, then encrypted** (6.3), for a tenant without a key: the
+  order is the writer's, and is checked by the server when it holds the
+  tenant's key; without one, the plaintext is out of its reach.
 
 SHOULD:
 
 - **Signing when a vCon leaves a security domain, and signing a
-  redaction** (4, 4.1.8, 6): the server signs nothing it returns, exports
-  or rewrites; the library signs and encrypts.
+  redaction** (4, 4.1.8, 6): the server returns, exports and backs up
+  each vCon byte for byte as it was received, signed if its producer
+  signed it; a signature of its own would change those bytes. Its one
+  redaction, the erasure of a party, is not signed because a signed vCon
+  cannot be changed without invalidating it (4.1.9): a signed erasure
+  would stop the erasure of the next party who asks, which the law of
+  many places requires. The `vcon` crate signs and encrypts for a
+  producer.
 - **`redacted_from` holds the `uuid` of the less redacted version**
-  (4.1.8, 5): the erasure of a party writes none, since that version is
-  destroyed.
+  (4.1.8, 5): an erasure writes a new version under the vCon's own uuid
+  and destroys the less redacted version, as the request asks; there is
+  no other vCon to name, and naming the vCon itself would point to the
+  data that was erased.
 
 MAY:
 
 - **Deriving a missing `encoding`** from the media type or the file name
-  (2.3.2): not done; a body without `encoding` is refused.
-- **Regenerating a vCon** so that no redaction shows (5.5): not offered.
-- **`amended_from`** (4.1.9): the server never writes one; the library
-  does.
+  (2.3.2): the same section says `encoding` MUST be provided with a body
+  that is not empty. The tolerance is for an application that uses the
+  content; a server that stores the vCon as received would keep a vCon
+  that breaks the MUST, so it refuses it and names the rule, and the
+  producer adds the member.
+- **Regenerating a vCon** so that no redaction shows (5.5): its goal is to
+  hide that a redaction was done, which the server's audit log, kept for
+  every vCon and every erasure, exists to show.
+- **`amended_from`** (4.1.9): an amendment is made by whoever adds to a
+  vCon, and its `amended_from` comes with the vCon a client sends, where
+  the reader checks it. The server's own writes are an erasure, a
+  redaction marked `redacted_from`, and the 0.5.0 rewrite of an unsigned
+  0.4.0 vCon by `recheck --apply`, which Appendix A.1 maps member for
+  member and which keeps the vCon's uuid and the old version as history.
+  The `vcon` crate writes `amended_from` for a producer.

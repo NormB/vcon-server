@@ -881,10 +881,25 @@ impl Store {
         body: &[u8],
         quota: Quota,
     ) -> Result<VersionId, StoreError> {
+        self.replace_by(Actor::Key(who.key), if_match, found, signer, body, quota)
+    }
+
+    /// Replaces as [`Store::replace_signed`] does, with the audit records
+    /// naming `actor`: a command run on the host replaces as
+    /// [`Actor::Cli`].
+    pub(crate) fn replace_by(
+        &self,
+        actor: Actor,
+        if_match: VersionId,
+        found: &Inspection,
+        signer: Option<&Signer>,
+        body: &[u8],
+        quota: Quota,
+    ) -> Result<VersionId, StoreError> {
         let size = u64::try_from(body.len()).map_err(io)?;
         let uuid = found.uuid;
         let entry = |status, version| Entry {
-            actor: Actor::Key(who.key),
+            actor,
             action: Action::Replace,
             target: Some(uuid.to_string()),
             version,

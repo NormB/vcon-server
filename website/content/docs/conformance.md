@@ -72,6 +72,9 @@ vectors of `core-04` say `"vcon": "0.4.0"`.
 - `keys/recipient.jwk`: the RSA private key that opens the encrypted
   vectors, as a JWK. It is a test key, published so that a reader can
   decrypt those vectors. Never use it for anything else.
+- `keys/recipient.pem`, in `core-05` only: the same test key in PKCS #8
+  PEM, the form vcon-server's [`[decryption]`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens)
+  takes. Never use it for anything else.
 - `vcon-server.json`: this server's own gaps, one entry for each vector it
   does not answer as the draft asks, with the reason and the work that
   closes it.
@@ -275,6 +278,10 @@ its section.
 | `encrypted-without-enc` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-without-alg` | 6.3 | MUST | refused, `missing-algorithm` |
 | `encrypted-enc-in-two-places` | 6.3 | MUST NOT | refused, `repeated-header-parameter` |
+| `encrypted-inner-uuid-differs` | 6.3.1 | MUST (inferred) | refused, `uuid-mismatch` |
+| `encrypted-inner-unsigned` | 6.3 | MUST | refused, `bad-jwe` |
+| `encrypted-inner-breaks-rule` | 4.5.4 | MUST (inferred) | refused, `bad-index` |
+| `encrypted-tag-changed` | 6.3 | MUST | refused, `undecryptable` |
 | `unsigned-member-of-an-extension` | 4.1.3 | MUST | stored |
 | `unsigned-consultation-placeholder-incomplete` | 4.5 | MUST | stored |
 | `unsigned-consultation-placeholder-recording` | 4.5 | MUST | stored |

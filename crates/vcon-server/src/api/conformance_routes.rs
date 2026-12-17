@@ -13,6 +13,9 @@
 //! (`unversioned_vcons` is `accept`): its signed vectors were written
 //! before the server refused such a vCon, and their payloads cannot be
 //! signed again with that member, for the suite ships no private key.
+//!
+//! The tenant of suite core-05 opens encrypted vCons with the suite's test
+//! key, `keys/recipient.pem`, so that the vCon inside each is checked.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -20,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::tests::pipeline::{Server, server_with};
+use super::tests::pipeline::{Server, server_decrypting, server_with};
 use crate::access::Scope;
 
 /// The suites, each a directory of `conformance/` named for its draft.
@@ -69,6 +72,15 @@ fn supported(manifest: &Value) -> Vec<&str> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The suite's test key that opens its encrypted vectors, where it has
+/// one in PKCS #8 PEM.
+fn recipient(suite: &str) -> Option<vcon::decrypt::RsaOaepKey> {
+    use rustls::pki_types::pem::PemObject;
+    let pem = std::fs::read(dir(suite).join("keys/recipient.pem")).ok()?;
+    let der = rustls::pki_types::PrivatePkcs8KeyDer::from_pem_slice(&pem).expect("PKCS #8 PEM");
+    Some(vcon::decrypt::RsaOaepKey::from_pkcs8(der.secret_pkcs8_der()).expect("an RSA key"))
 }
 
 /// The bytes a client sends for `vector` of `suite`: its file, gzipped
@@ -145,7 +157,10 @@ async fn every_vector_is_answered_as_the_draft_asks_but_the_listed_gaps() {
         let manifest = json_file(suite, "manifest.json");
         let vectors = manifest["vectors"].as_array().expect("a list of vectors");
         let gaps = gaps(suite);
-        let s = server_with(&supported(&manifest)).await;
+        let s = match recipient(suite) {
+            Some(key) => server_decrypting(&supported(&manifest), key).await,
+            None => server_with(&supported(&manifest)).await,
+        };
         if suite == "core-04" {
             s.tenants
                 .set_settings(

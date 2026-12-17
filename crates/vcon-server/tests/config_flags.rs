@@ -147,6 +147,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
     &["migrate"],
     &["convert"],
     &["check"],
+    &["recheck"],
     &["backup"],
     &["tenant", "create"],
     &["tenant", "list"],
@@ -177,6 +178,7 @@ server_command!(serve: ["serve"] []);
 server_command!(migrate: ["migrate"] []);
 server_command!(convert: ["convert"] ["old.vcon"]);
 server_command!(check: ["check"] []);
+server_command!(recheck: ["recheck"] []);
 server_command!(backup: ["backup"] ["backup-dir"]);
 server_command!(tenant_create: ["tenant", "create"] ["acme"]);
 server_command!(tenant_list: ["tenant", "list"] []);

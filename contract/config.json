@@ -85,6 +85,11 @@
       "required": "always",
       "type": "string"
     },
+    "decryption.key_dir": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
     "export.s3.access_key_id": {
       "default": "none",
       "required": "no",

@@ -430,6 +430,29 @@ a JOSE library this crate does not use: it verifies each signature, opens
 each recipient's copy of the encrypted vCon, and refuses each with one byte
 changed.
 
+## Open an encrypted vCon
+
+`vcon::decrypt` opens what `encrypt` writes, with a recipient's private
+key, from release 0.6.0 and with the `aws-lc` feature:
+
+- `vcon::decrypt::RsaOaepKey::from_pkcs8(key)` unwraps the content key
+  with an RSA private key of 2048 to 8192 bits in PKCS #8 DER, for
+  `RSA-OAEP` and `RSA-OAEP-256`; its `Debug` shows the key's size only;
+- `vcon::decrypt::decrypt(jwe, &key, &[&A256CbcHs512::new()], &limits)`
+  answers the plaintext, the signed vCon, inflated when it is gzip and
+  zeroed when dropped, once its tag shows it authentic, or a
+  `DecryptError` saying why not;
+- `vcon::decrypt::open(jwe, uuid, ...)` also reads the vCon inside as
+  `inspect_allowing` reads a received one, and refuses it unless it is
+  signed (`BadJwe`) and its `uuid` is the unprotected header's
+  (`UuidMismatch`).
+
+The JWE is read in the General or the Flattened JSON Serialization. Each
+recipient whose `alg` the key takes is tried in turn. vcon-server opens a
+tenant's encrypted vCons this way when the operator gives it the tenant's
+key; see
+[encrypted vCons a tenant's key opens](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens).
+
 The whole API, with each `Rejection` and what causes it, is on
 [docs.rs](https://docs.rs/vcon). The crate's page is
 [crates.io/crates/vcon](https://crates.io/crates/vcon).

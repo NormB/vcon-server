@@ -705,7 +705,7 @@ release holds yet. Release 0.5.0 does not have these:
   defines that `extensions` does not account for, are refused unless the
   tenant sets one of them to `accept`. See
   [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
-- **22 more conformance vectors in `conformance/core-05/`**, 173 in all.
+- **26 more conformance vectors in `conformance/core-05/`**, 177 in all.
   See [conformance vectors](@/docs/conformance.md).
 - **The channels of a recording.** A recording of two channels or more,
   counted from the header of an inline WAV, FLAC, Ogg Opus, Ogg Vorbis or
@@ -715,6 +715,17 @@ release holds yet. Release 0.5.0 does not have these:
   configuration.** Each file a vCon refers to by `url` is fetched, from
   the hosts the operator lists, and held to its hash, its media type and
   its channels. See [files at a url](@/docs/storing-vcons.md#files-at-a-url).
+- **Encrypted vCons a tenant's key opens.** With a tenant's private key
+  in `[decryption]`, each of its encrypted vCons is opened in memory and
+  the vCon inside checked as any vCon is. See
+  [encrypted vCons a tenant's key opens](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens).
+  The library's `vcon::decrypt` does the same for a producer, with
+  `RsaOaepKey` and `A256CbcHs512`; see
+  [open an encrypted vCon](@/docs/library.md#open-an-encrypted-vcon).
+- **`vcon-server recheck`.** It reads every stored vCon again under the
+  rules of this release, and with `--apply` rewrites each unsigned 0.4.0
+  vCon in the syntax of 0.5.0, the old version kept. See
+  [recheck stored vCons](@/docs/command-line.md#recheck-stored-vcons).
 
 ## Being built
 

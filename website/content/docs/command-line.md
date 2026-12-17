@@ -362,7 +362,7 @@ It reads the configuration for `limits.inflated` and `supported_critical`
 only. It opens no data directory and needs no master key, so it changes
 nothing stored: a stored 0.4.0 vCon stays as it was stored until a client
 sends the converted one with `POST /vcons`, which stores it as a new
-version.
+version, or until [`recheck --apply`](#recheck-stored-vcons) rewrites it.
 
 It is refused, with nothing printed, for:
 
@@ -378,6 +378,46 @@ It is refused, with nothing printed, for:
 - a dialog type 0.4.0 does not define;
 - a vCon that breaks a 0.4.0 rule the conversion rests on, such as an index
   that names no party; standard error names the member.
+
+## Recheck stored vCons
+
+| Command | Prints | Beside a server |
+|---|---|---|
+| `recheck --config <FILE> [--tenant <ID>] [--apply]` | one line per vCon that needs attention, one per tenant, then a summary | no |
+
+A release that checks more than the one before it leaves the vCons stored
+earlier as they were. `recheck` reads the current version of every vCon of
+every tenant, or of the one `--tenant` names, as `POST /vcons` would read it
+now, under the tenant's settings `unversioned_vcons` and `unlisted_members`,
+the server's `supported_critical`, and, for an encrypted vCon, the tenant's
+key in [`decryption.key_dir`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens).
+It prints one JSON line for each vCon that needs attention:
+
+- `uuid`, `version` (the stored version's id), `form` and `vcon`, the
+  version of the syntax, when it was read;
+- `breaks`: the problem document a store would answer now, such as
+  `bad-version` with `rule` `4.1.1-present` for a vCon with no `vcon`
+  member;
+- `migrates`: `true` for an unsigned 0.4.0 vCon that
+  [`convert`](#convert-a-0-4-0-vcon) would rewrite; `false`, with `why`,
+  for a 0.4.0 vCon that cannot be rewritten: a signed or an encrypted one,
+  whose bytes cannot change, or one `convert` refuses;
+- `unchecked`: an encrypted vCon whose tenant has no key in
+  `decryption.key_dir`.
+
+Then one line per tenant counts `checked`, `breaking`, `to_migrate`,
+`migrated`, `not_migrated`, `unchecked` and `attention`, and a last line
+gives the total `attention`. It exits 1 when any vCon still breaks a rule
+or waits to be migrated, so a script can tell.
+
+Without `--apply` it changes nothing. With `--apply` it stores the
+rewrite of each unsigned 0.4.0 vCon, with `updated_at` set to now, as that
+vCon's new version, after reading the rewrite as a store would; its line
+gains `new_version`, or `not_applied` and why. The old version is kept as
+any replaced version is, for legal reads until it is purged, and each
+rewrite is a `replace` record in the tenant's audit log, with the actor
+`cli`. A signed or an encrypted vCon is never rewritten. Back the data
+directory up first; see [backup](#backup).
 
 ## MCP for an AI agent
 

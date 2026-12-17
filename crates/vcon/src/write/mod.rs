@@ -80,7 +80,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 #[cfg(feature = "aws-lc")]
-mod aws_lc;
+pub(crate) mod aws_lc;
 mod emit;
 mod jose;
 // The reader resolves references with what this module reads them with.

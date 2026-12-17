@@ -99,7 +99,9 @@ tenant whose `url_fetch` setting is `require`,
 [`url-unfetched`](@/problems/url-unfetched.md) (422) and the rule
 refusals of [files at a url](@/docs/storing-vcons.md#files-at-a-url), or,
 for an encrypted vCon that the tenant's `encrypted_vcons` setting does not
-store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422).
+store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422), or,
+for one the tenant's key in `[decryption]` does not open,
+[`undecryptable`](@/problems/undecryptable.md) (422).
 
 An encrypted (JWE) vCon is filed by its `unprotected.uuid` and stored
 without being read. The server does not check its content, its lawful

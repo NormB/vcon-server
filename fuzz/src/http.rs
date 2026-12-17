@@ -166,6 +166,8 @@ impl World {
                 vcon_server::tls::Profile::default(),
             )
             .expect("a fetcher"),
+            // No [decryption] table: no tenant's encrypted vCon is opened.
+            decryption: Default::default(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()

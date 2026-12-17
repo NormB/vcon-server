@@ -15,14 +15,22 @@
 
 use std::fmt;
 
-use aws_lc_rs::cipher::{AES_256, EncryptionContext, PaddedBlockEncryptingKey, UnboundCipherKey};
+use aws_lc_rs::cipher::{
+    AES_256, DecryptionContext, EncryptionContext, PaddedBlockDecryptingKey,
+    PaddedBlockEncryptingKey, UnboundCipherKey,
+};
+use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::hmac;
 use aws_lc_rs::iv::FixedLength;
 use aws_lc_rs::rand::{SystemRandom, fill};
-use aws_lc_rs::rsa::{OAEP_SHA1_MGF1SHA1, OaepPublicEncryptingKey, PublicEncryptingKey};
+use aws_lc_rs::rsa::{
+    OAEP_SHA1_MGF1SHA1, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, OaepPublicEncryptingKey,
+    PrivateDecryptingKey, PublicEncryptingKey,
+};
 use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 
 use super::jose::{Chain, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing};
+use crate::decrypt::{ContentDecrypter, KeyDecrypter};
 
 /// The bytes of an A256CBC-HS512 content key: a 32-byte HMAC key, then a
 /// 32-byte AES key (RFC 7518, section 5.2.2).
@@ -173,6 +181,72 @@ impl KeyEncrypter for RsaOaep {
     }
 }
 
+/// Unwraps a content key with a recipient's RSA private key of 2048 to
+/// 8192 bits, wrapped with RSAES-OAEP: JWE `alg` `RSA-OAEP` (SHA-1, RFC
+/// 7518, section 4.3) or `RSA-OAEP-256` (SHA-256, section 4.3). Its Debug
+/// shows the modulus size only.
+///
+/// # Examples
+///
+/// ```
+/// use vcon::decrypt::RsaOaepKey;
+///
+/// // Not a private key: refused before anything is decrypted.
+/// assert!(RsaOaepKey::from_pkcs8(&[0x30, 0x00]).is_err(), "no key");
+/// ```
+pub struct RsaOaepKey {
+    key: OaepPrivateDecryptingKey,
+}
+
+impl RsaOaepKey {
+    /// The key whose RSA private key is `pkcs8`, a PKCS #8 PrivateKeyInfo
+    /// in DER (RFC 5208).
+    ///
+    /// # Errors
+    ///
+    /// A [`CryptoError`] if `pkcs8` is not an RSA private key, or its
+    /// modulus is under 2048 bits or over 8192. It names nothing of the
+    /// key.
+    pub fn from_pkcs8(pkcs8: &[u8]) -> Result<RsaOaepKey, CryptoError> {
+        let refused = |e: &dyn fmt::Display| {
+            CryptoError::new(format!("RSA-OAEP: the private key is refused: {e}"))
+        };
+        let private = PrivateDecryptingKey::from_pkcs8(pkcs8).map_err(|e| refused(&e))?;
+        let key = OaepPrivateDecryptingKey::new(private).map_err(|e| refused(&e))?;
+        Ok(RsaOaepKey { key })
+    }
+}
+
+impl fmt::Debug for RsaOaepKey {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.debug_struct("RsaOaepKey")
+            .field("modulus_bits", &self.key.key_size_bits())
+            .finish()
+    }
+}
+
+impl KeyDecrypter for RsaOaepKey {
+    fn takes(&self, alg: &str) -> bool {
+        matches!(alg, "RSA-OAEP" | "RSA-OAEP-256")
+    }
+
+    fn decrypt_key(&self, alg: &str, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        let algorithm = match alg {
+            "RSA-OAEP" => &OAEP_SHA1_MGF1SHA1,
+            "RSA-OAEP-256" => &OAEP_SHA256_MGF1SHA256,
+            _ => return Err(CryptoError::new("RSA-OAEP: not an alg this key takes")),
+        };
+        let mut cek = Zeroizing::new(vec![0; self.key.min_output_size()]);
+        let written = self
+            .key
+            .decrypt(algorithm, wrapped, &mut cek, None)
+            .map_err(|_| CryptoError::new("RSA-OAEP: the content key could not be unwrapped"))?
+            .len();
+        cek.truncate(written);
+        Ok(cek)
+    }
+}
+
 /// Encrypts with AES-256 in CBC mode and authenticates with HMAC-SHA-512
 /// truncated to 256 bits, JWE `enc` `A256CBC-HS512` (RFC 7518, section
 /// 5.2.5), under a new 64-byte content key and a new initialization
@@ -228,6 +302,46 @@ impl ContentEncrypter for A256CbcHs512 {
     }
 }
 
+impl ContentDecrypter for A256CbcHs512 {
+    fn enc(&self) -> &str {
+        "A256CBC-HS512"
+    }
+
+    fn open(
+        &self,
+        cek: &[u8],
+        iv: &[u8],
+        ciphertext: &[u8],
+        tag: &[u8],
+        aad: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        if cek.len() != CEK_LEN {
+            return Err(wrong_key_len());
+        }
+        let not_authentic = || CryptoError::new("A256CBC-HS512: the ciphertext is not authentic");
+        let iv: [u8; IV_LEN] = iv.try_into().map_err(|_| not_authentic())?;
+        let (mac_key, enc_key) = cek.split_at(HALF);
+        // The tag is checked first, in constant time, so nothing
+        // unauthenticated is decrypted (RFC 7518, section 5.2.2, the
+        // decryption steps).
+        let expected = mac_of(mac_key, &iv, ciphertext, aad)?;
+        verify_slices_are_equal(&expected, tag).map_err(|_| not_authentic())?;
+        let cipher = UnboundCipherKey::new(&AES_256, enc_key)
+            .and_then(PaddedBlockDecryptingKey::cbc_pkcs7)
+            .map_err(|_| not_authentic())?;
+        let mut plaintext = Zeroizing::new(ciphertext.to_vec());
+        let written = cipher
+            .decrypt(
+                &mut plaintext,
+                DecryptionContext::Iv128(FixedLength::from(iv)),
+            )
+            .map_err(|_| not_authentic())?
+            .len();
+        plaintext.truncate(written);
+        Ok(plaintext)
+    }
+}
+
 fn no_random() -> CryptoError {
     CryptoError::new("A256CBC-HS512: the system's random source failed")
 }
@@ -255,6 +369,18 @@ fn seal_with_iv(
             EncryptionContext::Iv128(FixedLength::from(iv)),
         )
         .map_err(failed)?;
+    let tag = mac_of(mac_key, &iv, &ciphertext, aad)?;
+    Ok(Sealed::new(iv.to_vec(), ciphertext, tag))
+}
+
+/// T of RFC 7518, section 5.2.2 (the encryption steps): the first half of
+/// the HMAC-SHA-512 of the AAD, the IV, the ciphertext and AL.
+fn mac_of(
+    mac_key: &[u8],
+    iv: &[u8; IV_LEN],
+    ciphertext: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     // AL: the number of bits of the additional authenticated data, as a
     // 64-bit big-endian integer.
     let al = u64::try_from(aad.len())
@@ -263,12 +389,10 @@ fn seal_with_iv(
         .ok_or_else(|| CryptoError::new("A256CBC-HS512: the AAD is too long"))?
         .to_be_bytes();
     let mut mac = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA512, mac_key));
-    for part in [aad, &iv[..], &ciphertext, &al[..]] {
+    for part in [aad, &iv[..], ciphertext, &al[..]] {
         mac.update(part);
     }
-    // T: the first half of the HMAC-SHA-512 output.
-    let tag = mac.sign().as_ref()[..HALF].to_vec();
-    Ok(Sealed::new(iv.to_vec(), ciphertext, tag))
+    Ok(mac.sign().as_ref()[..HALF].to_vec())
 }
 
 fn wrong_key_len() -> CryptoError {

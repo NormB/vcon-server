@@ -186,6 +186,7 @@ pre:focus-visible, table:focus-visible { outline-offset: 0; }
 .toc p { margin: 0 0 0.3rem; font-weight: 600; }
 .toc ul { margin: 0; padding-left: 1.2rem; columns: 2; }
 .doc-source { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; }
+.doc-source a { overflow-wrap: anywhere; }
 .cards { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.8rem; }
 .cards a { display: block; height: 100%; padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--fg); background: var(--panel); }
 .cards a:hover { border-color: var(--accent); }

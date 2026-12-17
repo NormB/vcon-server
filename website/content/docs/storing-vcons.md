@@ -366,9 +366,11 @@ its headers hold.
 
 ### Signatures and decryption
 
-By default vcon-server does not verify signatures, and it cannot decrypt an
-encrypted vCon: it holds no producer's keys. With `signatures.require` it
-refuses a signed vCon that no trusted key signed
+By default vcon-server does not verify signatures, and it does not decrypt
+an encrypted vCon: it holds no producer's keys, unless the operator gives
+it a tenant's private key
+([with the tenant's key](#with-the-tenant-s-key)). With
+`signatures.require` it refuses a signed vCon that no trusted key signed
 ([`bad-signature`](@/problems/bad-signature.md); see
 [signed vCons](@/docs/configuration.md#signed-vcons)). It stores both as
 received, so whoever does hold the keys can verify or decrypt them later.
@@ -446,10 +448,13 @@ rate are written down and not that the file has them; a recording with no
 An encrypted vCon is a JWE in general JSON serialization, as sections 6.3
 to 6.4 of
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
-lay it out: a body with both `ciphertext` and `recipients`. The server
-holds no producer's key and never decrypts one. It is sent to the same
-routes as any other vCon, `POST /vcons` and `PUT /vcons/{uuid}`, and to the
-MCP tools `vcon_store` and `vcon_replace`.
+lay it out: a body with both `ciphertext` and `recipients`. By default
+the server holds no key and never decrypts one; an operator may give a
+tenant's private key to the server, and then the vCon inside is checked
+(see [with the tenant's key](#with-the-tenant-s-key) below). It is sent
+to the same routes as any other vCon, `POST /vcons` and
+`PUT /vcons/{uuid}`, and to the MCP tools `vcon_store` and
+`vcon_replace`.
 
 **Its uuid.** The draft says the `uuid` in `unprotected` SHOULD be
 provided. vcon-server requires it: the server cannot decrypt the vCon to
@@ -590,6 +595,23 @@ encrypted vCon, and nothing reports a success it did not have:
 | Audit log | as any vCon: each create, read, delete, hold and purge is a record |
 | Backup and restore | as any vCon: the sealed object is copied |
 | Replace | a signed or encrypted current version is never replaced ([`immutable`](@/problems/immutable.md)) |
+
+### With the tenant's key
+
+When the operator gave the tenant's private key to the server
+([`[decryption]`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens))
+and `encrypted_vcons` is not `refuse`, none of the above about checks
+holds: the server decrypts the vCon in memory and holds the signed vCon
+inside to the draft (6.3, 6.3.1): the key must open it
+([`undecryptable`](@/problems/undecryptable.md)), it must be signed
+([`bad-jwe`](@/problems/bad-jwe.md)), its `uuid` must be the one in the
+unprotected header ([`uuid-mismatch`](@/problems/uuid-mismatch.md)), and it
+must keep every [rule of its version](#the-rules-of-the-vcon-s-draft),
+`critical`, `analysis_sources`, `voice_metadata`, `url_fetch` and
+`signatures.require`, as an unencrypted vCon does. Its warnings are in the
+answer. The ciphertext is stored as received, and the plaintext is dropped,
+zeroed. Such a vCon is not counted under `stored_unchecked`. Each refusal is
+recorded in the audit log.
 
 ## Stored exactly as received
 

@@ -32,7 +32,8 @@ downgrade as the job measured it.
 ## From 0.5.0 to the next release
 
 The next release refuses bodies that 0.5.0 stored, so it is a breaking
-release. Nothing stored changes, and no catalog moves.
+release. Nothing stored changes until `recheck --apply` is run, and no
+catalog moves.
 
 - **A vCon with no `vcon` member is refused** with
   [`bad-version`](@/problems/bad-version.md), rule `4.1.1-present`: both
@@ -69,6 +70,17 @@ release. Nothing stored changes, and no catalog moves.
   gave. A client that ignores the body needs no change.
 - **`vcon-server convert` sets `updated_at`** to the time of the
   conversion.
+- **An operator may give a tenant's private key to the server**, in
+  [`[decryption]`](@/docs/configuration.md#encrypted-vcons-a-tenant-s-key-opens),
+  to have that tenant's encrypted vCons opened and the vCon inside
+  checked; one the key does not open is refused with
+  [`undecryptable`](@/problems/undecryptable.md). Without the table,
+  encrypted vCons are stored or refused as in 0.5.0.
+- **The vCons 0.5.0 stored stay as they were.** After the upgrade, run
+  [`vcon-server recheck`](@/docs/command-line.md#recheck-stored-vcons)
+  with the server stopped to list those the new rules refuse and the
+  0.4.0 ones `convert` would rewrite; back up, then run it with `--apply`
+  to store the rewrites.
 
 ## From 0.4.27 to 0.5.0
 

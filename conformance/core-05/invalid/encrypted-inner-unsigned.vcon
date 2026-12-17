@@ -1,0 +1,18 @@
+{
+  "ciphertext": "aP7wkuxw_Rwa0rEjFBz3_ljXmHCt6iXl5LpBWskNLsNzelk23MNX0QZtNwoE8sUJfA8HwgtIgfUseYmRLYj942JPqM5CMybqhv2cHDwcN4y3SbbxpHt_Mp9iannf1NvDYAhIzZtqEANMz5M8KRkeLf2bUUj6_Se4PPA_37dEeJXTtbR7V6KBq0dbegW3GZJJ_qxheR14IUdsbfSTUGcYxA",
+  "iv": "vAy7xlry6duOxzqsMQgpqA",
+  "tag": "mFyt10PkrPvY89BW0s1noqBINnxRABUMBf4dEkFdPyg",
+  "unprotected": {
+    "cty": "application/vcon",
+    "enc": "A256CBC-HS512",
+    "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c1e2"
+  },
+  "recipients": [
+    {
+      "header": {
+        "alg": "RSA-OAEP"
+      },
+      "encrypted_key": "tV83sL2UYbmHPXXL2ybDOOs5vLsgfMumCSfMVOpDjb1CYfTkAZAwH4dD3pQqNq0KfdA7-25JLhAb1MW2l3zqV7Bu2dXYZanPXyUInuroYy0IkSY78cFpE_VQrl1PTAyKj2RuQ1Bv4MOJPOBtFvmv7vTTAn7KJ5cf8RvEXR3pGdwWVrm0FgvJPiZAyoQWKpxo50bXke07HKGoGZXnvBReOvnivPdDCxxIwvGgGKMwgHiDK-2-ofv1IsMQK0DIDktj6rOdUzYxLcPG0Jo05Wes1VUPszruC13ZW25r7dKX51P4wkSyqLrFvFgeLRIYFBShRujd85tY-WYjcEv8elMFlQ"
+    }
+  ]
+}

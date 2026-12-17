@@ -1657,6 +1657,54 @@
       "jose_defect": true
     },
     {
+      "id": "encrypted-inner-uuid-differs",
+      "file": "invalid/encrypted-inner-uuid-differs.vcon",
+      "section": "6.3.1",
+      "level": "MUST",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "uuid-mismatch",
+      "level_inferred": true,
+      "note": "The uuid of the unprotected header identifies the vCon inside, so it must be that vCon's uuid. Only a reader that holds the recipient's key, keys/recipient.jwk, can see this; vcon-server checks it when the operator gives the tenant that key ([decryption]). A reader without the key stores it unread."
+    },
+    {
+      "id": "encrypted-inner-unsigned",
+      "file": "invalid/encrypted-inner-unsigned.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "A vCon MUST be signed first using JWS, then encrypted using JWE; it takes the General JWE JSON Serialization Syntax form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-jwe",
+      "note": "The plaintext is an unsigned vCon. Only a reader that holds the recipient's key, keys/recipient.jwk, can see this; vcon-server checks it when the operator gives the tenant that key ([decryption]). A reader without the key stores it unread."
+    },
+    {
+      "id": "encrypted-inner-breaks-rule",
+      "file": "invalid/encrypted-inner-breaks-rule.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "The parties value holds the index, or the indices, of the Party Objects in the parties array; an index that names no Party Object refers to nothing.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-index",
+      "rule": "4.5.4-range",
+      "level_inferred": true,
+      "note": "The signed vCon inside is the vector dialog-party-out-of-range. Only a reader that holds the recipient's key, keys/recipient.jwk, can see this; vcon-server checks it when the operator gives the tenant that key ([decryption]). A reader without the key stores it unread."
+    },
+    {
+      "id": "encrypted-tag-changed",
+      "file": "invalid/encrypted-tag-changed.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "A vCon MUST be signed first using JWS, then encrypted using JWE; it takes the General JWE JSON Serialization Syntax form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "undecryptable",
+      "jose_defect": true,
+      "note": "One bit of the authentication tag is flipped, so the ciphertext is not authentic (RFC 7516, section 5.2). Only a reader that holds the recipient's key, keys/recipient.jwk, can see this; vcon-server checks it when the operator gives the tenant that key ([decryption]). A reader without the key stores it unread."
+    },
+    {
       "id": "unsigned-member-of-an-extension",
       "file": "valid/unsigned-member-of-an-extension.vcon",
       "section": "4.1.3",
