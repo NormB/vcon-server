@@ -221,7 +221,7 @@ says which they are.
   has, and one line for each.
 - **A reveal shows a redacted string as an export writes it:**
   `[redacted TYPE]`, and never the entry's `orig`.
-- **An erasure sets `updated_at` in a vCon of 0.5.0:** the new version
+- **An erasure sets `updated_at` in a core-05 vCon:** the new version
   says when it was changed.
 - **The library holds fetched bytes to a `content_hash`:**
   `ContentHash::check`, for SHA-512, SHA-384 and SHA-256.
@@ -231,7 +231,7 @@ says which they are.
   `Dialog::redacted_segments`.
 - **Redacted strings are checked and read:** a reference with an entry is
   not searched, shown or exported as text of the conversation.
-- **What the server writes into a vCon of 0.5.0 is core-05:** the erasure
+- **What the server writes into a core-05 vCon is core-05:** the erasure
   of a party follows sessions and events and marks `redacted_from`.
 - **A warning on recording law at each start, and the setting that ends
   it:** `recording_law.acknowledged`, which makes no recording lawful.
@@ -243,21 +243,22 @@ says which they are.
   `scripts/mutants.sh`, each Sunday.
 - **`vcon-server convert`, and `vcon::migrate` in the library:** a vCon in
   the syntax of core-04 rewritten in that of core-05.
-- **`vcon-server migrate` brings the catalogs up to date:** `check`
-  migrates none and names the command.
+- **`vcon-server migrate` brings the catalogs in the data directory up to
+  date:** `check` migrates none and names the command.
 - **Warnings:** what the vCon's draft asks with SHOULD is answered in the
   body of a store or replace, never refused.
-- **A vCon needs `vcon`, and a member no draft defines needs
-  `extensions`:** the tenant settings `unversioned_vcons` and
-  `unlisted_members` relax each for older producers.
+- **The tenant settings `unversioned_vcons` and `unlisted_members`:** a
+  vCon with no `vcon` member, or with a member no draft defines outside
+  `extensions`, is refused unless the tenant accepts it.
+- **26 more conformance vectors in `conformance/core-05/`:** 177 in all.
 - **The channels of a recording:** read from the header of an inline WAV,
   FLAC, Ogg Opus, Ogg Vorbis or MP3 body, one `parties` entry each.
-- **Files at a `url`, fetched and checked:** the tenant setting
-  `url_fetch` and the hosts in `[url_fetch]`.
+- **The tenant setting `url_fetch`, and `[url_fetch]` in the
+  configuration:** files at a `url` fetched from listed hosts and checked.
 - **Encrypted vCons a tenant's key opens:** `[decryption]`, and
   `vcon::decrypt` in the library.
 - **`vcon-server recheck`:** stored vCons read again under the rules, and
-  with `--apply` 0.4.0 ones rewritten as 0.5.0.
+  with `--apply` unsigned core-04 vCons rewritten in core-05's syntax.
 
 ## Install
 

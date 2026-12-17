@@ -506,7 +506,7 @@ directory under `clients/` needs a row.
   names each redacted string; that reveal and a download are the only
   places an `orig` appears, both under the `read` scope and recorded as
   `reveal_all`. See the [console](@/docs/console.md#open-a-vcon-masked).
-- **An erasure sets `updated_at` in a vCon of 0.5.0**, from release 0.5.0. The new version of
+- **An erasure sets `updated_at` in a core-05 vCon**, from release 0.5.0. The new version of
   an erased vCon says when it was changed, as section 4.1.6 of core-05
   asks. See [per-party erasure](@/docs/per-party-erasure.md#a-vcon-of-0-5-0).
 - **The library holds fetched bytes to a `content_hash`**, from release 0.5.0.
@@ -541,7 +541,7 @@ directory under `clients/` needs a row.
   an export at `full` writes `[redacted TYPE]`. The library reads the
   entries with `vcon::read::RedactedStrings`. See
   [the vcon library](@/docs/library.md#redacted-strings).
-- **What the server writes into a vCon of 0.5.0 is core-05**, from release 0.5.0. Erasing a
+- **What the server writes into a core-05 vCon is core-05**, from release 0.5.0. Erasing a
   party of a vCon of 0.5.0 follows core-05's sessions and events, marks
   the new version `redacted_from`, and leaves a vCon that keeps every rule
   of 0.5.0; the answer lists `sessions` and `events`. A vCon of 0.4.0 is
