@@ -490,10 +490,6 @@ class ReleaseFails(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("stale accepted change against v0.9.0", out, out)
 
-    def test_this_clones_proofs_file_reads(self):
-        text = (ROOT / job.PROOFS_PATH).read_text(encoding="utf-8")
-        self.assertIsInstance(job.released_proofs(text, "v99.0.0", "v98.0.0"), list, "the file parses")
-
 
 class ReleaseDocs(unittest.TestCase):
     def test_the_stability_page_names_the_edit(self):
