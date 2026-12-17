@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`vcon-server migrate` brings the catalogs in the data directory up to
+  date.**
+  - Effect: It runs alone and prints one line for `server.sqlite` and one
+    for each tenant's catalog it migrated.
+  - Docs: [Command
+    line](https://vcon-server.com/docs/command-line/#storage)
+
+### Fixed
+
+- **`check` no longer migrates the catalogs it checks.**
+  - Was: `check` brought an older `server.sqlite` or tenant catalog to the
+    new schema, so the release before it could no longer open the data.
+  - Effect: On an older schema `check` names the version and `migrate`,
+    and every file stays as it was.
+  - Do: After an upgrade run `vcon-server migrate`, then `check`.
+  - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

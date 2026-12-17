@@ -1226,8 +1226,36 @@ impl Case {
             .expect("the binary runs")
     }
 
-    /// Runs `check` and asserts it passed, giving its report lines.
+    /// Runs this build's `migrate` on the copy.
+    fn migrate(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+            .arg("migrate")
+            .arg("--config")
+            .arg(self.dir.path().join("vcon-server.toml"))
+            .output()
+            .expect("the binary runs")
+    }
+
+    /// Runs `migrate` and asserts it passed, giving its lines.
+    fn migrated(&self) -> Vec<serde_json::Value> {
+        let out = self.migrate();
+        assert!(
+            out.status.success(),
+            "migrate passes on {}'s data: {}",
+            self.release,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout)
+            .expect("UTF-8")
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("a JSON line"))
+            .collect()
+    }
+
+    /// Runs `migrate`, as the upgrade how-to does before `check`, then
+    /// `check`, and asserts both passed, giving check's report lines.
     fn checked(&self) -> Vec<serde_json::Value> {
+        self.migrated();
         let out = self.check();
         assert!(
             out.status.success(),
@@ -1447,13 +1475,133 @@ fn every_uuid_lists_its_kept_versions_in_order(release: &str) {
     }
 }
 
-fn the_registry_is_at_this_builds_version_after_the_first_open(release: &str) {
+fn the_registry_is_at_this_builds_version_after_migrate(release: &str) {
     let case = Case::new(release);
-    case.checked();
+    case.migrated();
     assert_eq!(
         case.registry_version(),
         SCHEMA_VERSION,
-        "{release}: the first open brings server.sqlite to this build's version"
+        "{release}: migrate brings server.sqlite to this build's version"
+    );
+}
+
+/// `check` on data an older release wrote: it names the version and the
+/// command that migrates it, and every file is as it was, so the release
+/// still opens it.
+fn check_of_an_older_registry_names_migrate_and_changes_no_file(release: &str) {
+    let case = Case::new(release);
+    let old = case.registry_version();
+    let before = case.files();
+    let out = case.check();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{release}: check refuses the older registry: {said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "schema version {old} is older than this build's {SCHEMA_VERSION}, and check does not \
+             migrate it: run vcon-server migrate"
+        )),
+        "{release}: the refusal names both versions and migrate: {said}"
+    );
+    assert_eq!(
+        case.files(),
+        before,
+        "{release}: check left every file as it was"
+    );
+    assert_eq!(
+        case.registry_version(),
+        old,
+        "{release}: server.sqlite keeps the release's version"
+    );
+}
+
+/// `check` on a registry brought up to date whose tenant catalogs are still
+/// the release's: each tenant is a problem naming its version, and no
+/// tenant catalog is migrated.
+fn check_of_older_tenant_catalogs_names_each_and_changes_no_file(release: &str) {
+    let case = Case::new(release);
+    let old = case.registry_version();
+    // The library's open brings server.sqlite up to date and opens no
+    // tenant's catalog until the tenant is used.
+    drop(case.tenants());
+    assert_eq!(
+        case.registry_version(),
+        SCHEMA_VERSION,
+        "{release}: the registry alone is migrated"
+    );
+    let before = case.files();
+    let out = case.check();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{release}: check finds problems: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+        .expect("UTF-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("a JSON line"))
+        .collect();
+    let named = format!("schema version {old} is older than this build's {SCHEMA_VERSION}");
+    for tenant in ["tenant-a", "tenant-b"] {
+        let line = lines
+            .iter()
+            .find(|l| l["name"] == tenant)
+            .unwrap_or_else(|| panic!("{release}: check reports {tenant}: {lines:?}"));
+        assert!(
+            line["problems"].as_array().is_some_and(|p| p
+                .iter()
+                .any(|p| p.as_str().is_some_and(|p| p.contains(&named)))),
+            "{release}: {tenant}'s problems name its catalog's version: {line}"
+        );
+    }
+    assert_eq!(
+        case.files(),
+        before,
+        "{release}: check migrated no tenant catalog"
+    );
+}
+
+/// `migrate` names each catalog it brings up to date, with both versions,
+/// and a second `migrate` finds nothing to do and changes no file.
+fn migrate_names_each_catalog_and_a_second_changes_nothing(release: &str) {
+    let case = Case::new(release);
+    let old = case.registry_version();
+    let lines = case.migrated();
+    let migrated = |catalog: &str, from: i64| {
+        serde_json::json!({
+            "catalog": catalog, "migrated": from != SCHEMA_VERSION, "from": from, "to": SCHEMA_VERSION,
+        })
+    };
+    assert_eq!(
+        lines.first(),
+        Some(&migrated("server.sqlite", old)),
+        "{release}: the registry's line first: {lines:?}"
+    );
+    let tenants = case.tenants();
+    let mut want: Vec<serde_json::Value> = ["tenant-a", "tenant-b"]
+        .iter()
+        .map(|name| migrated(&case.tenant(&tenants, name).to_string(), old))
+        .collect();
+    drop(tenants);
+    let mut got = lines[1..].to_vec();
+    let by_catalog = |l: &serde_json::Value| l["catalog"].as_str().unwrap_or_default().to_owned();
+    want.sort_by_key(by_catalog);
+    got.sort_by_key(by_catalog);
+    assert_eq!(got, want, "{release}: one line for each tenant's catalog");
+    let first = case.files();
+    assert_eq!(
+        case.migrated(),
+        vec![migrated("server.sqlite", SCHEMA_VERSION)],
+        "{release}: a second migrate has nothing to do"
+    );
+    assert_eq!(
+        case.files(),
+        first,
+        "{release}: a second migrate writes nothing"
     );
 }
 
@@ -1592,7 +1740,7 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
         .execute_batch(&plant)
         .expect("the column or table in the way");
     let before = case.schema();
-    let out = case.check();
+    let out = case.migrate();
     assert!(
         !out.status.success(),
         "{release}: the migration fails at the {step} step"
@@ -1785,8 +1933,8 @@ macro_rules! release {
                 super::every_uuid_lists_its_kept_versions_in_order($release);
             }
             #[test]
-            fn the_registry_is_at_this_builds_version_after_the_first_open() {
-                super::the_registry_is_at_this_builds_version_after_the_first_open($release);
+            fn the_registry_is_at_this_builds_version_after_migrate() {
+                super::the_registry_is_at_this_builds_version_after_migrate($release);
             }
             #[test]
             fn a_second_open_changes_no_file() {
@@ -1833,6 +1981,18 @@ macro_rules! release {
                 fn a_failed_migration_leaves_the_releases_version_whole() {
                     let _ = stringify!($older);
                     super::a_failed_migration_leaves_the_releases_version_whole($release);
+                }
+                #[test]
+                fn check_of_an_older_registry_names_migrate_and_changes_no_file() {
+                    super::check_of_an_older_registry_names_migrate_and_changes_no_file($release);
+                }
+                #[test]
+                fn check_of_older_tenant_catalogs_names_each_and_changes_no_file() {
+                    super::check_of_older_tenant_catalogs_names_each_and_changes_no_file($release);
+                }
+                #[test]
+                fn migrate_names_each_catalog_and_a_second_changes_nothing() {
+                    super::migrate_names_each_catalog_and_a_second_changes_nothing($release);
                 }
             )?
         }
@@ -4103,6 +4263,34 @@ mod live {
         );
     }
 
+    /// `check` on the release's database before `migrate`: an older schema
+    /// is named with `migrate`, and nothing in the database, the bucket or
+    /// the data directory changes, so the release still opens it.
+    pub(super) fn check_of_an_older_schema_names_migrate_and_changes_nothing(release: &str) {
+        let r = Restored::as_written(release);
+        let from = super::pg_schema(release);
+        let build = i64::from(vcon_server::formats::POSTGRES_SCHEMA);
+        if from == build {
+            // The release wrote this build's schema: check passes, as
+            // check_passes_and_counts_every_kept_version shows.
+            return;
+        }
+        let before = r.state();
+        let said = r.refusal(&["check"]);
+        assert!(
+            said.contains(&format!(
+                "the database schema is version {from}, older than this binary's {build}: run \
+                 vcon-server migrate"
+            )),
+            "{release}: check names both versions and migrate: {said}"
+        );
+        assert_eq!(
+            r.state(),
+            before,
+            "{release}: check migrated nothing and wrote nothing"
+        );
+    }
+
     pub(super) fn a_wrong_master_key_opens_nothing_and_changes_nothing(release: &str) {
         let r = Restored::new(release);
         std::fs::write(r.path("master.key"), [0x33u8; 32]).expect("another key");
@@ -4425,6 +4613,10 @@ macro_rules! pg_release {
                 #[test]
                 fn a_schema_one_version_past_this_build_is_refused_by_name() {
                     live::a_schema_one_version_past_this_build_is_refused_by_name($release);
+                }
+                #[test]
+                fn check_of_an_older_schema_names_migrate_and_changes_nothing() {
+                    live::check_of_an_older_schema_names_migrate_and_changes_nothing($release);
                 }
                 #[test]
                 fn a_wrong_master_key_opens_nothing_and_changes_nothing() {
