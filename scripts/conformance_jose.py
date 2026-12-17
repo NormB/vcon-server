@@ -11,7 +11,8 @@ in the signed form (`payload` and `signatures`), jwcrypto verifies every
 signature under the key of its header's `x5c` certificate, which must be
 keys/signer.pem, or under keys/signer.pem's key when the header has no
 `x5c`; for each one in the encrypted form (`ciphertext`), jwcrypto opens
-it with keys/recipient.jwk. A vector whose defect is not in its JOSE
+it with keys/recipient.jwk, and keys/recipient.pem, where a suite has
+one, must hold the same key. A vector whose defect is not in its JOSE
 (`signed-payload-not-a-vcon` has a payload that is not JSON, yet a valid
 signature) is still checked: only its signature and its decryption are.
 A vector with the members of both forms (`signed-and-encrypted`) is
@@ -77,6 +78,9 @@ def run(suite: Path) -> tuple[int, list[str]]:
     signer = x509.load_pem_x509_certificate((suite / "keys/signer.pem").read_bytes())
     recipient = jwk.JWK(**json.loads((suite / "keys/recipient.jwk").read_text()))
     failed, checked = [], 0
+    pem = suite / "keys/recipient.pem"
+    if pem.exists() and jwk.JWK.from_pem(pem.read_bytes()).thumbprint() != recipient.thumbprint():
+        failed.append(f"{suite.name}: keys/recipient.pem is not the key of keys/recipient.jwk")
     for vector in manifest["vectors"]:
         name = f"{suite.name}/{vector['id']}"
         defect = vector.get("jose_defect") is True

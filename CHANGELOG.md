@@ -40,10 +40,10 @@ All notable changes to this project are recorded here. The format follows
   - Do: Call `read::references`, fetch each URL, then `check` it.
   - Docs: [The vcon
     library](https://vcon-server.com/docs/library/#relaxed-rules-and-warnings)
-- **22 more conformance vectors in `conformance/core-05/`, 173 in all.**
+- **26 more conformance vectors in `conformance/core-05/`, 177 in all.**
   - Effect: They test `vcon`, members no draft defines, extension names,
-    placeholders, attachment `start`, analysis `type`, channels and a
-    SHOULD.
+    placeholders, attachment `start`, analysis `type`, channels, the vCon
+    inside an encrypted one, and a SHOULD.
   - Do: Run them against your reader; suite core-04 runs with
     `unversioned_vcons` at `accept`.
   - Docs: [Conformance
@@ -52,6 +52,26 @@ All notable changes to this project are recorded here. The format follows
   - Effect: CI upgrades each release's data and starts the release again;
     the upgrade page states each downgrade as CI measured it.
   - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
+
+- **`[decryption]`: an encrypted vCon a tenant's key opens is checked.**
+  - Effect: The vCon inside is held to its rules, its `uuid` and the
+    tenant's checks; the ciphertext is stored as received.
+  - Do: Put `<tenant id>.pem` in `key_dir`; a failure is `undecryptable`.
+  - Docs: [Encrypted vCons a tenant's key
+    opens](https://vcon-server.com/docs/configuration/#encrypted-vcons-a-tenant-s-key-opens)
+- **`vcon-server recheck` reads every stored vCon again under the new
+  rules.**
+  - Effect: It reports each vCon that breaks a rule or that `convert`
+    would rewrite; `--apply` stores the rewrite, audit-logged.
+  - Do: Run it after the upgrade, before `--apply`, with a backup.
+  - Docs: [Recheck stored
+    vCons](https://vcon-server.com/docs/command-line/#recheck-stored-vcons)
+- **`vcon::decrypt` opens an encrypted vCon with a recipient's key.**
+  - Effect: `decrypt` returns the plaintext, zeroed when dropped; `open`
+    also checks the signed vCon inside and its `uuid`.
+  - Do: Use `RsaOaepKey` and `A256CbcHs512` of the `aws-lc` feature.
+  - Docs: [Open an encrypted
+    vCon](https://vcon-server.com/docs/library/#open-an-encrypted-vcon)
 
 ### Changed
 

@@ -99,6 +99,9 @@ pub struct App {
     /// What fetches the files of a vCon for a tenant whose `url_fetch` is
     /// `require` (`[url_fetch]`).
     pub fetcher: crate::fetch::Fetcher,
+    /// The private keys the encrypted vCons of some tenants are opened
+    /// with, so the vCon inside is checked (`[decryption]`).
+    pub decryption: crate::decryption::Keys,
 }
 
 /// The routes, served from `app`.
@@ -398,20 +401,56 @@ pub(crate) async fn read_vcon(
 /// Answers the warnings the fetched files give, for the answer to add to
 /// the vCon's own.
 ///
-/// A signed vCon is judged by the vCon it signs. An encrypted one cannot be
-/// read: a tenant that requires a check of what it stores has it refused,
-/// unless the tenant has set `encrypted_vcons` to `accept`. Then, and for a
-/// tenant that requires no such check, it is stored unchecked, which
-/// [`stored_unchecked`] counts and logs once it is stored.
-/// While the two are off nothing is read or allocated: the body is not
+/// A signed vCon is judged by the vCon it signs. An encrypted one is opened
+/// when the operator gave `tenant` a key (`[decryption]`) and
+/// `encrypted_vcons` is not `refuse`: the vCon inside must open
+/// ([`Invalid::Undecryptable`]), be signed, carry the same `uuid`, keep
+/// every rule of its version and pass the signature policy and the checks
+/// above, and its warnings are answered; the plaintext is zeroed once
+/// checked. Without a key it cannot be read: a tenant that requires a check
+/// of what it stores has it refused, unless the tenant has set
+/// `encrypted_vcons` to `accept`. Then, and for a tenant that requires no
+/// such check, it is stored unchecked, which [`stored_unchecked`] counts
+/// and logs once it is stored.
+/// While the checks are off nothing is read or allocated: the body is not
 /// looked at. Records nothing in the audit log: the caller does. A refused
 /// encrypted vCon is counted in the metrics here.
 pub(crate) async fn check_stored(
     app: &Arc<App>,
+    tenant: TenantId,
     limits: TenantLimits,
     body: Bytes,
     found: &Inspection,
 ) -> Result<Vec<vcon::rules::Violation>, Problem> {
+    let readable = Readable::of(&limits);
+    if found.form == vcon::Form::Encrypted
+        && limits.encrypted_vcons != EncryptedVcons::Refuse
+        && let Some(key) = app.decryption.of(tenant)
+    {
+        let (worker, uuid) = (app.clone(), found.uuid);
+        let (mut warnings, references) = blocking(move || {
+            let limits = vcon::read::Limits::new(worker.limits.inflated);
+            let opened = vcon::decrypt::open(
+                &body,
+                uuid,
+                &*key,
+                &[&vcon::write::A256CbcHs512::new()],
+                &limits,
+                &worker.supported,
+                readable.allow,
+            )
+            .map_err(undecrypted)?;
+            worker
+                .signatures
+                .assess(&opened.signed, false, worker.limits.inflated)
+                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?;
+            let references = readable.check(&opened.signed, &limits, opened.inspection.version)?;
+            Ok::<_, Problem>((opened.inspection.warnings, references))
+        })
+        .await?;
+        warnings.extend(fetched(app, references).await?);
+        return Ok(warnings);
+    }
     if found.form == vcon::Form::Encrypted {
         let unchecked = Unchecked::of(app, &limits);
         if limits.encrypted_vcons.stores(unchecked.any()) {
@@ -426,37 +465,69 @@ pub(crate) async fn check_stored(
         };
         return Err(Problem::Invalid(Invalid::EncryptedRefused(why)));
     }
-    let sources = limits.analysis_sources == Rule::Require;
-    let voice = limits.voice_metadata == Rule::Require;
-    let fetch = limits.url_fetch == Rule::Require;
-    if !(sources || voice || fetch) {
+    if !readable.any() {
         return Ok(Vec::new());
     }
     let inflated = app.limits.inflated;
     let version = found.version;
-    let references = blocking(move || {
-        let limits = vcon::read::Limits::new(inflated);
-        if sources
-            && vcon::read::sourcing(&body, &limits).map_err(|r| rejected(&r))?
+    let references =
+        blocking(move || readable.check(&body, &vcon::read::Limits::new(inflated), version))
+            .await?;
+    fetched(app, references).await
+}
+
+/// The tenant's checks of a store that read the vCon, and the rules it
+/// relaxes.
+#[derive(Debug, Clone, Copy)]
+struct Readable {
+    sources: bool,
+    voice: bool,
+    fetch: bool,
+    allow: vcon::rules::Allow,
+}
+
+impl Readable {
+    fn of(limits: &TenantLimits) -> Readable {
+        Readable {
+            sources: limits.analysis_sources == Rule::Require,
+            voice: limits.voice_metadata == Rule::Require,
+            fetch: limits.url_fetch == Rule::Require,
+            allow: limits.allow,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.sources || self.voice || self.fetch
+    }
+
+    /// Refuses `body`, a vCon of `version` in the unsigned or the signed
+    /// form, by the checks on, and answers the files it refers to when
+    /// `url_fetch` is on, for [`fetched`].
+    fn check(
+        self,
+        body: &[u8],
+        limits: &vcon::read::Limits,
+        version: vcon::rules::Version,
+    ) -> Result<Vec<vcon::external::Reference>, Problem> {
+        if self.sources
+            && vcon::read::sourcing(body, limits).map_err(|r| rejected(&r))?
                 == vcon::read::Sourcing::Unsourced
         {
             return Err(Problem::Invalid(Invalid::UnsourcedAnalysis));
         }
-        if voice
-            && vcon::read::voice(&body, &limits).map_err(|r| rejected(&r))?
+        if self.voice
+            && vcon::read::voice(body, limits).map_err(|r| rejected(&r))?
                 == vcon::read::Voice::Unspecified
         {
             return Err(Problem::Invalid(Invalid::UnspecifiedVoice));
         }
-        if !fetch {
+        if !self.fetch {
             return Ok(Vec::new());
         }
-        Ok(vcon::read::references(&body, &limits, version)
+        Ok(vcon::read::references(body, limits, version)
             .map_err(|r| rejected(&r))?
             .unwrap_or_default())
-    })
-    .await?;
-    fetched(app, references).await
+    }
 }
 
 /// Fetches each file of `references` and holds it to the rules only the
@@ -565,7 +636,8 @@ pub(crate) fn stored_unchecked(
     limits: TenantLimits,
     found: &Inspection,
 ) {
-    if found.form != vcon::Form::Encrypted {
+    // With the tenant's key, check_stored opened and checked it.
+    if found.form != vcon::Form::Encrypted || app.decryption.of(tenant).is_some() {
         return;
     }
     app.tenants
@@ -605,14 +677,18 @@ async fn inspect(
         Err(Problem::UnsupportedMediaType)
     };
     let found = match found {
-        Ok((mut found, signer)) => {
-            check_stored(app, admitted.limits, admitted.body.clone(), &found)
-                .await
-                .map(|warnings| {
-                    found.warnings.extend(warnings);
-                    (found, signer)
-                })
-        }
+        Ok((mut found, signer)) => check_stored(
+            app,
+            admitted.tenant,
+            admitted.limits,
+            admitted.body.clone(),
+            &found,
+        )
+        .await
+        .map(|warnings| {
+            found.warnings.extend(warnings);
+            (found, signer)
+        }),
         Err(refused) => Err(refused),
     };
     match found {
@@ -2451,6 +2527,9 @@ pub(crate) enum Invalid {
     /// The tenant's setting `url_fetch` is `require`, and a file the vCon
     /// refers to was not fetched.
     Unfetched(Unfetched),
+    /// The vCon is encrypted, the operator gave its tenant a decryption
+    /// key, and the key does not open it.
+    Undecryptable(vcon::decrypt::DecryptError),
     /// The vCon breaks a rule of the version of the syntax its `vcon`
     /// member names (`vcon::rules`), other than the ones named above.
     Rule(Broken),
@@ -2497,10 +2576,21 @@ impl Invalid {
     }
 }
 
+/// The problem for an encrypted vCon its tenant's key did not open, or
+/// whose vCon inside is refused.
+pub(crate) fn undecrypted(refused: vcon::decrypt::OpenError) -> Problem {
+    match refused {
+        vcon::decrypt::OpenError::Decrypt(why) => Problem::Invalid(Invalid::Undecryptable(why)),
+        vcon::decrypt::OpenError::Rejected(r) => rejected(&r),
+        // A refusal a later vcon release adds, as in `rejected`.
+        _ => Problem::Invalid(Invalid::Other),
+    }
+}
+
 /// The problem for Format's refusal. Inflating past the limit is a body
 /// too large; the others are unprocessable. No problem repeats the body,
 /// so unsupported extensions are not named.
-fn rejected(rejection: &Rejection) -> Problem {
+pub(crate) fn rejected(rejection: &Rejection) -> Problem {
     Problem::Invalid(match rejection {
         Rejection::TooLarge => return Problem::TooLarge,
         Rejection::BadGzip => Invalid::BadGzip,
@@ -2706,6 +2796,10 @@ impl Problem {
                     "url-unfetched",
                     "A file the vCon refers to could not be fetched",
                 ),
+                Invalid::Undecryptable(_) => (
+                    "undecryptable",
+                    "The tenant's key does not open the encrypted vCon",
+                ),
                 Invalid::Rule(broken) => (broken.kind.slug(), broken.kind.title()),
                 Invalid::Other => ("not-a-vcon", "The body is not a vCon this server can read"),
             },
@@ -2856,6 +2950,13 @@ impl Problem {
             if let Some(text) = vcon::rules::stated(broken.version, broken.rule) {
                 document["detail"] = text.into();
             }
+        }
+        if let Problem::Invalid(Invalid::Undecryptable(why)) = self {
+            document["detail"] = format!(
+                "The operator gave the tenant a decryption key, and the encrypted vCon was \
+                 not opened with it: {why}."
+            )
+            .into();
         }
         if let Problem::Invalid(Invalid::Unfetched(unfetched)) = self {
             document["pointer"] = unfetched.at.to_string().into();
@@ -3196,6 +3297,28 @@ pub(crate) mod tests {
                 searching(),
                 Default::default(),
                 fetcher,
+                Default::default(),
+            )
+            .await
+        }
+
+        /// A server supporting the critical extensions `supported` that
+        /// opens the tenant's encrypted vCons with `key`.
+        pub(crate) async fn server_decrypting(
+            supported: &[&str],
+            key: vcon::decrypt::RsaOaepKey,
+        ) -> Server {
+            server_rated_searching(
+                supported,
+                Retention::Years(7),
+                Plane::Both,
+                ReportLimits::DEFAULT,
+                true,
+                crate::config::RateLimits::default(),
+                searching(),
+                Default::default(),
+                no_fetch(),
+                Some(key),
             )
             .await
         }
@@ -3212,6 +3335,7 @@ pub(crate) mod tests {
                 searching(),
                 signatures,
                 no_fetch(),
+                Default::default(),
             )
             .await
         }
@@ -3254,6 +3378,7 @@ pub(crate) mod tests {
                 search,
                 Default::default(),
                 no_fetch(),
+                Default::default(),
             )
             .await
         }
@@ -3301,6 +3426,7 @@ pub(crate) mod tests {
                 search,
                 Default::default(),
                 no_fetch(),
+                Default::default(),
             )
             .await
         }
@@ -3321,6 +3447,7 @@ pub(crate) mod tests {
             search: crate::search::Settings,
             signatures: crate::signature::Policy,
             fetcher: crate::fetch::Fetcher,
+            decryption: Option<vcon::decrypt::RsaOaepKey>,
         ) -> Server {
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
             let addr = listener.local_addr().expect("addr");
@@ -3361,6 +3488,9 @@ pub(crate) mod tests {
                     gate: crate::search::Gate::default(),
                 },
                 fetcher,
+                decryption: decryption
+                    .map(|key| crate::decryption::Keys::with(tenant, key))
+                    .unwrap_or_default(),
             });
             let certificate = certificate();
             let tls = tls_config(&certificate.cert, &certificate.key).expect("tls");
@@ -7581,6 +7711,8 @@ mod fetch_routes;
 mod voice_routes;
 
 #[cfg(test)]
+mod decrypt_routes;
+#[cfg(test)]
 mod encrypted_routes;
 
 #[cfg(test)]
@@ -7760,6 +7892,7 @@ mod site_pages {
                 at: vcon::rules::Location::default(),
                 why: crate::fetch::Failure::Timeout,
             }),
+            Invalid::Undecryptable(vcon::decrypt::DecryptError::NoRecipient),
             Invalid::Other,
         ];
         // The kinds of rule of the vcon crate: five of them are refusals
@@ -7802,6 +7935,7 @@ mod site_pages {
                 | Invalid::UnspecifiedVoice
                 | Invalid::EncryptedRefused(_)
                 | Invalid::Unfetched(_)
+                | Invalid::Undecryptable(_)
                 | Invalid::Rule(_)
                 | Invalid::Other => all.push(Problem::Invalid(kind)),
             }

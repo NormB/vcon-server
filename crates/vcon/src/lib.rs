@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod analysis;
 mod critical;
+pub mod decrypt;
 pub mod external;
 mod fields;
 mod form;

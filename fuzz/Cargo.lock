@@ -2380,6 +2380,7 @@ dependencies = [
 name = "vcon"
 version = "0.5.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "flate2",
  "serde",

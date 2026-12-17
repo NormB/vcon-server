@@ -84,6 +84,8 @@ pub enum ServeError {
     },
     /// The client that fetches the files of `[url_fetch]` cannot be made.
     UrlFetch(String),
+    /// A key of `[decryption]` cannot be used.
+    Decryption(String),
 }
 
 impl fmt::Display for ServeError {
@@ -195,7 +197,7 @@ impl fmt::Display for ServeError {
                 "signatures.trusted_keys {} cannot be used: {why}",
                 file.display()
             ),
-            ServeError::UrlFetch(why) => f.write_str(why),
+            ServeError::UrlFetch(why) | ServeError::Decryption(why) => f.write_str(why),
         }
     }
 }
@@ -358,6 +360,8 @@ async fn serve_opened(
     let signatures = signature_policy(config)?;
     let fetcher = crate::fetch::Fetcher::new(config.url_fetch.clone(), config.tls_profile)
         .map_err(ServeError::UrlFetch)?;
+    let decryption = crate::decryption::Keys::load(config.decryption_key_dir.as_deref())
+        .map_err(ServeError::Decryption)?;
     let tls = api::tls_config_named(
         &config.tls_cert,
         &config.tls_key,
@@ -472,7 +476,14 @@ async fn serve_opened(
     let both = async {
         let Some((operator_listener, operator_tls, _)) = operator else {
             let full = counts_full("listen");
-            let app = app_from(config, tenants, Plane::Both, &signatures, &fetcher);
+            let app = app_from(
+                config,
+                tenants,
+                Plane::Both,
+                &signatures,
+                &fetcher,
+                &decryption,
+            );
             return api::serve_observed(
                 listener,
                 tls,
@@ -490,8 +501,16 @@ async fn serve_opened(
             Plane::Tenant,
             &signatures,
             &fetcher,
+            &decryption,
         );
-        let operator_app = app_from(config, tenants, Plane::Operator, &signatures, &fetcher);
+        let operator_app = app_from(
+            config,
+            tenants,
+            Plane::Operator,
+            &signatures,
+            &fetcher,
+            &decryption,
+        );
         let (tenant, operator) = tokio::join!(
             api::serve_observed(
                 listener,
@@ -1060,6 +1079,7 @@ fn app_from(
     plane: Plane,
     signatures: &crate::signature::Policy,
     fetcher: &crate::fetch::Fetcher,
+    decryption: &crate::decryption::Keys,
 ) -> App {
     tenants.allow_no_expiry(config.keys_no_expiry);
     App {
@@ -1083,6 +1103,7 @@ fn app_from(
             gate: crate::search::Gate::default(),
         },
         fetcher: fetcher.clone(),
+        decryption: decryption.clone(),
     }
 }
 
@@ -1509,6 +1530,7 @@ mod tests {
             audit: crate::config::AuditSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
             url_fetch: crate::fetch::Settings::default(),
+            decryption_key_dir: None,
             recording_law_acknowledged: false,
         };
         let other = tempfile::tempdir().expect("temp dir");
@@ -1556,6 +1578,7 @@ mod tests {
             Plane::Tenant,
             &Default::default(),
             &fetcher,
+            &Default::default(),
         );
         assert!(
             !tenants.no_expiry_allowed(),

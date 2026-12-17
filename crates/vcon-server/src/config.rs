@@ -98,6 +98,10 @@ pub struct Config {
     /// the files a vCon refers to by `url`, for a tenant whose `url_fetch`
     /// is `require`; nothing unless `url_fetch.hosts` lists a host.
     pub url_fetch: crate::fetch::Settings,
+    /// The `[decryption]` table's `key_dir`: the directory of the private
+    /// keys the server opens each tenant's encrypted vCons with
+    /// ([`crate::decryption`]); none unless configured.
+    pub decryption_key_dir: Option<PathBuf>,
     /// Whether the operator has read the notice on recording law
     /// (`recording_law.acknowledged`); false unless configured, and a start
     /// then logs [`crate::recording_law::notice`]. It changes nothing else.
@@ -537,6 +541,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "audit",
     "signatures",
     "url_fetch",
+    "decryption",
     "recording_law",
 ];
 
@@ -613,6 +618,13 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let audit = audit(raw.audit, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
     let url_fetch = url_fetch(raw.url_fetch)?;
+    if let Some(dir) = &raw.decryption.key_dir
+        && !dir.is_absolute()
+    {
+        return Err(ConfigError(
+            "decryption.key_dir must be an absolute path".to_owned(),
+        ));
+    }
     Ok(Config {
         listen: raw.listen,
         tls_cert: tls.0.clone(),
@@ -655,6 +667,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         audit,
         signatures,
         url_fetch,
+        decryption_key_dir: raw.decryption.key_dir,
         recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
     })
 }
@@ -1495,7 +1508,16 @@ struct Raw {
     #[serde(default)]
     url_fetch: RawUrlFetch,
     #[serde(default)]
+    decryption: RawDecryption,
+    #[serde(default)]
     recording_law: RawRecordingLaw,
+}
+
+/// The `[decryption]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawDecryption {
+    key_dir: Option<PathBuf>,
 }
 
 /// The `[url_fetch]` table as written.
@@ -1849,6 +1871,9 @@ max_bytes = 1048576
 timeout_seconds = 5
 max_files = 4
 
+[decryption]
+key_dir = "/etc/vcon-server/decryption"
+
 [recording_law]
 acknowledged = true
 
@@ -2092,6 +2117,7 @@ lock_timeout = 20
                     timeout: Duration::from_secs(5),
                     max_files: 4,
                 },
+                decryption_key_dir: Some("/etc/vcon-server/decryption".into()),
                 recording_law_acknowledged: true,
             }),
             "every key the file writes is read into its field"
@@ -4067,6 +4093,10 @@ key = "/etc/vcon-server/key.pem"
                 "url_fetch.max_files",
                 full.url_fetch.max_files != least.url_fetch.max_files,
             ),
+            (
+                "decryption.key_dir",
+                full.decryption_key_dir != least.decryption_key_dir,
+            ),
         ] {
             assert!(
                 differs,
@@ -5006,7 +5036,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 97, "{all:?}");
+            assert_eq!(all.len(), 98, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -5090,6 +5120,10 @@ key = "/etc/vcon-server/key.pem"
                     format!("`{}`", defaults.url_fetch.timeout.as_secs())
                 }
                 "url_fetch.max_files" => format!("`{}`", defaults.url_fetch.max_files),
+                "decryption.key_dir" => {
+                    assert_eq!(defaults.decryption_key_dir, None, "the page says none");
+                    "none".to_owned()
+                }
                 "recording_law.acknowledged" => {
                     format!("`{}`", defaults.recording_law_acknowledged)
                 }
@@ -6027,7 +6061,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 97, "FULL sets 97 keys: {keys:?}");
+            assert_eq!(keys.len(), 98, "FULL sets 98 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

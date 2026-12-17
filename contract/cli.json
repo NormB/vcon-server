@@ -642,6 +642,43 @@
         }
       }
     },
+    "vcon-server recheck": {
+      "arguments": [],
+      "flags": {
+        "--apply": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--tenant": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TENANT>",
+          "values": null
+        }
+      }
+    },
     "vcon-server rekey": {
       "arguments": [],
       "flags": {

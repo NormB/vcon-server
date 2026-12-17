@@ -59,6 +59,7 @@ pub mod console;
     reason = "the Rust style rules, met module by module"
 )]
 pub mod datadir;
+pub mod decryption;
 pub mod envelope;
 pub mod erasure;
 pub(crate) mod export;

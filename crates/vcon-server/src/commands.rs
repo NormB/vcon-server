@@ -144,6 +144,10 @@ pub enum Command {
     },
     /// Examines every tenant and reports what needs attention.
     Check,
+    /// Reads every stored vCon again under this release's rules, and with
+    /// `apply` stores the 0.5.0 rewrite of each unsigned 0.4.0 one. Runs
+    /// only while no server does.
+    Recheck(recheck::Request),
     /// Writes a consistent copy of the data directory to `to`, which must
     /// not exist, beside a running server.
     Backup {
@@ -202,6 +206,7 @@ impl Command {
             Command::RekeyTenant { .. } => Work::RekeyTenant,
             Command::RekeyMaster { .. } => Work::RekeyMaster,
             Command::Check => Work::Check,
+            Command::Recheck(_) => Work::Recheck,
             Command::Backup { .. } => Work::Backup,
         }
     }
@@ -238,6 +243,11 @@ pub enum CommandError {
     NoSuchBackend(String),
     /// `check` found this many problems; its report says which.
     CheckFound(usize),
+    /// `recheck` found this many vCons that break a rule or wait to be
+    /// migrated; its report says which.
+    RecheckFound(usize),
+    /// A key of `[decryption]` cannot be used.
+    Decryption(String),
     /// `audit erasures-missing` found this many things a restore undid and
     /// that are still undone; its report says which.
     RestoreUndid(usize),
@@ -336,6 +346,11 @@ impl fmt::Display for CommandError {
                  azure-key-vault, vault-transit, openbao-transit or pkcs11"
             ),
             CommandError::CheckFound(n) => write!(f, "check found {n} problem(s); see its report"),
+            CommandError::RecheckFound(n) => write!(
+                f,
+                "recheck found {n} vCon(s) that break a rule or wait to be migrated; see its report"
+            ),
+            CommandError::Decryption(why) => f.write_str(why),
             CommandError::RestoreUndid(n) => write!(
                 f,
                 "{n} thing(s) the restore undid are still undone; see the report"
@@ -851,6 +866,7 @@ fn run_on(
         Command::RekeyTenant { id } => Ok(tenants.rekey_tenant(who, tenant_id(id)?)?),
         Command::RekeyMaster { .. } => unreachable!("rotated before the registry is opened"),
         Command::Check => check(config, &tenants, out),
+        Command::Recheck(request) => recheck::recheck(config, &tenants, request, out),
         Command::AuditErasuresMissing(request) => {
             restore::erasures_missing(config, &tenants, request, out)
         }
@@ -1445,6 +1461,7 @@ fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandErr
     writeln!(out, "{value}").map_err(CommandError::Output)
 }
 
+pub mod recheck;
 pub mod restore;
 
 #[cfg(test)]
@@ -2143,6 +2160,210 @@ mod tests {
         ));
         s.config.master_key = new_file;
         assert_eq!(s.run(Command::TenantList).expect("listed").len(), 1);
+    }
+
+    mod recheck {
+        use super::*;
+        use crate::commands::recheck::Request;
+
+        const V040: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16c1a0";
+        const UNVERSIONED: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16c1a1";
+        const V050: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16c1a2";
+
+        fn unsigned(uuid: &str, version: Option<&str>) -> Vec<u8> {
+            let mut v = json!({
+                "uuid": uuid,
+                "created_at": "2026-10-23T12:00:00Z",
+                "parties": [{"name": "Alice"}],
+            });
+            if let Some(version) = version {
+                v["vcon"] = version.into();
+            }
+            v.to_string().into_bytes()
+        }
+
+        /// A tenant holding a 0.4.0 vCon, one with no `vcon` member, a
+        /// 0.5.0 one and the signed vector of suite core-04 (no `vcon`
+        /// member), stored as an earlier release took them; its id and the
+        /// signed vCon's uuid.
+        fn stored(s: &Setup) -> (String, String) {
+            let id = s.create("acme");
+            let tenants = s.tenants();
+            let store = tenants
+                .store(TenantId::parse(&id).expect("id"))
+                .expect("store");
+            let signed = std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../conformance/core-04/valid/signed.vcon"),
+            )
+            .expect("the vector");
+            let limits = vcon::read::Limits::new(1 << 20);
+            let earlier = vcon::rules::Allow::default().with_unversioned(true);
+            let mut signed_uuid = String::new();
+            for body in [
+                unsigned(V040, Some("0.4.0")),
+                unsigned(UNVERSIONED, None),
+                unsigned(V050, Some("0.5.0")),
+                signed,
+            ] {
+                let found = vcon::read::inspect_allowing(
+                    &body,
+                    None,
+                    &limits,
+                    &Default::default(),
+                    earlier,
+                )
+                .expect("an earlier release took it");
+                if found.form == vcon::Form::Signed {
+                    signed_uuid = found.uuid.to_string();
+                }
+                store
+                    .create(&Caller { key: KeyId([1; 8]) }, &found, &body)
+                    .expect("stored");
+            }
+            (id, signed_uuid)
+        }
+
+        fn recheck(s: &Setup, apply: bool) -> (Result<(), CommandError>, Vec<Value>) {
+            let mut printed = Vec::new();
+            let request = Request {
+                tenant: None,
+                apply,
+            };
+            let done = run(&s.config, &Command::Recheck(request), &mut printed);
+            let lines = String::from_utf8(printed)
+                .expect("text")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("a JSON line"))
+                .collect();
+            (done, lines)
+        }
+
+        fn line_of<'a>(lines: &'a [Value], uuid: &str) -> Option<&'a Value> {
+            lines.iter().find(|line| line["uuid"] == uuid)
+        }
+
+        #[test]
+        fn reports_what_breaks_a_rule_and_what_would_migrate_and_changes_nothing() {
+            let s = setup();
+            let (_, signed) = stored(&s);
+            let (done, lines) = recheck(&s, false);
+            assert!(
+                matches!(done, Err(CommandError::RecheckFound(3))),
+                "three need attention: {done:?} {lines:#?}"
+            );
+            let v040 = line_of(&lines, V040).expect("the 0.4.0 vCon");
+            assert_eq!(v040["migrates"], true, "convert would rewrite it: {v040}");
+            assert!(
+                v040.get("breaks").is_none(),
+                "it keeps the rules of -04: {v040}"
+            );
+            let bare = line_of(&lines, UNVERSIONED).expect("the unversioned vCon");
+            assert_eq!(
+                (&bare["breaks"]["rule"], &bare["migrates"]),
+                (&json!("4.1.1-present"), &json!(true)),
+                "refused now, and convert would give it a vcon member: {bare}"
+            );
+            let signed = line_of(&lines, &signed).expect("the signed vCon");
+            assert_eq!(
+                signed["breaks"]["rule"], "4.1.1-present",
+                "refused now: {signed}"
+            );
+            assert!(
+                line_of(&lines, V050).is_none(),
+                "a sound 0.5.0 vCon is not listed"
+            );
+            let tenant = &lines[lines.len() - 2];
+            assert_eq!(
+                (
+                    &tenant["checked"],
+                    &tenant["to_migrate"],
+                    &tenant["migrated"]
+                ),
+                (&json!(4), &json!(2), &json!(0)),
+                "the tenant's counts: {tenant}"
+            );
+            let (again, _) = recheck(&s, false);
+            assert!(
+                matches!(again, Err(CommandError::RecheckFound(3))),
+                "nothing was changed: {again:?}"
+            );
+        }
+
+        #[test]
+        fn apply_stores_the_rewrite_keeps_history_and_never_touches_a_signed_vcon() {
+            let s = setup();
+            let (id, signed) = stored(&s);
+            let tenant = TenantId::parse(&id).expect("id");
+            s.tenants()
+                .set_settings(Actor::Cli, tenant, &json!({"unversioned_vcons": "accept"}))
+                .expect("a setting");
+            let (done, lines) = recheck(&s, true);
+            assert!(done.is_ok(), "nothing left: {done:?} {lines:#?}");
+            for (name, id) in [
+                ("the 0.4.0 vCon", V040),
+                ("the unversioned one", UNVERSIONED),
+            ] {
+                let line = line_of(&lines, id).expect("listed");
+                assert!(line["new_version"].is_string(), "{name} migrated");
+            }
+            let signed_line = line_of(&lines, &signed).expect("the signed vCon");
+            assert_eq!(
+                signed_line["migrates"], false,
+                "a signed vCon is never rewritten: {signed_line}"
+            );
+            assert!(
+                signed_line["why"]
+                    .as_str()
+                    .is_some_and(|w| w.contains("signed")),
+                "and the line says why: {signed_line}"
+            );
+            let tenants = s.tenants();
+            let store = tenants.store(tenant).expect("store");
+            let kept = store.kept_versions(None, None).expect("listed");
+            assert_eq!(
+                kept.len(),
+                6,
+                "two new versions, the old ones kept: {kept:?}"
+            );
+            for (name, id) in [
+                ("the 0.4.0 vCon", V040),
+                ("the unversioned one", UNVERSIONED),
+            ] {
+                let current = kept
+                    .iter()
+                    .find(|k| k.live && k.uuid.to_string() == id)
+                    .expect("a current version");
+                let sealed = store.sealed_of(current).expect("read").expect("kept");
+                let body: Value =
+                    serde_json::from_slice(&store.open_sealed(current, &sealed).expect("opened"))
+                        .expect("JSON");
+                assert_eq!(body["vcon"], "0.5.0", "{name} is 0.5.0 now");
+                assert!(body["updated_at"].is_string(), "{name} says when");
+            }
+            let replaces: Vec<Value> = store
+                .records()
+                .into_iter()
+                .filter(|r| r["action"] == "replace")
+                .collect();
+            assert_eq!(
+                replaces.len(),
+                2,
+                "each rewrite is in the audit log: {replaces:?}"
+            );
+            assert!(
+                replaces
+                    .iter()
+                    .all(|r| r["actor"] == "cli" && r["status"] == 200),
+                "recorded as the command's: {replaces:?}"
+            );
+            let (again, lines) = recheck(&s, false);
+            assert!(again.is_ok(), "nothing left to migrate: {again:?}");
+            assert!(
+                lines.iter().all(|line| line["migrates"] != true),
+                "{lines:#?}"
+            );
+        }
     }
 
     mod check {
@@ -3115,6 +3336,8 @@ mod tests {
             CommandError::BackendLater(_) => "only to a master key file",
             CommandError::NoSuchBackend(_) => "is not a key backend",
             CommandError::CheckFound(_) => "check found 2 problem(s)",
+            CommandError::RecheckFound(_) => "recheck found 4 vCon(s) that break a rule",
+            CommandError::Decryption(_) => "decryption.key_dir /etc/keys/x.pem",
             CommandError::RestoreUndid(_) => "3 thing(s) the restore undid are still undone",
             CommandError::LogFile { .. } => "the exported log /srv/before.jsonl cannot be read",
             CommandError::NoSharedRecord => "give --since",
@@ -3698,6 +3921,10 @@ mod tests {
             CommandError::BackendLater(BackendKind::Pkcs11),
             CommandError::NoSuchBackend("hsm".to_owned()),
             CommandError::CheckFound(2),
+            CommandError::RecheckFound(4),
+            CommandError::Decryption(
+                "decryption.key_dir /etc/keys/x.pem: each file is named <tenant id>.pem".to_owned(),
+            ),
             CommandError::RestoreUndid(3),
             CommandError::LogFile {
                 path: "/srv/before.jsonl".into(),

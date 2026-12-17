@@ -17,9 +17,9 @@ Durations are whole seconds and sizes are bytes; each must be more than zero.
 
 Every file that holds a secret is held to one rule: `master_key`, `tls.key`,
 `storage.s3.secret_access_key_file`, `export.s3.secret_access_key_file`,
-`catalog.postgres.password_file` and `catalog.postgres.client_key_file`, the
-key file `rekey master --new-master` names, and the MCP stdio
-configuration's `key_file`. The server, or the command, stops before it uses
+`catalog.postgres.password_file` and `catalog.postgres.client_key_file`,
+each file of `decryption.key_dir`, the key file `rekey master --new-master`
+names, and the MCP stdio configuration's `key_file`. The server, or the command, stops before it uses
 a file that is:
 
 - not a regular file, such as a directory or a FIFO;
@@ -75,6 +75,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `url_fetch.max_bytes` | The largest file fetched; a larger one is not read past that size | `67108864` (64 MiB) |
 | `url_fetch.timeout_seconds` | Seconds one fetch may take, its redirects and its body with it | `30` |
 | `url_fetch.max_files` | The most files of one vCon fetched; a vCon that refers to more is refused unfetched | `16` |
+| `decryption.key_dir` | A directory of each tenant's private key, `<tenant id>.pem`, that its encrypted vCons are opened with so the vCon inside is checked. An absolute path; see [encrypted vCons a tenant's key opens](#encrypted-vcons-a-tenant-s-key-opens) | none |
 | `recording_law.acknowledged` | Whether you have read the notice on [recording law](#recording-law). With `false`, each start logs it as one `WARN` line. `true` ends that line and changes nothing else; it does not make a recording lawful | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
@@ -640,6 +641,41 @@ only to the same host and port over HTTPS, five at most. A fetch that
 fails refuses the vCon with [`url-unfetched`](@/problems/url-unfetched.md)
 (422); the URL is never logged. The table is read at start, so a change
 takes a restart.
+
+## Encrypted vCons a tenant's key opens
+
+By default the server holds no key that opens an encrypted vCon, and
+stores one unread or refuses it by the tenant's setting
+[`encrypted_vcons`](@/docs/storing-vcons.md#encrypted-vcons). An operator
+who holds a tenant's private key may give it to the server, so that each
+encrypted vCon of that tenant is opened and the vCon inside checked, with
+`key_dir = "/etc/vcon-server/decryption"` in a `[decryption]` table.
+
+The directory holds one file for each such tenant, named for the tenant's
+id, such as `0123456789abcdef0123456789abcdef.pem`: an RSA private key of
+2048 to 8192 bits in PKCS #8 PEM (`-----BEGIN PRIVATE KEY-----`), for
+`RSA-OAEP` or `RSA-OAEP-256` with `A256CBC-HS512`, the algorithms the vCon
+draft recommends (6.3.1, 6.3.3). Each file is a [secret file](#secret-files).
+A start refuses a file with another name, or one that holds no such key; the
+error names the file and nothing of the key. A tenant without a file is as
+before. The directory is read at start, so a change takes a restart.
+
+Then an encrypted vCon of that tenant, unless its `encrypted_vcons` is
+`refuse`, is decrypted in memory and refused unless:
+
+- the key opens it, and its tag shows it authentic; otherwise
+  [`undecryptable`](@/problems/undecryptable.md) (422);
+- the vCon inside is signed, as the draft says a vCon is signed, then
+  encrypted (6.3); otherwise [`bad-jwe`](@/problems/bad-jwe.md);
+- its `uuid` is the one in the unprotected header (6.3.1); otherwise
+  [`uuid-mismatch`](@/problems/uuid-mismatch.md);
+- it keeps every rule of its version, `critical` and the tenant's relaxed
+  rules as for any vCon, and the checks in force: `analysis_sources`,
+  `voice_metadata`, `url_fetch` and `signatures.require`.
+
+Its warnings are answered as any vCon's. The ciphertext is what is stored,
+as received; the plaintext is never written, logged or kept, and is zeroed
+once checked. Such a vCon is not counted or logged as stored unchecked.
 
 ## Recording law
 

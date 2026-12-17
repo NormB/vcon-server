@@ -51,6 +51,7 @@ pub enum Work {
     AuditExport,
     AuditErasuresMissing,
     Check,
+    Recheck,
     Backup,
     StorageMoveObjects,
 }
@@ -65,6 +66,7 @@ impl Work {
             | Work::RekeyTenant
             | Work::RekeyMaster
             | Work::Check
+            | Work::Recheck
             | Work::AuditErasuresMissing
             | Work::StorageMoveObjects => Sharing::Alone,
             Work::TenantList
@@ -195,6 +197,7 @@ mod tests {
             Work::AuditExport => Sharing::Beside,
             Work::AuditErasuresMissing => Sharing::Alone,
             Work::Check => Sharing::Alone,
+            Work::Recheck => Sharing::Alone,
             Work::Backup => Sharing::Beside,
             Work::TenantSetMetadata => Sharing::Beside,
             Work::TenantLimits => Sharing::Beside,
@@ -223,6 +226,7 @@ mod tests {
             Work::AuditExport,
             Work::AuditErasuresMissing,
             Work::Check,
+            Work::Recheck,
             Work::Backup,
             Work::TenantSetMetadata,
             Work::TenantLimits,

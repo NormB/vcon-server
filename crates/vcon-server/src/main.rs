@@ -61,6 +61,20 @@ enum Command {
     /// versions past due and work waiting for key rotation; exits 1 when
     /// anything needs attention. Runs only while no server does.
     Check,
+    /// Reads every stored vCon again under this release's rules: reports
+    /// each one that breaks the rules of its version, and each 0.4.0 one
+    /// that `convert` would rewrite. Exits 1 when any is found. Runs only
+    /// while no server does.
+    Recheck {
+        /// Only this tenant's vCons.
+        #[arg(long)]
+        tenant: Option<String>,
+        /// Store the 0.5.0 rewrite of each unsigned 0.4.0 vCon as its new
+        /// version, the old one kept; recorded in the audit log. A signed
+        /// or an encrypted vCon is never rewritten.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Writes a consistent copy of the data directory to a new directory
     /// while the server runs: each catalog with SQLite's online backup, and
     /// every object file a copied catalog names. Restore it as a data
@@ -555,6 +569,9 @@ fn run() -> ExitCode {
             to_backend,
         },
         Command::Check => commands::Command::Check,
+        Command::Recheck { tenant, apply } => {
+            commands::Command::Recheck(commands::recheck::Request { tenant, apply })
+        }
         Command::Storage(StorageCommand::MoveObjects) => commands::Command::StorageMoveObjects,
         Command::Backup { dir } => commands::Command::Backup { to: dir },
         Command::Export(ExportCommand::Parquet {

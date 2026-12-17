@@ -100,6 +100,7 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             },
             gate: vcon_server::search::Gate::default(),
         },
+        decryption: Default::default(),
         fetcher: vcon_server::fetch::Fetcher::new(
             vcon_server::fetch::Settings::default(),
             vcon_server::tls::Profile::Hybrid,
