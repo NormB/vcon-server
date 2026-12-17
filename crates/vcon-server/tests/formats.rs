@@ -4048,6 +4048,10 @@ mod live {
             .collect()
     }
 
+    /// The oldest release with a PostgreSQL fixture, the schema furthest
+    /// behind this build's (release_list.py's PG_FIRST).
+    const OLDEST_PG_RELEASE: &str = "0.4.6";
+
     pub(super) fn migrate_brings_the_release_s_schema_to_this_build_s_and_keeps_every_row(
         release: &str,
     ) {
@@ -4057,11 +4061,14 @@ mod live {
             super::pg_schema(release),
             i64::from(vcon_server::formats::POSTGRES_SCHEMA),
         );
-        if from < to {
-            // `check` before `migrate`, on the same restored fixture (a
-            // restore of its own costs each release about 15 s on CI): an
+        if release == OLDEST_PG_RELEASE {
+            // `check` before `migrate`, on the same restored fixture: an
             // older schema is named with `migrate`, and nothing in the
-            // database, the bucket or the data directory changes.
+            // database, the bucket or the data directory changes. Every
+            // older schema takes the one refusal (schema::version_refusal),
+            // so the release furthest behind stands for all: a restore and
+            // a reading of the state cost about 15 s each on CI, and the
+            // step that runs these tests is bounded.
             let said = r.refusal(&["check"]);
             assert!(
                 said.contains(&format!(
