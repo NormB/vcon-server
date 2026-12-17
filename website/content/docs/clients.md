@@ -110,7 +110,7 @@ one's, the id of `VCON_KEY` and its tenant's id differ from run to run:
 ```text
 stored 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f
 listed 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f
-read 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f 123 bytes
+read 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f 138 bytes
 gzip 0b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d read back as application/vcon+gzip
 paged 2 vCons in 2 pages of 1
 replaced 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f, a stale If-Match refused with 412

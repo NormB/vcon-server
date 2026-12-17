@@ -11,7 +11,7 @@ import { test as base, expect, signIn, store, openView, auditLog, stored, nothin
 
 /** A vCon with these dialogs, as bytes. */
 function call(uuid, dialog) {
-  const body = { uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ tel: "+15555550123", name: "Alice Example" }], dialog };
+  const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ tel: "+15555550123", name: "Alice Example" }], dialog };
   return Buffer.from(JSON.stringify(body));
 }
 

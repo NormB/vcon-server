@@ -22,6 +22,7 @@ const HIDDEN = ["Alice", "Bob Example", "Billing question", "5555550123", "bob@"
 function call(uuid, extra = {}) {
   return {
     uuid,
+    vcon: "0.4.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [

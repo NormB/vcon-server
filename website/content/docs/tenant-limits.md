@@ -143,7 +143,7 @@ CI runs every command on this page against a live server, after
    OVER=$(cat /proc/sys/kernel/random/uuid)
    curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
      -H "Content-Type: application/vcon" \
-     -d "{\"uuid\": \"$OVER\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}" | jq -r '.type, .limit, .quota'
+     -d "{\"vcon\": \"0.4.0\", \"uuid\": \"$OVER\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}" | jq -r '.type, .limit, .quota'
    ```
 
    ```text
@@ -196,7 +196,7 @@ waits for that read.
      sleep 2
      code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert $CA -X POST "$URL/vcons" \
        -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" \
-       -d "{\"uuid\": \"$ROOM\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}")
+       -d "{\"vcon\": \"0.4.0\", \"uuid\": \"$ROOM\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}")
      [ "$code" = 201 ] && break
    done
    echo "$code"
