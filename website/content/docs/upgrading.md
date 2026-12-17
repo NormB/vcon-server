@@ -65,7 +65,11 @@ Read these five before you upgrade:
   else. See [recording law](@/docs/configuration.md#recording-law).
 - **The command `vcon-server convert`.** It prints the 0.5.0 syntax of
   the unsigned 0.4.0 vCon in a file and changes nothing stored: the
-  upgrade migrates no stored vCon. See
+  upgrade migrates no stored vCon. It reads the server configuration, so
+  it needs `--config`: `vcon-server convert --config
+  /etc/vcon-server/vcon-server.toml old.json`. A `text` or `incomplete`
+  dialog keeps only its sender in `parties`; a `recording` dialog keeps
+  all its parties. See
   [convert a 0.4.0 vCon](@/docs/command-line.md#convert-a-0-4-0-vcon).
 
 One thing changes on the listeners, with no setting: the key-exchange
