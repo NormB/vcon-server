@@ -68,9 +68,10 @@ it. In order:
 
 ### The rules of the vCon's draft
 
-This section describes release 0.5.0. Release 0.4.27 checks the form, `uuid`,
-`created_at` and `critical` only, and stores a vCon that breaks any other
-rule.
+This section describes release 0.6.0. Release 0.5.0 takes a vCon with no
+`vcon` member, does not check the members no draft defines, and returns no
+warnings. Release 0.4.27 checks the form, `uuid`, `created_at` and
+`critical` only, and stores a vCon that breaks any other rule.
 
 A vCon names the version of the syntax it is written in, in its `vcon`
 member, and is held to every MUST of that version's draft:
@@ -79,7 +80,7 @@ member, and is held to every MUST of that version's draft:
 |---|---|
 | `"0.5.0"` | [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/) |
 | `"0.4.0"` | [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/) |
-| absent | either: the vCon is stored when it keeps the rules of one of them |
+| absent | refused, [`bad-version`](@/problems/bad-version.md), rule `4.1.1-present`: the member has no "(optional)" mark in either draft. A tenant whose setting [`unversioned_vcons`](@/docs/tenant-administration.md#read-the-tenant-s-settings) is `accept` stores it when it keeps the rules of one of the two, with a warning |
 | anything else | refused, [`bad-version`](@/problems/bad-version.md) |
 
 The same holds for create, replace and the MCP tools `vcon_store` and
@@ -107,9 +108,9 @@ problem type says what kind of rule it is:
 
 | Problem type | What is wrong |
 |---|---|
-| [`bad-version`](@/problems/bad-version.md) | `vcon` is neither `"0.4.0"` nor `"0.5.0"` |
+| [`bad-version`](@/problems/bad-version.md) | `vcon` is missing, or is neither `"0.4.0"` nor `"0.5.0"` |
 | [`bad-date`](@/problems/bad-date.md) | A date is not an RFC 3339 date and time |
-| [`bad-extensions`](@/problems/bad-extensions.md) | `extensions` does not list what the vCon uses |
+| [`bad-extensions`](@/problems/bad-extensions.md) | `extensions` does not list what the vCon uses, a member no draft defines has a name the draft's naming rules do not allow, or a name in `extensions` or `critical` is not a token |
 | [`bad-member-type`](@/problems/bad-member-type.md) | A member is not of the JSON type its draft gives it |
 | [`bad-prior-version`](@/problems/bad-prior-version.md) | `redacted_from` or `amended_from` is not well formed |
 | [`not-in-version`](@/problems/not-in-version.md) | A member or a type is one the vCon's version does not have |
@@ -141,6 +142,86 @@ holds its bytes to the hash itself; the `vcon` library's
 it. The
 [conformance vectors](@/docs/conformance.md) list the vCons that test each
 rule, and the ones still stored.
+
+### Members no draft defines
+
+A 0.5.0 vCon may carry a member that no draft defines, at any level: an
+extension's (sections 2.5 and 4.1.3). Then `extensions` must list the
+extension. Which extension defines a member cannot be told from the vCon,
+so the server asks that `extensions` lists one name at least, rule
+`4.1.3-members`; the answer's `pointer` names the object that holds the
+member, never the member's own name. The name itself must have no
+upper-case letter, rule `2.5-member-name`: the draft asks for snake case
+"as opposed to camel case", so `xNote` is refused and so is `Name` beside
+`name`. A hyphen is taken, since the draft's own example of a tool call
+(section 4.1.16) has `input-params`. Each name in `extensions` and `critical` is a token of
+RFC 9110, and no two names in `extensions` are the same but for case, rule
+`4.1.3-names`. Each is refused with
+[`bad-extensions`](@/problems/bad-extensions.md).
+
+A tenant whose producers write members of their own without listing them
+sets [`unlisted_members`](@/docs/tenant-administration.md#read-the-tenant-s-settings) to
+`accept`: such a vCon is then stored with a warning for each of the two
+member rules. The value of a member the draft gives no structure, such as
+a `body` under `json` or a `civicaddress`, is content, and is not read for
+member names. A 0.4.0 vCon is held to draft -04, which asks for
+`extensions` with SHOULD only.
+
+### Warnings
+
+What the draft asks with SHOULD or SHOULD NOT is checked too, as far as the
+vCon alone shows it, and is never a refusal. `POST /vcons` and
+`PUT /vcons/{uuid}` answer, beside their status and headers, with a JSON
+body of the warnings, and the MCP tools `vcon_store` and `vcon_replace`
+with a `warnings` member, when the vCon has any:
+
+```json
+{
+  "warnings": [
+    {
+      "rule": "4.2.1-should-start",
+      "draft": "draft-ietf-vcon-vcon-core-05",
+      "pointer": "/sessions/0/start",
+      "detail": "A session's start SHOULD be present."
+    }
+  ]
+}
+```
+
+Each names the first place the vCon leaves the advice out. A vCon that
+follows all of it gets the answer it got before warnings were checked:
+no body, and no `warnings` member in the tools' results. Checked, for a
+0.5.0 vCon:
+
+| `rule` | What the draft asks |
+|---|---|
+| `4-should-content` | one of `parties`, `dialog`, `analysis`, `attachments` |
+| `4.1.2-should-v8` | a version 8 `uuid` |
+| `4.1.8-should-uuid`, `4.1.9-should-uuid` | `uuid` in `redacted_from` and `amended_from` |
+| `4.2.1-should-start`, `4.2.3-should-parties` | a session's `start` and `parties` |
+| `4.2.7-should-dialog` | every dialog in the `dialog` of a session |
+| `4.3.1-should-roles` | a Session Object of its own for each role of a transfer |
+| `4.3.1-should-time` | a `channel-contributors` event's `time` within its dialog's `start` and `duration` |
+| `4.3.1-should-not-dialog` | no `dialog` in a party, key or transfer event |
+| `4.4.1-should-tel` | a party's `tel` a TEL URL (RFC 3966) |
+| `4.4.7-should-validation` | `validation` beside `name` |
+| `4.4.11-should-type` | a party's `type` `person`, `bot` or `organization` |
+| `4.5.2-should-start`, `4.5.4-should-parties` | a dialog's `start`, and a recording's or a text's `parties` |
+| `4.5.5-should-mediatype` | a dialog's media type one of the eight the draft lists |
+| `4.5.7-should-content`, `4.6.8-should-content`, `4.7.11-should-content` | content in a recording or text dialog, an attachment and an analysis, but in a redacted vCon |
+| `4.5.8-should-not-disposition` | no `disposition` in a recording or text dialog |
+| `4.5.9-should-session-id` | `local` and `remote` session identifiers of RFC 7989 |
+| `4.5.12-should-segments`, `4.5.12-should-not-segments` | `redacted_segments` in a recording of a redacted vCon, and none in a text dialog |
+| `4.7.1-should-type` | an analysis's `type` one of the six the draft lists |
+| `4.7.2-should-scope` | one of `dialog`, `sessions`, `attachment`, `analysis` in an analysis |
+| `4.7.6-should-mediatype`, `4.7.11-should-format` | an inline analysis's `mediatype`, and `schema` and `product` where the media type does not tell the format |
+| `6.2.2-should-protected-alg`, `6.2.2-should-rs256`, `6.2.2-should-uuid` | a signature's `alg` in its protected header, `RS256`, and `uuid` in its header |
+| `6.3.1-should-cty`, `6.3.1-should-enc`, `6.3.3-should-rsa-oaep` | an encrypted vCon's `cty`, `A256CBC-HS512` and `RSA-OAEP` |
+| `6.4-should-gzip-type` | a gzipped vCon sent as `application/vcon+gzip` where a media type is given |
+
+A rule a tenant's setting relaxes (`4.1.1-present`, `4.1.3-members`,
+`2.5-member-name`) is a warning too, under its own id. Draft -04 is
+superseded, so a 0.4.0 vCon gets warnings for relaxed rules only.
 
 ### The members and headers of a signed or encrypted vCon
 

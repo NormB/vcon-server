@@ -1655,6 +1655,159 @@
       "expect": "refuse",
       "problem": "repeated-header-parameter",
       "jose_defect": true
+    },
+    {
+      "id": "unsigned-member-of-an-extension",
+      "file": "valid/unsigned-member-of-an-extension.vcon",
+      "section": "4.1.3",
+      "level": "MUST",
+      "requirement": "The extensions parameter MUST contain the list of names of all vCon extensions which define any parameters, Objects or parameter values used in the vCon that are not defined in this core vCon schema document.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-consultation-placeholder-incomplete",
+      "file": "valid/unsigned-consultation-placeholder-incomplete.vcon",
+      "section": "4.5",
+      "level": "MUST",
+      "requirement": "As the consultative call is a call, a placeholder Dialog Object for it MUST be of type \"recording\" if the call was set up, or of type \"incomplete\" if it was not.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-consultation-placeholder-recording",
+      "file": "valid/unsigned-consultation-placeholder-recording.vcon",
+      "section": "4.5",
+      "level": "MUST",
+      "requirement": "As the consultative call is a call, a placeholder Dialog Object for it MUST be of type \"recording\" if the call was set up, or of type \"incomplete\" if it was not.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-should-only",
+      "file": "valid/unsigned-should-only.vcon",
+      "section": "4.2.1",
+      "level": "SHOULD",
+      "requirement": "The start parameter SHOULD be present.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A vCon that leaves out what the draft asks with SHOULD is taken; vcon-server answers with a warning for each."
+    },
+    {
+      "id": "vcon-missing",
+      "file": "invalid/vcon-missing.vcon",
+      "section": "4.1.1",
+      "level": "MUST",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-version",
+      "rule": "4.1.1-present",
+      "note": "The member has no \"(optional)\" mark. vcon-server refuses a vCon without it unless the tenant's setting unversioned_vcons is accept."
+    },
+    {
+      "id": "member-not-listed",
+      "file": "invalid/member-not-listed.vcon",
+      "section": "4.1.3",
+      "level": "MUST",
+      "requirement": "The extensions parameter MUST contain the list of names of all vCon extensions which define any parameters, Objects or parameter values used in the vCon that are not defined in this core vCon schema document.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "4.1.3-members",
+      "note": "A member no draft defines, at the top level, and no extensions: vcon-server's setting unlisted_members relaxes this."
+    },
+    {
+      "id": "member-not-listed-in-a-dialog",
+      "file": "invalid/member-not-listed-in-a-dialog.vcon",
+      "section": "4.1.3",
+      "level": "MUST",
+      "requirement": "The extensions parameter MUST contain the list of names of all vCon extensions which define any parameters, Objects or parameter values used in the vCon that are not defined in this core vCon schema document.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "4.1.3-members"
+    },
+    {
+      "id": "member-name-not-snake-case",
+      "file": "invalid/member-name-not-snake-case.vcon",
+      "section": "2.5",
+      "level": "MUST",
+      "requirement": "Use the snake case naming convention for all parameter names, as opposed to camel case.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "2.5-member-name"
+    },
+    {
+      "id": "member-name-a-defined-name-but-for-case",
+      "file": "invalid/member-name-a-defined-name-but-for-case.vcon",
+      "section": "7.3.1",
+      "level": "MUST",
+      "requirement": "Names may not match other registered names in a case-insensitive manner unless the Designated Experts state that there is a compelling reason to allow an exception.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "2.5-member-name"
+    },
+    {
+      "id": "extension-name-not-a-token",
+      "file": "invalid/extension-name-not-a-token.vcon",
+      "section": "7.4.1",
+      "level": "MUST",
+      "requirement": "The string token name of an extension to the vCon JSON schema.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "4.1.3-names"
+    },
+    {
+      "id": "extension-names-same-but-for-case",
+      "file": "invalid/extension-names-same-but-for-case.vcon",
+      "section": "7.4.1",
+      "level": "MUST",
+      "requirement": "Names may not match other registered names in a case-insensitive manner unless the Designated Experts state that there is a compelling reason to allow an exception.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "4.1.3-names"
+    },
+    {
+      "id": "consultation-placeholder-text",
+      "file": "invalid/consultation-placeholder-text.vcon",
+      "section": "4.5",
+      "level": "MUST",
+      "requirement": "As the consultative call is a call, a placeholder Dialog Object for it MUST be of type \"recording\" if the call was set up, or of type \"incomplete\" if it was not.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5-consultation"
+    },
+    {
+      "id": "attachment-without-start",
+      "file": "invalid/attachment-without-start.vcon",
+      "section": "4.6.2",
+      "level": "MUST",
+      "requirement": "start: \"Date\" (no \"(optional)\" mark; section 2.2: all parameters are assumed to be mandatory unless otherwise noted)",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-attachment",
+      "rule": "4.6.2-start"
+    },
+    {
+      "id": "analysis-without-type",
+      "file": "invalid/analysis-without-type.vcon",
+      "section": "4.7.1",
+      "level": "MUST",
+      "requirement": "type: \"String\" (no \"(optional)\" mark; section 2.2: all parameters are assumed to be mandatory unless otherwise noted)",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-analysis",
+      "rule": "4.7.1-type"
     }
   ]
 }

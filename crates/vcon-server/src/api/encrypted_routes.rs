@@ -49,6 +49,7 @@ fn bytes(vcon: &Value) -> Vec<u8> {
 /// An unsigned vCon of [`OTHER`] with one party and one line of text.
 fn unsigned() -> Vec<u8> {
     bytes(&json!({
+        "vcon": "0.4.0",
         "uuid": OTHER,
         "created_at": "2026-10-23T12:00:00Z",
         "parties": [{"name": "Agent Example", "tel": "+15555550101"}],

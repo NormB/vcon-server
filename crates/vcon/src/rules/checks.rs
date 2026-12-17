@@ -1266,3 +1266,665 @@ pub(super) fn attachment_inline_mediatype(vcon: &Vcon<'_>) -> Found {
         is_inline(attachment) && !has(attachment, "mediatype")
     })
 }
+
+// Extension names and the members no draft defines (core-05 2.5, 4.1.3,
+// 7.3.1, 7.4.1).
+
+/// Whether `name` is a token of RFC 9110 (section 5.6.2): one or more of
+/// the visible ASCII characters that are not delimiters.
+fn is_token(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Each name in `extensions` and `critical` is a token, and no two names
+/// in `extensions` are the same but for case.
+pub(super) fn extension_names(vcon: &Vcon<'_>) -> Found {
+    for list in ["extensions", "critical"] {
+        let names = vcon.names(list);
+        for (i, name) in names.iter().enumerate() {
+            let text = name.as_str().unwrap_or_default();
+            let again = list == "extensions"
+                && names[..i].iter().any(|before| {
+                    before
+                        .as_str()
+                        .is_some_and(|b| b.eq_ignore_ascii_case(text))
+                });
+            if !is_token(text) || again {
+                return Some(Location::top(list).index(i));
+            }
+        }
+    }
+    None
+}
+
+/// The members of the vCon Object (7.3.2), with `must_support`, which is
+/// read as `critical`, and `redacted` and `amended`, which rules of their
+/// own refuse.
+const TOP_MEMBERS: &[&str] = &[
+    "vcon",
+    "uuid",
+    "extensions",
+    "critical",
+    "created_at",
+    "updated_at",
+    "subject",
+    "redacted_from",
+    "amended_from",
+    "group",
+    "sessions",
+    "events",
+    "parties",
+    "dialog",
+    "analysis",
+    "attachments",
+    "redacted_strings",
+    "must_support",
+    "redacted",
+    "amended",
+];
+
+/// The members of the Party Object (7.3.3).
+const PARTY_MEMBERS: &[&str] = &[
+    "tel",
+    "sip",
+    "stir",
+    "mailto",
+    "name",
+    "validation",
+    "gmlpos",
+    "civicaddress",
+    "uuid",
+    "type",
+    "org",
+    "dept",
+    "did",
+];
+
+/// The members of the Dialog Object (7.3.4), with those 0.5.0 removed,
+/// which rules of their own refuse.
+const DIALOG_MEMBERS: &[&str] = &[
+    "type",
+    "start",
+    "duration",
+    "parties",
+    "mediatype",
+    "filename",
+    "body",
+    "encoding",
+    "url",
+    "content_hash",
+    "disposition",
+    "session_id",
+    "application",
+    "message_id",
+    "redacted_segments",
+    "transferee",
+    "transferor",
+    "transfer_target",
+    "original",
+    "consultation",
+    "target_dialog",
+    "recordings",
+    "recording_set",
+    "party_history",
+    "originator",
+];
+
+/// The members of the Session Object (7.3.5).
+const SESSION_MEMBERS: &[&str] = &[
+    "start",
+    "duration",
+    "parties",
+    "originator",
+    "session_id",
+    "sessions",
+    "dialog",
+];
+
+/// The members of the Session_Reference Object (7.3.6).
+const SESSION_REFERENCE_MEMBERS: &[&str] = &["session", "type", "description"];
+
+/// The members of the SessionId (2.2).
+const SESSION_ID_MEMBERS: &[&str] = &["local", "remote"];
+
+/// The members of the Event Object (7.3.7).
+const EVENT_MEMBERS: &[&str] = &[
+    "type",
+    "time",
+    "sessions",
+    "party",
+    "dialog",
+    "channel",
+    "contributors",
+    "button",
+    "transferee",
+    "transfer_target",
+    "consultation",
+    "target_session",
+];
+
+/// The members of the Attachment Object (7.3.8).
+const ATTACHMENT_MEMBERS: &[&str] = &[
+    "purpose",
+    "start",
+    "party",
+    "dialog",
+    "session",
+    "mediatype",
+    "filename",
+    "body",
+    "encoding",
+    "url",
+    "content_hash",
+];
+
+/// The members of the Analysis Object (7.3.9).
+const ANALYSIS_MEMBERS: &[&str] = &[
+    "type",
+    "dialog",
+    "sessions",
+    "attachment",
+    "analysis",
+    "mediatype",
+    "filename",
+    "vendor",
+    "product",
+    "schema",
+    "body",
+    "encoding",
+    "url",
+    "content_hash",
+];
+
+/// The members of the Redacted_from Object (7.3.10).
+const REDACTED_FROM_MEMBERS: &[&str] = &["uuid", "type", "url", "content_hash"];
+
+/// The members of the Amended_from Object (7.3.11).
+const AMENDED_FROM_MEMBERS: &[&str] = &["uuid", "url", "content_hash"];
+
+/// The members of the Redacted_string Object (4.8).
+const REDACTED_STRING_MEMBERS: &[&str] = &["ref", "type", "orig"];
+
+/// The members of the Redacted_segments Object (a subsection of 4.5.12).
+const SEGMENT_MEMBERS: &[&str] = &["start", "end", "parties"];
+
+/// A test of one object: its members, and the names its draft defines for
+/// it.
+type ObjectTest<'a> = dyn Fn(&serde_json::Map<String, Value>, &[&str]) -> bool + 'a;
+
+/// The first object of the vCon, at any level the draft defines one, for
+/// which `bad` holds, given its members and the names its draft defines for
+/// it. The member values the draft gives no structure (a `body` under
+/// `json`, a `civicaddress`) are not read: what is in them is content.
+fn first_object(vcon: &Vcon<'_>, bad: &ObjectTest<'_>) -> Found {
+    let one = |value: &Value, known: &[&str], at: Location| -> Found {
+        value
+            .as_object()
+            .is_some_and(|object| bad(object, known))
+            .then_some(at)
+    };
+    // A SessionId, or an array of them that follows a dialog's parties.
+    fn ids(value: &Value, at: Location, one: &dyn Fn(&Value, &[&str], Location) -> Found) -> Found {
+        match value {
+            Value::Array(entries) => entries
+                .iter()
+                .enumerate()
+                .find_map(|(i, entry)| ids(entry, at.index(i), one)),
+            entry => one(entry, SESSION_ID_MEMBERS, at),
+        }
+    }
+    if bad(vcon.top, TOP_MEMBERS) {
+        return Some(Location::root());
+    }
+    let each = |array: &'static str, known: &'static [&'static str]| {
+        vcon.items(array)
+            .iter()
+            .enumerate()
+            .find_map(|(i, element)| one(element, known, Location::element(array, i)))
+    };
+    each("parties", PARTY_MEMBERS)
+        .or_else(|| each("sessions", SESSION_MEMBERS))
+        .or_else(|| {
+            vcon.items("sessions")
+                .iter()
+                .enumerate()
+                .find_map(|(i, session)| {
+                    let at = Location::element("sessions", i);
+                    member(session, "session_id")
+                        .and_then(|id| ids(id, at.key("session_id"), &one))
+                        .or_else(|| {
+                            items(session, "sessions")
+                                .iter()
+                                .enumerate()
+                                .find_map(|(j, r)| {
+                                    one(r, SESSION_REFERENCE_MEMBERS, at.key("sessions").index(j))
+                                })
+                        })
+                })
+        })
+        .or_else(|| each("events", EVENT_MEMBERS))
+        .or_else(|| each("dialog", DIALOG_MEMBERS))
+        .or_else(|| {
+            vcon.items("dialog")
+                .iter()
+                .enumerate()
+                .find_map(|(i, dialog)| {
+                    let at = Location::element("dialog", i);
+                    member(dialog, "session_id")
+                        .and_then(|id| ids(id, at.key("session_id"), &one))
+                        .or_else(|| {
+                            items(dialog, "redacted_segments")
+                                .iter()
+                                .enumerate()
+                                .find_map(|(j, segment)| {
+                                    one(
+                                        segment,
+                                        SEGMENT_MEMBERS,
+                                        at.key("redacted_segments").index(j),
+                                    )
+                                })
+                        })
+                })
+        })
+        .or_else(|| each("attachments", ATTACHMENT_MEMBERS))
+        .or_else(|| each("analysis", ANALYSIS_MEMBERS))
+        .or_else(|| each("redacted_strings", REDACTED_STRING_MEMBERS))
+        .or_else(|| {
+            vcon.get("redacted_from")
+                .and_then(|link| one(link, REDACTED_FROM_MEMBERS, Location::top("redacted_from")))
+        })
+        .or_else(|| {
+            vcon.get("amended_from")
+                .and_then(|link| one(link, AMENDED_FROM_MEMBERS, Location::top("amended_from")))
+        })
+}
+
+/// A member no draft defines is in an object of a vCon whose `extensions`
+/// lists no name. Reported at the object: the member's name is the vCon's
+/// own text.
+pub(super) fn members_listed(vcon: &Vcon<'_>) -> Found {
+    if !vcon.names("extensions").is_empty() {
+        return None;
+    }
+    first_object(vcon, &|object, known| {
+        object.keys().any(|name| !known.contains(&name.as_str()))
+    })
+}
+
+/// A member no draft defines has a name with no upper-case letter: snake
+/// case "as opposed to camel case" (section 2.5). A hyphen is taken, since
+/// the draft's own example in section 4.1.16 has `input-params`. With no
+/// upper-case letter, the name cannot be a defined name but for case.
+pub(super) fn member_names(vcon: &Vcon<'_>) -> Found {
+    first_object(vcon, &|object, known| {
+        object.keys().any(|name| {
+            !known.contains(&name.as_str()) && name.bytes().any(|b| b.is_ascii_uppercase())
+        })
+    })
+}
+
+// The placeholder of a consultative call (core-05 4.5).
+
+/// A dialog with no content in the session a `consultation-start` or
+/// `consultative-transfer` event names in `consultation` is a `recording`
+/// or an `incomplete` dialog. The empty Dialog Object is taken.
+pub(super) fn consultation_placeholders(vcon: &Vcon<'_>) -> Found {
+    let dialogs = vcon.items("dialog");
+    vcon.items("events").iter().find_map(|event| {
+        if !matches!(
+            event_kind(event),
+            EventKind::ConsultationStart | EventKind::ConsultativeTransfer
+        ) {
+            return None;
+        }
+        let session = member(event, "consultation")
+            .and_then(uint)
+            .and_then(|index| vcon.items("sessions").get(usize::try_from(index).ok()?))?;
+        items(session, "dialog").iter().find_map(|index| {
+            let i = usize::try_from(uint(index)?).ok()?;
+            let dialog = dialogs.get(i)?;
+            let empty = dialog.as_object().is_some_and(serde_json::Map::is_empty);
+            let placeholder = !has(dialog, "body") && !has(dialog, "url");
+            let call = str_is(dialog, "type", "recording") || str_is(dialog, "type", "incomplete");
+            (placeholder && !empty && !call).then(|| Location::element("dialog", i).key("type"))
+        })
+    })
+}
+
+// What core-05 asks with SHOULD (the advice).
+
+/// Whether the vCon is a redacted one: it has `redacted_from`.
+fn redacted(vcon: &Vcon<'_>) -> bool {
+    vcon.has("redacted_from")
+}
+
+/// An unsigned vCon has one of `parties`, `dialog`, `analysis` and
+/// `attachments`.
+pub(super) fn should_content(vcon: &Vcon<'_>) -> Found {
+    (!["parties", "dialog", "analysis", "attachments"]
+        .iter()
+        .any(|name| vcon.has(name)))
+    .then(Location::root)
+}
+
+/// A `uuid` that is a UUID is of version 8.
+pub(super) fn should_uuid_v8(vcon: &Vcon<'_>) -> Found {
+    vcon.get("uuid")
+        .and_then(Value::as_str)
+        .and_then(|text| parse_uuid_text(text).ok())
+        .is_some_and(|uuid| uuid.get_version_num() != 8)
+        .then(|| Location::top("uuid"))
+}
+
+/// The link `name`, where it is an object, has `uuid`.
+pub(super) fn should_link_uuid(vcon: &Vcon<'_>, name: &'static str) -> Found {
+    vcon.get(name)
+        .is_some_and(|link| link.is_object() && !has(link, "uuid"))
+        .then(|| Location::top(name).key("uuid"))
+}
+
+/// Each dialog that is not the empty object is in the `dialog` of a
+/// session.
+pub(super) fn should_dialog_in_session(vcon: &Vcon<'_>) -> Found {
+    let sessions = vcon.items("sessions");
+    vcon.items("dialog")
+        .iter()
+        .enumerate()
+        .find_map(|(i, dialog)| {
+            let empty = dialog.as_object().is_none_or(serde_json::Map::is_empty);
+            let referenced = sessions.iter().any(|session| {
+                member(session, "dialog").is_some_and(|value| refers_to(Shape::Many, value, i))
+            });
+            (!empty && !referenced).then(|| Location::element("dialog", i))
+        })
+}
+
+/// A transfer event's `sessions`, `consultation` and `target_session`
+/// name three sessions, where it has them.
+pub(super) fn should_transfer_roles(vcon: &Vcon<'_>) -> Found {
+    first_in(vcon, "events", |event| {
+        if !is_transfer(event_kind(event)) {
+            return None;
+        }
+        let original = member(event, "sessions").and_then(uint);
+        let consultation = member(event, "consultation").and_then(uint);
+        let target = member(event, "target_session").and_then(uint);
+        if consultation.is_some() && (consultation == original) {
+            return Some("consultation");
+        }
+        (target.is_some() && (target == original || target == consultation))
+            .then_some("target_session")
+    })
+}
+
+/// The time of a date member, where it is a date.
+fn instant(object: &Value, name: &str) -> Option<OffsetDateTime> {
+    str_of(object, name)
+        .filter(|text| is_date(text))
+        .and_then(|text| OffsetDateTime::parse(text, &Rfc3339).ok())
+}
+
+/// The `time` of a `channel-contributors` event is within the `start` and
+/// `duration` of its dialog, where the three are known.
+pub(super) fn should_contributors_time(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "events", "time", |event| {
+        if event_kind(event) != EventKind::ChannelContributors {
+            return false;
+        }
+        let Some(dialog) = contributed(vcon, event) else {
+            return false;
+        };
+        let (Some(time), Some(start)) = (instant(event, "time"), instant(dialog, "start")) else {
+            return false;
+        };
+        let seconds = member(dialog, "duration").and_then(Value::as_f64);
+        let end = seconds
+            .filter(|s| s.is_finite() && *s >= 0.0)
+            .and_then(time::Duration::checked_seconds_f64)
+            .and_then(|length| start.checked_add(length));
+        time < start || end.is_some_and(|end| time > end)
+    })
+}
+
+/// No party, key or transfer event has `dialog`.
+pub(super) fn should_not_event_dialog(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "events", "dialog", |event| {
+        has(event, "dialog")
+            && !matches!(
+                event_kind(event),
+                EventKind::ChannelContributors | EventKind::Other
+            )
+    })
+}
+
+/// Whether `text` is a TEL URL of RFC 3966, with or without its scheme: a
+/// global number (`+` and digits, with visual separators) or a local one
+/// (hexadecimal digits, `*` and `#`, with visual separators) with a
+/// `phone-context`, and parameters of the characters the grammar allows.
+fn is_tel(text: &str) -> bool {
+    let text = text
+        .get(..4)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("tel:"))
+        .map_or(text, |_| &text[4..]);
+    let (number, parameters) = text.split_once(';').unwrap_or((text, ""));
+    let visual = |b: u8| b"-.()".contains(&b);
+    let (global, digits) = match number.strip_prefix('+') {
+        Some(digits) => (true, digits),
+        None => (false, number),
+    };
+    let digit = |b: u8| {
+        if global {
+            b.is_ascii_digit()
+        } else {
+            b.is_ascii_hexdigit() || b == b'*' || b == b'#'
+        }
+    };
+    let number_ok = digits.bytes().any(digit) && digits.bytes().all(|b| digit(b) || visual(b));
+    let parameter_ok = |p: &str| {
+        let (name, value) = p.split_once('=').unwrap_or((p, ""));
+        !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.!~*'()[]/:&+$%".contains(&b))
+    };
+    let context = parameters
+        .split(';')
+        .any(|p| p.len() > 14 && p[..14].eq_ignore_ascii_case("phone-context="));
+    number_ok
+        && (global || context)
+        && (parameters.is_empty() || parameters.split(';').all(parameter_ok))
+}
+
+/// A party's `tel` that is a string is a TEL URL.
+pub(super) fn should_tel(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "parties", "tel", |party| {
+        str_of(party, "tel").is_some_and(|tel| !is_tel(tel))
+    })
+}
+
+/// A party with `name` has `validation`.
+pub(super) fn should_validation(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "parties", "validation", |party| {
+        has(party, "name") && !has(party, "validation")
+    })
+}
+
+/// The member `name` of each element of `array`, where it is a string, is
+/// one of `values`.
+pub(super) fn should_one_of(
+    vcon: &Vcon<'_>,
+    array: &'static str,
+    name: &'static str,
+    values: &[&str],
+) -> Found {
+    one_of(vcon, array, name, values)
+}
+
+/// Whether `dialog` is of one of the types `kinds`.
+fn of_type(dialog: &Value, kinds: &[&str]) -> bool {
+    str_of(dialog, "type").is_some_and(|kind| kinds.contains(&kind))
+}
+
+/// A dialog of one of the types `kinds` has `name`.
+pub(super) fn should_dialog_have(vcon: &Vcon<'_>, kinds: &[&str], name: &'static str) -> Found {
+    first_where(vcon, "dialog", name, |dialog| {
+        of_type(dialog, kinds) && !has(dialog, name)
+    })
+}
+
+/// A dialog of one of the types `kinds` does not have `name`.
+pub(super) fn should_not_dialog_have(vcon: &Vcon<'_>, kinds: &[&str], name: &'static str) -> Found {
+    first_where(vcon, "dialog", name, |dialog| {
+        of_type(dialog, kinds) && has(dialog, name)
+    })
+}
+
+/// The media types section 4.5.5 lists for a dialog.
+const DIALOG_MEDIATYPES: [&str; 8] = [
+    "text/plain",
+    "audio/x-wav",
+    "audio/x-mp3",
+    "audio/x-mp4",
+    "audio/ogg",
+    "video/x-mp4",
+    "video/ogg",
+    "multipart/mixed",
+];
+
+/// The type and subtype of a media type, without its parameters.
+fn essence(mediatype: &str) -> &str {
+    mediatype.split(';').next().unwrap_or_default().trim()
+}
+
+/// A dialog's `mediatype` that is a string is one of the eight of section
+/// 4.5.5, with any parameters.
+pub(super) fn should_dialog_mediatype(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "dialog", "mediatype", |dialog| {
+        str_of(dialog, "mediatype").is_some_and(|mediatype| {
+            !DIALOG_MEDIATYPES
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(essence(mediatype)))
+        })
+    })
+}
+
+/// Whether `object` holds content: `body` and `encoding`, or `url` and
+/// `content_hash`.
+fn has_content(object: &Value) -> bool {
+    (has(object, "body") && has(object, "encoding"))
+        || (has(object, "url") && has(object, "content_hash"))
+}
+
+/// A recording or text dialog of a vCon that is not redacted holds
+/// content.
+pub(super) fn should_dialog_content(vcon: &Vcon<'_>) -> Found {
+    if redacted(vcon) {
+        return None;
+    }
+    first_where(vcon, "dialog", "body", |dialog| {
+        of_type(dialog, &["recording", "text"]) && !has_content(dialog)
+    })
+}
+
+/// Each element of `array` of a vCon that is not redacted holds content.
+pub(super) fn should_content_of(vcon: &Vcon<'_>, array: &'static str) -> Found {
+    if redacted(vcon) {
+        return None;
+    }
+    first_where(vcon, array, "body", |object| !has_content(object))
+}
+
+/// Whether `text` is a session identifier of RFC 7989: 32 hexadecimal
+/// digits.
+fn is_session_identifier(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether a SessionId, or an array of them, has a `local` or `remote`
+/// string that is no session identifier.
+fn odd_session_id(value: &Value) -> bool {
+    match value {
+        Value::Array(entries) => entries.iter().any(odd_session_id),
+        id => SESSION_ID_MEMBERS
+            .iter()
+            .any(|end| str_of(id, end).is_some_and(|text| !is_session_identifier(text))),
+    }
+}
+
+/// The `local` and `remote` of each SessionId, of a session or a dialog,
+/// are session identifiers.
+pub(super) fn should_session_ids(vcon: &Vcon<'_>) -> Found {
+    ["sessions", "dialog"].into_iter().find_map(|array| {
+        first_where(vcon, array, "session_id", |object| {
+            member(object, "session_id").is_some_and(odd_session_id)
+        })
+    })
+}
+
+/// A recording dialog with content in a redacted vCon has
+/// `redacted_segments`.
+pub(super) fn should_segments(vcon: &Vcon<'_>) -> Found {
+    if !redacted(vcon) {
+        return None;
+    }
+    first_where(vcon, "dialog", "redacted_segments", |dialog| {
+        str_is(dialog, "type", "recording")
+            && (has(dialog, "body") || has(dialog, "url"))
+            && !has(dialog, "redacted_segments")
+    })
+}
+
+/// An analysis has one of `dialog`, `sessions`, `attachment` and
+/// `analysis`.
+pub(super) fn should_analysis_scope(vcon: &Vcon<'_>) -> Found {
+    first_in(vcon, "analysis", |analysis| {
+        (!["dialog", "sessions", "attachment", "analysis"]
+            .iter()
+            .any(|name| has(analysis, name)))
+        .then_some("dialog")
+    })
+}
+
+/// An analysis with inline content has `mediatype`.
+pub(super) fn should_analysis_mediatype(vcon: &Vcon<'_>) -> Found {
+    first_where(vcon, "analysis", "mediatype", |analysis| {
+        is_inline(analysis) && !has(analysis, "mediatype")
+    })
+}
+
+/// The media types that tell the syntax of data and not its format.
+const GENERIC_MEDIATYPES: [&str; 4] = [
+    "application/json",
+    "text/csv",
+    "text/plain",
+    "application/octet-stream",
+];
+
+/// An analysis that holds content, whose `mediatype` is absent or generic,
+/// has `schema` and `product`.
+pub(super) fn should_analysis_format(vcon: &Vcon<'_>) -> Found {
+    first_in(vcon, "analysis", |analysis| {
+        if !(has(analysis, "body") || has(analysis, "url")) {
+            return None;
+        }
+        let generic = str_of(analysis, "mediatype").is_none_or(|mediatype| {
+            GENERIC_MEDIATYPES
+                .iter()
+                .any(|listed| listed.eq_ignore_ascii_case(essence(mediatype)))
+        });
+        if !generic {
+            return None;
+        }
+        if !has(analysis, "schema") {
+            Some("schema")
+        } else if !has(analysis, "product") {
+            Some("product")
+        } else {
+            None
+        }
+    })
+}

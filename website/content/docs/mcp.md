@@ -137,7 +137,7 @@ The limits are set in the [configuration](@/docs/configuration.md).
 
 ### `vcon_store`
 
-Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version.
+Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version. warnings, present only when there are any, lists what the vCon's draft asks with SHOULD that it does not do, and the relaxed rules it breaks.
 
 Scope: write. Hints: idempotent.
 
@@ -150,7 +150,7 @@ A call and its result, from a test server:
 ```json
 {
   "arguments": {
-    "vcon": "{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\"}"
+    "vcon": "{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\",\"vcon\":\"0.5.0\"}"
   },
   "name": "vcon_store"
 }
@@ -160,7 +160,15 @@ A call and its result, from a test server:
 {
   "created": true,
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-  "version": "f7625482d407046907e3dd0a87a642de"
+  "version": "f7625482d407046907e3dd0a87a642de",
+  "warnings": [
+    {
+      "detail": "validation SHOULD be provided when name is.",
+      "draft": "draft-ietf-vcon-vcon-core-05",
+      "pointer": "/parties/0/validation",
+      "rule": "4.4.7-should-validation"
+    }
+  ]
 }
 ```
 
@@ -209,7 +217,7 @@ A call and its result, from a test server:
   "provenance": "Text between the untrusted-vcon-data markers was written by the vCon's producer or by an administrator, not by vcon-server.",
   "truncated": false,
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-  "vcon": "⟦untrusted-vcon-data⟧{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\"}⟦/untrusted-vcon-data⟧",
+  "vcon": "⟦untrusted-vcon-data⟧{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\",\"vcon\":\"0.5.0\"}⟦/untrusted-vcon-data⟧",
   "version": "f7625482d407046907e3dd0a87a642de"
 }
 ```
@@ -321,7 +329,7 @@ A call and its result, from a test server:
 
 ### `vcon_replace`
 
-Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid and the new version id. The replaced version is kept for legal reads.
+Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid, the new version id and any warnings, as vcon_store gives them. The replaced version is kept for legal reads.
 
 Scope: write. Hints: none.
 
@@ -337,7 +345,7 @@ A call and its result, from a test server:
 {
   "arguments": {
     "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-    "vcon": "{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up, resolved\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\"}",
+    "vcon": "{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up, resolved\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\",\"vcon\":\"0.5.0\"}",
     "version": "f7625482d407046907e3dd0a87a642de"
   },
   "name": "vcon_replace"
@@ -347,7 +355,15 @@ A call and its result, from a test server:
 ```json
 {
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-  "version": "c97c13fd2fca224d88b48c32b5b76aae"
+  "version": "c97c13fd2fca224d88b48c32b5b76aae",
+  "warnings": [
+    {
+      "detail": "validation SHOULD be provided when name is.",
+      "draft": "draft-ietf-vcon-vcon-core-05",
+      "pointer": "/parties/0/validation",
+      "rule": "4.4.7-should-validation"
+    }
+  ]
 }
 ```
 
@@ -458,7 +474,7 @@ A call and its result, from a test server:
   "state": "deleted",
   "truncated": false,
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
-  "vcon": "⟦untrusted-vcon-data⟧{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up, resolved\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\"}⟦/untrusted-vcon-data⟧",
+  "vcon": "⟦untrusted-vcon-data⟧{\"created_at\":\"2026-10-25T09:30:00Z\",\"parties\":[{\"name\":\"Example Caller\",\"tel\":\"+1-555-0100\"}],\"subject\":\"Order 4417 follow-up, resolved\",\"uuid\":\"01a07da8-c2bb-83e5-b9a2-279e0d16bc46\",\"vcon\":\"0.5.0\"}⟦/untrusted-vcon-data⟧",
   "version": "c97c13fd2fca224d88b48c32b5b76aae"
 }
 ```

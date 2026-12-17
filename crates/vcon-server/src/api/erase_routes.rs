@@ -231,6 +231,7 @@ mod tests {
                                "content_hash": "sha512-abc"}));
         }
         serde_json::to_vec(&json!({
+            "vcon": "0.4.0",
             "uuid": ERASE, "created_at": "2026-10-23T12:00:00Z", "subject": "s",
             "parties": [{"tel": "+15555550100", "name": "Alice"},
                         {"tel": "+15555550101", "name": "Bob"}],
@@ -349,7 +350,7 @@ mod tests {
             ],
             "analysis": [{"type": "summary", "sessions": 0, "vendor": "example",
                           "body": "alice called bob", "encoding": "none"}],
-            "attachments": [{"purpose": "note", "party": 0, "session": 0,
+            "attachments": [{"purpose": "note", "start": "2026-10-23T12:00:00Z", "party": 0, "session": 0,
                              "mediatype": "text/plain", "body": "a note of alice",
                              "encoding": "none"}]
         }))

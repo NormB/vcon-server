@@ -271,17 +271,24 @@ The test's table `DISAGREEMENTS` lists what is left, each with the reason,
 and the test fails when the two differ on anything the table does not
 list:
 
-- **One rule that `inspect` does not refuse for.** A vCon with no `vcon`
-  member breaks `4.1.1-present` in the model, which is of 0.5.0 alone. The
-  reader takes it when it keeps the rest of the rules of 0.5.0 or of 0.4.0,
-  so that a vCon written before the member was required still reads.
-  `violations` reports the rule; `inspect` does not refuse for it.
-- **Two rules the reader has and the model does not.** Both are on
+- **Eight rules the reader has and the model does not.** Two are on
   `must_support`, the name `critical` had before 0.4.0: that it is an array
   of Strings, and that the reader supports every extension it names. -05
   has no such member, so the model does not read it. The reader reads it as
-  `critical` on purpose, which is stricter than the draft. The test checks
-  that the table lists exactly these rules.
+  `critical` on purpose, which is stricter than the draft. Two are rules on
+  the characters of a name, which the model leaves to the reader: an
+  extension name is a token (`4.1.3-names`), and a member no draft defines
+  has no upper-case letter in its name (`2.5-member-name`). Four are not stated in the
+  model yet, from release 0.6.0, because its proof that the migration keeps
+  every rule would have to cover them: a consultative call's placeholder
+  dialog (`4.5-consultation`), an attachment's `start` (`4.6.2-start`), an
+  analysis's `type` (`4.7.1-type`), and a member no draft defines listed in
+  `extensions` (`4.1.3-members`). The test checks that the table lists
+  exactly these rules.
+
+From release 0.6.0 `inspect` refuses a vCon with no `vcon` member, as the
+model does (`4.1.1-present`), unless the caller relaxes that rule; 0.5.0
+took such a vCon when it kept the rest of the rules of either draft.
 
 CI builds the model, runs the oracle again and fails when its output is not
 the committed file byte for byte.

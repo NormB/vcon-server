@@ -1,0 +1,33 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c10d",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "name": "Alice",
+      "validation": "badge"
+    },
+    {
+      "name": "Bob",
+      "validation": "badge"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ]
+    }
+  ],
+  "attachments": [
+    {
+      "party": 0,
+      "session": 0,
+      "mediatype": "text/plain",
+      "body": "notes",
+      "encoding": "none"
+    }
+  ]
+}

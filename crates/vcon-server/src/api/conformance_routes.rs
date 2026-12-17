@@ -8,6 +8,11 @@
 //! listed, each with the reason, in the suite's `vcon-server.json`: their
 //! vectors must still be stored, so that list cannot claim a gap that is
 //! closed, nor hide a refusal that is new.
+//!
+//! The tenant of suite core-04 takes a vCon with no `vcon` member
+//! (`unversioned_vcons` is `accept`): its signed vectors were written
+//! before the server refused such a vCon, and their payloads cannot be
+//! signed again with that member, for the suite ships no private key.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -20,6 +25,12 @@ use crate::access::Scope;
 
 /// The suites, each a directory of `conformance/` named for its draft.
 const SUITES: [&str; 2] = ["core-04", "core-05"];
+
+/// What the tenant of `suite` relaxes: suite core-04 has vCons with no
+/// `vcon` member (the module's comment says why), suite core-05 none.
+fn allow(suite: &str) -> vcon::rules::Allow {
+    vcon::rules::Allow::default().with_unversioned(suite == "core-04")
+}
 
 /// The directory of `suite`.
 fn dir(suite: &str) -> PathBuf {
@@ -135,6 +146,15 @@ async fn every_vector_is_answered_as_the_draft_asks_but_the_listed_gaps() {
         let vectors = manifest["vectors"].as_array().expect("a list of vectors");
         let gaps = gaps(suite);
         let s = server_with(&supported(&manifest)).await;
+        if suite == "core-04" {
+            s.tenants
+                .set_settings(
+                    crate::audit::Actor::Cli,
+                    s.tenant,
+                    &serde_json::json!({"unversioned_vcons": "accept"}),
+                )
+                .expect("a setting");
+        }
         let writer = s.key(&[Scope::Write]);
         let mut wrong = BTreeMap::new();
         for vector in vectors {
@@ -166,11 +186,12 @@ fn an_accepted_vector_is_read_in_the_form_its_entry_names() {
                 continue;
             }
             let id = vector["id"].as_str().expect("a vector's id");
-            let found = vcon::read::inspect(
+            let found = vcon::read::inspect_allowing(
                 &body(suite, vector),
                 vector["media_type"].as_str(),
                 &limits,
                 &supported,
+                allow(suite),
             )
             .unwrap_or_else(|e| panic!("{suite}/{id}: read: {e:?}"));
             assert_eq!(

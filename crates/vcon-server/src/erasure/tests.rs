@@ -6,12 +6,13 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::macros::datetime;
 use vcon::Form;
-use vcon::read::{Limits, inspect};
+use vcon::read::Limits;
 
 use super::{Erased, Refusal, Request, erase_party};
 
 /// The doc's example, before.
 const DOC_BEFORE: &str = r#"{
+  "vcon": "0.4.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "parties": [
@@ -32,6 +33,7 @@ const DOC_BEFORE: &str = r#"{
 
 /// The doc's example, after.
 const DOC_AFTER: &str = r#"{
+  "vcon": "0.4.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "parties": [
@@ -66,6 +68,7 @@ const IETF_REDACTED: &str =
 /// - attachment 0 is party 0's, 1 is party 1's and of dialog 0, 2 is party
 ///   2's, 3 has neither party nor dialog, 4 is of dialog 0.
 const RICH: &str = r#"{
+  "vcon": "0.4.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "subject": "ZZ1-subject",
@@ -140,9 +143,17 @@ fn with_dialog_erased(dialog: &str) -> String {
 }
 
 fn inspected(body: &[u8]) -> Form {
-    inspect(body, None, &Limits::new(1 << 24), &BTreeSet::new())
-        .expect("vcon reads the output")
-        .form
+    // The IETF example of core-04 has no `vcon` member.
+    let unversioned = vcon::rules::Allow::default().with_unversioned(true);
+    vcon::read::inspect_allowing(
+        body,
+        None,
+        &Limits::new(1 << 24),
+        &BTreeSet::new(),
+        unversioned,
+    )
+    .expect("vcon reads the output")
+    .form
 }
 
 // The doc's example
@@ -1330,8 +1341,9 @@ const RICH_0_5_0: &str = r#"{
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "subject": "ZZ1-subject __REDACTED_REF_2",
+  "extensions": ["example-extension"],
   "parties": [
-    {"mailto": "ZZ0@example.com", "tel": "+15555550100", "name": "__REDACTED_REF_1", "x-ext": "ZZ0"},
+    {"mailto": "ZZ0@example.com", "tel": "+15555550100", "name": "__REDACTED_REF_1", "x_ext": "ZZ0"},
     {"mailto": "ZZ1@example.com", "tel": "+15555550101"},
     {"mailto": "ZZ1b@example.com"}
   ],
@@ -1340,7 +1352,7 @@ const RICH_0_5_0: &str = r#"{
      "originator": 0, "dialog": [0, 1, 2],
      "session_id": {"local": "ZZ0-local", "remote": "ZZ0-remote"},
      "sessions": [{"session": 1, "type": "child", "description": "ZZ0-description"}],
-     "x-ext": "ZZ0"},
+     "x_ext": "ZZ0"},
     {"start": "2022-06-21T17:54:26.000+00:00", "parties": [1, 2], "dialog": [3],
      "session_id": {"local": "ZZ1-local", "remote": "ZZ1-remote"}}
   ],
@@ -1353,11 +1365,11 @@ const RICH_0_5_0: &str = r#"{
     {"type": "blind-transfer", "time": "2022-06-21T17:53:29.000+00:00", "sessions": 0,
      "party": 1, "transferee": 0, "transfer_target": 2, "target_session": 1},
     {"type": "channel-contributors", "time": "2022-06-21T17:53:30.000+00:00", "dialog": 1,
-     "channel": 0, "contributors": [0], "x-ext": "ZZ0-contributor"}
+     "channel": 0, "contributors": [0], "x_ext": "ZZ0-contributor"}
   ],
   "dialog": [
     {"type": "text", "start": "2022-06-21T17:53:26.000+00:00", "parties": 0,
-     "mediatype": "text/plain", "body": "ZZ0-body", "encoding": "none", "x-ext": "ZZ0"},
+     "mediatype": "text/plain", "body": "ZZ0-body", "encoding": "none", "x_ext": "ZZ0"},
     {"type": "recording", "start": "2022-06-21T17:53:30.000+00:00",
      "duration": 33.12, "parties": [0, 1], "mediatype": "audio/x-mp3",
      "url": "https://media.example.com/ZZ0.mp3", "content_hash": "sha512-ZZ0"},
@@ -1376,11 +1388,11 @@ const RICH_0_5_0: &str = r#"{
     {"type": "summary", "attachment": 0, "vendor": "example", "body": "ZZ0-of-note", "encoding": "none"}
   ],
   "attachments": [
-    {"purpose": "note", "party": 0, "dialog": 0, "mediatype": "text/plain",
+    {"purpose": "note", "start": "2026-10-23T12:00:00Z", "party": 0, "dialog": 0, "mediatype": "text/plain",
      "body": "ZZ0-note", "encoding": "none"},
-    {"purpose": "note", "party": 1, "session": 0, "mediatype": "text/plain",
+    {"purpose": "note", "start": "2026-10-23T12:00:00Z", "party": 1, "session": 0, "mediatype": "text/plain",
      "body": "ZZ0-session-note", "encoding": "none"},
-    {"purpose": "note", "party": 2, "session": 1, "mediatype": "text/plain",
+    {"purpose": "note", "start": "2026-10-23T12:00:00Z", "party": 2, "session": 1, "mediatype": "text/plain",
      "body": "ZZ1-note", "encoding": "none"}
   ],
   "redacted_strings": [

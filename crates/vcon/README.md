@@ -49,6 +49,7 @@ let limits = Limits::new(1 << 20);
 let supported = BTreeSet::new();
 
 let body = br#"{
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
   "parties": []
@@ -58,13 +59,17 @@ let found = inspect(body, Some("application/vcon"), &limits, &supported)
 assert_eq!(found.form, Form::Unsigned);
 assert!(!found.gzip);
 assert_eq!(found.uuid.to_string(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
+// It leaves out nothing the draft asks for with SHOULD.
+assert!(found.warnings.is_empty());
 
 // A vCon that needs an extension the caller does not support is refused,
 // with the names it lists.
 let needs = br#"{
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
   "parties": [],
+  "extensions": ["example-extension"],
   "critical": ["example-extension"]
 }"#;
 assert_eq!(

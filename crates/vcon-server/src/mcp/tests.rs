@@ -1008,6 +1008,7 @@ mod read {
     /// fence characters, bidirectional controls and U+2028 stay raw.
     fn body(uuid: &str, subject: &str) -> Vec<u8> {
         serde_json::to_vec(&json!({
+            "vcon": "0.4.0",
             "uuid": uuid,
             "created_at": "2026-10-23T12:00:00Z",
             "subject": subject,
@@ -1900,6 +1901,7 @@ mod write {
 
     fn vcon(uuid: &str, subject: &str) -> String {
         json!({
+            "vcon": "0.4.0",
             "uuid": uuid,
             "created_at": "2026-10-23T12:00:00Z",
             "subject": subject,
@@ -1965,6 +1967,47 @@ mod write {
 
     fn named(name: &str) -> String {
         format!("https://vcon-server.com/problems/{name}")
+    }
+
+    /// vcon_store and vcon_replace add `warnings` only for a vCon that has
+    /// some, as POST and PUT answer a body only then.
+    #[tokio::test]
+    async fn the_write_tools_name_warnings_only_when_there_are_some() {
+        let s = server().await;
+        let all = s.key(&[Scope::Read, Scope::Write]);
+        let (made, error) = tool(&s, &all, "vcon_store", json!({"vcon": vcon(A, "one")})).await;
+        assert!(!error, "{made}");
+        assert!(
+            made.get("warnings").is_none(),
+            "a vCon with no warnings: no warnings member: {made}"
+        );
+        // A version 4 uuid, where the draft asks for version 8.
+        let v4 = "01a07da8-c2bb-43e5-b9a2-279e0d16bc47";
+        let bare = json!({
+            "vcon": "0.5.0",
+            "uuid": v4,
+            "created_at": "2026-10-23T12:00:00Z",
+            "parties": [],
+        })
+        .to_string();
+        let (made, error) = tool(&s, &all, "vcon_store", json!({"vcon": bare})).await;
+        assert!(!error, "{made}");
+        assert_eq!(
+            made["warnings"][0]["rule"], "4.1.2-should-v8",
+            "a 0.5.0 vCon with a version 4 uuid is stored with that warning: {made}"
+        );
+        let (replaced, error) = tool(
+            &s,
+            &all,
+            "vcon_replace",
+            json!({"uuid": v4, "version": made["version"], "vcon": bare.replace("10-23", "10-24")}),
+        )
+        .await;
+        assert!(!error, "{replaced}");
+        assert_eq!(
+            replaced["warnings"], made["warnings"],
+            "vcon_replace names the same warning: {replaced}"
+        );
     }
 
     #[tokio::test]
@@ -2153,6 +2196,7 @@ mod write {
         let writer = s.key(&[Scope::Write]);
         let with = |analysis: Value| {
             json!({
+                "vcon": "0.4.0",
                 "uuid": A,
                 "created_at": "2026-10-23T12:00:00Z",
                 "dialog": [{"type": "text"}],
@@ -2232,7 +2276,7 @@ mod write {
             .to_string()
         };
         let plain =
-            json!({"uuid": B, "created_at": "2026-10-23T12:00:00Z", "parties": []}).to_string();
+            json!({"vcon": "0.4.0", "uuid": B, "created_at": "2026-10-23T12:00:00Z", "parties": []}).to_string();
         let rule = |on: bool| if on { "require" } else { "off" };
         for (analysis, voice, signatures) in [
             (false, false, false),
@@ -2340,6 +2384,7 @@ mod write {
                 recording["voice_signal"] = signal;
             }
             json!({
+                "vcon": "0.4.0",
                 "uuid": A,
                 "created_at": "2026-10-23T12:00:00Z",
                 "parties": [{"name": "Alice"}],
@@ -2746,7 +2791,7 @@ mod admin {
         let s = server().await;
         let operator = s.operator();
         let writer = s.key(&[Scope::Write]);
-        let vcon = json!({"uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+        let vcon = json!({"vcon": "0.4.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
                           "created_at": "2026-10-23T12:00:00Z", "parties": []})
         .to_string();
         let a = s

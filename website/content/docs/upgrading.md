@@ -24,6 +24,36 @@ CI runs every command on this page on each change. It installs the previous
 release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 
+## From 0.5.0 to the next release
+
+The next release refuses bodies that 0.5.0 stored, so it is a breaking
+release. Nothing stored changes, and no catalog moves.
+
+- **A vCon with no `vcon` member is refused** with
+  [`bad-version`](@/problems/bad-version.md), rule `4.1.1-present`: both
+  drafts give the member no "(optional)" mark. A tenant whose producers do
+  not write it yet sets `unversioned_vcons` to `accept` with
+  `PUT /tenant/settings` and the body `{"unversioned_vcons":"accept"}`;
+  such a vCon is then stored as 0.5.0 stored it, with a warning.
+- **A 0.5.0 vCon with a member no draft defines is refused** with
+  [`bad-extensions`](@/problems/bad-extensions.md) while its `extensions`
+  lists no extension, rule `4.1.3-members`, and so is one whose member has
+  an upper-case letter in its name (camel case, or a defined name but for
+  case), rule `2.5-member-name`. The body `{"unlisted_members":"accept"}` stores them,
+  with a warning. See
+  [members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines).
+- **An attachment without `start` and an analysis without `type` are
+  refused**, in a vCon of either draft: neither member has an "(optional)"
+  mark, and the schema of each draft requires both.
+- **A placeholder dialog of a consultative call that is not a `recording`
+  or `incomplete` dialog is refused** (core-05 section 4.5).
+- **`POST /vcons` and `PUT /vcons/{uuid}` answer with a JSON body** of
+  the vCon's [warnings](@/docs/storing-vcons.md#warnings) when it has
+  any, where 0.5.0 sent none. A vCon with none gets the answer 0.5.0
+  gave. A client that ignores the body needs no change.
+- **`vcon-server convert` sets `updated_at`** to the time of the
+  conversion.
+
 ## From 0.4.27 to 0.5.0
 
 Release 0.5.0 follows

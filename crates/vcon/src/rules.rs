@@ -10,8 +10,14 @@
 //!
 //! - `"vcon": "0.5.0"`: the rules of core-05;
 //! - `"vcon": "0.4.0"`: the rules of core-04;
-//! - no `vcon` member: taken when it keeps the rules of either version;
+//! - no `vcon` member: refused for rule `4.1.1-present` of core-05, unless
+//!   the caller allows it ([`Allow::unversioned`]); then it is taken when
+//!   it keeps the rules of either version;
 //! - any other `vcon`: refused.
+//!
+//! Beside the rules, what the draft asks with SHOULD of a 0.5.0 vCon is
+//! checked too ([`advice`]): a vCon that leaves one out is not refused,
+//! and [`check_allowing`] answers each as a warning.
 //!
 //! A rule's id is the section of its draft and a word, such as
 //! `4.3.8-button`. The ids of core-05 are those of the Lean model in
@@ -41,9 +47,31 @@
 //! });
 //! let Value::Object(vcon) = vcon else { unreachable!() };
 //! let broken = check(&vcon, &BTreeSet::new()).expect_err("a join event names its party");
+//! // `check` relaxes no rule; `check_allowing` may.
 //! assert_eq!(broken.rule, "4.3.4-party", "the rule is named by section 4.3.4");
 //! assert_eq!(broken.version, Version::V0_5_0, "the vCon says it is 0.5.0");
 //! assert_eq!(broken.at.to_string(), "/events/0/party", "a JSON pointer to the member");
+//! ```
+//!
+//! A vCon with no `vcon` member is refused unless the caller allows it:
+//!
+//! ```
+//! use std::collections::BTreeSet;
+//!
+//! use serde_json::{Value, json};
+//! use vcon::rules::{Allow, Version, check, check_allowing};
+//!
+//! let vcon = json!({
+//!     "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+//!     "created_at": "2026-10-23T12:00:00Z",
+//!     "parties": [{"name": "Alice", "validation": "none"}]
+//! });
+//! let Value::Object(vcon) = vcon else { unreachable!() };
+//! let none = BTreeSet::new();
+//! assert_eq!(check(&vcon, &none).expect_err("no vcon").rule, "4.1.1-present", "refused");
+//! let allow = Allow::default().with_unversioned(true);
+//! let taken = check_allowing(&vcon, &none, allow).expect("allowed");
+//! assert_eq!(taken.version, Version::V0_4_0, "it keeps the rules of 0.4.0");
 //! ```
 
 use std::collections::BTreeSet;
@@ -259,7 +287,7 @@ impl Kind {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Kind::Version => "The vcon member is neither 0.4.0 nor 0.5.0",
+            Kind::Version => "The vcon member is missing, or is neither 0.4.0 nor 0.5.0",
             Kind::MissingUuid => "The vCon has no uuid",
             Kind::BadUuid => "The uuid is not in RFC 9562 text form",
             Kind::BadCritical => "critical or must_support is not a list of names",
@@ -511,8 +539,64 @@ impl fmt::Debug for Rule {
 }
 
 /// The id of the rule that requires the `vcon` member. A vCon without the
-/// member is held to every other rule of both versions.
+/// member, where the caller allows one, is held to every other rule of
+/// both versions.
 const VERSION_PRESENT: &str = "4.1.1-present";
+
+/// The ids of the rules on a member no draft defines, which
+/// [`Allow::unlisted_members`] relaxes.
+const UNLISTED: [&str; 2] = ["4.1.3-members", "2.5-member-name"];
+
+/// The rules of core-05 a caller may relax, each for producers written
+/// before the rule was checked. A relaxed rule is not refused; a vCon that
+/// breaks it is given a warning for it instead. [`Allow::default`] relaxes
+/// none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Allow {
+    /// A vCon with no `vcon` member (rule `4.1.1-present`) is taken when it
+    /// keeps the rules of 0.5.0 or of 0.4.0.
+    pub unversioned: bool,
+    /// A member no draft defines is taken while `extensions` lists no
+    /// extension (rule `4.1.3-members`), and whatever its name (rule
+    /// `2.5-member-name`).
+    pub unlisted_members: bool,
+}
+
+impl Allow {
+    /// These, with [`Allow::unversioned`] set to `on`.
+    #[must_use]
+    pub const fn with_unversioned(mut self, on: bool) -> Allow {
+        self.unversioned = on;
+        self
+    }
+
+    /// These, with [`Allow::unlisted_members`] set to `on`.
+    #[must_use]
+    pub const fn with_unlisted_members(mut self, on: bool) -> Allow {
+        self.unlisted_members = on;
+        self
+    }
+
+    /// Whether the rule `id` is relaxed.
+    fn relaxes(self, id: &str) -> bool {
+        (self.unversioned && id == VERSION_PRESENT)
+            || (self.unlisted_members && UNLISTED.contains(&id))
+    }
+}
+
+/// What [`check_allowing`] answers for a vCon it takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Checked {
+    /// The version whose rules the vCon keeps.
+    pub version: Version,
+    /// What the vCon leaves out of what its draft asks with SHOULD
+    /// ([`advice`]), and each rule it breaks that the caller relaxed, in
+    /// the order of [`rules`] and then of [`advice`]. Each names the first
+    /// place the vCon breaks it.
+    pub warnings: Vec<Violation>,
+}
 
 /// The rules of `version`, in the order of its draft. The first one a vCon
 /// breaks is the one [`check`] answers with.
@@ -522,6 +606,56 @@ pub fn rules(version: Version) -> &'static [Rule] {
         Version::V0_4_0 => core04::RULES,
         Version::V0_5_0 => core05::RULES,
     }
+}
+
+/// What the draft of `version` asks of an unsigned vCon with SHOULD or
+/// SHOULD NOT, one [`Rule`] for each statement that can be judged from the
+/// vCon alone. A vCon that leaves one out is taken; [`check_allowing`]
+/// gives it a warning. Core-04 is superseded, so none of its own is
+/// listed.
+#[must_use]
+pub fn advice(version: Version) -> &'static [Rule] {
+    match version {
+        Version::V0_4_0 => &[],
+        Version::V0_5_0 => core05::ADVICE,
+    }
+}
+
+/// What the rule or the advice `id` of `version` says, in one sentence:
+/// from [`rules`], from [`advice`], or from what the draft asks of the
+/// headers of a signed or encrypted vCon and of a gzipped one with SHOULD.
+#[must_use]
+pub fn stated(version: Version, id: &str) -> Option<&'static str> {
+    rules(version)
+        .iter()
+        .chain(advice(version))
+        .find(|rule| rule.id == id)
+        .map(Rule::text)
+        .or_else(|| {
+            crate::jose::ADVICE
+                .iter()
+                .find(|(advice, _)| *advice == id)
+                .map(|(_, text)| *text)
+        })
+}
+
+/// Every advice of `version` ([`advice`]) that `vcon` does not follow,
+/// each at the first place it is not followed, for a reader that supports
+/// the extensions `supported`.
+#[must_use]
+pub fn advise(
+    vcon: &Map<String, Value>,
+    version: Version,
+    supported: &BTreeSet<String>,
+) -> Vec<Violation> {
+    let vcon = Vcon {
+        top: vcon,
+        supported,
+    };
+    advice(version)
+        .iter()
+        .filter_map(|rule| rule.broken(&vcon, version))
+        .collect()
 }
 
 /// Every rule of `version` that `vcon` breaks, in the order of [`rules`],
@@ -543,13 +677,24 @@ pub fn violations(
         .collect()
 }
 
-/// The first rule of `version` that `vcon` breaks, leaving out the rule
-/// that requires `vcon` when `declared` is false.
-fn first(vcon: &Vcon<'_>, version: Version, declared: bool) -> Option<Violation> {
+/// The first rule of `version` that `vcon` breaks, leaving out the rules
+/// `allow` relaxes.
+fn first(vcon: &Vcon<'_>, version: Version, allow: Allow) -> Option<Violation> {
     rules(version)
         .iter()
-        .filter(|rule| declared || rule.id != VERSION_PRESENT)
+        .filter(|rule| !allow.relaxes(rule.id))
         .find_map(|rule| rule.broken(vcon, version))
+}
+
+/// The warnings of a vCon taken as `version`: the relaxed rules it breaks,
+/// then the advice it does not follow.
+fn warnings_of(vcon: &Vcon<'_>, version: Version, allow: Allow) -> Vec<Violation> {
+    rules(version)
+        .iter()
+        .filter(|rule| allow.relaxes(rule.id))
+        .chain(advice(version))
+        .filter_map(|rule| rule.broken(vcon, version))
+        .collect()
 }
 
 /// The top-level members only 0.5.0 defines. One of them in a vCon that
@@ -563,22 +708,37 @@ const ONLY_IN_0_5_0: [&str; 5] = [
 ];
 
 /// Holds an unsigned vCon to the rules of the version its `vcon` member
-/// names, for a reader that supports the extensions `supported`, and
-/// answers which version's rules it keeps.
-///
-/// A vCon with no `vcon` member is taken when it keeps the rules of either
-/// version; it is held to 0.4.0 first, so `Ok(Version::V0_4_0)` is the
-/// answer for one that keeps both.
+/// names, for a reader that supports the extensions `supported`, relaxing
+/// none ([`Allow::default`]), and answers which version's rules it keeps.
 ///
 /// # Errors
 ///
 /// The first rule, in the order of [`rules`], that the vCon breaks. A
-/// `vcon` member that is neither `"0.4.0"` nor `"0.5.0"` breaks rule
-/// `4.1.1-value` of 0.5.0.
+/// vCon with no `vcon` member breaks rule `4.1.1-present` of 0.5.0, and
+/// one whose `vcon` is neither `"0.4.0"` nor `"0.5.0"` rule `4.1.1-value`.
 pub fn check(
     vcon: &Map<String, Value>,
     supported: &BTreeSet<String>,
 ) -> Result<Version, Violation> {
+    check_allowing(vcon, supported, Allow::default()).map(|checked| checked.version)
+}
+
+/// [`check`], relaxing the rules `allow` names, and answering with the
+/// version the vCon keeps and its warnings ([`Checked`]).
+///
+/// A vCon with no `vcon` member, where `allow` takes one, is taken when it
+/// keeps the rules of either version; it is held to 0.4.0 first, so
+/// version 0.4.0 is the answer for one that keeps both.
+///
+/// # Errors
+///
+/// The first rule that `allow` does not relax, in the order of [`rules`],
+/// that the vCon breaks.
+pub fn check_allowing(
+    vcon: &Map<String, Value>,
+    supported: &BTreeSet<String>,
+    allow: Allow,
+) -> Result<Checked, Violation> {
     let declared = match vcon.get("vcon") {
         None => None,
         Some(Value::String(version)) if version == Version::V0_4_0.as_str() => {
@@ -591,40 +751,59 @@ pub fn check(
         top: vcon,
         supported,
     };
-    match declared {
-        Some(version) => first(&vcon, version, true).map_or(Ok(version), Err),
-        None => {
-            let Some(as_0_4_0) = first(&vcon, Version::V0_4_0, false) else {
-                return Ok(Version::V0_4_0);
-            };
-            let Some(as_0_5_0) = first(&vcon, Version::V0_5_0, false) else {
-                return Ok(Version::V0_5_0);
-            };
-            if ONLY_IN_0_5_0.iter().any(|name| vcon.has(name)) {
-                Err(as_0_5_0)
-            } else {
-                Err(as_0_4_0)
-            }
+    let version = match declared {
+        Some(version) => match first(&vcon, version, allow) {
+            Some(broken) => return Err(broken),
+            None => version,
+        },
+        None if !allow.unversioned => {
+            return Err(Violation {
+                rule: VERSION_PRESENT,
+                version: Version::V0_5_0,
+                kind: Kind::Version,
+                at: Location::top("vcon"),
+            });
         }
-    }
+        None => match (
+            first(&vcon, Version::V0_4_0, allow),
+            first(&vcon, Version::V0_5_0, allow),
+        ) {
+            (None, _) => Version::V0_4_0,
+            (Some(_), None) => Version::V0_5_0,
+            (Some(as_0_4_0), Some(as_0_5_0)) => {
+                return Err(if ONLY_IN_0_5_0.iter().any(|name| vcon.has(name)) {
+                    as_0_5_0
+                } else {
+                    as_0_4_0
+                });
+            }
+        },
+    };
+    Ok(Checked {
+        version,
+        warnings: warnings_of(&vcon, version, allow),
+    })
 }
 
-/// Whether a vCon that names no version keeps every rule of `version`, for
-/// a reader that supports the extensions `supported`.
+/// Whether a vCon that names no version keeps every rule of `version` that
+/// `allow` does not relax, for a reader that supports the extensions
+/// `supported`.
 pub(crate) fn keeps(
     vcon: &Map<String, Value>,
     supported: &BTreeSet<String>,
     version: Version,
+    allow: Allow,
 ) -> bool {
     let vcon = Vcon {
         top: vcon,
         supported,
     };
-    first(&vcon, version, false).is_none()
+    first(&vcon, version, allow).is_none()
 }
 
-/// The uuid of an unsigned vCon that keeps the rules of its version
-/// ([`check`]), for `inspect`.
+/// The uuid of an unsigned vCon that keeps the rules of its version that
+/// `allow` does not relax ([`check_allowing`]), and what that answers, for
+/// `inspect`.
 ///
 /// # Errors
 ///
@@ -636,23 +815,35 @@ pub(crate) fn keeps(
 pub(crate) fn accept(
     vcon: &Map<String, Value>,
     supported: &BTreeSet<String>,
-) -> Result<Uuid, Rejection> {
-    if let Err(broken) = check(vcon, supported) {
-        return Err(match broken.kind {
-            Kind::MissingUuid => Rejection::MissingUuid,
-            Kind::BadUuid => Rejection::BadUuid,
-            Kind::MissingCreatedAt => Rejection::MissingCreatedAt,
-            // The names of the unsupported extensions are part of the
-            // refusal; `check_critical` lists them.
-            Kind::BadCritical | Kind::UnsupportedExtension => check_critical(vcon, supported)
-                .err()
-                .unwrap_or(Rejection::BadCritical),
-            _ => Rejection::Rule(broken),
-        });
-    }
-    match vcon.get("uuid") {
-        Some(Value::String(text)) => parse_uuid_text(text),
-        Some(_) => Err(Rejection::BadUuid),
-        None => Err(Rejection::MissingUuid),
+    allow: Allow,
+) -> Result<(Uuid, Checked), Rejection> {
+    let checked = match check_allowing(vcon, supported, allow) {
+        Ok(checked) => checked,
+        Err(broken) => return Err(accept_refusal(vcon, supported, broken)),
+    };
+    let uuid = match vcon.get("uuid") {
+        Some(Value::String(text)) => parse_uuid_text(text)?,
+        Some(_) => return Err(Rejection::BadUuid),
+        None => return Err(Rejection::MissingUuid),
+    };
+    Ok((uuid, checked))
+}
+
+/// The refusal `accept` gives for the rule `broken`.
+fn accept_refusal(
+    vcon: &Map<String, Value>,
+    supported: &BTreeSet<String>,
+    broken: Violation,
+) -> Rejection {
+    match broken.kind {
+        Kind::MissingUuid => Rejection::MissingUuid,
+        Kind::BadUuid => Rejection::BadUuid,
+        Kind::MissingCreatedAt => Rejection::MissingCreatedAt,
+        // The names of the unsupported extensions are part of the
+        // refusal; `check_critical` lists them.
+        Kind::BadCritical | Kind::UnsupportedExtension => check_critical(vcon, supported)
+            .err()
+            .unwrap_or(Rejection::BadCritical),
+        _ => Rejection::Rule(broken),
     }
 }

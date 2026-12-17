@@ -79,7 +79,7 @@ export const nothingStored = {
 
 /** A small unsigned vCon with this uuid and subject, as bytes. */
 export function vcon(uuid, subject) {
-  const body = { uuid, created_at: "2026-10-23T12:00:00Z", subject, parties: [] };
+  const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", subject, parties: [] };
   return Buffer.from(JSON.stringify(body));
 }
 

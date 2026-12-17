@@ -84,7 +84,13 @@ function expect(holds: boolean, what: string): void {
 }
 
 function encode(uuid: string, subject: string): string {
-  return JSON.stringify({ created_at: "2026-10-25T12:00:00Z", parties: [], subject, uuid });
+  return JSON.stringify({
+    created_at: "2026-10-25T12:00:00Z",
+    parties: [],
+    subject,
+    uuid,
+    vcon: "0.5.0",
+  });
 }
 
 async function main(): Promise<void> {

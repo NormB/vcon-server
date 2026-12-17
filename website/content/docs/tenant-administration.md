@@ -71,7 +71,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 ```
 
 ```text
-{"analysis_sources":"off","consent_required":false,"encrypted_vcons":"auto","live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"voice_metadata":"off"}
+{"analysis_sources":"off","consent_required":false,"encrypted_vcons":"auto","live_retention":"off","masking.auditor":true,"masking.legal":true,"masking.producer":true,"masking.reader":true,"masking.records":true,"masking.tenant-admin":true,"session.absolute_seconds":28800,"session.idle_seconds":900,"unlisted_members":"refuse","unversioned_vcons":"refuse","voice_metadata":"off"}
 ```
 
 | Setting | Value | While unset | Meaning |
@@ -84,6 +84,8 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `live_retention` | `off`, or a period such as `7y`, `18m` or `90d` | `off` | whether the purge sweep expires a live vCon that has not been renewed for that period |
 | `voice_metadata` | `off` or `require` | `off` | whether storing a vCon needs each audio `recording` dialog to carry the codec and sampling rate of the [voice signal convention](@/docs/voice-signal.md) |
 | `encrypted_vcons` | `auto`, `accept` or `refuse` | `auto` | whether an [encrypted vCon](@/docs/storing-vcons.md#encrypted-vcons), which the server cannot read or check, is stored |
+| `unversioned_vcons` | `refuse` or `accept` | `refuse` | whether a vCon with no `vcon` member, which the drafts require, is stored when it keeps the rules of draft -05 or -04, with a warning; for producers written before the member was checked |
+| `unlisted_members` | `refuse` or `accept` | `refuse` | whether a 0.5.0 vCon with a [member no draft defines](@/docs/storing-vcons.md#members-no-draft-defines) is stored while `extensions` lists no extension, or whatever the member's name, with a warning |
 
 `session.idle_seconds` is never above `session.absolute_seconds`.
 
@@ -449,7 +451,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   setting outside the table above, gives a masking setting something other
   than `true` or `false`, `analysis_sources` or `voice_metadata` something
   other than `off` or `require`, `encrypted_vcons` something other than
-  `auto`, `accept` or `refuse`, `live_retention` something other than `off`
+  `auto`, `accept` or `refuse`, `unversioned_vcons` or `unlisted_members`
+  something other than `refuse` or `accept`, `live_retention` something other than `off`
   or a period of `1` or more followed by `y`, `m` or `d`, gives a limit
   outside its bounds, or would leave
   `session.idle_seconds` above `session.absolute_seconds`. To raise both

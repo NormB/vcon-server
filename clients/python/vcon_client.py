@@ -88,6 +88,7 @@ def main():
         "parties": [],
         "subject": "client example",
         "uuid": vcon_uuid,
+        "vcon": "0.5.0",
     }
     vcon = encode(document)
 

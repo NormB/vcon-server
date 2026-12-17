@@ -14,6 +14,7 @@
 //!     form: vcon::Form::Unsigned,
 //!     gzip: false,
 //!     uuid: "01a07da8-c2bb-83e5-b9a2-279e0d16bc46".parse().unwrap(),
+//!     warnings: Vec::new(),
 //! };
 //! ```
 //!
@@ -47,7 +48,7 @@ use std::collections::BTreeSet;
 
 use uuid::Uuid;
 
-use crate::rules::Violation;
+use crate::rules::{Allow, Kind, Location, Version, Violation};
 use crate::{Form, analysis, form, gzip, identity, jose, json, rules, signed, voice};
 
 /// The most signed (JWS) layers a body may have, counting from the body to
@@ -83,7 +84,7 @@ impl Limits {
 }
 
 /// What a received vCon is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// Its form.
@@ -93,6 +94,11 @@ pub struct Inspection {
     /// Its uuid: from the vCon itself, from the innermost signed payload, or
     /// from the unprotected header of an encrypted vCon.
     pub uuid: Uuid,
+    /// What the vCon leaves out of what its draft asks with SHOULD, and the
+    /// rules it breaks that the caller relaxed ([`crate::rules::Checked`]),
+    /// with the advice on the headers of a signed or encrypted 0.5.0 vCon
+    /// and on the media type of a gzipped one. None is a refusal.
+    pub warnings: Vec<Violation>,
 }
 
 /// Reads `body` without changing it. `content_type` is the media type it
@@ -134,6 +140,23 @@ pub fn inspect(
     limits: &Limits,
     supported: &BTreeSet<String>,
 ) -> Result<Inspection, Rejection> {
+    inspect_allowing(body, content_type, limits, supported, Allow::default())
+}
+
+/// [`inspect`], relaxing the rules of core-05 that `allow` names
+/// ([`crate::rules::check_allowing`]): a vCon that breaks only those is
+/// taken, with a warning for each.
+///
+/// # Errors
+///
+/// As [`inspect`], but for the rules `allow` relaxes.
+pub fn inspect_allowing(
+    body: &[u8],
+    content_type: Option<&str>,
+    limits: &Limits,
+    supported: &BTreeSet<String>,
+    allow: Allow,
+) -> Result<Inspection, Rejection> {
     let (inflated, gzip) = gzip::inflate(body, content_type, limits.inflated)?;
     let mut budget = limits.inflated;
     if gzip {
@@ -141,15 +164,40 @@ pub fn inspect(
     }
     let object = json::parse_object(&inflated)?;
     let form = form::form_of(&object)?;
-    let uuid = match form {
-        Form::Unsigned => rules::accept(&object, supported)?,
-        Form::Signed => signed::signed_identity(&object, &mut budget, supported)?,
+    let (uuid, version, mut warnings) = match form {
+        Form::Unsigned => {
+            let (uuid, checked) = rules::accept(&object, supported, allow)?;
+            (uuid, checked.version, checked.warnings)
+        }
+        Form::Signed => signed::signed_identity(&object, &mut budget, supported, allow)?,
         Form::Encrypted => {
             jose::check_encrypted(&object)?;
-            identity::encrypted_identity(&object)?
+            let uuid = identity::encrypted_identity(&object)?;
+            let mut warnings = Vec::new();
+            jose::encrypted_advice(&object, &mut warnings);
+            (uuid, Version::V0_5_0, warnings)
         }
     };
-    Ok(Inspection { form, gzip, uuid })
+    let labelled = content_type.is_some_and(|given| {
+        given
+            .split(';')
+            .next()
+            .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/vcon+gzip"))
+    });
+    if gzip && content_type.is_some() && !labelled && version == Version::V0_5_0 {
+        jose::note(
+            &mut warnings,
+            "6.4-should-gzip-type",
+            Kind::Content,
+            Location::default(),
+        );
+    }
+    Ok(Inspection {
+        form,
+        gzip,
+        uuid,
+        warnings,
+    })
 }
 
 pub use crate::redacted::{Piece, RedactedStrings, Redaction};
@@ -400,7 +448,7 @@ mod tests {
     }
 
     fn unsigned() -> Value {
-        json!({"uuid": ID, "created_at": "2026-10-23T00:00:00Z", "parties": []})
+        json!({"vcon": "0.4.0", "uuid": ID, "created_at": "2026-10-23T00:00:00Z", "parties": []})
     }
 
     fn run(body: &[u8]) -> Result<(Form, bool, Uuid), Rejection> {
@@ -425,14 +473,21 @@ mod tests {
                 br#"{"payload": "", "signatures": [], "ciphertext": "", "recipients": []}"#.to_vec()
             }
             Rejection::NoForm => b"{}".to_vec(),
-            Rejection::MissingUuid => br#"{"parties": []}"#.to_vec(),
-            Rejection::BadUuid => br#"{"uuid": "x", "parties": []}"#.to_vec(),
+            Rejection::MissingUuid => br#"{"vcon": "0.5.0", "parties": []}"#.to_vec(),
+            Rejection::BadUuid => br#"{"vcon": "0.5.0", "uuid": "x", "parties": []}"#.to_vec(),
             Rejection::MissingCreatedAt => {
-                format!(r#"{{"uuid": "{ID}", "parties": []}}"#).into_bytes()
+                format!(r#"{{"vcon": "0.5.0", "uuid": "{ID}", "parties": []}}"#).into_bytes()
             }
             Rejection::BadPayload => jws("%", &json!({"alg": "RS256", "x5c": ["Yw=="]})),
             Rejection::UuidMismatch => jws(
-                &b64(unsigned().to_string().as_bytes()),
+                &b64(json!({
+                    "vcon": "0.5.0",
+                    "uuid": ID,
+                    "created_at": "2026-10-23T00:00:00Z",
+                    "parties": []
+                })
+                .to_string()
+                .as_bytes()),
                 &json!({
                     "alg": "RS256",
                     "x5c": ["Yw=="],

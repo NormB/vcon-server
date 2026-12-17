@@ -70,6 +70,14 @@ pub(super) static RULES: &[Rule] = &[
         c::must_support,
     ),
     Rule::new(
+        "4.1.3-names",
+        Kind::Extensions,
+        "Each name in extensions and in critical is a token of RFC 9110, and no two names \
+         in extensions are the same but for case. Stricter reading of section 7.4.1, by \
+         which no two registered names are the same but for case.",
+        c::extension_names,
+    ),
+    Rule::new(
         "4.1.3-critical-subset",
         Kind::Extensions,
         "Every name in critical is also in extensions.",
@@ -544,6 +552,16 @@ pub(super) static RULES: &[Rule] = &[
         |v| c::type_has(v, "incomplete", "disposition"),
     ),
     Rule::new(
+        "4.5-consultation",
+        Kind::Dialog,
+        "A placeholder dialog of a consultative call is a recording or an incomplete \
+         dialog: one with no content in the session a consultation-start or \
+         consultative-transfer event names in consultation. Stricter reading: a dialog \
+         with no body and no url is a placeholder; the empty Dialog Object holds a place \
+         and is taken.",
+        c::consultation_placeholders,
+    ),
+    Rule::new(
         "4.5.9-session-id",
         Kind::Dialog,
         "A dialog's session_id is a SessionId, or an array that follows the dialog's \
@@ -586,6 +604,13 @@ pub(super) static RULES: &[Rule] = &[
                 &["filename", "application", "message_id", "disposition"],
             )
         },
+    ),
+    Rule::new(
+        "4.6.2-start",
+        Kind::Attachment,
+        "An attachment has start: the member has no \"(optional)\" mark, and the schema \
+         of section 8.2 requires it.",
+        |v| c::each_has(v, "attachments", "start"),
     ),
     Rule::new(
         "4.6.2-date",
@@ -666,6 +691,13 @@ pub(super) static RULES: &[Rule] = &[
         c::analysis_no_self,
     ),
     Rule::new(
+        "4.7.1-type",
+        Kind::Analysis,
+        "An analysis has a string type: the member has no \"(optional)\" mark, and the \
+         schema of section 8.2 requires it.",
+        |v| c::each_has_str(v, "analysis", "type"),
+    ),
+    Rule::new(
         "4.7.8-vendor",
         Kind::Analysis,
         "An analysis has a string vendor.",
@@ -741,5 +773,217 @@ pub(super) static RULES: &[Rule] = &[
          bytes under base64url, of its text under none. Stricter reading: the draft defines \
          the hash for the file at a url.",
         c::content_hash_inline,
+    ),
+    Rule::new(
+        "4.1.3-members",
+        Kind::Extensions,
+        "extensions names an extension when an object of the vCon has a member no draft \
+         defines, at any level. Stricter reading: the member could be of any extension, so \
+         extensions must list one; which it is cannot be told.",
+        c::members_listed,
+    ),
+    Rule::new(
+        "2.5-member-name",
+        Kind::Extensions,
+        "A member no draft defines has a name with no upper-case letter: snake case, as \
+         opposed to camel case, so never the name of a member of its object but for \
+         case. Sections 2.5 and 7.3.1; a hyphen is taken, as the draft's example in \
+         4.1.16 has one.",
+        c::member_names,
+    ),
+];
+
+/// What core-05 asks of an unsigned vCon with SHOULD and SHOULD NOT, as
+/// far as the vCon alone shows it. A vCon that leaves one out is taken
+/// with a warning.
+pub(super) static ADVICE: &[Rule] = &[
+    Rule::new(
+        "4-should-content",
+        Kind::MemberType,
+        "An unsigned vCon SHOULD contain at least one of parties, dialog, analysis or \
+         attachments.",
+        c::should_content,
+    ),
+    Rule::new(
+        "4.1.2-should-v8",
+        Kind::BadUuid,
+        "The uuid SHOULD be a version 8 UUID.",
+        c::should_uuid_v8,
+    ),
+    Rule::new(
+        "4.1.8-should-uuid",
+        Kind::PriorVersion,
+        "redacted_from SHOULD contain uuid.",
+        |v| c::should_link_uuid(v, "redacted_from"),
+    ),
+    Rule::new(
+        "4.1.9-should-uuid",
+        Kind::PriorVersion,
+        "amended_from SHOULD reference the prior version by its uuid.",
+        |v| c::should_link_uuid(v, "amended_from"),
+    ),
+    Rule::new(
+        "4.2.1-should-start",
+        Kind::Session,
+        "A session's start SHOULD be present.",
+        |v| c::each_has(v, "sessions", "start"),
+    ),
+    Rule::new(
+        "4.2.3-should-parties",
+        Kind::Session,
+        "A session's parties SHOULD be present.",
+        |v| c::each_has(v, "sessions", "parties"),
+    ),
+    Rule::new(
+        "4.2.7-should-dialog",
+        Kind::Dialog,
+        "Every Dialog Object SHOULD be referenced by at least one Session Object; the \
+         empty Dialog Object is not read.",
+        c::should_dialog_in_session,
+    ),
+    Rule::new(
+        "4.3.1-should-roles",
+        Kind::Event,
+        "A transfer event SHOULD reference a Session Object of its own for each role: \
+         sessions, consultation and target_session name three sessions.",
+        c::should_transfer_roles,
+    ),
+    Rule::new(
+        "4.3.1-should-time",
+        Kind::Event,
+        "The time of a channel-contributors event SHOULD be within the start and duration \
+         of its dialog.",
+        c::should_contributors_time,
+    ),
+    Rule::new(
+        "4.3.1-should-not-dialog",
+        Kind::Event,
+        "dialog SHOULD NOT be present in a party, key or transfer event (Tables 2 and 3).",
+        c::should_not_event_dialog,
+    ),
+    Rule::new(
+        "4.4.1-should-tel",
+        Kind::Party,
+        "A party's tel SHOULD be a TEL URL of RFC 3966, with or without tel:.",
+        c::should_tel,
+    ),
+    Rule::new(
+        "4.4.7-should-validation",
+        Kind::Party,
+        "validation SHOULD be provided when name is.",
+        c::should_validation,
+    ),
+    Rule::new(
+        "4.4.11-should-type",
+        Kind::Party,
+        "A party's type SHOULD be person, bot or organization.",
+        |v| c::should_one_of(v, "parties", "type", &["person", "bot", "organization"]),
+    ),
+    Rule::new(
+        "4.5.2-should-start",
+        Kind::Dialog,
+        "A dialog's start SHOULD be present (Table 5).",
+        |v| c::should_dialog_have(v, &["recording", "text", "incomplete"], "start"),
+    ),
+    Rule::new(
+        "4.5.4-should-parties",
+        Kind::Dialog,
+        "A recording or text dialog's parties SHOULD be present.",
+        |v| c::should_dialog_have(v, &["recording", "text"], "parties"),
+    ),
+    Rule::new(
+        "4.5.5-should-mediatype",
+        Kind::Mediatype,
+        "A dialog's mediatype SHOULD be text/plain, audio/x-wav, audio/x-mp3, \
+         audio/x-mp4, audio/ogg, video/x-mp4, video/ogg or multipart/mixed.",
+        c::should_dialog_mediatype,
+    ),
+    Rule::new(
+        "4.5.7-should-content",
+        Kind::Dialog,
+        "A recording or text dialog SHOULD contain body and encoding, or url and \
+         content_hash; in a redacted vCon they may be absent.",
+        c::should_dialog_content,
+    ),
+    Rule::new(
+        "4.5.8-should-not-disposition",
+        Kind::Dialog,
+        "disposition SHOULD NOT be present in a recording or text dialog (Table 5).",
+        |v| c::should_not_dialog_have(v, &["recording", "text"], "disposition"),
+    ),
+    Rule::new(
+        "4.5.9-should-session-id",
+        Kind::Session,
+        "The local and remote of a SessionId SHOULD be session identifiers of RFC 7989, \
+         32 hexadecimal digits, the nil UUID where an end has none.",
+        c::should_session_ids,
+    ),
+    Rule::new(
+        "4.5.12-should-segments",
+        Kind::Dialog,
+        "A recording dialog with content SHOULD have redacted_segments in a redacted vCon.",
+        c::should_segments,
+    ),
+    Rule::new(
+        "4.5.12-should-not-segments",
+        Kind::Dialog,
+        "redacted_segments SHOULD NOT be present in a text dialog (Table 5).",
+        |v| c::should_not_dialog_have(v, &["text"], "redacted_segments"),
+    ),
+    Rule::new(
+        "4.6.8-should-content",
+        Kind::Attachment,
+        "An attachment SHOULD contain body and encoding, or url and content_hash; in a \
+         redacted vCon they may be absent.",
+        |v| c::should_content_of(v, "attachments"),
+    ),
+    Rule::new(
+        "4.7.1-should-type",
+        Kind::Analysis,
+        "An analysis's type SHOULD be report, sentiment, summary, transcript, translation \
+         or tts.",
+        |v| {
+            c::should_one_of(
+                v,
+                "analysis",
+                "type",
+                &[
+                    "report",
+                    "sentiment",
+                    "summary",
+                    "transcript",
+                    "translation",
+                    "tts",
+                ],
+            )
+        },
+    ),
+    Rule::new(
+        "4.7.2-should-scope",
+        Kind::Analysis,
+        "At least one of dialog, sessions, attachment or analysis SHOULD be present in an \
+         analysis.",
+        c::should_analysis_scope,
+    ),
+    Rule::new(
+        "4.7.6-should-mediatype",
+        Kind::Analysis,
+        "mediatype SHOULD be provided for an inline analysis.",
+        c::should_analysis_mediatype,
+    ),
+    Rule::new(
+        "4.7.11-should-content",
+        Kind::Analysis,
+        "An analysis SHOULD contain body and encoding, or url and content_hash; in a \
+         redacted vCon they may be absent.",
+        |v| c::should_content_of(v, "analysis"),
+    ),
+    Rule::new(
+        "4.7.11-should-format",
+        Kind::Analysis,
+        "When mediatype is absent or does not identify the data format (application/json, \
+         text/csv, text/plain, application/octet-stream), schema and product SHOULD, with \
+         vendor, identify it.",
+        c::should_analysis_format,
     ),
 ];

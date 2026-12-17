@@ -166,7 +166,9 @@ async fn the_tenant_listener_tells_a_tenant_key_what_it_may_do() {
 async fn the_tenant_listener_stores_and_reads_a_vcon_for_tenant_keys() {
     let s = server_on(Plane::Tenant).await;
     let token = s.key(&[Scope::Write, Scope::Read]);
-    let body = format!(r#"{{"uuid":"{UUID}","created_at":"2026-10-23T12:00:00Z","parties":[]}}"#);
+    let body = format!(
+        r#"{{"vcon": "0.4.0", "uuid":"{UUID}","created_at":"2026-10-23T12:00:00Z","parties":[]}}"#
+    );
     let stored = s
         .client()
         .post(s.url("/vcons"))
@@ -488,7 +490,9 @@ async fn a_refused_tenant_key_reads_no_vcon() {
 async fn a_refused_tenant_key_stores_no_vcon() {
     let s = server_on(Plane::Operator).await;
     let token = s.key(&[Scope::Write]);
-    let body = format!(r#"{{"uuid":"{UUID}","created_at":"2026-10-23T12:00:00Z","parties":[]}}"#);
+    let body = format!(
+        r#"{{"vcon": "0.4.0", "uuid":"{UUID}","created_at":"2026-10-23T12:00:00Z","parties":[]}}"#
+    );
     let answer = s
         .client()
         .post(s.url("/vcons"))

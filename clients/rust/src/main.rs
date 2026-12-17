@@ -144,6 +144,7 @@ fn encode(uuid: &str, subject: &str) -> Vec<u8> {
         "parties": [],
         "subject": subject,
         "uuid": uuid,
+        "vcon": "0.5.0",
     })
     .to_string()
     .into_bytes()

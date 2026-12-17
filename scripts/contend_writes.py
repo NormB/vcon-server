@@ -61,6 +61,7 @@ def body(uuid, n):
             ],
             "subject": f"contention harness write {n}",
             "uuid": uuid,
+            "vcon": "0.4.0",
         },
         sort_keys=True,
     ).encode()

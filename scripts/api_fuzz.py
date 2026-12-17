@@ -237,6 +237,7 @@ def seed_vcon(uuid: str, marker: str) -> bytes:
             ],
             "subject": f"api fuzz {marker}",
             "uuid": uuid,
+            "vcon": "0.4.0",
         }
     ).encode()
 

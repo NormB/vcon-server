@@ -56,6 +56,7 @@ let limits = Limits::new(1 << 20);
 let supported = BTreeSet::new();
 
 let body = br#"{
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
   "parties": []
@@ -65,13 +66,17 @@ let found = inspect(body, Some("application/vcon"), &limits, &supported)
 assert_eq!(found.form, Form::Unsigned);
 assert!(!found.gzip);
 assert_eq!(found.uuid.to_string(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
+// It leaves out nothing the draft asks for with SHOULD.
+assert!(found.warnings.is_empty());
 
 // A vCon that needs an extension the caller does not support is refused,
 // with the names it lists.
 let needs = br#"{
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2026-10-23T00:00:00Z",
   "parties": [],
+  "extensions": ["example-extension"],
   "critical": ["example-extension"]
 }"#;
 assert_eq!(
@@ -91,11 +96,12 @@ syntax version: `"0.5.0"` is
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
 and `"0.4.0"` is
 [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/).
-A vCon with no `vcon` member is taken when it keeps the rules of either,
-and any other value is refused. This is so from 0.5.0:
-0.4.27 checks the form, `uuid`, `created_at` and `critical` only.
+A vCon with no `vcon` member is refused, rule `4.1.1-present`, and any
+other value is refused. This is so from 0.6.0; 0.5.0 took a vCon with no
+`vcon` member when it kept the rules of either, and 0.4.27 checks the
+form, `uuid`, `created_at` and `critical` only.
 
-`vcon::rules` holds the rules: 115 of core-05 and 68 of core-04.
+`vcon::rules` holds the rules: 121 of core-05 and 70 of core-04.
 `rules::rules(version)` lists them in the order of the draft. Each has an
 id, which is the section of the draft that states it and a word, such as
 `4.3.8-button`; the kind of fault it finds; and a sentence that says what
@@ -108,20 +114,38 @@ member that is wrong or missing, such as `/events/0/button`.
 it had before keep their names: `MissingUuid`, `BadUuid`,
 `MissingCreatedAt`, `BadCritical` and `UnsupportedCritical`.
 
-Of the 115 rules of core-05, 113 have the ids of the
+Of the 121 rules of core-05, 113 have the ids of the
 [Lean model](@/docs/formal-model.md), which states them apart from this
-code, and a test compares the two on about 6,900 vCons. The other two are
-on `must_support`, the name `critical` had before 0.4.0, which core-05 does
-not have and the reader still reads. A second set of vectors compares
-`migrate::to_0_5_0` with the model's migration.
+code, and a test compares the two on about 6,900 vCons. Two of the other
+eight are on `must_support`, the name `critical` had before 0.4.0, which
+core-05 does not have and the reader still reads; the model's page names
+the rest. A second set of vectors compares `migrate::to_0_5_0` with the
+model's migration.
+
+### Relaxed rules and warnings
+
+`read::inspect_allowing` is `inspect` with an `Allow`, the rules its
+caller relaxes: `Allow::default().with_unversioned(true)` takes a vCon
+with no `vcon` member when it keeps the rules of either draft, and
+`with_unlisted_members(true)` takes a 0.5.0 vCon with a member no draft
+defines that `extensions` does not account for (`4.1.3-members`,
+`2.5-member-name`). `rules::check_allowing` does the same on a parsed
+vCon. A relaxed rule that is broken becomes a warning, never a refusal.
+
+`Inspection::warnings` lists, as `Violation`s, the relaxed rules a vCon
+breaks and what core-05 asks with SHOULD or SHOULD NOT that it does not
+do: `rules::advice(version)` lists those rules, and `rules::stated(version,
+id)` finds the sentence of any rule or advice by id. A vCon of 0.4.0 has
+no advice, since core-05 replaced its draft. From 0.6.0.
 
 Where a draft can be read in two ways, the stricter reading is taken, and
 the rule's sentence says so. The ones a producer is most likely to meet:
 
 - A body with the members of more than one form is refused, and `uuid`
   alone marks no form.
-- A member with no "(optional)" mark is required: `vcon` in a vCon that
-  names a version, `type` in `redacted_from` and in a session reference.
+- A member with no "(optional)" mark is required: `vcon`, `type` in
+  `redacted_from` and in a session reference, an attachment's `start` and
+  an analysis's `type`.
 - In a vCon that says `"0.5.0"`, a name that core-05 removed or renamed is
   refused: `redacted`, `amended`, a `transfer` or `recording-set` dialog,
   `party_history` and `originator` in a dialog. The reserved `group` is

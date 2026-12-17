@@ -83,6 +83,11 @@ impl Tenants {
             if encrypted != EncryptedVcons::Auto {
                 table.entry(tenant).or_default().encrypted_vcons = encrypted;
             }
+            // Damage relaxes no rule.
+            let allow = stored.map(|settings| settings.allow()).unwrap_or_default();
+            if allow != vcon::rules::Allow::default() {
+                table.entry(tenant).or_default().allow = allow;
+            }
         }
         Ok(table)
     }

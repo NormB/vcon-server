@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use super::{Kind, Location, Rule, Version, accept, check, checks, rules, violations};
+use super::{
+    Allow, Kind, Location, Rule, Version, accept, check, check_allowing, checks, rules, violations,
+};
 use crate::read::Rejection;
 
 const ID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -111,12 +113,16 @@ fn dialog(dialog: Value) -> Value {
 }
 
 fn analysis(more: Value) -> Value {
-    let mut analysis = object(json!({"vendor": "Example"}));
+    let mut analysis = object(json!({"type": "summary", "vendor": "Example"}));
     analysis.extend(object(more));
     json!({"analysis": [analysis]})
 }
 
+/// One attachment with the members of `attachment`, sent at `T` unless
+/// it says when.
 fn attachment(attachment: Value) -> Value {
+    let mut attachment = object(attachment);
+    attachment.entry("start").or_insert(json!(T));
     json!({"attachments": [attachment]})
 }
 
@@ -141,6 +147,16 @@ fn shared(version: Version) -> Vec<(&'static str, &'static str, Value)> {
         Value::Object(patch)
     };
     vec![
+        (
+            id("4.6.2-start", "4.4.2-start"),
+            "/attachments/0/start",
+            json!({"attachments": [{"party": 0, "dialog": 0}]}),
+        ),
+        (
+            id("4.7.1-type", "4.5.1-type"),
+            "/analysis/0/type",
+            json!({"analysis": [{"vendor": "Example", "dialog": 0}]}),
+        ),
         ("4.1.1-present", "/vcon", json!({"vcon": ABSENT})),
         ("4.1.1-value", "/vcon", json!({"vcon": "0.6.0"})),
         ("4.1.2-present", "/uuid", json!({"uuid": ABSENT})),
@@ -391,6 +407,48 @@ fn only_0_5_0() -> Vec<(&'static str, &'static str, Value)> {
             "4.1.3-critical-subset",
             "/critical/0",
             json!({"critical": ["x-supported"]}),
+        ),
+        (
+            "4.1.3-names",
+            "/extensions/1",
+            json!({"extensions": ["x-one", "X-ONE"]}),
+        ),
+        (
+            "4.1.3-names",
+            "/critical/0",
+            json!({"critical": ["no spaces"], "extensions": ["fine"]}),
+        ),
+        (
+            "4.5-consultation",
+            "/dialog/1/type",
+            json!({
+                "sessions": [{"parties": [0, 1]}, {"parties": [0, 1], "dialog": [1]}],
+                "dialog": [
+                    {"type": "recording", "start": T, "parties": [0, 1], "url": URL,
+                     "content_hash": HASH},
+                    {"type": "text"}
+                ],
+                "events": [{
+                    "type": "consultation-start", "time": T, "sessions": 0, "party": 0,
+                    "transferee": 1, "transfer_target": 1, "consultation": 1
+                }]
+            }),
+        ),
+        ("4.1.3-members", "", json!({"x_custom": 1})),
+        (
+            "4.1.3-members",
+            "/sessions/0/session_id",
+            json!({"sessions": [{"parties": [0, 1], "session_id": {"local": "a", "x": 1}}]}),
+        ),
+        (
+            "2.5-member-name",
+            "/parties/0",
+            json!({"extensions": ["x"], "parties": [{"name": "Alice", "Name": "A"}, {}]}),
+        ),
+        (
+            "2.5-member-name",
+            "",
+            json!({"extensions": ["x"], "xCustom": 1}),
         ),
         ("4.1.8-renamed", "/redacted", json!({"redacted": {}})),
         ("4.1.9-renamed", "/amended", json!({"amended": {}})),
@@ -940,7 +998,7 @@ fn redacted_strings_are_held_to_their_shape_and_references_to_nothing() {
         (json!([]), "no entry, and __REDACTED_REF_1 is what was said"),
         (json!([{"ref": 1}]), "Account __REDACTED_REF_1"),
         (
-            json!([{"ref": 99999, "type": "x-example", "orig": "293827344", "x-more": 7}]),
+            json!([{"ref": 99999, "type": "x-example", "orig": "293827344"}]),
             "__REDACTED_REF_99999 in the middle, __REDACTED_REF_3 with no entry",
         ),
         (
@@ -1106,10 +1164,29 @@ fn a_redacted_segment_has_its_two_times_and_names_parties_there_are() {
 }
 
 #[test]
-fn a_vcon_that_names_no_version_is_taken_when_it_keeps_either() {
+fn a_vcon_that_names_no_version_is_refused_unless_allowed_and_then_taken_when_it_keeps_either() {
     let without = |mut vcon: Value| {
         object_mut(&mut vcon).remove("vcon");
         vcon
+    };
+    assert_eq!(
+        check(&object(without(legacy())), &supported()).map_err(|broken| broken.rule),
+        Err("4.1.1-present"),
+        "with no rule relaxed, a vCon with no vcon member is refused"
+    );
+    let checked = |vcon: Value| {
+        let allow = Allow::default().with_unversioned(true);
+        let taken = check_allowing(&object(vcon), &supported(), allow)
+            .map_err(|broken| (broken.rule, broken.version))?;
+        assert!(
+            taken
+                .warnings
+                .iter()
+                .any(|warning| warning.rule == "4.1.1-present"),
+            "a vCon taken without its vcon member has a warning for it: {:?}",
+            taken.warnings
+        );
+        Ok(taken.version)
     };
     assert_eq!(
         checked(without(legacy())),
@@ -1261,7 +1338,7 @@ fn what_writers_in_the_field_send_is_taken() {
     let mut ascii85 = base_0_5_0();
     ascii85["extensions"] = json!(["example"]);
     ascii85["attachments"] = json!([{
-        "party": 0, "session": 0, "mediatype": "application/pdf",
+        "start": T, "party": 0, "session": 0, "mediatype": "application/pdf",
         "body": "87cURD]i,\"Ebo80", "encoding": "example-ascii85"
     }]);
     assert_eq!(
@@ -1316,7 +1393,7 @@ fn a_pointer_is_written_as_rfc_6901_has_it() {
 fn the_refusals_inspect_had_keep_their_names() {
     let accepted = |vcon: Value, supported: &[&str]| {
         let supported = supported.iter().map(|name| (*name).to_owned()).collect();
-        accept(&object(vcon), &supported)
+        accept(&object(vcon), &supported, Allow::default()).map(|(uuid, _)| uuid)
     };
     assert_eq!(
         accepted(base_0_5_0(), &[]),
@@ -1379,4 +1456,242 @@ fn the_refusals_inspect_had_keep_their_names() {
             "any other rule is refused by its id"
         );
     }
+}
+
+/// A 0.5.0 vCon that follows every advice of the draft.
+fn advised() -> Value {
+    json!({
+        "vcon": "0.5.0",
+        "uuid": ID,
+        "created_at": T,
+        "parties": [
+            {"name": "Alice", "validation": "badge", "tel": "+1-555-0100", "type": "person"},
+            {"name": "Bob", "validation": "badge", "tel": "tel:5550101;phone-context=example.com"}
+        ],
+        "sessions": [{"start": T, "parties": [0, 1], "dialog": [0]}],
+        "dialog": [{
+            "type": "recording", "start": T, "duration": 60, "parties": [0, 1],
+            "mediatype": "audio/x-wav", "url": URL, "content_hash": HASH
+        }],
+        "analysis": [{
+            "type": "summary", "dialog": 0, "vendor": "Example", "mediatype": "text/vtt",
+            "body": "WEBVTT", "encoding": "none"
+        }]
+    })
+}
+
+#[test]
+fn every_advice_has_a_vcon_that_does_not_follow_it() {
+    use super::{advice, advise};
+    let none = supported();
+    let base = advised();
+    let found = advise(&object(base.clone()), Version::V0_5_0, &none);
+    assert!(
+        found.is_empty(),
+        "the advised vCon follows every advice: {found:?}"
+    );
+    let recording = |more: Value| {
+        let mut dialog = object(json!({
+            "type": "recording", "start": T, "duration": 60, "parties": [0, 1],
+            "mediatype": "audio/x-wav", "url": URL, "content_hash": HASH
+        }));
+        for (name, value) in object(more) {
+            if value == ABSENT {
+                dialog.remove(&name);
+            } else {
+                dialog.insert(name, value);
+            }
+        }
+        json!({"dialog": [dialog]})
+    };
+    let cases: Vec<(&str, &str, Value)> = vec![
+        (
+            "4-should-content",
+            "",
+            json!({"parties": ABSENT, "dialog": ABSENT, "analysis": ABSENT, "sessions": ABSENT}),
+        ),
+        (
+            "4.1.2-should-v8",
+            "/uuid",
+            json!({"uuid": "01a07da8-c2bb-73e5-b9a2-279e0d16bc46"}),
+        ),
+        (
+            "4.1.8-should-uuid",
+            "/redacted_from/uuid",
+            json!({"redacted_from": {"type": "x"}}),
+        ),
+        (
+            "4.1.9-should-uuid",
+            "/amended_from/uuid",
+            json!({"amended_from": {"url": URL, "content_hash": HASH}}),
+        ),
+        (
+            "4.2.1-should-start",
+            "/sessions/0/start",
+            json!({"sessions": [{"parties": [0, 1], "dialog": [0]}]}),
+        ),
+        (
+            "4.2.3-should-parties",
+            "/sessions/0/parties",
+            json!({"sessions": [{"start": T, "dialog": [0]}]}),
+        ),
+        (
+            "4.2.7-should-dialog",
+            "/dialog/0",
+            json!({"sessions": [{"start": T, "parties": [0, 1]}]}),
+        ),
+        (
+            "4.3.1-should-roles",
+            "/events/0/target_session",
+            json!({"events": [{
+                "type": "blind-transfer", "time": T, "sessions": 0, "party": 0,
+                "transferee": 1, "transfer_target": 1, "target_session": 0
+            }]}),
+        ),
+        (
+            "4.3.1-should-time",
+            "/events/0/time",
+            json!({"events": [{
+                "type": "channel-contributors", "time": "2026-10-23T12:05:00Z", "dialog": 0,
+                "channel": 0, "contributors": 0
+            }]}),
+        ),
+        (
+            "4.3.1-should-not-dialog",
+            "/events/0/dialog",
+            json!({"events": [{
+                "type": "join", "time": T, "sessions": 0, "party": 0, "dialog": 0
+            }]}),
+        ),
+        (
+            "4.4.1-should-tel",
+            "/parties/0/tel",
+            json!({"parties": [{"name": "A", "validation": "v", "tel": "555 0100"}, {}]}),
+        ),
+        (
+            "4.4.7-should-validation",
+            "/parties/0/validation",
+            json!({"parties": [{"name": "A"}, {}]}),
+        ),
+        (
+            "4.4.11-should-type",
+            "/parties/1/type",
+            json!({"parties": [{}, {"type": "robot"}]}),
+        ),
+        (
+            "4.5.2-should-start",
+            "/dialog/0/start",
+            recording(json!({"start": ABSENT})),
+        ),
+        (
+            "4.5.4-should-parties",
+            "/dialog/0/parties",
+            recording(json!({"parties": ABSENT})),
+        ),
+        (
+            "4.5.5-should-mediatype",
+            "/dialog/0/mediatype",
+            recording(json!({"mediatype": "audio/flac"})),
+        ),
+        (
+            "4.5.7-should-content",
+            "/dialog/0/body",
+            recording(json!({"url": ABSENT, "content_hash": ABSENT})),
+        ),
+        (
+            "4.5.8-should-not-disposition",
+            "/dialog/0/disposition",
+            recording(json!({"disposition": "failed"})),
+        ),
+        (
+            "4.5.9-should-session-id",
+            "/dialog/0/session_id",
+            recording(json!({"session_id": {"local": "not-a-session-id"}})),
+        ),
+        (
+            "4.5.12-should-segments",
+            "/dialog/0/redacted_segments",
+            json!({"redacted_from": {"uuid": ID, "type": "x"}}),
+        ),
+        (
+            "4.5.12-should-not-segments",
+            "/dialog/0/redacted_segments",
+            json!({"dialog": [{
+                "type": "text", "start": T, "parties": [0], "mediatype": "text/plain",
+                "body": "hi", "encoding": "none",
+                "redacted_segments": [{"start": T, "end": T}]
+            }]}),
+        ),
+        (
+            "4.6.8-should-content",
+            "/attachments/0/body",
+            json!({"attachments": [{"start": T, "party": 0, "dialog": 0}]}),
+        ),
+        (
+            "4.7.1-should-type",
+            "/analysis/0/type",
+            json!({"analysis": [{"type": "x", "dialog": 0, "vendor": "E", "mediatype": "text/vtt",
+                                 "body": "WEBVTT", "encoding": "none"}]}),
+        ),
+        (
+            "4.7.2-should-scope",
+            "/analysis/0/dialog",
+            json!({"analysis": [{"type": "tts", "vendor": "E", "mediatype": "text/vtt",
+                                 "body": "WEBVTT", "encoding": "none"}]}),
+        ),
+        (
+            "4.7.6-should-mediatype",
+            "/analysis/0/mediatype",
+            json!({"analysis": [{"type": "tts", "dialog": 0, "vendor": "E", "schema": "s",
+                                 "product": "p", "body": "x", "encoding": "none"}]}),
+        ),
+        (
+            "4.7.11-should-content",
+            "/analysis/0/body",
+            json!({"analysis": [{"type": "tts", "dialog": 0, "vendor": "E"}]}),
+        ),
+        (
+            "4.7.11-should-format",
+            "/analysis/0/schema",
+            json!({"analysis": [{"type": "tts", "dialog": 0, "vendor": "E",
+                                 "mediatype": "application/json", "body": {}, "encoding": "json"}]}),
+        ),
+    ];
+    for (rule, pointer, patch) in &cases {
+        let vcon = patched(base.clone(), patch.clone());
+        let found = advise(&vcon, Version::V0_5_0, &none);
+        assert!(
+            found
+                .iter()
+                .any(|warning| warning.rule == *rule && warning.at.to_string() == *pointer),
+            "{patch} does not follow {rule} at {pointer:?}: {found:?}"
+        );
+    }
+    let tested: BTreeSet<&str> = cases.iter().map(|case| case.0).collect();
+    let stated: BTreeSet<&str> = advice(Version::V0_5_0).iter().map(Rule::id).collect();
+    assert_eq!(
+        tested, stated,
+        "every advice of 0.5.0 has a case, and no other"
+    );
+}
+
+#[test]
+fn a_relaxed_rule_is_a_warning_and_advice_never_refuses() {
+    let mut vcon = advised();
+    vcon["x_note"] = json!("kept");
+    vcon["sessions"] = json!([{"parties": [0, 1], "dialog": [0]}]);
+    let strict = check(&object(vcon.clone()), &supported());
+    assert_eq!(
+        strict.map_err(|broken| broken.rule),
+        Err("4.1.3-members"),
+        "a member no draft defines, with no extension listed, is refused"
+    );
+    let allow = Allow::default().with_unlisted_members(true);
+    let taken = check_allowing(&object(vcon), &supported(), allow).expect("relaxed");
+    let rules: Vec<&str> = taken.warnings.iter().map(|warning| warning.rule).collect();
+    assert_eq!(
+        rules,
+        ["4.1.3-members", "4.2.1-should-start"],
+        "the relaxed rule first, then the advice, each once"
+    );
 }

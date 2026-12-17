@@ -218,8 +218,9 @@ impl World {
 
     /// Stores the vCon `%U` names in the home tenant.
     fn store_vcon(&self) {
-        let body =
-            format!(r#"{{"uuid":"{UUID}","created_at":"2026-10-25T00:00:00Z","parties":[]}}"#);
+        let body = format!(
+            r#"{{"vcon":"0.5.0","uuid":"{UUID}","created_at":"2026-10-25T00:00:00Z","parties":[]}}"#
+        );
         let all = self.keys.lock().expect("lock").all.clone();
         let request = Request::post("/vcons")
             .header("authorization", format!("Bearer {all}"))

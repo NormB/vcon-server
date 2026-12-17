@@ -12,6 +12,7 @@ import { test, expect, signIn, store, openView, auditLog } from "./fixtures.js";
 function call(uuid) {
   const body = {
     uuid,
+    vcon: "0.4.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [

@@ -14,6 +14,65 @@ All notable changes to this project are recorded here. The format follows
     for each tenant's catalog it migrated.
   - Docs: [Command
     line](https://vcon-server.com/docs/command-line/#storage)
+- **Warnings: what the draft asks with SHOULD is checked, never refused.**
+  - Effect: `POST /vcons`, `PUT /vcons/{uuid}`, `vcon_store` and
+    `vcon_replace` add `{"warnings": [...]}` when there are any.
+  - Do: Log or show the warnings; with none, the answer is as before.
+  - Docs: [Warnings](https://vcon-server.com/docs/storing-vcons/#warnings)
+- **Tenant settings `unversioned_vcons` and `unlisted_members`.**
+  - Effect: Each is `refuse` while unset; `accept` relaxes its rule into
+    a warning for older producers.
+  - Do: Set one with `PUT /tenant/settings` while producers catch up.
+  - Docs: [Tenant
+    administration](https://vcon-server.com/docs/tenant-administration/)
+- **14 more conformance vectors in `conformance/core-05/`, 165 in all.**
+  - Effect: They test `vcon`, members no draft defines, extension names,
+    placeholders, attachment `start`, analysis `type` and a SHOULD.
+  - Do: Run them against your reader; suite core-04 runs with
+    `unversioned_vcons` at `accept`.
+  - Docs: [Conformance
+    vectors](https://vcon-server.com/docs/conformance/)
+
+### Changed
+
+- **Breaking: a vCon with no `vcon` member is refused, as core-05 4.1.1
+  asks.**
+  - Effect: `bad-version`, rule `4.1.1-present`; 0.5.0 took it when it kept
+    the rules of either draft.
+  - Do: Write `"vcon": "0.5.0"`, or set the tenant's `unversioned_vcons`
+    to `accept`, which stores it with a warning.
+  - Docs: [Storing
+    vCons](https://vcon-server.com/docs/storing-vcons/#the-rules-of-the-vcon-s-draft)
+- **Breaking: a member no draft defines needs `extensions`, as core-05
+  4.1.3 asks.**
+  - Effect: `bad-extensions`, rules `4.1.3-members`, `2.5-member-name` and
+    `4.1.3-names`, at any level of a 0.5.0 vCon.
+  - Do: List your extension, name members without capitals, or set the
+    tenant's `unlisted_members` to `accept`.
+  - Docs: [Members no draft
+    defines](https://vcon-server.com/docs/storing-vcons/#members-no-draft-defines)
+- **Breaking: an attachment needs `start` and an analysis `type`, in both
+  drafts.**
+  - Effect: `bad-attachment` and `bad-analysis`; neither member is marked
+    optional, and each draft's schema requires both.
+  - Do: Write both members.
+- **Breaking: a consultative call's placeholder dialog is `recording` or
+  `incomplete`.**
+  - Effect: `bad-dialog`, rule `4.5-consultation`, for a dialog with no
+    content in a consultation session.
+  - Do: Give such a placeholder one of the two types.
+- **Breaking: `vcon::read::Inspection` has `warnings` and is no longer
+  `Copy`.**
+  - Effect: `vcon::read::inspect` refuses a vCon with no `vcon` member;
+    `inspect_allowing` and `rules::Allow` relax two rules.
+  - Do: Clone an `Inspection` where you copied it; pass `Allow` to
+    relax.
+  - Docs: [The vcon
+    library](https://vcon-server.com/docs/library/#relaxed-rules-and-warnings)
+- **`vcon-server convert` sets `updated_at`, as core-05 4.1.6 asks.**
+  - Effect: The printed 0.5.0 vCon has `updated_at` at the second of the
+    conversion; `vcon::migrate` leaves the member to its caller.
+  - Do: Nothing.
 
 ### Fixed
 

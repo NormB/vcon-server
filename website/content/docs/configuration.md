@@ -551,6 +551,17 @@ a reader must understand. vcon-server refuses such a vCon with
 name is in `supported_critical`. Name an extension there only if storing it
 unread is right for you: the server never interprets vCon content.
 
+## Rules a tenant may relax
+
+Two rules of the vCon's draft are relaxed per tenant, not in this file,
+for producers written before the server checked them: a tenant
+administrator sets `unversioned_vcons` to `accept` to store a vCon with
+no `vcon` member, and `unlisted_members` to `accept` to store a 0.5.0
+vCon with a member no draft defines that `extensions` does not account
+for. Both are `refuse` while unset, and a vCon taken under either gets a
+warning. See [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)
+and [storing vCons](@/docs/storing-vcons.md#members-no-draft-defines).
+
 ## Signed vCons
 
 By default the server stores a signed vCon without checking its signature.

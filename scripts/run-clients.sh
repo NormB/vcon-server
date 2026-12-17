@@ -17,7 +17,7 @@
 #
 #   stored <uuid>
 #   listed <uuid>
-#   read <uuid> 123 bytes
+#   read <uuid> 138 bytes
 #   gzip <gzip uuid> read back as application/vcon+gzip
 #   paged 2 vCons in 2 pages of 1
 #   replaced <uuid>, a stale If-Match refused with 412
@@ -151,7 +151,7 @@ for entry in "${clients[@]}"; do
   [[ "$gzip_id" =~ ^$uuid$ ]] || fail "$name: the fourth line is not 'gzip <uuid> ...': $gzip_line"
   pattern="^stored $id
 listed $id
-read $id 123 bytes
+read $id 138 bytes
 gzip $gzip_id read back as application/vcon\+gzip
 paged 2 vCons in 2 pages of 1
 replaced $id, a stale If-Match refused with 412

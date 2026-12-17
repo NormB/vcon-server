@@ -65,7 +65,9 @@ pub(super) fn specs() -> Vec<Spec> {
                 "vcon_store",
                 "Stores a new vCon, given as its JSON text, in the key's tenant, and returns \
                  its uuid, version id and created: true; the same bytes already current give \
-                 created: false and the current version.",
+                 created: false and the current version. warnings, present only when there \
+                 are any, lists what the vCon's draft asks with SHOULD that it does not do, \
+                 and the relaxed rules it breaks.",
                 Hints {
                     idempotent: true,
                     ..Hints::NONE
@@ -79,7 +81,8 @@ pub(super) fn specs() -> Vec<Spec> {
                 "vcon_replace",
                 "Replaces the current version of the vCon with this uuid in the key's \
                  tenant, which version must name, with the JSON text given, and returns the \
-                 uuid and the new version id. The replaced version is kept for legal reads.",
+                 uuid, the new version id and any warnings, as vcon_store gives them. The \
+                 replaced version is kept for legal reads.",
                 Hints::NONE,
             ),
             action: Action::Replace,
@@ -167,7 +170,18 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
     Box::pin(async move {
         let args: StoreArgs = arguments(args)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
+        let allow = match caller.tenant {
+            Some(tenant) => {
+                server
+                    .app
+                    .tenant_limits(tenant)
+                    .await
+                    .map_err(Outcome::Refused)?
+                    .allow
+            }
+            None => vcon::rules::Allow::default(),
+        };
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         let at = opened(server, caller, Scope::Write).await?;
@@ -180,13 +194,16 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
         api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
-        // Store records its own outcome.
-        let made = api::blocking(move || {
-            at.store
-                .create_signed(&at.who, &found, signer.as_ref(), &body, at.quota)
+        // Store records its own outcome; the inspection comes back for the
+        // result.
+        let (made, found) = api::blocking(move || {
+            let made = at
+                .store
+                .create_signed(&at.who, &found, signer.as_ref(), &body, at.quota);
+            (made, found)
         })
-        .await
-        .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+        .await;
+        let made = made.map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         let (version, created) = match made {
             Created::New(version) => (version, true),
             Created::Same(version) => (version, false),
@@ -194,11 +211,14 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
         if created {
             api::stored_unchecked(&server.app, tenant, limits, &found);
         }
-        Ok(json!({
-            "uuid": found.uuid.to_string(),
-            "version": version.to_string(),
-            "created": created,
-        }))
+        Ok(warned(
+            json!({
+                "uuid": found.uuid.to_string(),
+                "version": version.to_string(),
+                "created": created,
+            }),
+            &found,
+        ))
     })
 }
 
@@ -221,7 +241,18 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         let uuid = vcon::parse_uuid(&args.uuid).ok_or(Outcome::Arguments)?;
         let current = VersionId::parse(&args.version).ok_or(Outcome::Arguments)?;
         let body = axum::body::Bytes::from(args.vcon);
-        let (found, signer) = api::read_vcon(&server.app, body.clone(), None)
+        let allow = match caller.tenant {
+            Some(tenant) => {
+                server
+                    .app
+                    .tenant_limits(tenant)
+                    .await
+                    .map_err(Outcome::Refused)?
+                    .allow
+            }
+            None => vcon::rules::Allow::default(),
+        };
+        let (found, signer) = api::read_vcon(&server.app, body.clone(), None, allow)
             .await
             .map_err(Outcome::Refused)?;
         if found.uuid != uuid {
@@ -237,15 +268,31 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
         api::check_stored(&server.app, limits, body.clone(), &found)
             .await
             .map_err(Outcome::Refused)?;
-        let version = api::blocking(move || {
-            at.store
-                .replace_signed(&at.who, current, &found, signer.as_ref(), &body, at.quota)
+        let (replaced, found) = api::blocking(move || {
+            let replaced =
+                at.store
+                    .replace_signed(&at.who, current, &found, signer.as_ref(), &body, at.quota);
+            (replaced, found)
         })
-        .await
-        .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+        .await;
+        let version = replaced.map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         api::stored_unchecked(&server.app, tenant, limits, &found);
-        Ok(json!({"uuid": uuid.to_string(), "version": version.to_string()}))
+        Ok(warned(
+            json!({"uuid": uuid.to_string(), "version": version.to_string()}),
+            &found,
+        ))
     })
+}
+
+/// A store's or replace's `result`, with `warnings` added when the vCon has
+/// any, as the HTTP answer has a body only then.
+fn warned(mut result: Value, found: &vcon::read::Inspection) -> Value {
+    if !found.warnings.is_empty()
+        && let Some(members) = result.as_object_mut()
+    {
+        members.insert("warnings".to_owned(), api::warnings_json(found));
+    }
+    result
 }
 
 /// The arguments of a tool that takes only a uuid.

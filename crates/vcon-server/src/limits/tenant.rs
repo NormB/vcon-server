@@ -211,6 +211,11 @@ pub struct TenantLimits {
     /// learn whether an encrypted vCon is stored. It is in none of the
     /// rows, the view or the change of the limits.
     pub encrypted_vcons: EncryptedVcons,
+    /// Not a limit: the rules of the vCon's draft the tenant's settings
+    /// `unversioned_vcons` and `unlisted_members` relax, carried here for
+    /// the same reason: a store asks the registry nothing to learn them. It
+    /// is in none of the rows, the view or the change of the limits.
+    pub allow: vcon::rules::Allow,
 }
 
 /// The rows a change writes: a value set, or None for a row to delete.
@@ -473,6 +478,7 @@ impl Table {
             analysis_sources: held.map_or_else(Rule::default, |held| held.analysis_sources),
             voice_metadata: held.map_or_else(Rule::default, |held| held.voice_metadata),
             encrypted_vcons: held.map_or_else(EncryptedVcons::default, |held| held.encrypted_vcons),
+            allow: held.map_or_else(vcon::rules::Allow::default, |held| held.allow),
             ..limits
         };
         if limits == TenantLimits::default() {
@@ -505,6 +511,12 @@ impl Table {
     /// its limits as they are.
     pub fn put_encrypted_vcons(&self, tenant: TenantId, encrypted: EncryptedVcons) {
         self.put_setting(tenant, |limits| limits.encrypted_vcons = encrypted);
+    }
+
+    /// Puts `tenant`'s settings `unversioned_vcons` and `unlisted_members`
+    /// in the table, as [`Table::put_consent`] does its consent flag.
+    pub fn put_allow(&self, tenant: TenantId, allow: vcon::rules::Allow) {
+        self.put_setting(tenant, |limits| limits.allow = allow);
     }
 
     fn put_setting(&self, tenant: TenantId, set: impl FnOnce(&mut TenantLimits)) {

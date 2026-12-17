@@ -1,0 +1,65 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c102",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "name": "Alice",
+      "validation": "badge"
+    },
+    {
+      "name": "Bob",
+      "validation": "badge"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        0
+      ]
+    },
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        1
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "recording",
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "mediatype": "audio/x-wav",
+      "url": "https://example.com/call.wav",
+      "content_hash": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "type": "incomplete",
+      "disposition": "no-answer"
+    }
+  ],
+  "events": [
+    {
+      "type": "consultation-start",
+      "time": "2026-10-23T12:00:00Z",
+      "sessions": 0,
+      "party": 0,
+      "transferee": 1,
+      "transfer_target": 1,
+      "consultation": 1
+    }
+  ]
+}

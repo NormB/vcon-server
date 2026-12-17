@@ -37,6 +37,7 @@ fn vcon_of(subject: &str, with_call: bool) -> (Inspection, Vec<u8>) {
                            "content_hash": "sha512-abc"}));
     }
     let body = serde_json::to_vec(&json!({
+        "vcon": "0.4.0",
         "uuid": UUID,
         "created_at": "2026-10-23T12:00:00Z",
         "subject": subject,

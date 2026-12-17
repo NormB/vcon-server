@@ -39,7 +39,7 @@ def basePlain : Json := o (listed04 ++ [
     o [("type", s "text"), ("start", date), ("parties", a [n 1, n 0])],
     o [("type", s "incomplete"), ("start", date), ("parties", a [n 2, n 0]), ("originator", n 0),
        ("disposition", s "busy")]]),
-  ("attachments", a [o [("party", n 0), ("dialog", n 0)]]),
+  ("attachments", a [o [("start", date), ("party", n 0), ("dialog", n 0)]]),
   ("analysis", a [o [("type", s "summary"), ("vendor", s "v"), ("dialog", a [n 0, n 1])]])])
 
 def baseHistory : Json := o (listed04 ++ [

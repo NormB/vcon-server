@@ -525,8 +525,10 @@ fn migrate_data_dir(config: &Config, out: &mut dyn Write) -> Result<(), CommandE
 
 /// `vcon-server convert <file>`: prints, as one line, the 0.5.0 vCon that
 /// the unsigned 0.4.0 vCon in `file` becomes (`vcon::migrate`), read within
-/// the configuration's inflation limit and supported extensions. It opens
-/// no data directory and no catalog, so it changes nothing stored.
+/// the configuration's inflation limit and supported extensions, with
+/// `updated_at` set to now, since converting it modifies it (core-05
+/// 4.1.6). It opens no data directory and no catalog, so it changes
+/// nothing stored.
 ///
 /// # Errors
 ///
@@ -545,9 +547,25 @@ pub fn convert(
     let limits = vcon::read::Limits::new(config.inflated_limit);
     let new = vcon::migrate::to_0_5_0(&body, &limits, &config.supported_critical)
         .map_err(CommandError::Convert)?;
+    let new = updated_now(&new, time::OffsetDateTime::now_utc());
     out.write_all(&new)
         .and_then(|()| out.write_all(b"\n"))
         .map_err(CommandError::Output)
+}
+
+/// `vcon`, a vCon `vcon::migrate` wrote, with its `updated_at` set to
+/// `now`, in UTC to the second; the other members as they were.
+pub(crate) fn updated_now(vcon: &[u8], now: time::OffsetDateTime) -> Vec<u8> {
+    let Ok(serde_json::Value::Object(mut members)) = serde_json::from_slice(vcon) else {
+        return vcon.to_vec();
+    };
+    let stamp = now
+        .replace_nanosecond(0)
+        .unwrap_or(now)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    members.insert("updated_at".to_owned(), stamp.into());
+    serde_json::Value::Object(members).to_string().into_bytes()
 }
 
 pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<(), CommandError> {

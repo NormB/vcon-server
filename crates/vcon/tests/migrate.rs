@@ -381,7 +381,7 @@ fn a_migrated_vcon_keeps_every_other_member() {
         json!({
             "subject": "a call",
             "updated_at": "2026-10-24T00:00:00Z",
-            "attachments": [{"purpose": "note", "party": 0, "dialog": 0,
+            "attachments": [{"purpose": "note", "start": "2026-10-23T00:00:00Z", "party": 0, "dialog": 0,
                              "mediatype": "text/plain", "body": "x", "encoding": "none"}],
             "analysis": [{"type": "summary", "vendor": "example", "dialog": [0],
                           "attachment": 0, "body": "x", "encoding": "none"}],
@@ -546,7 +546,8 @@ fn a_vcon_of_another_version_is_refused() {
 
 #[test]
 fn a_name_only_0_5_0_defines_is_refused() {
-    let attachment = json!({"purpose": "note", "party": 0, "dialog": 0});
+    let attachment =
+        json!({"purpose": "note", "start": "2026-10-23T00:00:00Z", "party": 0, "dialog": 0});
     let analysis = json!({"type": "summary", "vendor": "example"});
     let cases = [
         (old(json!([]), json!({"sessions": []})), "sessions"),
@@ -604,7 +605,8 @@ fn a_vcon_that_breaks_a_0_4_0_rule_the_migration_rests_on_is_refused() {
             json!({}),
         )
     };
-    let attachment = json!({"purpose": "note", "party": 0, "dialog": 0});
+    let attachment =
+        json!({"purpose": "note", "start": "2026-10-23T00:00:00Z", "party": 0, "dialog": 0});
     let cases = [
         (
             old(json!([without(recording(), "type")]), json!({})),

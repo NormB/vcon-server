@@ -23,7 +23,12 @@
 //! codec and sampling rate), and `encrypted_vcons` (`auto` while unset, or
 //! `accept` or `refuse`: whether an encrypted vCon, which the server cannot
 //! read, is stored; `auto` stores one only while no check in force would
-//! have to read it).
+//! have to read it), `unversioned_vcons` (`refuse` while unset, or
+//! `accept`: whether a vCon with no `vcon` member is stored when it keeps
+//! the rules of draft -05 or -04) and `unlisted_members` (`refuse` while
+//! unset, or `accept`: whether a 0.5.0 vCon with a member no draft defines
+//! is stored while its `extensions` lists no extension, or the member's
+//! name breaks the draft's naming rules).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -70,6 +75,52 @@ pub enum Name {
     /// server cannot read one, so none of its checks of a vCon's content
     /// applies to it. An [`EncryptedVcons`], `auto` while unset.
     EncryptedVcons,
+    /// Whether a vCon with no `vcon` member is stored, when it keeps the
+    /// rules of either draft (`vcon::rules::Allow::unversioned`). An
+    /// [`Admit`], `refuse` while unset.
+    UnversionedVcons,
+    /// Whether a 0.5.0 vCon with a member no draft defines is stored while
+    /// `extensions` lists no extension, whatever the member's name
+    /// (`vcon::rules::Allow::unlisted_members`). An [`Admit`], `refuse`
+    /// while unset.
+    UnlistedMembers,
+}
+
+/// What `unversioned_vcons` and `unlisted_members` hold: whether a vCon
+/// that breaks the rule the setting names is refused, as the draft asks,
+/// or taken with a warning, for producers written before the rule was
+/// checked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Admit {
+    /// The vCon is refused.
+    #[default]
+    Refuse,
+    /// The vCon is stored, with a warning.
+    Accept,
+}
+
+impl Admit {
+    /// The value as a body, an answer and a stored row write it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Admit::Refuse => "refuse",
+            Admit::Accept => "accept",
+        }
+    }
+
+    /// The value written exactly as `text`.
+    fn parse(text: &str) -> Option<Admit> {
+        [Admit::Refuse, Admit::Accept]
+            .into_iter()
+            .find(|value| value.as_str() == text)
+    }
+
+    /// Whether the vCon is taken.
+    #[must_use]
+    pub fn accepts(self) -> bool {
+        self == Admit::Accept
+    }
 }
 
 /// What `live_retention` holds.
@@ -242,6 +293,8 @@ pub enum Value {
     Live(LiveRetention),
     /// `encrypted_vcons`'s value.
     Encrypted(EncryptedVcons),
+    /// The value of `unversioned_vcons` and of `unlisted_members`.
+    Admit(Admit),
 }
 
 /// Why a change to the settings was refused.
@@ -251,8 +304,9 @@ pub enum SettingError {
     UnknownName,
     /// A value that is not a flag for a masking name, a whole number for a
     /// limit, `off` or `require` for `analysis_sources` or `voice_metadata`,
-    /// `auto`, `accept` or `refuse` for `encrypted_vcons`, or a change that
-    /// is not an object of names.
+    /// `auto`, `accept` or `refuse` for `encrypted_vcons`, `refuse` or
+    /// `accept` for `unversioned_vcons` or `unlisted_members`, or a change
+    /// that is not an object of names.
     BadValue,
     /// A limit outside [`IDLE_SECONDS`] or [`ABSOLUTE_SECONDS`].
     OutOfBounds,
@@ -277,7 +331,7 @@ pub type Change = (Name, Option<Value>);
 
 impl Name {
     /// Every name, in the order a reader sees them.
-    pub const ALL: [Name; 13] = [
+    pub const ALL: [Name; 15] = [
         Name::Masking(Role::Reader),
         Name::Masking(Role::Producer),
         Name::Masking(Role::Records),
@@ -291,6 +345,8 @@ impl Name {
         Name::LiveRetention,
         Name::VoiceMetadata,
         Name::EncryptedVcons,
+        Name::UnversionedVcons,
+        Name::UnlistedMembers,
     ];
 
     /// The name as the registry, a body and an answer write it.
@@ -311,7 +367,14 @@ impl Name {
             Name::LiveRetention => "live_retention",
             Name::VoiceMetadata => "voice_metadata",
             Name::EncryptedVcons => "encrypted_vcons",
+            Name::UnversionedVcons => "unversioned_vcons",
+            Name::UnlistedMembers => "unlisted_members",
         }
+    }
+
+    /// Whether the name holds an [`Admit`].
+    fn admits(self) -> bool {
+        matches!(self, Name::UnversionedVcons | Name::UnlistedMembers)
     }
 
     /// The name written exactly as `text`, if the list has it.
@@ -328,7 +391,9 @@ impl Name {
             | Name::AnalysisSources
             | Name::LiveRetention
             | Name::VoiceMetadata
-            | Name::EncryptedVcons => None,
+            | Name::EncryptedVcons
+            | Name::UnversionedVcons
+            | Name::UnlistedMembers => None,
             Name::SessionIdle => Some(IDLE_SECONDS),
             Name::SessionAbsolute => Some(ABSOLUTE_SECONDS),
         }
@@ -344,6 +409,7 @@ impl Name {
             }
             None if self == Name::LiveRetention => Value::Live(LiveRetention::stored(text)?),
             None if self == Name::EncryptedVcons => Value::Encrypted(EncryptedVcons::parse(text)?),
+            None if self.admits() => Value::Admit(Admit::parse(text)?),
             None => Value::Flag(text.parse().ok()?),
             Some(bounds) => {
                 let seconds = text.parse().ok()?;
@@ -379,6 +445,13 @@ impl Name {
                     .map(Value::Encrypted)
                     .ok_or(SettingError::BadValue);
             }
+            if self.admits() {
+                return value
+                    .as_str()
+                    .and_then(Admit::parse)
+                    .map(Value::Admit)
+                    .ok_or(SettingError::BadValue);
+            }
             return value
                 .as_bool()
                 .map(Value::Flag)
@@ -403,6 +476,7 @@ impl Value {
             Value::Rule(rule) => rule.as_str().to_owned(),
             Value::Live(live) => live.row(),
             Value::Encrypted(encrypted) => encrypted.as_str().to_owned(),
+            Value::Admit(admit) => admit.as_str().to_owned(),
         }
     }
 
@@ -413,6 +487,7 @@ impl Value {
             Value::Rule(rule) => rule.as_str().into(),
             Value::Live(live) => live.shown().into(),
             Value::Encrypted(encrypted) => encrypted.as_str().into(),
+            Value::Admit(admit) => admit.as_str().into(),
         }
     }
 }
@@ -443,6 +518,10 @@ pub struct Settings {
     voice_metadata: Rule,
     /// Whether an encrypted vCon is stored.
     encrypted_vcons: EncryptedVcons,
+    /// Whether a vCon with no `vcon` member is stored.
+    unversioned_vcons: Admit,
+    /// Whether a member no draft defines is taken unlisted.
+    unlisted_members: Admit,
 }
 
 impl Default for Settings {
@@ -457,6 +536,8 @@ impl Default for Settings {
             live_retention: LiveRetention::Off,
             voice_metadata: Rule::Off,
             encrypted_vcons: EncryptedVcons::Auto,
+            unversioned_vcons: Admit::Refuse,
+            unlisted_members: Admit::Refuse,
         }
     }
 }
@@ -474,6 +555,8 @@ impl Settings {
             Name::LiveRetention => Value::Live(self.live_retention),
             Name::VoiceMetadata => Value::Rule(self.voice_metadata),
             Name::EncryptedVcons => Value::Encrypted(self.encrypted_vcons),
+            Name::UnversionedVcons => Value::Admit(self.unversioned_vcons),
+            Name::UnlistedMembers => Value::Admit(self.unlisted_members),
         }
     }
 
@@ -494,27 +577,10 @@ impl Settings {
             (Name::EncryptedVcons, Value::Encrypted(encrypted)) => {
                 self.encrypted_vcons = encrypted;
             }
+            (Name::UnversionedVcons, Value::Admit(admit)) => self.unversioned_vcons = admit,
+            (Name::UnlistedMembers, Value::Admit(admit)) => self.unlisted_members = admit,
             // `Name::read` and `Name::taken` give each name its own kind.
-            (
-                Name::Masking(_) | Name::ConsentRequired,
-                Value::Seconds(_) | Value::Rule(_) | Value::Live(_) | Value::Encrypted(_),
-            )
-            | (
-                Name::SessionIdle | Name::SessionAbsolute,
-                Value::Flag(_) | Value::Rule(_) | Value::Live(_) | Value::Encrypted(_),
-            )
-            | (
-                Name::AnalysisSources | Name::VoiceMetadata,
-                Value::Flag(_) | Value::Seconds(_) | Value::Live(_) | Value::Encrypted(_),
-            )
-            | (
-                Name::LiveRetention,
-                Value::Flag(_) | Value::Seconds(_) | Value::Rule(_) | Value::Encrypted(_),
-            )
-            | (
-                Name::EncryptedVcons,
-                Value::Flag(_) | Value::Seconds(_) | Value::Rule(_) | Value::Live(_),
-            ) => {}
+            _ => {}
         }
     }
 
@@ -653,6 +719,15 @@ impl Settings {
         self.encrypted_vcons
     }
 
+    /// The rules of the vCon's draft these settings relax: none while
+    /// `unversioned_vcons` and `unlisted_members` are unset.
+    #[must_use]
+    pub fn allow(&self) -> vcon::rules::Allow {
+        vcon::rules::Allow::default()
+            .with_unversioned(self.unversioned_vcons.accepts())
+            .with_unlisted_members(self.unlisted_members.accepts())
+    }
+
     /// How long a live vCon lives without a renewal: `Off` while unset.
     #[must_use]
     pub fn live_retention(&self) -> LiveRetention {
@@ -705,6 +780,8 @@ mod tests {
                 "live_retention",
                 "voice_metadata",
                 "encrypted_vcons",
+                "unversioned_vcons",
+                "unlisted_members",
             ],
             "the fixed list of names, in the order a reader sees them"
         );
@@ -763,6 +840,8 @@ mod tests {
                 "voice_metadata": "off",
                 "live_retention": "off",
                 "encrypted_vcons": "auto",
+                "unversioned_vcons": "refuse",
+                "unlisted_members": "refuse",
             }),
             "every name with its value"
         );

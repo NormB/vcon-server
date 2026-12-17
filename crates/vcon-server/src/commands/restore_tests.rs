@@ -166,6 +166,7 @@ fn stored(store: &Store, uuid: &str, parties: &Value, shared: bool) -> VersionId
             "parties": [0, 1], "mediatype": "text/plain", "body": "both", "encoding": "none"}));
     }
     let body = serde_json::to_vec(&json!({
+        "vcon": "0.4.0",
         "uuid": uuid,
         "created_at": "2026-10-23T12:00:00Z",
         "parties": parties,
@@ -481,6 +482,7 @@ fn apply_refuses_a_party_whose_fingerprint_is_not_the_record_s() {
     let first = stored(&store, FIRST, &carol, false);
     let restored = s.backup();
     let body = serde_json::to_vec(&json!({
+        "vcon": "0.4.0",
         "uuid": FIRST,
         "created_at": "2026-10-23T12:00:00Z",
         "parties": alice_and_bob(),

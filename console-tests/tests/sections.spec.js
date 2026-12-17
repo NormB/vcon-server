@@ -10,6 +10,7 @@ import { test, expect, signIn, store, openView, auditLog } from "./fixtures.js";
 function call(uuid, extra = {}) {
   return {
     uuid,
+    vcon: "0.4.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [{ tel: "+15555550123", name: "Alice Example" }, { mailto: "bob@example.com" }],
@@ -122,7 +123,7 @@ test("Copy puts the link's text on the clipboard and says so", async ({ page, co
 
 test("a vCon with no links says so", async ({ page, request, tenant }) => {
   const uuid = randomUUID();
-  await opened(page, request, tenant, { uuid, created_at: "2026-10-23T12:00:00Z", parties: [] });
+  await opened(page, request, tenant, { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [] });
   await page.click("#vcon-reveal-links");
   await expect(page.locator("#vcon-links-state")).toHaveText("No links in this vCon.");
   await expect(page.locator("#vcon-links li")).toHaveCount(0);

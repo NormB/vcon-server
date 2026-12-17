@@ -21,6 +21,7 @@ const MARKER: &str = "needle-7f3a91";
 
 fn vcon(dialog: Value) -> Value {
     json!({
+        "vcon": "0.4.0",
         "uuid": UUID,
         "created_at": "2026-10-23T12:00:00Z",
         "parties": [{"tel": "+12125550100"}, {"tel": "+12125550101"}],
@@ -170,7 +171,8 @@ async fn a_required_signal_refuses_a_recording_without_one_records_it_and_keeps_
 
 #[tokio::test]
 async fn a_required_signal_stores_a_vcon_whose_audio_recordings_all_have_one() {
-    let bare = json!({"uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
+    let bare =
+        json!({"vcon": "0.4.0", "uuid": UUID, "created_at": "2026-10-23T12:00:00Z", "parties": []});
     let video = json!({"type": "recording", "mediatype": "video/mp4", "parties": [0]});
     let no_type = json!({
         "type": "recording", "parties": [0],
