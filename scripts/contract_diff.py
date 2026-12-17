@@ -894,6 +894,40 @@ SNAPSHOTS = (("cli", CLI_PATH, cli_changes), ("config", CONFIG_PATH, config_chan
 # (accepted_contract_changes_are_refusals) sends to a server.
 ACCEPTED_PATH = "contract/accepted.json"
 PROOF_KEYS = ("key", "method", "path", "status", "problem")
+# An intended break of a release that breaks clients on purpose may be
+# accepted without a proof, only in what the server answers: an entry with
+# `"intended": "response"` names, in `change`, one place of a response
+# body (`$...`) and the exact change there, such as `$.unchecked[]: closed
+# enum gained ['url_fetch']`. It accepts that change in every response
+# whose body has that place, which a schema shared by many responses
+# gives, and nothing in a request: a request-side break still needs a
+# proof. A body change is printed as `<METHOD> <path> <status> <media>
+# $...`.
+INTENDED = "response"
+RESPONSE_BODY = re.compile(r"[A-Z]+ \S+ \d{3} \S+/\S+ (\$\S*)")
+
+
+def _intended(e) -> tuple[str, str] | None:
+    """(place, change) of an intended entry, or None for an entry with a
+    proof; a ContractError for an intended entry of another form."""
+    if "intended" not in e:
+        return None
+    if e.get("intended") != INTENDED or e.get("surface") != "openapi" or "proof" in e:
+        raise ContractError(f"an intended change is an openapi response change with no proof: {e.get('change')!r}")
+    place, sep, change = str(e.get("change", "")).partition(": ")
+    if not sep or not place.startswith("$") or " " in place or not change:
+        raise ContractError(f"an intended change names one place of a response body and the change there, "
+                            f"as `$.member: what changed`: {e.get('change')!r}")
+    return place, change
+
+
+def _matches(e, intended, c: Change) -> bool:
+    if c.kind != "breaking":
+        return False
+    if intended is None:
+        return f"{c.kind} {c.path}: {c.message}" == e.get("change")
+    body = RESPONSE_BODY.fullmatch(c.path)
+    return body is not None and body.group(1) == intended[0] and c.message == intended[1]
 
 
 def accept(label: str, changes: list[Change], entries: list, ref: str):
@@ -905,11 +939,14 @@ def accept(label: str, changes: list[Change], entries: list, ref: str):
     for e in entries:
         if not str(e.get("reason", "")).strip():
             raise ContractError(f"an accepted change has no reason: {e.get('change')!r}")
-        proof = e.get("proof")
-        if not isinstance(proof, dict) or any(k not in proof for k in PROOF_KEYS):
-            raise ContractError(f"an accepted change has no proof with {', '.join(PROOF_KEYS)}: {e.get('change')!r}")
-        if not (isinstance(proof["status"], int) and 400 <= proof["status"] < 500):
-            raise ContractError(f"the proof of {e.get('change')!r} is no refusal: status {proof['status']!r}")
+        intended = _intended(e)
+        if intended is None:
+            proof = e.get("proof")
+            if not isinstance(proof, dict) or any(k not in proof for k in PROOF_KEYS):
+                raise ContractError(
+                    f"an accepted change has no proof with {', '.join(PROOF_KEYS)}: {e.get('change')!r}")
+            if not (isinstance(proof["status"], int) and 400 <= proof["status"] < 500):
+                raise ContractError(f"the proof of {e.get('change')!r} is no refusal: status {proof['status']!r}")
         if e.get("surface") != label:
             continue
         if e.get("against") != ref:
@@ -918,7 +955,7 @@ def accept(label: str, changes: list[Change], entries: list, ref: str):
             continue
         matched = False
         for i, c in enumerate(out):
-            if c.kind == "breaking" and f"{c.kind} {c.path}: {c.message}" == e.get("change"):
+            if _matches(e, intended, c):
                 out[i] = Change("accepted", c.path, c.message)
                 matched = True
         if not matched:

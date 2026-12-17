@@ -60,6 +60,12 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `bad-attachment` and `bad-analysis`; neither member is marked
     optional, and each draft's schema requires both.
   - Do: Write both members.
+- **`Contract` accepts an intended break of a response.**
+  - Effect: An entry with `"intended": "response"` in
+    `contract/accepted.json` names one place of a response body and its
+    change, with no proof.
+  - Do: Use it only for a release that breaks clients on purpose.
+  - Docs: [Stability](https://vcon-server.com/docs/stability/)
 - **Breaking: a consultative call's placeholder dialog is `recording` or
   `incomplete`.**
   - Effect: `bad-dialog`, rule `4.5-consultation`, for a dialog with no

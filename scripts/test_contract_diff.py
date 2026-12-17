@@ -2224,5 +2224,92 @@ class Accepted(unittest.TestCase):
             cd.accept(e["surface"], [], [e], e["against"])  # its form; matching is the job's
 
 
+ENUM = "$.unchecked[]: closed enum gained ['url_fetch']"
+
+
+def intended(**more):
+    e = {"against": "v1", "surface": "openapi", "intended": "response", "change": ENUM,
+         "reason": "0.6.0 breaks on purpose: url_fetch is a check an encrypted vCon cannot take"}
+    e.update(more)
+    return e
+
+
+def enum_gain(where):
+    return cd.Change("breaking", f"{where} application/problem+json $.unchecked[]", "closed enum gained ['url_fetch']")
+
+
+class Intended(unittest.TestCase):
+    """An intended break of what the server answers: one place of a
+    response body and the exact change, accepted in every response with
+    that body, with a reason and no proof; never a request-side change."""
+
+    def test_the_change_is_accepted_in_every_response_with_the_place(self):
+        changes = [enum_gain("GET /audit 400"), enum_gain("POST /vcons 503")]
+        got, problems = cd.accept("openapi", changes, [intended()], "v1")
+        self.assertEqual([c.kind for c in got], ["accepted", "accepted"], "both responses")
+        self.assertEqual(problems, [], "nothing else")
+
+    def test_against_exits_0_when_the_intended_change_is_listed(self):
+        schema = {"type": "array", "items": {"type": "string", "enum": ["a"]}}
+        old = changed(lambda d: d["paths"]["/vcons/{uuid}"]["get"]["responses"]["200"].update(
+            {"content": {"application/json": {"schema": {"type": "object", "properties": {"unchecked": schema}}}}}))
+        new = json.loads(json.dumps(old))
+        new_schema = new["paths"]["/vcons/{uuid}"]["get"]["responses"]["200"]["content"]["application/json"]
+        new_schema["schema"]["properties"]["unchecked"]["items"]["enum"].append("url_fetch")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, new, ["a.md"])
+            (root / "contract").mkdir(exist_ok=True)
+            fake = FakeGit({("v1", cd.OPENAPI_PATH): json.dumps(old), ("v1", cd.PROBLEMS_PATH): ["a.md"]})
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                red = cd.against("v1", root, fake)
+            (root / cd.ACCEPTED_PATH).write_text(json.dumps({"entries": [intended()]}))
+            with contextlib.redirect_stdout(out):
+                green = cd.against("v1", root, fake)
+        self.assertEqual(red, 1, out.getvalue())
+        self.assertEqual(green, 0, out.getvalue())
+        self.assertIn("openapi: accepted GET /vcons/{uuid} 200 application/json $.unchecked[]: closed enum gained "
+                      "['url_fetch']", out.getvalue(), "printed as accepted")
+
+    def test_an_unmatched_response_change_stays_breaking(self):
+        other = cd.Change("breaking", "GET /audit 400 application/problem+json $.type", "closed enum gained ['x']")
+        got, _ = cd.accept("openapi", [enum_gain("GET /audit 400"), other], [intended()], "v1")
+        self.assertEqual([c.kind for c in got], ["accepted", "breaking"], "only the exact place and change")
+
+    def test_another_change_at_the_place_stays_breaking(self):
+        lost = cd.Change("breaking", "GET /audit 400 application/problem+json $.unchecked[]", "closed enum gained ['x']")
+        got, problems = cd.accept("openapi", [lost], [intended()], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "the change is part of the match")
+        self.assertEqual(len(problems), 1, "and the entry matched nothing")
+
+    def test_a_request_side_change_is_not_accepted(self):
+        sent = cd.Change("breaking", "POST /vcons body application/json $.unchecked[]",
+                         "closed enum gained ['url_fetch']")
+        query = cd.Change("breaking", "GET /audit query unchecked $", "closed enum gained ['url_fetch']")
+        got, problems = cd.accept("openapi", [sent, query], [intended(change="$: closed enum gained ['url_fetch']")],
+                                  "v1")
+        self.assertEqual([c.kind for c in got], ["breaking", "breaking"], "a request needs a proof")
+        self.assertEqual(len(problems), 1, "the entry matched nothing")
+        got, _ = cd.accept("openapi", [sent], [intended()], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "a request body with the same place")
+
+    def test_a_header_change_is_not_accepted(self):
+        header = cd.Change("breaking", "GET /audit 200 header ETag $", "closed enum gained ['url_fetch']")
+        got, _ = cd.accept("openapi", [header], [intended(change="$: closed enum gained ['url_fetch']")], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "only a response body")
+
+    def test_an_intended_entry_needs_a_reason_and_one_place(self):
+        for bad in (intended(reason=""), intended(change="closed enum gained ['url_fetch']"),
+                    intended(change="$.a $.b: x"), intended(change="$.a: "), intended(intended="request"),
+                    intended(surface="cli"), intended(proof=dict(PROOF))):
+            with self.assertRaises(cd.ContractError, msg=bad):
+                cd.accept("openapi", [enum_gain("GET /audit 400")], [bad], "v1")
+
+    def test_a_stale_intended_entry_fails(self):
+        got, problems = cd.accept("openapi", [enum_gain("GET /audit 400")], [intended(against="v0")], "v1")
+        self.assertEqual([c.kind for c in got], ["breaking"], "not accepted")
+        self.assertIn("stale accepted change against v0", problems[0], problems)
+
+
 if __name__ == "__main__":
     unittest.main()

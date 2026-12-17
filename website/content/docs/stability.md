@@ -544,8 +544,18 @@ changed. The script exits 0 when no change is breaking,
   reason, and a proof: a request the document at the tag allowed, with
   the status and problem type the server refuses it with. A test of the
   server sends every proof. The script then prints the change as
-  `accepted`. An entry against an older tag than the newest release, or
-  one that matches no change, fails the check: delete it. The release
+  `accepted`. A release that breaks clients on purpose, before 1.0,
+  lists a break of what the server answers as an intended entry:
+  `"intended": "response"`, the release tag, the reason, and as
+  `change` one place of a response body and the exact change there, such
+  as `$.unchecked[]: closed enum gained ['url_fetch']`. It has no proof,
+  since the server refuses nothing, and it accepts that change in every
+  response whose body has the place, as a schema many responses share
+  gives. It accepts nothing in a request, a header or another place: a
+  client sends a request, so a break there needs a proof, and every other
+  breaking change still fails the check. An entry against an older tag
+  than the newest release, or one that matches no change, fails the
+  check: delete it. The release
   pull request retires the entries: its `Cargo.toml` version is newer
   than the newest tag, and the job fails while `contract/accepted.json`
   holds an entry against that tag, naming each. Move each entry to

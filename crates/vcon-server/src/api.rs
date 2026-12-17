@@ -8409,7 +8409,9 @@ mod openapi_description {
             !entries.is_empty(),
             "accepted.json and refusal-proofs.json hold proofs"
         );
-        for entry in entries {
+        // An intended change of a response has no proof
+        // (scripts/contract_diff.py, INTENDED): the server refuses nothing.
+        for entry in entries.iter().filter(|e| e.get("intended").is_none()) {
             let proof = &entry["proof"];
             let token = match proof["key"].as_str().expect("a key") {
                 "operator" => operator.clone(),
