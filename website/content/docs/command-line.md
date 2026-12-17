@@ -324,15 +324,17 @@ the binary's. It is refused when the catalog is local.
 
 | Command | Prints | Beside a server |
 |---|---|---|
-| `convert <file>` | the vCon in 0.5.0 syntax, as one line of JSON | yes |
+| `convert --config <FILE> <file>` | the vCon in 0.5.0 syntax, as one line of JSON | yes |
 
 `convert` reads the unsigned vCon in `<file>`, JSON or gzipped, written in
 the 0.4.0 syntax of draft-ietf-vcon-vcon-core-04, and prints what Appendix
 A.1 of draft -05 makes of it: `"vcon": "0.5.0"`, a Session Object for all
 dialogs and one for each, each `party_history` entry and each `transfer`
 dialog as Event Objects, `redacted_from` and `amended_from`. The indices of
-parties, dialogs, attachments and analysis do not change. Where the
-appendix leaves a choice open, the command takes the one the
+parties, dialogs, attachments and analysis do not change. A `text` or an
+`incomplete` dialog's `parties` is reduced to its sender, since its Session
+Object lists all parties of the session; a `recording` dialog keeps all its
+parties. Where the appendix leaves a choice open, the command takes the one the
 [Lean model](@/docs/formal-model.md#migration-from-0-4-0) takes.
 
 It reads the configuration for `limits.inflated` and `supported_critical`
