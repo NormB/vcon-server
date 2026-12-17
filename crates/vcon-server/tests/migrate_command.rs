@@ -79,24 +79,23 @@ fn usage_error(args: &[&str]) -> String {
 }
 
 #[test]
-fn migrate_with_no_catalog_table_is_refused_as_a_local_catalog() {
+fn migrate_with_no_catalog_table_takes_the_data_directory() {
     let dir = tempfile::tempdir().expect("a directory");
     let said = refused(&migrate(&config(dir.path(), &least(dir.path()))));
-    assert_eq!(
-        said.trim_end(),
-        format!("{STORAGE}migrate is for a PostgreSQL catalog: catalog.backend is \"local\""),
-        "the whole line"
+    assert!(
+        said.starts_with("vcon-server: the data directory cannot be locked: "),
+        "the local catalogs are in the data directory, which is missing: {said}"
     );
 }
 
 #[test]
-fn migrate_with_the_local_backend_named_is_refused_the_same_way() {
+fn migrate_with_the_local_backend_named_takes_the_data_directory_the_same_way() {
     let dir = tempfile::tempdir().expect("a directory");
     let text = format!("{}\n[catalog]\nbackend = \"local\"\n", least(dir.path()));
     let said = refused(&migrate(&config(dir.path(), &text)));
     assert!(
-        said.starts_with(STORAGE) && said.contains("catalog.backend is \"local\""),
-        "names the setting: {said}"
+        said.starts_with("vcon-server: the data directory cannot be locked: "),
+        "the same refusal as with no [catalog] table: {said}"
     );
 }
 
@@ -189,8 +188,10 @@ fn migrate_help_says_what_it_does_and_exits_0() {
     let printed = String::from_utf8_lossy(&out.stdout).into_owned();
     assert_eq!(out.status.code(), Some(0), "help exits 0: {}", stderr(&out));
     assert!(
-        printed.contains("PostgreSQL") && printed.contains("vcon_owner"),
-        "names the catalog and the role: {printed}"
+        printed.contains("data directory")
+            && printed.contains("PostgreSQL")
+            && printed.contains("vcon_owner"),
+        "names both catalogs and the role: {printed}"
     );
     assert!(
         printed.contains("--config"),
@@ -212,13 +213,9 @@ fn the_programs_help_lists_migrate() {
 }
 
 #[test]
-fn migrate_reads_no_data_directory_and_no_master_key_and_makes_neither() {
+fn migrate_on_a_local_catalog_makes_no_data_directory_and_no_master_key() {
     let dir = tempfile::tempdir().expect("a directory");
-    let said = refused(&migrate(&config(dir.path(), &least(dir.path()))));
-    assert!(
-        said.contains("migrate is for a PostgreSQL catalog"),
-        "the catalog's refusal, not a data directory's or a key's: {said}"
-    );
+    refused(&migrate(&config(dir.path(), &least(dir.path()))));
     assert!(
         !dir.path().join("data").exists(),
         "no data directory was made"
@@ -230,16 +227,36 @@ fn migrate_reads_no_data_directory_and_no_master_key_and_makes_neither() {
 }
 
 #[test]
-fn migrate_does_not_wait_for_or_refuse_the_data_directorys_lock() {
+fn migrate_on_a_local_catalog_without_its_master_key_is_refused_and_makes_none() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("data")).expect("the data directory");
+    let said = refused(&migrate(&config(dir.path(), &least(dir.path()))));
+    assert!(
+        said.starts_with("vcon-server: the master key cannot be read"),
+        "names the key: {said}"
+    );
+    assert!(
+        !dir.path().join("master.key").exists(),
+        "no master key was made"
+    );
+    assert!(
+        !dir.path().join("data/server.sqlite").exists(),
+        "no catalog was made"
+    );
+}
+
+#[test]
+fn migrate_on_a_local_catalog_is_refused_while_a_server_holds_the_directory() {
     let dir = tempfile::tempdir().expect("a directory");
     let data = dir.path().join("data");
     std::fs::create_dir(&data).expect("the data directory");
     let _server = vcon_server::datadir::lock(&data, vcon_server::datadir::Sharing::Serve)
         .expect("a server's lock");
     let said = refused(&migrate(&config(dir.path(), &least(dir.path()))));
-    assert!(
-        said.contains("migrate is for a PostgreSQL catalog") && !said.contains("in use"),
-        "the catalog's refusal while a server holds the directory: {said}"
+    assert_eq!(
+        said.trim_end(),
+        "vcon-server: the data directory is in use; stop the server and any other command first",
+        "migrate runs alone on the data directory: {said}"
     );
 }
 

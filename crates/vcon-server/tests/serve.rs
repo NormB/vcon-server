@@ -834,8 +834,10 @@ fn check_refused_with_stderr_closed_exits_1() {
 
 #[test]
 fn migrate_refused_with_stderr_closed_exits_1() {
-    // A configuration without a PostgreSQL catalog has nothing to migrate.
+    // Without its master key, migrate cannot open the catalogs of the
+    // data directory.
     let s = setup();
+    std::fs::remove_file(&s.master_key).expect("the master key is removed");
     refuses_with_stderr_closed(&s, &["migrate"]);
 }
 

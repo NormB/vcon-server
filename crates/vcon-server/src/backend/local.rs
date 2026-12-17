@@ -178,6 +178,7 @@ impl LocalCatalog {
     /// Opens the catalog at `path` under `catalog_key`, making it if new,
     /// and opens its WAL for the syncs `durability` makes, through `fs`.
     /// Its audit records are appended to `log`, the tenant's.
+    #[cfg(test)]
     pub fn open(
         path: &Path,
         catalog_key: Key,
@@ -185,13 +186,33 @@ impl LocalCatalog {
         durability: Durability,
         log: Log,
     ) -> Result<LocalCatalog, catalog::CatalogError> {
+        LocalCatalog::open_as(
+            path,
+            catalog_key,
+            fs,
+            durability,
+            log,
+            catalog::Upgrade::Migrate,
+        )
+    }
+
+    /// Opens the catalog as `open` does, with a catalog of an older schema
+    /// migrated or refused as `upgrade` says.
+    pub(crate) fn open_as(
+        path: &Path,
+        catalog_key: Key,
+        fs: &dyn Fs,
+        durability: Durability,
+        log: Log,
+        upgrade: catalog::Upgrade,
+    ) -> Result<LocalCatalog, catalog::CatalogError> {
         let schema = format!(
             "{TABLES}{}{}{}",
             catalog::PACK_TABLES,
             catalog::TENANT_USAGE,
             audit::SCHEMA
         );
-        let conn = catalog::open(path, &catalog_key, &schema)?;
+        let conn = catalog::open_as(path, &catalog_key, &schema, upgrade)?;
         conn.execute_batch(PENDING_WRITES)?;
         if durability == Durability::Group {
             conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -1797,7 +1818,18 @@ pub struct LocalRegistry {
 
 impl LocalRegistry {
     /// Opens `<dir>/server.sqlite` under `catalog_key`, making it if new.
+    #[cfg(test)]
     pub fn open(dir: &Path, catalog_key: Key) -> Result<LocalRegistry, RegistryError> {
+        LocalRegistry::open_as(dir, catalog_key, catalog::Upgrade::Migrate)
+    }
+
+    /// Opens `server.sqlite` as `open` does, with a catalog of an older
+    /// schema migrated or refused as `upgrade` says.
+    pub(crate) fn open_as(
+        dir: &Path,
+        catalog_key: Key,
+        upgrade: catalog::Upgrade,
+    ) -> Result<LocalRegistry, RegistryError> {
         let schema = format!(
             "{REGISTRY_TABLES}{}{}{}{}{}{}",
             catalog::USER_TABLES,
@@ -1808,10 +1840,11 @@ impl LocalRegistry {
             audit::server::SERVER_TABLES
         );
         let path = dir.join("server.sqlite");
-        let conn = catalog::open(&path, &catalog_key, &schema).map_err(|e| match e {
-            catalog::CatalogError::WrongKey => RegistryError::WrongKey,
-            e => RegistryError::failed(OpenStep::OpenCatalog, path.clone(), e),
-        })?;
+        let conn =
+            catalog::open_as(&path, &catalog_key, &schema, upgrade).map_err(|e| match e {
+                catalog::CatalogError::WrongKey => RegistryError::WrongKey,
+                e => RegistryError::failed(OpenStep::OpenCatalog, path.clone(), e),
+            })?;
         conn.execute_batch(PENDING_TENANTS)
             .map_err(|e| RegistryError::failed(OpenStep::OpenCatalog, path.clone(), e))?;
         Ok(LocalRegistry {
@@ -2758,15 +2791,29 @@ pub struct LocalTenantSpace {
     tenants: PathBuf,
     fs: Arc<dyn Fs>,
     objects: ObjectPlace,
+    /// What opening a tenant catalog of an older schema does.
+    upgrade: catalog::Upgrade,
 }
 
 impl LocalTenantSpace {
     /// The space under `<data>/tenants`, made if new and made durable,
     /// with each tenant's objects kept in `objects`.
+    #[cfg(test)]
     pub(crate) fn open(
         data: &Path,
         fs: Arc<dyn Fs>,
         objects: ObjectPlace,
+    ) -> Result<LocalTenantSpace, RegistryError> {
+        LocalTenantSpace::open_as(data, fs, objects, catalog::Upgrade::Migrate)
+    }
+
+    /// The space as `open` makes it, whose tenant catalogs of an older
+    /// schema are migrated or refused as `upgrade` says.
+    pub(crate) fn open_as(
+        data: &Path,
+        fs: Arc<dyn Fs>,
+        objects: ObjectPlace,
+        upgrade: catalog::Upgrade,
     ) -> Result<LocalTenantSpace, RegistryError> {
         let tenants = data.join("tenants");
         fs.create_dir_all(&tenants)
@@ -2777,6 +2824,7 @@ impl LocalTenantSpace {
             tenants,
             fs,
             objects,
+            upgrade,
         })
     }
 
@@ -2812,8 +2860,15 @@ impl TenantSpace for LocalTenantSpace {
         let durability = durability_of(recover);
         match &self.objects {
             ObjectPlace::Local => {
-                let store =
-                    Store::open_as(&self.dir(id), id, key, self.fs.clone(), clock, durability)?;
+                let store = Store::open_as(
+                    &self.dir(id),
+                    id,
+                    key,
+                    self.fs.clone(),
+                    clock,
+                    durability,
+                    self.upgrade,
+                )?;
                 if let Some(writers) = recover {
                     store.recover(writers)?;
                 }
@@ -2822,12 +2877,13 @@ impl TenantSpace for LocalTenantSpace {
             #[cfg(feature = "s3")]
             ObjectPlace::S3(s3) => {
                 let catalog_key = envelope::catalog_key(&key).map_err(|_| StoreError::Io)?;
-                let catalog = LocalCatalog::open(
+                let catalog = LocalCatalog::open_as(
                     &self.catalog(id),
                     catalog_key,
                     &*self.fs,
                     durability,
                     Log::Tenant(id),
+                    self.upgrade,
                 )?;
                 Store::open_on(
                     id,

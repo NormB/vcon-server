@@ -8,9 +8,12 @@ group = "how-to"
 +++
 
 An upgrade replaces the binary. The data directory, the configuration and
-the keys stay as they are. A newer binary opens the data of an older one,
-and brings its catalogs up to its own schema version the first time it
-opens them, each in one transaction. An older binary refuses a catalog with
+the keys stay as they are. A newer binary opens the data of an older one.
+`vcon-server migrate` brings its catalogs up to the binary's schema
+version, each in one transaction; `serve` and every other command do the
+same the first time they open a catalog. `check` migrates
+nothing: on data of an older schema it names the version and `migrate`,
+and changes no file. An older binary refuses a catalog with
 a newer schema version than its own. Releases after 0.4.18 name that
 version in `check`, in the refused start and in a command on the tenant,
 for example `its catalog cannot be opened: schema version 17 is not one this
@@ -1344,9 +1347,21 @@ vcon-server --version
 vcon-server <version>
 ```
 
+Bring the catalogs to the new binary's schema version. Each line names a
+catalog; `"migrated":false` on the `server.sqlite` line alone means there
+was nothing to do:
+
+```sh
+sudo -u vcon vcon-server migrate --config $CONFIG | jq -c 'select(.catalog == "server.sqlite") | {catalog, to}'
+```
+
+```text
+{"catalog":"server.sqlite","to":<schema>}
+```
+
 `check` opens every catalog and every stored version with the new binary.
-A catalog of an older schema is brought up to date as it is opened.
-Nothing else changes:
+It migrates nothing, so run it after `migrate`; before it, on a catalog of
+an older schema, it names the version and `migrate`:
 
 ```sh
 sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'

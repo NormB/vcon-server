@@ -16,7 +16,7 @@ use crate::audit::{self, Action, Actor, Entry};
 use crate::backend::local::LocalConn;
 use crate::backend::local::{LocalRegistry, LocalTenantSpace};
 use crate::backend::{
-    Catalogs, CommitError, Job, ObjectPlace, Registry, RegistryTx, TenantRow, TenantSpace,
+    Catalogs, CommitError, Job, ObjectPlace, Registry, RegistryTx, TenantRow, TenantSpace, Upgrade,
 };
 use crate::clock::{Clock, from_nanos, nanos};
 use crate::envelope::{self, Key, WrapLimit};
@@ -667,6 +667,31 @@ impl Tenants {
         )
     }
 
+    /// Opens the registry as `open_beside_in` does, for `check`: a catalog
+    /// in `dir` of an older schema, server.sqlite or a tenant's, is
+    /// refused as it is opened ([`Upgrade::Refuse`]) and left as
+    /// it was, so an older build still opens it. A database's schema is
+    /// never migrated by opening it.
+    pub(crate) fn open_to_check_in(
+        dir: &Path,
+        master: Key,
+        fs: Arc<dyn Fs>,
+        clock: Arc<dyn Clock>,
+        objects: ObjectPlace,
+        catalogs: &Catalogs,
+    ) -> Result<Tenants, RegistryError> {
+        Tenants::opened_as(
+            dir,
+            file_wrap(dir, master, catalogs)?,
+            fs,
+            clock,
+            true,
+            objects,
+            catalogs,
+            Upgrade::Refuse,
+        )
+    }
+
     /// The one opener: the registry and the tenants' space of `catalogs`,
     /// the files of `dir` or the rows of a database, behind the same
     /// `Tenants`.
@@ -679,13 +704,46 @@ impl Tenants {
         objects: ObjectPlace,
         catalogs: &Catalogs,
     ) -> Result<Tenants, RegistryError> {
+        Tenants::opened_as(
+            dir,
+            wrap,
+            fs,
+            clock,
+            beside,
+            objects,
+            catalogs,
+            Upgrade::Migrate,
+        )
+    }
+
+    /// `opened`, with each local catalog of an older schema migrated or
+    /// refused as `upgrade` says.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a separate choice of the opener"
+    )]
+    fn opened_as(
+        dir: &Path,
+        wrap: Box<dyn KeyWrap>,
+        fs: Arc<dyn Fs>,
+        clock: Arc<dyn Clock>,
+        beside: bool,
+        objects: ObjectPlace,
+        catalogs: &Catalogs,
+        upgrade: Upgrade,
+    ) -> Result<Tenants, RegistryError> {
         let catalog_key = envelope::catalog_key(wrap.root()).map_err(|e| {
             RegistryError::failed(OpenStep::CatalogKey, dir.join("server.sqlite"), e)
         })?;
         let (registry, space): crate::backend::Backends = match catalogs {
             Catalogs::Local => (
-                Box::new(LocalRegistry::open(dir, catalog_key)?),
-                Box::new(LocalTenantSpace::open(dir, fs.clone(), objects)?),
+                Box::new(LocalRegistry::open_as(dir, catalog_key, upgrade)?),
+                Box::new(LocalTenantSpace::open_as(
+                    dir,
+                    fs.clone(),
+                    objects,
+                    upgrade,
+                )?),
             ),
             #[cfg(feature = "postgres")]
             Catalogs::Postgres(database) => {
@@ -1429,6 +1487,22 @@ impl Tenants {
     pub fn retention(&self, id: TenantId) -> Result<Option<Retention>, TenantError> {
         let row = self.registry.snapshot()?.tenant(id)?;
         stored_retention(row.ok_or(TenantError::NotFound)?.retention)
+    }
+
+    /// Each tenant whose catalog is at an older schema version than this
+    /// build's, with that version, by id: what `migrate` brings up to
+    /// date. Only a registry opened to check ([`Tenants::open_to_check_in`])
+    /// finds one; each catalog is opened and closed, and left as it was.
+    pub(crate) fn catalogs_behind(&self) -> Result<Vec<(TenantId, i64)>, TenantError> {
+        let mut behind = Vec::new();
+        for id in self.ids()? {
+            if let Err(OpenFailure::Catalog(cause)) = self.open_store(id)
+                && let Some(from) = crate::backend::older_schema(&*cause)
+            {
+                behind.push((id, from));
+            }
+        }
+        Ok(behind)
     }
 
     /// Every tenant's id, read for the server's own use, such as the purge

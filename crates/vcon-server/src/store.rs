@@ -263,7 +263,15 @@ impl Store {
     ) -> Result<Store, OpenError> {
         // Every process that runs recovery holds the catalog alone: a
         // server or a command that runs alone (datadir.rs).
-        let store = Store::open_as(dir, tenant, tenant_key, fs, clock, Durability::Group)?;
+        let store = Store::open_as(
+            dir,
+            tenant,
+            tenant_key,
+            fs,
+            clock,
+            Durability::Group,
+            catalog::Upgrade::Migrate,
+        )?;
         store.recover(Writers::None)?;
         Ok(store)
     }
@@ -278,11 +286,20 @@ impl Store {
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
     ) -> Result<Store, OpenError> {
-        Store::open_as(dir, tenant, tenant_key, fs, clock, Durability::Beside)
+        Store::open_as(
+            dir,
+            tenant,
+            tenant_key,
+            fs,
+            clock,
+            Durability::Beside,
+            catalog::Upgrade::Migrate,
+        )
     }
 
     /// Opens the store without start-up recovery, its catalog made durable
-    /// as `durability` says.
+    /// as `durability` says, and migrated or refused as `upgrade` says when
+    /// its schema is older.
     pub(crate) fn open_as(
         dir: &Path,
         tenant: TenantId,
@@ -290,14 +307,16 @@ impl Store {
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         durability: Durability,
+        upgrade: catalog::Upgrade,
     ) -> Result<Store, OpenError> {
         let catalog_key = envelope::catalog_key(&tenant_key).map_err(|_| StoreError::Io)?;
-        let catalog = LocalCatalog::open(
+        let catalog = LocalCatalog::open_as(
             &dir.join("catalog.sqlite"),
             catalog_key,
             &*fs,
             durability,
             crate::audit::Log::Tenant(tenant),
+            upgrade,
         )?;
         let objects = dir.join("objects");
         fs.create_dir_all(&objects).map_err(|_| StoreError::Io)?;

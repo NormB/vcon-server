@@ -356,6 +356,22 @@ pub enum CatalogError {
     /// 32 bits, so a value outside them reads back as another: 2^32,
     /// i64::MIN and i64::MAX all read back as 0.
     Unversioned { path: PathBuf, tables: Vec<String> },
+    /// The catalog at `path` is at schema version `from`, older than this
+    /// build's `to`, and was opened to be read as it is
+    /// ([`Upgrade::Refuse`]): it is left at `from`.
+    Older { path: PathBuf, from: i64, to: i64 },
+}
+
+/// What [`open_as`] does with a catalog of an older schema version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Upgrade {
+    /// Brings it up to this build's version, in one transaction: `serve`,
+    /// `migrate` and every command but `check`.
+    Migrate,
+    /// Refuses it with [`CatalogError::Older`] and writes nothing: `check`,
+    /// which reports on the data as it is and must leave an older build
+    /// able to open it.
+    Refuse,
 }
 
 impl std::fmt::Display for CatalogError {
@@ -381,6 +397,13 @@ impl std::fmt::Display for CatalogError {
                 path.display(),
                 tables.join(", ")
             ),
+            CatalogError::Older { path, from, to } => write!(
+                f,
+                // The cause first: `check` shows the first 200 characters.
+                "schema version {from} is older than this build's {to}, and check does not \
+                 migrate it: run vcon-server migrate, which migrates it ({})",
+                path.display()
+            ),
         }
     }
 }
@@ -392,7 +415,8 @@ impl std::error::Error for CatalogError {
             CatalogError::Io(e) | CatalogError::Access { error: e, .. } => Some(e),
             CatalogError::WrongKey
             | CatalogError::UnknownSchema(_)
-            | CatalogError::Unversioned { .. } => None,
+            | CatalogError::Unversioned { .. }
+            | CatalogError::Older { .. } => None,
         }
     }
 }
@@ -482,8 +506,20 @@ pub fn initialize() -> Result<(), i32> {
 }
 
 /// Opens the catalog at `path` under `key`, making it with `schema` if it
-/// is new.
+/// is new, and migrating it if it is older ([`Upgrade::Migrate`]).
 pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogError> {
+    open_as(path, key, schema, Upgrade::Migrate)
+}
+
+/// Opens the catalog at `path` under `key`, making it with `schema` if it
+/// is new; a catalog of an older schema version is migrated or refused as
+/// `upgrade` says.
+pub fn open_as(
+    path: &Path,
+    key: &Key,
+    schema: &str,
+    upgrade: Upgrade,
+) -> Result<Connection, CatalogError> {
     // SQLite opens a file it may not write read-only and fails later with
     // its own code, which no longer says why; asking the system first
     // gives the path and its error.
@@ -535,6 +571,13 @@ pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogE
             tx.execute_batch(schema)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
+        }
+        from @ 1..SCHEMA_VERSION if upgrade == Upgrade::Refuse => {
+            return Err(CatalogError::Older {
+                path: path.to_owned(),
+                from,
+                to: SCHEMA_VERSION,
+            });
         }
         from @ 1..SCHEMA_VERSION => {
             // One transaction, so a failed upgrade leaves the old version

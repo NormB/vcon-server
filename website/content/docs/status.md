@@ -686,6 +686,17 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.5.0 does not have these:
+
+- **`vcon-server migrate` brings the catalogs in the data directory up to
+  date**, one line for `server.sqlite` and one for each tenant's catalog
+  it migrated, and `check` migrates no catalog: on an older schema it
+  names the version and `migrate`, and changes no file. See
+  [the command line](@/docs/command-line.md#storage).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

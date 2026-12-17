@@ -76,9 +76,10 @@ enum Command {
     /// Moves the data to the storage the configuration names.
     #[command(subcommand)]
     Storage(StorageCommand),
-    /// Makes or brings up to date the schema of the PostgreSQL catalog the
-    /// configuration names, as a role that may act as vcon_owner. Runs only
-    /// while no server does; a server never migrates at start.
+    /// Brings the catalogs the configuration names up to this build's
+    /// schema: those in the data directory, or the PostgreSQL catalog, as a
+    /// role that may act as vcon_owner. Runs only while no server does.
+    /// `check` migrates nothing.
     Migrate,
     /// Prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
     /// Appendix A.1 of the vCon core draft -05 describes. Reads the file

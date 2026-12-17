@@ -435,16 +435,92 @@ impl fmt::Display for CommandError {
 /// Runs `command` against the data directory `config` names, writing its
 /// answer to `out`.
 /// `vcon-server migrate`: makes or brings up to date the schema of the
-/// PostgreSQL catalog `config` names, and prints what it did. It uses no
-/// data directory and no master key.
+/// catalogs `config` names, and prints what it did. On PostgreSQL it uses
+/// no data directory and no master key. In the data directory it runs
+/// alone, as a server does not run beside it, and brings server.sqlite and
+/// each tenant's catalog to this build's schema, one line each.
 ///
 /// # Errors
 ///
-/// [`CommandError::Storage`] when the catalog is local, this build has no
-/// PostgreSQL support, or the migration was refused.
+/// [`CommandError::Storage`] when this build has no PostgreSQL support or
+/// the database's migration was refused; for the data directory, the
+/// errors of a command that runs alone.
 pub fn migrate(config: &Config, out: &mut dyn Write) -> Result<(), CommandError> {
+    if matches!(config.catalog, crate::config::CatalogStore::Local) {
+        return migrate_data_dir(config, out);
+    }
     let done = backend::migrate_for_command(&config.catalog).map_err(CommandError::Storage)?;
     line(out, &done)
+}
+
+/// `migrate` on the catalogs in the data directory. Each catalog is first
+/// opened as `check` opens it, which reads its schema version and writes
+/// nothing, and then as a command alone opens it, which migrates it in one
+/// transaction.
+fn migrate_data_dir(config: &Config, out: &mut dyn Write) -> Result<(), CommandError> {
+    let _lock = datadir::lock(&config.data_dir, Sharing::Alone).map_err(CommandError::DataDir)?;
+    let objects =
+        backend::objects_for(&config.storage, &config.data_dir, &backend::Catalogs::Local)
+            .map_err(CommandError::Storage)?;
+    // The key is read for each open, as it is not copied in memory.
+    let opened = |check: bool| {
+        let open = if check {
+            Tenants::open_to_check_in
+        } else {
+            Tenants::open_in
+        };
+        open(
+            &config.data_dir,
+            Key::load_master(&config.master_key).map_err(CommandError::MasterKey)?,
+            Arc::new(OsFs),
+            Arc::new(SystemClock),
+            objects.clone(),
+            &backend::Catalogs::Local,
+        )
+        .map_err(|e| match e {
+            RegistryError::WrongKey => CommandError::WrongMasterKey,
+            other => CommandError::Open(other),
+        })
+    };
+    let to = crate::catalog::SCHEMA_VERSION;
+    let registry_from = match opened(true) {
+        Ok(_) => to,
+        Err(CommandError::Open(RegistryError::Failed { step, path, source })) => {
+            match source.downcast_ref() {
+                Some(crate::catalog::CatalogError::Older { from, .. }) => *from,
+                _ => {
+                    return Err(CommandError::Open(RegistryError::Failed {
+                        step,
+                        path,
+                        source,
+                    }));
+                }
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    // Opened alone, server.sqlite is migrated; the tenants' catalogs are
+    // read only once it is, as their keys are in it.
+    drop(opened(false)?);
+    let behind = opened(true)?.catalogs_behind()?;
+    let tenants = opened(false)?;
+    let said = |catalog: serde_json::Value, from: i64| {
+        serde_json::json!({
+            "catalog": catalog,
+            "migrated": from != to,
+            "from": from,
+            "to": to,
+        })
+    };
+    line(
+        out,
+        &said(serde_json::json!("server.sqlite"), registry_from),
+    )?;
+    for (id, from) in behind {
+        drop(tenants.store(id)?);
+        line(out, &said(serde_json::json!(id.to_string()), from))?;
+    }
+    Ok(())
 }
 
 /// `vcon-server convert <file>`: prints, as one line, the 0.5.0 vCon that
@@ -541,7 +617,11 @@ fn run_on(
     if matches!(command, Command::StorageMoveObjects) && catalogs.server().is_some() {
         return Err(nothing_to_move_on_a_database());
     }
-    let open = if opens_beside(command) {
+    // `check` reports on the data as it is: it migrates no catalog, so an
+    // older build still opens what it checked.
+    let open = if matches!(command, Command::Check) {
+        Tenants::open_to_check_in
+    } else if opens_beside(command) {
         Tenants::open_beside_in
     } else {
         Tenants::open_in

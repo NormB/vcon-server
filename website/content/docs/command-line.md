@@ -216,7 +216,13 @@ read or written.
 
 `check` is the one command that prints its report and still exits 1, when it
 found a problem: the report says what. It opens every stored version and
-prints one JSON line per tenant and a summary line. A tenant's line gives:
+prints one JSON line per tenant and a summary line. It migrates no catalog:
+on a `server.sqlite` of an older schema version it stops with
+`schema version <old> is older than this build's <new>, and check does not
+migrate it: run vcon-server migrate`, and a tenant's catalog of an older
+version is a problem of that tenant, in the same words. Every file stays
+as it was, so the release that wrote it still opens it. A tenant's line
+gives:
 
 - `tenant` and `name`: the tenant's id and its name;
 - `versions` kept, and `damaged`: the versions whose sealed file is missing or
@@ -310,15 +316,25 @@ the data directory.
 
 | Command | Prints | Beside a server |
 |---|---|---|
-| `migrate` | `{"from", "message", "migrated", "to"}` | no |
+| `migrate`, catalogs in PostgreSQL | `{"from", "message", "migrated", "to"}` | no |
+| `migrate`, catalogs in the data directory | `{"catalog", "from", "migrated", "to"}` per catalog | no |
 
 `migrate` applies the migrations a PostgreSQL catalog's database has not
 yet, as `vcon_owner`, one transaction per schema version (see
 [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md#make-the-schema)).
 It needs no data directory or master key, and takes a configuration whose
 `[catalog.postgres]` names a role that may act as `vcon_owner`. A server
-never migrates at start; every new connection refuses a schema other than
-the binary's. It is refused when the catalog is local.
+never migrates a database at start; every new connection refuses a schema
+other than the binary's.
+
+With the catalogs in the data directory, `migrate` runs alone, as
+`check` does, and brings `server.sqlite` and then each tenant's catalog to
+the binary's schema version, each in one transaction. It prints a line
+for `server.sqlite` (`"catalog":"server.sqlite"`) and one for each
+tenant's catalog it migrated (`"catalog"` is the tenant's id); a second
+run prints the first line alone, with `"migrated":false`. `serve`, and
+every other command, still migrate a catalog the first time they open
+it; `check` never does.
 
 ## Convert a 0.4.0 vCon
 
