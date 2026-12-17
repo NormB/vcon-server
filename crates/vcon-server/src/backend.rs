@@ -1204,6 +1204,20 @@ pub(crate) fn catalog_for(
     }
 }
 
+/// What opening a local catalog of an older schema does: the registry and
+/// the commands choose it, and only the local backend reads it.
+pub(crate) use crate::catalog::Upgrade;
+
+/// The schema version a catalog that did not open was left at, when the
+/// cause is that it is older than this build's and was opened to be read
+/// as it is ([`Upgrade::Refuse`]).
+pub(crate) fn older_schema(cause: &(dyn std::error::Error + 'static)) -> Option<i64> {
+    match cause.downcast_ref() {
+        Some(crate::catalog::CatalogError::Older { from, .. }) => Some(*from),
+        _ => None,
+    }
+}
+
 /// `vcon-server migrate`: applies the migrations of the PostgreSQL catalog
 /// `catalog` names, on a runtime of its own, and gives the line to print.
 ///

@@ -16,9 +16,8 @@ use crate::audit::{self, Action, Actor, Entry};
 use crate::backend::local::LocalConn;
 use crate::backend::local::{LocalRegistry, LocalTenantSpace};
 use crate::backend::{
-    Catalogs, CommitError, Job, ObjectPlace, Registry, RegistryTx, TenantRow, TenantSpace,
+    Catalogs, CommitError, Job, ObjectPlace, Registry, RegistryTx, TenantRow, TenantSpace, Upgrade,
 };
-use crate::catalog;
 use crate::clock::{Clock, from_nanos, nanos};
 use crate::envelope::{self, Key, WrapLimit};
 use crate::export::Metadata;
@@ -670,7 +669,7 @@ impl Tenants {
 
     /// Opens the registry as `open_beside_in` does, for `check`: a catalog
     /// in `dir` of an older schema, server.sqlite or a tenant's, is
-    /// refused as it is opened ([`catalog::Upgrade::Refuse`]) and left as
+    /// refused as it is opened ([`Upgrade::Refuse`]) and left as
     /// it was, so an older build still opens it. A database's schema is
     /// never migrated by opening it.
     pub(crate) fn open_to_check_in(
@@ -689,7 +688,7 @@ impl Tenants {
             true,
             objects,
             catalogs,
-            catalog::Upgrade::Refuse,
+            Upgrade::Refuse,
         )
     }
 
@@ -713,7 +712,7 @@ impl Tenants {
             beside,
             objects,
             catalogs,
-            catalog::Upgrade::Migrate,
+            Upgrade::Migrate,
         )
     }
 
@@ -731,7 +730,7 @@ impl Tenants {
         beside: bool,
         objects: ObjectPlace,
         catalogs: &Catalogs,
-        upgrade: catalog::Upgrade,
+        upgrade: Upgrade,
     ) -> Result<Tenants, RegistryError> {
         let catalog_key = envelope::catalog_key(wrap.root()).map_err(|e| {
             RegistryError::failed(OpenStep::CatalogKey, dir.join("server.sqlite"), e)
@@ -1498,9 +1497,9 @@ impl Tenants {
         let mut behind = Vec::new();
         for id in self.ids()? {
             if let Err(OpenFailure::Catalog(cause)) = self.open_store(id)
-                && let Some(catalog::CatalogError::Older { from, .. }) = cause.downcast_ref()
+                && let Some(from) = crate::backend::older_schema(&*cause)
             {
-                behind.push((id, *from));
+                behind.push((id, from));
             }
         }
         Ok(behind)
