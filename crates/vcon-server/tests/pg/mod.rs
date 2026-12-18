@@ -198,17 +198,21 @@ impl Db {
     /// A copy of the template database `vcon_tpl_<key>`, which `make`
     /// fills the first time a test on this server asks for it: in a test
     /// database of its own, which a killed run leaves to the sweep, renamed
-    /// once made. Tests that start together may each make one; the first
-    /// rename wins and the others drop theirs. Nothing connects to the
-    /// template after (connections are refused), since a database with a
-    /// session cannot be copied. `key` names everything `make` reads, so
-    /// a changed fixture or build makes a template of its own.
+    /// once made, holding a lock file in the servers' directory so the
+    /// tests that start together wait for the one rather than each make
+    /// it. Nothing connects to the template after (connections are
+    /// refused), since a database with a session cannot be copied. `key`
+    /// names everything `make` reads, so a changed fixture or build makes
+    /// a template of its own.
     #[allow(
         dead_code,
         reason = "this module is part of several test crates; only tests/formats.rs calls it"
     )]
     pub fn from_template(key: &str, make: impl FnOnce(&Db)) -> Db {
         let template = format!("vcon_tpl_{key}");
+        let lock = std::fs::File::create(dir().join(format!("{template}.lock")))
+            .expect("the template's lock file");
+        lock.lock().expect("the template's lock");
         let found = tester(
             "vcon",
             &format!("SELECT count(*) FROM pg_database WHERE datname = '{template}'"),
@@ -236,22 +240,17 @@ impl Db {
                 },
             );
             assert!(closed, "every session to the template ends");
-            if let Err(e) = tester(
+            tester(
                 "vcon",
                 &format!(
                     "ALTER DATABASE {} RENAME TO {template}; \
                      ALTER DATABASE {template} WITH ALLOW_CONNECTIONS false",
                     building.name
                 ),
-            ) {
-                // Another test renamed its copy first; this one is dropped
-                // with `building`.
-                assert!(
-                    e.contains("already exists"),
-                    "the made database becomes the template: {e}"
-                );
-            }
+            )
+            .expect("the made database becomes the template");
         }
+        drop(lock);
         Db::copy_of(&template)
     }
 

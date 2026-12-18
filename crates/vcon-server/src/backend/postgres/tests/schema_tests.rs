@@ -244,15 +244,19 @@ pub(super) mod live {
     /// migrations: `vcon_tpl_` and a hash of the migrations, so a build
     /// with other migrations makes its own. The first test that finds it
     /// missing on this server makes it: it migrates a test database of its
-    /// own, which a killed run leaves to the sweep, and renames it. Tests
-    /// that start together may each make one; the first rename wins and
-    /// the others drop theirs. Nothing connects to it after (connections
-    /// are refused), since a database with a session cannot be copied.
+    /// own, which a killed run leaves to the sweep, and renames it, holding
+    /// a lock file in the servers' directory so the tests that start
+    /// together wait for the one rather than each make it. Nothing
+    /// connects to it after (connections are refused), since a database
+    /// with a session cannot be copied.
     async fn migrated_template() -> String {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         MIGRATIONS.hash(&mut hasher);
         let name = format!("vcon_tpl_{:016x}", hasher.finish());
+        let lock = std::fs::File::create(super::super::live::dir().join(format!("{name}.lock")))
+            .expect("the template's lock file");
+        lock.lock().expect("the template's lock");
         let (_dir, admin) = as_user("vcon_tester");
         let connected = connect(&admin, Purpose::Connect)
             .await
@@ -285,22 +289,14 @@ pub(super) mod live {
             )
             .await;
             assert!(closed, "migrate's session to the template ends");
-            if let Err(e) = tester
+            tester
                 .batch_execute(&format!(
                     "ALTER DATABASE {} RENAME TO {name}; \
                      ALTER DATABASE {name} WITH ALLOW_CONNECTIONS false",
                     building.name
                 ))
                 .await
-            {
-                // Another test renamed its copy first; this one is dropped
-                // with `building`.
-                assert_eq!(
-                    e.code(),
-                    Some(&tokio_postgres::error::SqlState::DUPLICATE_DATABASE),
-                    "the migrated database becomes the template: {e}"
-                );
-            }
+                .expect("the migrated database becomes the template");
         }
         name
     }
