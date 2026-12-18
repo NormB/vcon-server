@@ -128,7 +128,8 @@ them. CI runs every command on this page against a live server, after
    answering
    ```
 
-   Or, without systemd, stop it and start it again:
+   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
    ```sh
@@ -276,7 +277,7 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

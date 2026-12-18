@@ -273,7 +273,8 @@ See [audit log records](@/docs/audit-log-records.md) for every action.
   long, or begins or ends with a space. Quote a label that has spaces.
 - **`an issuer is an https:// URL …`:** the issuer must begin `https://`,
   be at most 255 bytes, and have no query, fragment or white space; the
-  subject must be 1 to 255 ASCII characters. Copy both from the provider.
+  subject must be 1 to 255 ASCII characters, with no space at either end.
+  Copy both from the provider.
 - **`an active user has this issuer and subject`:** `user list` shows
   which user. Deactivate that user first only if it is the same person
   under a record you no longer want.

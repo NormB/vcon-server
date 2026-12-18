@@ -1,6 +1,6 @@
 # vcon-server
 
-> vcon-server stores vCons (the IETF conversation-record format, draft-ietf-vcon-vcon-core) encrypted at rest under per-tenant keys, keeps each for its tenant's retention period, erases it after, honors legal holds, and records every request in an audit log. It is written in Rust, licensed MIT OR Apache-2.0, and released as Linux binaries and as crates.
+> vcon-server stores vCons (the IETF conversation-record format, draft-ietf-vcon-vcon-core) encrypted at rest under per-tenant keys, purges a deleted or replaced version once its tenant's retention period has passed, honors legal holds, and records every request to its API's routes in an audit log. It is written in Rust, licensed MIT OR Apache-2.0, and released as Linux binaries and as crates.
 
 ## Start here
 
@@ -32,8 +32,8 @@
 - [Operator listener](https://vcon-server.com/docs/operator-listener/): a second listener for operator keys only, its configuration, checks and what to change in proxies and clients
 - [Get a Let's Encrypt certificate](https://vcon-server.com/docs/lets-encrypt/): certbot by HTTP-01 or DNS-01, a deploy hook that installs each renewal and restarts the server, no CA file for clients
 - [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/): tls.profile = "cnsa2" for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the checks with curl, OpenSSL and wolfSSL, and when not to use it
-- [Add users and memberships](https://vcon-server.com/docs/users-and-memberships/): users made on the host, roles in a tenant or the operator role, each change in the audit logs; no request reads them yet
-- [Roles, scopes and a tenant's role cap](https://vcon-server.com/docs/roles-and-scopes/): the scope each role of a membership gives, a membership's scopes, and the roles a tenant's memberships may be given; no request reads them yet
+- [Add users and memberships](https://vcon-server.com/docs/users-and-memberships/): users made on the host, roles in a tenant or the operator role, each change in the audit logs; no request is allowed by a membership yet
+- [Roles, scopes and a tenant's role cap](https://vcon-server.com/docs/roles-and-scopes/): the scope each role of a membership gives, a membership's scopes, and the roles a tenant's memberships may be given; no request is allowed by a membership yet
 - [Administer a tenant with a key](https://vcon-server.com/docs/tenant-administration/): a key with the scope tenant_admin reads and changes its tenant's settings, issues and revokes the tenant's keys within its role cap, and lists its memberships
 - [Set a listener's public origin for sessions](https://vcon-server.com/docs/session-origin/): the configuration keys public_origin and operator.public_origin, what a request by session must carry (cookie, Origin or Sec-Fetch-Site, CSRF token), and each refusal; no sign-in method starts a session yet
 - [Bound the open tenants](https://vcon-server.com/docs/bound-open-tenants/): the configuration keys key_wrap.idle_close_after and key_wrap.max_open_tenants, the memory-lock limit as a base plus a share per open tenant, and what a cap below the active tenants costs
@@ -52,7 +52,7 @@
 - [Durability](https://vcon-server.com/docs/durability/): when an answered request is on disk, what a crash or power cut keeps, and the crash test
 - [Governed memory](https://vcon-server.com/docs/governed-memory/): which guardrails of the paper "When Voice Becomes Memory" the server meets, which it does not, and what the roadmap covers
 - [Voice signal and speaker](https://vcon-server.com/docs/voice-signal/): recording codec, sampling rate and speaker apart from the calling line, and the tenant setting that requires them
-- [Per-party erasure](https://vcon-server.com/docs/per-party-erasure/): a design, not built: how one party's data will be erased from a stored vCon, what stays, and the pull requests that will build it
+- [Per-party erasure](https://vcon-server.com/docs/per-party-erasure/): how the server erases one party's data from a stored vCon: the design, the six questions it settles, what stays after an erasure, and what was built from it
 - [Recording and data-protection law](https://vcon-server.com/docs/recording-law/): not legal advice: the questions an operator must answer before recording and keeping conversations, the recording and data-protection rules by jurisdiction with their sources, the sector rules, and the features that relate to each duty
 
 ## Reference

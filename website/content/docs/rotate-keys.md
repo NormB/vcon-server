@@ -120,7 +120,9 @@ and exits 0.
 A client keeps working while its key is replaced, when the new key exists
 before the old one goes. A key is due for it before it
 [expires](@/docs/operations.md#key-expiry); these are the keys that expire
-within 14 days, which the server also warns of:
+within 14 days. From 0.6.1 the server also warns of them, once a day in
+its log and as `vcon_keys_expiring_soon` on `GET /metrics`; 0.6.0 does not
+warn:
 
 ```sh
 SOON=$(date -u -d '+14 days' +%Y-%m-%dT%H:%M:%SZ)
@@ -131,7 +133,8 @@ sudo -u vcon vcon-server key list --config $CONFIG \
 Then:
 
 1. Make the new key, with the same scopes and a label that says it replaces
-   the old one:
+   the old one. Here `CURRENT` stands for the client's old key, made first
+   so that the page has one to replace, and `NEXT` is the new key:
 
    ```sh
    CURRENT=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-current-1 --config $CONFIG | jq -r .token)
@@ -212,7 +215,7 @@ systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -408,7 +411,7 @@ The move runs only with the server stopped. Stop it, under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

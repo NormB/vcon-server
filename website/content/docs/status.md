@@ -726,12 +726,12 @@ once, for every entry here:
 The site is built from the `main` branch, so a page can describe what no
 release holds yet. Release 0.6.0 does not have these:
 
-- **`vcon-server stop --config <file>` stops one server and no other**: the
+- **From 0.6.1, `vcon-server stop --config <file>` stops one server and no other**: the
   server that holds the configuration's data directory, after which it
   waits until that server has exited. A `vcon-server` with another data
   directory, or in a container, is never signalled. See
   [the command line](@/docs/command-line.md#serving).
-- **A warning 14 days before a key expires**: the server logs each such
+- **From 0.6.1, a warning 14 days before a key expires**: the server logs each such
   key once a day, and `GET /metrics` counts them in
   `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
 

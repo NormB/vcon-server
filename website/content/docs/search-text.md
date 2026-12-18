@@ -65,7 +65,8 @@ listed. A request with no valid key, or a key without `read`, is refused
    answering
    ```
 
-   Or, without systemd, stop it and start it again:
+   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
    ```sh

@@ -162,7 +162,8 @@ Two options are recorded and not approved to build:
 - **A FIPS build.** A separate build with aws-lc-rs's `fips` feature, so
   that TLS runs in AWS-LC's FIPS module, in its approved mode. On Linux
   x86_64 and aarch64 that feature links the module statically, and
-  `aws-lc-fips-sys` 0.14.4 builds AWS-LC FIPS 4.2.0 (its README still names
+  `aws-lc-fips-sys` 0.14.5 or later, which the aws-lc-rs 1.20.0 of this
+  release would take, builds AWS-LC FIPS 4.3.0 (its README still names
   3.0.x). The NIST CMVP
   [certificate #5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596),
   "AWS-LC 4 Cryptographic Module (static)" (FIPS 140-3, validated
@@ -173,14 +174,15 @@ Two options are recorded and not approved to build:
   need it. It would add build tooling, build time and binary size. Today's
   releases are not built in FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
-  ML-KEM-1024. rustls 0.23.46 does not have it. When rustls has it,
+  ML-KEM-1024. rustls 0.23.49, which this release is built with, has it
+  (`SECP384R1MLKEM1024`); vcon-server does not offer or accept it, and
   whether to offer it by default will be measured and decided.
 
 ## What each connection uses
 
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
-| The API listener (`listen`) and the operator listener (`operator.listen`) | server | `crates/vcon-server/src/api.rs` | `tls::provider()` under the default profile, through `Profile::server_config` of `tls.profile`: takes the first group in the client's list that it has, so a client that lists X25519MLKEM768 first gets it |
+| The API listener (`listen`) and the operator listener (`operator.listen`) | server | `crates/vcon-server/src/api.rs` | `tls::provider()` under the default profile, through `Profile::server_config` of `tls.profile`: takes X25519MLKEM768 wherever the client lists it, then secp384r1, then the first of X25519 and secp256r1 in the client's order; a client that sent no key share for that group is asked for one (a HelloRetryRequest) |
 | The PostgreSQL catalog (`catalog.postgres`, with TLS) | client | `crates/vcon-server/src/backend/postgres/connect.rs` | `tls::provider()`: offers X25519MLKEM768 first, with shares for it and X25519; the PostgreSQL server picks the group |
 | `vcon-server mcp` (the MCP stdio proxy) and `vcon-server tui` | client | `crates/vcon-server/src/mcp/stdio.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with the client file's `tls_profile`: offers X25519MLKEM768 first |
 | `vcon-scale` | client | `crates/vcon-scale/src/main.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with `--tls-profile`: offers X25519MLKEM768 first |
@@ -341,5 +343,5 @@ classical group.
 | Step 2 prints nothing; without the pipe into `grep` the command prints `Call to SSL_CONF_cmd(-groups, X25519MLKEM768) failed` | The `openssl` command is older than 3.5 and does not have the hybrid group | Run the step from a machine with OpenSSL 3.5 or later, or read the server's log lines instead |
 | Step 2 prints `Negotiated TLS1.3 group: <NULL>`, still followed by `Verify return code: 0 (ok)`; without the pipe into `grep` it also shows `alert handshake failure` | The handshake failed: with only the hybrid group offered, a server without it has no group in common and ends the handshake. A proxy in front of the server, or another TLS server on that address, does not have the hybrid group | Connect to the server's own address, not the proxy's |
 | A step prints `Verify return code` with a number other than 0, such as `18 (self-signed certificate)` or `62 (hostname mismatch)`, even with a group line above it | The certificate could not be checked, and `-verify_return_error` makes `openssl` exit with 1: the CA file is not the one that issued the server's certificate, or the name is not the certificate's | Use the `ca.pem` of [getting started](@/docs/getting-started.md), or your own CA's file, and the name in the certificate |
-| The log shows `group=X25519` or `group=secp256r1` for a client you expected to be hybrid | The client's TLS library has no hybrid group, or lists a classical group first; or the client speaks TLS 1.2 | Update the client (sipnab 0.5.283 or later; OpenSSL 3.5 or later), or put X25519MLKEM768 first in its list of groups |
+| The log shows `group=X25519` or `group=secp256r1` for a client you expected to be hybrid | The client's TLS library has no hybrid group, or its list of groups leaves it out; or the client speaks TLS 1.2 | Update the client (sipnab 0.5.283 or later; OpenSSL 3.5 or later), or add X25519MLKEM768 to its list of groups |
 | The PostgreSQL check prints `Peer Temp Key: X25519` or `ECDH, prime256v1` | The PostgreSQL server picks a classical group: PostgreSQL 18 with its default `ssl_groups`, or PostgreSQL 17 or earlier, or a build with OpenSSL before 3.5 | Nothing on the vcon-server side. On PostgreSQL 18 built with OpenSSL 3.5 or later, set `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` and reload PostgreSQL |

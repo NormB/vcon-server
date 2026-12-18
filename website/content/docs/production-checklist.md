@@ -57,9 +57,9 @@ Evidence:
 
 **State:** Partly done.
 
-CI follows the backup how-to on a live server three times: with its
-objects in the data directory, in a MinIO bucket, and packed in Parquet
-files in a RustFS bucket. Each time it backs the data directory up, changes
+CI follows the backup how-to on a live server in three setups: with its
+objects in the data directory (on Debian and Fedora, and under systemd),
+in a MinIO bucket, and packed in Parquet files in a RustFS bucket. Each time it backs the data directory up, changes
 it, restores the backup with the objects in the data directory, checks the
 restored copy, serves it and reads the page's vCon back byte for byte. A
 test takes a backup while vCons are being written, checks it and serves it.
@@ -142,7 +142,8 @@ Evidence:
 The scale harness, `vcon-scale`, measures the ingest rate, the read
 latency percentiles, the bytes on disk per vCon and the server's peak
 memory against a running server over HTTPS. CI runs it at 100,000 vCons on
-each change and fails on any request answered with an error. The
+each push to `main`, each night and on each release pull request, and
+fails on any request answered with an error. The
 [scale numbers](@/docs/scale.md) page shows each committed result with its
 machine and commit; a test holds the page to the result files. CI also
 tests the number of round trips each call of the store makes to
