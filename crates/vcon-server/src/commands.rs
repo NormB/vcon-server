@@ -3719,6 +3719,208 @@ mod tests {
             .expect("stored");
     }
 
+    /// Every file under `dir`, by its path there, with its bytes.
+    fn files_under(
+        dir: &std::path::Path,
+    ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        fn walk(
+            dir: &std::path::Path,
+            base: &std::path::Path,
+            out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+        ) {
+            for entry in std::fs::read_dir(dir).expect("read the directory") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    walk(&path, base, out);
+                } else {
+                    let bytes = std::fs::read(&path).expect("read the file");
+                    out.insert(path.strip_prefix(base).expect("under").to_owned(), bytes);
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    /// Each command that changes no data, alone (`check`, `recheck` and
+    /// `audit erasures-missing` without `--apply`, a `migrate` with nothing
+    /// to do) or beside a server (`audit export`), leaves every byte of
+    /// the data directory as it was, `lock` and `lock.commands` too: with
+    /// `lock` empty, and with the id a stopped server left there. An
+    /// upgrade proves the new binary's `check` changes nothing this way
+    /// (issue #449). The reads that record themselves in an audit log (the
+    /// lists, `tenant limits`, `tenant role-cap`, `backup`, `export
+    /// parquet`) change that log, and never a lock file.
+    #[test]
+    fn a_command_that_changes_no_data_changes_no_byte_of_the_data_directory() {
+        let s = setup();
+        let id = s.create("acme");
+        store_one(&s, &id);
+        key_with(&s, &id, KeyLife::Default).expect("a key");
+        s.run(Command::UserAdd {
+            label: "ops".to_owned(),
+            identity: None,
+        })
+        .expect("a user");
+        let log = s._dir.path().join("before.jsonl");
+        let mut exported = Vec::new();
+        run(
+            &s.config,
+            &Command::AuditExport {
+                log: Log::Tenant(id.clone()),
+                since: None,
+            },
+            &mut exported,
+        )
+        .expect("the log exported");
+        std::fs::write(&log, exported).expect("the log written");
+        // Anything the setup left to do on open is done before the first
+        // look: the registry and the tenant's catalog are current.
+        s.run(Command::Check).expect("a clean check");
+        // `backup` and `export parquet` write to a new place each time.
+        let runs = std::cell::Cell::new(0);
+        let elsewhere = |name: &str| {
+            runs.set(runs.get() + 1);
+            s._dir.path().join(format!("{name}-{}", runs.get()))
+        };
+        // Each command, whether it records itself in an audit log (which
+        // is data it changes), and how it runs.
+        type Runs<'a> = Box<dyn Fn() -> Result<(), CommandError> + 'a>;
+        let commands: Vec<(&str, bool, Runs)> = vec![
+            ("check", false, Box::new(|| s.run(Command::Check).map(drop))),
+            (
+                "recheck",
+                false,
+                // The stored vCon is an older form, which recheck reports.
+                Box::new(|| {
+                    match s.run(Command::Recheck(crate::commands::recheck::Request {
+                        tenant: None,
+                        apply: false,
+                    })) {
+                        Err(CommandError::RecheckFound(1)) => Ok(()),
+                        other => other.map(drop),
+                    }
+                }),
+            ),
+            (
+                "audit erasures-missing",
+                false,
+                Box::new(|| {
+                    s.run(Command::AuditErasuresMissing(
+                        crate::commands::restore::Request {
+                            tenant: id.clone(),
+                            log: log.clone(),
+                            since: None,
+                            apply: false,
+                            trust_index: false,
+                            erase_shared: false,
+                        },
+                    ))
+                    .map(drop)
+                }),
+            ),
+            (
+                "migrate",
+                false,
+                Box::new(|| migrate(&s.config, &mut Vec::new())),
+            ),
+            (
+                "tenant list",
+                true,
+                Box::new(|| s.run(Command::TenantList).map(drop)),
+            ),
+            (
+                "tenant limits",
+                true,
+                Box::new(|| {
+                    s.run(Command::TenantLimits {
+                        id: id.clone(),
+                        change: Vec::new(),
+                    })
+                    .map(drop)
+                }),
+            ),
+            (
+                "tenant role-cap",
+                true,
+                Box::new(|| s.run(Command::TenantRoleCap { id: id.clone() }).map(drop)),
+            ),
+            (
+                "key list",
+                true,
+                Box::new(|| s.run(Command::KeyList { tenant: None }).map(drop)),
+            ),
+            (
+                "user list",
+                true,
+                Box::new(|| s.run(Command::UserList).map(drop)),
+            ),
+            (
+                "backup",
+                true,
+                Box::new(|| {
+                    s.run(Command::Backup {
+                        to: elsewhere("backup"),
+                    })
+                    .map(drop)
+                }),
+            ),
+            (
+                "export parquet",
+                true,
+                Box::new(|| {
+                    s.run(Command::ExportParquet {
+                        tenant: id.clone(),
+                        to: elsewhere("parquet").display().to_string(),
+                        since: Some("2000-01-01T00:00:00Z".to_owned()),
+                        until: None,
+                    })
+                    .map(drop)
+                }),
+            ),
+            (
+                "audit export",
+                false,
+                Box::new(|| {
+                    s.run(Command::AuditExport {
+                        log: Log::Admin,
+                        since: None,
+                    })
+                    .map(drop)
+                }),
+            ),
+        ];
+        let data = &s.config.data_dir;
+        for left in ["", "4242424\n"] {
+            std::fs::write(data.join("lock"), left).expect("the lock file");
+            std::fs::write(data.join("lock.commands"), "").expect("the commands' lock file");
+            for (name, audited, command) in &commands {
+                let before = files_under(data);
+                let done = command();
+                assert!(done.is_ok(), "{name} with lock {left:?}: {done:?}");
+                let after = files_under(data);
+                // A command that records itself changes the catalog that
+                // holds the log, and still never a lock file.
+                let watched = |path: &std::path::Path| {
+                    !audited
+                        || path
+                            .to_str()
+                            .is_some_and(|p| ["lock", "lock.commands"].contains(&p))
+                };
+                let changed: Vec<&std::path::PathBuf> = before
+                    .keys()
+                    .chain(after.keys())
+                    .filter(|path| watched(path) && before.get(*path) != after.get(*path))
+                    .collect();
+                assert!(
+                    changed.is_empty(),
+                    "{name} with lock {left:?} changed {changed:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn tenant_set_metadata_prints_the_level_and_list_shows_it() {
         let s = setup();

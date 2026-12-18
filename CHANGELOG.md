@@ -98,6 +98,16 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [The 1.0
     checklist](https://vcon-server.com/docs/production-checklist/)
 
+### Fixed
+
+- **`check` writes nothing in the data directory again.**
+  - Was: `check` and the other commands that run alone emptied `lock`,
+    where a server leaves its process id, so a guarded upgrade refused.
+  - Effect: Only `serve` writes `lock`; every command leaves both lock
+    files as they were. `stop` never read the id, so it is unchanged.
+  - Do: Nothing.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/#serving)
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
