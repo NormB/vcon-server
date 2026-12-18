@@ -31,6 +31,11 @@ enum Command {
     /// Starts the server.
     #[command(after_help = vcon_server::recording_law::HELP)]
     Serve,
+    /// Stops the server that holds this configuration's data directory, and
+    /// only it: sends it SIGTERM and waits until it has exited, up to 10
+    /// minutes. Another vcon-server on the host, with another data directory
+    /// or in a container, is never signalled.
+    Stop,
     /// Makes, lists, changes and removes tenants.
     #[command(subcommand)]
     Tenant(TenantCommand),
@@ -552,6 +557,7 @@ fn run() -> ExitCode {
     let config = file.file;
     let command = match command {
         Command::Serve => return serve(&config),
+        Command::Stop => return stop(&config),
         Command::Migrate => return migrate(&config),
         Command::Convert { file } => return convert(&config, &file),
         Command::Mcp(_) => return mcp(&config),
@@ -728,6 +734,28 @@ fn convert(config: &Path, file: &Path) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
     }
+}
+
+/// How long `stop` waits for the server to exit: systemd's stop time in
+/// the getting-started unit, `TimeoutStopSec=10min`.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// `vcon-server stop`: reads the configuration for the data directory
+/// only; needs no master key.
+fn stop(config: &Path) -> ExitCode {
+    let config = match config::load(config) {
+        Ok(config) => config,
+        Err(e) => return fail(format!("configuration: {e}")),
+    };
+    let line = match vcon_server::datadir::stop(&config.data_dir, STOP_WAIT) {
+        Ok(vcon_server::datadir::Stopped::NoServer) => serde_json::json!({ "stopped": false }),
+        Ok(vcon_server::datadir::Stopped::Server(pid)) => {
+            serde_json::json!({ "stopped": true, "pid": pid })
+        }
+        Err(e) => return fail(e),
+    };
+    println!("{line}");
+    ExitCode::SUCCESS
 }
 
 fn fail(message: impl std::fmt::Display) -> ExitCode {

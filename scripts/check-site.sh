@@ -140,6 +140,14 @@ while IFS= read -r -d '' html; do
   if grep -Pqi '<style[\s>]' "$html"; then fail "$rel has a <style> element"; fi
   if grep -Pqi '<[a-z][^>]*\sstyle\s*=' "$html"; then fail "$rel has a style attribute"; fi
   if grep -Pqi '<[a-z][^>]*\son[a-z]+\s*=' "$html"; then fail "$rel has an event-handler attribute"; fi
+  # Every email address is between Cloudflare's email_off markers, which
+  # base.html puts around the page's content: outside them the zone's email
+  # obfuscation rewrites it, in a code block too, into "[email protected]"
+  # for every reader without JavaScript.
+  if perl -0pe 's/<!--email_off-->.*?<!--\/email_off-->//gs' "$html" \
+    | grep -Pq '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'; then
+    fail "$rel has an email address outside <!--email_off-->"
+  fi
   # Every page: the strip on recording law, first under the header, and the
   # page it links in the top navigation.
   grep -qF '<p class="legal-strip" role="note" aria-label="Recording law">' "$html" \

@@ -63,7 +63,7 @@ Each reads the same environment variables. Each key is a separate key with
 only the scopes its steps need (see
 [tenants and keys](@/docs/tenants-and-keys.md)):
 
-- `VCON_URL`: the server, such as `https://vcon.example.com`.
+- `VCON_URL`: the server, such as `https://vcon.example.com:8443`.
 - `VCON_KEY`: a tenant key with the `write`, `read` and `delete` scopes, for
   steps 1 to 6, 8, 10 and 11.
 - `VCON_LEGAL_KEY`: a key of the same tenant with the `legal` scope, for
@@ -95,7 +95,7 @@ expires 90 days after it is made unless `key create` is given
 `--expires-days` or `--no-expiry`. From the repository root:
 
 ```sh
-export VCON_URL=https://vcon.example.com VCON_KEY=vcs_... VCON_LEGAL_KEY=vcs_... \
+export VCON_URL=https://vcon.example.com:8443 VCON_KEY=vcs_... VCON_LEGAL_KEY=vcs_... \
   VCON_AUDIT_KEY=vcs_... VCON_OPERATOR_KEY=vcs_...
 bash clients/curl/vcon-client.sh
 python3 clients/python/vcon_client.py

@@ -74,7 +74,7 @@
 
 {# The first-visit path: the three pages of "Start here", in order. #}
 <section class="home-section" id="get-started" aria-labelledby="get-started-title">
-  <h2 id="get-started-title">Get started in 5 minutes</h2>
+  <h2 id="get-started-title">Get started in three steps</h2>
   <p class="section-lead">{{ x.start_intro }}</p>
   <ol class="path">
   {% for s in x.start %}
@@ -133,6 +133,9 @@
     <li class="code-frame">
       <h3 class="code-title">{{ s.title }}</h3>
       <pre tabindex="0"><code>{{ s.code | trim }}</code></pre>
+      {% if s.note %}<p class="code-note">{{ s.note }}</p>{% endif %}
+      {% if s.output %}<p class="code-note">It prints:</p>
+      <pre class="code-output" tabindex="0"><samp>{{ s.output | trim }}</samp></pre>{% endif %}
     </li>
   {% endfor %}
   </ol>

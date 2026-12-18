@@ -33,6 +33,7 @@ into files.
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `serve --config <file>` | log lines on standard error; nothing on standard output | no |
+| `stop --config <file>` | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
 
 `serve` runs the server until SIGTERM or SIGINT, then exits 0. It refuses to
 start, with exit code 1 and the reason, when the configuration, the master
@@ -41,8 +42,20 @@ key, the data directory, the certificate or the storage cannot be used.
 [operations](@/docs/operations.md#logs) lists the lines it logs. One of
 them, at each start, is a warning that recording conversations and keeping
 them is regulated and yours to determine; `serve --help` says the same, and
-[`recording_law.acknowledged`](@/docs/configuration.md#recording-law) ends
+[recording_law.acknowledged`](@/docs/configuration.md#recording-law) ends
 it.
+
+`stop` stops the server that holds the configuration's data directory,
+and no other process. While a server runs, it keeps its process id in the
+data directory's `lock` file. `stop` finds the process that holds the lock
+in `/proc/locks`, and checks that its command line is `serve`. It then
+sends that process SIGTERM, waits until the lock is free and the process
+has exited, up to 10 minutes, and exits 0. A server of an earlier release
+is found the same way. Another `vcon-server` on the host, with another
+data directory or in a container, is never signalled. `stop` exits 1 when
+the lock is held by a command that runs alone, or by a server it cannot
+see, such as one in another PID namespace; stop that one where it runs.
+Under systemd, use `systemctl stop vcon-server`.
 
 ## Output and exit codes
 

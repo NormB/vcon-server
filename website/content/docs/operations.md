@@ -274,14 +274,22 @@ limit to the formula's sum.
 ## Health checks
 
 `GET /health` with any valid key answers `200` while `server.sqlite` answers,
-and `503` otherwise. Give the monitor its own tenant key with no use beyond
-that (a key needs at least one scope; give it `read` on a tenant that holds
-nothing). Health requests are counted in the audit log once per minute per
-key and status, not one record each.
+and `503` otherwise. Give the monitor an operator key with only the
+`metrics` scope (`key create --operator --scope metrics`), as
+[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys)
+does: it reaches no tenant's vCons and no admin route, and the same key can
+scrape `GET /metrics`. Health requests are counted in the audit log once
+per minute per key and status, not one record each.
 
 ## Stopping
 
 SIGTERM or SIGINT stops the server, which logs `stopped` and exits.
+Under systemd, `systemctl stop vcon-server` sends it. Without systemd,
+[`vcon-server stop`](@/docs/command-line.md#serving) sends it to the server
+of one data directory only and waits until that server has exited. A
+command such as `pkill -x vcon-server`, or `kill "$(pidof vcon-server)"`,
+would also signal every other `vcon-server` on the host, a container's
+included, because a container's processes are visible to the host.
 It first stops taking requests. A purge sweep or pack run that is going
 when the signal comes finishes the item it is on and starts no other;
 the server waits for it, and only then releases the data directory, so
@@ -350,8 +358,12 @@ The steps, with every command and what it prints, are on
 stop the server; rotate the key of each tenant that `check` lists with
 purges since its key was last rotated; make a new master key file and
 rotate the master key to it; point `master_key` in the configuration at the
-new file; back up the new master key and the data directory; start the
-server; and destroy every copy of the old master key, backups included.
+new file and check that everything opens under it; back up the new master
+key and the data directory; start the server; and, only once each step
+before has succeeded, destroy every copy of the old master key, backups
+included. A step that failed and was not noticed must never lead to the
+destroy step: until `rekey master` succeeds, the old key is the only one
+that opens the data.
 
 Once every copy of the old master key is destroyed, the data purged before
 the rotation cannot be read from any copy taken before it. A step that

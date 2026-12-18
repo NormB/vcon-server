@@ -57,9 +57,10 @@ CI runs every command on this page against a live server, after
     key ([connect an AI agent](@/docs/connect-mcp.md));
   - bookmarks of the [console](@/docs/console.md) that operators sign in
     at;
-  - a monitor that asks `/health` with an operator key. Give it a tenant
-    key instead, as getting started does, or point it at the operator
-    listener.
+  - a monitor that asks `/health` with an operator key, such as the
+    `metrics` key `monitor` that getting started makes. Point it at the
+    operator listener, or give it a key with one scope on a tenant that
+    holds nothing.
 - **Changes on other systems:**
   - A reverse proxy in front of the server no longer needs to pass
     `/admin/` on the public name. Take that rule out, and do not add the
@@ -120,8 +121,11 @@ CI runs every command on this page against a live server, after
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   sudo kill -TERM "$(pidof vcon-server)"
-   while pidof vcon-server >/dev/null; do sleep 0.2; done
+   sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+   ```
+
+   ```text
+   {"pid":<pid>,"stopped":true}
    ```
 
    <!-- docs-test: only no-systemd; background serving -->
@@ -274,8 +278,11 @@ Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 <!-- docs-test: only no-systemd; background serving -->

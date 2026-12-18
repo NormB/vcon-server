@@ -11,7 +11,7 @@
   },
   "servers": [
     {
-      "url": "https://vcon.example.com",
+      "url": "https://vcon.example.com:8443",
       "description": "Your server"
     }
   ],

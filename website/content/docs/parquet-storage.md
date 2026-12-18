@@ -65,7 +65,7 @@ storage against RustFS and against MinIO on each change.
   [keep vCons in an S3 bucket](@/docs/s3-storage.md) sets it up.** The
   steps use that page's files in `/etc/vcon-server` and its shell variables
   from [getting started](@/docs/getting-started.md) (`$TENANT`,
-  `$RECORDER` to write, `$MONITOR` to read).
+  `$RECORDER` to write).
 - **A bucket whose versioning was never turned on, with no Object Lock.**
   A versioned bucket keeps a deleted file's bytes as an earlier version, and
   Object Lock can refuse to delete a file, so a purge could not remove the
@@ -249,8 +249,10 @@ sudo journalctl -u vcon-server --since -2min -o cat | grep 'pack run' | grep -v 
 The vCon reads back byte for byte, from its row:
 
 ```sh
+READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label parquet-reader \
+  --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 curl -sS --fail-with-body --cacert /usr/local/share/vcon-server/ca.pem "https://vcon.example.com:8443/vcons/$UUID" \
-  -H "Authorization: Bearer $MONITOR" -o read.vcon
+  -H "Authorization: Bearer $READER" -o read.vcon
 cmp read.vcon packed.vcon && echo "the same bytes"
 ```
 

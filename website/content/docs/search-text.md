@@ -69,8 +69,11 @@ listed. A request with no valid key, or a key without `read`, is refused
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   sudo kill -TERM "$(pidof vcon-server)"
-   while pidof vcon-server >/dev/null; do sleep 0.2; done
+   sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+   ```
+
+   ```text
+   {"pid":<pid>,"stopped":true}
    ```
 
    <!-- docs-test: only no-systemd; background serving -->

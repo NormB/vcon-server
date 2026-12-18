@@ -220,8 +220,11 @@ Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 Put the backup in place of the data directory, as
@@ -316,14 +319,28 @@ sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == "acme")
 {"name":"acme","purges_awaiting_rotation":0}
 ```
 
-Make a new master key file, rotate the master key to it, and point
-`master_key` at it:
+Rotate the master key in steps, as in
+[rotate keys](@/docs/rotate-keys.md#rotate-the-tenant-key-and-the-master-key).
+**Run one step at a time, and go on only when it printed what this page
+shows:** only the last step destroys a key, and it refuses unless every
+step before it succeeded. Make a new master key file and check that both
+key files are in place:
 
 ```sh
 OLD_MASTER=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
 NEW_MASTER=/etc/vcon-server/master-$(date -u +%Y%m%dT%H%M%SZ).key
 head -c 32 /dev/urandom | sudo -u vcon tee "$NEW_MASTER" >/dev/null
 sudo chmod 0400 "$NEW_MASTER"
+sudo test -s "$OLD_MASTER" && sudo test -s "$NEW_MASTER" && echo "both key files are in place"
+```
+
+```text
+both key files are in place
+```
+
+Rotate the master key to it:
+
+```sh
 sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFIG
 ```
 
@@ -331,11 +348,13 @@ sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFI
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
 
-Point `master_key` at the new file:
+Point `master_key` at the new file, and check that everything opens under
+it:
 
 ```sh
-sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+sudo test -s "$NEW_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+echo "$CHECKED"
 ```
 
 ```text
@@ -379,11 +398,25 @@ cmp rotated.vcon erased.vcon && echo "the same bytes"
 the same bytes
 ```
 
-Destroy every copy of the old master key, backups included:
+Destroy the old master key, only if the configuration names the new key,
+`check` found everything open under it, and the vCon read back the same;
+otherwise nothing is destroyed:
 
 ```sh
-sudo rm "$OLD_MASTER"
+IN_USE=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
+if [ "$IN_USE" = "$NEW_MASTER" ] && [ "$IN_USE" != "$OLD_MASTER" ] \
+  && [ "$CHECKED" = '{"problems":0}' ] && cmp -s rotated.vcon erased.vcon; then
+  sudo rm "$OLD_MASTER" && echo "the old master key is destroyed"
+else
+  echo "nothing destroyed: a step above did not finish; keep $OLD_MASTER"
+fi
 ```
+
+```text
+the old master key is destroyed
+```
+
+Then destroy every other copy of it, backups included.
 
 From this step on, no copy taken before the erasure can be read. The test
 suite plays the erasure and this rotation end to end

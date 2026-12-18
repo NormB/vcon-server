@@ -82,11 +82,15 @@ test.describe("what the home page shows", () => {
     }
   });
 
-  test("the first look stores a vCon and reads it back", async ({ page }) => {
+  test("the first look writes a -05 vCon, stores it and reads it back, with what each prints", async ({ page }) => {
     const steps = page.locator("#first-look .code-frame");
-    await expect(steps).toHaveCount(2);
-    await expect(steps.nth(0).locator("pre code")).toContainText("--data-binary @call.vcon");
-    await expect(steps.nth(1).locator("pre code")).toContainText("/vcons/");
+    await expect(steps).toHaveCount(3);
+    await expect(steps.nth(0).locator("pre code"), "the file is a -05 vCon").toContainText('"vcon":"0.5.0"');
+    await expect(steps.nth(1).locator("pre code"), "stored with the write key").toContainText("--data-binary @call.vcon");
+    await expect(steps.nth(1).locator("pre code"), "at the getting-started port").toContainText(":8443");
+    await expect(steps.nth(1).locator("pre.code-output"), "the real answer").toContainText("HTTP/2 201");
+    await expect(steps.nth(2).locator("pre code"), "read with the read key").toContainText("$READER");
+    await expect(steps.nth(2).locator("pre.code-output"), "the stored bytes").toContainText("HTTP/2 200");
   });
 
   test("the install and how-to slots are on the page", async ({ page }) => {

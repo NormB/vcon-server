@@ -8,7 +8,7 @@
 // Run it with `node vcon-client.ts` (Node 22.18 or later runs TypeScript as
 // it is).
 //
-// Set VCON_URL (https://vcon.example.com) and four keys: VCON_KEY (the
+// Set VCON_URL (https://vcon.example.com:8443) and four keys: VCON_KEY (the
 // write, read and delete scopes), VCON_LEGAL_KEY (legal), VCON_AUDIT_KEY
 // (audit) and VCON_OPERATOR_KEY (an operator key). For a certificate your
 // system does not trust, set NODE_EXTRA_CA_CERTS to its PEM file; Node
