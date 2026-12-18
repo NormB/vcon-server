@@ -305,7 +305,7 @@ fn edge_a_trailing_comma_is_refused() {
 fn success_a_uuid_is_version_8_text_with_the_time_first() {
     let mut g = SplitMix64::new(3);
     for index in 0..200 {
-        let id = synth::uuid_v8(3, index, &mut g);
+        let id = synth::version_8_id(3, index, &mut g);
         assert!(is_v8(&id), "a version 8 uuid in RFC 9562 text form: {id}");
         let ms = u64::from_str_radix(&id[..13].replace('-', ""), 16).expect("hex");
         assert_eq!(

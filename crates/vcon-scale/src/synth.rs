@@ -29,7 +29,7 @@ pub struct Synthetic {
 /// Unix time in milliseconds (`CREATED_AT` plus `index`, so no two vCons of
 /// a run share one), the version, 12 bits from `rng`, the variant, and 62
 /// bits that stand for the producer's host: one value for each seed.
-pub fn uuid_v8(seed: u64, index: u64, rng: &mut SplitMix64) -> String {
+pub fn version_8_id(seed: u64, index: u64, rng: &mut SplitMix64) -> String {
     let unix_ms = CREATED_AT_MS.wrapping_add(index) & 0xffff_ffff_ffff;
     let rand_a = rng.next_u64() & 0xfff;
     let host = rng::finalize(seed ^ 0x0005_7e00) >> 2;
@@ -89,7 +89,7 @@ fn text(id: &str, index: u64, parties: &[serde_json::Value], body: &str) -> Vec<
 /// its text: the reads name stored vCons by it.
 #[must_use]
 pub fn id(seed: u64, index: u64) -> String {
-    uuid_v8(seed, index, &mut generator(seed, index))
+    version_8_id(seed, index, &mut generator(seed, index))
 }
 
 /// The index of the vCon read number `j` names, of `count` stored: even
@@ -112,7 +112,7 @@ pub fn read_index(seed: u64, j: u64, count: u64) -> u64 {
 pub fn vcon(seed: u64, index: u64, mix: &SizeMix) -> Synthetic {
     // The uuid is the generator's first draw, so id() makes the same one.
     let mut rng = generator(seed, index);
-    let id = uuid_v8(seed, index, &mut rng);
+    let id = version_8_id(seed, index, &mut rng);
     let target = mix.pick(rng.below(mix.total_weight()));
     let parties = [party(&mut rng), party(&mut rng)];
     let empty = text(&id, index, &parties, "");
