@@ -378,9 +378,10 @@ class Generated(unittest.TestCase):
 
 
 class FakeResponse:
-    def __init__(self, status, content=b""):
+    def __init__(self, status, content=b"", headers=None):
         self.status_code = status
         self.content = content
+        self.headers = headers or {}
 
 
 class FakeCase:
@@ -433,7 +434,39 @@ class Hooks(unittest.TestCase):
 
     def test_registers_the_three_checks(self):
         got = self.load_hooks("full", self.tmp())
-        self.assertEqual(sorted(got), ["auth_held", "scope_held", "tenant_bounds_held"], "each rule")
+        self.assertEqual(
+            sorted(got), ["auth_held", "scope_held", "store_answer_conforms", "tenant_bounds_held"], "each rule"
+        )
+
+    def test_a_store_without_warnings_skips_the_built_in_checks(self):
+        # The fake schemathesis has no specs module: reaching the built-in
+        # checks would raise ImportError.
+        got = self.load_hooks("full", self.tmp())
+        self.assertIsNone(got["store_answer_conforms"](None, FakeResponse(201), FakeCase("POST", "/vcons")), "skipped")
+        self.assertIsNone(got["store_answer_conforms"](None, FakeResponse(200, b"[]"), FakeCase("GET", "/vcons")),
+                          "another operation is not this check's")
+
+    def test_a_store_with_a_body_runs_the_built_in_checks(self):
+        got = self.load_hooks("full", self.tmp())
+        ran = []
+        checks = types.ModuleType("schemathesis.specs.openapi.checks")
+        checks.content_type_conformance = lambda ctx, r, c: ran.append("content_type")
+        checks.response_schema_conformance = lambda ctx, r, c: ran.append("schema")
+        for name in ["schemathesis.specs", "schemathesis.specs.openapi"]:
+            self.addCleanup(sys.modules.pop, name, None)
+            sys.modules[name] = types.ModuleType(name)
+        self.addCleanup(sys.modules.pop, checks.__name__, None)
+        sys.modules[checks.__name__] = checks
+        sys.modules["schemathesis.specs.openapi"].checks = checks
+        sys.modules["schemathesis.specs"].openapi = sys.modules["schemathesis.specs.openapi"]
+        sys.modules["schemathesis"].specs = sys.modules["schemathesis.specs"]
+        body = FakeResponse(201, b'{"warnings":[]}', {"content-type": ["application/json"]})
+        got["store_answer_conforms"](None, body, FakeCase("POST", "/vcons"))
+        self.assertEqual(ran, ["content_type", "schema"], "a warnings body is held to the document")
+        ran.clear()
+        got["store_answer_conforms"](None, FakeResponse(201, b"", {"content-type": ["text/plain"]}),
+                                     FakeCase("POST", "/vcons"))
+        self.assertEqual(ran, ["content_type", "schema"], "a content type without a body is checked")
 
     def test_a_leak_fails_the_check_with_an_assertion(self):
         got = self.load_hooks("full", self.tmp())
@@ -517,6 +550,33 @@ ADDED = {
 MISSING_HEADER = ["400", "401", "403", "406", "415", "422"]
 
 
+class BodilessStoreAnswer(unittest.TestCase):
+    """The store and replace answers without warnings, which have no body."""
+
+    def test_an_empty_store_answer_is_bodiless(self):
+        for method, path, status in [("POST", "/vcons", 201), ("post", "/vcons", 200), ("PUT", "/vcons/{uuid}", 200)]:
+            self.assertTrue(af.bodiless_store_answer(method, path, status, b"", {}), f"{method} {path} {status}")
+
+    def test_a_warnings_body_is_not(self):
+        self.assertFalse(af.bodiless_store_answer("POST", "/vcons", 201, b'{"warnings":[]}', {}), "a body")
+
+    def test_a_content_type_without_a_body_is_not(self):
+        headers = {"content-type": ["application/json"]}
+        self.assertFalse(af.bodiless_store_answer("POST", "/vcons", 201, b"", headers), "a content type")
+
+    def test_other_answers_are_not(self):
+        self.assertFalse(af.bodiless_store_answer("POST", "/vcons", 422, b"", {}), "another status")
+        self.assertFalse(af.bodiless_store_answer("PUT", "/vcons/{uuid}", 201, b"", {}), "PUT never answers 201")
+        self.assertFalse(af.bodiless_store_answer("GET", "/vcons", 200, b"", {}), "another operation")
+
+    def test_each_bodiless_answer_documents_the_warnings_body(self):
+        for method, path, status in af.BODILESS_ANSWERS:
+            got = DOC["paths"][path][method.lower()]["responses"][str(status)]
+            self.assertEqual(got["content"], {"application/json": {"schema": {"$ref": "#/components/schemas/Warnings"}}},
+                             f"{method} {path} {status}")
+            self.assertIn((method, path), af.STORE_OPERATIONS, f"{method} {path} is a store operation")
+
+
 class Settings(unittest.TestCase):
     """scripts/schemathesis.toml: the statuses added to schemathesis's
     defaults (in 4.34.3, checks/_checks.py), each for a rule of prose."""
@@ -537,6 +597,18 @@ class Settings(unittest.TestCase):
                          sorted(POSITIVE + ["412"], key=POSITIVE_ORDER), "positive")
         self.assertEqual(sorted(checks["negative_data_rejection"]["expected-statuses"]),
                          sorted(NEGATIVE + ["412"]), "negative")
+
+    def test_only_the_store_operations_turn_checks_off(self):
+        # Their 200 and 201 document the Warnings body, which an answer
+        # without warnings leaves out; store_answer_conforms runs both
+        # checks on every other answer of the two operations.
+        off = {}
+        for entry in self.config()["operations"]:
+            for name, check in entry["checks"].items():
+                if check.get("enabled") is False:
+                    off.setdefault(entry["include-name"], set()).add(name)
+        want = {"content_type_conformance", "response_schema_conformance"}
+        self.assertEqual(off, {f"{m} {p}": want for m, p in af.STORE_OPERATIONS}, "only these, only there")
 
     def test_every_entry_names_one_operation_of_the_document(self):
         # By its label, "METHOD /path": schemathesis 4.34.3 took an entry

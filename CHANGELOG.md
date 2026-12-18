@@ -16,6 +16,19 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **The OpenAPI description types the warnings body of a store and a
+  replace.**
+  - Effect: The `200` and `201` of `POST /vcons`, and `PUT`'s `200`,
+    give the `Warnings` schema; no warnings is still no body.
+  - Do: Generate clients again to read the warnings.
+  - Docs: [Producers](https://vcon-server.com/docs/producers/#read-the-warnings)
+- **The client examples and the how-tos write draft -05 vCons with
+  version 8 uuids.**
+  - Effect: Each client prints the warnings of every store and replace;
+    the how-tos store `"vcon":"0.5.0"`, with sessions where they hold
+    dialogs.
+  - Do: Make version 8 uuids in producers, as each client does.
+  - Docs: [Producers](https://vcon-server.com/docs/producers/#make-a-version-8-uuid)
 - **The master key rotation can no longer destroy the only working key.**
   - Effect: Each step is checked; the destroy step refuses unless the
     new key is configured, `check` passed and the vCon read back.

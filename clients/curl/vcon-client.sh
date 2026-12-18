@@ -58,14 +58,43 @@ expect() {
   [ "$1" = "$2" ] || { echo "$3" >&2; exit 1; }
 }
 
-uuid="$(cat /proc/sys/kernel/random/uuid)"
+# The producer's host name: the uuids it makes carry its SHA-1, as draft
+# -05 section 4.1.2 asks. Use your own.
+FQHN=vcon.example.com
+last_ms=""
+
+# new_uuid: sets $UUID to a version 8 uuid as draft -05 section 4.1.2
+# describes it: a version 7 layout, 48 bits of Unix time in milliseconds
+# and 12 random bits, whose last 62 bits are the high 62 bits of the SHA-1
+# of FQHN. Two uuids from one producer differ by their time, so it waits
+# for the next millisecond after the last one.
+new_uuid() {
+  local ms h hi lo
+  ms="$(date +%s%3N)"
+  while [ "$ms" = "$last_ms" ]; do ms="$(date +%s%3N)"; done
+  last_ms="$ms"
+  h="$(printf '%s' "$FQHN" | sha1sum | cut -c1-16)"
+  hi=$((16#${h:0:8})) lo=$((16#${h:8:8}))
+  h="$(printf '%012x8%03x%08x%08x' "$ms" $((RANDOM % 4096)) \
+    $(((hi >> 2) | 0x80000000)) $((((hi & 3) << 30) | (lo >> 2))))"
+  UUID="${h:0:8}-${h:8:4}-${h:12:4}-${h:16:4}-${h:20:12}"
+}
+
+# warnings BODY: the rules a store's or a replace's answer warns of, or
+# "none" for an answer with no body. A warning never refuses the vCon.
+warnings() {
+  if [ -z "$1" ]; then echo none; else jq -r '[.warnings[].rule] | join(" ")' <<< "$1"; fi
+}
+
+new_uuid
+uuid="$UUID"
 vcon="$(jq -cn --arg uuid "$uuid" \
   '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "client example", uuid: $uuid, vcon: "0.5.0"}')"
 
-# Store: 201, with the new version in ETag.
-api POST /vcons -H "Content-Type: application/vcon" --data-binary "$vcon" > /dev/null
+# Store: 201, with the new version in ETag, and the warnings, if any.
+answer="$(api POST /vcons -H "Content-Type: application/vcon" --data-binary "$vcon")"
 first_tag="$(header etag)"
-echo "stored $uuid"
+echo "stored $uuid, warnings: $(warnings "$answer")"
 
 # List: the newest vCon comes first.
 page="$(api GET "/vcons?limit=10")"
@@ -79,17 +108,21 @@ expect "$body" "$vcon" "the body read differs from the one stored"
 echo "read $uuid ${#body} bytes"
 
 # Gzip: a gzipped body is stored as sent, and read back with its media type.
-gzip_uuid="$(cat /proc/sys/kernel/random/uuid)"
+# Its party has a name and no validation, which the draft advises against:
+# the store warns of it.
+new_uuid
+gzip_uuid="$UUID"
 jq -cnj --arg uuid "$gzip_uuid" \
-  '{created_at: "2026-10-25T12:00:00Z", parties: [], subject: "gzip example", uuid: $uuid, vcon: "0.5.0"}' \
+  '{created_at: "2026-10-25T12:00:00Z", parties: [{name: "Gzip Example"}], subject: "gzip example", uuid: $uuid, vcon: "0.5.0"}' \
   | python3 -I -c 'import gzip, sys; sys.stdout.buffer.write(gzip.compress(sys.stdin.buffer.read(), mtime=0))' \
   > "$tmp/sent.gz"
-api POST /vcons -H "Content-Type: application/vcon+gzip" --data-binary "@$tmp/sent.gz" > /dev/null
+answer="$(api POST /vcons -H "Content-Type: application/vcon+gzip" --data-binary "@$tmp/sent.gz")"
+gzip_warnings="$(warnings "$answer")"
 api GET "/vcons/$gzip_uuid" -o "$tmp/read.gz" > /dev/null
 expect "$(base64 -w 0 "$tmp/read.gz")" "$(base64 -w 0 "$tmp/sent.gz")" \
   "the gzipped body read differs from the one stored"
 expect "$(header content-type)" application/vcon+gzip "a gzipped vCon was not read back as application/vcon+gzip"
-echo "gzip $gzip_uuid read back as application/vcon+gzip"
+echo "gzip $gzip_uuid read back as application/vcon+gzip, warnings: $gzip_warnings"
 
 # Page: one vCon a page, from the first one's stored_at on, following next
 # until it is null. Each of the two must be seen exactly once.
@@ -110,8 +143,8 @@ echo "paged ${#seen[@]} vCons in $pages pages of 1"
 # Replace: If-Match names the current version; the answer has the new one.
 # The first version's tag is then stale, and refused with 412.
 replaced="$(jq -c '.subject = "client example, replaced"' <<< "$vcon")"
-api PUT "/vcons/$uuid" -H "If-Match: $first_tag" -H "Content-Type: application/vcon" \
-  --data-binary "$replaced" > /dev/null
+answer="$(api PUT "/vcons/$uuid" -H "If-Match: $first_tag" -H "Content-Type: application/vcon" \
+  --data-binary "$replaced")"
 tag="$(header etag)"
 [ -n "$tag" ] && [ "$tag" != "$first_tag" ] || { echo "a replace did not answer a new ETag" >&2; exit 1; }
 status="$(curl --silent "${ca[@]}" -X PUT -o "$tmp/stale" -w '%{http_code}' \
@@ -119,7 +152,7 @@ status="$(curl --silent "${ca[@]}" -X PUT -o "$tmp/stale" -w '%{http_code}' \
   --data-binary "$replaced" "$VCON_URL/vcons/$uuid")"
 expect "$status $(jq -r .type "$tmp/stale")" "412 https://vcon-server.com/problems/precondition-failed" \
   "a stale If-Match answered $status, not 412 precondition-failed"
-echo "replaced $uuid, a stale If-Match refused with 412"
+echo "replaced $uuid, warnings: $(warnings "$answer"), a stale If-Match refused with 412"
 
 # Legal hold: placed and released with the legal key, 204 each.
 as="$VCON_LEGAL_KEY" api PUT "/legal/vcons/$uuid/hold" > /dev/null

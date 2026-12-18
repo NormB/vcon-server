@@ -191,6 +191,25 @@ def body_allowed(method: str, path: str, body) -> bool:
     return True
 
 
+# The store and replace answers whose body openapi.json documents, the
+# Warnings schema, and that have no body and no Content-Type when the vCon
+# has no warnings. OpenAPI cannot say that a documented body may be left
+# out, so scripts/schemathesis.toml turns content_type_conformance and
+# response_schema_conformance off for STORE_OPERATIONS, and
+# api_fuzz_hooks.py runs both there itself, on every answer but this one.
+STORE_OPERATIONS = frozenset({("POST", "/vcons"), ("PUT", "/vcons/{uuid}")})
+BODILESS_ANSWERS = frozenset({("POST", "/vcons", 200), ("POST", "/vcons", 201), ("PUT", "/vcons/{uuid}", 200)})
+
+
+def bodiless_store_answer(method: str, path: str, status: int, body: bytes, headers) -> bool:
+    """Whether an answer is a store's or a replace's without warnings: a
+    200 or 201 with no body and no Content-Type. `headers` maps lowercase
+    names to lists of values, as schemathesis gives them."""
+    if (method.upper(), path, status) not in BODILESS_ANSWERS:
+        return False
+    return not body and not (headers or {}).get("content-type")
+
+
 MCP_ACCEPT = "application/json, text/event-stream"
 
 

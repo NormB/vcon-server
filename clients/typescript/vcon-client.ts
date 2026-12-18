@@ -14,7 +14,7 @@
 // system does not trust, set NODE_EXTRA_CA_CERTS to its PEM file; Node
 // reads it at start.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 const url = process.env.VCON_URL ?? "";
@@ -83,10 +83,39 @@ function expect(holds: boolean, what: string): void {
   if (!holds) throw new Error(what);
 }
 
-function encode(uuid: string, subject: string): string {
+// The producer's host name: the uuids it makes carry its SHA-1, as draft -05
+// section 4.1.2 asks. Use your own.
+const fqhn = "vcon.example.com";
+let lastMs = 0;
+
+// A version 8 uuid as draft -05 section 4.1.2 describes it: a version 7
+// layout, 48 bits of Unix time in milliseconds and 12 random bits, whose last
+// 62 bits are the high 62 bits of the SHA-1 of fqhn. Two uuids from one
+// producer differ by their time, so it waits for the next millisecond after
+// the last one.
+function uuidV8(): string {
+  let ms = Date.now();
+  while (ms <= lastMs) ms = Date.now();
+  lastMs = ms;
+  const randB = createHash("sha1").update(fqhn).digest().readBigUInt64BE(0) >> 2n;
+  const value =
+    (BigInt(ms) << 80n) | (0x8n << 76n) | (BigInt(randomInt(4096)) << 64n) | (0b10n << 62n) | randB;
+  const hex = value.toString(16).padStart(32, "0");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// The rules a store's or a replace's answer warns of, or "none" for an
+// answer with no body. A warning never refuses the vCon.
+async function warnings(answer: Response): Promise<string> {
+  const text = await answer.text();
+  if (text === "") return "none";
+  return (JSON.parse(text) as { warnings: { rule: string }[] }).warnings.map((w) => w.rule).join(" ");
+}
+
+function encode(uuid: string, subject: string, parties: object[] = []): string {
   return JSON.stringify({
     created_at: "2026-10-25T12:00:00Z",
-    parties: [],
+    parties,
     subject,
     uuid,
     vcon: "0.5.0",
@@ -94,17 +123,17 @@ function encode(uuid: string, subject: string): string {
 }
 
 async function main(): Promise<void> {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const vcon = encode(uuid, "client example");
 
-  // Store: 201, with the new version in ETag.
+  // Store: 201, with the new version in ETag, and the warnings, if any.
   const stored = await call("POST", "/vcons", {
     body: vcon,
     headers: { "Content-Type": "application/vcon" },
   });
   expect(stored.status === 201, `a store answered ${stored.status}, not 201`);
   const firstTag = stored.headers.get("ETag") ?? "";
-  console.log("stored", uuid);
+  console.log(`stored ${uuid}, warnings: ${await warnings(stored)}`);
 
   // List: the newest vCon comes first.
   const page = (await (await call("GET", "/vcons?limit=10")).json()) as Listing;
@@ -118,9 +147,13 @@ async function main(): Promise<void> {
   console.log("read", uuid, body.length, "bytes");
 
   // Gzip: a gzipped body is stored as sent, and read back with its media type.
-  const gzipUuid = randomUUID();
-  const sent = gzipSync(encode(gzipUuid, "gzip example"));
-  await call("POST", "/vcons", { body: sent, headers: { "Content-Type": "application/vcon+gzip" } });
+  // Its party has a name and no validation, which the draft advises against:
+  // the store warns of it.
+  const gzipUuid = uuidV8();
+  const sent = gzipSync(encode(gzipUuid, "gzip example", [{ name: "Gzip Example" }]));
+  const gzipWarnings = await warnings(
+    await call("POST", "/vcons", { body: sent, headers: { "Content-Type": "application/vcon+gzip" } }),
+  );
   const gzipped = await call("GET", `/vcons/${gzipUuid}`);
   const read = Buffer.from(await gzipped.arrayBuffer());
   expect(read.equals(sent), "the gzipped body read differs from the one stored");
@@ -128,7 +161,7 @@ async function main(): Promise<void> {
     gzipped.headers.get("Content-Type") === "application/vcon+gzip",
     "a gzipped vCon was not read back as application/vcon+gzip",
   );
-  console.log("gzip", gzipUuid, "read back as application/vcon+gzip");
+  console.log(`gzip ${gzipUuid} read back as application/vcon+gzip, warnings: ${gzipWarnings}`);
 
   // Page: one vCon a page, from the first one's stored_at on, following
   // next until it is null. Each of the two must be seen exactly once.
@@ -152,11 +185,13 @@ async function main(): Promise<void> {
   // one. The first version's tag is then stale, and refused with 412.
   const replaced = encode(uuid, "client example, replaced");
   const put = { body: replaced, headers: { "If-Match": firstTag, "Content-Type": "application/vcon" } };
-  const tag = (await call("PUT", `/vcons/${uuid}`, put)).headers.get("ETag") ?? "";
+  const put200 = await call("PUT", `/vcons/${uuid}`, put);
+  const tag = put200.headers.get("ETag") ?? "";
+  const replaceWarnings = await warnings(put200);
   expect(tag !== "" && tag !== firstTag, "a replace did not answer a new ETag");
   const stale = await refused("PUT", `/vcons/${uuid}`, put);
   expect(stale.endsWith(": 412 https://vcon-server.com/problems/precondition-failed"), stale);
-  console.log(`replaced ${uuid}, a stale If-Match refused with 412`);
+  console.log(`replaced ${uuid}, warnings: ${replaceWarnings}, a stale If-Match refused with 412`);
 
   // Legal hold: placed and released with the legal key, 204 each.
   for (const method of ["PUT", "DELETE"]) {

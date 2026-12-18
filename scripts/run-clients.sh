@@ -15,12 +15,12 @@
 # vCon, <gzip uuid> the second, <key id> the id of VCON_KEY and <tenant>
 # its tenant's id:
 #
-#   stored <uuid>
+#   stored <uuid>, warnings: none
 #   listed <uuid>
 #   read <uuid> 138 bytes
-#   gzip <gzip uuid> read back as application/vcon+gzip
+#   gzip <gzip uuid> read back as application/vcon+gzip, warnings: 4.4.7-should-validation
 #   paged 2 vCons in 2 pages of 1
-#   replaced <uuid>, a stale If-Match refused with 412
+#   replaced <uuid>, warnings: none, a stale If-Match refused with 412
 #   held <uuid> and released
 #   audit create <uuid> by <key id>
 #   admin tenant <tenant> listed
@@ -121,7 +121,8 @@ export VCON_CA="$work/ca.pem"
 export NODE_EXTRA_CA_CERTS="$VCON_CA"
 export VCON_LEGAL_KEY="$legal_key" VCON_AUDIT_KEY="$audit_key" VCON_OPERATOR_KEY="$operator_key"
 
-uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+# A version 8 uuid (draft -05 section 4.1.2): version 8, variant 10.
+uuid='[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 # Each client, as a user runs it, from the repository root.
 clients=(
   "curl|bash clients/curl/vcon-client.sh"
@@ -144,17 +145,18 @@ for entry in "${clients[@]}"; do
   fi
   first="$(printf '%s\n' "$out" | head -n 1)"
   id="${first#stored }"
-  [[ "$id" =~ ^$uuid$ ]] || fail "$name: the first line is not 'stored <uuid>': $first"
+  id="${id%%,*}"
+  [[ "$id" =~ ^$uuid$ ]] || fail "$name: the first line is not 'stored <version 8 uuid>, ...': $first"
   gzip_line="$(printf '%s\n' "$out" | sed -n 4p)"
   gzip_id="${gzip_line#gzip }"
   gzip_id="${gzip_id%% *}"
-  [[ "$gzip_id" =~ ^$uuid$ ]] || fail "$name: the fourth line is not 'gzip <uuid> ...': $gzip_line"
-  pattern="^stored $id
+  [[ "$gzip_id" =~ ^$uuid$ ]] || fail "$name: the fourth line is not 'gzip <version 8 uuid> ...': $gzip_line"
+  pattern="^stored $id, warnings: none
 listed $id
 read $id 138 bytes
-gzip $gzip_id read back as application/vcon\+gzip
+gzip $gzip_id read back as application/vcon\+gzip, warnings: 4\.4\.7-should-validation
 paged 2 vCons in 2 pages of 1
-replaced $id, a stale If-Match refused with 412
+replaced $id, warnings: none, a stale If-Match refused with 412
 held $id and released
 audit create $id by $key_id
 admin tenant $tenant listed

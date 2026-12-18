@@ -120,28 +120,55 @@ fn expect(holds: bool, what: &str) -> Result<(), Failure> {
     if holds { Ok(()) } else { Err(what.into()) }
 }
 
-/// A random (version 4) uuid in RFC 9562 text form.
-fn new_uuid() -> Result<String, Failure> {
-    let mut b = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
-    b[6] = b[6] & 0x0f | 0x40;
-    b[8] = b[8] & 0x3f | 0x80;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
+/// The producer's host name: the uuids it makes carry its SHA-1, as draft
+/// -05 section 4.1.2 asks. Use your own.
+const FQHN: &str = "vcon.example.com";
+
+/// A version 8 uuid as draft -05 section 4.1.2 describes it, made by
+/// `vcon::write::uuid_v8`: a version 7 layout, 48 bits of Unix time in
+/// milliseconds and 12 random bits, whose last 62 bits are the high 62 bits
+/// of the SHA-1 of [`FQHN`]. Two uuids from one producer differ by their
+/// time, so it waits for the next millisecond after `last`, the one before.
+fn new_uuid(last: &mut u64) -> Result<String, Failure> {
+    let now = || -> Result<u64, Failure> {
+        Ok(u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis(),
+        )?)
+    };
+    let mut ms = now()?;
+    while ms <= *last {
+        ms = now()?;
+    }
+    *last = ms;
+    let mut random = [0u8; 2];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    Ok(vcon::write::uuid_v8(ms, u16::from_be_bytes(random), FQHN).to_string())
+}
+
+/// The rules a store's or a replace's answer warns of, or "none" for an
+/// answer with no body. A warning never refuses the vCon.
+fn warnings(answer: Response) -> Result<String, Failure> {
+    let body = answer.bytes()?;
+    if body.is_empty() {
+        return Ok("none".to_owned());
+    }
+    let warned: Value = serde_json::from_slice(&body)?;
+    let rules: Vec<&str> = warned["warnings"]
+        .as_array()
+        .ok_or("a warnings body without warnings")?
+        .iter()
+        .filter_map(|w| w["rule"].as_str())
+        .collect();
+    Ok(rules.join(" "))
 }
 
 /// A vCon's JSON text; serde_json writes an object's keys sorted.
-fn encode(uuid: &str, subject: &str) -> Vec<u8> {
+fn encode(uuid: &str, subject: &str, parties: &Value) -> Vec<u8> {
     json!({
         "created_at": "2026-10-25T12:00:00Z",
-        "parties": [],
+        "parties": parties,
         "subject": subject,
         "uuid": uuid,
         "vcon": "0.5.0",
@@ -177,18 +204,19 @@ fn run() -> Result<(), Failure> {
     let legal_key = std::env::var("VCON_LEGAL_KEY")?;
     let audit_key = std::env::var("VCON_AUDIT_KEY")?;
     let operator_key = std::env::var("VCON_OPERATOR_KEY")?;
-    let uuid = new_uuid()?;
-    let vcon = encode(&uuid, "client example");
+    let mut last_ms = 0;
+    let uuid = new_uuid(&mut last_ms)?;
+    let vcon = encode(&uuid, "client example", &json!([]));
     let as_vcon = [("Content-Type", "application/vcon")];
 
-    // Store: 201, with the new version in ETag.
+    // Store: 201, with the new version in ETag, and the warnings, if any.
     let stored = api.call("POST", "/vcons", Some(&vcon), &as_vcon)?;
     expect(
         stored.status() == StatusCode::CREATED,
         "a store did not answer 201",
     )?;
     let first_tag = etag(&stored);
-    println!("stored {uuid}");
+    println!("stored {uuid}, warnings: {}", warnings(stored)?);
 
     // List: the newest vCon comes first.
     let page = api.json(&api.key, "/vcons?limit=10")?;
@@ -211,16 +239,22 @@ fn run() -> Result<(), Failure> {
     println!("read {uuid} {} bytes", body.len());
 
     // Gzip: a gzipped body is stored as sent, and read back with its media type.
-    let gzip_uuid = new_uuid()?;
+    // Its party has a name and no validation, which the draft advises
+    // against: the store warns of it.
+    let gzip_uuid = new_uuid(&mut last_ms)?;
     let mut zipper = GzEncoder::new(Vec::new(), Compression::default());
-    zipper.write_all(&encode(&gzip_uuid, "gzip example"))?;
+    zipper.write_all(&encode(
+        &gzip_uuid,
+        "gzip example",
+        &json!([{"name": "Gzip Example"}]),
+    ))?;
     let sent = zipper.finish()?;
-    api.call(
+    let gzip_warnings = warnings(api.call(
         "POST",
         "/vcons",
         Some(&sent),
         &[("Content-Type", "application/vcon+gzip")],
-    )?;
+    )?)?;
     let gzipped = api.call("GET", &format!("/vcons/{gzip_uuid}"), None, &[])?;
     let media = gzipped
         .headers()
@@ -236,7 +270,7 @@ fn run() -> Result<(), Failure> {
         media == "application/vcon+gzip",
         "a gzipped vCon was not read back as application/vcon+gzip",
     )?;
-    println!("gzip {gzip_uuid} read back as application/vcon+gzip");
+    println!("gzip {gzip_uuid} read back as application/vcon+gzip, warnings: {gzip_warnings}");
 
     // Page: one vCon a page, from the first one's stored_at on, following
     // next until it is null. Each of the two must be seen exactly once. A
@@ -267,12 +301,14 @@ fn run() -> Result<(), Failure> {
 
     // Replace: If-Match names the current version; the answer has the new
     // one. The first version's tag is then stale, and refused with 412.
-    let replaced = encode(&uuid, "client example, replaced");
+    let replaced = encode(&uuid, "client example, replaced", &json!([]));
     let put = [
         ("If-Match", first_tag.as_str()),
         ("Content-Type", "application/vcon"),
     ];
-    let tag = etag(&api.call("PUT", &format!("/vcons/{uuid}"), Some(&replaced), &put)?);
+    let put_answer = api.call("PUT", &format!("/vcons/{uuid}"), Some(&replaced), &put)?;
+    let tag = etag(&put_answer);
+    let put_warnings = warnings(put_answer)?;
     expect(
         !tag.is_empty() && tag != first_tag,
         "a replace did not answer a new ETag",
@@ -282,7 +318,7 @@ fn run() -> Result<(), Failure> {
         stale.ends_with(": 412 https://vcon-server.com/problems/precondition-failed"),
         &stale,
     )?;
-    println!("replaced {uuid}, a stale If-Match refused with 412");
+    println!("replaced {uuid}, warnings: {put_warnings}, a stale If-Match refused with 412");
 
     // Legal hold: placed and released with the legal key, 204 each.
     for method in ["PUT", "DELETE"] {

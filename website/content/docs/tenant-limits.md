@@ -139,14 +139,26 @@ CI runs every command on this page against a live server, after
    the tenant's audit log as `rate_limited`, one record a minute for each
    key, with the number refused.
 
-3. `acme` already keeps a vCon, so a new one is past its quota of one:
+3. `acme` already keeps a vCon, so a new one is past its quota of one. Its
+   `uuid` is a version 8 uuid, as draft -05 asks, from `uuid_v8`, the bash
+   function of [store your first vCon](@/docs/first-vcon.md#write-a-vcon):
+
+   ```bash
+   uuid_v8() {
+     local h u
+     h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
+     u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
+       $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
+     echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
+   }
+   ```
 
    ```sh
    sleep 1
-   OVER=$(cat /proc/sys/kernel/random/uuid)
+   OVER=$(uuid_v8)
    curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
      -H "Content-Type: application/vcon" \
-     -d "{\"vcon\": \"0.4.0\", \"uuid\": \"$OVER\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}" | jq -r '.type, .limit, .quota'
+     -d "{\"vcon\": \"0.5.0\", \"uuid\": \"$OVER\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}" | jq -r '.type, .limit, .quota'
    ```
 
    ```text
@@ -194,12 +206,12 @@ waits for that read.
    that was refused above is kept:
 
    ```sh
-   ROOM=$(cat /proc/sys/kernel/random/uuid)
+   ROOM=$(uuid_v8)
    for try in $(seq 15); do
      sleep 2
      code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert $CA -X POST "$URL/vcons" \
        -H "Authorization: Bearer $KEY" -H "Content-Type: application/vcon" \
-       -d "{\"vcon\": \"0.4.0\", \"uuid\": \"$ROOM\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}")
+       -d "{\"vcon\": \"0.5.0\", \"uuid\": \"$ROOM\", \"created_at\": \"2026-10-23T12:00:00Z\", \"parties\": []}")
      [ "$code" = 201 ] && break
    done
    echo "$code"

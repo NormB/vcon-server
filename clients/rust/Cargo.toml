@@ -17,6 +17,8 @@ reqwest = { version = "0.13.5", features = ["blocking"] }
 # a classical group.
 rustls = { version = "0.23.46", default-features = false, features = ["prefer-post-quantum"] }
 serde_json = "1.0.154"
+# vcon::write::uuid_v8, the version 8 uuid draft -05 section 4.1.2 asks for.
+vcon = { path = "../../crates/vcon" }
 
 [lints]
 workspace = true

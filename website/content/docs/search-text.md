@@ -98,7 +98,7 @@ listed. A request with no valid key, or a key without `read`, is refused
    SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
    curl -sS --cacert $CA -X POST "$URL/vcons" -H "Authorization: Bearer $KEY" \
      -H 'Content-Type: application/vcon' \
-     --data '{"vcon":"0.4.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc90","created_at":"2026-11-24T12:00:00Z","subject":"Billing call","parties":[{"name":"Agent Example"}],"dialog":[{"type":"text","start":"2026-11-24T12:00:00Z","parties":[0],"mediatype":"text/plain","encoding":"none","body":"The refund was sent today."}]}' \
+     --data '{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc90","created_at":"2026-11-24T12:00:00Z","subject":"Billing call","parties":[{"name":"Agent Example"}],"sessions":[{"start":"2026-11-24T12:00:00Z","parties":[0],"dialog":[0]}],"dialog":[{"type":"text","start":"2026-11-24T12:00:00Z","parties":[0],"mediatype":"text/plain","encoding":"none","body":"The refund was sent today."}]}' \
      -o /dev/null -w '%{http_code}\n'
    ```
 

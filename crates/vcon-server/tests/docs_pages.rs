@@ -17,6 +17,9 @@
 //! The tenants-and-keys page names every route the HTTP API page gives to
 //! any valid key.
 //!
+//! No example outside the pages about draft -04 stores a vCon of -04 or
+//! makes a uuid of another version than 8.
+//!
 //! The Development page's how-to on adding a GitHub Action names the check
 //! that enforces the pin and the two forms it accepts. It is checked here,
 //! not in `scripts/test_check_action_pins.py`, because the hook tests run
@@ -1032,4 +1035,68 @@ fn the_page_walk_finds_the_site_and_the_readmes() {
     ] {
         assert!(names.contains(name), "the walk reads {name}");
     }
+}
+
+/// The pages whose examples may store a vCon of draft -04, `"vcon":
+/// "0.4.0"`, or make a uuid of another version than 8: the upgrade, which
+/// stores on the old release, and the pages about -04 itself.
+const DRAFT_04_PAGES: [&str; 5] = [
+    "website/content/docs/upgrading.md",
+    "website/content/docs/conformance.md",
+    "website/content/standards.md",
+    "website/content/problems/bad-jws.md",
+    "website/content/problems/missing-session.md",
+];
+
+/// Each line of `text` that writes a vCon of draft -04 or makes a random
+/// (version 4) uuid, with its line number. Backslashes and spaces are
+/// dropped first, so a body in a shell string counts.
+fn draft_04_examples(text: &str) -> Vec<(usize, String)> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let bare: String = line
+                .chars()
+                .filter(|c| *c != '\\' && !c.is_whitespace())
+                .collect();
+            bare.contains(r#""vcon":"0.4.0""#) || bare.contains("/proc/sys/kernel/random/uuid")
+        })
+        .map(|(n, line)| (n + 1, line.trim().to_owned()))
+        .collect()
+}
+
+/// Draft -05 is the syntax the site teaches: an example on any other page
+/// writes `"vcon":"0.5.0"` with a version 8 uuid (SYNC-05).
+#[test]
+fn only_the_draft_04_pages_show_a_draft_04_example() {
+    let mut found = Vec::new();
+    for (name, text) in quoted_pages() {
+        if DRAFT_04_PAGES.contains(&name.as_str()) {
+            continue;
+        }
+        for (line, example) in draft_04_examples(&text) {
+            found.push(format!("{name}:{line}: {example}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a -04 vCon or a version 4 uuid outside the -04 pages; write \"vcon\":\"0.5.0\" with uuid_v8: {found:#?}"
+    );
+}
+
+#[test]
+fn a_draft_04_example_is_found_in_any_spelling() {
+    let page = "printf '{\"vcon\":\"0.4.0\"}'\n\
+                -d \"{\\\"vcon\\\": \\\"0.4.0\\\"}\"\n\
+                UUID=$(cat /proc/sys/kernel/random/uuid)\n\
+                {\"vcon\":\"0.5.0\",\"uuid\":\"$(uuid_v8)\"}\n";
+    let lines: Vec<usize> = draft_04_examples(page)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![1, 2, 3],
+        "a JSON body, an escaped body and a v4 uuid; not a -05 body"
+    );
 }

@@ -63,6 +63,22 @@ def scope_held(ctx, response, case):
 
 
 @schemathesis.check
+def store_answer_conforms(ctx, response, case):
+    """content_type_conformance and response_schema_conformance on a store
+    or a replace, but for the answer without warnings, which has no body."""
+    if (case.method.upper(), case.path) not in api_fuzz.STORE_OPERATIONS:
+        return None
+    if api_fuzz.bodiless_store_answer(
+        case.method, case.path, response.status_code, response.content, response.headers
+    ):
+        return None
+    from schemathesis.specs.openapi import checks
+
+    checks.content_type_conformance(ctx, response, case)
+    return checks.response_schema_conformance(ctx, response, case)
+
+
+@schemathesis.check
 def auth_held(ctx, response, case):
     """Without a key, only the public operations answer anything but 401."""
     _fail(api_fuzz.auth_violation(PASS, case.method.upper(), case.path, response.status_code, DOC))

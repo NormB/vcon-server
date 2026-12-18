@@ -52,13 +52,28 @@ LEGAL=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope legal --l
 
 ## Store a vCon with two versions
 
+The vCons on this page get their `uuid` from `uuid_v8`, the bash function
+of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
+uuid, as draft -05 asks:
+
+```bash
+uuid_v8() {
+  local h u
+  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
+  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
+    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
+  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
+}
+```
+
 The first version has two parties, a caller (party 0) and an agent
-(party 1), and a text of each:
+(party 1), and a text of each. Draft -05 asks that a session list every
+dialog; each text here is a session of its own party:
 
 ```sh
-UUID=$(cat /proc/sys/kernel/random/uuid)
+UUID=$(uuid_v8)
 cat > erase-1.vcon <<EOF
-{"vcon":"0.4.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","subject":"a call","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"dialog":[{"type":"text","start":"2026-10-27T12:00:01Z","parties":0,"mediatype":"text/plain","body":"hello from the caller","encoding":"none"},{"type":"text","start":"2026-10-27T12:00:02Z","parties":1,"mediatype":"text/plain","body":"hello from the agent","encoding":"none"}],"attachments":[],"analysis":[]}
+{"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","subject":"a call","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"sessions":[{"start":"2026-10-27T12:00:01Z","parties":[0],"dialog":[0]},{"start":"2026-10-27T12:00:02Z","parties":[1],"dialog":[1]}],"dialog":[{"type":"text","start":"2026-10-27T12:00:01Z","parties":0,"mediatype":"text/plain","body":"hello from the caller","encoding":"none"},{"type":"text","start":"2026-10-27T12:00:02Z","parties":1,"mediatype":"text/plain","body":"hello from the agent","encoding":"none"}],"attachments":[],"analysis":[]}
 EOF
 curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' --cacert $CA "$URL/vcons" \
   -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" --data-binary @erase-1.vcon
@@ -69,12 +84,12 @@ TAG=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 201
 ```
 
-The second version adds the call's recording, one channel for each party.
-The file stays on a media server; the vCon holds its `url`. A replace
-needs `If-Match` with the current version's tag:
+The second version adds the call's recording, one channel for each party,
+in a session of both. The file stays on a media server; the vCon holds its
+`url`. A replace needs `If-Match` with the current version's tag:
 
 ```sh
-jq -c '.dialog += [{"type":"recording","start":"2026-10-27T12:00:03Z","duration":30,"parties":[0,1],"mediatype":"audio/x-wav","url":"https://media.example.com/call.wav","content_hash":"sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSbahNBmA_UbvbeNTb9IhDDJVrg"}]' erase-1.vcon > erase-2.vcon
+jq -c '.dialog += [{"type":"recording","start":"2026-10-27T12:00:03Z","duration":30,"parties":[0,1],"mediatype":"audio/x-wav","url":"https://media.example.com/call.wav","content_hash":"sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSbahNBmA_UbvbeNTb9IhDDJVrg"}] | .sessions += [{"start":"2026-10-27T12:00:03Z","parties":[0,1],"dialog":[2]}]' erase-1.vcon > erase-2.vcon
 curl -sS -o /dev/null -D erase.headers -w '%{http_code}\n' --cacert $CA -X PUT "$URL/vcons/$UUID" \
   -H "Authorization: Bearer $WRITER" -H "Content-Type: application/vcon" -H "If-Match: $TAG" --data-binary @erase-2.vcon
 TAG=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
@@ -151,14 +166,15 @@ version is gone.
 Party 1 is `{}`, in its place, so the indices of the other parts still
 name the right party. The caller and the caller's text are as they were,
 the agent's text and the recording have lost their content, and the new
-version carries a `redacted` member of `type` `party-erasure`. The vCon
+version carries a `redacted_from` member of `type` `party-erasure`, the
+member draft -05 has in place of -04's `redacted`. The vCon
 keeps one version, the erasure's:
 
 ```sh
 curl -sS --cacert $CA "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o erased.vcon
 jq -c '.parties' erased.vcon
 jq -c '[.dialog[] | has("body") or has("url")]' erased.vcon
-jq -c '.redacted' erased.vcon
+jq -c '.redacted_from' erased.vcon
 curl -sS --cacert $CA "$URL/legal/vcons/$UUID/versions" -H "Authorization: Bearer $LEGAL" \
   | jq -c --arg tag "$ERASED" 'length, (.[0].current and ("\"" + .[0].version + "\"") == $tag)'
 ```
@@ -387,25 +403,29 @@ sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 …
 ```
 
-The erased vCon reads back the same bytes under the new keys:
+The erased vCon reads back under the new keys. The erasure that `--apply`
+ran again after the restore wrote its own version, whose `updated_at` is
+the time it ran, as draft -05 asks; in every other member the vCon is the
+one read after the first erasure:
 
-```sh
+```bash
 curl -sS --cacert $CA "$URL/vcons/$UUID" -H "Authorization: Bearer $WRITER" -o rotated.vcon
-cmp rotated.vcon erased.vcon && echo "the same bytes"
+cmp <(jq -c 'del(.updated_at)' rotated.vcon) <(jq -c 'del(.updated_at)' erased.vcon) && echo "the same vCon"
 ```
 
 ```text
-the same bytes
+the same vCon
 ```
 
 Destroy the old master key, only if the configuration names the new key,
 `check` found everything open under it, and the vCon read back the same;
 otherwise nothing is destroyed:
 
-```sh
+```bash
 IN_USE=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
 if [ "$IN_USE" = "$NEW_MASTER" ] && [ "$IN_USE" != "$OLD_MASTER" ] \
-  && [ "$CHECKED" = '{"problems":0}' ] && cmp -s rotated.vcon erased.vcon; then
+  && [ "$CHECKED" = '{"problems":0}' ] \
+  && cmp -s <(jq -c 'del(.updated_at)' rotated.vcon) <(jq -c 'del(.updated_at)' erased.vcon); then
   sudo rm "$OLD_MASTER" && echo "the old master key is destroyed"
 else
   echo "nothing destroyed: a step above did not finish; keep $OLD_MASTER"

@@ -51,13 +51,33 @@ URL=https://vcon.example.com:8443
 
 ## Write a vCon
 
-A vCon is a JSON object. This one has two parties and no dialog yet. Its
-`uuid` is new each time you make the file, so you can run the steps again:
+A vCon is a JSON object. This one is in the syntax of draft -05,
+`"vcon":"0.5.0"`, and has two parties and no dialog yet.
+
+Its `uuid` is a version 8 uuid, as draft -05 section 4.1.2 asks: 48 bits of
+Unix time in milliseconds, the version `8`, 12 random bits, then the
+variant and the high 62 bits of the SHA-1 of this host's name. A uuid of
+another version is stored with a warning. This bash function makes one;
+[producers](@/docs/producers.md#make-a-version-8-uuid) shows it in other
+languages:
+
+```bash
+uuid_v8() {
+  local h u
+  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
+  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
+    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
+  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
+}
+```
+
+The `uuid` is new each time you make the file, so you can run the steps
+again:
 
 ```sh
-UUID=$(cat /proc/sys/kernel/random/uuid)
+UUID=$(uuid_v8)
 cat > call.vcon <<EOF
-{"vcon":"0.4.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"dialog":[],"attachments":[],"analysis":[]}
+{"vcon":"0.5.0","uuid":"$UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"dialog":[],"attachments":[],"analysis":[]}
 EOF
 jq -r .uuid call.vcon
 ```
@@ -83,15 +103,25 @@ curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
 
 ```text
 HTTP/2 201
+content-type: application/json
 location: /vcons/<uuid>
 etag: "<version>"
-content-length: 0
+content-length: 177
 date: <date>
+
+{"warnings":[{"detail":"validation SHOULD be provided when name is.","draft":"draft-ietf-vcon-vcon-core-05","pointer":"/parties/0/validation","rule":"4.4.7-should-validation"}]}
 ```
 
 `201 Created`: the server stored the vCon. `location` is its path, and
 `etag` names the version stored. A version is one stored body. Replacing
 the vCon later stores a new version.
+
+The body lists a warning: the parties have a `name` and no `validation`,
+which draft -05 asks for with SHOULD. A warning never refuses a vCon; it
+names what a producer could add. A vCon that follows every such rule is
+answered with no body and `content-length: 0`.
+[Producers](@/docs/producers.md#read-the-warnings) says what to do with
+them.
 
 ## Store the same bytes again
 
@@ -107,9 +137,12 @@ curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \
 
 ```text
 HTTP/2 200
+content-type: application/json
 etag: "<version>"
-content-length: 0
+content-length: 177
 date: <date>
+
+{"warnings":[{"detail":"validation SHOULD be provided when name is.","draft":"draft-ietf-vcon-vcon-core-05","pointer":"/parties/0/validation","rule":"4.4.7-should-validation"}]}
 ```
 
 So a producer can retry any `POST /vcons` without making a duplicate.
@@ -171,7 +204,7 @@ etag: "<version>"
 content-length: 255
 date: <date>
 
-{"vcon":"0.4.0","uuid":"<uuid>","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"dialog":[],"attachments":[],"analysis":[]}
+{"vcon":"0.5.0","uuid":"<uuid>","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"},{"mailto":"agent@example.com","name":"Agent Example"}],"dialog":[],"attachments":[],"analysis":[]}
 ```
 
 The server stores a body byte for byte and never rewrites it, so a signed
