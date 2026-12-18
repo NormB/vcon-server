@@ -128,8 +128,10 @@ test("a page that carries the callout on recording law shows it whole on the fir
   }
   expect(found, found.join("\n")).toEqual([]);
   // Which pages carry it is held by crates/vcon-server/tests/recording_law_docs.rs;
-  // here, that the pages a first visit reads are among them.
-  for (const p of ["/docs/install/", "/docs/getting-started/", "/docs/first-vcon/", "/docs/sipnab/"]) {
+  // here, that the pages a first visit reads are among them (each in the
+  // part of the pages that checks it).
+  const firstVisit = ["/docs/install/", "/docs/getting-started/", "/docs/first-vcon/", "/docs/sipnab/"];
+  for (const p of firstVisit.filter((p) => paths.includes(p))) {
     expect([...carrying], `${p} carries the callout`).toContain(p);
   }
 });
