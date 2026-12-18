@@ -290,7 +290,7 @@ recorder-1 <expiry>
 monitor <expiry>
 ```
 
-From 0.6.1, from 14 days before a key expires, the server logs a warning
+Since 0.6.1, from 14 days before a key expires, the server logs a warning
 that names it once a day, and `GET /metrics` counts it in
 `vcon_keys_expiring_soon`. Release 0.6.0 does not warn: list the keys with
 `key list` and watch their `expires_at`.
@@ -455,7 +455,7 @@ Every other refusal is an RFC 9457 problem document whose `type` is a
 page under [problem types](@/problems/_index.md); the page says what
 caused it and what to do. The exceptions are the MCP endpoint's own
 transport errors and the console's report route past its rate (a bare
-`429`). From 0.6.1 a path no route serves and a method its route does not
+`429`). Since 0.6.1 a path no route serves and a method its route does not
 take are problem documents too; 0.6.0 answers them with a bare `404` or
 `405`, and a path parameter that is not UTF-8 with a plain-text `400`.
 
@@ -478,14 +478,14 @@ sudo journalctl -u vcon-server -o cat | grep -c 'vcon_server::serve: stopped'
 ```
 
 In the foreground, press Ctrl-C in its terminal. From another terminal,
-from 0.6.1, `vcon-server stop` sends SIGTERM to the server that holds this
+since 0.6.1, `vcon-server stop` sends SIGTERM to the server that holds this
 configuration's data directory, waits until it has exited, and prints its
 process id. It signals no other process: another `vcon-server` on the same
 host, with its own data directory or in a container, keeps running. With
 no server running it prints `{"stopped":false}`. Release 0.6.0 has no
 `stop`: send the server SIGTERM yourself, with
 `sudo pkill -TERM -u vcon -x vcon-server`, which signals every
-`vcon-server` the `vcon` account runs on this host. From 0.6.1:
+`vcon-server` the `vcon` account runs on this host. Since 0.6.1:
 
 <!-- docs-test: only no-systemd service -->
 ```sh

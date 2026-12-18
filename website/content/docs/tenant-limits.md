@@ -82,7 +82,7 @@ CI runs every command on this page against a live server, after
    answering
    ```
 
-   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   Or, without systemd, stop it and start it again; `vcon-server stop` came in
    0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
@@ -265,7 +265,7 @@ does not run beside the server, so stop the server first. Under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

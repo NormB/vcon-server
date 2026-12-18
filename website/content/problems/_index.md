@@ -20,7 +20,7 @@ with `type`, `title` and `status`:
 Act on `type` (or `status`), never on `title`'s wording. No problem repeats
 any part of the request, so a problem can be logged anywhere.
 
-From 0.6.1 that includes a path no route serves
+Since 0.6.1 that includes a path no route serves
 ([`no-route`](@/problems/no-route.md)), a method a route does not take
 ([`method-not-allowed`](@/problems/method-not-allowed.md)) and
 `POST /vcons/search` while search is off; 0.6.0 answers those with a

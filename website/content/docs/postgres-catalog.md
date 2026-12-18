@@ -123,7 +123,7 @@ The other pages link here for these and do not repeat them.
 - **PostgreSQL 18 on Debian 13, from the PostgreSQL project's apt
   repository.** CI runs this page's steps against it: one server, logged
   in to with a password.
-- **An older release is not supported.** From 0.6.1, on PostgreSQL 17 or
+- **An older release is not supported.** Since 0.6.1, on PostgreSQL 17 or
   earlier the server still starts, and logs a warning such as `PostgreSQL 16 is not
   supported; 18 is`; `check` counts the same text as a problem, in its
   summary's `catalog_problem`.
@@ -512,7 +512,7 @@ Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
-Release 0.6.0 makes version 22, as each release from 0.4.26 does, so a
+Release 0.6.1 makes version 22, as each release from 0.4.26 does, so a
 database that a release before 0.4.26 migrated needs the command once
 more, with the new binary and before any server starts:
 
@@ -1180,7 +1180,7 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8
 
 ## Move the data directory's catalogs into PostgreSQL
 
-`vcon-server catalog move --to postgres` (from 0.6.1) moves a deployment
+`vcon-server catalog move --to postgres` (since 0.6.1) moves a deployment
 that keeps its catalogs in the data directory into a database: the registry (the
 tenants, their keys and settings, the access keys, the users and their
 memberships, the admin log) and every tenant's catalog (its vCons and
@@ -1281,7 +1281,7 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml | j
 {"migrated":true}
 ```
 
-Ask what would move, then move it (`catalog move` is from 0.6.1):
+Ask what would move, then move it (`catalog move` came in 0.6.1):
 
 ```sh
 sudo -u vcon vcon-server catalog move --to postgres --dry-run --config /etc/vcon-server/vcon-server.toml | jq -c '{dry_run, tenants}'

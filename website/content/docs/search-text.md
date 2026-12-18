@@ -66,13 +66,13 @@ listed. A request with no valid key, or a key without `read`, is refused
    ```
 
    Or, without systemd, stop it and start it again. `vcon-server stop` is
-   from 0.6.1; with 0.6.0 or earlier, stop the server with
+   since 0.6.1; with 0.6.0 or earlier, stop the server with
    `sudo kill -TERM "$(pidof vcon-server)"` and wait until
    `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   # from 0.6.1
+   # since 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 

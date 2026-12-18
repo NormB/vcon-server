@@ -11,7 +11,7 @@ group = "concepts"
 
 ```text
 data_dir/
-├── lock                  held by the server, which from 0.6.1 writes its process
+├── lock                  held by the server, which since 0.6.1 writes its process
 │                         id there (and by commands that run alone, which write
 │                         nothing)
 ├── lock.commands         shared by commands that run beside the server
@@ -196,7 +196,7 @@ recording-law warning is shortened here):
 ```
 
 No line holds a uuid, a token or any content. A tenant id appears on a
-few lines only: the key-expiry warning (from 0.6.1), the `INFO` lines that
+few lines only: the key-expiry warning (since 0.6.1), the `INFO` lines that
 say an encrypted vCon was stored unchecked, shown only by its form or
 passed over by a search, the `ERROR` line of a tenant's catalog that did
 not sync as it closed, and `DEBUG` lines. Who did what is in
@@ -299,7 +299,7 @@ per minute per key and status, not one record each.
 
 SIGTERM or SIGINT stops the server, which logs `stopped` and exits.
 Under systemd, `systemctl stop vcon-server` sends it. Without systemd,
-from 0.6.1, [`vcon-server stop`](@/docs/command-line.md#serving) sends it
+since 0.6.1, [`vcon-server stop`](@/docs/command-line.md#serving) sends it
 to the server of one data directory only and waits until that server has
 exited. A command such as `pkill -x vcon-server`, or
 `kill "$(pidof vcon-server)"`, would also signal every other `vcon-server`
@@ -416,7 +416,7 @@ stops storing. That includes the keys of
 [getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
 operator key and the monitor's.
 
-From 0.6.1 (0.6.0 does not warn), the server warns from 14 days before a
+Since 0.6.1 (0.6.0 does not warn), the server warns from 14 days before a
 key's expiry, in two ways, until the key expires or is revoked:
 
 - At its start and then once a day it logs one warning line for each such
@@ -427,7 +427,7 @@ key's expiry, in two ways, until the key expires or is revoked:
   WARN vcon_server::serve: a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired key=<key id> tenant=<tenant id> expires_at=<time>
   ```
 
-- `GET /metrics` gives their number, `vcon_keys_expiring_soon` (from
+- `GET /metrics` gives their number, `vcon_keys_expiring_soon` (since
   0.6.1), so an alert can fire on it.
 
 `key list` names them as well, with each key's `expires_at`.
