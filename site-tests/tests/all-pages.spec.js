@@ -11,11 +11,21 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { TAGS, describe } from "./axe.js";
 
+// SITE_PAGES_PART=k/n (CI's website job, part k of n) checks every n-th page
+// of the sitemap from the k-th, so the n jobs share the pages; unset, all.
+function pagesPart(paths) {
+  const part = process.env.SITE_PAGES_PART;
+  if (!part) return paths;
+  const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(part);
+  if (!m || Number(m[1]) > Number(m[2])) throw new Error(`SITE_PAGES_PART is k/n with 1 <= k <= n, not ${part}`);
+  return paths.filter((_, i) => i % Number(m[2]) === Number(m[1]) - 1);
+}
+
 async function sitemapPaths(request) {
   const sitemap = await (await request.get("/sitemap.xml")).text();
   const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
   expect(paths.length, "the sitemap lists the docs and problem pages").toBeGreaterThan(20);
-  return paths;
+  return pagesPart(paths);
 }
 
 // The first screen of a laptop and of a phone, held upright.
