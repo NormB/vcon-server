@@ -6,8 +6,37 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`vcon-server stop --config <file>` stops one server and no other.**
+  - Effect: It signals the server holding that data directory, waits
+    until it exits, and leaves other servers and containers alone.
+  - Do: Use it in place of `kill "$(pidof vcon-server)"` or `pkill`.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/#serving)
+
 ### Changed
 
+- **The master key rotation can no longer destroy the only working key.**
+  - Effect: Each step is checked; the destroy step refuses unless the
+    new key is configured, `check` passed and the vCon read back.
+  - Do: Run the steps one at a time, as the page now shows them.
+  - Docs: [Rotate
+    keys](https://vcon-server.com/docs/rotate-keys/#rotate-the-tenant-key-and-the-master-key)
+- **The health-check key in getting started can read no vCon.**
+  - Effect: `monitor` is an operator key with only `metrics`; `/health`
+    answers any valid key.
+  - Do: Give existing monitors such a key and revoke their `read` key.
+  - Docs: [Health
+    checks](https://vcon-server.com/docs/operations/#health-checks)
+- **The home page's first look works as written, and code survives
+  pages fetched without JavaScript.**
+  - Effect: It uses port 8443, the CA file, a read key and shows real
+    answers; emails in code are no longer obfuscated.
+  - Docs: [vcon-server.com](https://vcon-server.com/#first-look)
+- **Every example URL names the port or `$URL`.**
+  - Effect: The API reference, producers, retention and client pages no
+    longer send to port 443 by accident.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/#basics)
 - **The website is easier to start with, in sipnab.com's look.**
   - Effect: The home page shows an install command, three steps to a
     first vCon and an encryption section; code blocks have Copy buttons.

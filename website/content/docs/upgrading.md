@@ -1386,12 +1386,17 @@ tenant it is on, so it can take longer than a few seconds; see
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd:
+Or, without systemd, with the new binary's `stop`: it sends SIGTERM to the
+server that holds this configuration's data directory, whatever its
+release, and to no other process, then waits until it has exited:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo "$NEW" stop --config $CONFIG
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 ## Copy the data directory
@@ -1511,8 +1516,11 @@ sudo systemctl stop vcon-server
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 Put back the data directory and the old binary, and check:

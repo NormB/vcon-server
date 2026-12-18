@@ -10,6 +10,17 @@ recording_law = true
 
 ## Basics
 
+- **The examples** send to `$URL`, the server's address, and trust the
+  certificate in `CURL_CA_BUNDLE`. For the server that
+  [getting started](@/docs/getting-started.md) sets up, which listens on
+  port 8443 with its own certificate:
+
+  ```sh
+  URL=https://vcon.example.com:8443
+  export CURL_CA_BUNDLE=/usr/local/share/vcon-server/ca.pem
+  ```
+
+  With a certificate from a public authority, leave out the second line.
 - **TLS only**, HTTP/2 or HTTP/1.1.
 - **Every request carries a bearer key:** `Authorization: Bearer vcs_…`.
   The two [session routes](#sessions) alone take a session's cookie
@@ -61,7 +72,7 @@ recording_law = true
   Load it into an OpenAPI tool to generate a client:
 
   ```sh
-  curl -s https://vcon.example.com/openapi.json -H "Authorization: Bearer $KEY" -o openapi.json
+  curl -s $URL/openapi.json -H "Authorization: Bearer $KEY" -o openapi.json
   ```
 
 ## vCons
@@ -114,8 +125,8 @@ See [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
 
 ```sh
 # Replace, naming the version you read
-etag=$(curl -s -o /dev/null -D - https://vcon.example.com/vcons/$UUID -H "Authorization: Bearer $KEY" | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
-curl -X PUT https://vcon.example.com/vcons/$UUID \
+etag=$(curl -s -o /dev/null -D - $URL/vcons/$UUID -H "Authorization: Bearer $KEY" | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
+curl -X PUT $URL/vcons/$UUID \
   -H "Authorization: Bearer $KEY" -H "If-Match: $etag" \
   -H "Content-Type: application/vcon" --data-binary @call-v2.vcon
 ```
@@ -159,11 +170,11 @@ file is encrypted.
 
 ```sh
 # Allow a summary read for support until the end of 2027; the log records consent_set
-curl -X PUT https://vcon.example.com/vcons/$UUID/consent \
+curl -X PUT $URL/vcons/$UUID/consent \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"purposes": ["support"], "scope": "summary", "expires_at": "2027-12-31T23:59:59Z", "granted_by": "ticket 4217"}'
 # Withdraw it; the record stays with revoked_at set, and the log records consent_revoke
-curl -X DELETE https://vcon.example.com/vcons/$UUID/consent -H "Authorization: Bearer $KEY"
+curl -X DELETE $URL/vcons/$UUID/consent -H "Authorization: Bearer $KEY"
 ```
 
 ### Reading under consent
@@ -198,7 +209,7 @@ refused and recorded with none); a read that names none carries none. See
 
 ```sh
 # With the record above, a masked read for support is answered; the log records read_masked
-curl "https://vcon.example.com/vcons/$UUID?view=masked" \
+curl "$URL/vcons/$UUID?view=masked" \
   -H "Authorization: Bearer $KEY" -H "Purpose: support"
 ```
 
@@ -233,7 +244,7 @@ recorded as `expire`, with the actor `sweep`.
 
 ```sh
 # Keep a vCon for another period; the log records renew
-curl -X POST https://vcon.example.com/vcons/$UUID/renew -H "Authorization: Bearer $KEY"
+curl -X POST $URL/vcons/$UUID/renew -H "Authorization: Bearer $KEY"
 ```
 
 ### Erasing one party's data
@@ -249,7 +260,7 @@ erased and what is not.
 
 ```sh
 # Erase party 0; the log records purge for each old version, then erase_party
-curl -X POST https://vcon.example.com/vcons/$UUID/erase-party \
+curl -X POST $URL/vcons/$UUID/erase-party \
   -H "Authorization: Bearer $KEY" -H "If-Match: $ETAG" \
   -H "Content-Type: application/json" -d '{"party": 0}'
 ```
@@ -335,12 +346,12 @@ exactly once, whatever is stored, replaced, deleted or restored meanwhile.
 ```sh
 # Every vCon stored on 25 October 2026 (UTC), 500 a page
 query="limit=500&since=2026-10-25T00%3A00%3A00Z&until=2026-10-26T00%3A00%3A00Z"
-page=$(curl -s "https://vcon.example.com/vcons?$query" -H "Authorization: Bearer $KEY")
+page=$(curl -s "$URL/vcons?$query" -H "Authorization: Bearer $KEY")
 while :; do
   echo "$page" | jq -r '.vcons[].uuid'
   next=$(echo "$page" | jq -r '.next // empty')
   [ -n "$next" ] || break
-  page=$(curl -s "https://vcon.example.com/vcons?$query&cursor=$next" -H "Authorization: Bearer $KEY")
+  page=$(curl -s "$URL/vcons?$query&cursor=$next" -H "Authorization: Bearer $KEY")
 done
 ```
 
@@ -401,7 +412,7 @@ masked and reads it again when a person chooses to see a part of it:
 
 ```sh
 # Read the vCon to show its parties; the log records reveal_parties
-curl -s "https://vcon.example.com/vcons/$UUID?reveal=parties" -H "Authorization: Bearer $KEY"
+curl -s "$URL/vcons/$UUID?reveal=parties" -H "Authorization: Bearer $KEY"
 ```
 
 | `reveal` | The audit log records | On a legal route |
@@ -494,7 +505,7 @@ value, or `view` beside `reveal`, is
 
 ```sh
 # The masked view; the log records read_masked
-curl -s "https://vcon.example.com/vcons/$UUID?view=masked" -H "Authorization: Bearer $KEY"
+curl -s "$URL/vcons/$UUID?view=masked" -H "Authorization: Bearer $KEY"
 ```
 
 From 0.4.8 on, the two legal reads take `view=masked` too:
@@ -507,7 +518,7 @@ as `bad-query`.
 
 ```sh
 # The masked view of the current or last kept version; the log records legal_read_masked
-curl -s -i "https://vcon.example.com/legal/vcons/$UUID?view=masked" -H "Authorization: Bearer $LEGAL_KEY"
+curl -s -i "$URL/legal/vcons/$UUID?view=masked" -H "Authorization: Bearer $LEGAL_KEY"
 ```
 
 ## Legal
@@ -632,7 +643,7 @@ records (see [audit log records](@/docs/audit-log-records.md#a-record)).
 # Copy a tenant's log, 1000 records a page, resuming from the last seq read
 after=0
 while :; do
-  page=$(curl -s "https://vcon.example.com/audit?after=$after" -H "Authorization: Bearer $KEY")
+  page=$(curl -s "$URL/audit?after=$after" -H "Authorization: Bearer $KEY")
   [ -n "$page" ] || break
   printf '%s\n' "$page" >> audit.jsonl
   [ "$(printf '%s\n' "$page" | wc -l)" -lt 1000 ] && break
@@ -687,7 +698,7 @@ or whose tenant's log cannot be opened, gets
 catalog was put back from an older copy.
 
 ```sh
-curl https://vcon.example.com/key -H "Authorization: Bearer $KEY"
+curl $URL/key -H "Authorization: Bearer $KEY"
 ```
 
 ## Health and description
@@ -749,6 +760,6 @@ metric holds a uuid, a party or any content of a vCon.
 
 ```sh
 # Each tenant's purges that wait for a key rotation
-curl https://vcon.example.com/metrics -H "Authorization: Bearer $METRICS_KEY" \
+curl $URL/metrics -H "Authorization: Bearer $METRICS_KEY" \
   | grep '^vcon_purges_awaiting_rotation'
 ```

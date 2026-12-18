@@ -130,11 +130,13 @@ term even where a run showed none.
 
 1. Set the variable the steps use, and read how many tenants there are and
    what the server locks now: the locked memory in KiB and its threads.
+   The running server keeps its process id in the data directory's `lock`
+   file.
 
    ```sh
    CONFIG=/etc/vcon-server/vcon-server.toml
    sudo -u vcon vcon-server tenant list --config $CONFIG | jq -s length
-   awk '/^(VmLck|Threads):/ {print $1, $2}' /proc/$(pidof vcon-server)/status
+   awk '/^(VmLck|Threads):/ {print $1, $2}' /proc/$(sudo cat /var/lib/vcon-server/lock)/status
    ```
 
    ```text
@@ -175,8 +177,11 @@ term even where a run showed none.
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   sudo kill -TERM "$(pidof vcon-server)"
-   while pidof vcon-server >/dev/null; do sleep 0.2; done
+   sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+   ```
+
+   ```text
+   {"pid":<pid>,"stopped":true}
    ```
 
    <!-- docs-test: only no-systemd; background serving -->
@@ -202,7 +207,7 @@ and loads:
 awk '/^VmLck:/ {l = $2} /^Threads:/ {t = $2}
   END {limit = int((40960 + 1092 + 2048 * t + 65536 + 300 * 64) * 5 / 4)
        print (l <= limit ? "within the bound" : "over the bound: " l " KiB, more than " limit)}' \
-  /proc/$(pidof vcon-server)/status
+  /proc/$(sudo cat /var/lib/vcon-server/lock)/status
 ```
 
 ```text
@@ -240,8 +245,11 @@ answering
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 <!-- docs-test: only no-systemd; background serving -->

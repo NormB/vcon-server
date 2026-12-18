@@ -91,11 +91,12 @@ legal routes and restorable, until `retention` has passed. A consent record
 of an expired vCon stays with its row, and goes with it at the purge; nothing
 else is done for it.
 
-To keep a vCon, renew it before its period ends:
+To keep a vCon, renew it before its period ends (`$URL` and the
+certificate as in [the HTTP API's basics](@/docs/http-api.md#basics)):
 
 ```sh
 # Sets the renewal time to now; the log records renew. No new version, the ETag is unchanged.
-curl -X POST https://vcon.example.com/vcons/$UUID/renew -H "Authorization: Bearer $KEY"   # 204
+curl -X POST $URL/vcons/$UUID/renew -H "Authorization: Bearer $KEY"   # 204
 ```
 
 `renew` needs the `write` scope. A uuid never stored is
@@ -123,8 +124,8 @@ A legal hold is set on a uuid, live or deleted, by a key with the `legal`
 scope:
 
 ```sh
-curl -X PUT    https://vcon.example.com/legal/vcons/$UUID/hold -H "Authorization: Bearer $LEGAL_KEY"   # 204
-curl -X DELETE https://vcon.example.com/legal/vcons/$UUID/hold -H "Authorization: Bearer $LEGAL_KEY"   # 204
+curl -X PUT    $URL/legal/vcons/$UUID/hold -H "Authorization: Bearer $LEGAL_KEY"   # 204
+curl -X DELETE $URL/legal/vcons/$UUID/hold -H "Authorization: Bearer $LEGAL_KEY"   # 204
 ```
 
 While it is held, none of its versions is purged, by the sweep or by a delete.

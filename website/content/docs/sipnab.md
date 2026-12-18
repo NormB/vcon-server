@@ -213,7 +213,7 @@ sees:
 sudo apt-get install -y -qq sip-tester >/dev/null
 sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
 sipp -sn uac -i 127.0.0.1 -p 5061 -m 1 -d 1000 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
-pkill -x sipp
+kill $!
 ```
 
 ```text
@@ -303,7 +303,7 @@ A second call is delivered with the new key:
 ```sh
 sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
 sipp -sn uac -i 127.0.0.1 -p 5061 -m 1 -d 1000 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
-pkill -x sipp
+kill $!
 timeout 60 sh -c 'until [ "$(sudo find /var/lib/sipnab/vcon/delivered -name "*.vcon.json" | wc -l)" -ge 2 ]; do sleep 1; done' && echo delivered
 sudo sipnab -F --vcon-spool-status /var/lib/sipnab/vcon | jq -c '{delivered: (.delivered | length), failed: (.failed | length)}'
 ```
@@ -325,7 +325,7 @@ KEY_ID=$(sudo -u vcon vcon-server key list --tenant "$TENANT" --config $CONFIG \
 sudo -u vcon vcon-server key revoke "$KEY_ID" --config $CONFIG
 sipp -sn uas -i 127.0.0.1 -p 5060 -nostdin >/dev/null &
 sipp -sn uac -i 127.0.0.1 -p 5061 -m 1 -d 1000 -nostdin 127.0.0.1:5060 >/dev/null 2>&1 && echo "1 call made"
-pkill -x sipp
+kill $!
 timeout 60 sh -c 'until systemctl is-failed -q sipnab-forward; do sleep 1; done' && echo stopped
 systemctl show -p ExecMainStatus -p NRestarts sipnab-forward
 sudo sipnab -F --vcon-spool-status /var/lib/sipnab/vcon | jq -c '{pending: (.pending | length), delivered: (.delivered | length)}'

@@ -78,8 +78,16 @@
        crates/vcon-server/tests/recording_law_docs.rs, and its presence on
        every built page by scripts/check-site.sh and the browser tests. #}
     <p class="legal-strip" role="note" aria-label="Recording law">{{ <icon name="alert" /> }}<span><strong class="legal-strip-label">Important:</strong> Recording conversations and keeping them is regulated. You are responsible for making sure yours is lawful: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>.</span></p>
+    {# email_off: Cloudflare's email obfuscation, if the zone has it on,
+       leaves what is between these markers alone. Without them it rewrites
+       each address, in code blocks too, into a link that only a script
+       turns back, so a reader without JavaScript (curl, a reader mode, an
+       AI agent) got "[email protected]" in commands and JSON. Held by
+       scripts/check-site.sh. #}
     <div class="page">
+    <!--email_off-->
     {% block content %}{% endblock content %}
+    <!--/email_off-->
     </div>
   </main>
   <footer class="foot">

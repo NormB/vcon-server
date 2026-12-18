@@ -144,6 +144,7 @@ macro_rules! server_command {
 /// arguments it requires besides `--config`.
 const SERVER_COMMANDS: &[&[&str]] = &[
     &["serve"],
+    &["stop"],
     &["migrate"],
     &["convert"],
     &["check"],
@@ -175,6 +176,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
 ];
 
 server_command!(serve: ["serve"] []);
+server_command!(stop: ["stop"] []);
 server_command!(migrate: ["migrate"] []);
 server_command!(convert: ["convert"] ["old.vcon"]);
 server_command!(check: ["check"] []);

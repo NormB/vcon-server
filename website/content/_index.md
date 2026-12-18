@@ -28,9 +28,9 @@ eyebrow = "Open source · Written in Rust · One binary for Linux"
 lead = "Send vCons, the IETF format for conversation records ([draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)), over an HTTP API. vcon-server keeps each one encrypted under its tenant's keys, for as long as its retention period and legal holds say, and records every request."
 quick_label = "Install with one command"
 quick_command = "cargo install vcon-server --locked"
-quick_note = "Needs Rust 1.99 or later and a C compiler; the build takes several minutes. Or [download a signed release](@/docs/install.md#download-a-release) for Linux on x86_64 or aarch64."
+quick_note = "Needs Rust 1.99 or later, a C compiler, make and perl; the build takes several minutes. Or [download a signed release](@/docs/install.md#download-a-release) for Linux on x86_64 or aarch64."
 features_intro = "Each guarantee is a property of the code, tested in CI on every change, with the page that explains it."
-# "Get started in 5 minutes": the first-visit path, one card per page.
+# "Get started in three steps": the first-visit path, one card per page.
 start_intro = "Three pages, in order. Each gives every command to paste and what it prints, and CI runs each from top to bottom on every change."
 # The encryption section: its first panel, one line per link of the key
 # chain; the second panel is the body's post-quantum section.
@@ -40,8 +40,8 @@ closing_title = "Ready to store your first vCon?"
 closing_body = "Install the binary, start the server, and send it a vCon with a key that may write. Each step is a page of commands to paste."
 
 # The texts around "A first look", inline markdown.
-first_look_intro = "Send a draft -05 vCon (`\"vcon\": \"0.5.0\"`) with a key that holds the `write` scope, then read it back."
-first_look_outro = "Sending the same bytes again answers `200` with the same version, so a producer can retry safely."
+first_look_intro = "Send a draft -05 vCon (`\"vcon\": \"0.5.0\"`) with a key that holds the `write` scope, then read it back with one that holds `read`. The commands follow [getting started](@/docs/getting-started.md), whose server listens on port 8443 with its own certificate, and [store your first vCon](@/docs/first-vcon.md), which makes the keys `$WRITER` and `$READER`."
+first_look_outro = "The `201` carries a warning: the party has a `name` and no `validation`, which draft -05 advises. A warning never stops a store; see [storing vCons](@/docs/storing-vcons.md). Sending the same bytes again answers `200` with the same version, so a producer can retry safely."
 # The terminal UI section, inline markdown; its screen comes from
 # data/tui-screens.json.
 tui_intro = "`vcon-server tui` lists a tenant's vCons in a terminal, over the HTTP API, with one key that holds the `read` scope."
@@ -139,21 +139,46 @@ link_text = "Problem types"
 # "A first look": one framed code block per step.
 
 [[extra.first_look]]
-title = "Store a vCon"
+title = "Write a vCon"
 code = """
-curl --fail-with-body https://vcon.example.com/vcons \\
-  -H "Authorization: Bearer $VCON_KEY" \\
+cat > call.vcon <<'EOF'
+{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-12-17T12:00:00Z",
+ "parties":[{"tel":"+15555550101","name":"Caller Example"}]}
+EOF"""
+note = "Its uuid is version 8, as draft -05 advises; any other version stores with a warning."
+
+[[extra.first_look]]
+title = "Store it"
+code = """
+URL=https://vcon.example.com:8443
+curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons" \\
+  -H "Authorization: Bearer $WRITER" \\
   -H "Content-Type: application/vcon" \\
-  --data-binary @call.vcon
-# 201 Created
-# Location: /vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46
-# ETag: "…version id…""""
+  --data-binary @call.vcon"""
+output = """
+HTTP/2 201
+content-type: application/json
+location: /vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46
+etag: "81a9ddbf9933860d8ae020ea227c5b3e"
+content-length: 177
+date: Fri, 18 Dec 2026 04:14:56 GMT
+
+{"warnings":[{"detail":"validation SHOULD be provided when name is.","draft":"draft-ietf-vcon-vcon-core-05","pointer":"/parties/0/validation","rule":"4.4.7-should-validation"}]}"""
 
 [[extra.first_look]]
 title = "Read it back"
 code = """
-curl --fail-with-body https://vcon.example.com/vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46 \\
-  -H "Authorization: Bearer $VCON_KEY""""
+curl -sS -i --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/01a07da8-c2bb-83e5-b9a2-279e0d16bc46" \\
+  -H "Authorization: Bearer $READER\""""
+output = """
+HTTP/2 200
+content-type: application/vcon
+etag: "81a9ddbf9933860d8ae020ea227c5b3e"
+content-length: 160
+date: Fri, 18 Dec 2026 04:14:56 GMT
+
+{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-12-17T12:00:00Z",
+ "parties":[{"tel":"+15555550101","name":"Caller Example"}]}"""
 
 [[extra.install]]
 title = "Install what a minimal system lacks"

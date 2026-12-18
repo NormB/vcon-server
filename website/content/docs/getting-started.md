@@ -20,21 +20,20 @@ foreground, and in a Debian 13 container under systemd.
 - **The binary.** `vcon-server --version` prints its version. If it does
   not, follow [install](@/docs/install.md) first.
 - **`sudo`, `curl`, `openssl` and `jq`.** The steps below use all four. A
-  minimal Debian or Ubuntu has none of them. `procps` provides `kill`, which
-  stops a server that runs without systemd. As root, on Debian or Ubuntu:
+  minimal Debian or Ubuntu has none of them. As root, on Debian or Ubuntu:
 
   <!-- docs-test: only apt -->
   ```sh
   apt-get update -qq
-  apt-get install -y -qq sudo curl openssl jq ca-certificates procps >/dev/null
+  apt-get install -y -qq sudo curl openssl jq ca-certificates >/dev/null
   ```
 
-  On Fedora, as root. There, `procps-ng` provides `pidof`, and `diffutils`
-  provides `cmp`, which compares a vCon read back with the one sent:
+  On Fedora, as root. There, `diffutils` provides `cmp`, which compares a
+  vCon read back with the one sent:
 
   <!-- docs-test: only dnf -->
   ```sh
-  dnf install -y -q sudo curl openssl jq procps-ng diffutils
+  dnf install -y -q sudo curl openssl jq diffutils
   ```
 
 - **A name for the server.** Clients reach the server by a DNS name that its
@@ -172,7 +171,7 @@ sudo install -m 0400 -o vcon -g vcon fullchain.pem /etc/vcon-server/cert.pem
 sudo install -m 0400 -o vcon -g vcon privkey.pem /etc/vcon-server/key.pem
 sudo install -d -m 0755 /usr/local/share/vcon-server
 sudo install -m 0644 fullchain.pem /usr/local/share/vcon-server/ca.pem
-openssl x509 -in fullchain.pem -noout -subject -ext subjectAltName,basicConstraints
+openssl x509 -in fullchain.pem -noout -subject -nameopt RFC2253 -ext subjectAltName,basicConstraints
 ```
 
 ```text
@@ -253,13 +252,16 @@ and keeps only its hash, so store each one where its holder keeps secrets.
 - An **operator key** (scope `admin`) manages tenants and keys over the
   [admin routes](@/docs/http-api.md#admin). It never reaches a vCon.
 - A **write** key, `recorder-1`, for a producer that stores vCons.
-- A **read** key, `monitor`, for the [health check](@/docs/operations.md#health-checks).
+- A **metrics** key, `monitor`, for the [health check](@/docs/operations.md#health-checks):
+  an operator key with only the `metrics` scope. `GET /health` answers any
+  valid key, so the monitor needs no access to a tenant: a leaked
+  monitoring key reads no vCon and changes nothing.
 
 ```sh
 OPS=$(sudo -u vcon vcon-server key create --operator --label ops --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 RECORDER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope write --label recorder-1 \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
-MONITOR=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label monitor \
+MONITOR=$(sudo -u vcon vcon-server key create --operator --scope metrics --label monitor \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 sudo -u vcon vcon-server key list --config /etc/vcon-server/vcon-server.toml | jq -c '{label, scopes}'
 ```
@@ -267,7 +269,7 @@ sudo -u vcon vcon-server key list --config /etc/vcon-server/vcon-server.toml | j
 ```text
 {"label":"ops","scopes":["admin"]}
 {"label":"recorder-1","scopes":["write"]}
-{"label":"monitor","scopes":["read"]}
+{"label":"monitor","scopes":["metrics"]}
 ```
 
 `key create` also runs while the server runs. Once the server runs, more
@@ -444,13 +446,20 @@ sudo journalctl -u vcon-server -o cat | grep -c 'vcon_server::serve: stopped'
 1
 ```
 
-In the foreground, press Ctrl-C in its terminal. From another terminal, send
-it SIGTERM and wait until it has exited:
+In the foreground, press Ctrl-C in its terminal. From another terminal,
+`vcon-server stop` sends SIGTERM to the server that holds this
+configuration's data directory, waits until it has exited, and prints its
+process id. It signals no other process: another `vcon-server` on the same
+host, with its own data directory or in a container, keeps running. With
+no server running it prints `{"stopped":false}`:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 Every write is crash-safe, so a kill or a power cut loses at most the

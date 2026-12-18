@@ -19,10 +19,12 @@ sipnab, from its package to a stored vCon.
 ## Give each producer its own key
 
 Make a tenant key with only the `write` scope, labeled with the producer's
-name:
+name. The examples send to `$URL`, such as `https://vcon.example.com:8443`
+for the server [getting started](@/docs/getting-started.md) sets up, with
+its certificate trusted as in [the HTTP API's basics](@/docs/http-api.md#basics):
 
 ```sh
-curl https://vcon.example.com/admin/tenants/$TENANT/keys \
+curl $URL/admin/tenants/$TENANT/keys \
   -H "Authorization: Bearer $OPERATOR_KEY" -H "Content-Type: application/json" \
   -d '{"scopes": ["write"], "label": "recorder-east-1"}'
 # 201 {"expires_at":"…","id":"…","token":"vcs_…"}
@@ -34,7 +36,7 @@ The token is shown once. A producer that also reads back what it sent needs
 ## Send
 
 ```sh
-curl https://vcon.example.com/vcons \
+curl $URL/vcons \
   -H "Authorization: Bearer $VCON_KEY" \
   -H "Content-Type: application/vcon" \
   --data-binary @call.vcon

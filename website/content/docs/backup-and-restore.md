@@ -159,8 +159,11 @@ Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 Before anything is restored, export the audit log of each tenant whose data
@@ -513,7 +516,7 @@ Start the server and read the vCon back from the bucket:
 ```sh
 sudo systemctl start vcon-server
 timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
-curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $MONITOR"
+curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
 cmp moved.vcon backup.vcon && echo "the same bytes"
 ```
 

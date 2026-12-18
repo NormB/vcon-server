@@ -787,6 +787,27 @@
         }
       }
     },
+    "vcon-server stop": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
     "vcon-server storage": {
       "arguments": [],
       "flags": {

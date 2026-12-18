@@ -1103,7 +1103,9 @@ copy of a data directory: keep no dump longer than `rotation_warn`.
 
 [Rotate the keys](@/docs/rotate-keys.md) applies as it stands: stop the
 server, `rekey tenant` for each tenant, `rekey master --new-master`, point
-`master_key` at the new file, start the server, destroy the old key.
+`master_key` at the new file and check, start the server, and destroy the
+old key only once each step before has succeeded, with that page's guarded
+last step.
 
 `rekey master` makes every row of the registry again under the new key in
 one transaction, with the database's locks held: it either moved the whole

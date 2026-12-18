@@ -179,14 +179,14 @@ before you start one:
 ```sh
 TENANT=$(vcs vcon-server:$VERSION tenant create acme --config /etc/vcon-server/vcon-server.toml | jq -r .id)
 OPS=$(vcs vcon-server:$VERSION key create --operator --label ops --config /etc/vcon-server/vcon-server.toml | jq -r .token)
-MONITOR=$(vcs vcon-server:$VERSION key create --tenant "$TENANT" --scope read --label monitor \
+MONITOR=$(vcs vcon-server:$VERSION key create --operator --scope metrics --label monitor \
   --config /etc/vcon-server/vcon-server.toml | jq -r .token)
 vcs vcon-server:$VERSION key list --config /etc/vcon-server/vcon-server.toml | jq -c '{label, scopes}'
 ```
 
 ```text
 {"label":"ops","scopes":["admin"]}
-{"label":"monitor","scopes":["read"]}
+{"label":"monitor","scopes":["metrics"]}
 ```
 
 ## Without the memory-lock limit
@@ -257,7 +257,6 @@ docker exec vcon-server vcon-server key list --tenant "$TENANT" --config /etc/vc
 ```
 
 ```text
-monitor
 recorder-1
 ```
 

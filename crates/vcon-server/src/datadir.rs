@@ -6,9 +6,11 @@
 //! other, but never beside a command that runs alone.
 
 use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 /// How a process shares the data directory.
@@ -130,6 +132,10 @@ impl fmt::Display for LockError {
 /// Two lock files carry the rule: `lock`, taken exclusively by a server and
 /// by a command that runs alone, and `lock.commands`, shared by commands
 /// that run beside a server and taken exclusively by one that runs alone.
+///
+/// While it holds `lock`, a server keeps its process id in it, for
+/// [`stop`]; a command that runs alone empties it, so a stale id that a
+/// server which was killed left there never names the command.
 pub fn lock(dir: &Path, sharing: Sharing) -> Result<DataDirLock, LockError> {
     let take = |name: &str, how| {
         flock(&dir.join(name), how).map_err(|e| match e.kind() {
@@ -138,14 +144,183 @@ pub fn lock(dir: &Path, sharing: Sharing) -> Result<DataDirLock, LockError> {
         })
     };
     let held = match sharing {
-        Sharing::Serve => vec![take(SERVERS, libc::LOCK_EX)?],
-        Sharing::Alone => vec![
-            take(SERVERS, libc::LOCK_EX)?,
-            take(COMMANDS, libc::LOCK_EX)?,
-        ],
+        Sharing::Serve => {
+            let mut servers = take(SERVERS, libc::LOCK_EX)?;
+            record(&mut servers, &format!("{}\n", std::process::id())).map_err(LockError::Io)?;
+            vec![servers]
+        }
+        Sharing::Alone => {
+            let mut servers = take(SERVERS, libc::LOCK_EX)?;
+            record(&mut servers, "").map_err(LockError::Io)?;
+            vec![servers, take(COMMANDS, libc::LOCK_EX)?]
+        }
         Sharing::Beside => vec![take(COMMANDS, libc::LOCK_SH)?],
     };
     Ok(DataDirLock { _held: held })
+}
+
+/// Replaces what the held lock file `file` says with `text`.
+fn record(file: &mut File, text: &str) -> io::Result<()> {
+    file.set_len(0)?;
+    // The file was opened without append, at offset 0, and only this
+    // function writes it.
+    file.write_all(text.as_bytes())
+}
+
+/// What [`stop`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// No server held the data directory.
+    NoServer,
+    /// The server with this process id was sent SIGTERM and has exited.
+    Server(u32),
+}
+
+/// Why [`stop`] did not stop a server.
+#[derive(Debug)]
+pub enum StopError {
+    /// `lock` is held, but not by a process of this PID namespace that
+    /// keeps its id there: a command that runs alone, or a server in a
+    /// container.
+    NotAServer,
+    /// The server was sent SIGTERM and still held the data directory after
+    /// the wait.
+    StillRunning(u32, Duration),
+    /// A file or a signal failed.
+    Io(io::Error),
+}
+
+impl fmt::Display for StopError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StopError::NotAServer => f.write_str(
+                "the data directory is held, but not by a server this command can see: a \
+                 command that runs alone, or a server in another PID namespace such as a \
+                 container; stop that one where it runs",
+            ),
+            StopError::StillRunning(pid, waited) => write!(
+                f,
+                "the server (process {pid}) was sent SIGTERM and has not stopped after {} \
+                 seconds; it finishes the purge or pack item it is on first, so run stop again \
+                 to wait longer",
+                waited.as_secs()
+            ),
+            StopError::Io(e) => write!(f, "the server cannot be stopped: {e}"),
+        }
+    }
+}
+
+/// Stops the server that holds the data directory `dir`, and only it:
+/// sends SIGTERM to the process that `/proc/locks` shows holding `lock`,
+/// once its command line is seen to be `serve`, then waits up to `wait`
+/// until the lock is free and the process has exited. Another vcon-server
+/// on the host, with another data directory or in a container, is never
+/// signalled. A server of a release before this one, which kept no id in
+/// `lock`, is found the same way.
+///
+/// # Errors
+///
+/// A [`StopError`]: the directory is held by something that is not a
+/// server this command can see, the server outlived the wait, or a file
+/// or the signal failed.
+pub fn stop(dir: &Path, wait: Duration) -> Result<Stopped, StopError> {
+    let path = dir.join(SERVERS);
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Stopped::NoServer),
+        Err(e) => return Err(StopError::Io(e)),
+    };
+    if try_flock(&file).map_err(StopError::Io)? {
+        return Ok(Stopped::NoServer);
+    }
+    let held = file.metadata().map_err(StopError::Io)?;
+    let locks = std::fs::read_to_string("/proc/locks").map_err(StopError::Io)?;
+    let pid = holder(&locks, held.ino()).ok_or(StopError::NotAServer)?;
+    let serves = std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| serving(&c));
+    if !serves {
+        return Err(StopError::NotAServer);
+    }
+    let signed = i32::try_from(pid).map_err(|_| StopError::NotAServer)?;
+    // SAFETY: kill takes a process id and a signal number, no memory.
+    if unsafe { libc::kill(signed, libc::SIGTERM) } != 0 {
+        return Err(StopError::Io(io::Error::last_os_error()));
+    }
+    let until = Instant::now() + wait;
+    loop {
+        if try_flock(&file).map_err(StopError::Io)? && !alive(pid) {
+            return Ok(Stopped::Server(pid));
+        }
+        if Instant::now() >= until {
+            return Err(StopError::StillRunning(pid, wait));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether an exclusive lock on `file` could be taken; it is given up at
+/// once, so a server may start right after.
+fn try_flock(file: &File) -> io::Result<bool> {
+    // SAFETY: the descriptor is this open file's, and flock takes only it
+    // and flags.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        // SAFETY: as above.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        return Ok(true);
+    }
+    let e = io::Error::last_os_error();
+    match e.kind() {
+        io::ErrorKind::WouldBlock => Ok(false),
+        _ => Err(e),
+    }
+}
+
+/// The process that `/proc/locks` (its text, `locks`) shows holding the
+/// exclusive flock on the file with inode `ino`. The kernel shows each
+/// holder's id in the reader's PID namespace, and 0 for one outside it,
+/// such as a server in a container: none then. A server's memory is not
+/// dumpable, so its `/proc/<pid>/fd` is closed even to its own account;
+/// `/proc/locks` is open to every account.
+fn holder(locks: &str, ino: u64) -> Option<u32> {
+    locks.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        // "1: FLOCK  ADVISORY  WRITE 1234 08:02:5678 0 EOF"; a waiter's
+        // line has "->" after the number.
+        match fields.as_slice() {
+            [_, "FLOCK", _, "WRITE", pid, file, ..]
+                if file.rsplit(':').next().and_then(|i| i.parse().ok()) == Some(ino) =>
+            {
+                pid.parse().ok().filter(|&pid| pid != 0)
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Whether a command line (`/proc/<pid>/cmdline`, NUL-separated) runs the
+/// `serve` subcommand: its first word after the program and `--config`.
+fn serving(cmdline: &[u8]) -> bool {
+    let mut words = cmdline.split(|&b| b == 0).skip(1);
+    while let Some(word) = words.next() {
+        match word {
+            b"--config" => {
+                words.next();
+            }
+            w if w.starts_with(b"--config=") => {}
+            w => return w == b"serve",
+        }
+    }
+    false
+}
+
+/// Whether process `pid` still runs: it exists and is not a zombie that
+/// its parent has yet to reap.
+fn alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        // The state follows the command name's closing parenthesis.
+        stat.rsplit_once(')')
+            .and_then(|(_, rest)| rest.trim_start().chars().next())
+            .is_some_and(|state| state != 'Z' && state != 'X')
+    })
 }
 
 const SERVERS: &str = "lock";
@@ -291,8 +466,179 @@ mod tests {
             (Sharing::Beside, "runs alone"),
         ] {
             let text = LockError::InUse(sharing).to_string();
-            assert!(text.contains(words), "{sharing:?}: {text}");
+            assert!(
+                text.contains(words),
+                "{sharing:?} names what holds it: {text}"
+            );
         }
+    }
+
+    /// A server keeps its process id in `lock`; a command that runs alone
+    /// after it empties the file, so a stale id never names the command.
+    #[test]
+    fn a_server_keeps_its_id_in_the_lock_and_a_command_alone_clears_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let server = lock(dir.path(), Sharing::Serve).expect("serve");
+        let text = std::fs::read_to_string(dir.path().join(SERVERS)).expect("the lock file");
+        assert_eq!(text, format!("{}\n", std::process::id()), "the server's id");
+        drop(server);
+        let alone = lock(dir.path(), Sharing::Alone).expect("alone");
+        let text = std::fs::read_to_string(dir.path().join(SERVERS)).expect("the lock file");
+        assert_eq!(text, "", "a command alone leaves no id");
+        drop(alone);
+    }
+
+    /// Nothing to stop: no lock file, or one no one holds, with a stale id.
+    #[test]
+    fn stop_with_no_server_signals_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(
+            stop(dir.path(), Duration::ZERO).expect("no file"),
+            Stopped::NoServer,
+            "no lock file"
+        );
+        std::fs::write(dir.path().join(SERVERS), "1\n").expect("a stale id");
+        assert_eq!(
+            stop(dir.path(), Duration::ZERO).expect("free"),
+            Stopped::NoServer,
+            "a free lock"
+        );
+    }
+
+    /// The directory held by a command that runs alone, or under an id
+    /// whose process does not hold the file: refused, and nothing is sent.
+    #[test]
+    fn stop_refuses_a_holder_that_is_not_a_server() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let alone = lock(dir.path(), Sharing::Alone).expect("alone");
+        assert!(
+            matches!(stop(dir.path(), Duration::ZERO), Err(StopError::NotAServer)),
+            "a command alone"
+        );
+        drop(alone);
+        let mut held = flock(&dir.path().join(SERVERS), libc::LOCK_EX).expect("held");
+        // The id says process 1, but this test holds the lock, and its
+        // command line is not serve.
+        record(&mut held, "1\n").expect("an id another process has");
+        assert!(
+            matches!(stop(dir.path(), Duration::ZERO), Err(StopError::NotAServer)),
+            "a holder that does not serve"
+        );
+    }
+
+    /// Only the exclusive flock line of the inode names the holder; a
+    /// waiter's line, a shared or POSIX lock, and a holder in another PID
+    /// namespace (0) do not.
+    #[test]
+    fn the_holder_is_read_from_proc_locks() {
+        let locks = "1: FLOCK  ADVISORY  WRITE 4242 fd:01:777 0 EOF\n\
+                     1: -> FLOCK  ADVISORY  WRITE 99 fd:01:777 0 EOF\n\
+                     2: FLOCK  ADVISORY  READ 4343 fd:01:888 0 EOF\n\
+                     3: POSIX  ADVISORY  WRITE 4444 fd:01:999 0 EOF\n\
+                     4: FLOCK  ADVISORY  WRITE 0 fd:01:555 0 EOF\n";
+        assert_eq!(
+            holder(locks, 777),
+            Some(4242),
+            "the holder of 777, not its waiter"
+        );
+        assert_eq!(holder(locks, 888), None, "a shared lock is not a server's");
+        assert_eq!(
+            holder(locks, 999),
+            None,
+            "a POSIX lock is not the server's flock"
+        );
+        assert_eq!(
+            holder(locks, 555),
+            None,
+            "a holder in another PID namespace"
+        );
+        assert_eq!(holder(locks, 1), None, "no lock on the file");
+    }
+
+    /// The subcommand, after `--config` in either form, decides.
+    #[test]
+    fn only_a_serve_command_line_is_a_server() {
+        for (cmdline, serves) in [
+            (&b"vcon-server\0serve\0--config\0/etc/v.toml\0"[..], true),
+            (
+                b"/usr/local/bin/vcon-server\0--config\0/etc/v.toml\0serve\0",
+                true,
+            ),
+            (b"vcon-server\0--config=/etc/v.toml\0serve\0", true),
+            (b"vcon-server\0rekey\0master\0--config\0serve\0", false),
+            (b"vcon-server\0--config\0serve\0check\0", false),
+            (b"vcon-server\0", false),
+        ] {
+            assert_eq!(
+                serving(cmdline),
+                serves,
+                "{}",
+                String::from_utf8_lossy(cmdline)
+            );
+        }
+    }
+
+    /// A server process (a child holding `lock`, whose command line's first
+    /// word is `serve`) is sent SIGTERM, and stop returns once it has
+    /// exited and the lock is free; the server of another directory runs on.
+    #[test]
+    fn stop_sends_sigterm_to_the_server_of_this_directory_only() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let other = tempfile::tempdir().expect("another server's dir");
+        // A process that locks the file itself and writes its id there, as
+        // a server does, then sleeps until SIGTERM: `python3 serve <lock>`,
+        // with the script in a file named serve.
+        let scripts = tempfile::tempdir().expect("script dir");
+        std::fs::write(
+            scripts.path().join("serve"),
+            "import fcntl, os, sys, time\n\
+             f = open(sys.argv[1], 'a+')\n\
+             fcntl.flock(f, fcntl.LOCK_EX)\n\
+             f.write(str(os.getpid()) + '\\n')\n\
+             f.flush()\n\
+             time.sleep(60)\n",
+        )
+        .expect("the script");
+        let hold = |dir: &Path| {
+            std::process::Command::new("python3")
+                .current_dir(scripts.path())
+                .arg("serve")
+                .arg(dir.join(SERVERS))
+                .spawn()
+                .expect("python3")
+        };
+        let mut this = hold(dir.path());
+        let mut that = hold(other.path());
+        let started = Instant::now();
+        let written = |dir: &Path| {
+            std::fs::read_to_string(dir.join(SERVERS)).is_ok_and(|t| !t.trim().is_empty())
+        };
+        // The child writes its id once flock holds the file.
+        while !(written(dir.path()) && written(other.path()))
+            && started.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid: u32 = std::fs::read_to_string(dir.path().join(SERVERS))
+            .expect("the id")
+            .trim()
+            .parse()
+            .expect("a number");
+        // Reaped as it exits, as a shell reaps its job.
+        let reaper = std::thread::spawn(move || this.wait().expect("waited"));
+        assert_eq!(
+            stop(dir.path(), Duration::from_secs(10)).expect("stopped"),
+            Stopped::Server(pid),
+            "this directory's holder"
+        );
+        let status = reaper.join().expect("the reaper");
+        assert!(!status.success(), "it ended on SIGTERM: {status:?}");
+        assert!(
+            that.try_wait().expect("polled").is_none(),
+            "the other directory's holder still runs"
+        );
+        that.kill().expect("killed");
+        that.wait().expect("reaped");
     }
 
     #[test]

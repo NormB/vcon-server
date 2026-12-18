@@ -50,13 +50,15 @@ Removed '/etc/systemd/system/multi-user.target.wants/vcon-server.service'.
 inactive
 ```
 
-Without systemd, send it SIGTERM and wait until it has exited. `pkill`
-exits 1 when no server runs, which is fine here:
+Without systemd, stop it with `vcon-server stop`. It sends SIGTERM to the
+server that holds this configuration's data directory and to no other
+process, so a `vcon-server` in a container on the same host keeps running.
+It waits until the server has exited, then prints
+`{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when none runs:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo pkill -TERM -x vcon-server || true
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 
 ## Remove the program

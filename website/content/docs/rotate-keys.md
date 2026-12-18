@@ -192,8 +192,11 @@ Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 A rotation command refuses while the server runs, with
@@ -217,14 +220,32 @@ to show the step. `rekey tenant` prints nothing:
 sudo -u vcon vcon-server rekey tenant "$TENANT" --config $CONFIG
 ```
 
-Make a new master key file, under a name not used before, and rotate the
-master key to it. It prints the new key's id and what to do next:
+The master key rotation runs in steps, each checked before the next.
+**Run one step at a time, and go on only when it printed what this page
+shows.** A step that fails leaves the data under the key it was under: the
+old master key until `rekey master` succeeds, the new one after it. Only
+the last step destroys a key, and it refuses unless every step before it
+succeeded.
+
+Make a new master key file, under a name not used before, and check that
+both key files are in place:
 
 ```sh
 OLD_MASTER=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
 NEW_MASTER=/etc/vcon-server/master-$(date -u +%Y%m%dT%H%M%SZ).key
 head -c 32 /dev/urandom | sudo -u vcon tee "$NEW_MASTER" >/dev/null
 sudo chmod 0400 "$NEW_MASTER"
+sudo test -s "$OLD_MASTER" && sudo test -s "$NEW_MASTER" && echo "both key files are in place"
+```
+
+```text
+both key files are in place
+```
+
+Rotate the master key to the new file. It prints the new key's id and what
+to do next:
+
+```sh
 sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFIG
 ```
 
@@ -233,7 +254,8 @@ sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFI
 ```
 
 Until the configuration names the new key, the server and every command
-refuse, because the data is now under the new key:
+refuse, because the data is now under the new key. This refusal is the
+proof that the rotation happened:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -244,11 +266,14 @@ sudo -u vcon vcon-server check --config $CONFIG
 vcon-server: the master key is not the one server.sqlite was made under
 ```
 
-Point `master_key` at the new file:
+Point `master_key` at the new file, and check that every tenant and every
+stored version opens under it. `CHECKED` keeps the result for the last
+step:
 
 ```sh
-sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+sudo test -s "$NEW_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$NEW_MASTER\"|" $CONFIG
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+echo "$CHECKED"
 ```
 
 ```text
@@ -292,19 +317,31 @@ cmp rotated.vcon rotate.vcon && echo "the same bytes"
 the same bytes
 ```
 
-Destroy every copy of the old master key, backups included:
+Destroy the old master key, only if the configuration names the new key,
+`check` found every tenant open under it, and the vCon read back the same.
+Otherwise the step destroys nothing and says so; find the step that failed
+in [when a step fails](#when-a-step-fails):
 
 ```sh
-sudo rm "$OLD_MASTER"
+IN_USE=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
+if [ "$IN_USE" = "$NEW_MASTER" ] && [ "$IN_USE" != "$OLD_MASTER" ] \
+  && [ "$CHECKED" = '{"problems":0}' ] && cmp -s rotated.vcon rotate.vcon; then
+  sudo rm "$OLD_MASTER" && echo "the old master key is destroyed"
+else
+  echo "nothing destroyed: a step above did not finish; keep $OLD_MASTER"
+fi
 sudo ls /etc/vcon-server
 ```
 
 ```text
+the old master key is destroyed
 cert.pem
 key.pem
 <new master key file>
 vcon-server.toml
 ```
+
+Then destroy every other copy of the old master key, backups included.
 
 From this step on, data purged before the rotation cannot be read from any
 copy taken before it. A rotation step that stops part way is finished by
@@ -351,8 +388,11 @@ Or, without systemd:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-sudo kill -TERM "$(pidof vcon-server)"
-while pidof vcon-server >/dev/null; do sleep 0.2; done
+sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
+```
+
+```text
+{"pid":<pid>,"stopped":true}
 ```
 
 The name of a key backend that this release lacks is refused, and nothing
@@ -398,8 +438,9 @@ Point `master_key` at the new file, and check that every tenant opens under
 it:
 
 ```sh
-sudo sed -i "s|^master_key = .*|master_key = \"$MOVED_MASTER\"|" $CONFIG
-sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+sudo test -s "$MOVED_MASTER" && sudo sed -i "s|^master_key = .*|master_key = \"$MOVED_MASTER\"|" $CONFIG
+CHECKED=$(sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}')
+echo "$CHECKED"
 ```
 
 ```text
@@ -441,12 +482,25 @@ cmp moved.vcon rotate.vcon && echo "the same bytes"
 the same bytes
 ```
 
-Then back up the new master key file and destroy every copy of the one
-before it, backups included:
+Then back up the new master key file, and destroy the one before it, only
+if the configuration names the moved key, `check` found every tenant open
+under it, and the vCon read back the same:
 
 ```sh
-sudo rm "$NEW_MASTER"
+IN_USE=$(sudo sed -n 's/^master_key = "\(.*\)"$/\1/p' $CONFIG)
+if [ "$IN_USE" = "$MOVED_MASTER" ] && [ "$IN_USE" != "$NEW_MASTER" ] \
+  && [ "$CHECKED" = '{"problems":0}' ] && cmp -s moved.vcon rotate.vcon; then
+  sudo rm "$NEW_MASTER" && echo "the master key before the move is destroyed"
+else
+  echo "nothing destroyed: a step above did not finish; keep $NEW_MASTER"
+fi
 ```
+
+```text
+the master key before the move is destroyed
+```
+
+Destroy every other copy of it, backups included.
 
 The test suite plays the move with the binary
 (`crates/vcon-server/tests/commands.rs`) and on PostgreSQL
@@ -468,6 +522,20 @@ The test suite plays the move with the binary
 - **A rotation command was interrupted:** run the same command again; it
   finishes the rotation. Until then the server refuses to start, and
   `vcon-server check` names the tenants whose rotation is part way.
+- **`both key files are in place` was not printed, or `tee` said `No such
+  file or directory`:** the new key file was not made, often because its
+  directory is wrong. Nothing changed and the old master key is still the
+  one in use. Make the file again in an existing directory.
+- **`rekey master` printed an error:** the data is still under the old
+  master key. Do not change `master_key`; fix the cause and run it again.
+- **`check` printed an error or a problem after `master_key` was changed:**
+  if `rekey master` succeeded, the data is under the new key; make
+  `master_key` name that file. Keep both key files until `check` prints
+  `{"problems":0}`.
+- **`nothing destroyed: a step above did not finish`:** the last step found
+  the configuration naming another key, no successful `check`, or a vCon
+  that did not read back. Both key files are kept. Find the step that did
+  not print what this page shows, finish it, then run the last step again.
 - **`--to-backend <name>: this release moves the keys only to a master key file (--to-backend file)`:**
   the name is a key backend that a later release brings. Nothing changed.
   Move the root with `--to-backend file`.
