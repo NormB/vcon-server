@@ -179,11 +179,12 @@ Each release from 0.4.6, the first built with the `postgres` feature, also
 has a deployment with its catalogs in PostgreSQL and its objects in an S3
 bucket with Parquet storage on, under
 [crates/vcon-server/tests/data/formats-postgres](https://github.com/NormB/vcon-server/tree/main/crates/vcon-server/tests/data/formats-postgres).
-The release's own binary wrote it against PostgreSQL 16.15 and RustFS
-1.0.4, the images of CI's `backends-postgres` job. Each directory holds:
+The release's own binary wrote it against RustFS 1.0.4 and PostgreSQL:
+16.15 for the releases 0.4.6 to 0.6.0, and 18.6, the image of CI's
+`backends-postgres` job, for each later one. Each directory holds:
 
-- `dump.sql`: `pg_dump --inserts` of the database, made by PostgreSQL
-  16, the oldest major CI runs, so that it loads into 16 and 18 alike;
+- `dump.sql`: `pg_dump --inserts` of the database, which loads into
+  PostgreSQL 18;
 - `bucket/`: every object the bucket held, by its key: the Parquet files
   of the pack run at start, the versions stored after it as objects, the
   storage manifests and the claim;
@@ -233,7 +234,7 @@ database: the dump has no psql meta-command, every object starts with the
 `envelope` version, every Parquet file starts and ends with Parquet's
 magic bytes, and each
 storage manifest states the `parquet-storage` format this page states.
-In CI's `backends-postgres` job, on PostgreSQL 16 and 18, it loads each
+In CI's `backends-postgres` job, on PostgreSQL 18, it loads each
 dump into a database of its own and the objects into a bucket of its own,
 and:
 

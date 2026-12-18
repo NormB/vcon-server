@@ -10,7 +10,7 @@
 //! - each release of the window has a cell that names the release after
 //!   it (`head`, this build, for the newest) and an outcome, `possible` or
 //!   `refused`, for each catalog that covers it: the data directory always,
-//!   PostgreSQL 16 and 18 for each release with a fixture under
+//!   PostgreSQL 18 for each release with a fixture under
 //!   `tests/data/formats-postgres`;
 //! - each section `## From R to N` of the upgrade page, for a cell of R to
 //!   N, states the downgrade as the matrix measured it: "A downgrade is
@@ -32,7 +32,7 @@ const MATRIX: &str = "tests/data/upgrade-matrix.json";
 const PAGE: &str = "website/content/docs/upgrading.md";
 
 /// The catalogs a cell may have an outcome for.
-const CATALOGS: [&str; 3] = ["sqlite", "postgres-16", "postgres-18"];
+const CATALOGS: [&str; 2] = ["sqlite", "postgres-18"];
 
 /// The two outcomes of a downgrade.
 const OUTCOMES: [&str; 2] = ["possible", "refused"];
@@ -384,10 +384,9 @@ fn a_cell_that_skips_a_release_or_lacks_a_postgres_outcome_is_refused() {
         problems,
         [
             "the cell of 0.4.1 goes to Some(\"head\"), not 0.4.2",
-            "0.4.2 has no outcome on postgres-16",
             "0.4.2 has no outcome on postgres-18",
         ],
-        "the next release and both PostgreSQL majors"
+        "the next release and the PostgreSQL catalog"
     );
 }
 
@@ -422,7 +421,7 @@ fn a_wrong_downgrade_sentence_is_refused() {
         (
             "0.4.0",
             "0.4.1",
-            &[("sqlite", "possible"), ("postgres-16", "refused")],
+            &[("sqlite", "possible"), ("postgres-18", "refused")],
         ),
         ("0.4.1", "0.4.2", &[("sqlite", "possible")]),
     ]);
@@ -430,7 +429,7 @@ fn a_wrong_downgrade_sentence_is_refused() {
         page_problems(PAGE_TWO, &cells),
         [
             "From 0.4.1 to 0.4.2: says there is no downgrade, but 0.4.1 opened 0.4.2's data on sqlite",
-            "From 0.4.0 to 0.4.1: says a downgrade is possible, but 0.4.0 refused 0.4.1's data on postgres-16",
+            "From 0.4.0 to 0.4.1: says a downgrade is possible, but 0.4.0 refused 0.4.1's data on postgres-18",
         ],
         "both directions of a wrong sentence"
     );
@@ -459,11 +458,7 @@ fn both_sentences_pass_when_one_catalog_opens_and_another_refuses() {
     let cells = cells_of(&[(
         "0.4.14",
         "0.4.15",
-        &[
-            ("sqlite", "possible"),
-            ("postgres-16", "refused"),
-            ("postgres-18", "refused"),
-        ],
+        &[("sqlite", "possible"), ("postgres-18", "refused")],
     )]);
     assert_eq!(
         page_problems(page, &cells),

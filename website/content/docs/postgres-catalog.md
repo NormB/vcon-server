@@ -30,8 +30,9 @@ It is a preview because of
 
 CI runs every command on this page on each change, after
 [getting started](@/docs/getting-started.md) and
-[keep vCons in an S3 bucket](@/docs/s3-storage.md), on Debian 13 with the
-PostgreSQL 17 it packages, the database on the server's own host, and a
+[keep vCons in an S3 bucket](@/docs/s3-storage.md), on Debian 13 with
+PostgreSQL 18 from the PostgreSQL project's apt repository, the database
+on the server's own host, and a
 server built with the `postgres` feature. The messages under
 [when it does not start](#when-it-does-not-start) that no step here prints
 were printed by the server built from this release's source.
@@ -79,7 +80,7 @@ The other pages link here for these and do not repeat them.
 - **No connection pooler in transaction mode.** A session's lock would be
   held by no connection (the same section says why). No pooler was tested,
   in any mode.
-- **Tested on PostgreSQL 16, 17 and 18, and not on managed services**
+- **Tested on PostgreSQL 18, and not on managed services**
   (Amazon RDS, Cloud SQL, Azure):
   [what was tested, and what was not](#what-was-tested-and-what-was-not)
   gives the versions and what ran on each.
@@ -113,19 +114,24 @@ The other pages link here for these and do not repeat them.
 
 ## What was tested, and what was not
 
-- **PostgreSQL 16.15 and 18.6.** CI runs the connector's and the pool's tests
-  against each on every change, in containers with TLS: a primary with one
+- **PostgreSQL 18.6.** CI runs the connector's and the pool's tests
+  against it on every change, in containers with TLS: a primary with one
   test role for each way of logging in, a hot standby of it, and a server
-  with ssl off. PostgreSQL 16 is the oldest release supported.
-- **PostgreSQL 17, as Debian 13 packages it.** CI runs this page's steps
-  against it: one server, logged in to with a password.
-- **Not tested:** PostgreSQL 15 and earlier, managed services (Amazon RDS,
+  with ssl off. PostgreSQL 18 is the one release supported.
+- **PostgreSQL 18 on Debian 13, from the PostgreSQL project's apt
+  repository.** CI runs this page's steps against it: one server, logged
+  in to with a password.
+- **An older release is not supported.** On PostgreSQL 17 or earlier the
+  server still starts, and logs a warning such as `PostgreSQL 16 is not
+  supported; 18 is`; `check` counts the same text as a problem, in its
+  summary's `catalog_problem`.
+- **Not tested:** PostgreSQL 17 and earlier, managed services (Amazon RDS,
   Cloud SQL, Azure), connection poolers, and a server certificate with an
   Ed25519 key (see [TLS](#tls)).
 
 ## Before you start
 
-- PostgreSQL 16 or later, with `ssl = on` and a server certificate whose
+- PostgreSQL 18, with `ssl = on` and a server certificate whose
   subject alternative names hold every host name or address the
   configuration gives in `hosts`.
 - The sealed objects in an S3-compatible bucket: `storage.objects = "s3"`,
@@ -144,11 +150,21 @@ The other pages link here for these and do not repeat them.
 
 ## On the database host
 
-Install PostgreSQL 16 or later. On Debian 13, as packaged (PostgreSQL 17):
+Install PostgreSQL 18. Debian 13 packages PostgreSQL 17, so add the
+PostgreSQL project's apt repository first, with the script Debian's
+`postgresql-common` package holds for it:
+
+<!-- docs-test: skip the scenario's image holds PostgreSQL 18 from this repository, and the scenario reads no package source -->
+```sh
+sudo apt-get install -y -qq postgresql-common >/dev/null
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+```
+
+Then install it:
 
 <!-- docs-test: only apt -->
 ```sh
-sudo apt-get install -y -qq postgresql >/dev/null
+sudo apt-get install -y -qq postgresql-18 >/dev/null
 ```
 
 The package starts the server on a host. Where it does not, as in a
@@ -173,7 +189,7 @@ sudo -u postgres psql -Atc 'SHOW server_version_num' | cut -c1-2
 ```
 
 ```text
-17
+18
 ```
 
 Give the server a certificate that holds the name vcon-server reaches it
@@ -523,12 +539,16 @@ is. Version 7 changes two things:
   each version as it is stored. Two versions of one vCon can hold the same
   time of storing, and the order of a vCon's versions is read by that time
   and then by `seq`.
-- On PostgreSQL 17 and later, `vcon_app` is granted `MAINTAIN` on the
-  tables `version`, `vcon` and `tombstone`. After a purge the server will
-  run `VACUUM` on those three, so the bytes of the deleted rows leave the
-  table files sooner. PostgreSQL 16 has no such privilege: there the
-  server's `VACUUM` is skipped with a warning in PostgreSQL's log, and
-  autovacuum does the same work later. To check the grant on 17 or later:
+- `vcon_app` is granted `MAINTAIN` on the tables `version`, `vcon` and
+  `tombstone`. After a purge the server will run `VACUUM` on those three,
+  so the bytes of the deleted rows leave the table files sooner. A
+  database that version 7 migrated on PostgreSQL 16 or earlier, which has
+  no such privilege, was not granted it, and the server's `VACUUM` there
+  is skipped with a warning in PostgreSQL's log while autovacuum does the
+  same work later; after moving it to PostgreSQL 18, grant it as the
+  database's owner with
+  `GRANT MAINTAIN ON vcon.version, vcon.vcon, vcon.tombstone TO vcon_app`.
+  To check the grant:
 
 <!-- docs-test: skip the scenario runs migrate and does not ask PostgreSQL for the grant -->
 ```sh

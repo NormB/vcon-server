@@ -33,9 +33,12 @@ FROM systemd-base AS acme
 RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot python3-certbot-dns-rfc2136 pebble bind9 >/dev/null \
  && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list /etc/apt/sources.list.d/*
 
-# The postgres scenario: Debian's PostgreSQL (postgres-catalog.md).
+# The postgres scenario: PostgreSQL 18 from the PostgreSQL project's apt
+# repository, added and installed as postgres-catalog.md does.
 FROM systemd-base AS postgres
-RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql >/dev/null \
+RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-common >/dev/null \
+ && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql-18 >/dev/null \
  && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list /etc/apt/sources.list.d/*
 
 # The sipnab scenario (sipnab.md): libpcap, which sipnab's Debian package

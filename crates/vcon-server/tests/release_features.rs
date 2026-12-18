@@ -987,7 +987,7 @@ const LIMITS: [(&str, &[&str]); 9] = [
     ("poolers", &["transaction mode", "no pooler was tested"]),
     (
         "what it was tested on",
-        &["postgresql 16, 17 and 18", "managed services"],
+        &["postgresql 18", "managed services"],
     ),
     ("the pool", &["`catalog.postgres.pool`", "at least 2"]),
     (

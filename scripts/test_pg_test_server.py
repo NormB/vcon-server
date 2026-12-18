@@ -90,7 +90,7 @@ elif a[0] == "rm":
             state["containers"].pop(c, None)
     save()
 elif a[:2] == ["image", "inspect"]:
-    print("PG_MAJOR=16"); print("PATH=/usr/bin")
+    print("PG_MAJOR=18"); print("PATH=/usr/bin")
 elif a[0] == "port":
     print("127.0.0.1:40001"); print("[::1]:40002")
 elif a[0] in ("exec", "logs"):
@@ -146,7 +146,7 @@ class Labels(unittest.TestCase):
         self.dir = self.h.tmp / "pg"
 
     def start(self, **extra):
-        return self.h.run("start", "postgres:16", str(self.dir), **extra)
+        return self.h.run("start", "postgres:18", str(self.dir), **extra)
 
     def test_success_every_container_carries_its_dir(self):
         rc, _, err = self.start()
@@ -174,7 +174,7 @@ class Labels(unittest.TestCase):
         self.assertEqual((rc, st["containers"], st["networks"], self.dir.exists()), (0, {}, {}, False), err)
 
     def test_edge_a_relative_dir_is_labeled_absolute(self):
-        rc, _, err = self.h.run("start", "postgres:16", "pg", cwd=self.h.tmp)
+        rc, _, err = self.h.run("start", "postgres:18", "pg", cwd=self.h.tmp)
         self.assertEqual(rc, 0, err)
         labels = {c["labels"].get(LABEL) for c in self.h.docker()["containers"].values()}
         self.assertEqual(labels, {str(self.h.tmp / "pg")})
@@ -194,7 +194,7 @@ class Sweep(unittest.TestCase):
         self.dir = self.h.tmp / "pg"
 
     def started(self):
-        rc, _, err = self.h.run("start", "postgres:16", str(self.dir))
+        rc, _, err = self.h.run("start", "postgres:18", str(self.dir))
         self.assertEqual(rc, 0, err)
 
     def test_success_a_sweep_after_the_dir_is_gone_removes_everything(self):
@@ -221,7 +221,7 @@ class Sweep(unittest.TestCase):
         self.assertIn("older than 3600 s", out)
 
     def test_success_a_killed_start_is_swept_once_its_dir_is_gone(self):
-        self.h.run("start", "postgres:16", str(self.dir), FAKE_DOCKER_KILL_AFTER_RUN="2")
+        self.h.run("start", "postgres:18", str(self.dir), FAKE_DOCKER_KILL_AFTER_RUN="2")
         shutil.rmtree(self.dir, ignore_errors=True)
         self.h.run("sweep")
         st = self.h.docker()

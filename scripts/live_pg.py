@@ -11,7 +11,7 @@ WHY. The run of `nextest -p vcon-server --features postgres` (CI's
 "fmt, clippy, tests" job; the commit hook ran it until 2026-12-02) skips
 every live PostgreSQL test: they need the servers
 scripts/pg-test-server.sh starts and an S3 store. Only CI's "catalog
-backends (PostgreSQL 16/18)" jobs ran them, so a change to the PostgreSQL
+backends (PostgreSQL N)" jobs ran them, so a change to the PostgreSQL
 backend passed every local gate and failed there (2026-11-24, twice; on
 2026-11-26 the PG 18 failures showed only in a separate run, and a schema
 renumber was never followed by a live run). Backlog

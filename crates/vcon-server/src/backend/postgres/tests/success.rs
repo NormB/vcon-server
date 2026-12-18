@@ -116,6 +116,12 @@ mod live {
             "the server's version: {}",
             c.server.version
         );
+        assert_eq!(
+            c.server.unsupported(),
+            None,
+            "CI's server runs the supported release: {}",
+            c.server.version
+        );
         assert_eq!(c.server.user, "vcon_app", "the role logged in as");
         assert_eq!(
             value(

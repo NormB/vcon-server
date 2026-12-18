@@ -33,6 +33,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- **PostgreSQL 18 is the one release supported for the catalogs.**
+  - Effect: On PostgreSQL 17 or earlier the server warns `PostgreSQL 16
+    is not supported; 18 is`, and `check` reports it in `catalog_problem`.
+  - Do: Move the catalog database to PostgreSQL 18; grant `MAINTAIN` as
+    the page says if schema version 7 ran on PostgreSQL 16.
+  - Limit: CI tests PostgreSQL 18 only; the PostgreSQL 16 jobs are gone.
+  - Docs: [PostgreSQL catalogs](https://vcon-server.com/docs/postgres-catalog/)
 - **The OpenAPI description types the warnings body of a store and a
   replace.**
   - Effect: The `200` and `201` of `POST /vcons`, and `PUT`'s `200`,

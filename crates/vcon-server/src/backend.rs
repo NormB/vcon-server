@@ -1128,6 +1128,17 @@ impl Catalogs {
             Catalogs::Postgres(database) => Some(database.server()),
         }
     }
+
+    /// Why the database server's PostgreSQL release is not supported, for
+    /// the start's warning and `check`'s problem; `None` for a supported
+    /// release and for the local catalog.
+    pub(crate) fn server_problem(&self) -> Option<&str> {
+        match self {
+            Catalogs::Local => None,
+            #[cfg(feature = "postgres")]
+            Catalogs::Postgres(database) => database.unsupported(),
+        }
+    }
 }
 
 /// The object place `storage` names, reached and checked: for a bucket,

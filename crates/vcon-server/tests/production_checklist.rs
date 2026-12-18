@@ -990,7 +990,7 @@ fn a_test_name_that_is_only_the_start_of_a_function_is_refused() {
 fn numbers_that_are_not_years_are_allowed() {
     let item = section(ITEMS[0], "Partly done", &[page_link()]).replace(
         "What is done",
-        "PostgreSQL 16 and 18, RFC 9457, 1999 rows, 20260 bytes. What is done",
+        "PostgreSQL 18, RFC 9457, 1999 rows, 20260 bytes. What is done",
     );
     assert_holds(&page_with(0, item));
 }

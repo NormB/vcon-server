@@ -82,6 +82,8 @@ pub(crate) struct Database {
     runtime: OwnRuntime,
     /// The server the lock's connection reached, as a log line names it.
     server: String,
+    /// Why that server's release is not supported, if it is not.
+    unsupported: Option<String>,
     /// The name this connection to the database holds its leases under
     /// (lease.rs): new at each connect, so a server that starts again
     /// never holds its earlier run's lease.
@@ -169,11 +171,13 @@ impl Database {
             .block_on(schema::take_locks_for(lock.client(), holds))
             .map_err(|why| StorageError(format!("catalog.postgres: {why}")))?;
         let server = lock.server().to_string();
+        let unsupported = lock.server().unsupported();
         Ok(Arc::new(Database {
             lock: std::sync::Mutex::new(Some(lock)),
             pool,
             runtime,
             server,
+            unsupported,
             holder: super::lease::new_holder(),
             holds,
             #[cfg(test)]
@@ -185,6 +189,12 @@ impl Database {
     /// 18.6 at db1.example.com:5432 as vcon_app over TLS`.
     pub(crate) fn server(&self) -> &str {
         &self.server
+    }
+
+    /// Why the server's PostgreSQL release is not supported, such as
+    /// `PostgreSQL 16 is not supported; 18 is`; None when it is.
+    pub(crate) fn unsupported(&self) -> Option<&str> {
+        self.unsupported.as_deref()
     }
 
     /// The name this process's leases are held under

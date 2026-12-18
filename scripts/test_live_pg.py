@@ -43,8 +43,6 @@ jobs:
     strategy:
       matrix:
         postgres:
-          - major: '16'
-            image: postgres@sha256:1616
           - major: '18'
             image: postgres@sha256:1818
     services:
@@ -230,19 +228,19 @@ class Success(unittest.TestCase):
 
     def test_a_stamp_reads_back_as_written(self):
         with tempfile.TemporaryDirectory() as d:
-            live_pg.write_stamp(SHA_B, ["16", "18"], d)
-            self.assertEqual(live_pg.read_stamp(SHA_B, d), ["16", "18"], "both versions")
+            live_pg.write_stamp(SHA_B, ["18"], d)
+            self.assertEqual(live_pg.read_stamp(SHA_B, d), ["18"], "the version")
 
     def test_the_plan_reads_the_jobs_versions_images_and_commands(self):
         p = live_pg.plan(CI)
-        self.assertEqual(p["versions"], [("16", "postgres@sha256:1616"), ("18", "postgres@sha256:1818")], "the matrix")
+        self.assertEqual(p["versions"], [("18", "postgres@sha256:1818")], "the matrix")
         self.assertEqual(p["rustfs"], "rustfs/rustfs@sha256:rfrf", "the service's image")
         self.assertEqual(len(p["commands"]), 2, "the two nextest lines")
         self.assertEqual(p["commands"][0][:2], ["scripts/nextest.sh", "run"], "a nextest command")
 
-    def test_the_plan_of_the_real_ci_file_has_16_and_18(self):
+    def test_the_plan_of_the_real_ci_file_has_18_only(self):
         p = live_pg.plan((ROOT / ".github/workflows/ci.yml").read_text())
-        self.assertEqual([m for m, _ in p["versions"]], ["16", "18"], "CI's matrix")
+        self.assertEqual([m for m, _ in p["versions"]], ["18"], "CI's matrix")
         self.assertTrue(all(c[0] == "scripts/nextest.sh" for c in p["commands"]), p["commands"])
 
     def test_the_trait_files_are_where_the_backends_traits_are_defined(self):
@@ -301,13 +299,13 @@ class Success(unittest.TestCase):
 
     def test_check_accepts_a_stamp_of_the_tip(self):
         git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], files=ci_files(SHA_B))
-        rc, said = run_check(git, {SHA_B: ["16", "18"]})
+        rc, said = run_check(git, {SHA_B: ["18"]})
         self.assertEqual(rc, 0, said)
         self.assertIn("passed on", said, "says where it passed")
 
     def test_check_accepts_an_older_stamp_the_diff_does_not_touch(self):
         git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], diffs={(SHA_C, SHA_B): ["README.md"]}, files=ci_files(SHA_B, SHA_C))
-        rc, said = run_check(git, {SHA_C: ["16", "18"]})
+        rc, said = run_check(git, {SHA_C: ["18"]})
         self.assertEqual(rc, 0, said)
         self.assertIn(SHA_C, said, "names the commit whose stamp holds")
 
@@ -323,24 +321,24 @@ class Success(unittest.TestCase):
         self.assertEqual(rc, 0, said)
         self.assertIn("not needed", said, said)
 
-    def test_push_runs_both_versions_and_stamps(self):
+    def test_push_runs_the_version_and_stamps(self):
         rec = Recorder()
         rc, said, stamp = run_push(rec)
         self.assertEqual(rc, 0, said)
-        self.assertEqual(stamp, ["16", "18"], "one line a version")
+        self.assertEqual(stamp, ["18"], "one line a version")
 
     def test_push_runs_each_ci_command_with_four_threads(self):
         rec = Recorder()
         run_push(rec)
         tests = [c for c in rec.calls if c[:2] == ["scripts/nextest.sh", "run"]]
-        self.assertEqual(len(tests), 4, "two commands for each of two versions")
+        self.assertEqual(len(tests), 2, "the two commands of the one version")
         self.assertTrue(all("--test-threads" in c and c[c.index("--test-threads") + 1] == "4" for c in tests), tests)
 
-    def test_push_starts_each_version_with_its_pinned_image(self):
+    def test_push_starts_the_version_with_its_pinned_image(self):
         rec = Recorder()
         run_push(rec)
         starts = [c for c in rec.calls if c[:2] == ["scripts/pg-test-server.sh", "start"]]
-        self.assertEqual([c[2] for c in starts], ["postgres@sha256:1616", "postgres@sha256:1818"], starts)
+        self.assertEqual([c[2] for c in starts], ["postgres@sha256:1818"], starts)
 
     def test_push_needs_nothing_for_an_unrelated_change(self):
         rec = Recorder()
@@ -371,30 +369,24 @@ class Failure(unittest.TestCase):
         self.assertEqual(rc, 1, said)
         self.assertIn("live_pg.py push", said, "names the command that runs them")
 
-    def test_check_refuses_a_stamp_missing_a_version(self):
-        git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], files=ci_files(SHA_B))
-        rc, said = run_check(git, {SHA_B: ["16"]})
-        self.assertEqual(rc, 1, said)
-        self.assertIn("18", said, "names the version missing")
-
     def test_check_refuses_an_older_stamp_the_diff_touches(self):
         git = FakeGit(
             [SHA_B], [C + "src/backend/postgres.rs"],
             diffs={(SHA_C, SHA_B): [C + "src/backend/postgres/pool.rs"]}, files=ci_files(SHA_B, SHA_C),
         )
-        rc, said = run_check(git, {SHA_C: ["16", "18"]})
+        rc, said = run_check(git, {SHA_C: ["18"]})
         self.assertEqual(rc, 1, said)
         self.assertIn("pool.rs", said, "names the file that differs")
 
-    def test_check_refuses_ci_green_for_one_version_only(self):
+    def test_check_refuses_ci_that_failed(self):
         git = FakeGit([SHA_B], [C + "src/backend/postgres.rs"], files=ci_files(SHA_B))
-        half = lambda tip, majors, pull_requests_ok: ({"16": "CI passed 16"}, {"18": "CI failed 18"})
-        rc, said = run_check(git, {}, half)
+        failed = lambda tip, majors, pull_requests_ok: ({}, {"18": "CI failed 18"})
+        rc, said = run_check(git, {}, failed)
         self.assertEqual(rc, 1, said)
 
     def test_a_cut_short_stamp_is_refused(self):
         with self.assertRaises(live_pg.LiveError):
-            live_pg.parse_stamp(b"postgres 16", "x")
+            live_pg.parse_stamp(b"postgres 18", "x")
 
     def test_a_stamp_line_that_is_not_a_version_is_refused(self):
         with self.assertRaises(live_pg.LiveError):
@@ -557,7 +549,7 @@ class BranchPush(unittest.TestCase):
         rc, said = branch_check(git, [ref(remote_ref="refs/heads/fix")])
         self.assertIn(
             f"live PostgreSQL suites: not required before a push to refs/heads/fix; CI runs them on {SHA_B} "
-            "(catalog backends (PostgreSQL 16), catalog backends (PostgreSQL 18)), and the push to refs/heads/main "
+            "(catalog backends (PostgreSQL 18)), and the push to refs/heads/main "
             "needs them passed on its tip",
             said, said,
         )
@@ -629,7 +621,7 @@ class BranchPush(unittest.TestCase):
         out = io.StringIO()
         rc = live_pg.check(
             [ref(remote_ref="refs/heads/fix"), ref(remote_ref="refs/heads/main")], git=git,
-            read=lambda sha: (read.append(sha), ["16", "18"])[1], stamped=lambda: [], ci=no_ci, out=out,
+            read=lambda sha: (read.append(sha), ["18"])[1], stamped=lambda: [], ci=no_ci, out=out,
             pg_crates=lambda: PG,
         )
         self.assertEqual(rc, 0, out.getvalue())
@@ -660,18 +652,18 @@ class CiResults(unittest.TestCase):
     whose jobs GitHub names "ci / <job>"."""
 
     def test_ci_fulls_call_counts(self):
-        api = ci_api([(f"ci / {live_pg.ci_job_name(m)}", "success") for m in ("16", "18")], ".github/workflows/ci-full.yml")
-        passed, problems = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
-        self.assertEqual((sorted(passed), problems), (["16", "18"], {}))
+        api = ci_api([(f"ci / {live_pg.ci_job_name('18')}", "success")], ".github/workflows/ci-full.yml")
+        passed, problems = live_pg.ci_results(SHA_B, ["18"], pull_requests_ok=False, api=api)
+        self.assertEqual((sorted(passed), problems), (["18"], {}))
 
     def test_a_failed_job_of_the_call_fails(self):
-        api = ci_api([(f"ci / {live_pg.ci_job_name('16')}", "failure"), (f"ci / {live_pg.ci_job_name('18')}", "success")], ".github/workflows/ci-full.yml")
-        passed, problems = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
-        self.assertEqual((sorted(passed), sorted(problems)), (["18"], ["16"]))
+        api = ci_api([(f"ci / {live_pg.ci_job_name('18')}", "failure")], ".github/workflows/ci-full.yml")
+        passed, problems = live_pg.ci_results(SHA_B, ["18"], pull_requests_ok=False, api=api)
+        self.assertEqual((sorted(passed), sorted(problems)), ([], ["18"]))
 
     def test_another_workflow_does_not_count(self):
-        api = ci_api([(live_pg.ci_job_name(m), "success") for m in ("16", "18")], ".github/workflows/other.yml")
-        passed, _ = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
+        api = ci_api([(live_pg.ci_job_name("18"), "success")], ".github/workflows/other.yml")
+        passed, _ = live_pg.ci_results(SHA_B, ["18"], pull_requests_ok=False, api=api)
         self.assertEqual(passed, {})
 
 
@@ -701,7 +693,7 @@ class Whole(unittest.TestCase):
             line = f"refs/heads/fix {tip} refs/heads/main {base}\n"
             cmd = [sys.executable, "-I", str(HERE / "live_pg.py"), "check", "--repo", repo, "--offline"]
             first = subprocess.run(cmd, input=line, env=env, capture_output=True, text=True)
-            live_pg.write_stamp(tip, ["16", "18"], self.git(repo, env, "rev-parse", "--absolute-git-dir"))
+            live_pg.write_stamp(tip, ["18"], self.git(repo, env, "rev-parse", "--absolute-git-dir"))
             second = subprocess.run(cmd, input=line, env=env, capture_output=True, text=True)
         return (first.returncode, first.stdout + first.stderr), (second.returncode, second.stdout + second.stderr)
 

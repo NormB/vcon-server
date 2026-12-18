@@ -52,7 +52,7 @@ class Plan(unittest.TestCase):
     # failure
     def test_a_release_outside_the_catalogs_window_is_refused(self):
         with self.assertRaises(um.MatrixError, msg="0.4.5 has no postgres feature"):
-            um.plan(RELEASES, "postgres-16", ["0.4.5"])
+            um.plan(RELEASES, "postgres-18", ["0.4.5"])
 
     def test_an_unknown_catalog_is_refused(self):
         with self.assertRaises(um.MatrixError, msg="no such catalog"):
@@ -85,7 +85,7 @@ RECORDED = {
     "window": ["0.4.5", "0.4.6"],
     "cells": {
         "0.4.5": {"to": "0.4.6", "sqlite": "refused"},
-        "0.4.6": {"to": "head", "sqlite": "possible", "postgres-16": "refused"},
+        "0.4.6": {"to": "head", "sqlite": "possible", "postgres-18": "refused"},
     },
 }
 
@@ -98,10 +98,10 @@ class Differences(unittest.TestCase):
 
     # failure
     def test_another_outcome_is_named(self):
-        measured = {"catalog": "postgres-16", "cells": {"0.4.6": {"to": "head", "downgrade": "possible"}}}
+        measured = {"catalog": "postgres-18", "cells": {"0.4.6": {"to": "head", "downgrade": "possible"}}}
         self.assertEqual(
             um.differences(RECORDED, measured),
-            ["0.4.6 on postgres-16: recorded 'refused', measured 'possible'"],
+            ["0.4.6 on postgres-18: recorded 'refused', measured 'possible'"],
             "the cell and both outcomes",
         )
 

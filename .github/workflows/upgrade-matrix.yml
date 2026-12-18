@@ -3,7 +3,7 @@ name: Upgrade matrix
 # The upgrade and downgrade matrix, scripts/upgrade_matrix.py: for every
 # release of the support window (each one with a fixture under
 # crates/vcon-server/tests/data/formats), on each catalog (the data
-# directory, and PostgreSQL 16 and 18 for the releases from 0.4.6), the
+# directory, and PostgreSQL 18 for the releases from 0.4.6), the
 # release's pinned binary stores the synthetic set, the next release (this
 # build for the newest) upgrades it and reads every version back
 # byte-equal, the release is started again on the upgraded data, and this
@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        catalog: [sqlite, postgres-16, postgres-18]
+        catalog: [sqlite, postgres-18]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

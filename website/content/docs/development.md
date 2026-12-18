@@ -163,7 +163,8 @@ against real PostgreSQL servers as well. With both
 to the servers `scripts/pg-test-server.sh` starts in containers: a primary
 with TLS and one test role for each way of logging in, a hot standby of it,
 and a server with ssl off. CI's "catalog backends (PostgreSQL N)" jobs run
-them on PostgreSQL 16 and 18, each image pinned by digest, with RustFS
+them on PostgreSQL 18, the one release supported, its image pinned by
+digest, with RustFS
 beside them for `serve`'s test, since a PostgreSQL catalog needs its objects
 in a bucket. As with S3, the tests fail, never skip, when the servers are
 not there. With the RustFS above still running:
@@ -960,7 +961,7 @@ all of those but `container`, and `upgrade` when `GH_TOKEN` is set.
 **pre-push** also refuses the push to `main` whose live PostgreSQL tests
 have not passed on its tip. Those tests need the servers that the
 pg-test-server.sh script starts and an S3 store, so only CI's "catalog
-backends (PostgreSQL 16/18)" jobs ran them. A push to any other branch
+backends (PostgreSQL 18)" job ran them. A push to any other branch
 names why it needs them and the CI jobs that run them on its tip, and
 passes (a local run took 1424 seconds, median, gate audit of 2026-12-02).
 `scripts/live_pg.py` holds the rule for which pushes need them. A push
@@ -1007,10 +1008,9 @@ and the command above. `python3 -I scripts/live_pg.py needed <base>
 <sha>` prints why a change needs the suites, or `not needed`.
 
 Measured 2026-11-27 on the maintainer's build host, and not re-measured
-since: the first run took 1409 s.
-PostgreSQL 16 took 723 s: 106 s of builds, the 1573 library tests in
-239 s and the 273 integration tests in 349 s. PostgreSQL 18 took 686 s:
-the same tests in 241 s and 411 s.
+since: the first run, on PostgreSQL 16 and 18 as CI then ran, took
+1409 s, after 106 s of builds. Its PostgreSQL 18 part took 686 s: the 1573
+library tests in 241 s and the 273 integration tests in 411 s.
 
 ### Feature sets clippy lints
 
@@ -1401,7 +1401,7 @@ Each job of `ci.yml` is in one tier, by its job-level condition
 | Tier | Runs | Verdict | Jobs |
 |---|---|---|---|
 | 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
-| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on the self-hosted aarch64 runners; coverage, RustFS, and the PostgreSQL catalog (16 and 18) |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on the self-hosted aarch64 runners; coverage, RustFS, and the PostgreSQL catalog (18) |
 | 3 | `ci-full.yml`: every push to `main`, each night at 02:07 UTC, by hand, and a release pull request (head branch `release/...` or `release-...`) | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
 
 Which job went where follows what each caught in the 20 pull requests

@@ -66,6 +66,8 @@ pub(crate) struct Server {
     pub(crate) target: String,
     /// `server_version`, such as `18.6`.
     pub(crate) version: String,
+    /// `server_version_num`, such as `180006`.
+    pub(crate) version_num: u32,
     /// The role logged in as.
     pub(crate) user: String,
     /// The server process serving this connection (`pg_backend_pid()`).
@@ -80,6 +82,25 @@ impl fmt::Display for Server {
             self.version, self.target, self.user
         )
     }
+}
+
+/// The PostgreSQL release supported: the one CI tests on.
+pub(crate) const SUPPORTED_MAJOR: u32 = 18;
+
+impl Server {
+    /// Why this server's release is not supported, for the start's log and
+    /// `check`; None from [`SUPPORTED_MAJOR`] on. An older server is
+    /// warned about, not refused.
+    pub(crate) fn unsupported(&self) -> Option<String> {
+        unsupported(self.version_num)
+    }
+}
+
+/// [`Server::unsupported`] for a `server_version_num`.
+fn unsupported(version_num: u32) -> Option<String> {
+    let major = version_num / 10_000;
+    (major < SUPPORTED_MAJOR)
+        .then(|| format!("PostgreSQL {major} is not supported; {SUPPORTED_MAJOR} is"))
 }
 
 /// A connection made and checked.
@@ -366,7 +387,8 @@ pub(crate) fn with_causes(e: &dyn std::error::Error) -> String {
 async fn check(client: &Client, target: &Target, purpose: Purpose) -> Result<Server, String> {
     const CHECK: &str = "SELECT pg_is_in_recovery(), current_setting('transaction_read_only'), \
                          r.rolsuper, r.rolbypassrls, current_setting('server_version'), \
-                         pg_backend_pid(), current_user FROM pg_roles r \
+                         pg_backend_pid(), current_user, \
+                         current_setting('server_version_num') FROM pg_roles r \
                          WHERE r.rolname = current_user";
     let messages = client
         .simple_query(CHECK)
@@ -420,7 +442,36 @@ async fn check(client: &Client, target: &Target, purpose: Purpose) -> Result<Ser
         pid: text(5).parse().map_err(|_| {
             "the server cannot be checked: pg_backend_pid() is not a number".to_owned()
         })?,
+        version_num: text(7).parse().map_err(|_| {
+            "the server cannot be checked: server_version_num is not a number".to_owned()
+        })?,
     })
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::unsupported;
+
+    #[test]
+    fn a_release_before_18_is_named_as_not_supported() {
+        assert_eq!(
+            unsupported(160_015).as_deref(),
+            Some("PostgreSQL 16 is not supported; 18 is"),
+            "16.15 is named by its major release"
+        );
+        assert_eq!(
+            unsupported(170_009).as_deref(),
+            Some("PostgreSQL 17 is not supported; 18 is"),
+            "17 is not supported either"
+        );
+    }
+
+    #[test]
+    fn release_18_and_later_are_no_problem() {
+        assert_eq!(unsupported(180_000), None, "18.0");
+        assert_eq!(unsupported(180_006), None, "18.6");
+        assert_eq!(unsupported(190_001), None, "a later release is not refused");
+    }
 }
 
 /// The key exchange of [`tls_config`] against a stand-in PostgreSQL TLS

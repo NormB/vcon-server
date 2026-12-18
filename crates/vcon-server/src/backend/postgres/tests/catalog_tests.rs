@@ -1439,7 +1439,7 @@ pub(super) mod on_a_server {
     }
 
     #[test]
-    fn after_a_purge_the_tables_are_vacuumed_where_the_role_may() {
+    fn after_a_purge_the_tables_are_vacuumed() {
         let (db, database) = database();
         let (_, _, catalog) = tenant_catalog(&database);
         let version = store_one(&catalog, a_uuid(1), 1);
@@ -1456,36 +1456,19 @@ pub(super) mod on_a_server {
         assert_eq!(
             catalog.after_purge(&stopping, std::time::Duration::ZERO),
             Ok(crate::backend::Checkpointed::Done),
-            "VACUUM is no error on any version"
+            "VACUUM is no error"
         );
         assert_eq!(asked.get(), 0, "the stop test is not asked");
-        let may = wait(async {
-            let admin = db.admin().await;
-            value(
-                &admin,
-                "SELECT current_setting('server_version_num')::int >= 170000",
-            )
-            .await
-        }) == "t";
-        // A VACUUM counts itself in the server's shared statistics as each
-        // table's ends (pgstat_report_vacuum, from PostgreSQL 15), before
-        // after_purge returns, so the one that was skipped is seen at once:
-        // waiting the live deadline for a count that cannot come cost every
-        // run on PostgreSQL 16 30 s (PG-CATALOG-STEP-MARGIN).
         let vacuumed = wait(async {
             let admin = db.admin().await;
             let counted = "SELECT count(*) FROM pg_stat_all_tables \
                  WHERE schemaname = 'vcon' AND relname IN ('version', 'vcon', 'tombstone') \
                    AND vacuum_count > 0";
-            if may {
-                within_of(&admin, counted, "3", LIVE_DEADLINE).await
-            } else {
-                value(&admin, counted).await == "3"
-            }
+            within_of(&admin, counted, "3", LIVE_DEADLINE).await
         });
-        assert_eq!(
-            vacuumed, may,
-            "from PostgreSQL 17 the role's VACUUM runs; before it the server skips the tables"
+        assert!(
+            vacuumed,
+            "the role's VACUUM runs on the three tables, by its MAINTAIN grant"
         );
     }
 
