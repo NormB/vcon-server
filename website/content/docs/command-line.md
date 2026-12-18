@@ -47,7 +47,10 @@ it.
 
 `stop` stops the server that holds the configuration's data directory,
 and no other process. While a server runs, it keeps its process id in the
-data directory's `lock` file. `stop` finds the process that holds the lock
+data directory's `lock` file. Only a server writes that file: a command
+leaves it as it was, so `check` changes no byte of the data directory, and
+the id a stopped server left stays there until the next server starts.
+`stop` does not read that id. It finds the process that holds the lock
 in `/proc/locks`, and checks that its command line is `serve`. It then
 sends that process SIGTERM, waits until the lock is free and the process
 has exited, up to 10 minutes, and exits 0. A server of an earlier release

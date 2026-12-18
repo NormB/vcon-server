@@ -3752,11 +3752,6 @@ mod live {
             let mut files = BTreeMap::new();
             for entry in std::fs::read_dir(self.path("data")).expect("read") {
                 let path = entry.expect("an entry").path();
-                // `lock` holds no data: a server that takes it writes its
-                // process id there, before it reads anything, for `stop`.
-                if path.file_name().is_some_and(|n| n == "lock") {
-                    continue;
-                }
                 let bytes = std::fs::read(&path).expect("read");
                 files.insert(path, digest(&SHA256, &bytes).as_ref().to_vec());
             }
@@ -4363,16 +4358,28 @@ mod live {
             said.contains(&named),
             "{release}: check names the version: {said}"
         );
+        assert_eq!(r.state(), before, "{release}: check wrote nothing");
         let said = r.serve_refusal();
         assert!(
             said.contains(&named),
             "{release}: serve names the version: {said}"
         );
         assert_eq!(
-            r.state(),
-            before,
+            but_lock(r.state()),
+            but_lock(before),
             "{release}: the refused deployment is left as it was"
         );
+    }
+
+    /// `state` without the data directory's `lock`, which a server writes
+    /// its process id to as it takes the file, before it reads anything:
+    /// what a refused `serve` must leave as it was. Every command leaves
+    /// `lock` as it was too, so a command's run is compared with `state`.
+    fn but_lock(
+        (rows, listing, mut files): (Vec<String>, Vec<String>, BTreeMap<PathBuf, Vec<u8>>),
+    ) -> (Vec<String>, Vec<String>, BTreeMap<PathBuf, Vec<u8>>) {
+        files.retain(|path, _| path.file_name().is_none_or(|n| n != "lock"));
+        (rows, listing, files)
     }
 
     pub(super) fn a_wrong_master_key_opens_nothing_and_changes_nothing(release: &str) {
@@ -4384,14 +4391,19 @@ mod live {
             said.contains("master key"),
             "{release}: the refusal names the key: {said}"
         );
+        assert_eq!(
+            r.state(),
+            before,
+            "{release}: check wrote nothing under the wrong key"
+        );
         let said = r.serve_refusal();
         assert!(
             said.contains("master key"),
             "{release}: serve names the key: {said}"
         );
         assert_eq!(
-            r.state(),
-            before,
+            but_lock(r.state()),
+            but_lock(before),
             "{release}: nothing is written under the wrong key"
         );
     }
@@ -4483,8 +4495,8 @@ mod live {
             "{release}: serve names what is missing: {said}"
         );
         assert_eq!(
-            r.state(),
-            before,
+            but_lock(r.state()),
+            but_lock(before),
             "{release}: the refused start wrote nothing"
         );
     }

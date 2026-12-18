@@ -133,9 +133,13 @@ impl fmt::Display for LockError {
 /// by a command that runs alone, and `lock.commands`, shared by commands
 /// that run beside a server and taken exclusively by one that runs alone.
 ///
-/// While it holds `lock`, a server keeps its process id in it, for
-/// [`stop`]; a command that runs alone empties it, so a stale id that a
-/// server which was killed left there never names the command.
+/// While it holds `lock`, a server keeps its process id in it, for the
+/// reader. Only a server writes it: a command, even one that runs alone,
+/// leaves both lock files as it found them, so a command that changes no
+/// data (`check`) changes no byte of the data directory. An id that a
+/// server which was killed left there stays until the next server writes
+/// its own; [`stop`] never reads it, as it finds the holder in
+/// `/proc/locks` and checks that it serves.
 pub fn lock(dir: &Path, sharing: Sharing) -> Result<DataDirLock, LockError> {
     let take = |name: &str, how| {
         flock(&dir.join(name), how).map_err(|e| match e.kind() {
@@ -149,11 +153,10 @@ pub fn lock(dir: &Path, sharing: Sharing) -> Result<DataDirLock, LockError> {
             record(&mut servers, &format!("{}\n", std::process::id())).map_err(LockError::Io)?;
             vec![servers]
         }
-        Sharing::Alone => {
-            let mut servers = take(SERVERS, libc::LOCK_EX)?;
-            record(&mut servers, "").map_err(LockError::Io)?;
-            vec![servers, take(COMMANDS, libc::LOCK_EX)?]
-        }
+        Sharing::Alone => vec![
+            take(SERVERS, libc::LOCK_EX)?,
+            take(COMMANDS, libc::LOCK_EX)?,
+        ],
         Sharing::Beside => vec![take(COMMANDS, libc::LOCK_SH)?],
     };
     Ok(DataDirLock { _held: held })
@@ -473,19 +476,42 @@ mod tests {
         }
     }
 
-    /// A server keeps its process id in `lock`; a command that runs alone
-    /// after it empties the file, so a stale id never names the command.
+    /// A server keeps its process id in `lock`, in place of a stale one.
     #[test]
-    fn a_server_keeps_its_id_in_the_lock_and_a_command_alone_clears_it() {
+    fn a_server_keeps_its_id_in_the_lock() {
         let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join(SERVERS), "4242424\n").expect("a stale id");
         let server = lock(dir.path(), Sharing::Serve).expect("serve");
         let text = std::fs::read_to_string(dir.path().join(SERVERS)).expect("the lock file");
         assert_eq!(text, format!("{}\n", std::process::id()), "the server's id");
         drop(server);
-        let alone = lock(dir.path(), Sharing::Alone).expect("alone");
-        let text = std::fs::read_to_string(dir.path().join(SERVERS)).expect("the lock file");
-        assert_eq!(text, "", "a command alone leaves no id");
-        drop(alone);
+    }
+
+    /// A command, alone or beside a server, writes neither lock file:
+    /// `check` must leave the data directory byte for byte as it was
+    /// (issue #449), whether `lock` is empty, holds the id a stopped
+    /// server left, or is missing its trailing newline.
+    #[test]
+    fn a_command_leaves_both_lock_files_as_they_were() {
+        for sharing in [Sharing::Alone, Sharing::Beside] {
+            for text in ["", "4242424\n", "17"] {
+                let dir = tempfile::tempdir().expect("temp dir");
+                std::fs::write(dir.path().join(SERVERS), text).expect("lock");
+                std::fs::write(dir.path().join(COMMANDS), "").expect("lock.commands");
+                let held = lock(dir.path(), sharing).expect("the lock");
+                drop(held);
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join(SERVERS)).expect("lock"),
+                    text,
+                    "{sharing:?} left `lock` holding {text:?}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(dir.path().join(COMMANDS)).expect("lock.commands"),
+                    "",
+                    "{sharing:?} left `lock.commands` empty"
+                );
+            }
+        }
     }
 
     /// Nothing to stop: no lock file, or one no one holds, with a stale id.
@@ -510,10 +536,17 @@ mod tests {
     #[test]
     fn stop_refuses_a_holder_that_is_not_a_server() {
         let dir = tempfile::tempdir().expect("temp dir");
+        // A stopped server's id stays in the file; the command alone that
+        // holds it now is still not taken for a server.
+        std::fs::write(
+            dir.path().join(SERVERS),
+            format!("{}\n", std::process::id()),
+        )
+        .expect("a stale id");
         let alone = lock(dir.path(), Sharing::Alone).expect("alone");
         assert!(
             matches!(stop(dir.path(), Duration::ZERO), Err(StopError::NotAServer)),
-            "a command alone"
+            "a command alone, under a stale id"
         );
         drop(alone);
         let mut held = flock(&dir.path().join(SERVERS), libc::LOCK_EX).expect("held");

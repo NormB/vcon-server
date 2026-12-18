@@ -11,7 +11,8 @@ group = "concepts"
 
 ```text
 data_dir/
-├── lock                  held by the server (and by commands that run alone)
+├── lock                  held by the server, which writes its process id there
+│                         (and by commands that run alone, which write nothing)
 ├── lock.commands         shared by commands that run beside the server
 ├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
 └── tenants/
