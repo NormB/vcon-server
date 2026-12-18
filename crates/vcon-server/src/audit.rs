@@ -204,6 +204,9 @@ pub enum Action {
     TenantRetention,
     TenantRemove,
     RekeyMaster,
+    /// The catalogs moved between the data directory and PostgreSQL
+    /// (`vcon-server catalog move`).
+    CatalogMove,
     RekeyTenant,
     List,
     AuditRead,
@@ -338,6 +341,7 @@ impl Action {
             Action::TenantRetention => "tenant_retention",
             Action::TenantRemove => "tenant_remove",
             Action::RekeyMaster => "rekey_master",
+            Action::CatalogMove => "catalog_move",
             Action::RekeyTenant => "rekey_tenant",
             Action::List => "list",
             Action::AuditRead => "audit_read",
@@ -1292,6 +1296,7 @@ mod tests {
             Action::TenantRetention => "tenant_retention",
             Action::TenantRemove => "tenant_remove",
             Action::RekeyMaster => "rekey_master",
+            Action::CatalogMove => "catalog_move",
             Action::RekeyTenant => "rekey_tenant",
             Action::List => "list",
             Action::AuditRead => "audit_read",
@@ -1374,6 +1379,7 @@ mod tests {
             Action::TenantRetention,
             Action::TenantRemove,
             Action::RekeyMaster,
+            Action::CatalogMove,
             Action::RekeyTenant,
             Action::List,
             Action::AuditRead,

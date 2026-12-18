@@ -279,6 +279,10 @@ impl Db {
     }
 
     /// Runs `sql` in this database as the schema's owner.
+    #[allow(
+        dead_code,
+        reason = "this module is part of several test crates; tests/catalog_move.rs does not call it"
+    )]
     pub fn as_owner(&self, sql: &str) -> Vec<String> {
         tester(&self.name, &format!("SET ROLE vcon_owner; {sql}"))
             .unwrap_or_else(|e| panic!("{sql}: {e}"))

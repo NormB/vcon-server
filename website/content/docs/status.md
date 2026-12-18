@@ -712,6 +712,16 @@ once, for every entry here:
   clock. A server of 0.4.17 or earlier serves a database alone. Tests run
   two server processes on one database. See
   [several servers on one database](@/docs/postgres-catalog.md#several-servers-on-one-database).
+- **Moving a data directory's catalogs into PostgreSQL**, unreleased.
+  `vcon-server catalog move --to postgres` copies the registry and every
+  tenant's catalog into an empty database, compares every row and every
+  kept version's bytes, and only then gives the database the bucket
+  prefix's claim; a move that stops before that leaves the data directory
+  in charge. Tests move a deployment with replaced, erased, held, deleted
+  and purged vCons on PostgreSQL 18, stop a move during its copy and after
+  its comparison, and serve the database after. No command moves the
+  catalogs back, and packed versions do not move. See
+  [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 - **Removing a tenant, and rotating a tenant key, in PostgreSQL.** A
   removal deletes the tenant's objects in the bucket and its rows, and
   keeps its audit records and the key of its audit log. A tenant's catalog

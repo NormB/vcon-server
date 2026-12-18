@@ -4,6 +4,7 @@
     "audit_read",
     "auth_failed",
     "backup",
+    "catalog_move",
     "checkpoint_key",
     "consent_read",
     "consent_revoke",

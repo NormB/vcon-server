@@ -25,11 +25,11 @@ use crate::envelope::{self as column, ColumnContext, ColumnKeys, REGISTRY};
 use crate::store::StoreError;
 
 /// The checkpoint tables of a transaction's log.
-struct Tables {
-    checkpoint: &'static str,
+pub(super) struct Tables {
+    pub(super) checkpoint: &'static str,
     /// The table of signing keys, with its schema.
-    key: &'static str,
-    chain: &'static str,
+    pub(super) key: &'static str,
+    pub(super) chain: &'static str,
 }
 
 const SERVER_COLUMNS: &str = "n, payload, signature, key_id, at, covered";
@@ -88,7 +88,10 @@ fn server(row: &Row) -> Result<StoredServer, AuditError> {
 
 /// Where the seed of the key `key_id` of `tenant`'s log, or of the
 /// registry's, is sealed.
-fn seed_context<'c>(tenant: crate::ids::TenantId, key_id: &'c [u8]) -> ColumnContext<'c> {
+pub(super) fn seed_context<'c>(
+    tenant: crate::ids::TenantId,
+    key_id: &'c [u8],
+) -> ColumnContext<'c> {
     ColumnContext {
         tenant,
         table: if tenant == REGISTRY {
@@ -102,7 +105,7 @@ fn seed_context<'c>(tenant: crate::ids::TenantId, key_id: &'c [u8]) -> ColumnCon
 }
 
 impl PgTx<'_> {
-    fn tree_tables(&self) -> Tables {
+    pub(super) fn tree_tables(&self) -> Tables {
         if self.tenant == REGISTRY {
             Tables {
                 checkpoint: "vcon.admin_audit_checkpoint",
@@ -120,7 +123,11 @@ impl PgTx<'_> {
 
     /// The rows of `sql`, whose tenant filter (`{tenant}`, made by
     /// [`PgTx::of_tenant`]) takes the parameter after `params`.
-    fn tree_rows(&self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, AuditError> {
+    pub(super) fn tree_rows(
+        &self,
+        sql: &str,
+        params: &[Param<'_>],
+    ) -> Result<Vec<Row>, AuditError> {
         let tenant = self.tenant.0.as_slice();
         let mut all: Vec<Param<'_>> = params.to_vec();
         let first = sql.contains("{where}") || sql.contains("{and}");
@@ -392,7 +399,7 @@ pub(in crate::backend::postgres) fn reseal_signing_keys(
 }
 
 /// A log's transaction, as a checkpoint runs it.
-struct PgTree<'t, 'a>(&'t PgTx<'a>);
+pub(super) struct PgTree<'t, 'a>(pub(super) &'t PgTx<'a>);
 
 impl TreeTx for PgTree<'_, '_> {
     fn is_empty(&mut self) -> Result<bool, AuditError> {

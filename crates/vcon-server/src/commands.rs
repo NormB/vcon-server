@@ -153,6 +153,15 @@ pub enum Command {
     Backup {
         to: std::path::PathBuf,
     },
+    /// Moves the registry and every tenant's catalog from the data
+    /// directory into the PostgreSQL database the configuration names
+    /// (`to` is `postgres`), compares them, and moves the bucket prefix's
+    /// claim; with `dry_run`, only its refusals run. Runs only while no
+    /// server does.
+    CatalogMove {
+        to: String,
+        dry_run: bool,
+    },
 }
 
 /// Whose key `key create` makes. An operator key's scopes are `admin`
@@ -208,6 +217,7 @@ impl Command {
             Command::Check => Work::Check,
             Command::Recheck(_) => Work::Recheck,
             Command::Backup { .. } => Work::Backup,
+            Command::CatalogMove { .. } => Work::CatalogMove,
         }
     }
 }
@@ -284,6 +294,8 @@ pub enum CommandError {
     },
     /// `convert` was given a vCon it does not migrate.
     Convert(vcon::migrate::MigrateError),
+    /// `catalog move` refused, or stopped, and why.
+    CatalogMove(String),
 }
 
 impl fmt::Display for CommandError {
@@ -303,6 +315,7 @@ impl fmt::Display for CommandError {
                 f.write_str("the master key is not the one server.sqlite was made under")
             }
             CommandError::WrongDatabaseKey => f.write_str(crate::tenants::WRONG_DATABASE_KEY),
+            CommandError::CatalogMove(why) => f.write_str(why),
             CommandError::BadPeriod(text) => write!(
                 f,
                 "{text:?} is not a period such as 7y, 18m or 90d (or, for set-retention, default)"
@@ -645,6 +658,10 @@ fn run_on(
             out,
         );
     }
+    // The move opens both deployments itself.
+    if let Command::CatalogMove { to, dry_run } = command {
+        return catalog_move::run(config, catalogs, to, *dry_run, out);
+    }
     // Refused before anything is opened or claimed: a PostgreSQL catalog
     // has no objects in a data directory to move.
     if matches!(command, Command::StorageMoveObjects) && catalogs.server().is_some() {
@@ -865,6 +882,7 @@ fn run_on(
         ),
         Command::RekeyTenant { id } => Ok(tenants.rekey_tenant(who, tenant_id(id)?)?),
         Command::RekeyMaster { .. } => unreachable!("rotated before the registry is opened"),
+        Command::CatalogMove { .. } => unreachable!("moved before the registry is opened"),
         Command::Check => check(config, &tenants, catalogs.server_problem(), out),
         Command::Recheck(request) => recheck::recheck(config, &tenants, request, out),
         Command::AuditErasuresMissing(request) => {
@@ -1466,6 +1484,7 @@ fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandErr
     writeln!(out, "{value}").map_err(CommandError::Output)
 }
 
+pub(crate) mod catalog_move;
 pub mod recheck;
 pub mod restore;
 
@@ -3355,6 +3374,7 @@ mod tests {
             CommandError::Move { .. } => "running storage move-objects again moves the rest",
             CommandError::VconFile { .. } => "the vCon file /srv/old.vcon cannot be read",
             CommandError::Convert(_) => "the vCon is not converted: a vCon in the signed form",
+            CommandError::CatalogMove(_) => "the database is not empty",
             CommandError::Backup(e) => match e {
                 BackupError::Exists => "already exists",
                 BackupError::KeptChanging => "try again",
@@ -4155,6 +4175,7 @@ mod tests {
                 why: "No such file or directory (os error 2)".to_owned(),
             },
             CommandError::Convert(vcon::migrate::MigrateError::NotUnsigned(vcon::Form::Signed)),
+            CommandError::CatalogMove("the database is not empty".to_owned()),
         ];
         let user = [
             UserError::CliOnly,

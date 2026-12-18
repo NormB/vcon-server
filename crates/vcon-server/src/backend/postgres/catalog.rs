@@ -61,6 +61,7 @@ use crate::ids::{FileId, KeyId, TenantId, VersionId};
 use crate::limits::Usage;
 use crate::store::StoreError;
 
+mod moved;
 mod tree;
 
 use tree::reseal_signing_keys;
@@ -1279,6 +1280,11 @@ impl Catalog for PgCatalog {
 
     /// Not for a PostgreSQL catalog: its backup is the database's own
     /// (`pg_basebackup`, `pg_dump`), which the how-to covers.
+    #[cfg(feature = "postgres")]
+    fn moved_rows(&self) -> Result<crate::backend::moving::TenantRows, StoreError> {
+        PgCatalog::moved_rows(self)
+    }
+
     fn backup_into(&self, _to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         Err(StoreError::Io)
     }

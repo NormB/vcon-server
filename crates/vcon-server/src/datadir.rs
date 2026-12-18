@@ -56,6 +56,7 @@ pub enum Work {
     Recheck,
     Backup,
     StorageMoveObjects,
+    CatalogMove,
 }
 
 impl Work {
@@ -70,7 +71,8 @@ impl Work {
             | Work::Check
             | Work::Recheck
             | Work::AuditErasuresMissing
-            | Work::StorageMoveObjects => Sharing::Alone,
+            | Work::StorageMoveObjects
+            | Work::CatalogMove => Sharing::Alone,
             Work::TenantList
             | Work::TenantSetRetention
             | Work::KeyCreate
@@ -384,6 +386,7 @@ mod tests {
             Work::TenantRoleCap => Sharing::Beside,
             Work::ExportParquet => Sharing::Beside,
             Work::StorageMoveObjects => Sharing::Alone,
+            Work::CatalogMove => Sharing::Alone,
         };
         for work in [
             Work::Serve,
@@ -413,6 +416,7 @@ mod tests {
             Work::TenantRoleCap,
             Work::ExportParquet,
             Work::StorageMoveObjects,
+            Work::CatalogMove,
         ] {
             assert_eq!(work.sharing(), documented(work), "{work:?}");
         }

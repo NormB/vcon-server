@@ -1252,6 +1252,25 @@ impl Store {
         out
     }
 
+    /// Every row of the tenant's catalog, for `catalog move`.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn moved_rows(&self) -> Result<crate::backend::moving::TenantRows, StoreError> {
+        self.catalog.moved_rows()
+    }
+
+    /// The plaintext of `version` of `uuid`, read with no audit record,
+    /// for the comparison `catalog move` makes after its copy.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn moved_body(&self, uuid: Uuid, version: VersionId) -> Result<Vec<u8>, StoreError> {
+        self.read(|tx| self.read_version(tx, uuid, version))
+    }
+
+    /// The key the tenant's catalog is sealed under, for `catalog move`.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn catalog_key(&self) -> Result<Key, StoreError> {
+        envelope::catalog_key(&self.tenant_key).map_err(|_| StoreError::Io)
+    }
+
     /// Writes the tenant's log after `since` as JSON lines, oldest first.
     /// Not recorded: reading the log changes nothing.
     pub fn export(

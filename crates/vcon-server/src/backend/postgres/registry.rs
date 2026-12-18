@@ -567,6 +567,25 @@ impl PgRegistry {
         tx.0.finish().map_err(io)
     }
 
+    /// Writes `rows` into the registry, which holds none: its tenants,
+    /// keys, users and the rest, and its log, in one transaction. The
+    /// master key's use is counted under `master`.
+    ///
+    /// # Errors
+    ///
+    /// [`TenantError::Io`] when a row cannot be written or a record of the
+    /// log does not hold together; nothing is then written.
+    pub(crate) fn load_moved(
+        &self,
+        rows: &crate::backend::moving::RegistryRows,
+        master: KeyId,
+    ) -> Result<(), TenantError> {
+        let mut tx = self.begin(Begin::Write)?;
+        crate::backend::moving::load_registry(&mut tx, rows, master)?;
+        tx.0.load_log(&rows.log).map_err(io)?;
+        tx.0.finish().map_err(io)
+    }
+
     fn begin(&self, how: Begin) -> Result<PgRegistryTx<'_>, TenantError> {
         let lease = self.database.lease().map_err(io)?;
         let tx = PgTx::begin(&self.database, lease, REGISTRY, Some(&self.keys), how)
@@ -596,6 +615,15 @@ impl Registry for PgRegistry {
     /// Not for a registry in PostgreSQL: it is no file, and its backup is
     /// the database's own (`pg_dump` of the catalog database), which the
     /// how-to covers. Nothing is written at `to`.
+    fn moved_rows(
+        &self,
+        master: KeyId,
+    ) -> Result<crate::backend::moving::RegistryRows, TenantError> {
+        let mut tx = self.begin(Begin::Read)?;
+        let log = tx.0.moved_log().map_err(io)?;
+        crate::backend::moving::registry_rows(&mut tx, master, log)
+    }
+
     fn backup_into(&self, _to: &Path) -> Result<Vec<TenantId>, TenantError> {
         Err(TenantError::NoFileBackup)
     }

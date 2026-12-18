@@ -353,6 +353,22 @@ the data directory.
 
 | Command | Prints | Beside a server |
 |---|---|---|
+| `catalog move --to postgres [--dry-run]` | `{"to", "tenants", "versions", "audit_records", "moved", "next"}`; with `--dry-run`, `"dry_run": true` and no `moved` | no |
+
+`catalog move --to postgres` moves the registry and every tenant's catalog
+from the data directory into the empty PostgreSQL database the
+configuration names, under the configuration the servers will run under
+after it (`catalog.backend = "postgres"`). It compares every row and every
+kept version's bytes before it gives the database the bucket prefix's
+claim, and a run that stops before then leaves the data directory in
+charge (see
+[move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)).
+`--dry-run` runs its refusals only and writes nothing. A run after a move
+that stopped once the comparison had passed finishes it, and prints
+`{"to", "moved", "next"}`.
+
+| Command | Prints | Beside a server |
+|---|---|---|
 | `migrate`, catalogs in PostgreSQL | `{"from", "message", "migrated", "to"}` | no |
 | `migrate`, catalogs in the data directory | `{"catalog", "from", "migrated", "to"}` per catalog | no |
 
