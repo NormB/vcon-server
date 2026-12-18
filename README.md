@@ -46,8 +46,9 @@ the work planned before release 1.0.
   [its limits](https://vcon-server.com/docs/postgres-catalog/#the-limits-of-the-preview).
 - No KMS or HSM: the master key is a file on the server's host
   ([keys in a KMS or an HSM](https://vcon-server.com/docs/production-checklist/#keys-kept-in-a-kms-or-an-hsm)).
-- No sign-in: [users and sessions](https://vcon-server.com/docs/session-origin/)
-  are set up but no request uses them yet; every request uses an API key.
+- No sign-in: [users, memberships and sessions](https://vcon-server.com/docs/session-origin/)
+  are set up, but no request is allowed by one yet; a request is allowed
+  only by an API key.
 - One server per data directory; several servers only on the PostgreSQL
   preview ([several servers](https://vcon-server.com/docs/production-checklist/#several-servers-on-one-postgresql-database)).
 - Scale is published to 100,000 vCons on one 4-CPU machine, the server

@@ -11,9 +11,9 @@ recording_law = true
 This page takes a host with `vcon-server` installed to a running server that
 answers a health check. Paste the commands in order, in one shell:
 later steps use shell variables that earlier steps set. CI runs
-the page from top to bottom on each change. It runs in a fresh Debian 13
-container and a fresh Fedora 44 container, each with the server in the
-foreground, and in a Debian 13 container under systemd.
+the page from top to bottom on each change, in containers built for CI
+with this page's packages already installed: Debian 13 and Fedora 44,
+each with the server in the foreground, and Debian 13 under systemd.
 
 ## Before you start
 
@@ -290,8 +290,10 @@ recorder-1 <expiry>
 monitor <expiry>
 ```
 
-From 14 days before a key expires, the server logs a warning that names it
-once a day, and `GET /metrics` counts it in `vcon_keys_expiring_soon`.
+From 0.6.1, from 14 days before a key expires, the server logs a warning
+that names it once a day, and `GET /metrics` counts it in
+`vcon_keys_expiring_soon`. Release 0.6.0 does not warn: list the keys with
+`key list` and watch their `expires_at`.
 [Key expiry](@/docs/operations.md#key-expiry) shows how to replace a key
 before then.
 
@@ -449,14 +451,18 @@ in every guide that follows it:
 | `503`, [`unavailable`](@/problems/unavailable.md) | `server.sqlite` does not answer, or the key's tenant is being removed | See [operations](@/docs/operations.md) |
 | A `vcon-server` command stops with `memory cannot be locked` | The account that runs it has no memory-lock allowance | [Allow it to lock its memory](#allow-it-to-lock-its-memory) |
 
-Every other refusal is an RFC 9457 problem document whose `type` is a page
-under [problem types](@/problems/_index.md); the page says what caused it
-and what to do.
+Every other refusal is an RFC 9457 problem document whose `type` is a
+page under [problem types](@/problems/_index.md); the page says what
+caused it and what to do. The exceptions: a path no route serves answers
+a bare `404`, a method its route does not take a bare `405`, a path
+parameter that is not UTF-8 a plain-text `400`, and the MCP endpoint's
+own transport errors are its own.
 
 ## Stop it and start it again
 
 SIGTERM or SIGINT stops the server. It logs `stopped` and exits. A purge
-sweep that is going finishes the tenant it is on first; see
+sweep or pack run that is going finishes the item it is on, such as one
+version's purge, and starts no other; see
 [stopping](@/docs/operations.md#stopping) for how long that can take. Under
 systemd:
 
@@ -471,11 +477,14 @@ sudo journalctl -u vcon-server -o cat | grep -c 'vcon_server::serve: stopped'
 ```
 
 In the foreground, press Ctrl-C in its terminal. From another terminal,
-`vcon-server stop` sends SIGTERM to the server that holds this
+from 0.6.1, `vcon-server stop` sends SIGTERM to the server that holds this
 configuration's data directory, waits until it has exited, and prints its
 process id. It signals no other process: another `vcon-server` on the same
 host, with its own data directory or in a container, keeps running. With
-no server running it prints `{"stopped":false}`:
+no server running it prints `{"stopped":false}`. Release 0.6.0 has no
+`stop`: send the server SIGTERM yourself, with
+`sudo pkill -TERM -u vcon -x vcon-server`, which signals every
+`vcon-server` the `vcon` account runs on this host. From 0.6.1:
 
 <!-- docs-test: only no-systemd service -->
 ```sh

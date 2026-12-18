@@ -117,6 +117,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- **The home, start, operations and security pages say only what the
+  code does.**
+  - Was: Every request recorded, every refusal a problem document, and
+    `vcon-server stop` shown as if 0.6.0 had it.
+  - Effect: Each claim matches the code; a feature newer than the pinned
+    release says "from 0.6.1", which a test holds.
+  - Do: On 0.6.0, stop a server with `pkill -TERM -u vcon -x vcon-server`.
+  - Docs: [Getting
+    started](https://vcon-server.com/docs/getting-started/#stop-it-and-start-it-again)
 - **`check` writes nothing in the data directory again.**
   - Was: `check` and the other commands that run alone emptied `lock`,
     where a server leaves its process id, so a guarded upgrade refused.

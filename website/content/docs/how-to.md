@@ -9,8 +9,11 @@ group = "how-to"
 
 Each guide gives every command to paste, in order, and what the command
 prints. CI runs the commands of each guide against a live server on each
-change, and fails when a command prints something other than the guide
-shows. `scripts/docs_test.py` runs them. See
+push to `main`, each night and on each release pull request. Each pull
+request runs those of the guides that need no bucket, PostgreSQL
+database, container, certificate authority or sipnab, on Debian and
+Fedora in the foreground and on Debian under systemd. CI fails when a
+command prints something other than the guide shows. `scripts/docs_test.py` runs them. See
 [development](@/docs/development.md#the-how-to-pages-are-tested).
 
 ## Install and start

@@ -44,11 +44,13 @@ master key (32-byte file, never stored by the server)
   as an HMAC.
 - The server's own encryption, key derivation, HMACs, token hashes and
   checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
-  rustls with AWS-LC as its provider. Three parts use other code:
-  SQLCipher (above); the PostgreSQL client's SCRAM-SHA-256 login, which
-  `postgres-protocol` computes; and the S3 client's request signatures
-  (SigV4), which `aws-sigv4` computes. Those two use the `sha2` and
-  `hmac` crates.
+  rustls with AWS-LC as its provider. Other code computes the rest:
+  SQLCipher (above); the SHA-512, SHA-384 and SHA-256 `content_hash`
+  digests of the files a vCon refers to (the `vcon` crate); the PostgreSQL
+  client's SCRAM-SHA-256 login and TLS channel binding
+  (`postgres-protocol`, `tokio-postgres-rustls`); and the S3 client's
+  request signatures and checksums (`aws-sigv4`, `aws-smithy-checksums`).
+  These use the RustCrypto `sha2`, `hmac`, `sha1` and `md-5` crates.
 - The root of the hierarchy is held by a key-wrapping backend,
   `key_wrap.backend`. This release has one, `file`: the master key file. A
   KMS or HSM backend is planned (see
@@ -110,7 +112,7 @@ could sign new checkpoints. See
 | Both | everything they cover, as of when they were taken |
 | A tenant's API key (bearer token) | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise). Not the tenant key of the diagram above, which no API key holds |
 | An operator's API key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
-| The request log | for each request, its method, route template, status and timing; no uuid, key, token or body. The MCP library logs two more things a client sends: the `Origin` of a request it refuses, at `WARN`, and the name and version an MCP client gives for itself (`clientInfo`), at `INFO` |
+| The request log | for each request, its method, route template, status and timing; no uuid, key, token or body. The MCP library logs two more things a client sends: the `Origin` of a request it refuses, at `WARN`, and the parameters an MCP client sends when it starts (its protocol version, capabilities and `clientInfo`: name, version and any title or website), at `INFO` |
 | The TLS private key | the server's identity: with a place on the network, someone can pose as the server, and take the bearer tokens and the vCons clients send to it, until the certificate is replaced and revoked. It opens no stored data |
 | A `decryption.key_dir` private key | every encrypted (JWE) vCon of that tenant, wherever a copy of it is, stored here or not: it is the tenant's own key, so revoke it with whoever issued it |
 | The PostgreSQL catalog's credentials, or a dump of the database | sealed columns and HMACs, with times, holds, counts and random ids in the clear: no vCon, no uuid, and no key that opens one. The credentials also allow rows to be changed or deleted: an audit log's hash tree shows a change, and a lost row is a version lost |

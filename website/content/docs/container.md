@@ -19,8 +19,8 @@ checked against its checksum while it is built. It keeps the configuration,
 the data and the backups in three named volumes, and runs the server with
 Docker, then with Docker Compose.
 
-CI runs every command on this page with Docker on each change, and checks
-each answer.
+CI runs every command on this page with Docker on each push to `main`, each
+night and on each release pull request, and checks each answer.
 
 ## Before you start
 
@@ -108,8 +108,8 @@ holds the master key, the other holds data that the master key opens.
 
 ## Fill the configuration volume
 
-`vcs` runs a `vcon-server` command in a new container with both volumes and
-the memory-lock limit, as `vcon`. The steps below use it:
+`vcs` runs a `vcon-server` command in a new container with the three volumes
+and the memory-lock limit, as `vcon`. The steps below use it:
 
 ```sh
 vcs() {
@@ -285,8 +285,9 @@ writes the volume to standard output as a tar archive. See
 ## Stop it and start it
 
 `docker stop` sends SIGTERM. A purge sweep or pack run that is going
-finishes the tenant it is on first, and `docker stop -t <seconds>` sets how
-long Docker waits for that before it kills the container; see
+finishes the item it is on and starts no other, and
+`docker stop -t <seconds>` sets how long Docker waits for that before it
+kills the container; see
 [stopping](@/docs/operations.md#stopping). The server logs `stopped` and
 exits:
 

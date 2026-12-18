@@ -14,15 +14,17 @@ version, each in one transaction; `serve` and every other command do the
 same the first time they open a catalog. `check` migrates
 nothing: on data of an older schema it names the version and `migrate`,
 and changes no file. An older binary refuses a catalog with
-a newer schema version than its own. Releases after 0.4.18 name that
-version in `check`, in the refused start and in a command on the tenant,
-for example `its catalog cannot be opened: schema version 17 is not one this
-build knows`; 0.4.18 and earlier print `Io` there. So the way back from an
-upgrade is the copy of the data directory taken just before it.
+a newer schema version than its own. From 0.4.20, a tenant catalog's
+version is named in `check`, in the refused start and in a command on the
+tenant, for example `its catalog cannot be opened: schema version 17 is not
+one this build knows`; 0.4.19 and earlier print `Io` there. So the way back
+from an upgrade is the copy of the data directory taken just before it.
 
-CI runs every command on this page on each change. It installs the previous
-release, sets it up as [getting started](@/docs/getting-started.md) does,
-upgrades it to the server built from the change, and goes back again.
+CI runs every command on this page against the server built from each
+change. On each push to `main`, each night and on each release pull
+request it also installs the previous release, sets it up as
+[getting started](@/docs/getting-started.md) does, upgrades it to the
+server built from the commit, and goes back again.
 Each week a second CI job runs every release from 0.4.0 on: it stores
 vCons with that release, on the data directory and, from 0.4.6, on
 PostgreSQL 18, upgrades them to the next release, and starts the
@@ -620,7 +622,7 @@ To go back, stop every server, restore the data directory (and, on
 PostgreSQL, the database) from the backup taken before the upgrade,
 install 0.4.19 again and start it. Everything stored since that backup is
 lost. Release 0.4.19 on a data directory that 0.4.20 has opened stops with
-`the registry cannot be opened: … schema version 15 is not one this build
+`the registry cannot be opened: … schema version 13 is not one this build
 knows`, and on a database at version 18 with `the database schema is newer
 than this binary (version 18, this binary 16): upgrade this server`. It
 also refuses a configuration with a key it does not know: remove
@@ -692,9 +694,8 @@ Three other things are different in 0.4.19:
 
 - **A server with local object storage shares disk syncs again.** 0.4.18
   servers on local object storage synced every tenant commit inside the
-  commit. 0.4.19 shares the syncs again. Measured on the development host,
-  8 clients: 3.1 to 4.0 times the stores a second, 1.7 to 2.4 times the
-  reads, 2.5 to 2.7 times the writes. Each answered request is on disk as
+  commit, so each request of a tenant waited for every other request's
+  sync. 0.4.19 shares the syncs again. Each answered request is on disk as
   before. Servers with objects in a bucket, or on PostgreSQL, were not
   affected. See [durability](@/docs/durability.md).
 - **A `[key_wrap]` table names the root key's backend.** It is optional.
@@ -900,9 +901,11 @@ the upgrade all the same, as in
 different in 0.4.13:
 
 - **Answers no longer wait for the client's acknowledgement.** The server
-  sets TCP_NODELAY on each connection, so a short answer is sent at once;
-  with 0.4.12 about one read in twenty took 40 ms more. Nothing is to be
-  configured. See [scale numbers](@/docs/scale.md).
+  sets TCP_NODELAY on each connection, so a short answer is sent at once.
+  In the scale pilot of 10,000 vCons with 8 clients, the slowest one read
+  in a hundred took 50.4 ms or more without it and 4.9 ms or more with it
+  (read p99). Nothing is to be configured. See
+  [scale numbers](@/docs/scale.md).
 
 ## From 0.4.11 to 0.4.12
 
@@ -1270,8 +1273,9 @@ sudo stat -c '%a %U' $SECRET_FILES
 ```
 
 Add each `secret_access_key_file`, `password_file` and `client_key_file`
-the configuration sets. Each file passes when its mode is `600`, `400` or
-`640` and its owner is the server's account or root. For one that does not,
+the configuration sets. Each file passes when its group cannot write it
+and other users have no access (for example mode `600`, `400`, `640` or
+`440`), and its owner is the server's account or root. For one that does not,
 run the command its error names, for example:
 
 - `sudo chmod 600 /etc/vcon-server/master.key` for a mode such as `644`;
@@ -1378,7 +1382,8 @@ vcon-server <version>
 ## Stop the server
 
 A stop waits for a purge sweep or pack run that is going to finish the
-tenant it is on, so it can take longer than a few seconds; see
+item it is on (one version's purge, or one pack file's upload), so it can
+take longer than a few seconds; see
 [stopping](@/docs/operations.md#stopping). Under systemd:
 
 <!-- docs-test: only systemd -->
@@ -1386,9 +1391,13 @@ tenant it is on, so it can take longer than a few seconds; see
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with the new binary's `stop`: it sends SIGTERM to the
-server that holds this configuration's data directory, whatever its
-release, and to no other process, then waits until it has exited:
+Or, without systemd, when the new binary is from 0.6.1, with its `stop`:
+it sends SIGTERM to the server that holds this configuration's data
+directory, whatever its release, and to no other process, then waits
+until it has exited. With 0.6.0 as the new binary, which has no `stop`,
+run `sudo pkill -TERM -u vcon -x vcon-server` (it signals every
+`vcon-server` the `vcon` account runs on this host) and wait until
+`pgrep -u vcon -x vcon-server` prints nothing. From 0.6.1:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -1507,12 +1516,15 @@ the same bytes
 
 Go back only with the copy taken before the upgrade: the new binary may have
 brought the catalogs to a schema the old one refuses. Everything stored
-since the copy is lost. Stop the server:
+since the copy is lost. Stop the server. Under systemd:
 
 <!-- docs-test: only systemd -->
 ```sh
 sudo systemctl stop vcon-server
 ```
+
+Without systemd, with the new binary's `stop`, which is from 0.6.1; with
+0.6.0, use `pkill` as in [stop the server](#stop-the-server):
 
 <!-- docs-test: only no-systemd -->
 ```sh

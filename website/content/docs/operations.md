@@ -11,8 +11,9 @@ group = "concepts"
 
 ```text
 data_dir/
-├── lock                  held by the server, which writes its process id there
-│                         (and by commands that run alone, which write nothing)
+├── lock                  held by the server, which from 0.6.1 writes its process
+│                         id there (and by commands that run alone, which write
+│                         nothing)
 ├── lock.commands         shared by commands that run beside the server
 ├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
 └── tenants/
@@ -43,8 +44,9 @@ configured prefix:
 
 Each object holds the same sealed bytes the local file would. The
 catalogs, `server.sqlite`, the lock files, `storage.claim` and the master
-key stay in `data_dir`. At start, `serve` and every command but `mcp` and
-`rekey master` read the secret key file, reach the bucket, read its
+key stay in `data_dir`. At start, `serve` and every command but `mcp`,
+`tui`, `stop`, `convert` and `rekey master` read the secret key file,
+reach the bucket, read its
 versioning, and check the claim; a
 bucket with versioning on or suspended is refused unless
 `storage.s3.allow_versioning` is set, because it keeps a removed object's
@@ -81,12 +83,15 @@ nothing else.
 on the same directory refuses to start: two servers would each run start-up
 recovery, and one could remove a write the other has under way.
 
-The commands that change the registry wholesale run alone: `tenant create`,
-`tenant remove`, `rekey tenant`, `rekey master` and `check` refuse while the
-server or any other command runs. The rest (`tenant list`,
-`tenant set-retention`, the `key` commands, `audit export` and `backup`) run
-beside the server, but never beside a command that runs alone, so nothing they write can
-be lost to a rewrite. Commands that run beside the server open the data
+The commands that change the registry wholesale, or read every catalog,
+run alone: `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`,
+`check`, `recheck`, `migrate`, `audit erasures-missing` and
+`storage move-objects` refuse while the server or any other command runs.
+The others that open the data directory (`tenant list` and the other
+`tenant` settings, the `key`, `user` and `membership` commands,
+`audit export`, `export parquet` and `backup`) run beside the server, but
+never beside a command that runs alone, so nothing they write can be lost
+to a rewrite. Commands that run beside the server open the data
 without start-up recovery, so they never mistake the server's work in progress
 for a crash's leftovers. See the [command line](@/docs/command-line.md). While
 the server runs, the admin API does the tenant work instead.
@@ -178,16 +183,23 @@ take them:
   lawful;
 - `stopped` after SIGTERM or SIGINT.
 
-A server started, asked for its health with no key, and stopped:
+A server started, asked for its health with no key, and stopped (the
+recording-law warning is shortened here):
 
 ```text
 2026-10-25T15:44:58.370371Z  INFO vcon_server::serve: serving listen=127.0.0.1:18443
+2026-10-25T15:44:58.370402Z  WARN vcon_server::recording_law: recording conversations and keeping them is regulated: … set recording_law.acknowledged = true in the configuration, which records that you have read it and does not make a recording lawful
 2026-10-25T15:44:58.372109Z  INFO vcon_server::serve: purge sweep purged=0 <the other counts>
+2026-10-25T15:45:00.310211Z  INFO vcon_server::tls: the first TLS connection since the start to agree on this key-exchange group group=X25519MLKEM768
 2026-10-25T15:45:00.315964Z  INFO vcon_server::api: request request_id=15280239425010719166 method=GET route=/health status=401 duration_ms=5
 2026-10-25T15:45:00.372646Z  INFO vcon_server::serve: stopped
 ```
 
-No line holds a uuid, a tenant id, a token or any content. Who did what is in
+No line holds a uuid, a token or any content. A tenant id appears on a
+few lines only: the key-expiry warning (from 0.6.1), the `INFO` lines that
+say an encrypted vCon was stored unchecked, shown only by its form or
+passed over by a search, the `ERROR` line of a tenant's catalog that did
+not sync as it closed, and `DEBUG` lines. Who did what is in
 the [audit logs](@/docs/audit-logs.md), inside the encrypted catalogs.
 
 ### When the log's reader goes away
@@ -253,7 +265,8 @@ run the connections, and at most `limits.blocking_threads` (128) run the
 catalog and file work; a call that finds them all busy waits for one. Each
 thread's stack is locked. Lower `limits.blocking_threads` to lock less, or
 raise it for more stores at once at 2.2 MiB each. At 8 clients the bound
-and the arena limit below cost no measured throughput. At 256 clients
+and the arena limit below together stored 1,534 vCons a second, against
+1,614 and 1,557 in two runs of 0.4.19, 1.5% below the slower run. At 256 clients
 storing into one tenant, the two together stored 2.4% and 9.9% fewer vCons
 a second than 0.4.19 in two measurements; in the one that measured each
 alone, the bound cost 0.9% and the arena limit the rest
@@ -286,11 +299,14 @@ per minute per key and status, not one record each.
 
 SIGTERM or SIGINT stops the server, which logs `stopped` and exits.
 Under systemd, `systemctl stop vcon-server` sends it. Without systemd,
-[`vcon-server stop`](@/docs/command-line.md#serving) sends it to the server
-of one data directory only and waits until that server has exited. A
-command such as `pkill -x vcon-server`, or `kill "$(pidof vcon-server)"`,
-would also signal every other `vcon-server` on the host, a container's
-included, because a container's processes are visible to the host.
+from 0.6.1, [`vcon-server stop`](@/docs/command-line.md#serving) sends it
+to the server of one data directory only and waits until that server has
+exited. A command such as `pkill -x vcon-server`, or
+`kill "$(pidof vcon-server)"`, would also signal every other `vcon-server`
+on the host, a container's included, because a container's processes are
+visible to the host; with 0.6.0, which has no `stop`, signal the server's
+own process (`pkill -u vcon -x vcon-server` narrows it to the `vcon`
+account's).
 It first stops taking requests. A purge sweep or pack run that is going
 when the signal comes finishes the item it is on and starts no other;
 the server waits for it, and only then releases the data directory, so
@@ -319,8 +335,9 @@ stop was seen; the tenant's whole purge took 16 s. A pack run into a local
 directory took at most 31 ms an item, and a stopped one returned 5 ms
 after the stop. On S3, an item that puts a pack file (up to 128 MiB) takes
 as long as that upload. The measurement is a test, run by hand
-(`stop_latency_is_measured` in `crates/vcon-server/src/store/stop_measure_tests.rs`);
-it was not run at the 10 million scale.
+(`stop_latency_is_measured` in `crates/vcon-server/src/store/stop_measure_tests.rs`,
+ignored in CI; its output is not kept in the repository); it was not run
+at the 10 million scale.
 
 systemd kills a unit that has not stopped after `TimeoutStopSec` (90
 seconds by default); the unit in [getting started](@/docs/getting-started.md#start-it-with-systemd)
@@ -399,8 +416,8 @@ stops storing. That includes the keys of
 [getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
 operator key and the monitor's.
 
-The server warns from 14 days before a key's expiry, in two ways, until the
-key expires or is revoked:
+From 0.6.1 (0.6.0 does not warn), the server warns from 14 days before a
+key's expiry, in two ways, until the key expires or is revoked:
 
 - At its start and then once a day it logs one warning line for each such
   key, with the key's id, its tenant (empty for an operator key) and the
@@ -410,8 +427,8 @@ key expires or is revoked:
   WARN vcon_server::serve: a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired key=<key id> tenant=<tenant id> expires_at=<time>
   ```
 
-- `GET /metrics` gives their number, `vcon_keys_expiring_soon`, so an alert
-  can fire on it.
+- `GET /metrics` gives their number, `vcon_keys_expiring_soon` (from
+  0.6.1), so an alert can fire on it.
 
 `key list` names them as well, with each key's `expires_at`.
 

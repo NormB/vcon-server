@@ -12,7 +12,8 @@ vcon-server is one binary, `vcon-server`. This page puts it at
 `/usr/local/bin/vcon-server`. [Getting started](@/docs/getting-started.md)
 then makes its account, its keys and its configuration, and starts it.
 
-CI runs the commands on this page on each change. Each install path runs in a
+CI runs the commands on this page on each push to `main`, each night and on
+each release pull request. Each install path runs in a
 fresh Debian 13 container and a fresh Fedora 44 container. The release path
 also runs in a fresh Ubuntu 24.04 container. Each command must print what this
 page shows.
@@ -72,7 +73,8 @@ these files:
   over `SHA256SUMS.txt`, and `vcon-server-<version>.intoto.jsonl`, the build
   provenance as a file. 0.2.0 and earlier have neither.
 
-Every file also carries a signed build provenance attestation. The attestation
+The two archives, the SBOM and `SHA256SUMS.txt` also carry a signed build
+provenance attestation. The attestation
 ties the file to the workflow run and the commit that built it. The binary has
 SQLCipher, OpenSSL and rusqlite from crates.io compiled in.
 
@@ -220,15 +222,15 @@ Check the archive:
 
 <!-- docs-test: only release -->
 ```sh
-gh attestation verify "$ARCHIVE" --repo NormB/vcon-server >/dev/null && echo verified
+gh attestation verify "$ARCHIVE" --repo NormB/vcon-server --signer-workflow NormB/vcon-server/.github/workflows/release.yml >/dev/null && echo verified
 ```
 
 ```text
 verified
 ```
 
-`gh` exits 0 for a file that this repository's release workflow built and
-that has not changed since. Run without `>/dev/null`, it also prints the
+`gh` exits 0 for a file that this repository's release workflow attested
+and that has not changed since. Run without `>/dev/null`, it also prints the
 workflow and the commit. A changed file has no attestation, so `gh` exits 1
 and says so:
 
@@ -344,8 +346,9 @@ On Fedora, as root:
 dnf install -y -q sudo curl gcc make perl
 ```
 
-The distributions' own Rust packages are older than 1.99: Debian 13 has 1.85.
-Install Rust with [rustup](https://rustup.rs/), as the user who builds:
+Debian 13's own Rust (1.85) and Ubuntu 24.04's (1.75) are older than 1.99.
+Fedora 44's is newer, but this page installs Rust with
+[rustup](https://rustup.rs/) on every system, as the user who builds:
 
 <!-- docs-test: only cargo -->
 ```sh

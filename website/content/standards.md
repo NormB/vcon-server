@@ -16,8 +16,8 @@ template = "page.html"
 | [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer | From release 0.5.0, the `pointer` of a refusal for a broken rule of the vCon's draft: where in the vCon the rule is broken. |
 | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) HTTP semantics | Strong `ETag`s for versions; `If-Match` on replace (412 when it names another version). |
 | [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585) | 428 Precondition Required for a replace without `If-Match`. |
-| [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details | Every refusal; each `type` is a page under [/problems/](@/problems/_index.md). |
-| [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750) bearer tokens | `Authorization: Bearer` on every request. |
+| [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details | Every refusal of the HTTP API, each `type` a page under [/problems/](@/problems/_index.md), but for four kinds: a path no route serves (a bare 404), a method its route does not take (a bare 405), a path parameter that is not UTF-8 (a plain-text 400), and the MCP endpoint's own transport errors. |
+| [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750) bearer tokens | `Authorization: Bearer` on every API request; the console's page needs none, and the session routes take a cookie instead. |
 | [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) | Every time the server writes, in UTC. From release 0.5.0, every date of a vCon it takes: `created_at`, `updated_at`, each `start`, an event's `time`; the date and the time are joined by `T`. |
 | [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) TLS 1.3, [RFC 5246](https://www.rfc-editor.org/rfc/rfc5246) TLS 1.2 | The only transport. |
 | [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) AES-GCM | Sealing bodies and wrapping keys, AES-256 with random 96-bit nonces; a key is retired before 2^32 uses (section 8.3). |
@@ -65,7 +65,7 @@ where the row says so, or names no release. Section numbers are those of -05.
 | The members of the Party Object, which -05 leaves as they were in -04 | 4.4 | the writer; it does not check the value of `tel` or `type` |
 | `updated_at` is set when an unsigned vCon is modified | 4.1.6 | the erasure of a party from a 0.5.0 vCon, from release 0.5.0; a stored 0.4.0 vCon keeps the `updated_at` it had |
 | The Session Objects and Event Objects of a vCon are shown with its parties and dialogs | 4.2, 4.3 | the [masked view](@/docs/http-api.md#masked-view) of a 0.5.0 vCon, the console and the terminal UI, from release 0.5.0; a `session_id`, a `description` and a `button` are never shown |
-| A reference to a redacted string is shown as `[redacted TYPE]` and its `orig` is not | 4.1.16, 4.8 | a revealed part in the console and the terminal UI, from release 0.5.0; the whole vCon as stored, under the `read` scope, is the one place an `orig` appears |
+| A reference to a redacted string is shown as `[redacted TYPE]` and its `orig` is not | 4.1.16, 4.8 | a revealed part in the console and the terminal UI, from release 0.5.0; the whole vCon as stored, under the `read` scope or on the legal routes under `legal`, is the one place an `orig` appears |
 | The bytes of an externally referenced file are held to its `content_hash` | 2.4.2, 6.1 | `ContentHash::check` in the library, for SHA-512, SHA-384 and SHA-256, from release 0.5.0; the caller fetches the file |
 | A vCon has `vcon`; a vCon without it is refused | 4.1.1 | the reader, at every store, from release 0.6.0; a tenant whose setting `unversioned_vcons` is `accept` stores one that keeps the rules of -05 or -04, with a warning |
 | `extensions` lists an extension when any object of the vCon has a member no draft defines; such a member's name has no upper-case letter (snake case, not camel case; a hyphen is taken, as in the draft's own example); each extension name is a token, none twice but for case | 2.5, 4.1.3, 7.3.1, 7.4.1 | the reader, at every store, from release 0.6.0 ([members no draft defines](@/docs/storing-vcons.md#members-no-draft-defines)); which extension defines a member cannot be told, so one listed name is asked for; a tenant's `unlisted_members` at `accept` makes the member rules warnings |
@@ -124,8 +124,9 @@ MUST:
   this asks the one who keeps the unredacted vCon, and the host of its
   URL. A host elsewhere enforces its own access; the server, which holds
   no credentials of the parties, cannot tell who else may fetch a URL.
-  An unredacted vCon stored in vcon-server is read only with a key or a
-  session of the tenant that holds the `read` scope.
+  An unredacted vCon stored in vcon-server is read only with a key of its
+  tenant that holds the `read` scope, or the `legal` scope on the legal
+  routes.
 - **Signed first, then encrypted** (6.3), for a tenant without a key: the
   order is the writer's, and is checked by the server when it holds the
   tenant's key; without one, the plaintext is out of its reach.
@@ -146,8 +147,16 @@ SHOULD:
   and destroys the less redacted version, as the request asks; there is
   no other vCon to name, and naming the vCon itself would point to the
   data that was erased.
+- **`amended_from` references the prior version** (4.1.9): an amendment
+  is made by whoever adds to a vCon, and its `amended_from` comes with
+  the vCon a client sends, where the reader checks it. The server's own
+  writes are an erasure, a redaction marked `redacted_from`, and the 0.5.0
+  rewrite of an unsigned 0.4.0 vCon by `recheck --apply`, which Appendix
+  A.1 maps member for member and which keeps the vCon's uuid and the old
+  version as history. The `vcon` crate writes `amended_from` for a
+  producer.
 
-MAY:
+Allowed, with no requirement keyword (2.3.2, 5.5):
 
 - **Deriving a missing `encoding`** from the media type or the file name
   (2.3.2): the same section says `encoding` MUST be provided with a body
@@ -158,10 +167,3 @@ MAY:
 - **Regenerating a vCon** so that no redaction shows (5.5): its goal is to
   hide that a redaction was done, which the server's audit log, kept for
   every vCon and every erasure, exists to show.
-- **`amended_from`** (4.1.9): an amendment is made by whoever adds to a
-  vCon, and its `amended_from` comes with the vCon a client sends, where
-  the reader checks it. The server's own writes are an erasure, a
-  redaction marked `redacted_from`, and the 0.5.0 rewrite of an unsigned
-  0.4.0 vCon by `recheck --apply`, which Appendix A.1 maps member for
-  member and which keeps the vCon's uuid and the old version as history.
-  The `vcon` crate writes `amended_from` for a producer.

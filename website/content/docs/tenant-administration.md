@@ -168,7 +168,7 @@ expired vCon as `DELETE /vcons/{uuid}` does and records `expire`; a vCon under
 a legal hold never expires. A period of zero is refused. What it means with
 the tenant's own `retention`, the renewal and the limits are in
 [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
-Unlike the four settings above, it is not carried in the table of limits the
+Unlike the settings above, it is not carried in the table of limits the
 requests read: the sweep reads it from the registry, so a change is in force
 at the next sweep, up to `purge_interval` later. A tenant whose stored
 settings cannot be read expires nothing.

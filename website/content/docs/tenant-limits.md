@@ -22,8 +22,10 @@ Every key is off unless set, and each applies to every tenant that has no
 value of its own: an operator can set any of them for one tenant, with
 `vcon-server tenant limits` or `PUT /admin/tenants/{id}/limits` (see
 [one tenant's own limits](#set-one-tenant-s-own-limits)). A session's
-requests take from its tenant's rate as its keys' do. A refused request is
-answered before its body is read and before its route runs. A rate's `_burst` key (`limits.rate.key_burst`,
+requests take from its tenant's rate as its keys' do. A request refused for
+a rate is answered before its body is read and before its route runs. A
+store or replace past a quota is refused with 507 once its body is read,
+and nothing is kept. A rate's `_burst` key (`limits.rate.key_burst`,
 `limits.rate.tenant_burst`) sets how many requests may come at once above
 the rate; unset, it is one second of the rate. See
 [configuration](@/docs/configuration.md) for the bounds of each key.
@@ -80,7 +82,8 @@ CI runs every command on this page against a live server, after
    answering
    ```
 
-   Or, without systemd, stop it and start it again:
+   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
    ```sh
@@ -262,7 +265,7 @@ does not run beside the server, so stop the server first. Under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

@@ -16,8 +16,10 @@ system's default roots. Clients then need no CA file: no `--cacert` for
 read.
 
 This page gets one with [certbot](https://certbot.eff.org/) and keeps it
-renewed. A Let's Encrypt certificate is valid for 90 days at most, and
-certbot renews it before then. The server reads its certificate
+renewed. A Let's Encrypt certificate is valid for 90 days at most (64 days
+for one issued from 10 February 2027, as
+[Let's Encrypt announced](https://letsencrypt.org/2026/10/07/64-day-certs)),
+and certbot renews it before then. The server reads its certificate
 [at start only](@/docs/getting-started.md#get-a-certificate), so a deploy
 hook installs each new certificate for the server and restarts it.
 
@@ -229,7 +231,7 @@ answering
 
 The certificate the server presents checks out against the system's roots,
 and names Let's Encrypt as its issuer, such as
-`issuer=C=US, O=Let's Encrypt, CN=E7`:
+`issuer=C=US, O=Let's Encrypt, CN=YE1`:
 
 ```sh
 echo | openssl s_client -connect vcon.example.com:8443 -servername vcon.example.com -verify_return_error 2>/dev/null \

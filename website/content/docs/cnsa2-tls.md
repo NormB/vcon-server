@@ -38,9 +38,11 @@ ML-DSA-87.
 
 CI runs every command on this page against a live server, after
 [getting started](@/docs/getting-started.md), and then puts the server back
-on `hybrid`. Except where a section says otherwise, the commands were run
-with OpenSSL 3.5.9 and curl 8.14.1, the versions in Debian 13 (trixie) on
-2026-12-04.
+on `hybrid`, except three: the wolfCLU and wolfSSL builds, which
+`scripts/make-cnsa2-fixtures.sh` and `scripts/cnsa2-interop.sh` run when
+started by hand, and the tshark capture. Except where a section says
+otherwise, the commands are run with OpenSSL 3.5 and curl 8.14.1, the
+versions in Debian 13 (trixie).
 
 ## When to use it, and when not
 
@@ -297,7 +299,8 @@ does not take one.
    answering
    ```
 
-   Or, without systemd, stop it and start it again:
+   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
    ```sh
@@ -541,7 +544,7 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

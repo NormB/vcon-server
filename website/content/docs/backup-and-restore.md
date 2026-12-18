@@ -169,7 +169,7 @@ the backup was taken. Stop it, under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd:
+Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

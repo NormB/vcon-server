@@ -50,11 +50,15 @@ Removed '/etc/systemd/system/multi-user.target.wants/vcon-server.service'.
 inactive
 ```
 
-Without systemd, stop it with `vcon-server stop`. It sends SIGTERM to the
-server that holds this configuration's data directory and to no other
-process, so a `vcon-server` in a container on the same host keeps running.
-It waits until the server has exited, then prints
-`{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when none runs:
+Without systemd, from 0.6.1, stop it with `vcon-server stop`. It sends
+SIGTERM to the server that holds this configuration's data directory and
+to no other process, so a `vcon-server` in a container on the same host
+keeps running. It waits until the server has exited, then prints
+`{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when none runs.
+Release 0.6.0 and earlier have no `stop`: run
+`sudo pkill -TERM -u vcon -x vcon-server`, which signals every
+`vcon-server` the `vcon` account runs on this host, then wait until
+`pgrep -u vcon -x vcon-server` prints nothing. From 0.6.1:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -155,7 +159,7 @@ Remove the lines the pages added to `/etc/hosts`, such as
 |---|---|---|
 | The configuration and the secret files | `/etc/vcon-server` | `vcon-server.toml`, the master key, the certificate and its key, and any other key file the pages made |
 | The data directory | `/var/lib/vcon-server` | the catalogs, the sealed vCons, the audit logs, retention periods and legal holds |
-| Copies beside it | `/var/lib/vcon-server.*` | copies the upgrade and erasure pages keep, such as `vcon-server.old` |
+| Copies beside it | `/var/lib/vcon-server.*` | copies the upgrade, restore and erasure pages make: `vcon-server.upgraded`, `vcon-server.old` and `vcon-server.erased` |
 | Backups | your backup storage (`/backup` on the pages) | copies of the data directory and exported audit logs |
 | Copies of the master key | your key storage (`/srv/key-copies` on the pages) | the master key, one file per key id |
 | The terminal UI's files | `~/.config/vcon-server` of each user who ran [the terminal UI](@/docs/tui.md) | its client file and a key's token |
@@ -216,7 +220,7 @@ sudo find /etc /var/lib /usr/local /backup /srv -name 'vcon-server*' 2>/dev/null
 - **`Failed to disable unit: Unit file vcon-server.service does not exist`:**
   the unit was never installed, or is already removed. Nothing runs under
   systemd; go on.
-- **`error: package ID specification 'vcon-server' did not match any packages`:**
+- **``error: package ID specification `vcon-server` did not match any packages``:**
   cargo did not install it. Go on with the binary in `/usr/local/bin`.
 - **`rm: cannot remove '/var/lib/vcon-server': Device or resource busy`:**
   a filesystem is mounted there. Unmount it (`sudo umount /var/lib/vcon-server`),

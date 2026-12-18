@@ -30,7 +30,7 @@ same uuid, and neither can tell.
 
 ## Keys and scopes
 
-Every request carries a bearer key:
+Every API request but the [session routes](@/docs/session-origin.md) carries a bearer key:
 
 ```http
 Authorization: Bearer vcs_0123456789abcdef_<43 characters>

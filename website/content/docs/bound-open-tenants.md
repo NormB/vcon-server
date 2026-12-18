@@ -173,7 +173,8 @@ term even where a run showed none.
    answering
    ```
 
-   Or, without systemd, stop it and start it again:
+   Or, without systemd, stop it and start it again; `vcon-server stop` is from
+   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
    <!-- docs-test: only no-systemd -->
    ```sh
@@ -242,6 +243,9 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 ```text
 answering
 ```
+
+Or, without systemd, stop it and start it again; `vcon-server stop` is from
+0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh
