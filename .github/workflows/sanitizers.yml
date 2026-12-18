@@ -93,6 +93,10 @@ env:
 jobs:
   miri:
     name: Miri (vcon-server)
+    # CI's tier 3 (website/content/docs/development.md, "CI's three
+    # tiers"): never on a pull request since 2026-12-17, where it never
+    # failed in the 20 before. AddressSanitizer stays on them.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -9,6 +9,7 @@ holds every tested page to.
 Run: python3 -I scripts/test_docs_test.py
 """
 
+import json
 import os
 import pathlib
 import re
@@ -5691,6 +5692,29 @@ class PushRangeRule(unittest.TestCase):
     def test_failure_the_refusal_names_the_base_the_range_used(self):
         self.assertIn("--since origin/main", dt.suggested_push("L", "origin"))
         self.assertIn("--since fork/main", dt.suggested_push("L", "fork"))
+
+
+class PullRequestScenarios(unittest.TestCase):
+    """A pull request runs the scenarios of PULL_REQUEST_SCENARIOS (CI's
+    tier 1); ci-full.yml runs every one."""
+
+    def listed(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(dt.main(["list", *args]), 0)
+        return json.loads(out.getvalue())
+
+    def test_each_is_a_scenario(self):
+        names = [s.name for s in dt.SCENARIOS]
+        self.assertTrue(set(dt.PULL_REQUEST_SCENARIOS) <= set(names), dt.PULL_REQUEST_SCENARIOS)
+
+    def test_the_pull_request_list_is_those_in_the_scenarios_order(self):
+        self.assertEqual(self.listed("--pull-request"), [n for n in self.listed() if n in dt.PULL_REQUEST_SCENARIOS])
+        self.assertEqual(len(self.listed("--pull-request")), len(dt.PULL_REQUEST_SCENARIOS))
+
+    def test_a_job_of_ci_fulls_call_is_found_by_its_own_name(self):
+        jobs = dt.ci_jobs_by_name([{"jobs": [{"name": "ci / how-to systemd against a live server", "id": 1}]}])
+        self.assertEqual(jobs[dt.ci_job_name("systemd")]["id"], 1)
 
 
 if __name__ == "__main__":

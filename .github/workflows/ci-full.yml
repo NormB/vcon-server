@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
+name: CI full
+
+# Tier 3 of CI: ci.yml with `full`, which runs every job of its three tiers
+# and every how-to scenario (website/content/docs/development.md, "CI's
+# three tiers"). It runs on each push to main, every night, by hand, and on
+# a release pull request (head branch release/... or release-... of this
+# repository). `CI full success` passes only when the whole call did; it is
+# not required by the ruleset, and release.yml refuses a tag whose commit it
+# did not pass on (scripts/ci_full_gate.py). pages.yml deploys from this
+# workflow's run of the commit it deploys, whose artifacts are the call's.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Every night at 02:07 UTC, clear of the weekly runs (codeql.yml
+    # Tuesdays 02:34, sanitizers.yml Thursdays 03:17, kani.yml Saturdays
+    # 03:43): a tool or a pinned download that broke since the last push.
+    - cron: '7 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Each commit of main keeps its run, so a release commit is never left
+# without one by the next push; a newer push to a release pull request
+# makes its older run moot.
+concurrency:
+  group: ci-full-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    if: github.event_name != 'pull_request' || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+    secrets: inherit
+
+  # The check release.yml's version job waits for on the tagged commit.
+  ci-full-success:
+    name: CI full success
+    if: always() && (github.event_name != 'pull_request' || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository))
+    needs: [ci]
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Every job of the call succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci_success.py verdict
+
+  # A nightly run that failed opens an issue, or comments on the one still
+  # open, so a break no push caused is seen the next morning.
+  nightly-issue:
+    name: report a failed nightly run
+    if: failure() && github.event_name == 'schedule'
+    needs: [ci-full-success]
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Nightly CI full failed"
+          body="The nightly run of ci-full.yml on $GITHUB_SHA failed: $RUN_URL"
+          number="$(scripts/retry.sh gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and .title == \"$title\")][0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

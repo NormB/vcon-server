@@ -58,13 +58,14 @@ def tree_package(root=REPO):
     return package_of((root / SERVER / "Cargo.toml").read_text(encoding="utf-8"))
 
 
-def rust_job(root=REPO):
+def rust_job(root=REPO, job="rust"):
     """The run text of ci.yml's job "fmt, clippy, tests", which runs the test
-    suites (the commit hook runs none since 2026-12-02)."""
+    suites (the commit hook runs none since 2026-12-02), or of another of
+    its jobs: rust-extended runs them with the postgres feature."""
     import yaml
 
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    return "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["rust"]["steps"])
+    return "\n".join(str(s.get("run", "")) for s in workflow["jobs"][job]["steps"])
 
 
 def is_server_tree(package):
@@ -349,7 +350,7 @@ class Lib(unittest.TestCase):
         self.assertEqual(tfp.commands(target, tree({})), ["heavy-run --quick -- scripts/nextest.sh run -p vcon-server --locked --test a"])
 
     def test_success_a_binary_with_postgres_code_also_runs_with_the_postgres_feature(self):
-        self.assertIn(f"scripts/nextest.sh run -p {tree_package()} --locked --features postgres", rust_job())
+        self.assertIn(f"scripts/nextest.sh run -p {tree_package()} --locked --features postgres", rust_job(job="rust-extended"))
         t, target = t_of({SERVER + "tests/a.rs": '#[cfg(feature = "postgres")]\nmod pg;\n'}, SERVER + "tests/a.rs")
         self.assertEqual(tfp.commands(target, t), [
             "heavy-run --quick -- scripts/nextest.sh run -p vcon-server --locked --test a",

@@ -1073,8 +1073,8 @@ fn a_run_by_hand_builds_mains_newest_green_commit_and_never_the_tag() {
     let decide = code(&job(&yml, "decide"));
     let find = step(&decide, "Find CI's run of the commit to deploy");
     assert!(
-        find.contains("--workflow ci.yml --branch main"),
-        "a run by hand takes CI's newest passing run of main, so a docs fix that landed while a \
+        find.contains("--workflow ci-full.yml --branch main"),
+        "a run by hand takes CI full's newest passing run of main, so a docs fix that landed while a \
          deploy was held is deployed with the release"
     );
     assert!(find.contains("--event push --status success"), "{find}");

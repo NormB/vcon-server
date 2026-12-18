@@ -1,20 +1,45 @@
 name: CI
 
-# The checks the commit hook runs, run again on GitHub for every push to main
-# and every pull request, so a change that skipped the hook is still caught.
+# The checks the commit hook runs, run again on GitHub for every pull
+# request, so a change that skipped the hook is still caught. Three tiers
+# (website/content/docs/development.md, "CI's three tiers"):
+#
+# - Tier 1, every pull request: the jobs with no condition of their own.
+#   `CI success` needs each of them and is the one check of this workflow
+#   the ruleset requires.
+# - Tier 2, a pull request from a branch of this repository: the jobs whose
+#   condition is TIER2 of scripts/ci_success.py. `CI extended success`
+#   needs each of them and is not required; two of them run on the
+#   self-hosted aarch64 runners, which no fork's pull request may reach.
+# - Tier 3, only when ci-full.yml calls this workflow with `full` (a push
+#   to main, the nightly run, a run by hand, a release pull request): the
+#   jobs whose condition is `inputs.full`, and every how-to scenario
+#   instead of the pull request's few. `CI full success` (ci-full.yml)
+#   needs the whole call, and a release tag needs it green on its commit.
+#
+# scripts/ci_success.py check holds every job to one tier.
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        description: Run every tier, and every how-to scenario.
+        type: boolean
+        default: false
+    secrets:
+      CODECOV_TOKEN:
+        required: false
 
 permissions:
   contents: read
 
-# A newer push to the same branch makes an older run moot.
+# A newer push to a pull request makes its older run moot. A call from
+# ci-full.yml is grouped by its caller, its event and its commit, so it
+# never cancels the pull request's own run, a run of another commit of
+# main, or the nightly run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -72,17 +97,6 @@ jobs:
           scripts/nextest.sh run --workspace --locked --no-fail-fast 2>&1 | tee test-output.txt
           cargo test --workspace --locked --no-fail-fast --doc 2>&1 | tee -a test-output.txt
           scripts/nextest.sh run --manifest-path fuzz/Cargo.toml --lib --locked --no-fail-fast 2>&1 | tee -a test-output.txt
-      - name: Tests the postgres feature compiles
-        # Every target of the server with the postgres feature (off by
-        # default), which the run above does not build; without
-        # backend-tests none needs a database (scripts/check_test_runner.py
-        # holds this job to it). The commit hook ran it until 2026-12-02.
-        # Not counted for the home page: the count is of the run above.
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          sudo prlimit --pid $$ --memlock=unlimited:unlimited
-          scripts/nextest.sh run -p vcon-server --locked --features postgres --no-fail-fast
       - name: Count the tests
         # The rule pages.yml publishes by; a run it cannot count fails here.
         run: python3 -I scripts/published_metrics.py --tests test-output.txt
@@ -95,6 +109,44 @@ jobs:
           path: test-output.txt
           retention-days: 14
           if-no-files-found: error
+
+  # Tier 2: the two steps the rust job had that never caught a defect of
+  # their own (CI tiers report, 2026-12-17: 3.9 and 4.4 min a run), on the
+  # self-hosted aarch64 runners. They are ephemeral, one job each, and run
+  # on the host's own toolchains (rust-toolchain.toml's is installed
+  # there); cargo's downloads and the pinned nextest go to a CARGO_HOME of
+  # this job's own, so the host's cargo directory is not touched.
+  rust-extended:
+    name: postgres feature tests, packages
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 45
+    runs-on: [self-hosted, ARM64, overflow]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Cargo finds a subcommand (cargo fmt, cargo clippy) in CARGO_HOME's
+      # bin and on PATH: rustup's proxies stay on PATH from the host's
+      # cargo directory, where rustup itself is.
+      - name: Keep cargo's files in this job
+        run: |
+          set -euo pipefail
+          dirname "$(readlink -f "$(command -v rustup)")" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - name: Install the pinned cargo-nextest
+        uses: ./.github/actions/nextest
+      - name: Tests the postgres feature compiles
+        # Every target of the server with the postgres feature (off by
+        # default), which the rust job's run does not build; without
+        # backend-tests none needs a database (scripts/check_test_runner.py
+        # holds this job to it). The commit hook ran it until 2026-12-02.
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          scripts/nextest.sh run -p vcon-server --locked --features postgres --no-fail-fast
       - name: Packages
         # What each crate would publish to crates.io, checked from the
         # .crate files themselves; the commit hook runs the same.
@@ -115,6 +167,9 @@ jobs:
     # bucket of its own. The tests fail, never skip, when the service is
     # not there.
     name: storage backends (RustFS)
+    # Tier 2. GitHub-hosted: the DuckDB CLI it pins is x86_64, and the
+    # service container's port 9000 is taken on the self-hosted host.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     services:
@@ -194,6 +249,8 @@ jobs:
     # write (If-None-Match: *) that the claim on a prefix needs:
     # backend::s3::remote::a_claim_object_is_never_written_over.
     name: storage backends (MinIO)
+    # Tier 3: the same tests as `backends`, which has never failed alone.
+    if: inputs.full
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
@@ -294,7 +351,11 @@ jobs:
     # is a service container, as in `backends`, since a PostgreSQL catalog
     # needs its objects in a bucket. The tests fail, never skip, when a
     # server is not there.
+    #
+    # Tier 2, GitHub-hosted (the RustFS service's port is taken on the
+    # self-hosted host).
     name: catalog backends (PostgreSQL ${{ matrix.postgres.major }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     strategy:
@@ -394,6 +455,9 @@ jobs:
 
   coverage:
     name: coverage
+    # Tier 2: its two catches in the report's window were the rust job's
+    # too. GitHub-hosted: cargo-llvm-cov's pin is x86_64.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
@@ -461,8 +525,11 @@ jobs:
           token: ${{ env.CODECOV_TOKEN }}
           fail_ci_if_error: true
 
+  # Tier 3, with `fuzz`: 13 targets a push, 480 jobs in the report's window,
+  # no failure.
   fuzz-targets:
     name: list the fuzz targets
+    if: inputs.full
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     outputs:
@@ -483,6 +550,7 @@ jobs:
   fuzz:
     name: fuzz ${{ matrix.target }}
     needs: fuzz-targets
+    if: inputs.full
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     strategy:
@@ -575,6 +643,8 @@ jobs:
     # an error, never on a time. The result file is kept as an artifact and
     # shown in the job's summary.
     name: scale harness, 100,000 vCons
+    # Tier 3: report only, and it never failed.
+    if: inputs.full
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
@@ -820,11 +890,15 @@ jobs:
       # the open-enum mark, its workflow, and its place in ADVISORY above.
       - name: The advisory Contract job
         run: python3 -I scripts/test_contract_job.py
-      - name: CI success needs every job of this workflow
+      - name: CI success needs every job of its tier
         run: |
           set -euo pipefail
           python3 -I scripts/test_ci_success.py
           python3 -I scripts/ci_success.py check
+      # release.yml's gate: a tag is released only from a commit on which
+      # CI full success passed.
+      - name: A release needs CI full on its commit
+        run: python3 -I scripts/test_ci_full_gate.py
       # A check only CI runs reports a failure after the push: each script
       # a workflow runs is run by a git hook too, or is listed in
       # scripts/check_hook_steps.py with the reason it runs only in CI.
@@ -888,14 +962,24 @@ jobs:
       - name: Each pinned image was built from this tree
         run: python3 -I scripts/ci_images.py check-labels
 
+  # Tier 2, on the self-hosted aarch64 runners, where the hooks run every
+  # day: it never failed in the report's window. Its toolchains are the
+  # host's; cargo's files go to a CARGO_HOME of the job's own, as in
+  # rust-extended.
   hooks:
     name: git hooks
-    timeout-minutes: 20
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 30
+    runs-on: [self-hosted, ARM64, overflow]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Keep cargo's files in this job
+        run: |
+          set -euo pipefail
+          dirname "$(readlink -f "$(command -v rustup)")" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
       - name: Install the pinned toolchain
         # The commit hook runs rustfmt, clippy and the tests on its fixture
         # crate, rustfmt from the nightly scripts/rustfmt.sh pins.
@@ -1022,9 +1106,19 @@ jobs:
         run: python3 -I scripts/deny_yanked_probe.py
 
   site:
-    name: website
+    # Two jobs, each checking half of the sitemap's pages in
+    # site-tests/tests/all-pages.spec.js (SITE_PAGES_PART), which is where
+    # the time goes: the one job took 17.7 min (p50) to 22.6 (p90), 15 of
+    # them in the browser, and Playwright's --shard, which splits by file,
+    # left one part 21 min of it. The other specs take seconds and run in
+    # both.
+    name: website (part ${{ matrix.part }} of 2)
     timeout-minutes: 25
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       ZOLA_VERSION: '0.23.6'
       ZOLA_SHA256: '8f5132b3522412d04e395e0b25f6d68613ad272a873e54a2b3ebf664873024a4'
@@ -1050,6 +1144,7 @@ jobs:
           sudo install -m 0755 zola /usr/local/bin/zola
           rm -f zola
       - name: Check the site
+        if: matrix.part == 1
         run: scripts/check-site.sh
       # The same Node as the console job, checked by hash.
       - name: Install Node
@@ -1076,6 +1171,8 @@ jobs:
           ../scripts/retry.sh npm ci
           ../scripts/retry.sh npx playwright install --with-deps --only-shell chromium
       - name: The site in a browser (WCAG 2.2 AA, layout, no console error)
+        env:
+          SITE_PAGES_PART: ${{ matrix.part }}/2
         run: scripts/test-site.sh
 
   brand:
@@ -1172,8 +1269,17 @@ jobs:
       - name: List the scenarios
         id: list
         # Read from scripts/docs_test.py, so a new scenario runs here with no
-        # list to keep in step.
-        run: echo "scenarios=$(python3 -I scripts/docs_test.py list)" >> "$GITHUB_OUTPUT"
+        # list to keep in step: a pull request runs the few of its
+        # PULL_REQUEST_SCENARIOS (tier 1), ci-full.yml's call all of them.
+        env:
+          FULL: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+          if [ "$FULL" = true ]; then
+            echo "scenarios=$(python3 -I scripts/docs_test.py list)" >> "$GITHUB_OUTPUT"
+          else
+            echo "scenarios=$(python3 -I scripts/docs_test.py list --pull-request)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -1271,6 +1377,8 @@ jobs:
     # once per key (every tenant scope, read alone, the operator, none),
     # with a fixed seed and a fixed number of examples per operation.
     name: API schema fuzz against a live server
+    # Tier 3: it never failed.
+    if: inputs.full
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
@@ -1428,16 +1536,16 @@ jobs:
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
 
   # The one check of this workflow the main branch's ruleset must name. It
-  # needs every job above, so the how-to scenarios and the fuzz targets,
-  # whose check names change with their matrices and which start only after
-  # docs-binary and fuzz-targets, gate a merge as well. It runs even when a
-  # job failed (a skipped check would pass the ruleset) and passes only when
-  # every job succeeded (scripts/ci_success.py; the scan job checks that
-  # this list names every job).
+  # needs every tier-1 job above, so the how-to scenarios, whose check
+  # names change with their matrix and which start only after docs-binary,
+  # gate a merge as well. It runs even when a job failed (a skipped check
+  # would pass the ruleset) and passes only when every job succeeded
+  # (scripts/ci_success.py; the scan job checks that this list names every
+  # tier-1 job and no other).
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, backends, backends-minio, backends-postgres, coverage, fuzz-targets, fuzz, clients, scale, perf-gate, scan, hooks, messages, deny, site, brand, console, docs-binary, docs, api-fuzz, lean, jose-interop, ci-images]
+    needs: [rust, clients, perf-gate, scan, messages, deny, site, brand, console, docs-binary, docs, lean, jose-interop, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:
@@ -1445,6 +1553,25 @@ jobs:
         with:
           persist-credentials: false
       - name: Every job above succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci_success.py verdict
+
+  # Tier 2's verdict, beside CI success on a pull request from a branch of
+  # this repository, by the same rule: every tier-2 job succeeded. The
+  # ruleset does not require it; CI full success, which a release tag
+  # needs, does, since ci-full.yml's call runs these jobs too.
+  ci-extended-success:
+    name: CI extended success
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [rust-extended, backends, backends-postgres, coverage, hooks]
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Every tier-2 job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -I scripts/ci_success.py verdict

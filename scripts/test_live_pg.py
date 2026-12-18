@@ -643,6 +643,38 @@ def isolated(env):
     return {k: v for k, v in env.items() if not k.startswith("GIT_")}
 
 
+def ci_api(jobs, path):
+    """A gh_api stand-in: one push run of `path` on SHA_B with `jobs` as
+    (name, conclusion)."""
+
+    def api(url):
+        if "/jobs" in url:
+            return [{"jobs": [{"name": n, "head_sha": SHA_B, "status": "completed", "conclusion": c} for n, c in jobs]}]
+        return [{"workflow_runs": [{"id": 7, "path": path, "head_sha": SHA_B, "event": "push", "created_at": "2026-12-17T10:00:00Z"}]}]
+
+    return api
+
+
+class CiResults(unittest.TestCase):
+    """CI's jobs count from ci.yml's runs and from ci-full.yml's call of it,
+    whose jobs GitHub names "ci / <job>"."""
+
+    def test_ci_fulls_call_counts(self):
+        api = ci_api([(f"ci / {live_pg.ci_job_name(m)}", "success") for m in ("16", "18")], ".github/workflows/ci-full.yml")
+        passed, problems = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
+        self.assertEqual((sorted(passed), problems), (["16", "18"], {}))
+
+    def test_a_failed_job_of_the_call_fails(self):
+        api = ci_api([(f"ci / {live_pg.ci_job_name('16')}", "failure"), (f"ci / {live_pg.ci_job_name('18')}", "success")], ".github/workflows/ci-full.yml")
+        passed, problems = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
+        self.assertEqual((sorted(passed), sorted(problems)), (["18"], ["16"]))
+
+    def test_another_workflow_does_not_count(self):
+        api = ci_api([(live_pg.ci_job_name(m), "success") for m in ("16", "18")], ".github/workflows/other.yml")
+        passed, _ = live_pg.ci_results(SHA_B, ["16", "18"], pull_requests_ok=False, api=api)
+        self.assertEqual(passed, {})
+
+
 class Whole(unittest.TestCase):
     """`check` run as pre-push runs it, in a repository of its own."""
 
