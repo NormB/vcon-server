@@ -67,7 +67,7 @@ mod users;
 pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
 pub use cache::CacheBounds;
 pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExamination, Unexamined};
-pub use key_life::KeyLife;
+pub use key_life::{EXPIRY_WARNING_DAYS, KeyLife};
 pub use keys::{KeyInfo, NewKey};
 pub use rekey::rekey_master;
 pub(crate) use rekey::{MasterStep, Moved, rekey_root};

@@ -108,9 +108,14 @@ could sign new checkpoints. See
 | A backup of the data directory | the same, until someone also has the master key of that time |
 | The master key alone | nothing without the data |
 | Both | everything they cover, as of when they were taken |
-| A tenant key | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise) |
-| An operator key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
-| The request log | method, route template, status and timing only |
+| A tenant's API key (bearer token) | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise). Not the tenant key of the diagram above, which no API key holds |
+| An operator's API key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
+| The request log | for each request, its method, route template, status and timing; no uuid, key, token or body. The MCP library logs two more things a client sends: the `Origin` of a request it refuses, at `WARN`, and the name and version an MCP client gives for itself (`clientInfo`), at `INFO` |
+| The TLS private key | the server's identity: with a place on the network, someone can pose as the server, and take the bearer tokens and the vCons clients send to it, until the certificate is replaced and revoked. It opens no stored data |
+| A `decryption.key_dir` private key | every encrypted (JWE) vCon of that tenant, wherever a copy of it is, stored here or not: it is the tenant's own key, so revoke it with whoever issued it |
+| The PostgreSQL catalog's credentials, or a dump of the database | sealed columns and HMACs, with times, holds, counts and random ids in the clear: no vCon, no uuid, and no key that opens one. The credentials also allow rows to be changed or deleted: an audit log's hash tree shows a change, and a lost row is a version lost |
+| The `audit.anchor.file` | the hashes of the server's checkpoints, nothing secret. Changed or deleted, it no longer catches a data directory put back from an older copy, until it is restored from its own copy |
+| The S3 secret key and the master key | still no vCon: each object's data key is wrapped in its tenant's catalog, in the data directory or the PostgreSQL catalog. With the catalogs too, everything they cover, as for "Both" |
 | The bucket of [S3 storage](@/docs/s3-storage.md) | sealed objects only, named by random ids: no vCon, no uuid, and no key that opens one |
 | The S3 secret key | the same objects, and the power to delete them: no vCon, but a deleted object is a version lost, so keep the key as a secret and give it access to one bucket |
 

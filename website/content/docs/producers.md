@@ -30,8 +30,14 @@ curl $URL/admin/tenants/$TENANT/keys \
 # 201 {"expires_at":"…","id":"…","token":"vcs_…"}
 ```
 
-The token is shown once. A producer that also reads back what it sent needs
-`read` too; one that replaces vCons as analysis arrives needs only `write`.
+The token is shown once, and the key expires 90 days after it is made
+unless the request asks otherwise (`expires_in_days`, from 1 to 365, or
+`no_expiry`); give the producer a new key before then, as
+[key expiry](@/docs/operations.md#key-expiry) shows. A producer that also
+reads back what it sent needs `read` too. One that replaces vCons as
+analysis arrives needs only `write` while it replaces with the `ETag` of its
+own last store or replace; to read the current version after a `412`, it
+needs `read` as well (see [updating a vCon](#updating-a-vcon)).
 
 ## Send
 
@@ -98,11 +104,18 @@ The OpenAPI description gives the body as the `Warnings` schema, and
 | `410` [`gone`](@/problems/gone.md) | this uuid was deleted | do not resend; a deleted uuid stays deleted |
 | `413` [`too-large`](@/problems/too-large.md) | over `limits.body`, or inflates past `limits.inflated` | send the recording by URL instead of inline |
 | `422` (format problems) | the body is not a vCon the server can store | fix the producer; resending will not help |
-| `401` / `403` | the key is wrong, revoked, or lacks `write` | fix the key |
-| `408` [`timeout`](@/problems/timeout.md), `503`, connection errors | the request may not have been carried out | retry with backoff: a retry of the same bytes is safe |
+| `401` [`unauthorized`](@/problems/unauthorized.md) / `403` [`forbidden`](@/problems/forbidden.md) | the key is wrong, revoked, or lacks `write` | fix the key |
+| `401` [`key-expired`](@/problems/key-expired.md) | the key is past its `expires_at` | give the producer a new key; an expired key is never taken again |
+| `429` [`rate-limited`](@/problems/rate-limited.md) | the key's or the tenant's request rate is spent; nothing ran | wait the `Retry-After` seconds (or `retry_after_ms` in the body), then send again |
+| `507` [`quota-exceeded`](@/problems/quota-exceeded.md) | the store would take the tenant past its storage quota; nothing was kept | stop sending; the tenant's administrator or an operator frees space or raises the quota |
+| `503` [`unavailable`](@/problems/unavailable.md) | the server cannot read what the request needs now, or the tenant is being removed | retry with backoff; a key of a removed tenant soon answers `401` |
+| `408` [`timeout`](@/problems/timeout.md), other `503`s, connection errors | the request may not have been carried out | retry with backoff: a retry of the same bytes is safe |
 
 Because the same bytes answer `200`, a producer can retry any request whose
-answer it did not see, without creating a duplicate.
+answer it did not see, without creating a duplicate. Retry with backoff:
+wait longer after each failure, up to a ceiling, with some random jitter,
+and on a `429` wait at least the `Retry-After` the answer gives. A `422`,
+a `409`, a `410` and a `507` are not helped by a retry.
 
 ## Keep recordings by URL
 
@@ -114,7 +127,9 @@ and a half minutes. Long calls belong in object storage, referenced by URL.
 
 ## Updating a vCon
 
-When analysis arrives after the call, read the current `ETag` and replace with
-`If-Match`. A `412` means someone else replaced it first: read again, merge,
-and retry. Signed and encrypted vCons are never replaced: send a new vCon
-instead.
+When analysis arrives after the call, replace the vCon with `PUT
+/vcons/{uuid}` and `If-Match` set to the `ETag` of the version it is based
+on: the one the producer's own store or last replace answered, which needs
+only `write`. A `412` means someone else replaced it first: read the current
+version and its `ETag` (this needs `read`), merge, and replace again.
+Signed and encrypted vCons are never replaced: send a new vCon instead.

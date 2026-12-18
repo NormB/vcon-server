@@ -599,7 +599,7 @@ To see whether browsers have reported anything, list the records on the
 server's host:
 
 ```sh
-vcon-server audit export --admin --config /etc/vcon-server/config.toml \
+sudo -u vcon vcon-server audit export --admin --config /etc/vcon-server/vcon-server.toml \
   | jq -c 'select(.action == "csp_report") | {at, status, count}'
 ```
 

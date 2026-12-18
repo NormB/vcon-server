@@ -454,6 +454,12 @@ async fn serve_opened(
         ROTATION_CHECK,
         move |_| warn_if_rotation_overdue(&watched, rotation_warn),
     ));
+    let expiring = tenants.clone();
+    jobs.push(Background::start(
+        "key expiry warning",
+        KEY_EXPIRY_CHECK,
+        move |_| warn_of_expiring_keys(&expiring),
+    ));
     jobs.extend(key_cache_job(&tenants));
     // With an operator listener each listener serves one kind of key;
     // without one, the one listener serves both.
@@ -1185,6 +1191,39 @@ fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
         }
         Ok(None) => {}
         Err(_) => tracing::warn!("the key rotation backlog could not be read"),
+    }
+}
+
+/// How often the server looks for keys that expire soon: at its start, then
+/// daily.
+const KEY_EXPIRY_CHECK: Duration = Duration::from_secs(86_400);
+
+/// Logs a warning for each key, not revoked, that expires within
+/// [`EXPIRY_WARNING_DAYS`](crate::tenants::EXPIRY_WARNING_DAYS): its id, its
+/// tenant (none for an operator key) and its expiry. A key's label is not
+/// logged, since its maker chose its words.
+fn warn_of_expiring_keys(tenants: &Tenants) {
+    match tenants.keys_expiring_soon() {
+        Ok(keys) => {
+            for key in keys {
+                let expires_at = key
+                    .expires_at
+                    .and_then(crate::clock::from_nanos)
+                    .and_then(|at| {
+                        at.format(&time::format_description::well_known::Rfc3339)
+                            .ok()
+                    })
+                    .unwrap_or_default();
+                let tenant = key.tenant.map(|t| t.to_string()).unwrap_or_default();
+                tracing::warn!(
+                    key = %key.id,
+                    tenant = %tenant,
+                    expires_at = %expires_at,
+                    "a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired"
+                );
+            }
+        }
+        Err(_) => tracing::warn!("the keys could not be read to find those that expire soon"),
     }
 }
 

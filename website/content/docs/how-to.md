@@ -106,19 +106,9 @@ shows. `scripts/docs_test.py` runs them. See
 - [Give operator keys their own listener](@/docs/operator-listener.md): a
   second address that serves operator keys only, so the address tenants
   use refuses them, with what to change in proxies and clients.
-- [Add users and memberships](@/docs/users-and-memberships.md): users made
-  on the host, roles in a tenant or the operator role, and each change in
-  the audit logs. No request is allowed by one yet.
-- [Roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md): the
-  scope each role gives, a membership's scopes, and the roles a tenant's
-  memberships may be given. No request is allowed by one yet.
 - [Administer a tenant with a key](@/docs/tenant-administration.md): a key
   with the scope `tenant_admin` reads and changes its tenant's settings,
   issues and revokes the tenant's keys, and lists its memberships.
-- [Set a listener's public origin for sessions](@/docs/session-origin.md):
-  the configuration key a listener needs before it serves a session, what
-  a request by session must carry, and each refusal. No sign-in method
-  starts a session yet.
 - [Bound the open tenants](@/docs/bound-open-tenants.md): close a
   tenant's Store unused for a while, or past a number of open tenants, so
   its keys leave memory; size the memory-lock limit, and see what a cap
@@ -133,3 +123,20 @@ shows. `scripts/docs_test.py` runs them. See
 - [MCP](@/docs/mcp.md), the reference: the endpoint, the stdio command, the
   gate each tool call passes, and every tool with its parameters and an
   example.
+
+## Preview: features no request uses yet
+
+These guides set up what sign-in will use. No sign-in method exists yet, so
+no request is allowed by a user, a membership or a session today. CI runs
+them as it runs the others.
+
+- [Add users and memberships](@/docs/users-and-memberships.md): users made
+  on the host, roles in a tenant or the operator role, and each change in
+  the audit logs. No request is allowed by one yet.
+- [Roles, scopes and a tenant's role cap](@/docs/roles-and-scopes.md): the
+  scope each role gives, a membership's scopes, and the roles a tenant's
+  memberships may be given. No request is allowed by one yet.
+- [Set a listener's public origin for sessions](@/docs/session-origin.md):
+  the configuration key a listener needs before it serves a session, what
+  a request by session must carry, and each refusal. No sign-in method
+  starts a session yet.

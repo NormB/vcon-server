@@ -42,6 +42,8 @@ below open each page's source in the repository.
 - [Command line](../website/content/docs/command-line.md): Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server.
 - [Configuration](../website/content/docs/configuration.md): Every key of the configuration file, its default, and why the default is what it is.
 - [Conformance vectors](../website/content/docs/conformance.md): The vCons that test a reader of the vCon core draft: valid ones it must take, invalid ones it must refuse, each citing the draft's section, and how vcon-server answers each.
+- [Glossary](../website/content/docs/glossary.md): The words these pages use with a meaning of their own: tenant, the two kinds of key, scope, role, operator, version, warning, hold and more, each with the page that says the rest.
+- [Troubleshooting](../website/content/docs/troubleshooting.md): Where to look when something fails: the server that does not start, the request that is refused, the problem type in the answer, the log, and each page's own list of what goes wrong and what to do.
 
 ## Operating
 

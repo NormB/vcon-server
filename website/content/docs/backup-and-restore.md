@@ -345,7 +345,8 @@ server stopped and `--apply`, and it erases each missing party again, as
 `POST /vcons/{uuid}/erase-party` would, recorded as `erase_party` with the
 actor `restore`:
 
-```text
+<!-- docs-test: skip the server runs again at this point of the page, and --apply needs it stopped (commands/restore_tests.rs covers the apply) -->
+```sh
 sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   --log /backup/vcon-server/before-restore.jsonl --apply --config $CONFIG
 ```

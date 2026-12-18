@@ -245,9 +245,10 @@ echo "$TENANT"
 ```
 
 Then make three keys. Each `key create` prints one JSON line, such as
-`{"id":"5b0c3f9a1d2e4f60","token":"vcs_5b0c3f9a1d2e4f60_…"}`. The commands
-below keep each token in a variable. The server shows a token this once
-and keeps only its hash, so store each one where its holder keeps secrets.
+`{"expires_at":"2027-03-18T03:44:36Z","id":"5b0c3f9a1d2e4f60","token":"vcs_5b0c3f9a1d2e4f60_…"}`.
+The commands below keep each token in a variable. The server shows a token
+this once and keeps only its hash, so store each one where its holder keeps
+secrets.
 
 - An **operator key** (scope `admin`) manages tenants and keys over the
   [admin routes](@/docs/http-api.md#admin). It never reaches a vCon.
@@ -271,6 +272,28 @@ sudo -u vcon vcon-server key list --config /etc/vcon-server/vcon-server.toml | j
 {"label":"recorder-1","scopes":["write"]}
 {"label":"monitor","scopes":["metrics"]}
 ```
+
+**Keys expire.** A key lives 90 days unless `key create` is given
+`--expires-days <n>` (1 to 365) or `--no-expiry`; the configuration's
+[`keys.no_expiry`](@/docs/configuration.md) can refuse keys with no expiry.
+From its `expires_at` on, every request with the key is refused with `401`
+[`key-expired`](@/problems/key-expired.md), so the recorder above stops
+storing on day 90 unless it has a new key by then. Each key's expiry:
+
+```sh
+sudo -u vcon vcon-server key list --config /etc/vcon-server/vcon-server.toml | jq -r '"\(.label) \(.expires_at)"'
+```
+
+```text
+ops <expiry>
+recorder-1 <expiry>
+monitor <expiry>
+```
+
+From 14 days before a key expires, the server logs a warning that names it
+once a day, and `GET /metrics` counts it in `vcon_keys_expiring_soon`.
+[Key expiry](@/docs/operations.md#key-expiry) shows how to replace a key
+before then.
 
 `key create` also runs while the server runs. Once the server runs, more
 tenants come from `POST /admin/tenants`, with the operator key. See the
@@ -421,6 +444,7 @@ in every guide that follows it:
 | `curl: (60) SSL certificate problem` | curl does not trust the server's certificate: `--cacert` is missing or names another certificate | Pass `--cacert /usr/local/share/vcon-server/ca.pem`, the copy [get a certificate](#get-a-certificate) installs |
 | `curl: (60) SSL: no alternative certificate subject name matches`, then the name | The URL names the server by a name its certificate does not hold | Use the name the certificate was made for |
 | `401`, [`unauthorized`](@/problems/unauthorized.md) | The request has no key, a token the server does not know, or a revoked key. A shell variable that should hold a token is empty when the command that made the key failed, or in a new shell | `echo "${#MONITOR}"` prints `64` for a token; make the key again if it does not |
+| `401`, [`key-expired`](@/problems/key-expired.md) | The key is past its `expires_at`, 90 days after it was made unless its maker chose otherwise | Make a new key and give it to the key's holder; see [key expiry](@/docs/operations.md#key-expiry) |
 | `403`, [`forbidden`](@/problems/forbidden.md) | The key lacks the scope the route needs | `GET /key` with that key shows its scopes; use a key that holds the scope ([tenants and keys](@/docs/tenants-and-keys.md)) |
 | `503`, [`unavailable`](@/problems/unavailable.md) | `server.sqlite` does not answer, or the key's tenant is being removed | See [operations](@/docs/operations.md) |
 | A `vcon-server` command stops with `memory cannot be locked` | The account that runs it has no memory-lock allowance | [Allow it to lock its memory](#allow-it-to-lock-its-memory) |

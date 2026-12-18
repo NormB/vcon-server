@@ -222,7 +222,7 @@ A listener that is full shows in two places:
   connection is waiting behind it. To list them:
 
   ```sh
-  vcon-server audit export --admin --config /etc/vcon-server/config.toml \
+  sudo -u vcon vcon-server audit export --admin --config /etc/vcon-server/vcon-server.toml \
     | jq -c 'select(.action == "listener_full") | {at, target, count}'
   ```
 
