@@ -518,9 +518,9 @@ anything deeper is read.
 | Signed layers in one body | `64` | JWS objects from the body to the unsigned vCon: `1` for a vCon signed once |
 | Arrays and objects open at once | `64` | in each JSON text read on its own: the body, each signed payload; the outer object counts as `1` |
 
-- **Signed layers.** The vCon core draft (section 5.2.3, Long Term Archiving
-  of Signed vCons) signs an archived vCon again, as the payload of a new JWS,
-  before each signing certificate expires, for archives kept "as long as 10
+- **Signed layers.** The vCon core draft (draft -05 section 6.2.3, Long Term
+  Archiving of Signed vCons) signs an archived vCon again, as the payload of
+  a new JWS, before each signing certificate expires, for archives kept "as long as 10
   years or more" with certificates that last "a few years at best". A
   signed vCon encrypted (a JWE) is not opened, so it adds no layer. `64`
   allows a new signature every year for 63 years. Of 51,642 vCons in the

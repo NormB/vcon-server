@@ -4,6 +4,7 @@
 // made through the admin API with the operator key the run was given, and
 // checks that the page broke no content-security rule and kept nothing in
 // the browser.
+import { randomBytes } from "node:crypto";
 import { test as base, expect } from "@playwright/test";
 
 const operator = process.env.VCON_OPERATOR_KEY;
@@ -77,10 +78,38 @@ export const nothingStored = {
   historyState: null,
 };
 
+/**
+ * A version 8 uuid, as draft -05 section 4.1.2 asks of a vCon: 48 bits of
+ * Unix time in milliseconds, the version and the variant. Where a producer
+ * puts 12 random bits and its host's hash, every bit is random here: a test
+ * makes several in one millisecond on one host.
+ */
+export function uuidV8() {
+  const b = randomBytes(16);
+  b.writeUIntBE(Date.now(), 0, 6);
+  b[6] = (b[6] & 0x0f) | 0x80;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /** A small unsigned vCon with this uuid and subject, as bytes. */
 export function vcon(uuid, subject) {
-  const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", subject, parties: [] };
+  const body = { vcon: "0.5.0", uuid, created_at: "2026-10-23T12:00:00Z", subject, parties: [] };
   return Buffer.from(JSON.stringify(body));
+}
+
+/**
+ * `body`, a vCon of 0.5.0, with the one Session Object draft -05 asks for
+ * when there is a dialog (section 4.1.10): every party and every dialog,
+ * from the first dialog's start. A body with sessions, or with no dialog,
+ * is returned as it is.
+ */
+export function withSession(body) {
+  const dialog = body.dialog ?? [];
+  if (dialog.length === 0 || body.sessions) return body;
+  const start = dialog.find((d) => d.start)?.start ?? body.created_at;
+  return { ...body, sessions: [{ start, parties: body.parties.map((_, i) => i), dialog: dialog.map((_, i) => i) }] };
 }
 
 /** Stores a vCon through the API with `token`, outside the page. */

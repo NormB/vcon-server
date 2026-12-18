@@ -2,14 +2,13 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 // The legal view's actions: hold, release and restore, each leaving the
 // same audit record as the same request made straight to the API.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, vcon, store, openView, auditLog, done } from "./fixtures.js";
+import { test, expect, signIn, vcon, store, openView, auditLog, done, uuidV8 } from "./fixtures.js";
 
 test("hold, release and restore leave the records the API leaves", async ({ page, request, tenant }) => {
   const writer = await tenant.key(["write", "delete"]);
   const legal = await tenant.key(["legal"]);
   const auditor = await tenant.key(["audit"]);
-  const [byConsole, byApi] = [randomUUID(), randomUUID()];
+  const [byConsole, byApi] = [uuidV8(), uuidV8()];
   for (const uuid of [byConsole, byApi]) {
     await store(request, writer, vcon(uuid, "a call"));
     const gone = await request.delete(`/vcons/${uuid}`, { headers: { Authorization: `Bearer ${writer}` } });
@@ -51,7 +50,7 @@ test("hold, release and restore leave the records the API leaves", async ({ page
 });
 
 test("a legal action the API refuses shows the problem as text", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "still live"));
   await signIn(page, await tenant.key(["legal"]));
   await openView(page, "legal");

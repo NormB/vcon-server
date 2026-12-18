@@ -204,21 +204,23 @@ Each of these is the ground the design stands on.
 ## What a party's data is
 
 The vCon core draft's party model decides what the server can attribute to
-a party. This page reads draft core-04, the syntax (`0.4.0`) the erasure
-works on, and that draft's own examples, which the `vcon` crate keeps as
-test fixtures (the redacted example is Appendix A.8, the amended one A.9).
-The crate's writer wrote that syntax up to vcon 0.4.27; from 0.5.0 it
-writes core-05's, where the members named below as `originator`,
-`party_history` and the transfer members are Session and Event Objects.
-A vCon is erased by the rules of the syntax it is stored in:
-[a vCon of 0.5.0](#a-vcon-of-0-5-0) has rules of its own, below.
+a party. The server and the `vcon` crate write draft core-05, the syntax
+`0.5.0`, and the crate keeps that draft's own examples as test fixtures
+(the redacted example is Appendix B.8, the amended one B.9). The design was
+first written for core-04, the syntax `0.4.0` that the crate's writer wrote
+up to vcon 0.4.27, where the members named below as `originator`,
+`party_history` and the transfer members are on the dialog; core-05 moves
+them to Session and Event Objects. A vCon is erased by the rules of the
+syntax it is stored in: [a vCon of 0.5.0](#a-vcon-of-0-5-0) has rules of
+its own, below, and the list and the first table here are those of a vCon
+of 0.4.0.
 
-- `parties` is an array of party objects. The members core-04 defines
-  (section 4.2) are `tel`, `sip`, `stir`, `mailto`, `name`,
-  `did`, `validation`, `gmlpos`, `civicaddress`, `uuid`, `type`, `org` and
-  `dept`. A producer may add members of its own, such as
+- `parties` is an array of party objects. The members both drafts define
+  (section 4.4 of core-05, 4.2 of core-04) are `tel`, `sip`, `stir`,
+  `mailto`, `name`, `did`, `validation`, `gmlpos`, `civicaddress`, `uuid`,
+  `type`, `org` and `dept`. A producer may add members of its own, such as
   [`voice_speaker`](@/docs/voice-signal.md).
-- Everything else points at a party by its **index in that array**: a
+- In a vCon of 0.4.0, everything else points at a party by its **index in that array**: a
   dialog's `parties` (one index, or an array with one entry per channel,
   an entry being an index, an array of indices mixed into the channel, or
   `null` for a channel with no party), its `originator`, `transferee`,
@@ -327,8 +329,9 @@ it can:
   `content_hash` of an erased dialog, but the file stays where it is. The
   answer lists the erased dialogs that had a `url`, so the operator can
   delete the files.
-- Another vCon that references this one (`amended`, `redacted`, `group`),
-  and another vCon of the same person.
+- Another vCon that references this one (`amended_from`, `redacted_from`;
+  `amended`, `redacted` and `group` in 0.4.0), and another vCon of the
+  same person.
 
 ## The unit of erasure
 
@@ -389,7 +392,8 @@ a new version under `If-Match`, and the purge, which destroys keys.
 1. **Check, in memory.** Read the current version. Refuse if it is signed
    or encrypted, if the uuid is under a legal hold, deleted or purged, if
    the version is not the one `If-Match` names, if the vCon has an
-   `amended` member, or if the body is not one JSON object. Find the
+   `amended_from` member (`amended` in a vCon of 0.4.0), or if the body is
+   not one JSON object. Find the
    party's parts by the table above, and refuse if a shared part exists and
    the request did not allow its erasure. The plaintext stays in the
    process's memory, which is locked against swap and kept out of core
@@ -484,41 +488,44 @@ replace, as after any replace. Versions are not edited; an erasure writes
 one and destroys others.
 
 **What the placeholder is.** The design uses only what the draft already
-has for redaction, as the `vcon` crate's writer renders it (core-04
-section 4.1.8 and Table 1; draft -05 renames the member `redacted_from`,
-in its section 4.1.8, and its table of dialog members is Table 5;
-[a vCon of 0.5.0](#a-vcon-of-0-5-0) says what the server writes into
-one):
+has for redaction, as the `vcon` crate's writer renders it (core-05
+section 4.1.8, `redacted_from`, and Table 5 for the members of a dialog;
+core-04 has the same as `redacted`, in its section 4.1.8 and Table 1):
 
 - the party object becomes `{}`, which is what the writer leaves when a
   party is removed, so no index moves;
 - an erased dialog keeps its type and its shape and loses its content;
   the writer accepts a dialog, analysis or attachment with no content only
-  in a vCon that has a `redacted` member (a dialog that keeps nothing but
-  its type is the one exception), and so the new version gets one:
-  `"redacted": {"type": "party-erasure"}`. The draft's Redacted Object may
-  have only its `type`, which the crate documents as "the less redacted
-  version is not available or does not exist". The design never names a
-  less redacted version, because there is none;
-- if the vCon already has a `redacted` member, it is kept as it is. If it
-  has an `amended` member, the writer refuses a vCon that has both, so the
-  erasure is refused with `erasure-unsupported`;
-- a vCon of 0.5.0 gets `"redacted_from": {"type": "party-erasure"}`, the
-  member core-05 has for the same thing, and one with `amended_from` is
+  in a vCon that has a `redacted_from` member (a dialog that keeps nothing
+  but its type is the one exception), and so the new version gets one:
+  `"redacted_from": {"type": "party-erasure"}`. The draft's
+  Redacted_from Object may have only its `type`, which the crate documents
+  as "the less redacted version is not available or does not exist". The
+  design never names a less redacted version, because there is none;
+- if the vCon already has a `redacted_from` member, it is kept as it is.
+  If it has an `amended_from` member, the writer refuses a vCon that has
+  both, so the erasure is refused with `erasure-unsupported`;
+- a vCon of 0.4.0 gets `"redacted": {"type": "party-erasure"}`, the
+  member core-04 has for the same thing, and one with `amended` is
   refused. The reader refuses `redacted` in a vCon of 0.5.0, so each
   version is marked in its own syntax.
 
 An example of the effect, for the erasure of party 0 of a vCon whose
-dialogs are a text message from party 0 and a recording of both, with
-`"shared": "erase"`. Before:
+dialogs are a text message from party 0 and a recording of both, in one
+session of both parties, with `"shared": "erase"`. Before:
 
 ```json
 {
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "parties": [
     {"tel": "+15555550100", "name": "Alice"},
     {"tel": "+15555550101", "name": "Bob"}
+  ],
+  "sessions": [
+    {"start": "2022-06-21T17:53:26.000+00:00", "parties": [0, 1],
+     "dialog": [0, 1]}
   ],
   "dialog": [
     {"type": "text", "start": "2022-06-21T17:53:26.000+00:00", "parties": 0,
@@ -526,23 +533,30 @@ dialogs are a text message from party 0 and a recording of both, with
     {"type": "recording", "start": "2022-06-21T17:53:30.000+00:00",
      "duration": 33.12, "parties": [0, 1], "mediatype": "audio/x-mp3",
      "url": "https://media.example.com/ab_call.mp3",
-     "content_hash": "sha512-..."}
+     "content_hash": "sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSbahNBmA_UbvbeNTb9IhDDJVrg"}
   ],
   "analysis": [],
   "attachments": []
 }
 ```
 
-After, as the design will write it, with each byte outside the erased spans
-and the added `redacted` member as it was:
+After, as the server writes it, with each byte outside the erased spans
+as it was, and the added `updated_at`, the time of the erasure, and
+`redacted_from`. The session keeps its members, which hold only indices
+and a time:
 
 ```json
 {
+  "vcon": "0.5.0",
   "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
   "created_at": "2022-06-21T13:53:00-04:00",
   "parties": [
     {},
     {"tel": "+15555550101", "name": "Bob"}
+  ],
+  "sessions": [
+    {"start": "2022-06-21T17:53:26.000+00:00", "parties": [0, 1],
+     "dialog": [0, 1]}
   ],
   "dialog": [
     {"type": "text", "start": "2022-06-21T17:53:26.000+00:00", "parties": 0,
@@ -552,13 +566,17 @@ and the added `redacted` member as it was:
   ],
   "analysis": [],
   "attachments": [],
-  "redacted": {"type": "party-erasure"}
+  "updated_at": "2026-11-05T04:03:02Z",
+  "redacted_from": {"type": "party-erasure"}
 }
 ```
 
+A vCon of 0.4.0 is erased the same way, without the session and
+`updated_at`, and is marked `"redacted": {"type": "party-erasure"}`.
+
 **What a reader sees.** The new version, as any version: a `GET` returns
 it. A reader sees `{}` where party 0 was, dialogs with their times and
-types and no content, and `redacted` naming `party-erasure`. It never sees
+types and no content, and `redacted_from` naming `party-erasure`. It never sees
 the erased content, because the older versions are gone and the new one
 never held it. The [masked view](@/docs/http-api.md#masked-view) will show
 the party as erased; its rule and its cases are one file the console and
@@ -826,7 +844,8 @@ What **remains** after an erasure, and is meant to:
   `disposition` and parties' indices, and the version's store time;
 - everything about other parties and about dialogs, analyses and
   attachments that were not erased;
-- the placeholder and the `redacted` member;
+- the placeholder and the `redacted_from` member (`redacted` in a vCon of
+  0.4.0);
 - the audit records of the fact, and the earlier records of the vCon's
   creation, replacements and reads, with the keys' ids and any `signer`
   they hold, and the consent record.
@@ -893,11 +912,11 @@ current version, [`under-hold`](@/problems/under-hold.md) (409),
 each with a page and a status, none repeating any part of the vCon:
 
 - `party-not-found` (404): the version has no party at that index;
-- `party-shared` (409): a dialog, analysis or attachment that the erasure
+- `party-shared` (409): a session, dialog, analysis or attachment that the erasure
   would touch is shared; the answer lists their indices and the request
   may be sent again with `"shared": "erase"`;
 - `erasure-unsupported` (422): the vCon is not one JSON object, or has an
-  `amended` member (`amended_from` in a vCon of 0.5.0).
+  `amended_from` member (`amended` in a vCon of 0.4.0).
 
 **MCP.** No tool, as no tool sets a consent record. The destruction of data
 is for a person who sent an HTTP request.
@@ -913,9 +932,9 @@ that no file has fails.
 | route | `POST /vcons/{uuid}/erase-party` | the request that erases one party's data from the current version |
 | action | `erase_party` | the audit action of that request |
 | problem | `party-not-found` | the version has no party at that index |
-| problem | `party-shared` | a shared dialog, analysis or attachment would be touched |
+| problem | `party-shared` | a shared session, dialog, analysis or attachment would be touched |
 | problem | `erasure-unsupported` | the vCon cannot be rewritten: it is amended, or not an object |
-| type | `party-erasure` | the `type` of the `redacted` member the new version carries (`redacted_from` in a vCon of 0.5.0) |
+| type | `party-erasure` | the `type` of the `redacted_from` member the new version carries (`redacted` in a vCon of 0.4.0) |
 
 ## What changes in the formats
 
@@ -964,7 +983,8 @@ the tests must fail for each.
   refusal is a case: signed, encrypted, amended, not an object, duplicate
   members, a shared part without `"shared": "erase"`.
 - **The conformance of the shape.** The shapes of `{}`, of an erased
-  dialog and of the `redacted` member are compared with what
+  dialog and of the `redacted_from` member (`redacted` in 0.4.0) are
+  compared with what
   `vcon::write` makes for the same removals.
 - **The store, with the hooks it has.** The store's tests can stop a write
   between its first transaction and its object and between the work done
@@ -1064,8 +1084,9 @@ For the owner, and for the outside review.
 8. **Files at a `url`.** The server drops the `url` and cannot touch the
    file. Should an erasure of a dialog that had a `url` be refused unless
    the request acknowledges it?
-9. **References to other vCons.** `amended`, `redacted` and `group` name
-   other vCons that may hold the same party. Should the answer list them?
+9. **References to other vCons.** `amended_from` and `redacted_from`
+   (`amended`, `redacted` and `group` in 0.4.0) name other vCons that may
+   hold the same party. Should the answer list them?
 10. **Residuals in records.** The signer's `kid` in the record of a store,
     and the consent record's `granted_by`, can name a person. The design
     leaves both. Is a rule for the producers enough?
@@ -1078,8 +1099,9 @@ For the owner, and for the outside review.
 12. **The draft.** This page read the redaction rules through the `vcon`
     crate's writer and the draft's examples, not through the draft's text;
     the crate's party members do not include a `timezone`. A reader who has
-    the text should check section 4.1.8, Table 1 and the rule that a vCon
-    with `redacted` may be without content.
+    the text should check section 4.1.8 of core-05 (`redacted_from`; core-04
+    section 4.1.8 and Table 1 for `redacted`), Table 5, and the rule that a
+    vCon with `redacted_from` may be without content.
 13. **Bytes outside the spans.** The design edits the text of the body.
     The outside review should say whether that is worth the extra
     scanner over reading and writing the object again.

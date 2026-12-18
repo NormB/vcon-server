@@ -4,8 +4,7 @@
 // for want of a purpose asks the operator for one and goes again with it,
 // each refusal is shown as a reason, and a vCon's consent record can be
 // shown beside it.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, store, vcon, openView } from "./fixtures.js";
+import { test, expect, signIn, store, vcon, openView, uuidV8 } from "./fixtures.js";
 
 /** Turns `consent_required` on for the tenant, through its administrator's key. */
 async function requireConsent(request, tenant) {
@@ -27,7 +26,7 @@ async function consent(request, tenant, uuid, record) {
 
 /** A vCon in a tenant that requires consent, with `record` unless it is null. */
 async function ready(request, tenant, record) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));
   if (record !== null) {
     await consent(request, tenant, uuid, record);
@@ -153,7 +152,7 @@ test("the purpose is forgotten at sign-out", async ({ page, request, tenant }) =
 });
 
 test("a tenant that does not require consent is never asked for a purpose", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
@@ -176,9 +175,9 @@ test("the consent record is shown beside the vCon when asked for", async ({ page
 });
 
 test("a vCon with no consent record says so, and a revoked record is shown as revoked", async ({ page, request, tenant }) => {
-  const bare = randomUUID();
+  const bare = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(bare, "a call"));
-  const revoked = randomUUID();
+  const revoked = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(revoked, "a call"));
   await consent(request, tenant, revoked, FULL);
   const gone = await request.delete(`/vcons/${revoked}/consent`, {

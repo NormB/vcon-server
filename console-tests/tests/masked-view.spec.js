@@ -7,8 +7,7 @@
 // `legal_read_masked`; Reveal stays `?reveal=<part>` and Download the
 // plain read.
 import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, store, openView, auditLog, inline, wav } from "./fixtures.js";
+import { test, expect, signIn, store, openView, auditLog, inline, wav, withSession, uuidV8 } from "./fixtures.js";
 
 /** The cases the server's rule is tested against (src/masked.rs). */
 const MASKED_CASES = JSON.parse(
@@ -20,9 +19,9 @@ const HIDDEN = ["Alice", "Bob Example", "Billing question", "5555550123", "bob@"
 
 /** An unsigned vCon with two parties and one text dialog, as an object. */
 function call(uuid, extra = {}) {
-  return {
+  return withSession({
     uuid,
-    vcon: "0.4.0",
+    vcon: "0.5.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [
@@ -31,7 +30,7 @@ function call(uuid, extra = {}) {
     ],
     dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
     ...extra,
-  };
+  });
 }
 
 /** Stores `vcon` with a new write key; its tag. */
@@ -147,7 +146,7 @@ async function answerMasked(page, summary, status = 200, type = "application/jso
 // Success.
 
 test("opening a vCon asks the server for its masked view", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["read"]));
@@ -157,7 +156,7 @@ test("opening a vCon asks the server for its masked view", async ({ page, reques
 });
 
 test("the browser receives none of the vCon's content when it opens one", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["read"]));
@@ -172,7 +171,7 @@ test("the browser receives none of the vCon's content when it opens one", async 
 });
 
 test("an opened vCon is recorded as read_masked and a reveal as the reveal", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
@@ -182,7 +181,7 @@ test("an opened vCon is recorded as read_masked and a reveal as the reveal", asy
 });
 
 test("the Legal view finds a vCon by its masked view, recorded as legal_read_masked", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["legal"]));
@@ -194,7 +193,7 @@ test("the Legal view finds a vCon by its masked view, recorded as legal_read_mas
 });
 
 test("a kept version opens by its masked view", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["legal"]));
@@ -212,7 +211,7 @@ test("a kept version opens by its masked view", async ({ page, request, tenant }
 });
 
 test("a deleted vCon found in the Legal view says so, masked", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   await request.delete(`/vcons/${uuid}`, { headers: { Authorization: `Bearer ${await tenant.key(["delete"])}` } });
   await signIn(page, await tenant.key(["legal"]));
@@ -223,7 +222,7 @@ test("a deleted vCon found in the Legal view says so, masked", async ({ page, re
 });
 
 test("a dialog with a recording the server lists has a Play button", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid, { dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0], mediatype: "text/plain", encoding: "none", body: "hi" }, inline(wav())] }));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
@@ -232,7 +231,7 @@ test("a dialog with a recording the server lists has a Play button", async ({ pa
 });
 
 test("the version shown is the one the masked view's tag names", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const tag = await stored(request, tenant, call(uuid));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
@@ -247,7 +246,7 @@ test.describe("the console shows each case of the server's rule as the server an
     test(`shown case: ${name}`, async ({ page, tenant }) => {
       await answerMasked(page, summary);
       await signIn(page, await tenant.key(["read"]));
-      await openByUuid(page, randomUUID());
+      await openByUuid(page, uuidV8());
       const list = page.locator("#vcon-summary");
       await expect(list.locator("dt").first()).toHaveText("Form");
       expect(await shownRows(list)).toEqual(rows(summary));
@@ -261,13 +260,13 @@ test.describe("the console shows each case of the server's rule as the server an
 
 test("a vCon the tenant does not hold is refused and nothing is shown", async ({ page, tenant }) => {
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   await expect(page.locator("#vcon-message")).toContainText("(404)");
   await expect(page.locator("#vcon")).toBeHidden();
 });
 
 test("a deleted vCon's masked view is refused in the vCons view", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   await request.delete(`/vcons/${uuid}`, { headers: { Authorization: `Bearer ${await tenant.key(["delete"])}` } });
   await signIn(page, await tenant.key(["read"]));
@@ -278,7 +277,7 @@ test("a deleted vCon's masked view is refused in the vCons view", async ({ page,
 
 test("a uuid the Legal view cannot find is refused and nothing is shown", async ({ page, tenant }) => {
   await signIn(page, await tenant.key(["legal"]));
-  await find(page, randomUUID());
+  await find(page, uuidV8());
   await expect(page.locator("#legal-message")).toContainText("(404)");
   await expect(page.locator("#legal-vcon")).toBeHidden();
 });
@@ -294,7 +293,7 @@ test("a masked view that is not JSON is told and nothing is shown", async ({ pag
   const errors = thrown(page);
   await answerMasked(page, "not JSON");
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   await expect(page.locator("#vcon-message")).toHaveText(
     "The server's masked view of this vCon could not be read. Open it again; if this repeats, tell the server's operator.",
   );
@@ -306,14 +305,14 @@ test("a masked view without the summary's fields is told and nothing is shown", 
   const errors = thrown(page);
   await answerMasked(page, { form: "unsigned" });
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   await expect(page.locator("#vcon-message")).toContainText("could not be read");
   await expect(page.locator("#vcon")).toBeHidden();
   expect(errors).toEqual([]);
 });
 
 test("a masked view the Legal view cannot read is told and nothing is shown", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const errors = thrown(page);
   await answerMasked(page, "[]");
@@ -325,7 +324,7 @@ test("a masked view the Legal view cannot read is told and nothing is shown", as
 });
 
 test("a key without read cannot open a vCon from the uuid form", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   await signIn(page, await tenant.key(["delete"]));
   await openView(page, "vcons");
@@ -333,7 +332,7 @@ test("a key without read cannot open a vCon from the uuid form", async ({ page, 
 });
 
 test("a recording the server does not list has no Play button", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid, { dialog: [inline(wav(), "video/mp4")] }));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);
@@ -344,7 +343,7 @@ test("a recording the server does not list has no Play button", async ({ page, r
 // Edge.
 
 test("Reveal reads the part and Download the whole vCon", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["read"]));
@@ -360,7 +359,7 @@ test("Reveal reads the part and Download the whole vCon", async ({ page, request
 });
 
 test("a Legal reveal and Download read the version, not the masked view", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["legal"]));
@@ -378,7 +377,7 @@ test("text in a summary is shown as text, never as markup", async ({ page, tenan
   summary.signature.kid = '<img src="x" id="injected">';
   await answerMasked(page, summary);
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   await expect(page.locator("#vcon-summary")).toContainText('<img src="x" id="injected">');
   await expect(page.locator("#injected")).toHaveCount(0);
 });
@@ -390,7 +389,7 @@ test("a summary from an older server without sessions and events shows neither",
   }
   await answerMasked(page, summary);
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   const list = page.locator("#vcon-summary");
   await expect(list).toContainText("Party 1");
   const terms = await list.locator("dt").allTextContents();
@@ -400,7 +399,7 @@ test("a summary from an older server without sessions and events shows neither",
 });
 
 test("a stored vCon of 0.5.0 shows its sessions and events, and never a button or a session id", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const vcon = {
     vcon: "0.5.0",
     uuid,
@@ -437,14 +436,14 @@ test("a summary from an older server without recordings shows no Play button", a
   delete summary.recordings;
   await answerMasked(page, summary);
   await signIn(page, await tenant.key(["read"]));
-  await openByUuid(page, randomUUID());
+  await openByUuid(page, uuidV8());
   await expect(page.locator("#vcon-summary")).toContainText("Party 1");
   await expect(page.locator("#vcon-recordings button")).toHaveCount(0);
 });
 
 test("opening a second vCon replaces the first one's summary and buttons", async ({ page, request, tenant }) => {
-  const first = randomUUID();
-  const second = randomUUID();
+  const first = uuidV8();
+  const second = uuidV8();
   await stored(request, tenant, call(first, { dialog: [inline(wav())] }));
   await stored(request, tenant, call(second));
   await signIn(page, await tenant.key(["read"]));
@@ -460,7 +459,7 @@ test("opening a second vCon replaces the first one's summary and buttons", async
 
 test("a gzipped vCon is opened by the same masked view", async ({ page, request, tenant }) => {
   const { gzipSync } = await import("node:zlib");
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), gzipSync(Buffer.from(JSON.stringify(call(uuid)))), "application/vcon+gzip");
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["read"]));
@@ -470,7 +469,7 @@ test("a gzipped vCon is opened by the same masked view", async ({ page, request,
 });
 
 test("a uuid with spaces around it is opened by its masked view", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid));
   const seen = watched(page, uuid);
   await signIn(page, await tenant.key(["read"]));
@@ -480,7 +479,7 @@ test("a uuid with spaces around it is opened by its masked view", async ({ page,
 });
 
 test("the Play button of a listed recording plays it after a reveal of audio", async ({ page, request, tenant, context }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await stored(request, tenant, call(uuid, { dialog: [inline(wav())] }));
   await signIn(page, await tenant.key(["read"]));
   await openByUuid(page, uuid);

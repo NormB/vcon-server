@@ -1559,7 +1559,7 @@
       "post": {
         "operationId": "eraseParty",
         "summary": "Erase one party's data from the current version",
-        "description": "Needs a key with the delete scope. Writes a new version of the vCon in which the named party's parts are a placeholder (the party becomes {}, its dialogs, analyses and attachments keep their shape and lose their content, and the vCon gains a redacted member of type party-erasure), and in the same commit destroys every older version with its data key. If-Match must name the current version. A signed or encrypted vCon, a vCon with an amended member and a vCon under a legal hold are refused. A part shared with another party is refused unless the body says \"shared\": \"erase\". The answer holds indices and counts only. Erasing a party that is already erased writes nothing and answers with the current version. Recorded as erase_party, with the target the uuid, a slash and the party index, and as a purge for each version destroyed.",
+        "description": "Needs a key with the delete scope. Writes a new version of the vCon in which the named party's parts are a placeholder (the party becomes {}, its sessions, dialogs, analyses and attachments keep their shape and lose their content, events that hold more than indices and a time are removed, and the vCon gains a redacted_from member of type party-erasure and an updated_at of the erasure time; a vCon of 0.4.0 gains a redacted member instead and keeps its updated_at), and in the same commit destroys every older version with its data key. If-Match must name the current version. A signed or encrypted vCon, a vCon with an amended_from member (amended in a vCon of 0.4.0) and a vCon under a legal hold are refused. A part shared with another party is refused unless the body says \"shared\": \"erase\". The answer holds indices and counts only. Erasing a party that is already erased writes nothing and answers with the current version. Recorded as erase_party, with the target the uuid, a slash and the party index, and as a purge for each version destroyed.",
         "security": [
           {
             "bearer": []
@@ -1650,7 +1650,7 @@
             }
           },
           "409": {
-            "description": "Conflict: immutable (a signed or encrypted vCon), under-hold (a legal hold), or party-shared (a dialog, analysis or attachment shared with another party; the problem's shared member lists their indices)",
+            "description": "Conflict: immutable (a signed or encrypted vCon), under-hold (a legal hold), or party-shared (a session, dialog, analysis or attachment shared with another party; the problem's shared member lists their indices)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1690,7 +1690,7 @@
             }
           },
           "422": {
-            "description": "The body is refused: invalid-body, or erasure-unsupported (the vCon has an amended member or is not one JSON object)",
+            "description": "The body is refused: invalid-body, or erasure-unsupported (the vCon has an amended_from member, amended in a vCon of 0.4.0, or is not one JSON object)",
             "content": {
               "application/problem+json": {
                 "schema": {

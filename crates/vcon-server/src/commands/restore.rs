@@ -508,7 +508,7 @@ fn refusal(error: &EraseError) -> String {
             shared.dialog, shared.sessions, shared.events, shared.analysis, shared.attachments
         ),
         EraseError::Unsupported => "the vCon cannot be rewritten: it is not one JSON object, or \
-                                    it has an amended member"
+                                    it has an amended_from member (amended in a vCon of 0.4.0)"
             .to_owned(),
         EraseError::NotTheParty => "the party at the index is not the one the record's \
                                     fingerprint names"

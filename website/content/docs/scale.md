@@ -16,6 +16,12 @@ job's `scale-t0` artifact, and the run on a release's commit is published
 here, named for the release. The [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
 names what is left: 10 million and 100 million vCons.
 
+Each synthetic vCon is one a draft -05 producer writes: `"vcon":"0.5.0"`,
+a version 8 uuid, two parties, one text dialog and the session that lists
+it, so a store draws no warning. The runs below were made before the
+harness did so: their vCons said 0.4.0, with a version 4 uuid and no
+session.
+
 ## Results
 
 | Run | Machine | vCons | Clients | Stores a second | Read p50 | Read p99 | Read p99.9 | Errors | Bytes per vCon | Peak server memory | Commit |
