@@ -358,12 +358,13 @@ jobs:
         # (tests/formats.rs holds this line).
         # On 2026-11-20 this step stopped reporting and ran out the job's 45
         # minutes, and its log was lost (backlog CI-PG16-JOB-LOST). So it is
-        # ended before the job (the longest of 30 green runs took 1088 s,
-        # 2026-11-26), and scripts/ci_sampler.py logs the host's memory and
+        # ended before the job (the longest green run since the tests copy a
+        # schema built once took 514 s, 2026-12-18; before, 1088-1800 s), and
+        # scripts/ci_sampler.py logs the host's memory and
         # the servers' resident and locked memory every 30 s, into the job
         # log and into a file the next step uploads
         # (scripts/test_ci_step_bounds.py holds both).
-        timeout-minutes: 30
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           python3 -I scripts/ci_sampler.py "$RUNNER_TEMP/memory-samples.log" &
