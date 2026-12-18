@@ -88,8 +88,16 @@ impl World {
 
     /// `check`'s result and the lines it printed.
     fn check(&self) -> (Result<(), CommandError>, Vec<serde_json::Value>) {
+        self.check_on(None)
+    }
+
+    /// [`World::check`] with the catalog database's `catalog_problem`.
+    fn check_on(
+        &self,
+        catalog_problem: Option<&str>,
+    ) -> (Result<(), CommandError>, Vec<serde_json::Value>) {
         let mut out = Vec::new();
-        let found = check(&self.config, &self.tenants(), &mut out);
+        let found = check(&self.config, &self.tenants(), catalog_problem, &mut out);
         let lines = String::from_utf8(out)
             .expect("text")
             .lines()
@@ -107,6 +115,34 @@ fn stalled(w: &World) -> OffsetDateTime {
 }
 
 // Success.
+
+#[test]
+fn an_unsupported_postgresql_release_is_one_problem_in_the_summary() {
+    let w = world();
+    let (found, lines) = w.check_on(Some("PostgreSQL 16 is not supported; 18 is"));
+    assert!(
+        matches!(found, Err(CommandError::CheckFound(1))),
+        "the release is counted as a problem: {found:?}"
+    );
+    let summary = lines.last().expect("a summary line");
+    assert_eq!(
+        summary["catalog_problem"],
+        serde_json::json!("PostgreSQL 16 is not supported; 18 is"),
+        "the summary names it: {summary}"
+    );
+    assert_eq!(summary["problems"], 1, "and counts it: {summary}");
+}
+
+#[test]
+fn a_supported_catalog_has_a_null_catalog_problem() {
+    let (found, lines) = world().check();
+    assert!(found.is_ok(), "no problem: {found:?} {lines:?}");
+    assert_eq!(
+        lines.last().expect("a summary line")["catalog_problem"],
+        serde_json::Value::Null,
+        "null, not missing or empty"
+    );
+}
 
 #[test]
 fn a_vcon_the_registry_deleted_just_now_is_no_problem_whatever_the_host_says() {

@@ -25,7 +25,7 @@ release, sets it up as [getting started](@/docs/getting-started.md) does,
 upgrades it to the server built from the change, and goes back again.
 Each week a second CI job runs every release from 0.4.0 on: it stores
 vCons with that release, on the data directory and, from 0.4.6, on
-PostgreSQL 16 and 18, upgrades them to the next release, and starts the
+PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 

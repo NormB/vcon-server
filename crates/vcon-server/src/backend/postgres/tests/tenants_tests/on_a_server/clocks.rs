@@ -1415,7 +1415,7 @@ fn check_at(
     let other = w.beside_at(at);
     other.1.step_clock(steps);
     let mut out = Vec::new();
-    let found = crate::commands::check(&config, &other.1, &mut out);
+    let found = crate::commands::check(&config, &other.1, None, &mut out);
     stop(other);
     let lines = String::from_utf8(out)
         .expect("text")

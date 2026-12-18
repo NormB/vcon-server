@@ -20,8 +20,8 @@ release list and to the downgrade sentences of
 website/content/docs/upgrading.md.
 
 `run` does, for each release R of the window and the catalog CATALOG
-(`sqlite`, the data directory; or `postgres-16` / `postgres-18`, the
-catalogs in that PostgreSQL major with the objects in a RustFS bucket, for
+(`sqlite`, the data directory; or `postgres-18`, the catalogs in
+PostgreSQL 18 with the objects in a RustFS bucket, for
 the releases from 0.4.6, the first with the `postgres` feature):
 
 1. R's pinned binary (scripts/make-format-fixtures.py's containers and
@@ -77,10 +77,9 @@ def _load(name, file):
 
 fixtures = _load("make_format_fixtures", "make-format-fixtures.py")
 
-# The PostgreSQL images of CI's backends-postgres job, by catalog name.
+# The PostgreSQL image of CI's backends-postgres job, by catalog name.
 PG_IMAGES = {
-    "postgres-16": fixtures.PG_IMAGE,
-    "postgres-18": "postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5",
+    "postgres-18": fixtures.PG_IMAGE,
 }
 CATALOGS = ("sqlite", *PG_IMAGES)
 HEAD = "head"

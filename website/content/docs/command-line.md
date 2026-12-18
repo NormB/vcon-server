@@ -262,7 +262,9 @@ The summary gives `tenants`, the number of tenants;
 `oldest_removal_awaiting_master_rotation`, the tenants removed since the
 master key was last rotated, and since when; `master_key_wraps`, the wraps
 counted against the master key, and `master_key_problem`, the problem of a
-master key with 2^31 or more of them (`null` below); and the total
+master key with 2^31 or more of them (`null` below); `catalog_problem`,
+with the catalogs in PostgreSQL on a release before 18, such as
+`PostgreSQL 16 is not supported; 18 is` (`null` otherwise); and the total
 `problems`. A problem is damage, a catalog that does not open (under its
 tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,

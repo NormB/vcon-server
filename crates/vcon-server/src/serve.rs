@@ -236,6 +236,9 @@ pub(crate) async fn run_opened(
 ) -> Result<(), ServeError> {
     if let Some(server) = catalogs.server() {
         tracing::info!(catalog = %server, "the catalogs are in PostgreSQL");
+        if let Some(problem) = catalogs.server_problem() {
+            tracing::warn!(catalog = %server, "{problem}");
+        }
     }
     let served = serve_opened(config, tenants, shutdown).await;
     blocking(move || catalogs.give_up_locks()).await;

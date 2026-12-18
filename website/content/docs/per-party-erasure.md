@@ -801,7 +801,7 @@ What is true, then:
   of the PostgreSQL catalog is a backup
   ([catalogs in PostgreSQL](@/docs/postgres-catalog.md)). The same two
   choices apply. On PostgreSQL the deleted rows leave the table files when
-  the server runs `VACUUM` (with the grant on PostgreSQL 17 and later) or
+  the server runs `VACUUM` (with the `MAINTAIN` grant of schema version 7) or
   autovacuum does.
 
 **How the operator proves an erasure.** The server can show: the

@@ -280,9 +280,10 @@ tree_bytes = release_list.tree_bytes
 # from 0.4.6 on (release_list.PG_FIRST).
 PG_RELEASES = release_list.postgres_releases(RELEASES)
 
-# The images of CI's backends-postgres job: PostgreSQL 16.15, the oldest
-# major CI runs, so its pg_dump loads into each newer one; RustFS 1.0.4.
-PG_IMAGE = "postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36"
+# The images of CI's backends-postgres job: PostgreSQL 18.6, the one major
+# supported; RustFS 1.0.4. The dumps of 0.4.6 to 0.6.0 were taken on
+# PostgreSQL 16.15 and load into 18 as they are.
+PG_IMAGE = "postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5"
 RUSTFS_IMAGE = "rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2"
 
 PG_SERVER = ROOT / "scripts" / "pg-test-server.sh"

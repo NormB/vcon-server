@@ -698,7 +698,7 @@ once, for every entry here:
   locks in the database, as they hold the data directory's lock files. The
   claim of the bucket prefix is a row of the database. The store's
   conformance suite passes on
-  PostgreSQL 16 and 18, and CI starts a server on each, stores and reads
+  PostgreSQL 18, and CI starts a server on it, stores and reads
   through it, restarts it, and runs the key rotation with the binary.
 - **Several servers on one database**, from 0.4.18. Servers of one release,
   each with a data directory of its own, share the servers' lock and serve
@@ -746,7 +746,7 @@ release holds yet. Release 0.6.0 does not have these:
   with `BYPASSRLS`, a role that can change the schema and a schema of any
   other version than the binary's; in release 0.4.5 it then stops, and from
   0.4.6 on it serves (see [the PostgreSQL catalog preview](#the-postgresql-catalog-preview)). `vcon-server migrate` makes the schema, with every
-  table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 16 and 18 in CI, and its how-to against Debian 13's PostgreSQL 17. See
+  table under row-level security that gives a query with no tenant no row and refuses it at the first row it examines. Its tests run against PostgreSQL 18 in CI, and its how-to against PostgreSQL 18 on Debian 13, from the PostgreSQL project's apt repository. See
   [keep the catalogs in PostgreSQL](@/docs/postgres-catalog.md).
 - **Draft -05 of the vCon core.** The server and the `vcon` crate were
   written to draft -04. From 0.5.0, the writer writes the

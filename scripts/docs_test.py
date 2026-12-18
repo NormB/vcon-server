@@ -350,12 +350,12 @@ PINNED_IMAGES = (
     "debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2",
     "fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e",
     "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
-    "ghcr.io/normb/vcon-server/ci-docs-debian@sha256:e0740865e53fee518970601806d79d793a6ac55093304a5184403d3e9071f09c",
+    "ghcr.io/normb/vcon-server/ci-docs-debian@sha256:b2ed4ed9a0bd8a93e68c25d1551344d8bf11fa691f5b54f284310eef8c2d77b8",
     "ghcr.io/normb/vcon-server/ci-docs-fedora@sha256:641aaa5cd858196d1716598de60fd0b406c00a63a5be33d71347f42d5270b742",
-    "ghcr.io/normb/vcon-server/ci-docs-systemd@sha256:f8ff66857a8118de6d13316c1b56caf53df93462c36eade784f0544802554521",
-    "ghcr.io/normb/vcon-server/ci-docs-acme@sha256:93356dc1ef18a9507cd1bd0553b629fecdec47921d8a5ffb934f03972efe6196",
-    "ghcr.io/normb/vcon-server/ci-docs-postgres@sha256:e359545f88cc891ba46c1e996f4a2cb364706ab522c08aa3fa35464358d19efe",
-    "ghcr.io/normb/vcon-server/ci-docs-sipnab@sha256:41066aa663e573959de9cdf3256c19648aaef6f4d44d98a5bc106d987f49fd21",
+    "ghcr.io/normb/vcon-server/ci-docs-systemd@sha256:747be60d1837c279b98d7d8e8454b6c1b1fe8ab352b3a11551044d0376c2b54e",
+    "ghcr.io/normb/vcon-server/ci-docs-acme@sha256:048c0d6f1b1a36007c64e2581ce20d5479b48bfee5290e72c83c12c94e2c6525",
+    "ghcr.io/normb/vcon-server/ci-docs-postgres@sha256:6a7af876242a6c60afd73fc47406e761118f7b3ffcc55d84199faf1855384c77",
+    "ghcr.io/normb/vcon-server/ci-docs-sipnab@sha256:1d111b432879fb0c19771344417eb9fafe12cc4128717f0355e3c272e0192ce5",
 )
 IMAGES = dict(ref.split("@", 1) for ref in PINNED_IMAGES)
 

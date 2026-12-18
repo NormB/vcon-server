@@ -31,7 +31,7 @@ fn version_7_grants_the_vacuum_privilege_only_where_the_server_has_it() {
     let text = MIGRATIONS[THIS];
     assert!(
         text.contains("IF current_setting('server_version_num')::integer >= 170000 THEN"),
-        "PostgreSQL 16 has no MAINTAIN privilege"
+        "the grant needs PostgreSQL 17 or later, and a database migrated on an older server skipped it"
     );
     assert!(
         text.contains("'GRANT MAINTAIN ON vcon.version, vcon.vcon, vcon.tombstone TO vcon_app'"),
@@ -229,34 +229,26 @@ mod on_a_server {
     }
 
     #[tokio::test]
-    async fn the_application_role_may_vacuum_the_purged_tables_from_postgresql_17() {
+    async fn the_application_role_may_vacuum_the_purged_tables() {
         let db = Db::migrated().await;
         let admin = db.admin().await;
-        let from_17 = value(
-            &admin,
-            "SELECT current_setting('server_version_num')::int >= 170000",
-        )
-        .await
-            == "t";
-        if from_17 {
-            assert_eq!(
-                value(
-                    &admin,
-                    "SELECT string_agg(c.relname, ' ' ORDER BY c.relname) FROM pg_class c \
-                     JOIN pg_namespace n ON n.oid = c.relnamespace \
-                     WHERE n.nspname = 'vcon' AND c.relkind = 'r' \
-                       AND has_table_privilege('vcon_app', c.oid, 'MAINTAIN')"
-                )
-                .await,
-                "tombstone vcon version",
-                "the three tables a purge deletes from, and no other"
-            );
-        }
+        assert_eq!(
+            value(
+                &admin,
+                "SELECT string_agg(c.relname, ' ' ORDER BY c.relname) FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = 'vcon' AND c.relkind = 'r' \
+                   AND has_table_privilege('vcon_app', c.oid, 'MAINTAIN')"
+            )
+            .await,
+            "tombstone vcon version",
+            "the three tables a purge deletes from, and no other"
+        );
         db.app()
             .await
             .batch_execute("VACUUM vcon.version, vcon.vcon, vcon.tombstone")
             .await
-            .expect("VACUUM by the application role is no error on any version");
+            .expect("VACUUM by the application role is no error");
     }
 
     // What must be refused.

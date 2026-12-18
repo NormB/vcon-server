@@ -2134,7 +2134,8 @@ fn a_macro_line_without_a_quoted_release_is_skipped() {
 // ---- The PostgreSQL deployments. ----
 //
 // Each directory under tests/data/formats-postgres/<release>/ was written
-// by that release's binary with its catalogs in PostgreSQL 16 and its
+// by that release's binary with its catalogs in PostgreSQL (16.15 for
+// 0.4.6 to 0.6.0, whose dumps load into 18 as they are; 18 since) and its
 // objects in a RustFS bucket (scripts/make-format-fixtures.py --postgres):
 // `dump.sql` (pg_dump of the database), `bucket/` (every object the bucket
 // held, by its key: the versions packed into Parquet files by a pack run,
@@ -2769,7 +2770,7 @@ fn ci_runs_the_postgres_modules_of_this_file() {
     let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("ci.yml");
     assert!(
         ci_runs_postgres_modules_of(&ci, "formats"),
-        "backends-postgres runs `--test formats` with the \"postgres::\" filter, on PostgreSQL 16 and 18"
+        "backends-postgres runs `--test formats` with the \"postgres::\" filter, on PostgreSQL 18"
     );
 }
 

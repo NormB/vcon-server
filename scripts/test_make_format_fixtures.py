@@ -293,9 +293,8 @@ class PostgresReleases(unittest.TestCase):
         for release in mff.PG_RELEASES:
             self.assertIn(release, mff.RELEASES, release)
 
-    def test_the_postgres_image_is_the_oldest_one_ci_runs(self):
-        # pg_dump of the oldest major loads into every newer one.
-        self.assertIn(f"image: {mff.PG_IMAGE} # 16.15-alpine", CI, "the 16.15 pin of backends-postgres")
+    def test_the_postgres_image_is_the_one_ci_runs(self):
+        self.assertIn(f"image: {mff.PG_IMAGE} # 18.6-alpine", CI, "the 18.6 pin of backends-postgres")
 
     def test_the_rustfs_image_is_the_one_ci_runs(self):
         self.assertIn(f"image: {mff.RUSTFS_IMAGE} # 1.0.4", CI, "the RustFS pin of backends-postgres")

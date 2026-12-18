@@ -865,7 +865,7 @@ fn run_on(
         ),
         Command::RekeyTenant { id } => Ok(tenants.rekey_tenant(who, tenant_id(id)?)?),
         Command::RekeyMaster { .. } => unreachable!("rotated before the registry is opened"),
-        Command::Check => check(config, &tenants, out),
+        Command::Check => check(config, &tenants, catalogs.server_problem(), out),
         Command::Recheck(request) => recheck::recheck(config, &tenants, request, out),
         Command::AuditErasuresMissing(request) => {
             restore::erasures_missing(config, &tenants, request, out)
@@ -1224,9 +1224,12 @@ fn move_objects(
     line(out, &serde_json::json!({ "moved": total }))
 }
 
+/// `catalog_problem` is why the catalog database's PostgreSQL release is
+/// not supported ([`backend::Catalogs::server_problem`]): one problem more.
 pub(crate) fn check(
     config: &Config,
     tenants: &Tenants,
+    catalog_problem: Option<&str>,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
     // The registry's clock wrote the store times judged here: on a
@@ -1275,6 +1278,7 @@ pub(crate) fn check(
     }
     let master_problem = wrap_problem("the master key", "rekey master", found.master_key_wraps);
     total += usize::from(master_problem.is_some());
+    total += usize::from(catalog_problem.is_some());
     line(
         out,
         &serde_json::json!({
@@ -1283,6 +1287,7 @@ pub(crate) fn check(
             "oldest_removal_awaiting_master_rotation": time(found.oldest_removed_since_master),
             "master_key_wraps": found.master_key_wraps,
             "master_key_problem": master_problem,
+            "catalog_problem": catalog_problem,
             "problems": total,
         }),
     )?;

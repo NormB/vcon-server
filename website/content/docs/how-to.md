@@ -53,8 +53,8 @@ shows. `scripts/docs_test.py` runs them. See
   the secret files, the first start, the commands, backups, key rotation,
   and what each refusal means. Its
   [limits](@/docs/postgres-catalog.md#the-limits-of-the-preview) come
-  first. CI runs it with Debian 13's PostgreSQL 17 and a server built with
-  the `postgres` feature.
+  first. CI runs it on Debian 13 with PostgreSQL 18 from the PostgreSQL
+  project's apt repository and a server built with the `postgres` feature.
 
 ## Use it
 
