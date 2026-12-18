@@ -957,7 +957,7 @@ const LIMITS: [(&str, &[&str]); 9] = [
         "tenants move both ways",
         &[
             "`catalog move --to postgres`",
-            "`catalog move --to local` moves them back",
+            "`catalog move --to local` (from 0.6.2)",
             "`catalog.backend`",
             "has no tenant",
         ],
