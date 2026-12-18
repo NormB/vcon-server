@@ -8,7 +8,7 @@ problem_title = "The request carries both a key and a session cookie"
 
 ## When
 
-The request has an `Authorization` header and a cookie named `__Host-vcs_session`. A script signs its requests with a key, and a browser with a session; a request with both is refused on every route, before the key or the cookie is read, so a valid key and a live session are refused too. Nothing was read or changed. Each refusal is counted in the admin audit log as `auth_failed` with status 400 and no actor.
+The request has an `Authorization` header and a cookie named `__Host-vcs_session`. A script signs its requests with a key, and a browser with a session; a request with both is refused on every route of the API, `/health` and `/mcp` included (the console's own files and its report route read neither, and answer as they would without them), before the key or the cookie is read, so a valid key and a live session are refused too. Nothing was read or changed. Each refusal is counted in the admin audit log as `auth_failed` with status 400 and no actor.
 
 ## What to do
 

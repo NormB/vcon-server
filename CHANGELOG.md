@@ -126,6 +126,24 @@ All notable changes to this project are recorded here. The format follows
   - Do: On 0.6.0, stop a server with `pkill -TERM -u vcon -x vcon-server`.
   - Docs: [Getting
     started](https://vcon-server.com/docs/getting-started/#stop-it-and-start-it-again)
+- **Every refusal of the HTTP API is now a problem document.**
+  - Was: An unknown path or method, and search while off, answered 404 or
+    405 with no body; a non-UTF-8 path parameter, a plain-text 400.
+  - Effect: They answer `no-route` (404) or `method-not-allowed` (405,
+    with `Allow`) as `application/problem+json`; MCP is unchanged.
+  - Do: Nothing; a client reading the status alone works as before.
+  - Docs: [Problem types](https://vcon-server.com/problems/)
+- **A failed `backup` leaves no half-written directory.**
+  - Was: A backup that failed after it began left its directory, so the
+    next `backup` to that path was refused as already there.
+  - Effect: A failed backup removes what it wrote; the path is free again.
+  - Do: Nothing.
+  - Docs: [Back up and
+    restore](https://vcon-server.com/docs/backup-and-restore/)
+- **The problem pages and the development pages say what the code does.**
+  - Effect: Each problem page names every case that answers it; the CI,
+    perf gate, mutation and conformance counts are current or dated.
+  - Docs: [Problem types](https://vcon-server.com/problems/)
 - **`check` writes nothing in the data directory again.**
   - Was: `check` and the other commands that run alone emptied `lock`,
     where a server leaves its process id, so a guarded upgrade refused.

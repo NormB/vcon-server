@@ -650,6 +650,37 @@ fn a_tenant_whose_objects_cannot_be_read_is_named_as_that_by_check() {
     );
 }
 
+#[test]
+fn a_backup_that_fails_leaves_no_directory_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup();
+    let tenant = s.ok(&["tenant", "create", "acme"])[0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let version = stored(&s, &tenant);
+    let object = s
+        .data
+        .join("tenants")
+        .join(&tenant)
+        .join("objects")
+        .join(version.to_string());
+    let mode =
+        |m| std::fs::set_permissions(&object, std::fs::Permissions::from_mode(m)).expect("chmod");
+    let to = s.data.with_file_name("backup");
+    mode(0o000);
+    let failed = s.run(&["backup", to.to_str().expect("path")]);
+    mode(0o600);
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(
+        !to.exists(),
+        "no half-written backup is left at {}",
+        to.display()
+    );
+    s.ok(&["backup", to.to_str().expect("path")]);
+    assert!(to.join("server.sqlite").exists(), "the path is free again");
+}
+
 /// Stores one vCon in `tenant` through the library, as a running server
 /// would, and returns its version.
 fn stored(s: &Setup, tenant: &str) -> vcon_server::ids::VersionId {

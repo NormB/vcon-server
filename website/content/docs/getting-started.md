@@ -453,10 +453,11 @@ in every guide that follows it:
 
 Every other refusal is an RFC 9457 problem document whose `type` is a
 page under [problem types](@/problems/_index.md); the page says what
-caused it and what to do. The exceptions: a path no route serves answers
-a bare `404`, a method its route does not take a bare `405`, a path
-parameter that is not UTF-8 a plain-text `400`, and the MCP endpoint's
-own transport errors are its own.
+caused it and what to do. The exceptions are the MCP endpoint's own
+transport errors and the console's report route past its rate (a bare
+`429`). From 0.6.1 a path no route serves and a method its route does not
+take are problem documents too; 0.6.0 answers them with a bare `404` or
+`405`, and a path parameter that is not UTF-8 with a plain-text `400`.
 
 ## Stop it and start it again
 

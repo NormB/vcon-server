@@ -370,7 +370,7 @@
       "post": {
         "operationId": "searchVcons",
         "summary": "Search the text of the tenant's live vCons first stored in a time window",
-        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404 to such a key, after the key and its scope are checked. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
+        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404 no-route to such a key, as to a path no route has, after the key and its scope are checked. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
         "security": [
           {
             "bearer": []
@@ -429,7 +429,14 @@
             }
           },
           "404": {
-            "description": "Search is turned off; no body"
+            "description": "Search is turned off: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "408": {
             "description": "The body did not arrive in time: timeout",
@@ -2441,7 +2448,14 @@
         "security": [],
         "responses": {
           "404": {
-            "description": "No such file"
+            "description": "No such file: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2451,7 +2465,14 @@
         "security": [],
         "responses": {
           "404": {
-            "description": "No such file"
+            "description": "No such file: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2461,7 +2482,14 @@
         "security": [],
         "responses": {
           "404": {
-            "description": "No such file"
+            "description": "No such file: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2471,7 +2499,14 @@
         "security": [],
         "responses": {
           "404": {
-            "description": "No such file"
+            "description": "No such file: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2481,7 +2516,14 @@
         "security": [],
         "responses": {
           "404": {
-            "description": "No such file"
+            "description": "No such file: no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -7143,12 +7185,14 @@
               "https://vcon-server.com/problems/invalid-body",
               "https://vcon-server.com/problems/limit-reached",
               "https://vcon-server.com/problems/master-key-limit",
+              "https://vcon-server.com/problems/method-not-allowed",
               "https://vcon-server.com/problems/missing-algorithm",
               "https://vcon-server.com/problems/missing-chain",
               "https://vcon-server.com/problems/missing-created-at",
               "https://vcon-server.com/problems/missing-uuid",
               "https://vcon-server.com/problems/name-taken",
               "https://vcon-server.com/problems/no-form",
+              "https://vcon-server.com/problems/no-route",
               "https://vcon-server.com/problems/not-a-vcon",
               "https://vcon-server.com/problems/not-deleted",
               "https://vcon-server.com/problems/not-found",

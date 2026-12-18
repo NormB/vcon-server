@@ -10,12 +10,12 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path as UriPath, State};
+use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use super::{Admitted, App, Problem, StoreCaller, admit, blocking, failed, refusal};
+use super::{Admitted, App, Problem, StoreCaller, UriPath, admit, blocking, failed, refusal};
 use crate::access::Scope;
 use crate::audit::Action;
 use crate::consent::Consent;

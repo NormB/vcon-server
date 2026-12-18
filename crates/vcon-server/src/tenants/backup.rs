@@ -77,13 +77,25 @@ impl Tenants {
     }
 
     fn copy_all(&self, to: &Path) -> Result<Backup, BackupError> {
-        let fail = |_| BackupError::Io;
         match self.fs.list(to) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Ok(_) => return Err(BackupError::Exists),
             Err(e) if e.kind() == io::ErrorKind::NotADirectory => return Err(BackupError::Exists),
             Err(_) => return Err(BackupError::Io),
         }
+        let copied = self.copy_into(to);
+        if copied.is_err() {
+            // Best effort: what was written goes, so no half-written backup
+            // is left and the path is free for a later one. The failure
+            // that stopped the copy is the one reported.
+            let _ = self.fs.remove_dir_all(to);
+        }
+        copied
+    }
+
+    /// Copies the data directory into `to`, which does not exist yet.
+    fn copy_into(&self, to: &Path) -> Result<Backup, BackupError> {
+        let fail = |_| BackupError::Io;
         let tenants = to.join("tenants");
         self.fs.create_dir_all(&tenants).map_err(fail)?;
         // Only the service account may enter the copy, as with the data
@@ -100,12 +112,7 @@ impl Tenants {
             }
             let listed = match self.registry.backup_into(&registry) {
                 Ok(listed) => listed,
-                Err(TenantError::NoFileBackup) => {
-                    // Nothing was copied: the directory made for the copy
-                    // goes, so the path is free for a later backup.
-                    self.fs.remove_dir_all(to).map_err(fail)?;
-                    return Err(BackupError::NoFileBackup);
-                }
+                Err(TenantError::NoFileBackup) => return Err(BackupError::NoFileBackup),
                 Err(_) => return Err(BackupError::Io),
             };
             #[cfg(test)]

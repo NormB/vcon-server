@@ -20,7 +20,7 @@ each draft:
   tests
   [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/04/),
   whose unsigned valid vCons say `"vcon": "0.4.0"`; its signed vectors and
-  most of its invalid ones have no `vcon` member, as the section below on
+  all of its invalid ones have no `vcon` member, as the section below on
   versions says.
 
 Each vector cites the section and the requirement it tests. The valid vCons
@@ -306,14 +306,16 @@ its section.
 | `unsigned-recording-mp3-two-channels` | 4.5.4 | MUST | stored |
 | `recording-mp3-two-channels-one-entry` | 4.5.4 | MUST | refused, `bad-dialog` |
 
-Four vectors test a SHOULD that this suite refuses: `no-form`,
-`signed-header-uuid-mismatch`, `encrypted-without-uuid` and
-`encrypted-uuid-not-a-uuid`. Refusing them
-is this suite's choice, and their entries say so in `note`: a reader that
-takes them still conforms. vcon-server refuses an encrypted vCon with no
+Six vectors this suite refuses have the level SHOULD. Four of them,
+`no-form`, `signed-header-uuid-mismatch`, `encrypted-without-uuid` and
+`encrypted-uuid-not-a-uuid`, are refused by this suite's choice, and their
+entries say so in `note`: a reader that takes them still conforms. vcon-server refuses an encrypted vCon with no
 unprotected `uuid`, or one that is not a uuid, which it cannot file, and a
 header `uuid` that differs from the vCon's. It refuses `no-form` too: a
-`uuid` alone marks no form.
+`uuid` alone marks no form. The other two have no `note`:
+`signed-and-encrypted` has the members of two forms, where a vCon is in
+one, and `duplicate-member` names a member twice, which RFC 8259 leaves a
+reader unable to read the same way as another.
 
 Two vectors are taken by this suite's choice: `encrypted-uuid-without-hyphens`
 and `encrypted-uuid-upper-case` write the unprotected `uuid` of an encrypted
@@ -382,8 +384,11 @@ its `note` says which:
 | `created-at-not-a-date` | 2.2 | MUST | refused, `bad-date` |
 | `signed-without-chain` | 5.2.2 | MUST | refused, `missing-chain` |
 
-Three vectors test a SHOULD: `no-form`, `signed-header-uuid-mismatch` and
-`encrypted-without-uuid`, with the same choice as in `core-05`.
+Five vectors this suite refuses have the level SHOULD. Three,
+`no-form`, `signed-header-uuid-mismatch` and `encrypted-without-uuid`, are
+refused by the same choice as in `core-05`, and their entries say so in
+`note`; `signed-and-encrypted` and `duplicate-member` are refused as in
+`core-05`, with no `note`.
 
 ## Run the vectors against vcon-server
 

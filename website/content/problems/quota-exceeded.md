@@ -8,7 +8,7 @@ problem_title = "The write would pass the tenant's storage quota"
 
 ## When
 
-A store (`POST /vcons`) or a replace (`PUT /vcons/{uuid}`) would take the tenant past its storage quota, and nothing was kept. The quota is `limits.quota.bytes` or `limits.quota.vcons` in the [configuration](@/docs/configuration.md) (see [tenant limits](@/docs/tenant-limits.md)). The problem's members say which quota and how far:
+A store (`POST /vcons`) or a replace (`PUT /vcons/{uuid}`) would take the tenant past its storage quota, and nothing was kept. The quota is the tenant's own, where an operator set one, or else `limits.quota.bytes` or `limits.quota.vcons` in the [configuration](@/docs/configuration.md) (see [tenant limits](@/docs/tenant-limits.md)). The problem's members say which quota and how far:
 
 - `limit`: `"bytes"` or `"vcons"`.
 - `used`: the tenant's usage of that quota before the write.
@@ -18,4 +18,4 @@ A tenant's bytes are the bodies of every version it keeps, as they were sent: a 
 
 ## What to do
 
-Free room or ask for more. Versions are freed when they are purged, under the tenant's retention period, unless a legal hold keeps them. The operator can read each tenant's usage with `vcon-server check`, raise `[limits.quota]` and restart the server, or shorten the tenant's retention.
+Free room or ask for more. Versions are freed when they are purged, under the tenant's retention period, unless a legal hold keeps them. The operator can read each tenant's usage with `vcon-server check`, raise the tenant's own quota with `PUT /admin/tenants/{id}/limits` or `vcon-server tenant limits`, raise `[limits.quota]` and restart the server, or shorten the tenant's retention.

@@ -518,6 +518,12 @@ async fn there_is_no_session_or_event_stream() {
             .await
             .expect("an answer");
         assert_eq!(answer.status(), 405, "{method}");
+        assert_eq!(answer.headers()["allow"], "POST", "{method}: POST only");
+        assert_eq!(
+            api::tests::pipeline::problem(answer).await,
+            "method-not-allowed",
+            "{method}: an HTTP refusal, not a JSON-RPC one"
+        );
     }
 }
 

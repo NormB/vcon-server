@@ -12,10 +12,12 @@ problem_title = "A setting's name or value is not one a tenant may set"
 setting names, or that holds:
 
 - a name outside the list of settings;
-- a value of the wrong kind: a masking setting takes `true` or `false`, a
-  session limit takes a whole number of seconds, `analysis_sources` and
-  `voice_metadata` take `off` or `require`, `encrypted_vcons` takes
-  `auto`, `accept` or `refuse`, and `live_retention` takes `off` or a period of
+- a value of the wrong kind: a masking setting and `consent_required` take
+  `true` or `false`, a session limit takes a whole number of seconds,
+  `analysis_sources`, `voice_metadata` and `url_fetch` take `off` or
+  `require`, `unversioned_vcons` and `unlisted_members` take `refuse` or
+  `accept`, `encrypted_vcons` takes `auto`, `accept` or `refuse`, and
+  `live_retention` takes `off` or a period of
   one or more years, months or days, such as `7y`, `18m` or `90d`;
 - a session limit outside its bounds: `session.idle_seconds` is 60 to 900,
   and `session.absolute_seconds` is 300 to 28800;

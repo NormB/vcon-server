@@ -325,7 +325,7 @@ unsafe code it can run:
 | Module | Unsafe code | Under Miri |
 | --- | --- | --- |
 | `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
-| `datadir.rs` | `flock` on the data directory's lock file. | Every test, on real files. |
+| `datadir.rs` | `flock` on the data directory's lock file, and from 0.6.1 `kill` (SIGTERM) in `vcon-server stop`. | Every test but the one that stops a real server (Miri cannot start another program, here `python3`), so `kill` is not run under Miri. |
 | `secret_file.rs` | `geteuid`, for the owner a secret file must have. | The tests of the rule and of each refusal; one, on a directory, reaches the call. Miri does not ask the system for the user: its `geteuid` is always 1000, while a file's owner is the real one, so the ten tests that read a file the process must own are ignored. So are the one that makes a FIFO (Miri cannot start another program, here `mkfifo`) and the one of a missing file's text (under Miri the text of an OS error holds its number twice). |
 
 The last two read real files, so Miri's isolation from the system is off
@@ -399,10 +399,10 @@ scripts/fuzz.sh plant inspect         # plant a panic, expect the target to find
 git ignores both. A crash is a defect: fix it with a regression test written
 first, in the crate the crash is in.
 
-The seeds hold no personal data. The vCons among them are three of the
-synthetic vCons from [vcon_faker](https://github.com/vcon-dev/vcon_faker),
-with every name, email address, phone number and URL replaced by a reserved
-value and every free text by neutral words.
+The seeds hold no personal data: every email address and URL in them is
+at `example.com`, a name reserved for examples. The vCons they were made
+from (added on 2026-10-25) are synthetic, with every name, address, number
+and URL replaced by a reserved value.
 
 `scripts/fuzz.sh plant` checks the targets themselves. For each line of
 `fuzz/plants.txt` it puts `panic!("planted fault");` before one line of the
@@ -580,13 +580,13 @@ that was to be destroyed, or accepts what was to be refused:
 
 | Group | Code | Mutants | Judged by |
 | --- | --- | --- | --- |
-| `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 210 | the unit tests of `vcon-server` |
-| `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 227 | the unit tests of `vcon-server` |
-| `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 232 | the unit tests of `vcon-server` |
-| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 54 | the unit tests of `vcon-server` |
-| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 412 | every test of `vcon` |
+| `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 222 | the unit tests of `vcon-server` |
+| `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 306 | the unit tests of `vcon-server` |
+| `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 237 | the unit tests of `vcon-server` |
+| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 86 | the unit tests of `vcon-server` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 1785 | every test of `vcon` |
 
-The counts are of 2026-12-14; `scripts/mutants.sh list <group>` prints
+The counts are of 2026-12-18; `scripts/mutants.sh list <group>` prints
 today's.
 
 ```sh
@@ -599,8 +599,9 @@ scripts/mutants.sh summary target/mutants/scope-0-of-50
 `scripts/mutants.sh install` installs the release's binary, checked by
 its sha256, on x86_64 Linux, the only one the release publishes. A run of
 a whole group takes hours: each mutant of `vcon-server` is a build of the
-crate and a run of its unit tests, about two minutes on the 14-core
-machine it was measured on.
+crate and a run of its unit tests, which took about two minutes a mutant
+on the maintainer's 14-core build host when mutation testing was added
+(2026-12-16), and was not re-measured since.
 
 `.github/workflows/mutants.yml` runs every group each Sunday, and by hand
 (`gh workflow run mutants.yml`, with `-f group=scope -f shard=0/50` for a
@@ -634,7 +635,7 @@ What the list does not say:
 - A missed mutant of `vcon-server` is one its unit tests miss. The
   integration tests under `crates/vcon-server/tests/`, which drive the
   server over HTTP, are not run on a mutant: a build and a run of them for
-  each of some 700 mutants would take days. One of them may catch a mutant
+  each of some 850 mutants would take days. One of them may catch a mutant
   the list calls missed.
 - A caught mutant says a test fails, not that the test checks the right
   thing.
@@ -744,17 +745,17 @@ git config core.hooksPath .githooks
   staged `scripts/cc-lld.sh` (see [Linking](#linking)). It runs no test
   suite: CI's job "fmt, clippy, tests", which "CI success" needs, runs the
   workspace's tests under nextest (each test under the deadline in
-  `.config/nextest.toml`), the server's tests again with the `postgres`
-  feature, which is off by default (every target; without `backend-tests`
-  none of them needs a database, and `scripts/check_test_runner.py` holds
-  that job to a run like it for each feature that is off by default), the
-  doc tests and the fuzz package's own tests (see
+  `.config/nextest.toml`), the doc tests and the fuzz package's own tests;
+  the job "postgres feature tests, packages", which "CI extended success"
+  needs, runs the server's tests again with the `postgres` feature, which
+  is off by default (every target; without `backend-tests` none of them
+  needs a database, and `scripts/check_test_runner.py` holds CI to a run
+  like it for each feature that is off by default) (see
   [Continuous integration](#continuous-integration)). The hook ran those too
   until the gate audit of 2026-12-02, which
   measured them at 173 seconds (workspace) and 153 seconds (`postgres`) a
-  commit, a repeat of that job. Before a commit, run the tests of the files
-  it touches in heavy-run's quick slot (`scripts/tests_for_paths.py` lists
-  them). It also checks that every
+  commit, a repeat of those jobs. Before a commit, run the tests of the
+  files it touches (`scripts/tests_for_paths.py` lists them). It also checks that every
   path `.bestpractices.json` links to exists
   (`scripts/test_check_repo_links.py`), and what each crate would publish to
   crates.io (`scripts/check_package.py`):
@@ -829,7 +830,8 @@ and does three things:
 
 `scripts/test-hook-decoy.sh` tests the decoy. A test that needs the
 repository itself is given its path explicitly. Each check after a test
-takes about 48 ms.
+took about 48 ms on the maintainer's build host when the decoy was added
+(2026-11-27).
 
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
 themselves, in throwaway repositories made from files of the tree. CI's
@@ -843,7 +845,7 @@ tests failed` when one fails. On the maintainer's build host on
 2026-11-24, `scripts/test-hooks.sh` took 125 seconds: the cases the hook
 must accept share one commit, and the case that
 needs one real test of `scripts/test_docs_test.py` runs only that test
-(`scripts/hook_fixture.py only`). `scripts/test-pre-push.sh` takes about
+(`scripts/hook_fixture.py only`), and `scripts/test-pre-push.sh` took about
 4 seconds. CI also runs both again from inside a
 scratch hook; that check stays in CI only. Every commit on `main` is
 signed and shows as verified on GitHub.
@@ -956,7 +958,8 @@ since: one run of every scenario it could run took about 25 minutes: `foreground
 57 s, `systemd` 67 s, `s3` 97 s, `s3-minio` 75 s, `postgres` 84 s,
 `parquet` 32 s, `lets-encrypt-http` 296 s, `lets-encrypt-dns` 507 s and
 `container` 91 s, after the builds. A change to the server's source needs
-all of those but `container`, and `upgrade` when `GH_TOKEN` is set.
+all of those but `container`, the `sipnab` scenario added since, and
+`upgrade` when `GH_TOKEN` is set.
 
 **pre-push** also refuses the push to `main` whose live PostgreSQL tests
 have not passed on its tip. Those tests need the servers that the
@@ -977,11 +980,12 @@ needs them when its commits change any of these:
 - in `Cargo.lock`, a crate only the PostgreSQL backend links.
 
 Before such a push to `main` that CI has not run green on its tip, run the
-suites on the commit, from a checkout of it, as a main-slot job; the
-command refuses heavy-run's quick slot:
+suites on the commit, from a checkout of it (on the maintainer's build
+host, under `heavy-run --` in its main slot; the command refuses
+heavy-run's quick slot):
 
 ```sh
-heavy-run -- python3 -I scripts/live_pg.py push "$(git rev-parse HEAD)" --since origin/main
+python3 -I scripts/live_pg.py push "$(git rev-parse HEAD)" --since origin/main
 ```
 
 For each PostgreSQL version of the CI job's matrix, it does the
@@ -1030,8 +1034,8 @@ every row (`run --quiet`). A CI job runs the rows of the group it names
 features. Both read the one list, so a lint that fails in CI for a listed
 feature set fails in the commit hook first. Each row is one more clippy
 run over the server crate: measured 2026-11-13 on a 14-core host under
-load, and not re-measured since, the four rows took 90 seconds of a hook run with the dependencies
-built, and 114 seconds the first time.
+load, and not re-measured since, the four rows it had then took 90 seconds of a hook run with the dependencies
+built, and 114 seconds the first time; it has five rows now.
 
 To lint another feature set:
 
@@ -1367,8 +1371,10 @@ output cannot be counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
 data over every tracked file; the `.bestpractices.json` link check; `scripts/check-site.sh`;
 and `scripts/icons.py --check`. A coverage job runs the same tests under
-`cargo llvm-cov` and sends the result to Codecov. Each Friday, and by
-hand, `.github/workflows/branch-coverage.yml` runs them again on the
+`cargo llvm-cov` and sends the result to Codecov. Each Friday, by hand,
+and on a pull request that changes the workflow or
+`scripts/published_metrics.py`, `.github/workflows/branch-coverage.yml`
+runs them again on the
 nightly `fuzz/rust-toolchain.toml` pins, with branch coverage on, and
 writes the share of branches the tests take to the run's summary
 (`scripts/published_metrics.py --branch-coverage`); it holds no floor yet,
@@ -1394,7 +1400,8 @@ job and the commit hook check it (see
 ### CI's three tiers
 
 A pull request waits for one required check of `ci.yml`, `CI success`,
-and the jobs it needs take about 15 minutes when GitHub's runners are free.
+and the jobs it needs took from 11 to 32 minutes in the pull requests'
+green runs of 2026-12-18, by how busy GitHub's runners were.
 Each job of `ci.yml` is in one tier, by its job-level condition
 (`scripts/ci_success.py check` holds the rule):
 
@@ -1654,7 +1661,8 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   the instructions of aws-lc's CPU jitter entropy source (`jent_*` and
   its helpers), which runs as many rounds as the clock asks, and the
   calls that wait or read the clock (futex, epoll, clock_gettime, sleeps).
-  On 2026-11-27, three runs of the base workload (20 stores) on thor-02
+  On 2026-11-27, three runs of a base workload of 20 stores (the base is
+  500 stores now) on the maintainer's build host
   ranged over 1.53 million instructions with the jitter source in and
   over 0.02 million without it. The syscalls leave out two more parts
   that follow the scheduling: the reads and writes on tokio's waker, an
@@ -1675,7 +1683,9 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   tolerance; `compare` refuses a band of any of them that would let one
   more event per operation pass.
 - **Prerequisites.** valgrind, Python 3, `jq` and `openssl` (for
-  scale-run.sh), and release builds of `vcon-server` and `vcon-scale`.
+  scale-run.sh), and the measurement build of `vcon-server` and
+  `vcon-scale` (`python3 -I scripts/perf_gate.py build`: a release build
+  whose server reads a fixed time and fixed ids, which no other build can).
   The baseline holds x86_64 counts, which is what CI's runners are. CI
   runs `measure` in the pinned `ci-perf` image
   (`.github/images/perf.Dockerfile`: valgrind 3.22.0, glibc 2.39), since
@@ -1686,7 +1696,7 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 - **Steps.** From the top of the clone:
 
   ```sh
-  cargo build --locked --release -p vcon-server -p vcon-scale
+  python3 -I scripts/perf_gate.py build
   python3 -I scripts/perf_gate.py measure --server target/release/vcon-server \
     --scale target/release/vcon-scale --out perf-measured.json
   python3 -I scripts/perf_gate.py compare scripts/perf-baseline.json perf-measured.json
@@ -1845,7 +1855,10 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 ### Runner images
 
 Every job names a fixed runner image: `ubuntu-24.04`, or
-`ubuntu-24.04-arm` for the aarch64 release jobs. No job runs on macOS or
+`ubuntu-24.04-arm` for the aarch64 builds (`release.yml`,
+`reproducible.yml` and `ci-images.yml`); the jobs "postgres feature tests,
+packages" and "git hooks" of `ci.yml` run on the self-hosted aarch64
+runners (`self-hosted`, `ARM64`, `overflow`). No job runs on macOS or
 Windows. A label that ends in `-latest` moves to a new operating system
 release on a day GitHub chooses, and a commit that passed can then fail
 with no change of its own: on 2026-11-13 `ubuntu-latest` began to give
@@ -1968,7 +1981,8 @@ pull request is built from its merge commit. That commit has a time of its
 own, so the digest a pull request's run prints is the merge commit's and
 never equals the digest of a release, even when the files are the same.
 
-`reproducible.yml` builds both targets twice each week, and by hand for
+`reproducible.yml` builds each target twice, once a week (Fridays, 04:23
+UTC), and by hand for
 the branch or tag the run is started on, with any build time. To find a
 release's digest again, or the digest a pull request's run printed:
 
@@ -2122,9 +2136,9 @@ pin again. `scripts/test_check_changelog_released.py` tests the script.
 
 ## Pinned tool downloads
 
-CI installs cargo-nextest, DuckDB, MinIO, cargo-llvm-cov, cargo-deny, Zola,
-resvg, cargo-fuzz, cargo-cyclonedx, Lean and Kani's bundle from GitHub release
-assets, and the
+CI installs cargo-nextest, DuckDB, MinIO, cargo-llvm-cov, cargo-deny,
+cargo-mutants, Zola, resvg, cargo-fuzz, cargo-cyclonedx, Lean, Kani's bundle
+and the CodeQL bundles from GitHub release assets, and the
 how-to scenarios download vcon-server releases, cosign, RustFS, MinIO, mc and
 DuckDB. Each one is pinned by version and by sha256.
 

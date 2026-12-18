@@ -16,7 +16,15 @@ A query the route does not take:
   route does not name, a parameter given twice, or a value it cannot read;
 - a read of a vCon (`GET /vcons/{uuid}`, `GET /legal/vcons/{uuid}`,
   `GET /legal/vcons/{uuid}/versions/{version}`) whose `reveal` parameter is
-  not the only parameter, is given twice, or names no part.
+  not the only parameter, is given twice, or names no part;
+- a read of a vCon whose `view` is not `masked`, is given twice, or is
+  sent with `reveal`;
+- `GET /audit/checkpoints` or `GET /admin/audit/checkpoints` with a
+  parameter other than `after`, or an `after` that is not a whole number;
+  `GET /audit/checkpoint-keys` or `GET /admin/audit/checkpoint-keys` with
+  any query;
+- `POST /vcons/search` (or the MCP tool `vcon_search`) whose body is not
+  one JSON object of the search's members, with values it can read.
 
 ## What to do
 

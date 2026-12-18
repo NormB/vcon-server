@@ -257,25 +257,34 @@ cd vcon-server
 From the top of the clone, name the release tag:
 
 ```sh
-python3 -I scripts/contract_diff.py --against v0.4.10
+python3 -I scripts/contract_diff.py --against v0.6.0
 ```
 
 It reads each surface at the tag and in the work tree, and prints the
-changes of each, then its count:
+changes of each, then its count. Run on 2026-12-18 on main, with the
+changes from 0.6.1 made since 0.6.0 (the nine `openapi` lines cut to
+two), it printed:
 
 ```text
-openapi: 0 change(s), 0 breaking
-problems: 0 change(s), 0 breaking
-cli: no baseline at v0.4.10
-config: no baseline at v0.4.10
-mcp: no baseline at v0.4.10
-env: no baseline at v0.4.10
-formats: no baseline at v0.4.10
-audit: no baseline at v0.4.10
+openapi: additive GET /console/{other} 404 application/problem+json: media type added
+openapi: additive POST /vcons 201 application/json: media type added
+openapi: 9 change(s), 0 breaking
+problems: additive problems/method-not-allowed: problem type added
+problems: additive problems/no-route: problem type added
+problems: 2 change(s), 0 breaking
+cli: additive vcon-server stop: command added
+cli: 1 change(s), 0 breaking
+config: 0 change(s), 0 breaking
+mcp: 0 change(s), 0 breaking
+env: 0 change(s), 0 breaking
+formats: additive release 0.6.0: release added: the tests open its data
+formats: 1 change(s), 0 breaking
+audit: 0 change(s), 0 breaking
 ```
 
-A surface the tag does not hold prints `no baseline at <tag>` and passes.
-The six files under contract/ are first in the release after 0.4.10.
+A surface the tag does not hold prints `no baseline at <tag>` and passes:
+the six files under contract/ are first in the release after 0.4.10, so
+against v0.4.10 each of them prints `no baseline at v0.4.10`.
 
 CI runs the same comparison on every pull request, as the job
 `Contract`. It is advisory until 1.0: a pull request can merge while it is
