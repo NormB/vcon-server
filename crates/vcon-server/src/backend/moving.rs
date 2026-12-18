@@ -531,6 +531,159 @@ pub fn local_tenant(conn: &Connection) -> Result<TenantRows, crate::audit::Audit
     })
 }
 
+/// Writes `log` into the empty local log in `conn`, inside the caller's
+/// transaction: every record in its order, numbered from 1 by the
+/// catalog; the tree's start, naming the last record before the tree; the
+/// signing keys and the checkpoints. A record of `log_id` whose leaf is
+/// not the one its columns make is refused, and nothing is written.
+///
+/// # Errors
+///
+/// [`crate::audit::AuditError::Database`] for such a record, and the
+/// database's error when a row cannot be written.
+pub fn load_local_log(
+    conn: &Connection,
+    log: &LogRows,
+    log_id: Log,
+) -> Result<(), crate::audit::AuditError> {
+    if log.records.iter().any(|r| !r.leaf_holds(log_id)) {
+        return Err(crate::audit::AuditError::Database(
+            "an audit record does not hold together".to_owned(),
+        ));
+    }
+    let mut insert = conn.prepare(
+        "INSERT INTO audit (at, actor, action, target, version, status, count, counted, n, leaf, \
+         closes, purpose, signer_kid, signer_alg, signer_check, fingerprint) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+    )?;
+    for r in &log.records {
+        insert.execute(rusqlite::params![
+            r.at,
+            r.actor,
+            r.action,
+            r.target,
+            r.version,
+            r.status,
+            r.count,
+            r.counted,
+            r.n,
+            r.leaf,
+            r.closes,
+            r.purpose,
+            r.signer_kid,
+            r.signer_alg,
+            r.signer_check,
+            r.fingerprint,
+        ])?;
+    }
+    if let Some((_, count)) = log.chain {
+        conn.execute(
+            "INSERT INTO audit_chain (one, legacy_max_seq, legacy_count) \
+             SELECT 0, coalesce((SELECT max(seq) FROM audit WHERE n IS NULL), 0), ?1",
+            [count],
+        )?;
+    }
+    for key in &log.keys {
+        conn.execute(
+            "INSERT INTO audit_signing_key (ordinal, key_id, public, seed) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![key.ordinal, key.key_id, key.public, key.seed],
+        )?;
+    }
+    for checkpoint in &log.checkpoints {
+        conn.execute(
+            "INSERT INTO audit_checkpoint (n, frontier, payload, signature, key_id, at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                i64::try_from(checkpoint.n).map_err(|_| {
+                    crate::audit::AuditError::Database("a checkpoint is out of range".to_owned())
+                })?,
+                checkpoint.frontier.roots().concat(),
+                checkpoint.payload,
+                checkpoint.signature,
+                checkpoint.key_id,
+                checkpoint.at,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Writes `rows` into the empty local tenant catalog in `conn`, inside the
+/// caller's transaction, its log included. A catalog with pack files is
+/// not written.
+///
+/// # Errors
+///
+/// As [`load_local_log`], and [`crate::audit::AuditError::Database`] for
+/// pack files or a consent record that is not text.
+pub fn load_local_tenant(
+    conn: &Connection,
+    rows: &TenantRows,
+    log_id: Log,
+) -> Result<(), crate::audit::AuditError> {
+    let refused = |what: &str| crate::audit::AuditError::Database(what.to_owned());
+    if rows.packs != 0 || rows.versions.iter().any(|v| v.place.is_some()) {
+        return Err(refused("a catalog with pack files does not move"));
+    }
+    for v in &rows.vcons {
+        let consent = v
+            .consent
+            .as_deref()
+            .map(std::str::from_utf8)
+            .transpose()
+            .map_err(|_| refused("a consent record is not text"))?;
+        conn.execute(
+            "INSERT INTO vcon (uuid, current, deleted_at, hold, stored_at, consent, renewed_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![
+                v.uuid.as_bytes(),
+                v.current.map(|c| c.0),
+                v.deleted_at,
+                v.hold,
+                v.stored_at,
+                consent,
+                v.renewed_at,
+            ],
+        )?;
+    }
+    for v in &rows.versions {
+        conn.execute(
+            "INSERT INTO version (version, uuid, form, gzip, size, stored_at, hidden_at, \
+             tenant_key_id, wrapped_key) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            rusqlite::params![
+                v.version.0,
+                v.uuid.as_bytes(),
+                v.form,
+                v.gzip,
+                v.size,
+                v.stored_at,
+                v.hidden_at,
+                v.key.0,
+                v.wrapped,
+            ],
+        )?;
+    }
+    for (uuid, purged_at) in &rows.tombstones {
+        conn.execute(
+            "INSERT INTO tombstone (uuid, purged_at) VALUES (?1, ?2)",
+            rusqlite::params![uuid.as_bytes(), purged_at],
+        )?;
+    }
+    for (key, wraps) in &rows.key_use {
+        conn.execute(
+            "INSERT INTO key_use (tenant_key_id, wraps) VALUES (?1, ?2)",
+            rusqlite::params![key.0, wraps],
+        )?;
+    }
+    if let Some((bytes, versions, vcons)) = rows.usage {
+        conn.execute(
+            "INSERT INTO tenant_usage (only, bytes, versions, vcons) VALUES (1, ?1, ?2, ?3)",
+            rusqlite::params![bytes, versions, vcons],
+        )?;
+    }
+    load_local_log(conn, &rows.log, log_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LogRows, RecordRow};

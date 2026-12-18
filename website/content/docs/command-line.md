@@ -354,6 +354,7 @@ the data directory.
 | Command | Prints | Beside a server |
 |---|---|---|
 | `catalog move --to postgres [--dry-run]` | `{"to", "tenants", "versions", "audit_records", "moved", "next"}`; with `--dry-run`, `"dry_run": true` and no `moved` | no |
+| `catalog move --to local [--dry-run]` (from 0.6.2) | the same | no |
 
 `catalog move --to postgres` moves the registry and every tenant's catalog
 from the data directory into the empty PostgreSQL database the
@@ -363,9 +364,12 @@ kept version's bytes before it gives the database the bucket prefix's
 claim, and a run that stops before then leaves the data directory in
 charge (see
 [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)).
-`--dry-run` runs its refusals only and writes nothing. A run after a move
-that stopped once the comparison had passed finishes it, and prints
-`{"to", "moved", "next"}`.
+`catalog move --to local` (from 0.6.2) moves them back, from the database into a data
+directory that holds no catalogs and no claim file, under the same
+configuration, and gives the data directory the bucket prefix: then remove
+the `[catalog]` tables. `--dry-run` runs its refusals only and writes
+nothing. A run after a move that stopped once the comparison had passed
+finishes it, and prints `{"to", "moved", "next"}`.
 
 | Command | Prints | Beside a server |
 |---|---|---|

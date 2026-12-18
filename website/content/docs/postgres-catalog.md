@@ -58,10 +58,11 @@ The other pages link here for these and do not repeat them.
   but a server of 0.4.17 or earlier serves a database alone, so a server
   of a later release beside it is refused at start, and it is refused
   beside one.
-- **Tenants move into PostgreSQL, not out of it.**
+- **Tenants move with `catalog move`.**
   [`catalog move --to postgres`](#move-the-data-directory-s-catalogs-into-postgresql)
   moves a data directory's catalogs into an empty database, and the
-  bucket prefix's claim with them; no command moves them back yet. Setting
+  bucket prefix's claim with them; `catalog move --to local` (from 0.6.2)
+  moves them back (see [move them back](#move-them-back)). Setting
   `catalog.backend` to `"postgres"` alone moves nothing: the server then
   serves the database, which has no tenant, and the data directory's
   claim keeps it from the deployment's prefix.
@@ -1314,6 +1315,36 @@ The data directory's catalogs are still in it, and no server serves them:
 one started with the data directory's configuration is refused the bucket
 prefix, since the data directory no longer holds its claim. Delete them
 once a backup of the database holds what they held.
+
+## Move them back
+
+`vcon-server catalog move --to local` (from 0.6.2) is the same move the
+other way: it
+runs under the configuration with `catalog.backend = "postgres"`, every
+server stopped, and copies the registry and every tenant's catalog from
+the database into the configuration's data directory, compares them as
+the move into PostgreSQL does, and gives the data directory the bucket
+prefix. The data directory must hold no catalogs and no claim file
+(`server.sqlite`, `tenants/`, `storage.claim`, `storage.claim.moved`):
+remove the ones an earlier move left once a backup holds them. The claim
+moves in three steps: the data directory keeps a new claim in
+`storage.claim.moving`, the bucket's claim object is written over with
+it, and the file is renamed to `storage.claim`. A move that stops before
+the bucket's claim is written over leaves the database in charge; its
+servers may have written since, so the next run refuses the copy, and
+says what to remove before moving again. A move that stops after it is
+finished by the next run. Then remove the `[catalog]` and
+`[catalog.postgres]` tables and start the servers; the database's
+catalogs are no longer served.
+
+<!-- docs-test: skip the scenario ends served from the database, and tests/catalog_move.rs moves it back -->
+```sh
+sudo -u vcon vcon-server catalog move --to local --config /etc/vcon-server/vcon-server.toml | jq -c '{moved, tenants}'
+```
+
+```text
+{"moved":true,"tenants":1}
+```
 
 ## Clean up
 

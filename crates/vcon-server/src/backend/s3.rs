@@ -491,6 +491,33 @@ impl S3 {
         self.wait(call)?.map(drop).map_err(sdk_failed)
     }
 
+    /// Gives the prefix to the catalogs whose claim is `new`, in place of
+    /// those whose claim is `old`, for `catalog move`, which holds every
+    /// lock of both: the claim object is read and must be `old`, then
+    /// written over.
+    ///
+    /// # Errors
+    ///
+    /// `ObjectError::Io` if the bucket cannot be reached or written, or
+    /// its claim is not `old`.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn replace_claim(&self, old: &str, new: &str) -> Result<(), ObjectError> {
+        if self.read_claim()?.as_deref() != Some(old) {
+            return Err(ObjectError::Io(std::io::Error::other(format!(
+                "{} is not the claim the move replaces",
+                self.claim_key()
+            ))));
+        }
+        let call = self
+            .client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(self.claim_key())
+            .body(ByteStream::from(format!("{new}\n").into_bytes()))
+            .send();
+        self.wait(call)?.map(drop).map_err(sdk_failed)
+    }
+
     /// Writes `bytes` as the object `name` under the prefix, only if there
     /// is none (`If-None-Match: *`). A refusal for that reason is
     /// `Ok(false)`, never a write under another name.

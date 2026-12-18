@@ -717,19 +717,162 @@ mod postgres {
     }
 
     #[test]
-    fn a_move_to_anywhere_but_postgres_or_under_a_local_configuration_is_refused() {
+    fn a_move_to_anywhere_but_postgres_or_local_or_under_a_local_configuration_is_refused() {
         let w = World::new();
         w.scenario();
         w.migrate();
-        let said = w.refused(&["catalog", "move", "--to", "local"], "vcon-server.toml");
+        let said = w.refused(&["catalog", "move", "--to", "sqlite"], "vcon-server.toml");
         assert!(
-            said.contains("moves the catalogs to postgres only"),
-            "--to local is refused: {said}"
+            said.contains("the catalogs move to postgres or to local"),
+            "--to sqlite is refused: {said}"
         );
-        let said = w.refused(&["catalog", "move", "--to", "postgres"], "local.toml");
+        let said = w.refused(&["catalog", "move", "--to", "local"], "local.toml");
         assert!(
             said.contains("catalog.backend = \"postgres\""),
             "a local configuration is refused with what to run under: {said}"
         );
+    }
+
+    /// Removes the data directory's catalogs and claim files, as an
+    /// operator does once a backup holds them.
+    fn empty_data_directory(w: &World) {
+        let data = w.dir.path().join("data");
+        for name in ["server.sqlite", "server.sqlite-wal", "server.sqlite-shm"] {
+            let _ = std::fs::remove_file(data.join(name));
+        }
+        for name in [
+            "storage.claim",
+            "storage.claim.moved",
+            "storage.claim.moving",
+        ] {
+            let _ = std::fs::remove_file(data.join(name));
+        }
+        let _ = std::fs::remove_dir_all(data.join("tenants"));
+    }
+
+    #[test]
+    fn a_deployment_moves_into_postgres_and_back_whole() {
+        let w = World::new();
+        let (tenant, token) = w.scenario();
+        w.migrate();
+        moved(&w.move_it(&[]));
+        // Served from the database, it stores one more.
+        let server = w.serving("vcon-server.toml");
+        let later = "01a07da8-c2bb-83e5-b9a2-279e0d16bc45";
+        let (status, _) = server.request("POST", "/vcons", &token, &body(later, "later"), None);
+        assert_eq!(status, 201, "the database stores");
+        server.stop();
+        let (tenant_log, admin_log) = logs(&w, &tenant, "vcon-server.toml");
+
+        let back = |extra: &[&str]| {
+            let mut args = vec!["catalog", "move", "--to", "local"];
+            args.extend_from_slice(extra);
+            w.run(&args, "vcon-server.toml")
+        };
+        let said = w.refused(&["catalog", "move", "--to", "local"], "vcon-server.toml");
+        assert!(
+            said.contains("holds catalogs or a claim") && said.contains("server.sqlite"),
+            "the data directory's old catalogs are refused, by name: {said}"
+        );
+        empty_data_directory(&w);
+        let dry = moved(&back(&["--dry-run"]));
+        assert_eq!(dry["dry_run"], true, "a dry run says so: {dry}");
+        assert!(
+            !w.dir.path().join("data/server.sqlite").exists(),
+            "a dry run writes nothing"
+        );
+        let report = moved(&back(&[]));
+        assert_eq!(
+            report["moved"], true,
+            "the move back says it moved: {report}"
+        );
+        assert_eq!(report["tenants"], 1, "one tenant moved back: {report}");
+
+        let (local_tenant_log, local_admin_log) = logs(&w, &tenant, "local.toml");
+        assert_eq!(
+            local_tenant_log, tenant_log,
+            "the tenant's log moved back whole, its places and leaves kept"
+        );
+        assert_eq!(
+            local_admin_log[..admin_log.len()],
+            admin_log[..],
+            "the admin log moved back whole"
+        );
+        assert_eq!(
+            local_admin_log.last().expect("a record")["target"],
+            "local",
+            "the move back is recorded"
+        );
+        assert!(
+            w.serve("vcon-server.toml").is_err(),
+            "the database is not served after the move back"
+        );
+        let server = w.serving("local.toml");
+        assert_eq!(server.read(KEPT, &token), 200, "the kept vCon reads");
+        assert_eq!(
+            server.read(later, &token),
+            200,
+            "the vCon stored in the database reads"
+        );
+        assert_eq!(
+            server.read(PURGED, &token),
+            410,
+            "the purged vCon stays purged"
+        );
+        server.stop();
+        let again = moved(&back(&[]));
+        assert_eq!(
+            again["moved"], true,
+            "a second run reports the move: {again}"
+        );
+    }
+
+    #[test]
+    fn a_move_back_cut_off_before_the_bucket_moved_is_refused_and_after_it_is_finished() {
+        let w = World::new();
+        let (_, token) = w.scenario();
+        w.migrate();
+        moved(&w.move_it(&[]));
+        empty_data_directory(&w);
+        let data = w.dir.path().join("data");
+        // Cut off after the copy, with the data directory's new claim
+        // written and the bucket still the database's.
+        std::fs::write(
+            data.join("storage.claim.moving"),
+            "0123456789abcdef0123456789abcdef\n",
+        )
+        .expect("a claim the bucket does not hold");
+        let said = w.refused(&["catalog", "move", "--to", "local"], "vcon-server.toml");
+        assert!(
+            said.contains("the copy is not trusted") && said.contains("remove server.sqlite"),
+            "a copy whose bucket never moved is refused, with what to remove: {said}"
+        );
+        let server = w.serving("vcon-server.toml");
+        assert_eq!(
+            server.read(KEPT, &token),
+            200,
+            "the database is still in charge"
+        );
+        server.stop();
+        // Cut off after the bucket moved: the next run finishes.
+        empty_data_directory(&w);
+        moved(&w.run(&["catalog", "move", "--to", "local"], "vcon-server.toml"));
+        std::fs::rename(
+            data.join("storage.claim"),
+            data.join("storage.claim.moving"),
+        )
+        .expect("the claim is put back as cut off");
+        assert!(
+            w.serve("local.toml").is_err(),
+            "the data directory is not served before its claim is settled"
+        );
+        let report = moved(&w.run(&["catalog", "move", "--to", "local"], "vcon-server.toml"));
+        assert_eq!(
+            report["moved"], true,
+            "the next run finishes the move: {report}"
+        );
+        let server = w.serving("local.toml");
+        assert_eq!(server.read(KEPT, &token), 200, "the data directory serves");
+        server.stop();
     }
 }

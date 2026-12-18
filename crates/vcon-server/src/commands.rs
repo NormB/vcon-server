@@ -153,11 +153,11 @@ pub enum Command {
     Backup {
         to: std::path::PathBuf,
     },
-    /// Moves the registry and every tenant's catalog from the data
-    /// directory into the PostgreSQL database the configuration names
-    /// (`to` is `postgres`), compares them, and moves the bucket prefix's
-    /// claim; with `dry_run`, only its refusals run. Runs only while no
-    /// server does.
+    /// Moves the registry and every tenant's catalog between the data
+    /// directory and the PostgreSQL database the configuration names
+    /// (`to` is `postgres` or `local`), compares them, and moves the bucket
+    /// prefix's claim; with `dry_run`, only its refusals run. Runs only
+    /// while no server does.
     CatalogMove {
         to: String,
         dry_run: bool,
