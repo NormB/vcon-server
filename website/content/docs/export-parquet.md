@@ -59,13 +59,27 @@ RustFS, where it also runs the steps for a bucket.
 
 ## Store vCons to export
 
+The vCons on this page get their `uuid` from `uuid_v8`, the bash function
+of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
+uuid, as draft -05 asks:
+
+```bash
+uuid_v8() {
+  local h u
+  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
+  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
+    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
+  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
+}
+```
+
 Store two vCons with the write key:
 
 ```sh
 for tel in +15555550101 +15555550102; do
   n=${tel: -1}
-  printf '{"vcon":"0.4.0","uuid":"%s","created_at":"2026-11-05T12:00:00Z","subject":"Export example %s","parties":[{"tel":"%s","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}' \
-    "$(cat /proc/sys/kernel/random/uuid)" "$n" "$tel" > "export-$n.vcon"
+  printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-11-05T12:00:00Z","subject":"Export example %s","parties":[{"tel":"%s","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}' \
+    "$(uuid_v8)" "$n" "$tel" > "export-$n.vcon"
   curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
     -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" --data-binary "@export-$n.vcon"
 done

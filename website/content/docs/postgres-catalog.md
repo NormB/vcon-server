@@ -911,12 +911,26 @@ the catalogs are in PostgreSQL catalog=PostgreSQL <version> at db1.example.com:5
 
 ## Verify
 
+The vCons on this page get their `uuid` from `uuid_v8`, the bash function
+of [store your first vCon](@/docs/first-vcon.md#write-a-vcon): a version 8
+uuid, as draft -05 asks:
+
+```bash
+uuid_v8() {
+  local h u
+  h=$(printf %s "$HOSTNAME" | sha1sum | cut -c1-16)
+  u=$(printf '%012x8%03x%016x' "$(date +%s%3N)" $((RANDOM % 4096)) \
+    $(((16#$h >> 2) & 0x3fffffffffffffff | 0x8000000000000000)))
+  echo "${u:0:8}-${u:8:4}-${u:12:4}-${u:16:4}-${u:20:12}"
+}
+```
+
 Store a vCon with the new key and read it back:
 
 ```sh
-PG_UUID=$(cat /proc/sys/kernel/random/uuid)
+PG_UUID=$(uuid_v8)
 cat > pg-call.vcon <<EOF
-{"vcon":"0.4.0","uuid":"$PG_UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}
+{"vcon":"0.5.0","uuid":"$PG_UUID","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}
 EOF
 curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
   -H "Authorization: Bearer $PG_KEY" -H "Content-Type: application/vcon" --data-binary @pg-call.vcon

@@ -36,7 +36,14 @@
         ],
         "responses": {
           "200": {
-            "description": "The same bytes are already current. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
+            "description": "The same bytes are already current. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body and no Content-Type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
+                }
+              }
+            },
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
@@ -47,7 +54,14 @@
             }
           },
           "201": {
-            "description": "Stored. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
+            "description": "Stored. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body and no Content-Type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
+                }
+              }
+            },
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
@@ -666,7 +680,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Replaced. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body.",
+            "description": "Replaced. When the vCon has warnings, the answer has a body of them, application/json as the Warnings schema; with none, it has no body and no Content-Type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warnings"
+                }
+              }
+            },
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",

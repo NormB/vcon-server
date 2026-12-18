@@ -18,8 +18,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,6 +29,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 // marked is how vcon_get returns a vCon's text.
@@ -117,20 +120,58 @@ func (c client) mcp(message map[string]any, result any) error {
 	return json.Unmarshal(rpc.Result, result)
 }
 
-// newUUID is a random (version 4) uuid in RFC 9562 text form.
+// fqhn is the producer's host name: the uuids it makes carry its SHA-1, as
+// draft -05 section 4.1.2 asks. Use your own.
+const fqhn = "vcon.example.com"
+
+var lastMs int64
+
+// newUUID is a version 8 uuid as draft -05 section 4.1.2 describes it: a
+// version 7 layout, 48 bits of Unix time in milliseconds and 12 random bits,
+// whose last 62 bits are the high 62 bits of the SHA-1 of fqhn. Two uuids
+// from one producer differ by their time, so it waits for the next
+// millisecond after the last one.
 func newUUID() string {
+	ms := time.Now().UnixMilli()
+	for ms <= lastMs {
+		ms = time.Now().UnixMilli()
+	}
+	lastMs = ms
+	var random [2]byte
+	rand.Read(random[:])
+	digest := sha1.Sum([]byte(fqhn))
 	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
+	binary.BigEndian.PutUint64(b[0:8], uint64(ms)<<16|0x8<<12|uint64(binary.BigEndian.Uint16(random[:])&0xfff))
+	binary.BigEndian.PutUint64(b[8:16], 0b10<<62|binary.BigEndian.Uint64(digest[:8])>>2)
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// warnings is the rules a store's or a replace's answer warns of, or "none"
+// for an answer with no body. A warning never refuses the vCon.
+func warnings(a answer) (string, error) {
+	if len(a.body) == 0 {
+		return "none", nil
+	}
+	var w struct {
+		Warnings []struct {
+			Rule string `json:"rule"`
+		} `json:"warnings"`
+	}
+	if err := json.Unmarshal(a.body, &w); err != nil {
+		return "", err
+	}
+	rules := make([]string, len(w.Warnings))
+	for i, each := range w.Warnings {
+		rules[i] = each.Rule
+	}
+	return strings.Join(rules, " "), nil
+}
+
 // encode is a vCon's JSON text; encoding/json writes a map's keys sorted.
-func encode(id, subject string) ([]byte, error) {
+func encode(id, subject string, parties ...any) ([]byte, error) {
 	return json.Marshal(map[string]any{
 		"created_at": "2026-10-25T12:00:00Z",
-		"parties":    []any{},
+		"parties":    append([]any{}, parties...),
 		"subject":    subject,
 		"uuid":       id,
 		"vcon":       "0.5.0",
@@ -162,7 +203,7 @@ func run() error {
 		return err
 	}
 
-	// Store: 201, with the new version in ETag.
+	// Store: 201, with the new version in ETag, and the warnings, if any.
 	stored, err := c.call("POST", "/vcons", vcon, "Content-Type", "application/vcon")
 	if err != nil {
 		return err
@@ -171,7 +212,11 @@ func run() error {
 		return fmt.Errorf("a store answered %d, not 201", stored.status)
 	}
 	firstTag := stored.headers.Get("ETag")
-	fmt.Println("stored", id)
+	warned, err := warnings(stored)
+	if err != nil {
+		return err
+	}
+	fmt.Println("stored " + id + ", warnings: " + warned)
 
 	// List: the newest vCon comes first.
 	type listing struct {
@@ -207,8 +252,10 @@ func run() error {
 	fmt.Println("read", id, len(read.body), "bytes")
 
 	// Gzip: a gzipped body is stored as sent, and read back with its media type.
+	// Its party has a name and no validation, which the draft advises against:
+	// the store warns of it.
 	gzipID := newUUID()
-	plain, err := encode(gzipID, "gzip example")
+	plain, err := encode(gzipID, "gzip example", map[string]any{"name": "Gzip Example"})
 	if err != nil {
 		return err
 	}
@@ -220,7 +267,12 @@ func run() error {
 	if err := zipper.Close(); err != nil {
 		return err
 	}
-	if _, err := c.call("POST", "/vcons", sent.Bytes(), "Content-Type", "application/vcon+gzip"); err != nil {
+	gzipStored, err := c.call("POST", "/vcons", sent.Bytes(), "Content-Type", "application/vcon+gzip")
+	if err != nil {
+		return err
+	}
+	gzipWarned, err := warnings(gzipStored)
+	if err != nil {
 		return err
 	}
 	read, err = c.call("GET", "/vcons/"+gzipID, nil)
@@ -233,7 +285,7 @@ func run() error {
 	if read.headers.Get("Content-Type") != "application/vcon+gzip" {
 		return fmt.Errorf("a gzipped vCon was not read back as application/vcon+gzip")
 	}
-	fmt.Println("gzip", gzipID, "read back as application/vcon+gzip")
+	fmt.Println("gzip " + gzipID + " read back as application/vcon+gzip, warnings: " + gzipWarned)
 
 	// Page: one vCon a page, from the first one's stored_at on, following
 	// next until it is null. Each of the two must be seen exactly once.
@@ -276,11 +328,15 @@ func run() error {
 	if tag == "" || tag == firstTag {
 		return fmt.Errorf("a replace did not answer a new ETag")
 	}
+	putWarned, err := warnings(put)
+	if err != nil {
+		return err
+	}
 	stale, err := c.call("PUT", "/vcons/"+id, replaced, "If-Match", firstTag, "Content-Type", "application/vcon")
 	if stale.status != 412 || !strings.HasSuffix(fmt.Sprint(err), "412 https://vcon-server.com/problems/precondition-failed") {
 		return fmt.Errorf("a stale If-Match answered %d, not 412 precondition-failed", stale.status)
 	}
-	fmt.Println("replaced " + id + ", a stale If-Match refused with 412")
+	fmt.Println("replaced " + id + ", warnings: " + putWarned + ", a stale If-Match refused with 412")
 
 	// Legal hold: placed and released with the legal key, 204 each.
 	for _, method := range []string{"PUT", "DELETE"} {

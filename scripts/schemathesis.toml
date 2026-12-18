@@ -55,13 +55,22 @@ checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401",
 # 422: a vCon body is checked by the vCon's own rules
 # (draft-ietf-vcon-vcon-core), which the vcon crate's tests hold; the
 # schema says only that it is an object.
+# content_type_conformance and response_schema_conformance off: the 200 and
+# 201 document the Warnings body, which a vCon without warnings is answered
+# without, and OpenAPI cannot say a body may be left out. The check
+# store_answer_conforms of api_fuzz_hooks.py runs both on every other
+# answer of these two operations.
 [[operations]]
 include-name = "POST /vcons"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+checks.content_type_conformance.enabled = false
+checks.response_schema_conformance.enabled = false
 
 [[operations]]
 include-name = "PUT /vcons/{uuid}"
 checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "412", "422", "429", "5xx"]
+checks.content_type_conformance.enabled = false
+checks.response_schema_conformance.enabled = false
 
 # 422: the idle limit is never above the absolute one (settings.rs).
 [[operations]]

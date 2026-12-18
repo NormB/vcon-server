@@ -45,6 +45,49 @@ curl $URL/vcons \
 Send gzipped bodies as `application/vcon+gzip`. Send signed or encrypted vCons
 as they are: they are stored byte for byte, so signatures stay valid.
 
+## Make a version 8 uuid
+
+Draft -05 section 4.1.2 asks for a version 8 uuid: a version 7 layout (48
+bits of Unix time in milliseconds, then 12 random bits) whose last 62 bits
+are the high 62 bits of the SHA-1 of the producer's host name. Any other
+version is stored with the warning `4.1.2-should-v8`. In Python:
+
+```python
+import hashlib, secrets, time, uuid
+
+def uuid_v8(fqhn="recorder.example.com"):
+    ms = time.time_ns() // 1_000_000
+    rand_b = int.from_bytes(hashlib.sha1(fqhn.encode()).digest()[:8], "big") >> 2
+    value = (ms << 80) | (0x8 << 76) | (secrets.randbits(12) << 64) | (0b10 << 62) | rand_b
+    return str(uuid.UUID(int=value))
+```
+
+Two uuids made in the same millisecond differ only in their 12 random bits,
+so a producer that makes many a millisecond waits for the next one, as the
+[client examples](@/docs/clients.md) do. Each has the same function:
+`new_uuid` in `clients/curl/vcon-client.sh`, `uuid_v8` in
+`clients/python/vcon_client.py`, `uuidV8` in
+`clients/typescript/vcon-client.ts`, `newUUID` in
+`clients/go/vcon-client/main.go`, and, in Rust, `vcon::write::uuid_v8` from
+the [vcon library](@/docs/library.md#write-a-vcon). The how-to pages make
+theirs with the bash function `uuid_v8` of
+[store your first vCon](@/docs/first-vcon.md#write-a-vcon).
+
+## Read the warnings
+
+A `201` or `200` to a store, and a `200` to a replace, has no body when the
+vCon follows every rule its draft states with SHOULD. When it does not, the
+answer has a body, `application/json`, listing each rule it leaves out:
+
+```json
+{"warnings":[{"detail":"validation SHOULD be provided when name is.","draft":"draft-ietf-vcon-vcon-core-05","pointer":"/parties/0/validation","rule":"4.4.7-should-validation"}]}
+```
+
+A warning never refuses the vCon: it is stored. Log the warnings, or show
+them to whoever runs the producer, and fix what they name in the producer.
+The OpenAPI description gives the body as the `Warnings` schema, and
+[storing vCons](@/docs/storing-vcons.md#warnings) lists the rules.
+
 ## What each answer means
 
 | Answer | Meaning | What to do |

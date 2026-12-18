@@ -105,20 +105,25 @@ cargo run -p vcon-client
 ```
 
 Each prints one line a step and exits 0. The first vCon's uuid, the gzipped
-one's, the id of `VCON_KEY` and its tenant's id differ from run to run:
+one's, the id of `VCON_KEY` and its tenant's id differ from run to run.
+Each uuid is a version 8 uuid, as draft -05 section 4.1.2 asks: the time,
+12 random bits, and the SHA-1 of the producer's host name. Each store and
+replace prints the warnings its answer carries, by rule; the gzipped vCon's
+party has a `name` and no `validation`, so its store warns of
+`4.4.7-should-validation`:
 
 ```text
-stored 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f
-listed 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f
-read 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f 138 bytes
-gzip 0b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d read back as application/vcon+gzip
+stored 01a28776-b5c8-894f-b7dd-b0a177be8d34, warnings: none
+listed 01a28776-b5c8-894f-b7dd-b0a177be8d34
+read 01a28776-b5c8-894f-b7dd-b0a177be8d34 138 bytes
+gzip 01a28776-b5dd-8e69-b7dd-b0a177be8d34 read back as application/vcon+gzip, warnings: 4.4.7-should-validation
 paged 2 vCons in 2 pages of 1
-replaced 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f, a stale If-Match refused with 412
-held 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f and released
-audit create 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f by 0923ad90eb9c4ba8
-admin tenant 5d5f464cc48c93ed53b923eb1d76ac9a listed
-mcp vcon_get 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f from vcon-server, 5 tools listed
-deleted 6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f 0b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+replaced 01a28776-b5c8-894f-b7dd-b0a177be8d34, warnings: none, a stale If-Match refused with 412
+held 01a28776-b5c8-894f-b7dd-b0a177be8d34 and released
+audit create 01a28776-b5c8-894f-b7dd-b0a177be8d34 by c3049e19c17296a0
+admin tenant 305f9f0af3a9040c99bebe4362290033 listed
+mcp vcon_get 01a28776-b5c8-894f-b7dd-b0a177be8d34 from vcon-server, 5 tools listed
+deleted 01a28776-b5c8-894f-b7dd-b0a177be8d34 01a28776-b5dd-8e69-b7dd-b0a177be8d34
 ```
 
 The `paged` line counts every live vCon stored since the first one, so on a

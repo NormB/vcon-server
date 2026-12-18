@@ -15,10 +15,13 @@ system does not trust, set VCON_CA (its PEM file).
 """
 
 import gzip
+import hashlib
 import json
 import os
+import secrets
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +34,32 @@ AUDIT_KEY = os.environ["VCON_AUDIT_KEY"]
 OPERATOR_KEY = os.environ["VCON_OPERATOR_KEY"]
 TLS = ssl.create_default_context(cafile=os.environ.get("VCON_CA") or None)
 MARKED = "⟦untrusted-vcon-data⟧{}⟦/untrusted-vcon-data⟧"
+# The producer's host name: the uuids it makes carry its SHA-1, as draft -05
+# section 4.1.2 asks. Use your own.
+FQHN = "vcon.example.com"
+_last_ms = 0
+
+
+def uuid_v8():
+    """A version 8 uuid as draft -05 section 4.1.2 describes it: a version 7
+    layout, 48 bits of Unix time in milliseconds and 12 random bits, whose
+    last 62 bits are the high 62 bits of the SHA-1 of FQHN. Two uuids from one
+    producer differ by their time, so it waits for the next millisecond after
+    the last one."""
+    global _last_ms
+    ms = time.time_ns() // 1_000_000
+    while ms <= _last_ms:
+        ms = time.time_ns() // 1_000_000
+    _last_ms = ms
+    rand_b = int.from_bytes(hashlib.sha1(FQHN.encode()).digest()[:8], "big") >> 2
+    value = (ms << 80) | (0x8 << 76) | (secrets.randbits(12) << 64) | (0b10 << 62) | rand_b
+    return str(uuid.UUID(int=value))
+
+
+def warnings(body):
+    """The rules a store's or a replace's answer warns of, or "none" for an
+    answer with no body. A warning never refuses the vCon."""
+    return " ".join(w["rule"] for w in json.loads(body)["warnings"]) if body else "none"
 
 
 def call(method, path, body=None, headers=None, key=KEY):
@@ -82,7 +111,7 @@ def encode(vcon):
 
 
 def main():
-    vcon_uuid = str(uuid.uuid4())
+    vcon_uuid = uuid_v8()
     document = {
         "created_at": "2026-10-25T12:00:00Z",
         "parties": [],
@@ -92,11 +121,11 @@ def main():
     }
     vcon = encode(document)
 
-    # Store: 201, with the new version in ETag.
-    status, headers, _ = call("POST", "/vcons", vcon, {"Content-Type": "application/vcon"})
+    # Store: 201, with the new version in ETag, and the warnings, if any.
+    status, headers, body = call("POST", "/vcons", vcon, {"Content-Type": "application/vcon"})
     expect(status == 201, f"a store answered {status}, not 201")
     first_tag = headers["ETag"]
-    print("stored", vcon_uuid)
+    print("stored", vcon_uuid + ", warnings:", warnings(body))
 
     # List: the newest vCon comes first.
     _, _, page = call("GET", "/vcons?limit=10")
@@ -110,18 +139,25 @@ def main():
     print("read", vcon_uuid, len(body), "bytes")
 
     # Gzip: a gzipped body is stored as sent, and read back with its media type.
-    gzip_uuid = str(uuid.uuid4())
-    sent = gzip.compress(
-        encode({**document, "subject": "gzip example", "uuid": gzip_uuid}), mtime=0
-    )
-    call("POST", "/vcons", sent, {"Content-Type": "application/vcon+gzip"})
+    # Its party has a name and no validation, which the draft advises
+    # against: the store warns of it.
+    gzip_uuid = uuid_v8()
+    gzip_document = {
+        **document,
+        "parties": [{"name": "Gzip Example"}],
+        "subject": "gzip example",
+        "uuid": gzip_uuid,
+    }
+    sent = gzip.compress(encode(gzip_document), mtime=0)
+    _, _, body = call("POST", "/vcons", sent, {"Content-Type": "application/vcon+gzip"})
+    gzip_warnings = warnings(body)
     _, headers, body = call("GET", f"/vcons/{gzip_uuid}")
     expect(body == sent, "the gzipped body read differs from the one stored")
     expect(
         headers["Content-Type"] == "application/vcon+gzip",
         "a gzipped vCon was not read back as application/vcon+gzip",
     )
-    print("gzip", gzip_uuid, "read back as application/vcon+gzip")
+    print("gzip", gzip_uuid, "read back as application/vcon+gzip, warnings:", gzip_warnings)
 
     # Page: one vCon a page, from the first one's stored_at on, following
     # next until it is null. Each of the two must be seen exactly once.
@@ -143,12 +179,17 @@ def main():
     # one. The first version's tag is then stale, and refused with 412.
     replaced = encode({**document, "subject": "client example, replaced"})
     put = {"If-Match": first_tag, "Content-Type": "application/vcon"}
-    _, headers, _ = call("PUT", f"/vcons/{vcon_uuid}", replaced, put)
+    _, headers, body = call("PUT", f"/vcons/{vcon_uuid}", replaced, put)
+    replace_warnings = warnings(body)
     tag = headers["ETag"]
     expect(tag and tag != first_tag, "a replace did not answer a new ETag")
     stale = refused("PUT", f"/vcons/{vcon_uuid}", replaced, put)
     expect(stale.endswith(": 412 https://vcon-server.com/problems/precondition-failed"), stale)
-    print("replaced", vcon_uuid + ", a stale If-Match refused with 412")
+    print(
+        "replaced",
+        vcon_uuid + ", warnings:",
+        replace_warnings + ", a stale If-Match refused with 412",
+    )
 
     # Legal hold: placed and released with the legal key, 204 each.
     for method in ("PUT", "DELETE"):
