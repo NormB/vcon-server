@@ -3695,48 +3695,58 @@ mod live {
         /// What can change: each table's rows (read as the superuser, past
         /// row-level security), the bucket's listing and the data
         /// directory's files.
+        ///
+        /// The rows are read over two connections, one for the tables and
+        /// their columns and one for every table's digest: a connection per
+        /// query, two for each of some 37 tables, made one reading cost
+        /// 6 to 10 s on CI, most of the formats tests' time
+        /// (PG-CATALOG-STEP-MARGIN).
         fn state(&self) -> (Vec<String>, Vec<String>, BTreeMap<PathBuf, Vec<u8>>) {
-            let tables = pg::superuser(
+            // Each table's columns in order, as `table<TAB>column` lines.
+            let named = pg::superuser(
                 &self.db.name,
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'vcon' ORDER BY tablename",
+                "SELECT t.tablename || E'\\t' || quote_ident(c.column_name) \
+                 FROM pg_tables t JOIN information_schema.columns c \
+                 ON c.table_schema = t.schemaname AND c.table_name = t.tablename \
+                 WHERE t.schemaname = 'vcon' ORDER BY t.tablename, c.ordinal_position",
             )
-            .expect("the tables");
-            assert!(tables.len() > 10, "{}: the schema's tables", self.release);
+            .expect("the tables and their columns");
             let schema = super::pg_schema(&self.release);
+            let mut tables: Vec<(String, Vec<String>)> = Vec::new();
+            for line in &named {
+                let (t, column) = line.split_once('\t').expect("a table and a column");
+                if tables.last().is_none_or(|(last, _)| last != t) {
+                    tables.push((t.to_owned(), Vec::new()));
+                }
+                let added_later = ADDED_COLUMNS.iter().any(|(table, c, added)| {
+                    *table == t && column.trim_matches('"') == *c && *added > schema
+                });
+                if !added_later {
+                    tables.last_mut().expect("pushed").1.push(column.to_owned());
+                }
+            }
+            assert!(tables.len() > 10, "{}: the schema's tables", self.release);
+            let digests: String = tables
+                .iter()
+                .map(|(t, columns)| {
+                    format!(
+                        "SELECT md5(coalesce(string_agg(x, E'\\n' ORDER BY x), '')) \
+                         FROM (SELECT ROW({})::text AS x FROM vcon.{t}) r;",
+                        columns.join(",")
+                    )
+                })
+                .collect();
+            let sums = pg::superuser(&self.db.name, &digests).expect("the rows");
+            assert_eq!(
+                sums.len(),
+                tables.len(),
+                "{}: one digest for each table",
+                self.release
+            );
             let rows = tables
                 .iter()
-                .map(|t| {
-                    let skipped: Vec<String> = ADDED_COLUMNS
-                        .iter()
-                        .filter(|(table, _, added)| *table == t.as_str() && *added > schema)
-                        .map(|(_, column, _)| format!("'{column}'"))
-                        .collect();
-                    let columns = pg::superuser(
-                        &self.db.name,
-                        &format!(
-                            "SELECT string_agg(quote_ident(column_name), ',' \
-                             ORDER BY ordinal_position) FROM information_schema.columns \
-                             WHERE table_schema = 'vcon' AND table_name = '{t}' \
-                             AND column_name NOT IN ({})",
-                            if skipped.is_empty() {
-                                "''".to_owned()
-                            } else {
-                                skipped.join(",")
-                            }
-                        ),
-                    )
-                    .expect("the columns")
-                    .concat();
-                    let sum = pg::superuser(
-                        &self.db.name,
-                        &format!(
-                            "SELECT md5(coalesce(string_agg(x, E'\\n' ORDER BY x), '')) \
-                             FROM (SELECT ROW({columns})::text AS x FROM vcon.{t}) r"
-                        ),
-                    )
-                    .expect("the rows");
-                    format!("{t} {}", sum.concat())
-                })
+                .zip(&sums)
+                .map(|((t, _), sum)| format!("{t} {sum}"))
                 .collect();
             let listing =
                 listing_entries(&s3_ok("GET", &format!("{}?list-type=2", self.bucket), &[]));
@@ -4067,9 +4077,7 @@ mod live {
             // older schema is named with `migrate`, and nothing in the
             // database, the bucket or the data directory changes. Every
             // older schema takes the one refusal (schema::version_refusal),
-            // so the release furthest behind stands for all: a restore and
-            // a reading of the state cost about 15 s each on CI, and the
-            // step that runs these tests is bounded.
+            // so the release furthest behind stands for all.
             let said = r.refusal(&["check"]);
             assert!(
                 said.contains(&format!(
