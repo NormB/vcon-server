@@ -7,7 +7,7 @@ weight = 73
 group = "project"
 +++
 
-vcon-server 0.6.0 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.1 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -634,6 +634,21 @@ directory under `clients/` needs a row.
   rules of this release, and with `--apply` rewrites each unsigned 0.4.0
   vCon in the syntax of 0.5.0, the old version kept. See
   [recheck stored vCons](@/docs/command-line.md#recheck-stored-vcons).
+- **`vcon-server stop --config <file>` stops one server and no other**,
+  since release 0.6.1: the server that holds the configuration's data
+  directory, after which it waits until that server has exited. A
+  `vcon-server` with another data directory, or in a container, is never
+  signalled. See [the command line](@/docs/command-line.md#serving).
+- **Only `serve` writes the data directory's `lock` file**, since release
+  0.6.1, and it keeps its process id there; `check` and the other commands
+  that run alone leave it as it was. See
+  [the command line](@/docs/command-line.md#serving).
+- **`backup` and `export parquet` take a bare directory name**, since
+  release 0.6.1, such as `backup-1`, made in the directory the command runs
+  in.
+- **A warning 14 days before a key expires**, since release 0.6.1: the
+  server logs each such key once a day, and `GET /metrics` counts them in
+  `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
 
 ## The PostgreSQL catalog preview
 
@@ -712,7 +727,7 @@ once, for every entry here:
   clock. A server of 0.4.17 or earlier serves a database alone. Tests run
   two server processes on one database. See
   [several servers on one database](@/docs/postgres-catalog.md#several-servers-on-one-database).
-- **Moving a data directory's catalogs into PostgreSQL** (from 0.6.1).
+- **Moving a data directory's catalogs into PostgreSQL** (since 0.6.1).
   `vcon-server catalog move --to postgres` copies the registry and every
   tenant's catalog into an empty database, compares every row and every
   kept version's bytes, and only then gives the database the bucket
@@ -734,31 +749,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.0 does not have these; each is from 0.6.1:
-
-- **`vcon-server stop --config <file>` stops one server and no other**
-  (from 0.6.1): the
-  server that holds the configuration's data directory, after which it
-  waits until that server has exited. A `vcon-server` with another data
-  directory, or in a container, is never signalled. See
-  [the command line](@/docs/command-line.md#serving).
-- **Only `serve` writes the data directory's `lock` file** (from 0.6.1),
-  and it keeps its process id there; `check` and the other commands that
-  run alone leave it as it was. See
-  [the command line](@/docs/command-line.md#serving).
-- **`backup` and `export parquet` take a bare directory name** (from
-  0.6.1), such as `backup-1`, made in the directory the command runs in.
-- **A warning 14 days before a key expires** (from 0.6.1): the server logs each such
-  key once a day, and `GET /metrics` counts them in
-  `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
-- **`catalog move --to postgres` moves the catalogs into PostgreSQL**
-  (from 0.6.1): the registry and every tenant, copied and compared before
-  the bucket prefix's claim moves. See
-  [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 
 ## Being built
 

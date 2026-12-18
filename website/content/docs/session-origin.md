@@ -129,13 +129,13 @@ them. CI runs every command on this page against a live server, after
    ```
 
    Or, without systemd, stop it and start it again. `vcon-server stop` is
-   from 0.6.1; with 0.6.0 or earlier, stop the server with
+   since 0.6.1; with 0.6.0 or earlier, stop the server with
    `sudo kill -TERM "$(pidof vcon-server)"` and wait until
    `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   # from 0.6.1
+   # since 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -280,12 +280,12 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd, with `vcon-server stop` (from 0.6.1; with 0.6.0 or
+Or, without systemd, with `vcon-server stop` (since 0.6.1; with 0.6.0 or
 earlier, as in step 3):
 
 <!-- docs-test: only no-systemd -->
 ```sh
-# from 0.6.1
+# since 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 

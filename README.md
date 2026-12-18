@@ -33,7 +33,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.0 released.** The `vcon` and
+**Status: 0.6.1 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -278,6 +278,14 @@ says which they are.
   `vcon::decrypt` in the library.
 - **`vcon-server recheck`:** stored vCons read again under the rules, and
   with `--apply` unsigned core-04 vCons rewritten in core-05's syntax.
+- **`vcon-server stop --config <file>` stops one server and no other:**
+  the one that holds that data directory, and waits until it has exited.
+- **Only `serve` writes the data directory's `lock` file:** with its
+  process id; every other command leaves it as it was.
+- **`backup` and `export parquet` take a bare directory name:** made in
+  the directory the command runs in.
+- **A warning 14 days before a key expires:** once a day in the log, and
+  `vcon_keys_expiring_soon` in `GET /metrics`.
 
 ## Install
 

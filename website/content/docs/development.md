@@ -325,7 +325,7 @@ unsafe code it can run:
 | Module | Unsafe code | Under Miri |
 | --- | --- | --- |
 | `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
-| `datadir.rs` | `flock` on the data directory's lock file, and from 0.6.1 `kill` (SIGTERM) in `vcon-server stop`. | Every test but the one that stops a real server (Miri cannot start another program, here `python3`), so `kill` is not run under Miri. |
+| `datadir.rs` | `flock` on the data directory's lock file, and since 0.6.1 `kill` (SIGTERM) in `vcon-server stop`. | Every test but the one that stops a real server (Miri cannot start another program, here `python3`), so `kill` is not run under Miri. |
 | `secret_file.rs` | `geteuid`, for the owner a secret file must have. | The tests of the rule and of each refusal; one, on a directory, reaches the call. Miri does not ask the system for the user: its `geteuid` is always 1000, while a file's owner is the real one, so the ten tests that read a file the process must own are ignored. So are the one that makes a FIFO (Miri cannot start another program, here `mkfifo`) and the one of a missing file's text (under Miri the text of an OS error holds its number twice). |
 
 The last two read real files, so Miri's isolation from the system is off
@@ -2021,7 +2021,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.6.0 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.6.1 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

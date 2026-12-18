@@ -136,7 +136,7 @@ term even where a run showed none.
 
 1. Set the variable the steps use, and read how many tenants there are and
    what the server locks now: the locked memory in KiB and its threads.
-   From 0.6.1 the running server keeps its process id in the data
+   Since 0.6.1 the running server keeps its process id in the data
    directory's `lock` file. Release 0.6.0 leaves that file empty: with
    it, use `pidof vcon-server` in place of
    `sudo cat /var/lib/vcon-server/lock`, here and in
@@ -183,13 +183,13 @@ term even where a run showed none.
    ```
 
    Or, without systemd, stop it and start it again. `vcon-server stop` is
-   from 0.6.1; with 0.6.0, stop the server with
+   since 0.6.1; with 0.6.0, stop the server with
    `sudo kill -TERM "$(pidof vcon-server)"` and wait until
    `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
-   # from 0.6.1
+   # since 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -256,12 +256,12 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Without systemd, stop it with `vcon-server stop` (from 0.6.1; with 0.6.0,
+Without systemd, stop it with `vcon-server stop` (since 0.6.1; with 0.6.0,
 as in step 3) and start it again:
 
 <!-- docs-test: only no-systemd -->
 ```sh
-# from 0.6.1
+# since 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 

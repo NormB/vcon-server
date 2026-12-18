@@ -262,7 +262,7 @@ python3 -I scripts/contract_diff.py --against v0.6.0
 
 It reads each surface at the tag and in the work tree, and prints the
 changes of each, then its count. Run on 2026-12-18 on main, with the
-changes from 0.6.1 made since 0.6.0 (the nine `openapi` lines cut to
+changes 0.6.1 made since 0.6.0 (the nine `openapi` lines cut to
 two), it printed:
 
 ```text

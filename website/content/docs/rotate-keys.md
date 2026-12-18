@@ -120,7 +120,7 @@ and exits 0.
 A client keeps working while its key is replaced, when the new key exists
 before the old one goes. A key is due for it before it
 [expires](@/docs/operations.md#key-expiry); these are the keys that expire
-within 14 days. From 0.6.1 the server also warns of them, once a day in
+within 14 days. Since 0.6.1 the server also warns of them, once a day in
 its log and as `vcon_keys_expiring_soon` on `GET /metrics`; 0.6.0 does not
 warn:
 
@@ -215,7 +215,7 @@ systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -411,7 +411,7 @@ The move runs only with the server stopped. Stop it, under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd, with `vcon-server stop`, since 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
 
 <!-- docs-test: only no-systemd -->
 ```sh

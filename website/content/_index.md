@@ -131,7 +131,7 @@ link_text = "Audit logs"
 [[extra.features]]
 title = "Errors you can act on"
 icon = "alert"
-body = "A refusal by the HTTP API is an RFC 9457 problem document whose `type` is a page on this site, but for the MCP endpoint's own transport errors and the console's report route past its rate (a bare `429`). From 0.6.1 that includes a path no route serves and a method its route does not take; 0.6.0 answers those with a bare `404` or `405`, and a path parameter that is not UTF-8 with a plain-text `400`."
+body = "A refusal by the HTTP API is an RFC 9457 problem document whose `type` is a page on this site, but for the MCP endpoint's own transport errors and the console's report route past its rate (a bare `429`). Since 0.6.1 that includes a path no route serves and a method its route does not take; 0.6.0 answers those with a bare `404` or `405`, and a path parameter that is not UTF-8 with a plain-text `400`."
 link = "@/problems/_index.md"
 link_text = "Problem types"
 
@@ -190,12 +190,12 @@ note = "As root, on Debian or Ubuntu. A minimal image has no sudo, curl or CA ce
 [[extra.install]]
 title = "Download the release and check it"
 code = """
-VERSION=0.6.0
+VERSION=0.6.1
 ARCHIVE=vcon-server-$VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$ARCHIVE
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing"""
-note = "sha256sum prints the archive's name and OK. The 0.6.0 binaries need glibc 2.34 or later, such as Debian 12 or 13, Ubuntu 22.04 or 24.04, or Fedora 44; on an older system, install with cargo or build from source."
+note = "sha256sum prints the archive's name and OK. The 0.6.1 binaries need glibc 2.34 or later, such as Debian 12 or 13, Ubuntu 22.04 or 24.04, or Fedora 44; on an older system, install with cargo or build from source."
 
 [[extra.install]]
 title = "Unpack it"
@@ -266,7 +266,7 @@ link = "@/docs/how-to.md"
 summary = "Every how-to guide, with the install and getting-started pages."
 +++
 
-> **Status: 0.6.0 released.** The store, the HTTP API
+> **Status: 0.6.1 released.** The store, the HTTP API
 > with its client routes and OpenAPI description, tenants and their keys,
 > retention and the purge sweep, legal holds, the audit logs, the console, the
 > terminal UI, the command line, key rotation, `check` and the MCP server

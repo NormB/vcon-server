@@ -50,7 +50,7 @@ Removed '/etc/systemd/system/multi-user.target.wants/vcon-server.service'.
 inactive
 ```
 
-Without systemd, from 0.6.1, stop it with `vcon-server stop`. It sends
+Without systemd, since 0.6.1, stop it with `vcon-server stop`. It sends
 SIGTERM to the server that holds this configuration's data directory and
 to no other process, so a `vcon-server` in a container on the same host
 keeps running. It waits until the server has exited, then prints
@@ -58,7 +58,7 @@ keeps running. It waits until the server has exited, then prints
 Release 0.6.0 and earlier have no `stop`: run
 `sudo pkill -TERM -u vcon -x vcon-server`, which signals every
 `vcon-server` the `vcon` account runs on this host, then wait until
-`pgrep -u vcon -x vcon-server` prints nothing. From 0.6.1:
+`pgrep -u vcon -x vcon-server` prints nothing. Since 0.6.1:
 
 <!-- docs-test: only no-systemd -->
 ```sh

@@ -34,7 +34,7 @@ into files.
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `serve --config <file>` | log lines on standard error; nothing on standard output | no |
-| `stop --config <file>` (from 0.6.1) | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
+| `stop --config <file>` (since 0.6.1) | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
 
 `serve` runs the server until SIGTERM or SIGINT, then exits 0. It refuses to
 start, with exit code 1 and the reason, when the configuration, the master
@@ -46,12 +46,12 @@ them is regulated and yours to determine; `serve --help` says the same, and
 [recording_law.acknowledged`](@/docs/configuration.md#recording-law) ends
 it.
 
-`stop` is from 0.6.1: release 0.6.0 does not have it. Stop a 0.6.0 server
+`stop` came in 0.6.1: release 0.6.0 does not have it. Stop a 0.6.0 server
 with `systemctl stop vcon-server`, or by sending SIGTERM to the
 `vcon-server serve` process that holds the data directory.
 
 `stop` stops the server that holds the configuration's data directory,
-and no other process. From 0.6.1, while a server runs, it keeps its
+and no other process. Since 0.6.1, while a server runs, it keeps its
 process id in the data directory's `lock` file. Only a server writes that
 file: a command leaves it as it was, so `check` changes no byte of the data
 directory, and the id a stopped server left stays there until the next
@@ -273,7 +273,7 @@ The summary gives `tenants`, the number of tenants;
 `oldest_removal_awaiting_master_rotation`, the tenants removed since the
 master key was last rotated, and since when; `master_key_wraps`, the wraps
 counted against the master key, and `master_key_problem`, the problem of a
-master key with 2^31 or more of them (`null` below); `catalog_problem` (from 0.6.1),
+master key with 2^31 or more of them (`null` below); `catalog_problem` (since 0.6.1),
 with the catalogs in PostgreSQL on a release before 18, such as
 `PostgreSQL 16 is not supported; 18 is` (`null` otherwise); and the total
 `problems`. A problem is damage, a catalog that does not open (under its
@@ -315,7 +315,7 @@ found a problem.
 | `backup <dir>` | `{"tenants", "tries", "versions"}` | yes |
 
 `backup` writes a consistent copy of the data directory to `<dir>`, which
-must not exist yet, while the server runs. From 0.6.1 `<dir>` may be a
+must not exist yet, while the server runs. Since 0.6.1 `<dir>` may be a
 bare name such as `backup-1`, made in the directory the command runs in.
 Release 0.6.0's `backup` and `export parquet` refuse a bare name after
 writing part of it: give them `./backup-1` or an absolute path. See

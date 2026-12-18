@@ -31,6 +31,46 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.0 to 0.6.1
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.1 and start it.
+
+A downgrade is possible: install 0.6.0 again and start it on the same
+data directory; it opens the data 0.6.1 wrote.
+
+What is different in 0.6.1:
+
+- **`vcon-server stop --config <file>` stops one server and no other**:
+  the server that holds that configuration's data directory, then it waits
+  until that server has exited (see
+  [the command line](@/docs/command-line.md#serving)). The server keeps
+  its process id in the data directory's `lock` file, and every other
+  command leaves that file as it was.
+- **`vcon-server catalog move --to postgres` moves a data directory's
+  catalogs into PostgreSQL** (see
+  [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)).
+- **The server warns of each key that expires within 14 days**, once a
+  day in its log, and `GET /metrics` gives their number as
+  `vcon_keys_expiring_soon` (see
+  [key expiry](@/docs/operations.md#key-expiry)).
+- **A path no route serves, a method its route does not take and
+  `POST /vcons/search` while search is off are answered with a problem
+  document**: [`no-route`](@/problems/no-route.md) and
+  [`method-not-allowed`](@/problems/method-not-allowed.md), where 0.6.0
+  answers with a status and no body. A client that reads the status alone
+  needs no change.
+- **PostgreSQL 18 is the one release supported for the catalogs.** On
+  PostgreSQL 17 or earlier the server still starts, and logs a warning
+  such as `PostgreSQL 16 is not supported; 18 is`; `check` counts it in
+  `catalog_problem` (see
+  [what was tested](@/docs/postgres-catalog.md#what-was-tested-and-what-was-not)).
+- **`backup` and `export parquet` take a bare directory name**, such as
+  `backup-1`, made in the directory the command runs in.
+
 ## From 0.5.0 to 0.6.0
 
 Release 0.6.0 refuses bodies that 0.5.0 stored, so the version moves from
@@ -1353,7 +1393,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.0
+NEW_VERSION=0.6.1
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt
@@ -1391,13 +1431,13 @@ take longer than a few seconds; see
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, when the new binary is from 0.6.1, with its `stop`:
+Or, without systemd, when the new binary is 0.6.1 or later, with its `stop`:
 it sends SIGTERM to the server that holds this configuration's data
 directory, whatever its release, and to no other process, then waits
 until it has exited. With 0.6.0 as the new binary, which has no `stop`,
 run `sudo pkill -TERM -u vcon -x vcon-server` (it signals every
 `vcon-server` the `vcon` account runs on this host) and wait until
-`pgrep -u vcon -x vcon-server` prints nothing. From 0.6.1:
+`pgrep -u vcon -x vcon-server` prints nothing. Since 0.6.1:
 
 <!-- docs-test: only no-systemd -->
 ```sh
@@ -1523,7 +1563,7 @@ since the copy is lost. Stop the server. Under systemd:
 sudo systemctl stop vcon-server
 ```
 
-Without systemd, with the new binary's `stop`, which is from 0.6.1; with
+Without systemd, with the new binary's `stop`, which came in 0.6.1; with
 0.6.0, use `pkill` as in [stop the server](#stop-the-server):
 
 <!-- docs-test: only no-systemd -->
