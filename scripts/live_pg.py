@@ -336,7 +336,8 @@ def ci_job_name(major: str) -> str:
 
 def ci_results(tip: str, majors, *, pull_requests_ok: bool, api=None) -> tuple[dict, dict]:
     """Which versions' CI jobs passed on `tip` itself, by the rule of
-    docs_test.ci_results: runs of ci.yml on `tip`, the newest run with the
+    docs_test.ci_results: runs of ci.yml (or ci-full.yml's call of it) on
+    `tip`, the newest run with the
     job decides, a pull_request run only when `pull_requests_ok`."""
     api = api or docs_test.gh_api
     passed, problems, left = {}, {}, list(majors)
@@ -346,7 +347,7 @@ def ci_results(tip: str, majors, *, pull_requests_ok: bool, api=None) -> tuple[d
             r
             for p in pages
             for r in p.get("workflow_runs", [])
-            if r.get("path") == docs_test.CI_WORKFLOW
+            if r.get("path") in docs_test.CI_WORKFLOWS
             and r.get("head_sha") == tip
             and (r.get("event") in docs_test.EXACT_EVENTS or (r.get("event") == "pull_request" and pull_requests_ok))
         ]
@@ -354,7 +355,8 @@ def ci_results(tip: str, majors, *, pull_requests_ok: bool, api=None) -> tuple[d
         for r in runs:
             if not left:
                 break
-            jobs = {j.get("name"): j for p in api(f"repos/{docs_test.REPO}/actions/runs/{r['id']}/jobs?per_page=100") for j in p.get("jobs", [])}
+            # ci-full.yml's call of ci.yml names its jobs "ci / <job>".
+            jobs = docs_test.ci_jobs_by_name(api(f"repos/{docs_test.REPO}/actions/runs/{r['id']}/jobs?per_page=100"))
             for m in list(left):
                 j = jobs.get(ci_job_name(m))
                 if j is None:

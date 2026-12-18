@@ -314,7 +314,7 @@ EXEMPT = {
     ("release.yml", 'if gh attestation verify "$changed"'): "a changed archive must fail to verify; a retry asks again for the refusal it expects",
 }
 # A step that waits for a spent budget runs one of these.
-WAITERS = ("scripts/retry.sh gh ", "scripts/codeql_pr_gate.py", "scripts/advertised_release.py", "scripts/docs_test.py run")
+WAITERS = ("scripts/retry.sh gh ", "scripts/codeql_pr_gate.py", "scripts/advertised_release.py", "scripts/docs_test.py run", "scripts/ci_full_gate.py")
 MIN_TIMEOUT = 20  # minutes: the 15 min wait (DEFAULT_MAX) and the job's own work
 
 

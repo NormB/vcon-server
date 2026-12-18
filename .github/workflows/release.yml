@@ -54,14 +54,28 @@ env:
 jobs:
   version:
     name: version
-    timeout-minutes: 5
+    # Up to 120 min of it may be the wait for CI full on the tagged commit.
+    timeout-minutes: 130
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The CI full success check of the tagged commit.
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # A pull request runs CI's tiers 1 and 2; the rest run in ci-full.yml
+      # on main, and a release is made only from a commit they all passed
+      # on (scripts/ci_full_gate.py; website/content/docs/development.md,
+      # "CI's three tiers"). The tag waits for a run still going.
+      - name: The tagged commit passed CI full
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci_full_gate.py wait "$GITHUB_REPOSITORY" "$GITHUB_SHA" --max-wait 7200
       - name: Name the version
         id: version
         # A tag must name the version Cargo.toml holds; a run by hand is that

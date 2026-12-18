@@ -22,8 +22,13 @@ requires "license/cla" again is refused.
 ADVISORY names the checks that run on every pull request on purpose
 without being required. It holds `Contract` (.github/workflows/contract.yml),
 the comparison of the contract with the newest release, advisory until
-1.0. `DCO` (.github/workflows/dco.yml) left it on 2026-11-18, when the
-ruleset began to require it. A name there
+1.0, and `CI extended success`, ci.yml's tier 2, which a release tag needs
+through `CI full success` instead (scripts/ci_full_gate.py); the jobs it
+needs are gated by it as a required check's are. `DCO`
+(.github/workflows/dco.yml) left it on 2026-11-18, when the ruleset began
+to require it. A job whose condition holds one of SOME_PRS runs on some
+pull requests only, and is judged as a job of a workflow that does not run
+on every pull request. A name there
 is refused when the ruleset requires it, when a required job needs it (it
 is then not advisory), and when no job that runs on every pull request
 reports it, so the list holds no stale name and the change that requires
@@ -48,7 +53,11 @@ import re
 import sys
 
 EXTERNAL = frozenset()
-ADVISORY = frozenset({"Contract"})
+ADVISORY = frozenset({"Contract", "CI extended success"})
+# A job whose condition names one of these runs on some pull requests only:
+# ci.yml's tier 3 (only ci-full.yml's call), a release pull request's run
+# of ci-full.yml, and ci-full.yml's nightly issue.
+SOME_PRS = ("inputs.full", "github.head_ref, 'release", "github.event_name == 'schedule'")
 CODE_SCANNING = "CodeQL"
 ANALYZE = "github/codeql-action/analyze@"
 NO_UPLOAD = {"never", "false"}
@@ -135,14 +144,26 @@ def uploads_codeql(workflow):
     return False
 
 
+def some_prs(job):
+    """Whether a job's own condition runs it on some pull requests only."""
+    condition = str((job or {}).get("if", ""))
+    return any(token in condition for token in SOME_PRS)
+
+
+def pr_jobs(wf):
+    """The jobs of a workflow that run on every pull request, by id."""
+    if not on_every_pr(wf or {}):
+        return {}
+    return {j: job for j, job in ((wf or {}).get("jobs") or {}).items() if not some_prs(job)}
+
+
 def every_pr_jobs(workflows):
     """(file, job id, names or None) for each job of a workflow that runs
     on every pull request."""
     out = []
     for file, wf in sorted(workflows.items()):
-        if on_every_pr(wf or {}):
-            for job_id, job in ((wf or {}).get("jobs") or {}).items():
-                out.append((file, job_id, names(job_id, job or {})))
+        for job_id, job in pr_jobs(wf).items():
+            out.append((file, job_id, names(job_id, job or {})))
     return out
 
 
@@ -155,8 +176,9 @@ def problems(workflows, required, advisory=frozenset()):
     reported = {n for _, _, ns in every for n in (ns or [])}
     elsewhere = set()
     for file, wf in workflows.items():
-        if not on_every_pr(wf or {}):
-            for job_id, job in ((wf or {}).get("jobs") or {}).items():
+        every_pr = pr_jobs(wf)
+        for job_id, job in ((wf or {}).get("jobs") or {}).items():
+            if job_id not in every_pr:
                 elsewhere.update(names(job_id, job or {}) or [])
     scanned = any(on_every_pr(wf or {}) and uploads_codeql(wf) for wf in workflows.values())
     for context in required:
@@ -182,21 +204,30 @@ def problems(workflows, required, advisory=frozenset()):
         elif name not in reported:
             found.append(f"ADVISORY lists '{name}', which no job that runs on every pull request reports")
     for file, wf in sorted(workflows.items()):
-        if not on_every_pr(wf or {}):
+        jobs = pr_jobs(wf)
+        if not jobs:
             continue
-        jobs = (wf or {}).get("jobs") or {}
-        gated = set()
-        todo = [j for j in jobs if set(names(j, jobs[j] or {}) or []) & required_set]
-        while todo:
-            j = todo.pop()
-            for n in as_list((jobs.get(j) or {}).get("needs")):
-                if n not in gated:
-                    gated.add(n)
-                    todo.append(n)
+        everything = (wf or {}).get("jobs") or {}
+
+        def needed_by(checks):
+            out = set()
+            todo = [j for j in jobs if set(names(j, jobs[j] or {}) or []) & checks]
+            while todo:
+                j = todo.pop()
+                for n in as_list((everything.get(j) or {}).get("needs")):
+                    if n not in out:
+                        out.add(n)
+                        todo.append(n)
+            return out
+
+        gated = needed_by(required_set)
+        advised = needed_by(set(advisory))
         for job_id, job in jobs.items():
             ns = names(job_id, job or {})
             if job_id in gated:
                 gated_names.update(ns or [])
+                continue
+            if job_id in advised:
                 continue
             for n in ns or [str((job or {}).get("name", job_id))]:
                 if n not in required_set and n not in advisory:

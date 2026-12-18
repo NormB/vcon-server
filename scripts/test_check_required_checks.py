@@ -52,12 +52,11 @@ def workflows(**changes):
 
 
 REQUIRED = ["fmt, clippy, tests", "CI success", "Analyze (actions)", "Analyze (rust)", "OSV (all lockfiles)", "CodeQL"]
-# Ruleset 25842923 ("main") from 2026-11-18, when it began to require `DCO`
-# and stopped requiring the CLA assistant's `license/cla`.
-LIVE = ["fmt, clippy, tests", "coverage", "no AI attribution or personal data", "website",
-        "logo files match their source", "DCO", "console in a browser",
-        "client examples against a live server", "git hooks", "CI success", "Analyze (actions)",
-        "Analyze (javascript-typescript)", "Analyze (rust)", "OSV (all lockfiles)", "CodeQL"]
+# Ruleset 25842923 ("main") from 2026-12-17, when CI's tiers left it `CI
+# success` of ci.yml's checks (it began to require `DCO` and stopped
+# requiring the CLA assistant's `license/cla` on 2026-11-18).
+LIVE = ["CI success", "Analyze (actions)", "Analyze (javascript-typescript)", "Analyze (rust)",
+        "OSV (all lockfiles)", "CodeQL", "DCO"]
 NO_CLA = "the ruleset requires 'license/cla', which no workflow job reports"
 UNSCANNED = "the ruleset requires 'CodeQL', which code scanning reports only on a pull request whose CodeQL analysis is uploaded, and no workflow that runs on every pull request uploads one"
 
@@ -220,9 +219,20 @@ def dco(**more):
     return {"dco.yml": {True: {"pull_request": None}, "jobs": {"dco": job("DCO", **more)}}}
 
 
+TIER2 = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+
+
 def contract(**more):
-    """contract.yml as it is shaped: one job, on every pull request."""
-    return {"contract.yml": {True: {"pull_request": None}, "jobs": {"contract": job("Contract", **more)}}}
+    """contract.yml as it is shaped: one job, on every pull request; and
+    ADVISORY's other check, ci.yml's tier-2 verdict, in a file of its own
+    here, with the tier-2 job it needs."""
+    return {
+        "contract.yml": {True: {"pull_request": None}, "jobs": {"contract": job("Contract", **more)}},
+        "tier2.yml": {True: {"pull_request": None}, "jobs": {
+            "hooks": job("git hooks", **{"if": TIER2}),
+            "ci-extended-success": job("CI extended success", needs=["hooks"], **{"if": f"always() && ({TIER2})"}),
+        }},
+    }
 
 
 ADVISORY_REQUIRED = "the ruleset requires 'DCO', which ADVISORY in scripts/check_required_checks.py still lists: remove it from ADVISORY"
@@ -283,8 +293,9 @@ class Advisory(unittest.TestCase):
     def test_the_list_holds_contract_and_is_kept(self):
         # Decision (ix): the advisory jobs are named here, and a name leaves
         # when the ruleset requires it. `DCO` left on 2026-11-18; `Contract`
-        # (contract.yml) is advisory until 1.0.
-        self.assertEqual(check.ADVISORY, frozenset({"Contract"}))
+        # (contract.yml) is advisory until 1.0; `CI extended success`
+        # (ci.yml's tier 2, 2026-12-17) is held by the release gate instead.
+        self.assertEqual(check.ADVISORY, frozenset({"Contract", "CI extended success"}))
         self.assertIsInstance(check.ADVISORY, frozenset)
 
     def test_the_list_allows_no_unrequired_job_but_contract(self):
@@ -296,7 +307,10 @@ class Advisory(unittest.TestCase):
 
     def test_the_list_without_a_contract_job_names_it_stale(self):
         found = check.problems(workflows(), REQUIRED, check.ADVISORY)
-        self.assertEqual(found, ["ADVISORY lists 'Contract', which no job that runs on every pull request reports"])
+        self.assertEqual(found, [
+            "ADVISORY lists 'CI extended success', which no job that runs on every pull request reports",
+            "ADVISORY lists 'Contract', which no job that runs on every pull request reports",
+        ])
 
     def test_a_required_contract_while_listed_is_refused(self):
         found = check.problems(workflows(**contract()), REQUIRED + ["Contract"], check.ADVISORY)
@@ -378,6 +392,39 @@ class Retired(unittest.TestCase):
     def test_the_cla_context_compares_exactly(self):
         found = check.problems(workflows(**contract()), REQUIRED + ["License/CLA"], check.ADVISORY)
         self.assertEqual(found, ["the ruleset requires 'License/CLA', which no workflow job reports"])
+
+
+class Tiers(unittest.TestCase):
+    """ci.yml's tiers: tier 2 is gated by `CI extended success`, which
+    ADVISORY lists; tier 3 and ci-full.yml's jobs run on some pull requests
+    only."""
+
+    def test_a_tier_2_job_its_verdict_needs_may_run_unrequired(self):
+        self.assertEqual(check.problems(workflows(**contract()), REQUIRED, check.ADVISORY), [])
+
+    def test_a_tier_2_job_no_verdict_needs_is_refused(self):
+        wfs = workflows(**contract())
+        wfs["tier2.yml"]["jobs"]["ci-extended-success"]["needs"] = []
+        found = check.problems(wfs, REQUIRED, check.ADVISORY)
+        self.assertEqual(found, ["tier2.yml: 'git hooks' runs on every pull request, but no required check needs it"])
+
+    def test_a_tier_3_job_is_not_on_every_pull_request(self):
+        ci = workflows()["ci.yml"]
+        ci["jobs"]["scale"] = job("scale harness, 100,000 vCons", **{"if": "inputs.full"})
+        self.assertEqual(check.problems(workflows(**{"ci.yml": ci}), REQUIRED), [])
+
+    def test_a_tier_3_job_cannot_be_required(self):
+        ci = workflows()["ci.yml"]
+        ci["jobs"]["scale"] = job("scale harness, 100,000 vCons", **{"if": "inputs.full"})
+        found = check.problems(workflows(**{"ci.yml": ci}), REQUIRED + ["scale harness, 100,000 vCons"])
+        self.assertEqual(found, ["the ruleset requires 'scale harness, 100,000 vCons', whose workflow does not run on every pull request "
+                                 "(it is not on every pull request, so it never reports on some and blocks their merge)"])
+
+    def test_a_release_pull_request_job_is_not_on_every_pull_request(self):
+        full = {True: {"push": {"branches": ["main"]}, "pull_request": None}, "jobs": {
+            "ci-full-success": job("CI full success", **{"if": "always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))"}),
+        }}
+        self.assertEqual(check.problems(workflows(**{"ci-full.yml": full}), REQUIRED), [])
 
 
 class Repository(unittest.TestCase):

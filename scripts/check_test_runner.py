@@ -24,15 +24,17 @@ deadline in .config/nextest.toml and fails it by name. The rule:
                          llvm-cov starts cargo nextest itself
   ci.yml's rust job      runs the workspace with `scripts/nextest.sh run
                          --workspace` and the doc tests with `cargo test
-                         --workspace --doc`, and the vcon-server package's
-                         tests with each cargo feature of
-                         crates/vcon-server/Cargo.toml that is off by
-                         default (postgres), backend-tests aside:
-                         `scripts/nextest.sh run -p vcon-server --features
-                         postgres`, every target, no filter. Without
-                         backend-tests none of those tests needs a database.
-                         On 2026-11-16 a postgres-only test that reads a
-                         how-to page failed in CI only.
+                         --workspace --doc`.
+  ci.yml's rust-extended runs the vcon-server package's tests with each
+                         cargo feature of crates/vcon-server/Cargo.toml
+                         that is off by default (postgres), backend-tests
+                         aside: `scripts/nextest.sh run -p vcon-server
+                         --features postgres`, every target, no filter.
+                         Without backend-tests none of those tests needs a
+                         database. On 2026-11-16 a postgres-only test that
+                         reads a how-to page failed in CI only. It is CI's
+                         tier 2 (scripts/ci_success.py): the rust job ran
+                         it until 2026-12-17.
   the commit hook        runs no test suite: until 2026-12-02 it ran the
                          three runs above, each a repeat of the rust job,
                          which CI success needs (gate audit: 173 s and
@@ -122,6 +124,8 @@ SERVICE_FEATURES = {"backend-tests"}
 MANIFEST = "crates/vcon-server/Cargo.toml"
 # ci.yml's job "fmt, clippy, tests", which CI success needs.
 RUST_JOB = "rust"
+# ci.yml's tier-2 job that runs the tests of the features off by default.
+FEATURE_JOB = "rust-extended"
 RUN_FLAGS = {"--locked", "--no-fail-fast", "--cargo-quiet", "--workspace", "--no-default-features", "${nextest_quiet[@]}"}
 RUN_OPTIONS = {"--status-level", "--final-status-level", "-p", "--package", "--features"}
 
@@ -191,17 +195,23 @@ def problems(config_text, hook_text, workflows, cargo_toml=None):
     parsed YAML; `cargo_toml` is the server's manifest (None: its features
     are not asked of the hook)."""
     found = []
-    rust = ((workflows.get("ci.yml") or {}).get("jobs") or {}).get(RUST_JOB)
+    ci_jobs = (workflows.get("ci.yml") or {}).get("jobs") or {}
+    rust = ci_jobs.get(RUST_JOB)
     rust_text = "\n".join(str(s.get("run", "")) for s in ((rust or {}).get("steps") or []))
     if rust is None:
         found.append(f"ci.yml has no {RUST_JOB} job, which runs the workspace's tests")
+    feature = ci_jobs.get(FEATURE_JOB)
+    feature_text = "\n".join(str(s.get("run", "")) for s in ((feature or {}).get("steps") or []))
     if cargo_toml is not None:
         try:
             package = package_name(cargo_toml)
             if package is None:
                 found.append(f"{MANIFEST} names no [package] name")
-            elif rust is not None:
-                found += feature_run_problems(f"ci.yml job {RUST_JOB}", rust_text, extra_features(cargo_toml), package)
+            elif feature is None:
+                if extra_features(cargo_toml):
+                    found.append(f"ci.yml has no {FEATURE_JOB} job, which runs the tests of the features off by default")
+            else:
+                found += feature_run_problems(f"ci.yml job {FEATURE_JOB}", feature_text, extra_features(cargo_toml), package)
         except tomllib.TOMLDecodeError as e:
             found.append(f"{MANIFEST} is not TOML: {e}")
     try:

@@ -77,6 +77,9 @@ fail a page whose commands are right:
 
 Usage:
   python3 -I scripts/docs_test.py list               the scenario names, as JSON
+  python3 -I scripts/docs_test.py list --pull-request
+                                                     those a pull request runs
+                                                     (PULL_REQUEST_SCENARIOS)
   python3 -I scripts/docs_test.py lint               the rules every tested page keeps
   python3 -I scripts/docs_test.py artifact <scenario>  the CI artifact holding the server it runs
   python3 -I scripts/docs_test.py run <scenario> [--binary <vcon-server>] [--keep <dir>]
@@ -2529,14 +2532,36 @@ def held_words(sha: str, commits) -> str:
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# ci-full.yml calls ci.yml with every scenario, on main, nightly and by
+# hand; GitHub names a job of the call "<caller's job> / <job>".
+CI_FULL_WORKFLOW = ".github/workflows/ci-full.yml"
+CI_WORKFLOWS = (CI_WORKFLOW, CI_FULL_WORKFLOW)
 # A run of these events checks out the commit itself. A pull_request run
 # checks out GitHub's merge of the commit into its base branch instead.
-EXACT_EVENTS = ("push", "workflow_dispatch")
+EXACT_EVENTS = ("push", "workflow_dispatch", "schedule")
+
+# The scenarios a pull request runs (CI's tier 1): the three that caught a
+# defect in the CI tiers report's window (#435: tenant-limits.md printed
+# bad-version), each about a minute. The others take 6 to 10 min each and
+# never failed alone; ci-full.yml runs every scenario.
+PULL_REQUEST_SCENARIOS = ("foreground", "foreground-fedora", "systemd")
 
 
 def ci_job_name(scenario: str) -> str:
     """The name of CI's how-to job for `scenario` (ci.yml, job docs)."""
     return f"how-to {scenario} against a live server"
+
+
+def ci_jobs_by_name(pages) -> dict:
+    """A run's jobs (pages of its jobs listing) by name, a job of a called
+    workflow also by its own name, without the caller's job before " / "."""
+    jobs = {}
+    for j in (j for p in pages for j in p.get("jobs", [])):
+        name = j.get("name") or ""
+        jobs.setdefault(name, j)
+        if " / " in name:
+            jobs.setdefault(name.split(" / ", 1)[1], j)
+    return jobs
 
 
 def gh_api(path: str, run=subprocess.run, clock=time.time, sleep=time.sleep, err=sys.stderr) -> list:
@@ -2577,7 +2602,7 @@ def ci_results(tip: str, names, *, pull_requests_ok: bool, api=gh_api) -> tuple[
         pages = api(f"repos/{REPO}/actions/runs?head_sha={tip}&per_page=100")
         usable, pull_request_only = [], False
         for r in (r for p in pages for r in p.get("workflow_runs", [])):
-            if r.get("path") != CI_WORKFLOW or r.get("head_sha") != tip:
+            if r.get("path") not in CI_WORKFLOWS or r.get("head_sha") != tip:
                 continue
             if r.get("event") in EXACT_EVENTS or (r.get("event") == "pull_request" and pull_requests_ok):
                 usable.append(r)
@@ -2588,11 +2613,7 @@ def ci_results(tip: str, names, *, pull_requests_ok: bool, api=gh_api) -> tuple[
         for r in usable:
             if not left:
                 break
-            jobs = {
-                j.get("name"): j
-                for p in api(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100")
-                for j in p.get("jobs", [])
-            }
+            jobs = ci_jobs_by_name(api(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100"))
             for n in list(left):
                 j = jobs.get(ci_job_name(n))
                 if j is None:
@@ -2868,8 +2889,8 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if argv else 2
     command, rest = argv[0], argv[1:]
-    if command == "list":
-        print(json.dumps([s.name for s in SCENARIOS]))
+    if command == "list" and rest in ([], ["--pull-request"]):
+        print(json.dumps([s.name for s in SCENARIOS if not rest or s.name in PULL_REQUEST_SCENARIOS]))
         return 0
     if command == "push":
         if not rest:

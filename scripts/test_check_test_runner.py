@@ -161,9 +161,10 @@ PG = "scripts/nextest.sh run -p vcon-server --locked --features postgres\n"
 
 
 def feature_problems(rust=RUST + PG, cargo=CARGO, hook=""):
-    """The rule's findings for ci.yml's rust job running `rust` (one step)
+    """The rule's findings for ci.yml's rust-extended job running `rust` (one
+    step), beside a rust job that runs the workspace,
     and a commit hook of `hook`."""
-    return check.problems(CONFIG, hook, {"ci.yml": {"jobs": {"rust": job(rust)}}}, cargo)
+    return check.problems(CONFIG, hook, {"ci.yml": {"jobs": {"rust": job(RUST), "rust-extended": job(rust)}}}, cargo)
 
 
 def runs(line, feature="postgres", package="vcon-server"):
@@ -175,12 +176,13 @@ def real_package():
 
 
 class FeatureTests(unittest.TestCase):
-    """CI's rust job runs the vcon-server package's tests with each cargo
-    feature that is not on by default (backend-tests aside, which needs
-    live services): on 2026-11-16 a postgres-only test that reads a page
-    failed in a CI job that ran it by chance, and no job was held to run
-    them all. The commit hook ran them too until 2026-12-02 (153 s a run),
-    a repeat of this CI job the gate audit removed."""
+    """CI's rust-extended job (tier 2; the rust job until 2026-12-17) runs
+    the vcon-server package's tests with each cargo feature that is not on
+    by default (backend-tests aside, which needs live services): on
+    2026-11-16 a postgres-only test that reads a page failed in a CI job
+    that ran it by chance, and no job was held to run them all. The commit
+    hook ran them too until 2026-12-02 (153 s a run), a repeat of this CI
+    job the gate audit removed."""
 
     # Success.
     def test_a_rust_job_that_runs_the_package_with_postgres_passes(self):
@@ -243,7 +245,7 @@ class FeatureTests(unittest.TestCase):
         import yaml
 
         workflow = yaml.safe_load((HERE.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        text = "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["rust"]["steps"])
+        text = "\n".join(str(s.get("run", "")) for s in workflow["jobs"]["rust-extended"]["steps"])
         self.assertTrue(any(runs(l, package=real_package()) for l in check.commands(text)), "a postgres run of the package")
 
     def test_the_package_is_the_manifests(self):
@@ -258,7 +260,7 @@ class FeatureTests(unittest.TestCase):
     def test_a_rust_job_without_the_run_is_refused_and_told_the_command(self):
         self.assertEqual(
             feature_problems(rust=RUST),
-            ["ci.yml job rust: does not run the tests the postgres feature compiles: add "
+            ["ci.yml job rust-extended: does not run the tests the postgres feature compiles: add "
              "`scripts/nextest.sh run -p vcon-server --locked --features postgres` (none needs a database "
              "without backend-tests)"],
             "named, with the command",
@@ -304,7 +306,7 @@ class FeatureTests(unittest.TestCase):
 
     def test_a_run_in_the_hook_does_not_count_for_the_rust_job(self):
         found = feature_problems(rust=RUST, hook=RUST + PG)
-        self.assertEqual(len(found), 1, f"CI success needs the rust job, not the hook: {found}")
+        self.assertEqual(len(found), 1, f"CI needs the rust-extended job, not the hook: {found}")
 
     def test_a_run_in_another_job_does_not_count_for_the_rust_job(self):
         workflows = {"ci.yml": {"jobs": {"rust": job(RUST), "other": job(PG)}}}

@@ -335,8 +335,9 @@ class Workflow(unittest.TestCase):
 
 
 class Advisory(unittest.TestCase):
-    def test_contract_is_the_one_advisory_check(self):
-        self.assertEqual(check.ADVISORY, frozenset({"Contract"}), check.ADVISORY)
+    def test_contract_is_an_advisory_check(self):
+        # Beside CI's tier-2 verdict, CI extended success (2026-12-17).
+        self.assertEqual(check.ADVISORY, frozenset({"Contract", "CI extended success"}), check.ADVISORY)
 
     def test_this_repository_s_contract_job_runs_on_every_pr(self):
         real = check.read_workflows(ROOT)

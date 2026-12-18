@@ -1,9 +1,9 @@
 name: Deploy website to GitHub Pages
 
-# After CI passes on a push to main, for the commit CI ran: the home page's
-# numbers are derived from that run's artifacts (scripts/published_metrics.py),
-# so they describe the commit deployed and are never committed. By hand, the
-# newest such run on main.
+# After CI full (ci-full.yml, which calls ci.yml) passes on a push to main,
+# for the commit it ran: the home page's numbers are derived from that run's
+# artifacts (scripts/published_metrics.py), so they describe the commit
+# deployed and are never committed. By hand, the newest such run on main.
 #
 # Only a commit whose Cargo.toml version has a complete GitHub release is
 # deployed (scripts/advertised_release.py decide): the pages name that
@@ -14,7 +14,7 @@ name: Deploy website to GitHub Pages
 # docs change that landed while the deploy was held goes out with it.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI full]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -76,7 +76,7 @@ jobs:
           if [ "$EVENT" = workflow_run ]; then
             id=$RUN_ID sha=$RUN_SHA
           else
-            read -r id sha < <(.ci-scripts/scripts/retry.sh gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            read -r id sha < <(.ci-scripts/scripts/retry.sh gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-full.yml --branch main \
               --event push --status success --limit 1 --json databaseId,headSha \
               --jq '.[0] | "\(.databaseId) \(.headSha)"')
           fi

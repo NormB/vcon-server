@@ -311,9 +311,10 @@ plain `cc` for aarch64, so the binaries released are linked as before.
 The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
 call into C: the system's, or SQLCipher's.
 [`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
-runs that code two ways, when a pull request or a push to `main` changes
-`crates/` and each Thursday. It is not a required check, since a workflow
-filtered by path cannot be one.
+runs that code two ways, when a push to `main` changes `crates/` and each
+Thursday; a pull request that changes `crates/` runs AddressSanitizer
+alone. It is not a required check, since a workflow filtered by path
+cannot be one.
 
 [Miri](https://github.com/rust-lang/miri) interprets the Rust and checks
 every pointer, borrow and read of memory. It runs no C, and it knows only
@@ -550,9 +551,9 @@ proof with no plant fails the check.
 | A union also holds `write`. | `access.rs` | `union_and_subset_add_no_scope` |
 | Opening takes one byte more of the output than the blob holds. | `envelope.rs` | `opening_stays_inside_the_blob_and_the_output`, `the_buffer_open_makes_always_fits` |
 
-`.github/workflows/kani.yml` runs both commands when a pull request or a
-push to `main` changes `crates/`, a `Cargo` file, the script or its
-plants, each Saturday, and by hand: one job for `prove`, and one `plant`
+`.github/workflows/kani.yml` runs both commands when a push to `main`
+changes `crates/`, a `Cargo` file, the script or its plants, each
+Saturday, and by hand, not on a pull request: one job for `prove`, and one `plant`
 job for each package. It is not a required check, since a workflow
 filtered by path cannot be one. `scripts/test-kani.sh`, which the commit
 hook and CI's scan job run, tests the script with a stand-in for Kani and
@@ -850,8 +851,10 @@ signed and shows as verified on GitHub.
 scenarios have not passed on the pushed commit. A push to any other branch
 names the scenarios it needs (`docs scenarios: <names>: not required before
 a push to refs/heads/<branch>; CI runs them on <commit> ...`) and passes:
-CI's how-to jobs run on the branch's pull request, and "CI success", which
-the landing waits for, needs them. Until the gate audit of 2026-12-02 every
+a pull request runs the few scenarios of `PULL_REQUEST_SCENARIOS`, which
+"CI success" needs, and CI full (`ci-full.yml`) runs every scenario on a
+release pull request and on `main` (see [CI's three
+tiers](#ci-s-three-tiers)). Until the gate audit of 2026-12-02 every
 branch push needed them too, a repeat of those jobs that took 1086 seconds
 (median) and waited 398 seconds for the build slot. A landing of a head CI
 ran green needs no local run (CI's job on the tip counts, below). To run
@@ -1353,12 +1356,14 @@ it as `out/systemd.txt`.
 
 ## Continuous integration
 
-Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
-format and clippy as the commit hook runs them, and the tests, which the
-commit hook leaves to this job: the workspace, the server with the
-`postgres` feature, the doc tests and the fuzz package (on a push to
-`main` it keeps the test output and the coverage summary for the deploy,
-and fails if the test output cannot be counted); the console's
+Every pull request runs `.github/workflows/ci.yml`, and
+`.github/workflows/ci-full.yml` runs it whole on every push to `main` (see
+[CI's three tiers](#ci-s-three-tiers)): format and clippy as the commit
+hook runs them, and the tests, which the commit hook leaves to this job:
+the workspace, the doc tests and the fuzz package, and in tier 2 the
+server with the `postgres` feature (on a push to `main` it keeps the test
+output and the coverage summary for the deploy, and fails if the test
+output cannot be counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
 data over every tracked file; the `.bestpractices.json` link check; `scripts/check-site.sh`;
 and `scripts/icons.py --check`. A coverage job runs the same tests under
@@ -1374,8 +1379,7 @@ runs it for 60 seconds, then `scripts/fuzz.sh plant` for it; the targets are
 read from `fuzz/Cargo.toml`, so a new one joins with no list to edit. A
 crash input is kept as a workflow artifact for 7 days.
 `.github/workflows/kani.yml` runs the [proofs](#proofs) and their planted
-faults when a pull request or a push to `main` changes `crates/`, and each
-Saturday.
+faults when a push to `main` changes `crates/`, and each Saturday.
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) builds the same
 targets in its own image (`.clusterfuzzlite/`) and runs them when a pull
 request or a push to `main` changes `crates/` or `fuzz/` (five and ten
@@ -1386,6 +1390,34 @@ job and the commit hook check it (see
 [adding a GitHub Action](#adding-a-github-action)), and for release assets,
 `scripts/check_workflow_downloads.py` (see
 [pinned tool downloads](#pinned-tool-downloads)).
+
+### CI's three tiers
+
+A pull request waits for one required check of `ci.yml`, `CI success`,
+and the jobs it needs take about 15 minutes when GitHub's runners are free.
+Each job of `ci.yml` is in one tier, by its job-level condition
+(`scripts/ci_success.py check` holds the rule):
+
+| Tier | Runs | Verdict | Jobs |
+|---|---|---|---|
+| 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on the self-hosted aarch64 runners; coverage, RustFS, and the PostgreSQL catalog (16 and 18) |
+| 3 | `ci-full.yml`: every push to `main`, each night at 02:07 UTC, by hand, and a release pull request (head branch `release/...` or `release-...`) | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
+
+Which job went where follows what each caught in the 20 pull requests
+before 2026-12-17: a job that caught a defect no other job caught stayed
+in tier 1, and a job that never failed, or failed only beside a tier-1 job,
+moved out. The three scenarios of tier 1 caught #435's defect; the other
+scenarios never failed alone.
+
+A release tag is built only from a commit on which `CI full success`
+passed: `release.yml`'s version job runs `scripts/ci_full_gate.py wait`,
+which waits up to two hours for the check of the GitHub Actions app on the
+tagged commit and refuses the tag when it failed or did not come. When the
+tagged commit is `main`'s tip and has no run, run it by hand:
+`gh workflow run ci-full.yml --ref main`. A nightly run that fails opens
+the issue "Nightly CI full failed", or comments on the one still open.
+`pages.yml` deploys from CI full's run of the commit it deploys.
 
 `.github/workflows/codeql.yml` runs one Analyze job per language
 (`actions`, `javascript-typescript`, `rust`) on every pull request, every
