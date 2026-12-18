@@ -3752,6 +3752,11 @@ mod live {
             let mut files = BTreeMap::new();
             for entry in std::fs::read_dir(self.path("data")).expect("read") {
                 let path = entry.expect("an entry").path();
+                // `lock` holds no data: a server that takes it writes its
+                // process id there, before it reads anything, for `stop`.
+                if path.file_name().is_some_and(|n| n == "lock") {
+                    continue;
+                }
                 let bytes = std::fs::read(&path).expect("read");
                 files.insert(path, digest(&SHA256, &bytes).as_ref().to_vec());
             }

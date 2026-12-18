@@ -582,6 +582,7 @@ mod tests {
     /// word is `serve`) is sent SIGTERM, and stop returns once it has
     /// exited and the lock is free; the server of another directory runs on.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot start another program, here python3")]
     fn stop_sends_sigterm_to_the_server_of_this_directory_only() {
         let dir = tempfile::tempdir().expect("temp dir");
         let other = tempfile::tempdir().expect("another server's dir");

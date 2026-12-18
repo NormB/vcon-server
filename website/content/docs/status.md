@@ -721,6 +721,17 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.0 does not have these:
+
+- **`vcon-server stop --config <file>` stops one server and no other**: the
+  server that holds the configuration's data directory, after which it
+  waits until that server has exited. A `vcon-server` with another data
+  directory, or in a container, is never signalled. See
+  [the command line](@/docs/command-line.md#serving).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

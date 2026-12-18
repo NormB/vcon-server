@@ -453,7 +453,7 @@ process id. It signals no other process: another `vcon-server` on the same
 host, with its own data directory or in a container, keeps running. With
 no server running it prints `{"stopped":false}`:
 
-<!-- docs-test: only no-systemd -->
+<!-- docs-test: only no-systemd service -->
 ```sh
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
@@ -479,7 +479,7 @@ answering
 
 Or in the foreground:
 
-<!-- docs-test: only no-systemd; background serving -->
+<!-- docs-test: only no-systemd service; background serving -->
 ```sh
 sudo -u vcon vcon-server serve --config /etc/vcon-server/vcon-server.toml
 ```

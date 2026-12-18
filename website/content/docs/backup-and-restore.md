@@ -510,13 +510,16 @@ sudo find /var/lib/vcon-server/tenants -path '*/objects/*' -type f | wc -l
 0
 ```
 
-Start the server and read the vCon back from the bucket:
+Start the server and read the vCon back from the bucket, with a read key
+of its own, since the page revoked `$KEY` above:
 
 <!-- docs-test: only s3 -->
 ```sh
 sudo systemctl start vcon-server
 timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
-curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $KEY"
+READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label backup-reader \
+  --config $CONFIG | jq -r .token)
+curl -sS -o moved.vcon -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/vcons/$UUID" -H "Authorization: Bearer $READER"
 cmp moved.vcon backup.vcon && echo "the same bytes"
 ```
 
