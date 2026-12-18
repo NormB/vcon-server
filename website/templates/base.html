@@ -30,14 +30,12 @@
   <link rel="icon" href="{{ get_url(path='favicon.ico') }}" sizes="32x32">
   <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ get_url(path='apple-touch-icon.png') }}">
-  {# The fonts are this site's own files (style.scss names them). The latin
-     faces every page draws are fetched while the head is read, so they are
-     in time for `font-display: optional`; `crossorigin` because a font is
-     always fetched in CORS mode, and a preload without it is fetched twice. #}
-  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-400-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-600-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-700-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="{{ get_url(path='fonts/jetbrains-mono/jetbrains-mono-latin-400-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  {# The fonts are this site's own files (style.scss names them). Inter's
+     latin file, every weight of the text, is fetched while the head is read,
+     so it is in time for `font-display: optional`; `crossorigin` because a
+     font is always fetched in CORS mode, and a preload without it is fetched
+     twice. #}
+  <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ get_url(path='style.css', cachebust=true) }}">
   {# The search library and index are not loaded here: js/search.js fetches
      them, from the addresses on the search box, when the box is first used.
