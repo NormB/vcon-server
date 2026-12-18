@@ -118,7 +118,17 @@ and exits 0.
 ## Replace a key without a gap
 
 A client keeps working while its key is replaced, when the new key exists
-before the old one goes:
+before the old one goes. A key is due for it before it
+[expires](@/docs/operations.md#key-expiry); these are the keys that expire
+within 14 days, which the server also warns of:
+
+```sh
+SOON=$(date -u -d '+14 days' +%Y-%m-%dT%H:%M:%SZ)
+sudo -u vcon vcon-server key list --config $CONFIG \
+  | jq -c --arg soon "$SOON" 'select(.revoked_at == null and .expires_at != null and .expires_at < $soon) | {id, label, expires_at}'
+```
+
+Then:
 
 1. Make the new key, with the same scopes and a label that says it replaces
    the old one:

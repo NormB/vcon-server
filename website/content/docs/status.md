@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 71
+weight = 73
 
 [extra]
 group = "project"
@@ -731,6 +731,9 @@ release holds yet. Release 0.6.0 does not have these:
   waits until that server has exited. A `vcon-server` with another data
   directory, or in a container, is never signalled. See
   [the command line](@/docs/command-line.md#serving).
+- **A warning 14 days before a key expires**: the server logs each such
+  key once a day, and `GET /metrics` counts them in
+  `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
 
 ## Being built
 

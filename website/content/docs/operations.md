@@ -388,6 +388,38 @@ on it. At 2^32 the key's writes are refused, with
 with `rekey tenant` or `rekey master`. The count includes the wraps a
 server reserves ahead, 64 at a time.
 
+## Key expiry
+
+An access key expires 90 days after it is made unless `key create` was
+given `--expires-days <n>` (1 to 365) or `--no-expiry`. From its
+`expires_at` on, every request with it is refused with `401`
+[`key-expired`](@/problems/key-expired.md): a producer whose key expires
+stops storing. That includes the keys of
+[getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
+operator key and the monitor's.
+
+The server warns from 14 days before a key's expiry, in two ways, until the
+key expires or is revoked:
+
+- At its start and then once a day it logs one warning line for each such
+  key, with the key's id, its tenant (empty for an operator key) and the
+  expiry, never its label:
+
+  ```text
+  WARN vcon_server::serve: a key expires soon: make its replacement and give it to whoever uses this one; from its expiry on, requests with it are refused with key-expired key=<key id> tenant=<tenant id> expires_at=<time>
+  ```
+
+- `GET /metrics` gives their number, `vcon_keys_expiring_soon`, so an alert
+  can fire on it.
+
+`key list` names them as well, with each key's `expires_at`.
+
+To replace a key, make a new one with the same tenant and scopes, give it to
+whoever uses the old one, then revoke the old one.
+[Replace a key without a gap](@/docs/rotate-keys.md#replace-a-key-without-a-gap)
+shows the steps, and how to list the keys that expire within 14 days. A key cannot be
+extended: its expiry is fixed when it is made.
+
 ## Open tenants and their keys
 
 A tenant's Store holds its tenant key and its catalog's key in locked

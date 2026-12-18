@@ -35,9 +35,10 @@ A tenant key belongs to one tenant and holds any of `write`, `read`,
 tenant's administrator and has
 [a how-to of its own](@/docs/tenant-administration.md), so this page leaves it out.
 Make one key for each of the others, labeled with its
-scope. `key create` runs beside the server:
+scope. `key create` runs beside the server; the loop is bash (`declare` and
+`${scope^^}` are not in `sh`):
 
-```sh
+```bash
 for scope in write read delete legal audit; do
   token=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope $scope --label "scopes-$scope" \
     --config $CONFIG | jq -r .token)

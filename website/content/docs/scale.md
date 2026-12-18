@@ -1,7 +1,7 @@
 +++
 title = "Scale numbers"
 description = "Measured ingest rates, read latencies and disk use, each with the machine, the commit and the vCon count, and how to run the harness that measures them."
-weight = 75
+weight = 77
 
 [extra]
 group = "project"
@@ -10,8 +10,10 @@ group = "project"
 The scale harness, `vcon-scale`, stores synthetic vCons in a running
 server over HTTPS, reads some of them back, follows list pages, and
 writes a result file. This page shows every result file in the
-repository. A test holds the table to the files, and CI runs the harness
-at 100,000 vCons on each change. The [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
+repository. A test holds the table to the files. CI runs the harness at
+100,000 vCons on each change; each run's result is kept 90 days as the
+job's `scale-t0` artifact, and the run on a release's commit is published
+here, named for the release. The [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
 names what is left: 10 million and 100 million vCons.
 
 ## Results
@@ -20,17 +22,29 @@ names what is left: 10 million and 100 million vCons.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | pilot-10k-jetson-agx-thor-tcp-nodelay | NVIDIA Jetson AGX Thor Developer Kit, aarch64, 14 CPUs, 123 GiB, CT4000T710SSD8 nvme | 10,000 | 8 | 1,026 | 2.9 ms | 4.9 ms | 7.9 ms | 0 | 20,280 | 106 MiB | `ee35aeb` |
 | pilot-10k-jetson-agx-thor | NVIDIA Jetson AGX Thor Developer Kit, aarch64, 14 CPUs, 123 GiB, CT4000T710SSD8 nvme | 10,000 | 8 | 383 | 4.0 ms | 50.4 ms | 53.2 ms | 0 | 20,281 | 131 MiB | `42faa9d` |
+| release-0.6.0-100k-github-ubuntu-24.04 | AMD EPYC 7763 64-Core Processor, x86_64, 4 CPUs, 16 GiB, Virtual Disk | 100,000 | 8 | 1,349 | 2.1 ms | 8.7 ms | 15.5 ms | 0 | 19,406 | 112 MiB | `f4fa422` |
 
 The result files:
-[pilot-10k-jetson-agx-thor-tcp-nodelay.json](https://vcon-server.com/scale/pilot-10k-jetson-agx-thor-tcp-nodelay.json)
-(2026-11-21, 10,000 reads, 1-minute load 6.4 at the start) and
-[pilot-10k-jetson-agx-thor.json](https://vcon-server.com/scale/pilot-10k-jetson-agx-thor.json)
-(2026-11-20, 10,000 reads, 1-minute load 20.1 at the start).
 
-The server of the older row did not set TCP_NODELAY on its connections,
+- [release-0.6.0-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.0-100k-github-ubuntu-24.04.json):
+  release 0.6.0, which added the warnings: on every store, the check of
+  what the draft asks with SHOULD. It is the `scale-t0`
+  artifact of CI's run on the release's commit, `f4fa422`, on 2026-12-17
+  (run 50160960701), with its label renamed from `t0-github-ubuntu-24.04`;
+  10,000 reads, 1-minute load 3.0 at the start, on a GitHub-hosted runner
+  that runs nothing else.
+- [pilot-10k-jetson-agx-thor-tcp-nodelay.json](https://vcon-server.com/scale/pilot-10k-jetson-agx-thor-tcp-nodelay.json)
+  (2026-11-21, 10,000 reads, 1-minute load 6.4 at the start) and
+  [pilot-10k-jetson-agx-thor.json](https://vcon-server.com/scale/pilot-10k-jetson-agx-thor.json)
+  (2026-11-20, 10,000 reads, 1-minute load 20.1 at the start): two pilot
+  runs of builds between releases, `ee35aeb` (four commits before 0.4.13)
+  and `42faa9d` (one commit before 0.4.12), so neither has the warnings
+  check.
+
+The server of the older pilot did not set TCP_NODELAY on its connections,
 so about one read in twenty waited about 40 ms for the client's delayed
-acknowledgement: its read p95 was 42.6 ms. The newer row's server sets
-it. The two rows ran at different loads, so they differ by more than
+acknowledgement: its read p95 was 42.6 ms. The newer pilot's server sets
+it. The two pilots ran at different loads, so they differ by more than
 that change. Back-to-back runs of the same build at a 1-minute load of
 about 10, with the option off and on, gave read p95 43.5 ms and 4.2 ms,
 and 463 and 947 stores a second.
@@ -52,7 +66,7 @@ The vCons follow a size mix of 70% at 2 KiB, 25% at 16 KiB and 5% at
 addresses and 555-01xx numbers. The data directory is on local disk, with
 the catalogs in SQLite. The harness and the server share the machine.
 
-The machine of both rows is a shared development host that runs
+The machine of the pilot rows is a shared development host that runs
 other builds and tests at the same time, so its numbers vary from run to
 run. The harness refuses to start there while the 1-minute load is above
 28.
@@ -62,8 +76,8 @@ run. The harness refuses to start there while the 1-minute load is above
 - A Linux machine with `openssl`, `jq`, `lsblk` and `findmnt`, and the
   toolchain of `rust-toolchain.toml`.
 - Free disk for the vCons: the count times the bytes per vCon of a row
-  above, for the same mix. In the first row's run, 10,000 vCons at the
-  default mix took 202,798,208 bytes.
+  above, for the same mix. In the tcp-nodelay pilot's run, 10,000 vCons
+  at the default mix took 202,798,208 bytes.
 - A memory lock limit large enough for the server, which locks all of its
   memory and refuses to start if it cannot (`ulimit -l`; see
   [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).

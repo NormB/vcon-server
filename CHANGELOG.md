@@ -13,6 +13,23 @@ All notable changes to this project are recorded here. The format follows
     until it exits, and leaves other servers and containers alone.
   - Do: Use it in place of `kill "$(pidof vcon-server)"` or `pkill`.
   - Docs: [Command line](https://vcon-server.com/docs/command-line/#serving)
+- **The server warns 14 days before a key expires.**
+  - Effect: Once a day it logs a warning naming each such key, its tenant
+    and `expires_at`; `GET /metrics` adds `vcon_keys_expiring_soon`.
+  - Do: Alert on the gauge, and replace each key before it expires.
+  - Docs: [Key expiry](https://vcon-server.com/docs/operations/#key-expiry)
+- **A glossary and a troubleshooting page.**
+  - Effect: The glossary tells the two meanings of "tenant key" apart;
+    troubleshooting links every page's "when a step fails".
+  - Docs: [Troubleshooting](https://vcon-server.com/docs/troubleshooting/)
+- **Scale numbers for release 0.6.0: 100,000 vCons.**
+  - Effect: CI's run on the release's commit is published; the two
+    10,000-vCon pilots are marked as builds before 0.4.12 and 0.4.13.
+  - Docs: [Scale numbers](https://vcon-server.com/docs/scale/#results)
+- **The home page and README list the known limitations of 0.6.**
+  - Effect: The PostgreSQL preview, no KMS or HSM, no sign-in, one node,
+    and the published scale, each with its page.
+  - Docs: [vcon-server.com](https://vcon-server.com/)
 
 ### Changed
 
@@ -50,6 +67,25 @@ All notable changes to this project are recorded here. The format follows
   - Effect: The API reference, producers, retention and client pages no
     longer send to port 443 by accident.
   - Docs: [HTTP API](https://vcon-server.com/docs/http-api/#basics)
+- **Getting started shows each key's expiry, and producers every
+  answer.**
+  - Effect: Producers adds `401 key-expired`, `429` with `Retry-After`,
+    `507` and `503`, and says a replace needs `read` too.
+  - Do: Back off on `429` for `Retry-After`; replace keys before expiry.
+  - Docs: [Producers](https://vcon-server.com/docs/producers/#what-each-answer-means)
+- **Security's theft table covers every secret the server holds.**
+  - Effect: Rows for the TLS key, decryption keys, PostgreSQL
+    credentials, anchor file and S3 secret; the request log row is
+    corrected.
+  - Docs: [What each theft
+    gives](https://vcon-server.com/docs/security/#what-each-theft-gives)
+- **The three sign-in preview how-tos are listed apart.**
+  - Effect: They sit under "Preview: features no request uses yet".
+  - Docs: [How-to guides](https://vcon-server.com/docs/how-to/)
+- **The pages say which classical TLS group the server prefers.**
+  - Effect: secp384r1, then the client's first of X25519 and
+    secp256r1; an X25519-only key share costs one round trip.
+  - Docs: [Post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)
 - **The website is easier to start with, in sipnab.com's look.**
   - Effect: The home page shows an install command, three steps to a
     first vCon and an encryption section; code blocks have Copy buttons.

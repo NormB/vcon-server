@@ -253,6 +253,7 @@ impl Tenants {
             }
         }
         purges.master_key_wraps = self.master_key_wraps()?;
+        purges.keys_expiring_soon = self.keys_expiring_soon()?.len() as u64;
         Ok(purges)
     }
 

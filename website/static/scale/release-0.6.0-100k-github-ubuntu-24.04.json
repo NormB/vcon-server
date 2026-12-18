@@ -1,0 +1,79 @@
+{
+  "commit": "f4fa422a0e2c455192767fd1d4e10992d4f7fde5",
+  "concurrency": 8,
+  "count": 100000,
+  "disk": {
+    "bytes_per_vcon": 19406,
+    "data_bytes": 1940554040
+  },
+  "format": "vcon-scale/1",
+  "hardware": {
+    "arch": "x86_64",
+    "cpus": 4,
+    "disk": "Virtual Disk",
+    "kernel": "7.0.0-1020-azure",
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "max_mhz": null,
+    "memory_kib": 16367500
+  },
+  "label": "release-0.6.0-100k-github-ubuntu-24.04",
+  "mix": "70:2048,25:16384,5:262144",
+  "phases": {
+    "ingest": {
+      "answers": "31b2d73f3243dbab",
+      "errors": 0,
+      "latency_us": {
+        "count": 100000,
+        "max": 124794,
+        "min": 1578,
+        "p50": 5237,
+        "p95": 10108,
+        "p99": 17433,
+        "p999": 22194
+      },
+      "micros": 74130563,
+      "per_second": 1348.97127383209,
+      "requests": 100000
+    },
+    "lists": {
+      "answers": "d4b180e924d6cc5b",
+      "errors": 0,
+      "latency_us": {
+        "count": 10,
+        "max": 11509,
+        "min": 1935,
+        "p50": 1996,
+        "p95": 11509,
+        "p99": 11509,
+        "p999": 11509
+      },
+      "micros": 29974,
+      "per_second": 333.62247280976845,
+      "requests": 10
+    },
+    "reads": {
+      "answers": "2818585a7847549a",
+      "errors": 0,
+      "latency_us": {
+        "count": 10000,
+        "max": 18215,
+        "min": 917,
+        "p50": 2116,
+        "p95": 3817,
+        "p99": 8653,
+        "p999": 15514
+      },
+      "micros": 2991916,
+      "per_second": 3342.3398250485643,
+      "requests": 10000
+    }
+  },
+  "seed": 1,
+  "server": {
+    "cpu_ns": 139400000000,
+    "locked_kib": 174404,
+    "peak_rss_kib": 114180
+  },
+  "start_load": 3.0,
+  "tenants": 1
+}

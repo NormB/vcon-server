@@ -67,7 +67,7 @@ these files:
   `README.md` and the two license files;
 - `vcon-server-<version>.cdx.json`: a CycloneDX SBOM listing every crate
   built into the server;
-- `SHA256SUMS.txt`: the SHA-256 of each file;
+- `SHA256SUMS.txt`: the SHA-256 of each archive and of the SBOM (`.cdx.json`);
 - from 0.3.0, `SHA256SUMS.txt.sigstore.json`, a keyless Sigstore signature
   over `SHA256SUMS.txt`, and `vcon-server-<version>.intoto.jsonl`, the build
   provenance as a file. 0.2.0 and earlier have neither.

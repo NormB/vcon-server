@@ -276,6 +276,20 @@ summary = "Every how-to guide, with the install and getting-started pages."
 > [what is built](@/docs/status.md), and
 > [the 1.0 checklist](@/docs/production-checklist.md) for the work planned
 > before release 1.0.
+>
+> **Known limitations in 0.6:**
+>
+> - The PostgreSQL catalog is a preview: read
+>   [its limits](@/docs/postgres-catalog.md#the-limits-of-the-preview).
+> - No KMS or HSM: the master key is a file on the server's host
+>   ([keys in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
+> - No sign-in: [users and sessions](@/docs/session-origin.md) are set up
+>   but no request uses them yet; every request uses an API key.
+> - One server per data directory; several servers only on the PostgreSQL
+>   preview ([several servers](@/docs/production-checklist.md#several-servers-on-one-postgresql-database)).
+> - Scale is published to 100,000 vCons on one 4-CPU machine, the server
+>   and the harness together
+>   ([scale numbers](@/docs/scale.md)).
 
 ## What it is for
 
@@ -312,8 +326,11 @@ By default (the `hybrid` TLS profile), every TLS connection the server makes
 offers the hybrid key exchange X25519MLKEM768 first, and its listeners agree
 on it with a client that offers it: X25519 combined with ML-KEM-768, the
 NIST-standard key encapsulation of FIPS 203, as RFC 10024 defines it for TLS
-1.3. A peer without it agrees on a classical group (X25519, secp256r1 or
-secp384r1), and the connection goes ahead. A connection that agrees on the
+1.3. A peer without it agrees on a classical group, and the connection goes
+ahead: the server prefers secp384r1, then the client's first of X25519 and
+secp256r1. A client that sent only an X25519 key share, as OpenSSL 3.4 and
+earlier do by default, takes one extra round trip (a HelloRetryRequest)
+for secp384r1. A connection that agrees on the
 hybrid group is protected against decryption later by a quantum computer;
 the certificates and their signatures stay classical. The opt-in
 [CNSA 2.0 profile](@/docs/cnsa2-tls.md) (`tls.profile = "cnsa2"`) uses

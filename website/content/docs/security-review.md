@@ -1,7 +1,7 @@
 +++
 title = "Security reviews"
 description = "The security reviews made of vcon-server, each with its date, what was reviewed, how it was tested, what it found and the pull requests that fixed it, and the checks that review every change."
-weight = 76
+weight = 78
 
 [extra]
 group = "project"

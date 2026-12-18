@@ -32,6 +32,10 @@ const DAY: i64 = 86_400 * SECOND;
 /// The nanoseconds in a minute: the resolution of a last-used time.
 const MINUTE: i64 = 60 * 1_000_000_000;
 
+/// How many days before its expiry a key is counted as expiring soon:
+/// `GET /metrics` counts it and the server logs a warning that names it.
+pub const EXPIRY_WARNING_DAYS: u32 = 14;
+
 /// What the maker of a key asked for its expiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyLife {
@@ -106,6 +110,15 @@ pub(crate) fn expired(expires_at: Option<i64>, now: i64) -> bool {
     expires_at.is_some_and(|at| now >= at)
 }
 
+/// Whether a key expires within [`EXPIRY_WARNING_DAYS`] of `now` and is
+/// still taken: not revoked, and not expired yet. A key with no expiry
+/// never does.
+#[must_use]
+pub(crate) fn expiring_soon(expires_at: Option<i64>, revoked_at: Option<i64>, now: i64) -> bool {
+    let warn = i64::from(EXPIRY_WARNING_DAYS) * DAY;
+    revoked_at.is_none() && expires_at.is_some_and(|at| now < at && at.saturating_sub(now) <= warn)
+}
+
 /// The start of the minute `at` (nanoseconds) is in.
 #[must_use]
 pub(crate) fn minute(at: i64) -> i64 {
@@ -133,6 +146,25 @@ impl Tenants {
     /// changed.
     pub fn allow_no_expiry(&self, allowed: bool) {
         self.no_expiry.store(allowed, Ordering::Relaxed);
+    }
+
+    /// The keys that expire within [`EXPIRY_WARNING_DAYS`] by the
+    /// registry's clock, which wrote their expiry, and are still taken:
+    /// every tenant's and the operator keys, soonest first.
+    ///
+    /// # Errors
+    ///
+    /// The registry cannot be read.
+    pub fn keys_expiring_soon(&self) -> Result<Vec<crate::backend::KeyRow>, TenantError> {
+        let mut tx = self.registry.snapshot()?;
+        let now = self.now_in(tx.as_mut())?;
+        let mut soon: Vec<_> = tx
+            .keys(None)?
+            .into_iter()
+            .filter(|k| expiring_soon(k.expires_at, k.revoked_at, now))
+            .collect();
+        soon.sort_by_key(|k| (k.expires_at, k.id.0));
+        Ok(soon)
     }
 
     /// Notes that a request by the key `id` was accepted at `now`, the
@@ -1055,5 +1087,78 @@ mod tests {
         let made = key(&f, KeyLife::Never);
         f.tenants.allow_no_expiry(false);
         assert!(auth(&f, &made).is_ok(), "the setting is about new keys");
+    }
+
+    // What must work: the warning before a key expires.
+
+    #[test]
+    fn a_key_expires_soon_within_the_warning_days_until_its_expiry() {
+        let at = 100 * DAY;
+        let warn = i64::from(EXPIRY_WARNING_DAYS) * DAY;
+        assert!(
+            expiring_soon(Some(at), None, at - warn),
+            "the first instant of the warning"
+        );
+        assert!(
+            !expiring_soon(Some(at), None, at - warn - 1),
+            "one nanosecond before it"
+        );
+        assert!(
+            expiring_soon(Some(at), None, at - 1),
+            "the last instant before the expiry"
+        );
+        assert!(
+            !expiring_soon(Some(at), None, at),
+            "expired: refused, not expiring"
+        );
+        assert!(
+            !expiring_soon(Some(at), Some(0), at - 1),
+            "a revoked key is not taken"
+        );
+        assert!(!expiring_soon(None, None, i64::MAX), "a key with no expiry");
+    }
+
+    #[test]
+    fn the_keys_expiring_soon_are_listed_soonest_first() {
+        let f = fixture();
+        let t = tenant(&f);
+        let make = |label: &str, life| {
+            f.tenants
+                .create_key_for(Actor::Cli, Some(t), vcon_scopes(), label, life)
+                .expect("made")
+        };
+        let late = make("late", KeyLife::Days(EXPIRY_WARNING_DAYS));
+        let _soon = make("soon", KeyLife::Days(1));
+        let far = make("far", KeyLife::Days(EXPIRY_WARNING_DAYS + 1));
+        let _never = make("never", KeyLife::Never);
+        let revoked = make("revoked", KeyLife::Days(2));
+        f.tenants
+            .revoke_key(Actor::Cli, revoked.id)
+            .expect("revoked");
+        let listed: Vec<String> = f
+            .tenants
+            .keys_expiring_soon()
+            .expect("read")
+            .into_iter()
+            .map(|k| k.label)
+            .collect();
+        assert_eq!(
+            listed,
+            ["soon", "late"],
+            "taken keys within the days, soonest first"
+        );
+        f.clock.set(START + Duration::days(1));
+        let listed: Vec<KeyId> = f
+            .tenants
+            .keys_expiring_soon()
+            .expect("read")
+            .into_iter()
+            .map(|k| k.id)
+            .collect();
+        assert_eq!(
+            listed,
+            [late.id, far.id],
+            "a key past its expiry is refused, no longer expiring, and one a day later comes within the days"
+        );
     }
 }

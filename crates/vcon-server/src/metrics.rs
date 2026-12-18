@@ -51,6 +51,9 @@ pub struct Purges {
     pub unread: u64,
     /// The wraps counted against the master key.
     pub master_key_wraps: u64,
+    /// The keys, tenants' and operators', still taken that expire within
+    /// [`EXPIRY_WARNING_DAYS`](crate::tenants::EXPIRY_WARNING_DAYS).
+    pub keys_expiring_soon: u64,
 }
 
 /// What the server did with an encrypted (JWE) vCon. It holds no producer's
@@ -265,6 +268,13 @@ fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &
         "Tenant keys and the master key with 2^31 or more wraps counted: each needs rotating before writes are refused at 2^32.",
     );
     let _ = writeln!(out, "vcon_keys_past_wrap_warning {warned}");
+    head(
+        &mut out,
+        "vcon_keys_expiring_soon",
+        "gauge",
+        "Access keys, tenants' and operators', not revoked, that expire within 14 days: each is refused with key-expired from its expiry on, so make its replacement first.",
+    );
+    let _ = writeln!(out, "vcon_keys_expiring_soon {}", purges.keys_expiring_soon);
     out
 }
 
@@ -293,12 +303,23 @@ mod tests {
             ],
             unread: 1,
             master_key_wraps: 2,
+            keys_expiring_soon: 3,
         }
     }
 
     fn sample<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         text.lines()
             .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
+    }
+
+    #[test]
+    fn the_keys_expiring_soon_are_a_gauge_of_the_reading() {
+        let text = Metrics::default().text(&purges());
+        assert_eq!(
+            sample(&text, "vcon_keys_expiring_soon"),
+            Some("3"),
+            "the reading's count"
+        );
     }
 
     /// Keys from 2^31 wraps on are counted as past the warning, the master
@@ -374,6 +395,7 @@ mod tests {
                 "vcon_metrics_tenants_unread 1".to_owned(),
                 "vcon_master_key_wraps 2".to_owned(),
                 "vcon_keys_past_wrap_warning 0".to_owned(),
+                "vcon_keys_expiring_soon 3".to_owned(),
             ],
             "the samples, in order"
         );
@@ -387,6 +409,7 @@ mod tests {
             ("vcon_metrics_tenants_unread", "gauge"),
             ("vcon_master_key_wraps", "gauge"),
             ("vcon_keys_past_wrap_warning", "gauge"),
+            ("vcon_keys_expiring_soon", "gauge"),
         ] {
             assert_eq!(
                 text.matches(&format!("# TYPE {name} {kind}\n")).count(),
