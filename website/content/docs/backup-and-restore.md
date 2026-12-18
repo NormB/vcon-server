@@ -367,8 +367,9 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   at its end cannot be told from a log that ended there: export the log
   just before the restore.
 - **The erasure's refusals stay.** A legal hold, a signed or encrypted
-  vCon, an `amended` member, and a part shared with another party are
-  refused as the route refuses them, and recorded. The record does not say
+  vCon, an `amended_from` member (`amended` in a vCon of 0.4.0), and a part
+  shared with another party are refused as the route refuses them, and
+  recorded. The record does not say
   whether the erasure allowed shared parts, so `--erase-shared` says it.
   A refusal of the fingerprint check is recorded the same way: an
   `erase_party` record of the actor `restore` with status 409.

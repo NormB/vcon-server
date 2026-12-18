@@ -5,14 +5,13 @@
 // again so the audit log holds one read_masked record for the summary and
 // one for each reveal. Times are
 // shown in UTC with the offset stated.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, store, openView, auditLog } from "./fixtures.js";
+import { test, expect, signIn, store, openView, auditLog, withSession, uuidV8 } from "./fixtures.js";
 
 /** An unsigned vCon with two parties, as bytes. */
 function call(uuid) {
-  const body = {
+  const body = withSession({
     uuid,
-    vcon: "0.4.0",
+    vcon: "0.5.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [
@@ -20,12 +19,12 @@ function call(uuid) {
       { mailto: "bob@example.com", name: "Bob Example" },
     ],
     dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
-  };
+  });
   return Buffer.from(JSON.stringify(body));
 }
 
 async function opened(page, request, tenant, scopes = ["read"]) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(scopes));
   await openView(page, "vcons");
@@ -94,7 +93,7 @@ test("the list shows stored times in UTC with the offset stated", async ({ page,
 });
 
 test("the legal view masks the vCon it finds until Reveal", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(["legal"]));
   await openView(page, "legal");
@@ -108,7 +107,7 @@ test("the legal view masks the vCon it finds until Reveal", async ({ page, reque
 });
 
 test("a kept version opens masked, and its Reveal shows it", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(["legal"]));
   await openView(page, "legal");

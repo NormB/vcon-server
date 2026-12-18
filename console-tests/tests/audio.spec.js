@@ -6,12 +6,11 @@
 // audio, checks the recording and hands its bytes to the player. A link in
 // a vCon is never loaded, and bytes that are not the audio they are
 // declared as are never handed over.
-import { randomUUID } from "node:crypto";
-import { test as base, expect, signIn, store, openView, auditLog, stored, nothingStored, wav, inline } from "./fixtures.js";
+import { test as base, expect, signIn, store, openView, auditLog, stored, nothingStored, wav, inline, withSession, uuidV8 } from "./fixtures.js";
 
 /** A vCon with these dialogs, as bytes. */
 function call(uuid, dialog) {
-  const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ tel: "+15555550123", name: "Alice Example" }], dialog };
+  const body = withSession({ vcon: "0.5.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ tel: "+15555550123", name: "Alice Example" }], dialog });
   return Buffer.from(JSON.stringify(body));
 }
 
@@ -46,7 +45,7 @@ const test = base.extend({
 
 /** Stores a vCon with these dialogs and opens it masked in the vCons view. */
 async function opened(page, request, tenant, dialog = [inline(wav())], scopes = ["read"]) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid, dialog));
   await signIn(page, await tenant.key(scopes));
   await openView(page, "vcons");
@@ -116,7 +115,7 @@ test("Play is recorded as a reveal of audio", async ({ page, request, tenant }) 
 });
 
 test("Play in the Legal view is recorded as a legal reveal of audio", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid, [inline(wav())]));
   await signIn(page, await tenant.key(["legal"]));
   await openView(page, "legal");
@@ -437,7 +436,7 @@ test("each recording has a button of its own, and the player names the one chose
 test("opening another vCon replaces the Play buttons with its own", async ({ page, request, tenant }) => {
   const first = await opened(page, request, tenant, [inline(wav()), inline(wav())]);
   await expect(page.locator("#vcon-recordings button")).toHaveCount(2);
-  const second = randomUUID();
+  const second = uuidV8();
   await store(request, await tenant.key(["write"]), call(second, [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0], mediatype: "text/plain", encoding: "none", body: "hello" }]));
   await page.fill("#uuid", second);
   await page.click("#open-uuid");

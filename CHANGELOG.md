@@ -46,6 +46,16 @@ All notable changes to this project are recorded here. The format follows
     dialogs.
   - Do: Make version 8 uuids in producers, as each client does.
   - Docs: [Producers](https://vcon-server.com/docs/producers/#make-a-version-8-uuid)
+- **The erasure's docs, OpenAPI text and messages name the -05 members
+  first.**
+  - Effect: `redacted_from` and `amended_from` lead, with `redacted` and
+    `amended` for 0.4.0; the design page's example is a 0.5.0 vCon.
+  - Docs: [Per-party
+    erasure](https://vcon-server.com/docs/per-party-erasure/#a-vcon-that-stays-a-vcon)
+- **The scale harness and the console tests send draft -05 vCons.**
+  - Effect: `vcon-scale` stores `"vcon":"0.5.0"` with a session and a
+    version 8 uuid, so it draws no warning; earlier runs sent 0.4.0.
+  - Docs: [Scale numbers](https://vcon-server.com/docs/scale/)
 - **The master key rotation can no longer destroy the only working key.**
   - Effect: Each step is checked; the destroy step refuses unless the
     new key is configured, `check` passed and the vCon read back.

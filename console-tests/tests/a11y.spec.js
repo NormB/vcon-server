@@ -3,10 +3,9 @@
 // The console meets WCAG 2.2 AA: axe-core's rules on every view, in light
 // and dark, on a phone and a desktop, and what axe cannot see: keyboard
 // use, where focus goes, a visible focus ring and no sideways scrolling.
-import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { TAGS, describe } from "../../site-tests/tests/axe.js";
-import { test, expect, signIn, vcon, store, openView, operatorKey, wav, inline } from "./fixtures.js";
+import { test, expect, signIn, vcon, store, openView, operatorKey, wav, inline, withSession, uuidV8 } from "./fixtures.js";
 
 const SCHEMES = ["light", "dark"];
 const SIZES = [
@@ -47,7 +46,7 @@ for (const scheme of SCHEMES) {
       });
 
       test("the vCons view with a vCon opened and revealed", async ({ page, request, tenant }) => {
-        const uuid = randomUUID();
+        const uuid = uuidV8();
         await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));
         await signIn(page, await tenant.key(["read", "write", "delete"]));
         await openView(page, "vcons");
@@ -61,7 +60,7 @@ for (const scheme of SCHEMES) {
       });
 
       test("the legal view with a vCon found", async ({ page, request, tenant }) => {
-        const uuid = randomUUID();
+        const uuid = uuidV8();
         await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));
         await signIn(page, await tenant.key(["legal"]));
         await openView(page, "legal");
@@ -75,8 +74,8 @@ for (const scheme of SCHEMES) {
       });
 
       test("the vCons view with a recording to play, and one refused", async ({ page, request, tenant }) => {
-        const uuid = randomUUID();
-        const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav()), inline(Buffer.from("<svg/>"), "audio/wav")] };
+        const uuid = uuidV8();
+        const body = withSession({ vcon: "0.5.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav()), inline(Buffer.from("<svg/>"), "audio/wav")] });
         await store(request, await tenant.key(["write"]), Buffer.from(JSON.stringify(body)));
         await signIn(page, await tenant.key(["read"]));
         await openView(page, "vcons");
@@ -91,8 +90,8 @@ for (const scheme of SCHEMES) {
       });
 
       test("the recording player, waiting, with a recording and after it ends", async ({ page, request, tenant }) => {
-        const uuid = randomUUID();
-        const body = { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav())] };
+        const uuid = uuidV8();
+        const body = withSession({ vcon: "0.5.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [{ name: "Alice Example" }], dialog: [inline(wav())] });
         await store(request, await tenant.key(["write"]), Buffer.from(JSON.stringify(body)));
         await signIn(page, await tenant.key(["read"]));
         await openView(page, "vcons");
@@ -112,7 +111,7 @@ for (const scheme of SCHEMES) {
       });
 
       test("the audit view", async ({ page, request, tenant }) => {
-        await store(request, await tenant.key(["write"]), vcon(randomUUID(), "a call"));
+        await store(request, await tenant.key(["write"]), vcon(uuidV8(), "a call"));
         await signIn(page, await tenant.key(["audit"]));
         await openView(page, "audit");
         await expect(page.locator("#audit-log tbody tr").first()).toBeVisible();
@@ -204,7 +203,7 @@ test("the page says who answers for what is stored, and links the page on record
 });
 
 test("Reveal moves focus to the revealed text", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "a call"));
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");

@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 // The audit view: the key's tenant log for an audit key, the admin log for
 // an operator key, a page at a time, as the API serves them.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, vcon, store, openView, auditLog, operatorKey } from "./fixtures.js";
+import { test, expect, signIn, vcon, store, openView, auditLog, operatorKey, uuidV8 } from "./fixtures.js";
 import { utc } from "../../crates/vcon-server/console/format.js";
 
 /** The rows of the audit table, as the records' fields in column order. */
@@ -12,7 +11,7 @@ function fields(r) {
 }
 
 test("an audit key reads its tenant's log, a page at a time", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const reader = await tenant.key(["read"]);
   await store(request, await tenant.key(["write"]), vcon(uuid, "read often"));
   for (let i = 0; i < 60; i++) {

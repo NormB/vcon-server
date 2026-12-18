@@ -3,14 +3,13 @@
 // A masked vCon is revealed a part at a time: parties, subject, dialog,
 // analysis or links, each by a read of its own that the audit log records.
 // Links are text that is never loaded; a download is a recorded read.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, store, openView, auditLog } from "./fixtures.js";
+import { test, expect, signIn, store, openView, auditLog, withSession, uuidV8 } from "./fixtures.js";
 
 /** An unsigned vCon with content in every part, as an object. */
 function call(uuid, extra = {}) {
-  return {
+  return withSession({
     uuid,
-    vcon: "0.4.0",
+    vcon: "0.5.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [{ tel: "+15555550123", name: "Alice Example" }, { mailto: "bob@example.com" }],
@@ -20,11 +19,11 @@ function call(uuid, extra = {}) {
     ],
     analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "Alice: hello there" }],
     ...extra,
-  };
+  });
 }
 
 async function opened(page, request, tenant, body = null, scopes = ["read"]) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), Buffer.from(JSON.stringify(body ?? call(uuid))));
   const stored = body === null ? uuid : body.uuid;
   await signIn(page, await tenant.key(scopes));
@@ -122,8 +121,8 @@ test("Copy puts the link's text on the clipboard and says so", async ({ page, co
 });
 
 test("a vCon with no links says so", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
-  await opened(page, request, tenant, { vcon: "0.4.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [] });
+  const uuid = uuidV8();
+  await opened(page, request, tenant, { vcon: "0.5.0", uuid, created_at: "2026-10-23T12:00:00Z", parties: [] });
   await page.click("#vcon-reveal-links");
   await expect(page.locator("#vcon-links-state")).toHaveText("No links in this vCon.");
   await expect(page.locator("#vcon-links li")).toHaveCount(0);
@@ -183,7 +182,7 @@ test("Download saves the vCon under its uuid, and is a recorded read", async ({ 
 });
 
 test("a vCon past the display limit is cut, and says to download the rest", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const body = call(uuid, { analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "word ".repeat(450000) }] });
   await opened(page, request, tenant, body);
   await page.click("#reveal");

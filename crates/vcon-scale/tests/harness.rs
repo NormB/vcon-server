@@ -44,14 +44,14 @@ fn refused(extra: &[&'static str]) -> ArgError {
     args::parse(&with(extra)).expect_err("these arguments must be refused")
 }
 
-fn is_v4(id: &str) -> bool {
+fn is_v8(id: &str) -> bool {
     let parts: Vec<&str> = id.split('-').collect();
     let lengths: Vec<usize> = parts.iter().map(|p| p.len()).collect();
     lengths == [8, 4, 4, 4, 12]
         && id
             .chars()
             .all(|c| c == '-' || c.is_ascii_digit() || ('a'..='f').contains(&c))
-        && parts[2].starts_with('4')
+        && parts[2].starts_with('8')
         && matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b'))
 }
 
@@ -302,11 +302,17 @@ fn edge_a_trailing_comma_is_refused() {
 // ---- synth: success 5, edge 3
 
 #[test]
-fn success_a_uuid_is_version_4_text() {
+fn success_a_uuid_is_version_8_text_with_the_time_first() {
     let mut g = SplitMix64::new(3);
-    for _ in 0..200 {
-        let id = synth::random_uuid(&mut g);
-        assert!(is_v4(&id), "a version 4 uuid in RFC 9562 text form: {id}");
+    for index in 0..200 {
+        let id = synth::uuid_v8(3, index, &mut g);
+        assert!(is_v8(&id), "a version 8 uuid in RFC 9562 text form: {id}");
+        let ms = u64::from_str_radix(&id[..13].replace('-', ""), 16).expect("hex");
+        assert_eq!(
+            ms,
+            1_792_929_600_000 + index,
+            "the time is created_at plus the index: {id}"
+        );
     }
 }
 
@@ -323,6 +329,16 @@ fn success_a_vcon_is_one_the_server_accepts() {
         )
         .expect("the server's own check accepts the vCon");
         assert_eq!(seen.uuid.to_string(), made.id, "the vCon holds its own id");
+        assert_eq!(
+            seen.version,
+            vcon::rules::Version::V0_5_0,
+            "a vCon of draft -05"
+        );
+        assert!(
+            seen.warnings.is_empty(),
+            "a -05 producer's vCon draws no warning: {:?}",
+            seen.warnings
+        );
     }
 }
 

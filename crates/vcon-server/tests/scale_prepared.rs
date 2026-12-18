@@ -43,8 +43,8 @@ for f in $files; do
   echo "$f $name" >> "$STUB_OUT/keys"
 done
 first="$keys/$(echo "$files" | head -n 1)"
-uuid=6f2c8a4e-1b3d-4c5e-9f70-0a1b2c3d4e5f
-printf '{"vcon":"0.4.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}' \
+uuid=01a07da8-c2bb-83e5-b9a2-279e0d16bc46
+printf '{"vcon":"0.5.0","uuid":"%s","created_at":"2026-10-27T12:00:00Z","parties":[{"tel":"+15555550101","name":"Caller Example"}],"dialog":[],"attachments":[],"analysis":[]}' \
   "$uuid" > "$STUB_OUT/sent"
 curl -sS --max-time 30 -o /dev/null -w '%{http_code}\n' --cacert "$ca" "$url/vcons" \
   -H "Authorization: Bearer $(cat "$first")" -H "Content-Type: application/vcon" \
@@ -187,7 +187,7 @@ fn a_prepared_run_serves_the_same_catalog_as_one_that_makes_its_own() {
             (
                 "read".to_owned(),
                 concat!(
-                    r#"{"uuid":"6f2c8a4e-1b3d-4c5e-9f70-0a1b2c3d4e5f","#,
+                    r#"{"uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","#,
                     r#""parties":[{"tel":"+15555550101","name":"Caller Example"}]}"#,
                     "\n"
                 )

@@ -11,6 +11,9 @@ use crate::rng::{self, SplitMix64};
 /// The one creation time every synthetic vCon states.
 const CREATED_AT: &str = "2026-10-25T12:00:00Z";
 
+/// `CREATED_AT` in milliseconds of Unix time.
+const CREATED_AT_MS: u64 = 1_792_929_600_000;
+
 /// One synthetic vCon: its uuid and its JSON text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Synthetic {
@@ -21,14 +24,21 @@ pub struct Synthetic {
     pub body: Vec<u8>,
 }
 
-/// A random (version 4) uuid from `rng`.
-pub fn random_uuid(rng: &mut SplitMix64) -> String {
-    let mut b = [0u8; 16];
-    b[..8].copy_from_slice(&rng.next_u64().to_be_bytes());
-    b[8..].copy_from_slice(&rng.next_u64().to_be_bytes());
-    b[6] = b[6] & 0x0f | 0x40;
-    b[8] = b[8] & 0x3f | 0x80;
-    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+/// The version 8 uuid of vCon number `index` of the run seeded `seed`, in
+/// the layout of draft-ietf-vcon-vcon-core-05 section 4.1.2: 48 bits of
+/// Unix time in milliseconds (`CREATED_AT` plus `index`, so no two vCons of
+/// a run share one), the version, 12 bits from `rng`, the variant, and 62
+/// bits that stand for the producer's host: one value for each seed.
+pub fn uuid_v8(seed: u64, index: u64, rng: &mut SplitMix64) -> String {
+    let unix_ms = CREATED_AT_MS.wrapping_add(index) & 0xffff_ffff_ffff;
+    let rand_a = rng.next_u64() & 0xfff;
+    let host = rng::finalize(seed ^ 0x0005_7e00) >> 2;
+    let value = (u128::from(unix_ms) << 80)
+        | (0x8 << 76)
+        | (u128::from(rand_a) << 64)
+        | (0b10 << 62)
+        | u128::from(host);
+    let hex = format!("{value:032x}");
     format!(
         "{}-{}-{}-{}-{}",
         &hex[0..8],
@@ -66,9 +76,10 @@ fn text(id: &str, index: u64, parties: &[serde_json::Value], body: &str) -> Vec<
             "type": "text",
         }],
         "parties": parties,
+        "sessions": [{"dialog": [0], "parties": [0, 1], "start": CREATED_AT}],
         "subject": format!("scale harness vCon {index}"),
         "uuid": id,
-        "vcon": "0.4.0",
+        "vcon": "0.5.0",
     })
     .to_string()
     .into_bytes()
@@ -78,7 +89,7 @@ fn text(id: &str, index: u64, parties: &[serde_json::Value], body: &str) -> Vec<
 /// its text: the reads name stored vCons by it.
 #[must_use]
 pub fn id(seed: u64, index: u64) -> String {
-    random_uuid(&mut generator(seed, index))
+    uuid_v8(seed, index, &mut generator(seed, index))
 }
 
 /// The index of the vCon read number `j` names, of `count` stored: even
@@ -101,7 +112,7 @@ pub fn read_index(seed: u64, j: u64, count: u64) -> u64 {
 pub fn vcon(seed: u64, index: u64, mix: &SizeMix) -> Synthetic {
     // The uuid is the generator's first draw, so id() makes the same one.
     let mut rng = generator(seed, index);
-    let id = random_uuid(&mut rng);
+    let id = uuid_v8(seed, index, &mut rng);
     let target = mix.pick(rng.below(mix.total_weight()));
     let parties = [party(&mut rng), party(&mut rng)];
     let empty = text(&id, index, &parties, "");

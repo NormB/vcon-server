@@ -31,14 +31,15 @@ which ones it does not refuse yet.
 
 This is the first part of the
 [conformance suite](@/docs/roadmap.md#milestones) the roadmap plans for
-April 2027. `core-04` covers what a reader checks before it stores a vCon:
-the three forms, gzip, `uuid`, `created_at` and `critical`. `core-05` adds
-what core-05 itself added or changed: sessions, events, the dialog,
-attachment and analysis rules, `redacted_from` and `amended_from`,
-redacted strings, and where a signed or an encrypted vCon carries `alg`
-and `enc`. Neither suite has a table of results from other implementations
-yet. The `core-04` vectors are in the repository from 0.4.26. The `core-05`
-vectors are in the repository from 0.5.0.
+April 2027. `core-05` is the suite of the draft vcon-server writes and
+teaches. It covers what a reader checks before it stores a vCon (the three
+forms, gzip, `uuid`, `created_at` and `critical`) and what core-05 added
+or changed: sessions, events, the dialog, attachment and analysis rules,
+`redacted_from` and `amended_from`, redacted strings, and where a signed
+or an encrypted vCon carries `alg` and `enc`. `core-04` covers the first
+of those for a reader of `0.4.0` vCons. Neither suite has a table of
+results from other implementations yet. The `core-05` vectors are in the
+repository from 0.5.0; the `core-04` vectors from 0.4.26.
 
 vcon-server takes a vCon of either draft, so both suites stay. Five vectors
 of `core-05`, named `legacy-0-4-0-` and what they hold, say

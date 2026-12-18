@@ -2,15 +2,14 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 // The vCons view: list, read and store, and delete, each shown only to a
 // key whose scopes allow it; stored text is shown as text.
-import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { test, expect, signIn, stored, nothingStored, vcon, store, openView } from "./fixtures.js";
+import { test, expect, signIn, stored, nothingStored, vcon, store, openView, uuidV8 } from "./fixtures.js";
 
 test("a read key lists the tenant's vCons, newest first, a page at a time", async ({ page, request, tenant }) => {
   const writer = await tenant.key(["write"]);
   const uuids = [];
   for (let i = 0; i < 27; i++) {
-    const uuid = randomUUID();
+    const uuid = uuidV8();
     uuids.push(uuid);
     await store(request, writer, vcon(uuid, `call ${i}`));
   }
@@ -28,7 +27,7 @@ test("a read key lists the tenant's vCons, newest first, a page at a time", asyn
 });
 
 test("a stored vCon is shown as text: its markup never runs", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const subject = '<img src=x onerror="window.ran=1"><script>window.ran=2</script><b>bold</b>';
   await store(request, await tenant.key(["write"]), vcon(uuid, subject));
   await signIn(page, await tenant.key(["read"]));
@@ -44,7 +43,7 @@ test("a stored vCon is shown as text: its markup never runs", async ({ page, req
 });
 
 test("a gzipped vCon is shown inflated", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), gzipSync(vcon(uuid, "zipped call")), "application/vcon+gzip");
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");
@@ -56,7 +55,7 @@ test("a gzipped vCon is shown inflated", async ({ page, request, tenant }) => {
 
 test("a read-only key gets no write or delete control, and the API refuses one", async ({ page, request, tenant }) => {
   const reader = await tenant.key(["read"]);
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "kept"));
   await signIn(page, reader);
   await openView(page, "vcons");
@@ -68,7 +67,7 @@ test("a read-only key gets no write or delete control, and the API refuses one",
   await expect(page.locator("#delete-uuid")).toHaveCount(0);
   const post = await request.post("/vcons", {
     headers: { Authorization: `Bearer ${reader}`, "Content-Type": "application/vcon" },
-    data: vcon(randomUUID(), "refused"),
+    data: vcon(uuidV8(), "refused"),
   });
   expect(post.status()).toBe(403);
   const del = await request.delete(`/vcons/${uuid}`, { headers: { Authorization: `Bearer ${reader}` } });
@@ -76,7 +75,7 @@ test("a read-only key gets no write or delete control, and the API refuses one",
 });
 
 test("a write key stores a vCon from a file and sees no list", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await signIn(page, await tenant.key(["write"]));
   await openView(page, "vcons");
   await expect(page.locator("#vcon-list")).toHaveCount(0);
@@ -98,7 +97,7 @@ test("a refused store shows the problem as text", async ({ page, tenant }) => {
 });
 
 test("a delete key deletes a vCon after the user confirms", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), vcon(uuid, "to go"));
   await signIn(page, await tenant.key(["read", "delete"]));
   await openView(page, "vcons");
@@ -116,7 +115,7 @@ test("a delete key deletes a vCon after the user confirms", async ({ page, reque
 });
 
 test("a legal key lists a vCon's versions and reads an earlier one", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const writer = await tenant.key(["write"]);
   const first = await store(request, writer, vcon(uuid, "first words"));
   const replaced = await request.put(`/vcons/${uuid}`, {

@@ -30,8 +30,9 @@ CI runs every command on this page against a live server, after
 - A running server of release 0.4.24 or later, set up as in
   [getting started](@/docs/getting-started.md), with the tenant `acme`, and
   the certificate's copy for clients at `/usr/local/share/vcon-server/ca.pem`.
-- The vCon to erase from is unsigned and unencrypted, has no `amended`
-  member, and is under no legal hold: the server refuses the others.
+- The vCon to erase from is unsigned and unencrypted, has no `amended_from`
+  member (`amended` in a vCon of 0.4.0), and is under no legal hold: the
+  server refuses the others.
 - One shell for every step: later steps use variables that earlier steps set.
 
 ## Make the keys
@@ -464,8 +465,8 @@ suite plays the erasure and this rotation end to end
 - **`404` [`party-not-found`](@/problems/party-not-found.md):** the version
   has no party at that index; indices start at 0.
 - **`422` [`erasure-unsupported`](@/problems/erasure-unsupported.md):** the
-  vCon has an `amended` member, duplicate member names, or is not one JSON
-  object.
+  vCon has an `amended_from` member (`amended` in a vCon of 0.4.0),
+  duplicate member names, or is not one JSON object.
 - **`the data directory is in use; stop the server and any other command first`:**
   a rotation command was run while the server runs. Stop it and run the
   command again.

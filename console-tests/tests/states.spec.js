@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 // Every list says when it is loading, when it is empty and when it could
 // not be read, and a request that gets no answer is reported, not lost.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, vcon, store, openView, operatorKey } from "./fixtures.js";
+import { test, expect, signIn, vcon, store, openView, operatorKey, uuidV8 } from "./fixtures.js";
 
 const UNREACHABLE = "The server could not be reached. Check the connection and try again.";
 
@@ -15,7 +14,7 @@ test("an empty vCon list says there are none", async ({ page, tenant }) => {
 });
 
 test("a vCon list with rows shows no empty line", async ({ page, request, tenant }) => {
-  await store(request, await tenant.key(["write"]), vcon(randomUUID(), "one"));
+  await store(request, await tenant.key(["write"]), vcon(uuidV8(), "one"));
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");
   await expect(page.locator("#vcon-list tbody tr")).toHaveCount(1);
@@ -68,7 +67,7 @@ test("an audit log that cannot be read says why", async ({ page, tenant }) => {
 });
 
 test("an audit log with records shows them and no empty line", async ({ page, request, tenant }) => {
-  await store(request, await tenant.key(["write"]), vcon(randomUUID(), "one"));
+  await store(request, await tenant.key(["write"]), vcon(uuidV8(), "one"));
   await signIn(page, await tenant.key(["audit"]));
   await openView(page, "audit");
   await expect(page.locator("#audit-log tbody tr").first()).toBeVisible();
@@ -103,7 +102,7 @@ test("a store that gets no answer says so", async ({ page, tenant }) => {
   await signIn(page, await tenant.key(["write"]));
   await openView(page, "vcons");
   await page.route("**/vcons", (route) => route.abort());
-  await page.setInputFiles("#store-file", { name: "c.vcon", mimeType: "application/vcon", buffer: vcon(randomUUID(), "x") });
+  await page.setInputFiles("#store-file", { name: "c.vcon", mimeType: "application/vcon", buffer: vcon(uuidV8(), "x") });
   await page.click("#store button[type=submit]");
   await expect(page.locator("#store-result")).toHaveText(UNREACHABLE);
 });
@@ -111,7 +110,7 @@ test("a store that gets no answer says so", async ({ page, tenant }) => {
 test("opening a uuid that is not stored says what to check", async ({ page, tenant }) => {
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");
-  await page.fill("#uuid", randomUUID());
+  await page.fill("#uuid", uuidV8());
   await page.click("#open-uuid");
   await expect(page.locator("#vcon-message")).toContainText("(404). Check the uuid or id: it may be deleted or belong to another tenant.");
   await expect(page.locator("#vcon")).toBeHidden();

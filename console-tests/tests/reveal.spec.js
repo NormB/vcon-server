@@ -4,26 +4,25 @@
 // audit log records a reveal of that part and not an ordinary read. The
 // marker is the only thing the reveal adds: the key is sent as on every
 // request, and a read that reveals nothing carries no marker.
-import { randomUUID } from "node:crypto";
-import { test, expect, signIn, store, openView, auditLog } from "./fixtures.js";
+import { test, expect, signIn, store, openView, auditLog, withSession, uuidV8 } from "./fixtures.js";
 
 /** An unsigned vCon with content in every part, as bytes. */
 function call(uuid) {
-  const body = {
+  const body = withSession({
     uuid,
-    vcon: "0.4.0",
+    vcon: "0.5.0",
     created_at: "2026-10-23T12:00:00Z",
     subject: "Billing question",
     parties: [{ tel: "+15555550123", name: "Alice Example" }, { mailto: "bob@example.com" }],
     dialog: [{ type: "text", start: "2026-10-23T12:00:00Z", parties: [0, 1], mediatype: "text/plain", encoding: "none", body: "hello there", duration: 30 }],
     analysis: [{ type: "transcript", dialog: 0, vendor: "example", encoding: "none", body: "Alice: hello there" }],
-  };
+  });
   return Buffer.from(JSON.stringify(body));
 }
 
 /** Stores a vCon and opens it masked in the vCons view. */
 async function opened(page, request, tenant) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");
@@ -34,7 +33,7 @@ async function opened(page, request, tenant) {
 
 /** Stores a vCon and finds it in the Legal view. */
 async function found(page, request, tenant) {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   const version = await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(["legal"]));
   await openView(page, "legal");
@@ -99,7 +98,7 @@ test("a reveal of an opened kept version is recorded with that version", async (
 });
 
 test("the Audit view shows a reveal under its own action", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), call(uuid));
   await signIn(page, await tenant.key(["read", "audit"]));
   await openView(page, "vcons");
@@ -192,7 +191,7 @@ function redactedCall(uuid) {
 }
 
 test("a reveal of a part shows a redacted string by its type, and only the whole vCon holds orig", async ({ page, request, tenant }) => {
-  const uuid = randomUUID();
+  const uuid = uuidV8();
   await store(request, await tenant.key(["write"]), redactedCall(uuid));
   await signIn(page, await tenant.key(["read"]));
   await openView(page, "vcons");
@@ -219,8 +218,8 @@ test("a reveal of a part shows a redacted string by its type, and only the whole
 });
 
 test("opening another vCon hides the notes on redacted strings", async ({ page, request, tenant }) => {
-  const first = randomUUID();
-  const second = randomUUID();
+  const first = uuidV8();
+  const second = uuidV8();
   await store(request, await tenant.key(["write"]), redactedCall(first));
   await store(request, await tenant.key(["write"]), call(second));
   await signIn(page, await tenant.key(["read"]));
