@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-// The documentation sidebar on a narrow screen. Where the sidebar sits above
-// the page rather than beside it (52rem and narrower, the same width as in
-// style.scss), its links are folded behind one button, so the page's own
-// content comes first. This script is loaded in the head without `defer`:
-// it marks the document as scripted before the body is drawn, so the links
-// are never drawn and then folded. Without JavaScript the class is never
-// set, the button stays hidden, and the links are shown as they always were.
+// The header's links and the documentation sidebar on a narrow screen. Where
+// the sidebar sits above the page rather than beside it (52rem and narrower,
+// the same width as in style.scss), the header's links and the sidebar's
+// links are each folded behind one button, so the page's own content comes
+// first. This script is loaded in the head without `defer`: it marks the
+// document as scripted before the body is drawn, so the links are never
+// drawn and then folded. Without JavaScript the class is never set, the
+// buttons stay hidden, and the links are shown as they always were.
 (function () {
   "use strict";
   document.documentElement.classList.add("js");
-  function start() {
-    var toggle = document.getElementById("doc-nav-toggle");
-    var links = document.getElementById("doc-nav-links");
+  var narrow = window.matchMedia("(max-width: 52rem)");
+  // One button that folds the element `linksId`.
+  function fold(toggleId, linksId) {
+    var toggle = document.getElementById(toggleId);
+    var links = document.getElementById(linksId);
     if (!toggle || !links) {
       return;
     }
-    var narrow = window.matchMedia("(max-width: 52rem)");
     function set(open) {
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
       links.classList.toggle("is-open", open);
@@ -36,6 +38,10 @@
     // A window widened past the breakpoint shows the links whatever the
     // button's state (style.scss); narrowed again, it starts folded.
     narrow.addEventListener("change", function () { set(false); });
+  }
+  function start() {
+    fold("top-nav-toggle", "top-nav");
+    fold("doc-nav-toggle", "doc-nav-links");
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);

@@ -9,9 +9,9 @@ group = "project"
 
 vcon-server 0.6.0 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
-[GitHub](https://github.com/NormB/vcon-server/releases). It is not yet for
-production: [the 1.0 checklist](@/docs/production-checklist.md) says what
-release 1.0, the first for production, needs. This page says what works
+[GitHub](https://github.com/NormB/vcon-server/releases).
+[The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
+before release 1.0. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
 

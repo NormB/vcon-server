@@ -7,10 +7,16 @@
 {% block og_title %}{{ page.title }} — {{ config.title }}{% endblock og_title %}
 {% block og_type %}article{% endblock og_type %}
 {% block content %}
+{% set has_toc = page.toc | length > 1 %}
 <div class="doc-layout">
   <aside class="doc-sidebar">{{ <docs_nav current={page.permalink} groups={config.extra.docs_groups} /> }}</aside>
-  <article class="doc">
+  <article class="doc{% if has_toc %} doc-with-toc{% endif %}">
     <header>
+      {# Where the page is: the documentation, then the heading of its
+         group in the sidebar. #}
+      {% set_global group = "" %}
+      {% for g in config.extra.docs_groups %}{% if g[0] == page.extra.group %}{% set_global group = g[1] %}{% endif %}{% endfor %}
+      <p class="crumbs"><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>{% if group %}<span aria-hidden="true">/</span>{{ group }}{% endif %}</p>
       <h1>{{ page.title }}</h1>
       {# A page that tells its reader to store, copy or move conversations
          sets `[extra] recording_law = true`, and shows the callout here,
@@ -19,14 +25,28 @@
       {% if page.extra.recording_law %}{{ <recording_law /> }}{% endif %}
       {% if page.description %}<p class="lead">{{ page.description }}</p>{% endif %}
     </header>
-    {% if page.toc | length > 1 %}
+    {# Above the page on a narrow screen; beside it, pinned, on a wide one
+       (style.scss). #}
+    {% if has_toc %}
     <nav class="toc" aria-label="On this page">
       <p>On this page</p>
       <ul>{% for h in page.toc %}<li><a href="{{ h.permalink }}">{{ h.title }}</a></li>{% endfor %}</ul>
     </nav>
     {% endif %}
+    <div class="doc-body">
     {{ <prose html={page.content} /> }}
-    {{ <edit_link repo={config.extra.repo} path={page.relative_path} /> }}
+    </div>
+    <footer class="doc-foot">
+      {# The page before and after this one in the sidebar's order, the
+         order of their weights. #}
+      {% if page.lower or page.higher %}
+      <nav class="pager" aria-label="Previous and next page">
+        {% if page.lower %}<a class="pager-prev" href="{{ page.lower.permalink }}" rel="prev"><span>Previous</span><strong>{{ page.lower.title }}</strong></a>{% endif %}
+        {% if page.higher %}<a class="pager-next" href="{{ page.higher.permalink }}" rel="next"><span>Next</span><strong>{{ page.higher.title }}</strong></a>{% endif %}
+      </nav>
+      {% endif %}
+      {{ <edit_link repo={config.extra.repo} path={page.relative_path} /> }}
+    </footer>
   </article>
 </div>
 {% endblock content %}

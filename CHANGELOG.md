@@ -6,6 +6,20 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The website is easier to start with, in sipnab.com's look.**
+  - Effect: The home page shows an install command, three steps to a
+    first vCon and an encryption section; code blocks have Copy buttons.
+  - Do: Nothing; every address stays the same.
+  - Docs: [vcon-server.com](https://vcon-server.com/)
+- **The site and READMEs no longer call the release "not yet for
+  production".**
+  - Effect: The status line reads "0.6.0 released"; the 1.0 checklist is
+    the work planned before 1.0, the first stable release.
+  - Docs: [The 1.0
+    checklist](https://vcon-server.com/docs/production-checklist/)
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

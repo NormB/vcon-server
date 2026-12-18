@@ -25,15 +25,30 @@ test.describe("what the home page shows", () => {
     await page.goto("/");
   });
 
-  test("the hero has the logo, the headline and the two calls to action", async ({ page }) => {
+  test("the hero has the logo, the headline, the calls to action and one command", async ({ page }) => {
     const hero = page.locator(".hero");
     await expect(hero.locator("img.hero-mark")).toHaveAttribute("src", /favicon\.svg$/);
     await expect(hero.locator("h1")).toHaveText("Encrypted, multi-tenant, audited storage for vCons");
-    const install = hero.getByRole("link", { name: "Install", exact: true });
-    await expect(install).toHaveClass(/button-primary/);
-    await expect(install).toHaveAttribute("href", /\/docs\//);
-    const docs = hero.getByRole("link", { name: "Docs", exact: true });
+    const start = hero.getByRole("link", { name: "Get started", exact: true });
+    await expect(start).toHaveClass(/button-primary/);
+    await expect(start).toHaveAttribute("href", /\/docs\/install\/$/);
+    const docs = hero.getByRole("link", { name: "Read the docs", exact: true });
     await expect(docs).toHaveAttribute("href", /\/docs\/$/);
+    await expect(hero.locator(".quick pre code")).toHaveText("cargo install vcon-server --locked");
+  });
+
+  test("getting started is three steps, each linking its page in the first-visit order", async ({ page }) => {
+    const steps = page.locator("#get-started .path > li");
+    await expect(steps).toHaveCount(3);
+    const pages = await steps.locator("a").evaluateAll((as) => as.map((a) => new URL(a.href).pathname));
+    expect(pages).toEqual(["/docs/install/", "/docs/getting-started/", "/docs/first-vcon/"]);
+  });
+
+  test("the encryption section shows the key chain and the post-quantum section", async ({ page }) => {
+    const enc = page.locator("#encryption");
+    await expect(enc.locator(".chain > li")).toHaveCount(4);
+    await expect(enc.getByRole("heading", { name: "Post-quantum key exchange first" })).toBeVisible();
+    await expect(enc.getByRole("link", { name: "Post-quantum TLS" })).toHaveAttribute("href", /\/docs\/post-quantum-tls\/$/);
   });
 
   test("the numbers are tiles read from the generated data file", async ({ page }) => {
@@ -62,7 +77,8 @@ test.describe("what the home page shows", () => {
     await expect(cards).toHaveCount(6);
     for (const card of await cards.all()) {
       await expect(card.locator("h3")).not.toBeEmpty();
-      await expect(card.locator("a")).toHaveAttribute("href", /\/(docs|problems)\//);
+      // The card's own link; its text may also cite a standard.
+      await expect(card.locator(":scope > a")).toHaveAttribute("href", /\/(docs|problems)\//);
     }
   });
 
@@ -95,7 +111,8 @@ test.describe("what the home page shows", () => {
 
   test("the status note names the release and links what is built", async ({ page }) => {
     const note = page.locator(".intro blockquote");
-    await expect(note).toContainText(/Status: \d+\.\d+\.\d+ released, not yet for production\./);
+    await expect(note).toContainText(/Status: \d+\.\d+\.\d+ released\./);
+    await expect(note).not.toContainText("production");
     await expect(note).toContainText("the terminal UI");
     await expect(note.getByRole("link", { name: "what is built" })).toHaveAttribute("href", /\/docs\/status\/$/);
   });

@@ -16,17 +16,25 @@
   <p>{{ x.recording_notice | markdown(inline=true) | safe }}</p>
 </aside>
 
+{# What it is, who it is for and how to try it, on the first screen: the
+   headline, one sentence, the buttons and one command. #}
 <section class="hero">
   <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
+  <p class="eyebrow">{{ x.eyebrow }}</p>
   <h1>{{ x.headline }}</h1>
-  <p class="lead">{{ section.description }}</p>
+  <p class="lead">{{ x.lead | markdown(inline=true) | safe }}</p>
   <p class="notice">{{ x.notice | markdown(inline=true) | safe }}</p>
   <p class="notice">{{ x.pq_line | markdown(inline=true) | safe }}</p>
   <p class="cta">
-    <a class="button button-primary" href="{{ get_url(path=x.install_link) }}">Install</a>
-    <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Docs</a>
-    <a class="cta-link" href="{{ config.extra.repo | safe }}">GitHub</a>
+    <a class="button button-primary" href="{{ get_url(path=config.extra.start_link) }}">Get started <span aria-hidden="true">&rarr;</span></a>
+    <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Read the docs</a>
+    <a class="button" href="{{ config.extra.repo | safe }}">View on GitHub</a>
   </p>
+  <div class="quick">
+    <p class="quick-label">{{ x.quick_label }}</p>
+    <pre tabindex="0"><code>{{ x.quick_command }}</code></pre>
+    <p class="quick-note">{{ x.quick_note | markdown(inline=true) | safe }}</p>
+  </div>
 {# Written at deploy time from CI's runs of the deployed commit by
    scripts/published_metrics.py, never committed; a build without it states
    no number. scripts/check-site.sh holds the page to the file. #}
@@ -49,12 +57,9 @@
   </ul>
 </section>
 
-<section class="intro home-section">
-{{ <prose html={section.content} /> }}
-</section>
-
 <section class="home-section" id="features" aria-labelledby="features-title">
   <h2 id="features-title">What it guarantees</h2>
+  <p class="section-lead">{{ x.features_intro }}</p>
   <ul class="feature-grid">
   {% for f in x.features %}
     <li class="feature">
@@ -65,6 +70,59 @@
     </li>
   {% endfor %}
   </ul>
+</section>
+
+{# The first-visit path: the three pages of "Start here", in order. #}
+<section class="home-section" id="get-started" aria-labelledby="get-started-title">
+  <h2 id="get-started-title">Get started in 5 minutes</h2>
+  <p class="section-lead">{{ x.start_intro }}</p>
+  <ol class="path">
+  {% for s in x.start %}
+    <li>
+      <h3>{{ s.title }}</h3>
+      <p>{{ s.body | markdown(inline=true) | safe }}</p>
+      {% if s.code %}<pre tabindex="0"><code>{{ s.code | trim }}</code></pre>{% endif %}
+      <a href="{{ get_url(path=s.link) }}">{{ s.link_text }}</a>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+
+{# The page's markdown: the status note, what it is for and who it is for,
+   then the post-quantum section, which is shown in the encryption section
+   below. The split is at that section's heading, which Zola gives the id
+   of its words. #}
+{% set pq_heading = '<h2 id="post-quantum-key-exchange-first">' %}
+{% set body = section.content | split(pat=pq_heading) %}
+{% if body | length != 2 %}{{ throw(message="_index.md has no section \"Post-quantum key exchange first\" at its end") }}{% endif %}
+<section class="intro home-section">
+{{ <prose html={body[0]} /> }}
+</section>
+
+{# Encryption: the keys at rest and the key exchange on the wire. The first
+   panel's text is set in _index.md's front matter; the second is the
+   page's own section on the post-quantum key exchange. #}
+<section class="home-section" id="encryption" aria-labelledby="encryption-title">
+  <h2 id="encryption-title">Encrypted at rest and in transit</h2>
+  <p class="section-lead">{{ x.encryption_intro }}</p>
+  <div class="enc-grid">
+    <div class="enc-panel">
+      <h3>{{ <icon name="lock" /> }}At rest, key by key</h3>
+      <ol class="chain">
+      {% for k in x.encryption %}
+        <li><strong>{{ k.title }}</strong> <span>{{ k.body | markdown(inline=true) | safe }}</span></li>
+      {% endfor %}
+      </ol>
+      <ul class="enc-links">
+        <li><a href="{{ get_url(path='@/docs/security.md') }}">Security</a></li>
+        <li><a href="{{ get_url(path='@/docs/rotate-keys.md') }}">Rotate keys</a></li>
+        <li><a href="{{ get_url(path='@/docs/tenants-and-keys.md') }}">Tenants and keys</a></li>
+      </ul>
+    </div>
+    <div class="enc-panel">
+      {{ <prose html={pq_heading ~ body[1]} /> }}
+    </div>
+  </div>
 </section>
 
 <section class="home-section" id="first-look" aria-labelledby="first-look-title">
@@ -114,5 +172,14 @@
     <li><a href="{{ get_url(path=h.link) }}"><strong>{{ h.title }}</strong><span>{{ h.summary }}</span></a></li>
   {% endfor %}
   </ul>
+</section>
+
+<section class="home-section closing" aria-labelledby="closing-title">
+  <h2 id="closing-title">{{ x.closing_title }}</h2>
+  <p>{{ x.closing_body }}</p>
+  <p class="cta">
+    <a class="button button-primary" href="{{ get_url(path=config.extra.start_link) }}">Get started <span aria-hidden="true">&rarr;</span></a>
+    <a class="button" href="{{ get_url(path='@/docs/_index.md') }}">Read the docs</a>
+  </p>
 </section>
 {% endblock content %}

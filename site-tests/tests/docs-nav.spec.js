@@ -249,3 +249,63 @@ test("without JavaScript and without the stylesheet there is still no button tha
   await expect(page.locator("#doc-nav-toggle")).toBeHidden();
   await context.close();
 });
+
+// The header's six links fold behind a Menu button on a phone, as the
+// sidebar's do, so the strip on recording law and the page's heading are on
+// the first screen; the strip itself is never folded.
+test.describe("the header on a phone", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize(PHONE);
+    await page.goto("/docs/install/");
+  });
+
+  test("the links are folded behind a Menu button, and the strip is not", async ({ page }) => {
+    const menu = page.getByRole("button", { name: "Menu" });
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Recording law", exact: true })).toBeHidden();
+    await expect(page.getByRole("note", { name: "Recording law" })).toBeVisible();
+  });
+
+  test("the button opens the links and Escape closes them, back on the button", async ({ page }) => {
+    const menu = page.getByRole("button", { name: "Menu" });
+    const nav = page.getByRole("navigation", { name: "Site" });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    for (const name of ["Get started", "Docs", "API", "Security", "Recording law", "GitHub"]) {
+      await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await nav.getByRole("link", { name: "Docs", exact: true }).focus();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+  });
+
+  test("the open menu meets WCAG 2.2 AA in light and dark, with targets of 24 pixels or more", async ({ page }) => {
+    for (const scheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.reload();
+      await page.getByRole("button", { name: "Menu" }).click();
+      const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+      expect(violations, `${scheme}\n${describe(violations)}`).toEqual([]);
+      for (const link of await page.getByRole("navigation", { name: "Site" }).getByRole("link").all()) {
+        const box = await link.boundingBox();
+        expect(box.height, "WCAG 2.5.8 target size").toBeGreaterThanOrEqual(24);
+      }
+    }
+  });
+});
+
+test("beside the page the header has no Menu button and shows its links", async ({ page }) => {
+  await page.goto("/docs/install/");
+  await expect(page.getByRole("button", { name: "Menu" })).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Recording law", exact: true })).toBeVisible();
+});
+
+test("without JavaScript a phone shows the header's links and no Menu button", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: PHONE, baseURL: process.env.SITE_URL });
+  const page = await context.newPage();
+  await page.goto("/docs/install/");
+  await expect(page.getByRole("navigation", { name: "Site" }).getByRole("link", { name: "Recording law", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Menu" })).toHaveCount(0);
+  await context.close();
+});
