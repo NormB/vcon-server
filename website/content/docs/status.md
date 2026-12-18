@@ -719,8 +719,8 @@ once, for every entry here:
   prefix's claim; a move that stops before that leaves the data directory
   in charge. Tests move a deployment with replaced, erased, held, deleted
   and purged vCons on PostgreSQL 18, stop a move during its copy and after
-  its comparison, and serve the database after. No command moves the
-  catalogs back, and packed versions do not move. See
+  its comparison, and serve the database after. Packed versions do not
+  move. See
   [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 - **Removing a tenant, and rotating a tenant key, in PostgreSQL.** A
   removal deletes the tenant's objects in the bucket and its rows, and
@@ -755,6 +755,10 @@ release holds yet. Release 0.6.0 does not have these; each is from 0.6.1:
 - **A warning 14 days before a key expires** (from 0.6.1): the server logs each such
   key once a day, and `GET /metrics` counts them in
   `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
+- **`catalog move --to postgres` moves the catalogs into PostgreSQL**
+  (from 0.6.1): the registry and every tenant, copied and compared before
+  the bucket prefix's claim moves. See
+  [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 
 ## Being built
 

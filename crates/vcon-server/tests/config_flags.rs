@@ -173,6 +173,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
     &["rekey", "master"],
     &["export", "parquet"],
     &["storage", "move-objects"],
+    &["catalog", "move"],
 ];
 
 server_command!(serve: ["serve"] []);
@@ -205,6 +206,7 @@ server_command!(rekey_tenant: ["rekey", "tenant"] ["t1"]);
 server_command!(rekey_master: ["rekey", "master"] ["--new-master", "new.key"]);
 server_command!(export_parquet: ["export", "parquet"] ["--tenant", "t1", "--to", "out"]);
 server_command!(storage_move_objects: ["storage", "move-objects"] []);
+server_command!(catalog_move: ["catalog", "move"] ["--to", "postgres", "--dry-run"]);
 
 /// The list above, and so the macro calls beside it, holds every command
 /// of the binary but the two that read a client file.

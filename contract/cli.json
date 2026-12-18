@@ -193,6 +193,64 @@
         }
       }
     },
+    "vcon-server catalog": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server catalog move": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--dry-run": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--to": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<BACKEND>",
+          "values": null
+        }
+      }
+    },
     "vcon-server check": {
       "arguments": [],
       "flags": {

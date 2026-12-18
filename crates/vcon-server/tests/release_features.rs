@@ -954,12 +954,12 @@ const LIMITS: [(&str, &[&str]); 9] = [
         &["the same release", "0.4.17 or earlier", "refused at start"],
     ),
     (
-        "no tenant, and none moved",
+        "tenants move in, not out",
         &[
-            "starts with no tenant",
-            "no command moves",
+            "`catalog move --to postgres`",
+            "no command moves them back",
             "`catalog.backend`",
-            "hides",
+            "has no tenant",
         ],
     ),
     ("a bucket prefix of its own", &["prefix of its own"]),

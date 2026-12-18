@@ -244,15 +244,17 @@ fn the_check_finds_nothing_in_a_tree_with_no_beside_open() {
     );
 }
 
-/// Only a command that runs beside a server opens beside one. A serving
-/// path that did (backend/local.rs in release 0.4.18, for every tenant on
-/// local objects) runs without the group sync of its commits.
+/// Only a command opens beside a server: one that runs beside a server
+/// (commands.rs), or `catalog move`, which runs alone and opens both
+/// sides so that each commit syncs inside it. A serving path that did
+/// (backend/local.rs in release 0.4.18, for every tenant on local objects)
+/// runs without the group sync of its commits.
 #[test]
 fn only_a_command_beside_a_server_opens_a_catalog_beside_one() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     assert_eq!(
         beside_openers(&src),
-        ["commands.rs"],
+        ["commands.rs", "commands/catalog_move.rs"],
         "a serving path opens its catalogs for group sync, not beside a server"
     );
 }
