@@ -712,7 +712,7 @@ once, for every entry here:
   clock. A server of 0.4.17 or earlier serves a database alone. Tests run
   two server processes on one database. See
   [several servers on one database](@/docs/postgres-catalog.md#several-servers-on-one-database).
-- **Moving a data directory's catalogs into PostgreSQL**, unreleased.
+- **Moving a data directory's catalogs into PostgreSQL** (from 0.6.1).
   `vcon-server catalog move --to postgres` copies the registry and every
   tenant's catalog into an empty database, compares every row and every
   kept version's bytes, and only then gives the database the bucket

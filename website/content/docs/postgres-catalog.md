@@ -1180,8 +1180,8 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8
 
 ## Move the data directory's catalogs into PostgreSQL
 
-`vcon-server catalog move --to postgres` moves a deployment that keeps
-its catalogs in the data directory into a database: the registry (the
+`vcon-server catalog move --to postgres` (from 0.6.1) moves a deployment
+that keeps its catalogs in the data directory into a database: the registry (the
 tenants, their keys and settings, the access keys, the users and their
 memberships, the admin log) and every tenant's catalog (its vCons and
 versions, holds, retention, erasures, purges and its audit log). The
@@ -1281,7 +1281,7 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml | j
 {"migrated":true}
 ```
 
-Ask what would move, then move it:
+Ask what would move, then move it (`catalog move` is from 0.6.1):
 
 ```sh
 sudo -u vcon vcon-server catalog move --to postgres --dry-run --config /etc/vcon-server/vcon-server.toml | jq -c '{dry_run, tenants}'
