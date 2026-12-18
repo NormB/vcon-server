@@ -37,7 +37,8 @@ open a Store; with a cap far below them, most do. Measured on a 14-core
 Jetson AGX Thor with the [scale harness](@/docs/scale.md) (2,000 stores
 then 2,000 reads, 8 clients, the SQLite catalog), all on 2026-11-30, at
 1-minute loads of 12 to 27; the runs of 1,000 tenants used one prepared
-data directory:
+data directory. The runs were made by hand and their result files were
+not kept:
 
 | Tenants | Taking requests | `max_open_tenants` | Stores a second | Read p99 | Start, to serving |
 |---|---|---|---|---|---|
@@ -93,7 +94,8 @@ is what this page recommends. For a number, in KiB:
   setting, count that number less one.
 - **open tenants:** `max_open_tenants`, or every tenant without it.
 
-Measured on the machine above on 2026-11-27, `VmLck` at the end of a run,
+Measured by hand on the machine above on 2026-11-27 (the result files
+were not kept), `VmLck` at the end of a run,
 with a build from before the server limited its arenas, so the rows with
 `MALLOC_ARENA_MAX` not set show the C library's own limit:
 
@@ -105,9 +107,13 @@ with a build from before the server limited its arenas, so the rows with
 | 1 | none | not set | 32 | 2,132,940 KiB (31 arenas) |
 | 1,000 | 1 | not set | 28 | 1,862,348 KiB (27 arenas) |
 
-Each open tenant added about 280 KiB: the difference between the first
-two rows, with the threads' stacks and the one arena only the first row
-had taken out. The run at a cap of 64 locked 159,708 KiB, under the
+Each open tenant added about 306 KiB: the difference between the first
+two rows, less one thread's stack and the one arena only the first row
+had, over 999 tenants; the formula's 300 is within the 25% that
+[check it](#check-it) adds. [Locked memory](@/docs/operations.md#locked-memory)
+gives another measurement, from servers of 100 and 300 tenants: 2.2 MiB
+a thread and 0.36 MiB a tenant. Where the two sums differ, use the
+larger. The run at a cap of 64 locked 159,708 KiB, under the
 formula's 184,132 for its 28 threads and one arena; how much of that the
 closed Stores left behind was not measured, so keep the formula's arena
 term even where a run showed none.
@@ -130,8 +136,11 @@ term even where a run showed none.
 
 1. Set the variable the steps use, and read how many tenants there are and
    what the server locks now: the locked memory in KiB and its threads.
-   The running server keeps its process id in the data directory's `lock`
-   file.
+   From 0.6.1 the running server keeps its process id in the data
+   directory's `lock` file. Release 0.6.0 leaves that file empty: with
+   it, use `pidof vcon-server` in place of
+   `sudo cat /var/lib/vcon-server/lock`, here and in
+   [check it](#check-it).
 
    ```sh
    CONFIG=/etc/vcon-server/vcon-server.toml
@@ -173,11 +182,14 @@ term even where a run showed none.
    answering
    ```
 
-   Or, without systemd, stop it and start it again; `vcon-server stop` is from
-   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+   Or, without systemd, stop it and start it again. `vcon-server stop` is
+   from 0.6.1; with 0.6.0, stop the server with
+   `sudo kill -TERM "$(pidof vcon-server)"` and wait until
+   `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
+   # from 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -244,11 +256,12 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd, stop it and start it again; `vcon-server stop` is from
-0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Without systemd, stop it with `vcon-server stop` (from 0.6.1; with 0.6.0,
+as in step 3) and start it again:
 
 <!-- docs-test: only no-systemd -->
 ```sh
+# from 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 

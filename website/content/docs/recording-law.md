@@ -14,7 +14,7 @@ courts read them differently, and which of them apply depends on who you
 are, where you are and where each party to a conversation is. Ask a lawyer
 who knows your case before you record or store anything.
 
-Last reviewed: 2026-12-14.
+Last reviewed: 2026-12-18.
 
 ## What this page is, and is not
 
@@ -900,7 +900,7 @@ apply where the person intercepting is a party to the communication
 **Recording.** Not reviewed.
 
 **Keeping.** The
-[Personal Data (Privacy) Ordinance (Cap. 486)](https://www.elegislation.gov.hk/hk/cap486!en.pdf),
+[Personal Data (Privacy) Ordinance (Cap. 486)](https://www.elegislation.gov.hk/hk/cap486!en),
 whose Schedule 1 sets the data protection principles:
 
 - Principle 1: personal data is collected only for a lawful purpose
@@ -1346,8 +1346,9 @@ contract; it is not a law. The PCI Security Standards Council's
 
 - sensitive authentication data, such as the card verification code,
   "must not be stored after authorization, even if encrypted";
-- where the technology cannot block it from being recorded, it must be
-  deleted from the recording as soon as the transaction is processed;
+- where a recording holds card verification codes, all sensitive
+  authentication data must be securely deleted from it, or made
+  unrecoverable, upon completion of the authorization process;
 - "PCI DSS does not supersede local or regional laws, government
   regulations, or other legal requirements."
 
@@ -1409,7 +1410,7 @@ these features makes it so.
 
 | Duty | What the server has | What it does not do | Page |
 |---|---|---|---|
-| Consent and proof of it | A consent record beside each vCon: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A tenant that turns on `consent_required` has every read name a purpose, and the read is refused unless the record is in force and lists it. | It does not ask anyone for consent, play a notice or check that the record is true. The record governs reads of a stored vCon; it does not show that the recording was lawful to make. Lists, searches, legal reads and the operator's commands are not asked for a purpose. | [Consent records](@/docs/http-api.md#consent-records), [reading under consent](@/docs/http-api.md#reading-under-consent) |
+| Consent and proof of it | A consent record beside each vCon: the purposes it may be read for, a scope of `summary` or `full`, an optional expiry and who granted it. A tenant that turns on `consent_required` has each read of a vCon by its uuid (`GET /vcons/{uuid}`, its masked view and reveals, and the MCP tool `vcon_get`) name a purpose, and the read is refused unless the record is in force, lists the purpose and has a scope that allows the view. | It does not ask anyone for consent, play a notice or check that the record is true. The record governs reads of a stored vCon; it does not show that the recording was lawful to make. Lists, searches, legal reads and the operator's commands are not asked for a purpose. | [Consent records](@/docs/http-api.md#consent-records), [reading under consent](@/docs/http-api.md#reading-under-consent) |
 | Retention limits | Each tenant has a retention period. A deleted vCon is purged once the period has passed since it was stored. A tenant that sets `live_retention` has its live vCons expire. | It does not know the period your law sets. The default is `7y`, and a live vCon is never purged unless the tenant sets `live_retention`. | [Retention and legal holds](@/docs/retention-and-holds.md), [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons) |
 | Erasure requests | A delete, then the purge. `POST /vcons/{uuid}/erase-party` erases one party's parts of a vCon and destroys the data keys of its older versions. | It does not find a person's vCons for you, and it does not reach copies it does not hold: backups, exports, a bucket's own copies, other systems. A signed or encrypted vCon is refused, and so is a part shared with another party unless the request says to erase it. | [Per-party erasure](@/docs/per-party-erasure.md), [erase one party's data](@/docs/erase-party.md), [what erasure means on disk](@/docs/retention-and-holds.md#what-erasure-means-on-disk) |
 | Legal hold | A hold on a vCon stops its purge and refuses an erasure of one party's data, until a key with the `legal` scope releases it. | It does not know that a dispute has begun. Someone must set the hold, and release it. | [Legal holds](@/docs/retention-and-holds.md#legal-holds) |
@@ -1513,6 +1514,20 @@ loads. The laws of Austria, Brazil, China, Denmark, France, Germany,
 Hungary, Indonesia, Japan (the Telecommunications Business Act), the
 Netherlands, Norway, Poland, Portugal, Spain, Sweden, Turkey (the Penal
 Code) and Vietnam were read in their own languages.
+
+On 2026-12-18 the entries for Finland, Germany's 2018 resolution, France's
+Code pénal, Hungary, Portugal, Switzerland, Malaysia, the Commonwealth of
+Australia, New South Wales, Victoria, Queensland, South Australia, Western
+Australia, Tasmania, the Northern Territory, New Zealand, Hong Kong and
+Singapore were read again against their sources, in a browser where a site
+refuses other clients: France's Code pénal in the
+[codes.droit.org](https://codes.droit.org/) edition of Legifrance's text,
+Hungary's code in the Wolters Kluwer
+[Jogtár](https://net.jogtar.hu/jogszabaly?docid=a1200100.tv) consolidation,
+and New South Wales's Act in AustLII's copy. The Australian Capital
+Territory's Act and the articles of Japan's Act on the Protection of
+Personal Information could not be opened that day: their entries are as
+read on 2026-12-14.
 
 The entries on recording are the same, with the same sources, as those of
 [sipnab](https://github.com/NormB/sipnab), the recorder this server has a

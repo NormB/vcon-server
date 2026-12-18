@@ -1447,12 +1447,21 @@ fn what_the_ui_does_not_do_is_a_no_in_the_first_table() {
         .filter_map(|row| row.get(1).map(String::as_str))
         .collect();
     assert!(
-        ui.iter().filter(|cell| **cell == "no").count() >= 4,
-        "content, search, writes and the other views: {ui:?}"
+        ui.iter().filter(|cell| **cell == "no").count() >= 3,
+        "search by time, writes and the other views: {ui:?}"
     );
     assert!(
-        ui.iter().all(|cell| *cell == "yes" || *cell == "no"),
-        "yes or no, nothing between: {ui:?}"
+        ui.iter()
+            .all(|cell| *cell == "yes" || *cell == "no" || cell.starts_with("yes, masked")),
+        "yes, no, or yes for the masked view: {ui:?}"
+    );
+    let content = rows
+        .iter()
+        .find(|row| row.first().is_some_and(|to| to.contains("content")))
+        .expect("a row for reading a vCon's content");
+    assert!(
+        content[1].starts_with("yes, masked"),
+        "the UI shows the masked view and reveals parts: {content:?}"
     );
 }
 

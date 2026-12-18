@@ -72,7 +72,7 @@ command draws it, what it shows and the screens that follow it.
 |---|---|---|---|
 | List a tenant's vCons, newest first | yes | yes | `GET /vcons` |
 | See a vCon's version and when it was stored and updated | yes | yes | `GET /vcons` |
-| Read a vCon's content | no | yes, masked | `GET /vcons/{uuid}` |
+| Read a vCon's content | yes, masked; one part at a time on a reveal key, recorded | yes, masked; Reveal, Play and Download, recorded | `GET /vcons/{uuid}` |
 | List only the vCons stored between two times | no | no | `GET /vcons` with `since` and `until` |
 | Store or delete a vCon | no | yes | yes |
 | Read the legal view or the audit log | no | yes | yes |
@@ -89,21 +89,21 @@ and holds a key that can only read.
 | A running vcon-server that answers over HTTPS | the server | [Getting started](@/docs/getting-started.md) sets one up. |
 | A tenant | the server | The command lists one tenant's vCons. Getting started makes the tenant `acme`. |
 | A tenant key with the `read` scope | the server | Step 1 makes it. An operator key and a key without `read` list nothing: see [an operator key](#an-operator-key) and [a key without the read scope](#a-key-without-the-read-scope). |
-| No operator configuration | the server | The command uses the tenant listener (`listen`) and the routes `GET /key` and `GET /vcons`. It needs no `[operator]` table, no operator listener and no change to the server's configuration. |
+| No operator configuration | the server | The command uses the tenant listener (`listen`) and the routes `GET /key`, `GET /vcons`, `GET /vcons/{uuid}` (with `view=masked` or `reveal`) and `GET /vcons/{uuid}/consent`. It needs no `[operator]` table, no operator listener and no change to the server's configuration. |
 | `sudo` and `jq` | the server | The steps make a key with them. |
-| The `vcon-server` binary, 0.4.2 or later | the terminal's machine | [Install](@/docs/install.md) it. This machine needs no server configuration and no data directory. |
+| The `vcon-server` binary, 0.4.20 or later (0.4.23 or later for the consent prompt and `c`) | the terminal's machine | [Install](@/docs/install.md) it. This machine needs no server configuration and no data directory. |
 | A memory-lock allowance for your account | the terminal's machine | Every `vcon-server` command locks its memory. Add the line `<account> - memlock unlimited` to a file in `/etc/security/limits.d/`, as [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory) does for the `vcon` account, then log in again. |
 | The server's certificate authority, as a PEM file | the terminal's machine | Getting started leaves it on the server as `/usr/local/share/vcon-server/ca.pem`. Not needed when the system already trusts the server's certificate, as with [Let's Encrypt](@/docs/lets-encrypt.md). |
 | A route to the server's name and port | the terminal's machine | The command connects directly. It uses no proxy. |
 | A terminal of 80 columns by 24 lines | the terminal's machine | Smaller works, down to 40 by 8, with fewer columns shown. |
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
-The screens on this page are those of releases 0.4.7 to 0.6.0. Releases 0.4.5 and
-0.4.6 have no masked view and no reveal keys: they show an opened vCon's
-metadata only. Releases 0.4.2 to 0.4.4 also show another last line on some of them: the list's keys
-(`j down  k up  Enter open  r refresh  n more`) on the connecting screen,
-an empty tenant and every failure, and `Press r to try again, or q to
-quit.` for an operator key and for a key without the `read` scope.
+The screens on this page are those of releases 0.4.23 to 0.6.0. Releases
+0.4.7 to 0.4.22 have no consent prompt, no consent record (`c`) and no
+consent refusal screen, and before 0.4.20 the command takes the client
+file with `--config`. Releases 0.4.5 and 0.4.6 have no masked view and no
+reveal keys: they show an opened vCon's metadata only. Earlier releases
+differ in more of their screens.
 
 ## Quick start on the server's own machine
 

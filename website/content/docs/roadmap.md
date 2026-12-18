@@ -22,7 +22,10 @@ release 1.0, the first stable release.
 - **January 2027: scale numbers at 10 million and 100 million vCons.**
   - Work: runs of the scale harness on stated hardware, with S3, Parquet
     and PostgreSQL storage, for ingest rate and read latency.
-  - Status: CI runs the harness at 100,000 vCons today. The
+  - Status: the scale harness and the PostgreSQL catalog preview are
+    [frozen](@/docs/status.md#feature-status), so this milestone waits
+    until a user asks for it, and the month moves with it. CI runs the
+    harness at 100,000 vCons today. The
     [scale numbers](@/docs/scale.md#results) page shows each measured run,
     and the [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
     tracks the rest.

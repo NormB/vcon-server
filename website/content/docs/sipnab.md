@@ -148,7 +148,8 @@ The forwarder is the same binary, run with `--vcon-forward` and the spool:
 it posts each container to `--vcon-forward-url` with the header of the
 auth file, trusting only the certificate authority of `--vcon-forward-ca`,
 and moves the container to `delivered/` inside the spool once the server
-answers `201`. `--vcon-forward-kind generic` sends to the URL as given, and
+answers `2xx` (`201` for a new vCon, `200` for one it already holds).
+`--vcon-forward-kind generic` sends to the URL as given, and
 `--vcon-forward-content-type application/vcon` names the type vcon-server
 stores. Save its unit:
 

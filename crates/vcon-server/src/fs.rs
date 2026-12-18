@@ -54,6 +54,7 @@ pub trait Fs: Send + Sync {
     /// # Errors
     ///
     /// `NotFound` if there is no such directory, or any other I/O error.
+    /// The empty path is the current directory.
     fn sync_dir(&self, dir: &Path) -> io::Result<()>;
     /// Reads a whole file.
     ///
@@ -166,6 +167,13 @@ impl Fs for OsFs {
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        // The parent of a bare relative name such as `backup-1` is the empty
+        // path, which names the current directory.
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
         File::open(dir)?.sync_all()
     }
 

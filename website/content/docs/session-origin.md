@@ -128,11 +128,14 @@ them. CI runs every command on this page against a live server, after
    answering
    ```
 
-   Or, without systemd, stop it and start it again; `vcon-server stop` is from
-   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+   Or, without systemd, stop it and start it again. `vcon-server stop` is
+   from 0.6.1; with 0.6.0 or earlier, stop the server with
+   `sudo kill -TERM "$(pidof vcon-server)"` and wait until
+   `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
+   # from 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -277,10 +280,12 @@ timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-serv
 answering
 ```
 
-Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd, with `vcon-server stop` (from 0.6.1; with 0.6.0 or
+earlier, as in step 3):
 
 <!-- docs-test: only no-systemd -->
 ```sh
+# from 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 
@@ -325,10 +330,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie
 - **`vcon-server: configuration: public_origin: … is not an origin`:** the
   value has a path, a `/` at the end, `http://`, an upper-case letter or
   no scheme. Write `https://`, the host and the port alone.
-- **`vcon-server: configuration: operator.public_origin: … has the host of
-  `public_origin``:** the two listeners' origins name one host. Give the
+- **`` vcon-server: configuration: operator.public_origin: … has the host of
+  `public_origin` ``:** the two listeners' origins name one host. Give the
   operator listener a host name of its own.
-- **`unknown field `public_origin``:** release 0.4.3 and earlier do not
+- **`` unknown field `public_origin` ``:** release 0.4.3 and earlier do not
   have the key. Take the line out, or [upgrade](@/docs/upgrading.md) to
   0.4.4 or later.
 - **`duplicate key` or the key seems to be ignored:** the line is under a

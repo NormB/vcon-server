@@ -133,6 +133,20 @@ All notable changes to this project are recorded here. The format follows
     files as they were. `stop` never read the id, so it is unchanged.
   - Do: Nothing.
   - Docs: [Command line](https://vcon-server.com/docs/command-line/#serving)
+- **`backup` and `export parquet` take a bare directory name.**
+  - Was: `backup backup-1` or `--to export-1`, a name with no `/`, was
+    refused after part of it was written: the empty parent did not sync.
+  - Effect: A bare name is made in the directory the command runs in.
+  - Do: Remove a partial copy a refused run left behind.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/#backup)
+- **The documentation pages say only what the code and the sources show.**
+  - Was: A review found wrong numbers, such as PostgreSQL schema 17 for
+    22, and `vcon-server stop` shown with no release.
+  - Effect: Each is corrected; what is new after 0.6.0 says "from
+    0.6.1", and the recording-law sources were read again.
+  - Do: Nothing.
+  - Docs: [Recording
+    law](https://vcon-server.com/docs/recording-law/)
 
 ## [0.6.0] - 2026-12-17
 

@@ -485,8 +485,9 @@ password_file = "/etc/vcon-server/pg.password"
 
 ## Where the defaults come from
 
-The size limits were set from measurement, not guessed. Of 34,885 vCon files
-measured (public datasets and recorded test calls), the largest was 5,141,813
+The size limits were set from a measurement, not guessed: in October 2026,
+of vCon files from public datasets and recorded test calls (the files are
+not part of this repository). Of the 34,885 measured, the largest was 5,141,813
 bytes: a two-minute call with its recording held inline, as an 8 kHz 16-bit
 stereo WAV (42,671 encoded bytes a second). Only 26 of their 25,471 recordings
 were inline; the other 25,445 were referenced by URL.
@@ -502,7 +503,9 @@ were inline; the other 25,445 were referenced by URL.
 The server holds each request's body in locked memory while it works on it. On
 a host short of memory, lower `limits.body`.
 
-The three `mcp` limits are sipnab's defaults for its own MCP server. A tool call
+The three `mcp` limits are sipnab's defaults for its own MCP server (sipnab
+0.5.286: `--mcp-rate-limit-per-peer` 100, `--mcp-max-concurrent` 100, and
+answers of at most 1,048,576 bytes). A tool call
 past `mcp.calls_per_second` is refused with
 [`rate-limited`](@/problems/rate-limited.md), and one past `mcp.concurrent`
 with [`at-capacity`](@/problems/at-capacity.md), at once and never queued.
@@ -524,10 +527,10 @@ anything deeper is read.
   years or more" with certificates that last "a few years at best". A
   signed vCon encrypted (a JWE) is not opened, so it adds no layer. `64`
   allows a new signature every year for 63 years. Of 51,642 vCons in the
-  public datasets measured, none was signed; the draft's own signed example
-  has one layer.
+  public datasets measured in October 2026, none was signed; the draft's own
+  signed example has one layer.
 - **Arrays and objects.** The deepest of those vCons nests 5 deep, and the
-  draft's examples 6. `64` is ten times that, and below the JSON parser's own
+  draft's examples 6. `64` is more than ten times that, and below the JSON parser's own
   bound, so a body this deep is told apart from one that is not JSON.
 
 Each layer is read in turn, not by recursion, so the stack a request needs
@@ -654,8 +657,8 @@ encrypted vCon of that tenant is opened and the vCon inside checked, with
 The directory holds one file for each such tenant, named for the tenant's
 id, such as `0123456789abcdef0123456789abcdef.pem`: an RSA private key of
 2048 to 8192 bits in PKCS #8 PEM (`-----BEGIN PRIVATE KEY-----`), for
-`RSA-OAEP` or `RSA-OAEP-256` with `A256CBC-HS512`, the algorithms the vCon
-draft recommends (6.3.1, 6.3.3). Each file is a [secret file](#secret-files).
+`RSA-OAEP`, the algorithm the vCon draft recommends (6.3.3), or
+`RSA-OAEP-256`, with `A256CBC-HS512` (6.3.1). Each file is a [secret file](#secret-files).
 A start refuses a file with another name, or one that holds no such key; the
 error names the file and nothing of the key. A tenant without a file is as
 before. The directory is read at start, so a change takes a restart.

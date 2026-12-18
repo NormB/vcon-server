@@ -120,8 +120,10 @@ a `409`, a `410` and a `507` are not helped by a retry.
 ## Keep recordings by URL
 
 vCons let a recording be held inline (base64url in the dialog body) or by
-URL with a content hash. Of 25,471 recordings in the vCons measured to set
-the defaults, all but 26 were by URL. Inline audio costs about 43 kB a second
+URL with a content hash. Of 25,471 recordings in the vCons measured in
+October 2026 to set the defaults (see
+[where the defaults come from](@/docs/configuration.md#where-the-defaults-come-from)),
+all but 26 were by URL. Inline audio costs about 43 kB a second
 of an 8 kHz 16-bit stereo WAV, so the 16 MiB default body holds about six
 and a half minutes. Long calls belong in object storage, referenced by URL.
 

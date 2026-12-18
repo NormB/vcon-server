@@ -104,8 +104,10 @@ rest.
   [erase one party's data](@/docs/erase-party.md) and
   [per-party erasure](@/docs/per-party-erasure.md).
 - **Audit log.** Each tenant's log, in its catalog, records every request
-  made with the tenant's keys, refused ones included, and the purges of its
-  versions. The admin log, in `server.sqlite`, records administration:
+  made with the tenant's keys, refused ones included, the host commands
+  that act on the tenant (such as `key create`), and what the server does
+  on its own: purges, expiries and a restore's erasures. The admin log, in
+  `server.sqlite`, records administration:
   tenants and keys made, changed and removed. See
   [audit logs](@/docs/audit-logs.md).
 
