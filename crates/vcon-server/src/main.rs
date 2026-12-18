@@ -133,15 +133,16 @@ enum StorageCommand {
 
 #[derive(Subcommand)]
 enum CatalogCommand {
-    /// Copies the registry and every tenant's catalog from the data
-    /// directory into the PostgreSQL database the configuration names,
+    /// Copies the registry and every tenant's catalog between the data
+    /// directory and the PostgreSQL database the configuration names,
     /// compares every row and every kept version's bytes, and only then
-    /// gives the database the bucket prefix's claim. Run it under the
+    /// gives the copy the bucket prefix's claim. Run it under the
     /// configuration with catalog.backend = "postgres", while no server
     /// runs; run it again to finish a move that stopped after its copy was
     /// compared.
     Move {
-        /// Where the catalogs go: postgres.
+        /// Where the catalogs go: postgres (from the data directory) or
+        /// local (from the database).
         #[arg(long, value_name = "BACKEND")]
         to: String,
         /// Runs the move's refusals only, and writes nothing.

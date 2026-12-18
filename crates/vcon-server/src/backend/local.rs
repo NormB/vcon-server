@@ -1957,6 +1957,83 @@ impl LocalRegistry {
     }
 }
 
+#[cfg(feature = "postgres")]
+impl LocalRegistry {
+    /// Makes server.sqlite in `dir` under `catalog_key` and writes `rows`
+    /// into it, its log included, in one transaction, for `catalog move
+    /// --to local`. The master key's use is counted under `master`.
+    ///
+    /// # Errors
+    ///
+    /// [`TenantError::Io`] when the file cannot be made or a row cannot be
+    /// written, or a record of the log does not hold together; nothing is
+    /// then written.
+    pub(crate) fn load_moved(
+        dir: &Path,
+        catalog_key: Key,
+        rows: &crate::backend::moving::RegistryRows,
+        master: KeyId,
+    ) -> Result<(), TenantError> {
+        let registry = LocalRegistry::open_as(dir, catalog_key, catalog::Upgrade::Migrate)
+            .map_err(|_| TenantError::Io)?;
+        let conn = registry.conn().map_err(tenant_io)?;
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(tenant_io)?;
+        let mut tx = LocalRegistryTx {
+            conn,
+            open: true,
+            #[cfg(test)]
+            fault: &registry.fault,
+        };
+        crate::backend::moving::load_registry(&mut tx, rows, master)?;
+        crate::backend::moving::load_local_log(&tx.conn, &rows.log, Log::Admin)
+            .map_err(tenant_io)?;
+        Box::new(tx).commit().map_err(tenant_io)
+    }
+}
+
+/// Makes the catalog of tenant `id` in the data directory `data` under
+/// `catalog_key` and writes `rows` into it, its log included, in one
+/// transaction, for `catalog move --to local`.
+///
+/// # Errors
+///
+/// [`StoreError::Io`] when the catalog cannot be made or a row cannot be
+/// written, or a record of the log does not hold together; nothing is
+/// then written.
+#[cfg(feature = "postgres")]
+pub(crate) fn load_moved_tenant(
+    data: &Path,
+    id: TenantId,
+    catalog_key: Key,
+    rows: &crate::backend::moving::TenantRows,
+) -> Result<(), StoreError> {
+    let fs = crate::fs::OsFs;
+    let tenants = data.join("tenants");
+    let dir = tenants.join(id.to_string());
+    fs.create_dir_all(&dir).map_err(io)?;
+    let catalog = LocalCatalog::open_as(
+        &dir.join("catalog.sqlite"),
+        catalog_key,
+        &fs,
+        Durability::Beside,
+        Log::Tenant(id),
+        catalog::Upgrade::Migrate,
+    )
+    .map_err(io)?;
+    let conn = catalog.conn().map_err(io)?;
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(io)?;
+    match crate::backend::moving::load_local_tenant(&conn, rows, Log::Tenant(id)) {
+        Ok(()) => conn.execute_batch("COMMIT").map_err(io)?,
+        Err(_) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(StoreError::Io);
+        }
+    }
+    drop(conn);
+    fs.sync_dir(&tenants).map_err(io)?;
+    fs.sync_dir(data).map_err(io)
+}
+
 /// A transaction on server.sqlite, rolled back when dropped without a
 /// commit.
 struct LocalRegistryTx<'a> {

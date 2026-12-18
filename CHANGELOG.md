@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`catalog move --to local` moves the catalogs back to a data directory.**
+  - Effect: The same copy and comparison the other way; then the bucket's
+    claim moves to the data directory.
+  - Do: Empty the data directory of catalogs, run the move, remove
+    `[catalog]`.
+  - Docs: [Move them back](https://vcon-server.com/docs/postgres-catalog/)
+
 ## [0.6.1] - 2026-12-18
 
 ### Added

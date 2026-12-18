@@ -53,21 +53,23 @@ pub(crate) fn run(
     dry_run: bool,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
-    if to != "postgres" {
+    if to != "postgres" && to != "local" {
         return Err(refused(format!(
-            "catalog move --to {to:?}: this release moves the catalogs to postgres only"
+            "catalog move --to {to:?}: the catalogs move to postgres or to local"
         )));
     }
     #[cfg(feature = "postgres")]
     {
         let Catalogs::Postgres(database) = catalogs else {
-            return Err(refused(
-                "catalog move --to postgres runs under the configuration the servers will run \
-                 under after the move: catalog.backend = \"postgres\", with its \
-                 [catalog.postgres] table, and the data directory and bucket of the deployment \
-                 to move",
-            ));
+            return Err(refused(format!(
+                "catalog move --to {to} runs under the configuration with catalog.backend = \
+                 \"postgres\", its [catalog.postgres] table naming the database, and the data \
+                 directory and bucket of the deployment"
+            )));
         };
+        if to == "local" {
+            return to_local::run(config, database, dry_run, out);
+        }
         to_postgres::run(config, database, dry_run, out)
     }
     #[cfg(not(feature = "postgres"))]
@@ -96,7 +98,7 @@ mod to_postgres {
     use crate::ids::TenantId;
     use crate::tenants::{RegistryError, Tenants};
 
-    fn store_io(_: crate::store::StoreError) -> CommandError {
+    pub(super) fn store_io(_: crate::store::StoreError) -> CommandError {
         CommandError::Tenant(crate::tenants::TenantError::Io)
     }
 
@@ -109,22 +111,22 @@ mod to_postgres {
          the data directory are no longer served, and may be deleted once the database's backup \
          holds them";
 
-    /// The record of the move in an admin log.
-    fn record() -> Entry {
+    /// The record of a move `to` postgres or local in an admin log.
+    pub(super) fn record(to: &str) -> Entry {
         Entry {
             actor: Actor::Cli,
             action: Action::CatalogMove,
-            target: Some("postgres".to_owned()),
+            target: Some(to.to_owned()),
             version: None,
             status: 200,
         }
     }
 
-    fn master(config: &Config) -> Result<Key, CommandError> {
+    pub(super) fn master(config: &Config) -> Result<Key, CommandError> {
         Key::load_master(&config.master_key).map_err(CommandError::MasterKey)
     }
 
-    fn opened(e: RegistryError) -> CommandError {
+    pub(super) fn opened(e: RegistryError) -> CommandError {
         match e {
             RegistryError::WrongKey => CommandError::WrongMasterKey,
             RegistryError::WrongDatabaseKey => CommandError::WrongDatabaseKey,
@@ -132,13 +134,61 @@ mod to_postgres {
         }
     }
 
-    /// The refusal when the database's copy is not the data directory's.
-    fn differs(what: &str) -> CommandError {
+    /// The tenants' rows, by id.
+    pub(super) type TenantMap = BTreeMap<[u8; 16], (TenantId, TenantRows)>;
+
+    /// Every row of the deployment `source` opened: its registry's and
+    /// each tenant's. A tenant with pack files is refused.
+    pub(super) fn rows_of(
+        source: &Tenants,
+        master: crate::ids::KeyId,
+    ) -> Result<(RegistryRows, TenantMap), CommandError> {
+        let registry = source.moved_registry(master)?;
+        let mut tenants = TenantMap::new();
+        for tenant in &registry.tenants {
+            let rows = source.store(tenant.id)?.moved_rows().map_err(store_io)?;
+            if rows.packs != 0 || rows.versions.iter().any(|v| v.place.is_some()) {
+                return Err(refused(format!(
+                    "tenant {} has packed versions ([storage.parquet]); this release does not \
+                     move pack files",
+                    tenant.id
+                )));
+            }
+            tenants.insert(tenant.id.0, (tenant.id, rows));
+        }
+        Ok((registry, tenants))
+    }
+
+    /// The line a move `to` prints: what it moves.
+    pub(super) fn report_of(
+        to: &str,
+        registry: &RegistryRows,
+        tenants: &TenantMap,
+    ) -> serde_json::Value {
+        let versions: usize = tenants.values().map(|(_, t)| t.versions.len()).sum();
+        let records: usize = registry.log.records.len()
+            + tenants
+                .values()
+                .map(|(_, t)| t.log.records.len())
+                .sum::<usize>();
+        serde_json::json!({
+            "to": to,
+            "tenants": tenants.len(),
+            "versions": versions,
+            "audit_records": records,
+        })
+    }
+
+    /// What a move to postgres that stops before the claim moves says.
+    const STAYS: &str = "Nothing was moved: the data directory still holds the bucket prefix's \
+         claim, and a server with catalog.backend = \"local\" serves it as before. The database \
+         holds the copy: make the database again, run migrate, and run catalog move again";
+
+    /// The refusal when the copy is not the source's, with `stays`
+    /// saying what is still in charge and what to do.
+    fn differs(what: &str, stays: &str) -> CommandError {
         refused(format!(
-            "the copy in the database differs from the data directory: {what}. Nothing was moved: \
-             the data directory still holds the bucket prefix's claim, and a server with \
-             catalog.backend = \"local\" serves it as before. The database holds the copy: make \
-             the database again, run migrate, and run catalog move again"
+            "the copy differs from what it was copied from: {what}. {stays}"
         ))
     }
 
@@ -195,35 +245,12 @@ mod to_postgres {
             &Catalogs::Local,
         )
         .map_err(opened)?;
-        let registry_rows = source.moved_registry(master_id)?;
-        let mut tenants: BTreeMap<[u8; 16], (TenantId, TenantRows)> = BTreeMap::new();
-        for tenant in &registry_rows.tenants {
-            let rows = source.store(tenant.id)?.moved_rows().map_err(store_io)?;
-            if rows.packs != 0 || rows.versions.iter().any(|v| v.place.is_some()) {
-                return Err(refused(format!(
-                    "tenant {} has packed versions ([storage.parquet]); this release does not \
-                     move pack files",
-                    tenant.id
-                )));
-            }
-            tenants.insert(tenant.id.0, (tenant.id, rows));
-        }
+        let (registry_rows, tenants) = rows_of(&source, master_id)?;
         let catalog_key = envelope::catalog_key(&master(config)?)
             .map_err(|_| CommandError::Tenant(crate::tenants::TenantError::Io))?;
         let target = PgRegistry::open(database.clone(), &catalog_key)?;
         empty(database, &target, master_id)?;
-        let versions: usize = tenants.values().map(|(_, t)| t.versions.len()).sum();
-        let records: usize = registry_rows.log.records.len()
-            + tenants
-                .values()
-                .map(|(_, t)| t.log.records.len())
-                .sum::<usize>();
-        let mut report = serde_json::json!({
-            "to": "postgres",
-            "tenants": tenants.len(),
-            "versions": versions,
-            "audit_records": records,
-        });
+        let mut report = report_of("postgres", &registry_rows, &tenants);
         if dry_run {
             report["dry_run"] = true.into();
             report["next"] = "run catalog move --to postgres without --dry-run".into();
@@ -254,12 +281,12 @@ mod to_postgres {
             &Catalogs::Postgres(database.clone()),
         )
         .map_err(opened)?;
-        compare(&source, &copy, &registry_rows, &tenants, master_id)?;
+        compare(&source, &copy, &registry_rows, &tenants, master_id, STAYS)?;
         // The claim moves.
-        source.record_alone(&record())?;
+        source.record_alone(&record("postgres"))?;
         retire(dir)?;
         keep(database, &claim_id)?;
-        copy.record_alone(&record())?;
+        copy.record_alone(&record("postgres"))?;
         report["moved"] = true.into();
         report["next"] = AFTER_MOVE.into();
         line(out, &report)
@@ -314,25 +341,27 @@ mod to_postgres {
         ))
     }
 
-    /// Compares the database's copy with the data directory's catalogs:
-    /// every row, and every kept version's plaintext, read through each.
-    fn compare(
+    /// Compares the copy with the catalogs it was copied from: every row,
+    /// and every kept version's plaintext, read through each. A refusal
+    /// ends with `stays`.
+    pub(super) fn compare(
         source: &Tenants,
         copy: &Tenants,
         registry: &RegistryRows,
-        tenants: &BTreeMap<[u8; 16], (TenantId, TenantRows)>,
+        tenants: &TenantMap,
         master: crate::ids::KeyId,
+        stays: &str,
     ) -> Result<(), CommandError> {
         let held = copy.moved_registry(master)?;
         if let Some(what) = registry.differs(&held) {
-            return Err(differs(&format!("the registry: {what}")));
+            return Err(differs(&format!("the registry: {what}"), stays));
         }
         for (id, rows) in tenants.values() {
             let id = *id;
             let theirs = copy.store(id)?;
             let held = theirs.moved_rows().map_err(store_io)?;
             if let Some(what) = rows.differs(&held) {
-                return Err(differs(&format!("tenant {id}: {what}")));
+                return Err(differs(&format!("tenant {id}: {what}"), stays));
             }
             let ours = source.store(id)?;
             for version in &rows.versions {
@@ -342,14 +371,16 @@ mod to_postgres {
                     (Ok(a), Ok(b)) if a == b => {}
                     (Err(_), _) => {
                         return Err(refused(format!(
-                            "tenant {id}: a kept version cannot be read from the data \
-                             directory's catalog and the bucket; run check with \
-                             catalog.backend = \"local\". Nothing was moved: the data directory \
-                             is still in charge. The database holds the copy: make the database \
-                             again, run migrate, and run catalog move again"
+                            "tenant {id}: a kept version cannot be read from the catalog it is \
+                             copied from and the bucket; run check on it. {stays}"
                         )));
                     }
-                    _ => return Err(differs(&format!("tenant {id}: a kept version's bytes"))),
+                    _ => {
+                        return Err(differs(
+                            &format!("tenant {id}: a kept version's bytes"),
+                            stays,
+                        ));
+                    }
                 }
             }
         }
@@ -440,9 +471,284 @@ mod to_postgres {
                     &Catalogs::Postgres(database.clone()),
                 )
                 .map_err(opened)?;
-                copy.record_alone(&record())?;
+                copy.record_alone(&record("postgres"))?;
             }
         }
+        report["next"] = AFTER_MOVE.into();
+        line(out, &report)
+    }
+}
+
+/// `catalog move --to local`: the database's registry and catalogs copied
+/// into the configuration's data directory, which holds none, compared,
+/// and then the bucket prefix given to the data directory.
+///
+/// The claim moves in three durable steps: the data directory keeps a new
+/// claim id in `storage.claim.moving`; the bucket's claim object is
+/// written over with it, so no server on the database serves the prefix
+/// again; the file is renamed to `storage.claim`, so a server on the data
+/// directory serves it. A run cut off after the first step finds the
+/// bucket still the database's: servers on the database may have written
+/// since, so the copy is not trusted, and the run is refused until the
+/// data directory's copy is removed. A run cut off after the second step is
+/// finished by the next run.
+#[cfg(feature = "postgres")]
+mod to_local {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::refused;
+    use super::to_postgres::{compare, master, opened, record, report_of, rows_of, store_io};
+    use crate::backend::postgres::{Database, PgClaim};
+    use crate::backend::s3::S3;
+    use crate::backend::s3::claim::{self, Home};
+    use crate::backend::{Catalogs, ObjectPlace};
+    use crate::clock::SystemClock;
+    use crate::commands::{CommandError, line};
+    use crate::config::Config;
+    use crate::envelope;
+    use crate::fs::{Fs, OsFs};
+    use crate::tenants::Tenants;
+
+    /// The data directory's claim while the bucket's moves to it.
+    const MOVING_CLAIM: &str = "storage.claim.moving";
+
+    /// What the operator does after a move.
+    const AFTER_MOVE: &str = "remove the [catalog] and [catalog.postgres] tables from the \
+         configuration and start the servers; the database's catalogs are no longer served, and \
+         may be dropped once a backup of the data directory holds them";
+
+    /// What a move to local that stops before the bucket's claim moves
+    /// says.
+    const STAYS: &str = "Nothing was moved: the database still holds the bucket prefix, and its \
+         servers serve it as before. The data directory holds the copy: remove server.sqlite, \
+         tenants/ and storage.claim.moving from it, and run catalog move again";
+
+    fn failed(path: &Path) -> impl Fn(std::io::Error) -> CommandError + '_ {
+        move |e| refused(format!("{}: {e}", path.display()))
+    }
+
+    /// Writes `id` as the file `name` in `dir`, durably.
+    fn write_claim(dir: &Path, name: &str, id: &str) -> Result<(), CommandError> {
+        let path = dir.join(name);
+        let tmp = dir.join(format!("{name}.tmp"));
+        match OsFs.remove(&tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(&tmp)(e)),
+            _ => {}
+        }
+        OsFs.write_new(&tmp, format!("{id}\n").as_bytes())
+            .map_err(failed(&tmp))?;
+        OsFs.sync_file(&tmp).map_err(failed(&tmp))?;
+        OsFs.rename(&tmp, &path).map_err(failed(&path))?;
+        OsFs.sync_dir(dir).map_err(failed(dir))
+    }
+
+    /// The claim id in the file `name` of `dir`, if there is one.
+    fn read_claim(dir: &Path, name: &str) -> Result<Option<String>, CommandError> {
+        let path = dir.join(name);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => claim::parse_id(&text)
+                .map(|id| Some(id.to_owned()))
+                .ok_or_else(|| {
+                    refused(format!(
+                        "{} does not hold a claim id (32 hexadecimal digits)",
+                        path.display()
+                    ))
+                }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(failed(&path)(e)),
+        }
+    }
+
+    /// The bucket the configuration names, reached with no claim settled.
+    fn bucket(config: &Config) -> Result<Arc<S3>, CommandError> {
+        let crate::config::ObjectStore::S3(settings) = &config.storage.objects else {
+            return Err(refused(
+                "catalog.backend = \"postgres\" keeps the objects in a bucket (storage.objects = \
+                 \"s3\")",
+            ));
+        };
+        crate::backend::s3::client_for(settings, "storage.s3").map_err(CommandError::Storage)
+    }
+
+    pub(super) fn run(
+        config: &Config,
+        database: &Arc<Database>,
+        dry_run: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), CommandError> {
+        let dir = config.data_dir.as_path();
+        if let Some(id) = read_claim(dir, MOVING_CLAIM)? {
+            return finish(config, dir, &id, dry_run, out);
+        }
+        // A move finished already: the bucket is the data directory's.
+        if let Some(id) = claim::read_file(dir).map_err(CommandError::Storage)?
+            && dir.join("server.sqlite").exists()
+            && bucket(config)?
+                .read_claim()
+                .map_err(|e| refused(format!("the bucket's claim cannot be read: {e}")))?
+                .as_deref()
+                == Some(id.as_str())
+        {
+            return line(
+                out,
+                &serde_json::json!({ "to": "local", "moved": true, "next": AFTER_MOVE }),
+            );
+        }
+        let held: Vec<&str> = [
+            "server.sqlite",
+            "tenants",
+            claim::FILE,
+            "storage.claim.moved",
+        ]
+        .into_iter()
+        .filter(|name| dir.join(name).exists())
+        .collect();
+        if !held.is_empty() {
+            return Err(refused(format!(
+                "the data directory {} holds catalogs or a claim ({}): a move to local writes \
+                 into a data directory that holds neither. Remove them, once a backup holds \
+                 them, and run catalog move again. Nothing was written",
+                dir.display(),
+                held.join(", ")
+            )));
+        }
+        let Some(claim_id) = PgClaim(database.clone())
+            .read()
+            .map_err(CommandError::Storage)?
+        else {
+            return Err(refused(
+                "the database holds no claim of a bucket prefix, so no server has served it: \
+                 there is nothing to move",
+            ));
+        };
+        // The database's deployment, as a server beside another opens it:
+        // no recovery, nothing removed.
+        let objects = crate::backend::objects_for(
+            &config.storage,
+            dir,
+            &Catalogs::Postgres(database.clone()),
+        )
+        .map_err(CommandError::Storage)?;
+        let ObjectPlace::S3(s3) = &objects else {
+            return Err(refused(
+                "catalog.backend = \"postgres\" keeps the objects in a bucket (storage.objects = \
+                 \"s3\")",
+            ));
+        };
+        let s3 = s3.clone();
+        let master_id = master(config)?.id();
+        let source = Tenants::open_beside_in(
+            dir,
+            master(config)?,
+            Arc::new(OsFs),
+            Arc::new(SystemClock),
+            objects,
+            &Catalogs::Postgres(database.clone()),
+        )
+        .map_err(opened)?;
+        let (registry_rows, tenants) = rows_of(&source, master_id)?;
+        let mut report = report_of("local", &registry_rows, &tenants);
+        if dry_run {
+            report["dry_run"] = true.into();
+            report["next"] = "run catalog move --to local without --dry-run".into();
+            return line(out, &report);
+        }
+        // The copy.
+        let copied = |what: String| {
+            refused(format!(
+                "{what} cannot be written to the data directory. {STAYS}"
+            ))
+        };
+        let catalog_key = envelope::catalog_key(&master(config)?)
+            .map_err(|_| CommandError::Tenant(crate::tenants::TenantError::Io))?;
+        crate::backend::local::LocalRegistry::load_moved(
+            dir,
+            catalog_key,
+            &registry_rows,
+            master_id,
+        )
+        .map_err(|_| copied("the registry".to_owned()))?;
+        for (id, rows) in tenants.values() {
+            let key = source.store(*id)?.catalog_key().map_err(store_io)?;
+            crate::backend::local::load_moved_tenant(dir, *id, key, rows)
+                .map_err(|_| copied(format!("tenant {id}'s catalog")))?;
+        }
+        let copy = Tenants::open_beside_in(
+            dir,
+            master(config)?,
+            Arc::new(OsFs),
+            Arc::new(SystemClock),
+            ObjectPlace::S3(s3.clone()),
+            &Catalogs::Local,
+        )
+        .map_err(opened)?;
+        compare(&source, &copy, &registry_rows, &tenants, master_id, STAYS)?;
+        // The claim moves.
+        source.record_alone(&record("local"))?;
+        let new_id = claim::new_id();
+        write_claim(dir, MOVING_CLAIM, &new_id)?;
+        s3.replace_claim(&claim_id, &new_id).map_err(|e| {
+            refused(format!(
+                "the bucket's claim cannot be given to the data directory: {e}. Nothing was \
+                 moved: the database is still in charge. The data directory holds the copy: \
+                 remove server.sqlite, tenants/ and {MOVING_CLAIM} from it, and run catalog \
+                 move again"
+            ))
+        })?;
+        settle(dir)?;
+        copy.record_alone(&record("local"))?;
+        report["moved"] = true.into();
+        report["next"] = AFTER_MOVE.into();
+        line(out, &report)
+    }
+
+    /// Renames the moving claim to the data directory's claim, durably.
+    fn settle(dir: &Path) -> Result<(), CommandError> {
+        OsFs.rename(&dir.join(MOVING_CLAIM), &dir.join(claim::FILE))
+            .map_err(failed(dir))?;
+        OsFs.sync_dir(dir).map_err(failed(dir))
+    }
+
+    /// Finishes a move whose data directory holds the moving claim `id`:
+    /// when the bucket's claim is `id`, the bucket moved, and the file
+    /// becomes the data directory's claim. When it is not, the switch never
+    /// happened, and the copy is not trusted.
+    fn finish(
+        config: &Config,
+        dir: &Path,
+        id: &str,
+        dry_run: bool,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), CommandError> {
+        let bucket_claim = bucket(config)?
+            .read_claim()
+            .map_err(|e| refused(format!("the bucket's claim cannot be read: {e}")))?;
+        if bucket_claim.as_deref() != Some(id) {
+            return Err(refused(format!(
+                "a move to local stopped before the bucket's claim moved, and the database's \
+                 servers may have written since: the copy is not trusted. {STAYS}"
+            )));
+        }
+        let mut report = serde_json::json!({ "to": "local", "moved": true });
+        if dry_run {
+            report["moved"] = false.into();
+            report["dry_run"] = true.into();
+            report["next"] =
+                "run catalog move --to local without --dry-run to finish the move".into();
+            return line(out, &report);
+        }
+        settle(dir)?;
+        let copy = Tenants::open_beside_in(
+            dir,
+            master(config)?,
+            Arc::new(OsFs),
+            Arc::new(SystemClock),
+            ObjectPlace::S3(bucket(config)?),
+            &Catalogs::Local,
+        )
+        .map_err(opened)?;
+        copy.record_alone(&record("local"))?;
         report["next"] = AFTER_MOVE.into();
         line(out, &report)
     }

@@ -213,5 +213,5 @@ action through MCP is recorded as its HTTP route records it.
 | `tenant_remove` | a tenant removed | admin |
 | `rekey_tenant` | a tenant key rotated (`vcon-server rekey tenant`) | admin |
 | `rekey_master` | the master key rotated (`vcon-server rekey master`) | admin |
-| `catalog_move` | the catalogs moved from the data directory into PostgreSQL (`vcon-server catalog move`, since 0.6.1); the target is `postgres`. Written twice: last in the data directory's log, and first after the copy in the database's | admin |
+| `catalog_move` | the catalogs moved between the data directory and PostgreSQL (`vcon-server catalog move`, since 0.6.1; `--to local` from 0.6.2); the target is where they went, `postgres` or `local`. Written twice: last in the log moved from, and first after the copy in the log moved to | admin |
 | `backup` | a run of `vcon-server backup`, with its outcome | admin |

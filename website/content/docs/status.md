@@ -734,8 +734,9 @@ once, for every entry here:
   prefix's claim; a move that stops before that leaves the data directory
   in charge. Tests move a deployment with replaced, erased, held, deleted
   and purged vCons on PostgreSQL 18, stop a move during its copy and after
-  its comparison, and serve the database after. Packed versions do not
-  move. See
+  its comparison, and serve the database after. `catalog move --to local`
+  (from 0.6.2) moves them back the same way, tested both ways and cut off
+  part way. Packed versions do not move. See
   [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 - **Removing a tenant, and rotating a tenant key, in PostgreSQL.** A
   removal deletes the tenant's objects in the bucket and its rows, and
@@ -749,6 +750,16 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
+
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
+
+- **`catalog move --to local` moves the catalogs back from PostgreSQL**
+  (from 0.6.2): the registry and every tenant, copied into an empty data
+  directory and compared before the bucket prefix's claim moves to it. See
+  [move them back](@/docs/postgres-catalog.md#move-them-back).
 
 ## Being built
 
