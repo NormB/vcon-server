@@ -10,16 +10,18 @@ recording_law = true
 
 "When Voice Becomes Memory" (vCon Foundation, version 1.55) says two things
 about a voice recording that a vCon should keep. Section 5 says the
-fidelity of the captured signal, which HD Voice improves, shapes what a
-model can later hear in it: a recording kept at 8 kHz holds less than one
-kept at 16 kHz, whatever is run over it afterwards. Section 9.4 says to
+fidelity of the captured signal, which HD Voice (wideband audio capture)
+improves, directly shapes the quality of what is later remembered of it.
+So a recording kept at 8 kHz holds less than one kept at 16 kHz, whatever
+is run over it afterwards. Section 9.4 says to
 separate *speaker identity* from *channel identity*, "don't trust Caller
 ID": the number a call came from names a line, not the person talking on it.
 
 The vCon draft this server follows has no field for either. This page gives
 a convention, built from what the draft allows, for recording both, and
-says what the server checks of it: nothing unless a tenant turns on
-`voice_metadata`, and then only the codec and the sampling rate.
+says what the server checks of it: that a vCon of 0.5.0 using it lists it
+in `extensions`, as for any extension, and, only when a tenant turns on
+`voice_metadata`, the codec and the sampling rate.
 
 ## What the draft gives, and what it does not
 
@@ -140,8 +142,12 @@ The server never infers a speaker, and never fills `voice_speaker` from a
 
 ## What the server checks
 
-By default, nothing: a tenant that sets nothing stores audio recordings as
-before. A tenant administrator can set `voice_metadata` to `require` with
+By default, only the draft's rule for extensions: a vCon of 0.5.0 that
+uses `voice_signal` or `voice_speaker` lists `voice_signal` in
+`extensions`, or is refused with
+[`bad-extensions`](@/problems/bad-extensions.md) (rule `4.1.3-members`),
+as for any member of an extension it does not list. A tenant that sets
+nothing stores audio recordings as before. A tenant administrator can set `voice_metadata` to `require` with
 `PUT /tenant/settings` (it is `off` while unset; see
 [the tenant's settings](@/docs/tenant-administration.md#read-the-tenant-s-settings)).
 Then a vCon sent to `POST /vcons`, `PUT /vcons/{uuid}` or the MCP tools
@@ -176,10 +182,12 @@ The limits, plainly:
   else in `voice_signal` are not.
 - **A vCon of 0.5.0 lists the extension.** Core-05 (section 4.1.3) says
   `extensions` "MUST contain the list of names of all vCon extensions which
-  define any parameters" the vCon uses. So while `voice_metadata` is
-  `require`, a vCon of 0.5.0 in which a dialog has `voice_signal` is
-  refused with `voice-unspecified` unless its `extensions` lists
-  `voice_signal`. A vCon of 0.4.0 is not asked for the entry, and neither
+  define any parameters" the vCon uses. So a vCon of 0.5.0 in which a
+  dialog has `voice_signal` and whose `extensions` does not list it is
+  refused: with `bad-extensions` (rule `4.1.3-members`) under the default
+  `unlisted_members`, as every vCon of 0.5.0 that uses an unlisted member
+  is, and with `voice-unspecified` when the tenant's `unlisted_members` is
+  `accept` and `voice_metadata` is `require`. A vCon of 0.4.0 is not asked for the entry, and neither
   is a vCon whose only member of the convention is a party's
   `voice_speaker`, which the server does not read.
 - A recording whose `mediatype` is absent (the draft allows that for a file

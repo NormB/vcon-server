@@ -224,7 +224,7 @@ fn a_recording_is_checked_for_its_codec_and_rate_only_and_only_when_a_tenant_ask
     let rows = rows(&page);
     let row = rows
         .iter()
-        .find(|row| row[1].contains(&format!("`{VOICE}`")))
+        .find(|row| row[1].starts_with(&format!("A tenant's setting `{VOICE}`")))
         .unwrap_or_else(|| panic!("{TABLE_HEADING:?} has no row for `{VOICE}`"));
     assert_eq!(
         code_spans(&row[2]),

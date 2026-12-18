@@ -252,7 +252,8 @@ directory under `clients/` needs a row.
   backups, restores and key rotation. CI runs every step of the
   [how-to guides](@/docs/how-to.md) on each change, in fresh Debian 13 and
   Fedora 44 containers with the server in the foreground, and on Debian 13
-  under systemd; the backup and restore how-to also with the objects in a
+  under systemd; on each push to main, every night and on release pull
+  requests, the backup and restore how-to also with the objects in a
   MinIO bucket and in Parquet files in a RustFS bucket.
 - **Fuzzing.** Every parser of outside input has a
   [fuzz target](@/docs/development.md#fuzzing), run in CI and by
@@ -415,7 +416,8 @@ directory under `clients/` needs a row.
 - **Erasing one party's data from a stored vCon**, from 0.4.24.
   `POST /vcons/{uuid}/erase-party` writes a new version without the party's
   parts and destroys the data keys of every older version in one commit; a
-  legal hold, a signed or encrypted vCon and a shared part are refused.
+  legal hold and a signed or encrypted vCon are refused, and so is a shared
+  part unless the request says `"shared": "erase"`.
   [Per-party erasure](@/docs/per-party-erasure.md) says what stays.
 - **The draft's recommended algorithms in the `vcon` library**, from
   0.4.26. The `aws-lc` cargo feature of the `vcon` crate, off by default,
@@ -567,7 +569,9 @@ directory under `clients/` needs a row.
   [`encrypted-refused`](@/problems/encrypted-refused.md). While it is
   unset, one is refused only when `analysis_sources`, `voice_metadata` or
   the server's `signatures.require` is in force, since none can be checked
-  on it; `accept` stores it all the same. `GET /metrics` counts them
+  on it; `accept` stores it all the same. From 0.6.0, `url_fetch` set to
+  `require` refuses one too, and a tenant whose key is in `[decryption]`
+  has it opened and checked instead (see below). `GET /metrics` counts them
   in `vcon_encrypted_vcons_total` by outcome (stored unchecked, refused,
   skipped by a search, shown unread in a masked view), and each store
   writes a log line that says its lawful basis was not checked. See
@@ -724,14 +728,21 @@ once, for every entry here:
 ## On `main` only
 
 The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.0 does not have these:
+release holds yet. Release 0.6.0 does not have these; each is from 0.6.1:
 
-- **From 0.6.1, `vcon-server stop --config <file>` stops one server and no other**: the
+- **`vcon-server stop --config <file>` stops one server and no other**
+  (from 0.6.1): the
   server that holds the configuration's data directory, after which it
   waits until that server has exited. A `vcon-server` with another data
   directory, or in a container, is never signalled. See
   [the command line](@/docs/command-line.md#serving).
-- **From 0.6.1, a warning 14 days before a key expires**: the server logs each such
+- **Only `serve` writes the data directory's `lock` file** (from 0.6.1),
+  and it keeps its process id there; `check` and the other commands that
+  run alone leave it as it was. See
+  [the command line](@/docs/command-line.md#serving).
+- **`backup` and `export parquet` take a bare directory name** (from
+  0.6.1), such as `backup-1`, made in the directory the command runs in.
+- **A warning 14 days before a key expires** (from 0.6.1): the server logs each such
   key once a day, and `GET /metrics` counts them in
   `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
 

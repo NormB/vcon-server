@@ -317,7 +317,8 @@ period has passed since it was stored, then purges it. A key with the
 
 ## A request without a key
 
-Every route needs a key. Without one, or with a token the server does not
+Every API route needs a key; only the console's own pages and its report
+route take none. Without one, or with a token the server does not
 know, the answer is `401`, as [`unauthorized`](@/problems/unauthorized.md):
 
 ```sh

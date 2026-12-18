@@ -332,10 +332,10 @@ leaves one `reveal_audio` record for the vCon's uuid, or
   `base64url` or `base64`, or is over the size limit. A server of 0.4.7
   sends no `recordings` list, so no dialog has a Play button; reload the
   page so the page and the server are of one version. **Download** has
-  the whole vCon. The IETF draft's example vCons are of the first kind:
-  each keeps its recording at a link (`url`), declared `audio/x-mp3`, so
-  they have no Play button as published; with the recording put inside
-  the dialog, they play.
+  the whole vCon. The vCon core draft's examples show both kinds:
+  Appendix B.1 of draft -05 holds its recording inline (`audio/x-wav`,
+  `base64url`) and gets a Play button, while the other examples link to
+  `audio/ogg` files at a `url` and get none.
 - *`The browser blocked the player's tab. Allow pop-ups for this site, then choose Play again.`:*
   allow pop-ups for the server's address in the browser's settings. Nothing
   was read, and nothing is recorded.
@@ -548,7 +548,7 @@ changed the page, or a defect. Reporting is new in 0.4.3.
 
 The policies do not use the newer `report-to` directive. A browser that
 knows `report-to` does not act on a `report-uri` beside it, and in this
-project's browser tests Chromium, given `report-to` and a
+project's browser tests on 2026-11-11, Chromium, given `report-to` and a
 `Reporting-Endpoints` header, sent no report to the test server within 100
 seconds; given `report-uri` alone, it sent the report within a second, from
 the console's page and from the player's. The route takes the reports of

@@ -233,10 +233,13 @@ systemd:
 sudo systemctl stop vcon-server
 ```
 
-Or, without systemd, with `vcon-server stop`, from 0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+Or, without systemd, with `vcon-server stop`, which is from 0.6.1. With
+0.6.0 or earlier, stop it with `sudo kill -TERM "$(pidof vcon-server)"`
+and wait until `pidof vcon-server` prints nothing.
 
 <!-- docs-test: only no-systemd -->
 ```sh
+# from 0.6.1
 sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
 ```
 

@@ -94,9 +94,11 @@ that refuses requests.
 **A killed process** (SIGKILL, a crash, an out-of-memory kill) keeps
 everything it had written to the kernel, synced or not: the kernel's page
 cache survives the process. Every answered request is there after the
-restart, and so is its audit record. The crash test below checks this.
+restart, and so is its audit record. The crash test below, run by hand,
+checks this; no CI workflow runs it.
 On 2026-11-24, on the development host (an NVIDIA Jetson AGX Thor, NVMe
-disk), one run of 200 kills, with 2 writers and 2 readers, took 306 s:
+disk), one run by hand of 200 kills, with 2 writers and 2 readers, took 306 s
+(its result file was not kept):
 7,741 writes and 16,020 reads were answered, and after every kill each of
 them was there with its record, and `check` reported no problem.
 
@@ -109,22 +111,23 @@ holds, fails and counts each sync.
 **A power cut** keeps only what was synced. This cannot be tested on the
 development host: a killed process keeps the page cache, and nothing
 there drops it the way a power cut does. The argument instead, from
-SQLite's source as vcon-server builds it (the SQLCipher copy in the
-`libsqlite3-sys` 0.38.2 crate, `sqlcipher/sqlite3.c`):
+SQLite's source as vcon-server builds it (SQLCipher 4.21.0, SQLite 3.54.1,
+in the `sqlcipher-src` 421.0.0 crate that `libsqlite3-sys` 0.41.0 builds,
+`sqlcipher/sqlcipher.c`):
 
 1. With `synchronous = NORMAL`, a commit does not sync the WAL: the
    commit's sync is made only when `WAL_SYNC_FLAGS(sync_flags)` is not 0
-   (line 71270), and NORMAL sets only the checkpoint's sync flags
-   (`walSyncFlags = syncFlags<<2`, lines 62801 to 62803). vcon-server
+   (line 71490), and NORMAL sets only the checkpoint's sync flags
+   (`walSyncFlags = (syncFlags<<2)`, line 62902). vcon-server
    syncs the WAL itself before it answers.
 2. SQLite syncs the WAL before a checkpoint copies its pages into the
-   catalog file (line 69347), and syncs the WAL's header when the WAL
-   starts over from its beginning (line 71193), both with the checkpoint's
+   catalog file (line 69560), and syncs the WAL's header when the WAL
+   starts over from its beginning (line 71413), both with the checkpoint's
    sync flags, which NORMAL keeps. So no page that a sync has not covered
    is copied into the catalog file, and no synced page is written over
    before the catalog file is synced.
 3. At recovery, a WAL frame is valid only if its checksum covers the WAL
-   header and every frame before it (line 68102): recovery keeps a prefix
+   header and every frame before it (lines 68273 to 68278): recovery keeps a prefix
    of the commits, in order.
 
 So after a power cut the catalog holds a prefix of the commits that
@@ -161,7 +164,9 @@ Steps:
    ```
 
 2. Repeat it, or raise `--kills`, for more kills. `--seed` repeats a run's
-   order of kills and writes; `--writers`, `--readers` and `--longest`
+   random choices (each round's time to the kill and each client's
+   choices); what the clients finish before each kill still depends on
+   timing. `--writers`, `--readers` and `--longest`
    (the most seconds a round runs before its kill) change the load.
 
 To verify it, read the last line it prints and `crash.json`: it exits 0
@@ -186,6 +191,7 @@ When it fails:
   last log lines; a missing `openssl` or a wrong `--server` path fails
   here too.
 - **Exit 1**: each `PROBLEM` line names the uuid and what was lost or
-  missing. Rerun with the same `--seed` to repeat the run, and keep the
+  missing. Rerun with the same `--seed` to repeat the run's random
+  choices, and keep the
   data directory by copying it from `--parent` while the run is going:
   the program deletes it at the end.

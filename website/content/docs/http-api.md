@@ -67,8 +67,10 @@ recording_law = true
 - **Every request is recorded** in an [audit log](@/docs/audit-logs.md),
   refused ones included.
 - **An OpenAPI 3.1 description** of every route, status and problem type is
-  at <https://vcon-server.com/openapi.json>, and each server answers the same
-  file at `GET /openapi.json` to any valid key. Tests hold it to the code.
+  at <https://vcon-server.com/openapi.json>, and each server answers its own
+  release's file at `GET /openapi.json` to any valid key. The site's file
+  follows the main branch, so it can be ahead of the latest release. Tests
+  hold it to the code.
   Load it into an OpenAPI tool to generate a client:
 
   ```sh
@@ -728,7 +730,7 @@ minute. A health check that cannot be counted is answered as unhealthy.
 | `vcon_metrics_tenants_unread` | gauge | | the tenants whose catalog the reading could not open or read, such as one being removed, which have no purge lines |
 | `vcon_master_key_wraps` | gauge | | the wraps counted against the master key: from 2^31 it needs rotating with `rekey master`, and at 2^32 tenant creations and rotations are refused |
 | `vcon_keys_past_wrap_warning` | gauge | | the tenant keys and the master key with 2^31 or more wraps counted ([Operations](@/docs/operations.md#key-rotation)) |
-| `vcon_keys_expiring_soon` (from 0.6.1) | gauge | | the access keys, tenants' and operators', not revoked, that expire within 14 days and are still taken ([Operations](@/docs/operations.md#key-expiry)) |
+| `vcon_keys_expiring_soon` | gauge | | the access keys, tenants' and operators', not revoked, that expire within 14 days and are still taken ([Operations](@/docs/operations.md#key-expiry)); from 0.6.1: release 0.6.0 does not send it |
 
 A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
 metric holds a uuid, a party or any content of a vCon.

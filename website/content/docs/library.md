@@ -407,7 +407,7 @@ three, made with AWS-LC:
 
 ```toml
 [dependencies]
-vcon = { version = "0.4", features = ["aws-lc"] }
+vcon = { version = "0.6", features = ["aws-lc"] }
 ```
 
 - `vcon::write::Rs256::from_pkcs8(key, chain)` signs with an RSA private

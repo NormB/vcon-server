@@ -28,7 +28,8 @@ records.
 It is a preview because of
 [the limits below](#the-limits-of-the-preview): read them before using it.
 
-CI runs every command on this page on each change, after
+CI runs every command on this page on each push to main, every night and
+on release pull requests, after
 [getting started](@/docs/getting-started.md) and
 [keep vCons in an S3 bucket](@/docs/s3-storage.md), on Debian 13 with
 PostgreSQL 18 from the PostgreSQL project's apt repository, the database
@@ -92,8 +93,10 @@ The other pages link here for these and do not repeat them.
   migrated is at version 6, one that releases 0.4.6 to 0.4.14 migrated is
   at version 13, one that releases 0.4.15 to 0.4.17 migrated is at
   version 14, one that release 0.4.18 migrated is at version 15, one that
-  release 0.4.19 migrated is at version 16, and this release needs version
-  17 (see
+  release 0.4.19 migrated is at version 16, one that releases 0.4.20 to
+  0.4.22 migrated is at version 18, one that releases 0.4.23 to 0.4.25
+  migrated is at version 21, and releases 0.4.26 to 0.6.0 and this one use
+  version 22 (see
   [after an upgrade from 0.4.5](#after-an-upgrade-from-0-4-5)).
 - **The data directory stays.** It holds the two lock files of
   [the commands](#commands-beside-a-server-and-alone) and nothing else.
@@ -115,14 +118,15 @@ The other pages link here for these and do not repeat them.
 ## What was tested, and what was not
 
 - **PostgreSQL 18.6.** CI runs the connector's and the pool's tests
-  against it on every change, in containers with TLS: a primary with one
+  against it on each push to main, each pull request from a branch of
+  this repository, and every night, in containers with TLS: a primary with one
   test role for each way of logging in, a hot standby of it, and a server
   with ssl off. PostgreSQL 18 is the one release supported.
 - **PostgreSQL 18 on Debian 13, from the PostgreSQL project's apt
   repository.** CI runs this page's steps against it: one server, logged
   in to with a password.
-- **An older release is not supported.** On PostgreSQL 17 or earlier the
-  server still starts, and logs a warning such as `PostgreSQL 16 is not
+- **An older release is not supported.** From 0.6.1, on PostgreSQL 17 or
+  earlier the server still starts, and logs a warning such as `PostgreSQL 16 is not
   supported; 18 is`; `check` counts the same text as a problem, in its
   summary's `catalog_problem`.
 - **Not tested:** PostgreSQL 17 and earlier, managed services (Amazon RDS,

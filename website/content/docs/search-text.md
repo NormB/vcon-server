@@ -65,11 +65,14 @@ listed. A request with no valid key, or a key without `read`, is refused
    answering
    ```
 
-   Or, without systemd, stop it and start it again; `vcon-server stop` is from
-   0.6.1 (with 0.6.0, press Ctrl-C in the server's terminal or send it SIGTERM):
+   Or, without systemd, stop it and start it again. `vcon-server stop` is
+   from 0.6.1; with 0.6.0 or earlier, stop the server with
+   `sudo kill -TERM "$(pidof vcon-server)"` and wait until
+   `pidof vcon-server` prints nothing.
 
    <!-- docs-test: only no-systemd -->
    ```sh
+   # from 0.6.1
    sudo -u vcon vcon-server stop --config /etc/vcon-server/vcon-server.toml
    ```
 
@@ -215,13 +218,14 @@ insensitive` is ASCII only.
 | `search.max_scan` | vCons one call scans | `1000` | `10000` |
 | `search.max_hits` | Hits one call answers | `100` | `1000` |
 | `search.max_bytes` | Decrypted bytes one call reads | `268435456` | `1073741824` |
-| `search.max_vcon_bytes` | Largest vCon a search reads, inflated; larger ones are counted in `skipped.too_large` | `16777216` | `limits.inflated` |
+| `search.max_vcon_bytes` | Largest vCon a search reads, inflated; larger ones are counted in `skipped.too_large` | `16777216` | `limits.inflated`, at most `1073741824` |
 | `search.max_seconds` | Longest one call runs | `5` | `30` |
 | `search.per_key_per_minute` | Searches one key may make in a minute | `6` | `600` |
 | `search.per_tenant_per_minute` | Searches one tenant's keys may make in a minute | `30` | `6000` |
-| `search.concurrent` | Searches running at once on the server; a tenant runs one | `2` | the host's cores |
+| `search.concurrent` | Searches running at once on the server; a tenant runs one | `2` | the host's cores, at most 1024 |
 
-Measured peak memory of one search: a release build on aarch64 Linux, with
+Measured peak memory of one search, by hand when search was added in
+November 2026 (no result file is kept): a release build on aarch64 Linux, with
 one stored vCon of 16,773,120 bytes whose dialog text held the term at its
 end, rose from 71 MiB at rest to 119 MiB during the search, a peak 48 MiB
 higher, about three times the vCon's size (three runs, each within 1 MiB).

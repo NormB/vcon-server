@@ -19,7 +19,7 @@ each fails with a key the server does not know.
 | Python | [`clients/python/vcon_client.py`](https://github.com/NormB/vcon-server/blob/main/clients/python/vcon_client.py) | Python 3, standard library only |
 | TypeScript | [`clients/typescript/vcon-client.ts`](https://github.com/NormB/vcon-server/blob/main/clients/typescript/vcon-client.ts) | Node.js 22.18 or later, built-in modules only |
 | Go | [`clients/go/vcon-client/main.go`](https://github.com/NormB/vcon-server/blob/main/clients/go/vcon-client/main.go) | Go, standard library only |
-| Rust | [`clients/rust/src/main.rs`](https://github.com/NormB/vcon-server/blob/main/clients/rust/src/main.rs) | reqwest's blocking client, serde_json, flate2 |
+| Rust | [`clients/rust/src/main.rs`](https://github.com/NormB/vcon-server/blob/main/clients/rust/src/main.rs) | reqwest's blocking client, serde_json, flate2, rustls, and the `vcon` crate (its `uuid_v8`) |
 
 ## What each one does
 
@@ -129,7 +129,7 @@ deleted 01a28776-b5c8-894f-b7dd-b0a177be8d34 01a28776-b5dd-8e69-b7dd-b0a177be8d3
 The `paged` line counts every live vCon stored since the first one, so on a
 server that other producers write to at the same time it can be larger. The
 `mcp` line counts the tools the key's scopes allow: five for `write`, `read`
-and `delete`.
+and `delete`, or six when the server has search on (`vcon_search`).
 
 Any refusal stops it with the route, the status and the problem type, and a
 non-zero exit.

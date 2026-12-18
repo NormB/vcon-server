@@ -17,7 +17,7 @@ makes a key for an agent and checks each path by hand, with `curl` and with
 The tools the server lists are the ones the key's scopes allow;
 [MCP](@/docs/mcp.md) gives every tool and the scope it needs. The key this
 page makes holds only `read`, so its tool list has the two tools that read
-vCons.
+vCons (three when the server has search on, with `vcon_search`).
 
 CI runs every command on this page against a live server, after
 [getting started](@/docs/getting-started.md), and checks each answer.

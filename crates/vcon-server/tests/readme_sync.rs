@@ -1607,7 +1607,7 @@ const PINS: [(&str, &str); 5] = [
     ),
     (
         "website/content/docs/tui.md",
-        "The screens on this page are those of releases 0.4.7 to {v}.",
+        "The screens on this page are those of releases 0.4.23 to {v}.",
     ),
     (
         "website/content/docs/development.md",

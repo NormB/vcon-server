@@ -57,7 +57,9 @@ This page was run on Debian 13 under systemd, after
 [keep vCons in an S3 bucket](@/docs/s3-storage.md) with RustFS 1.0.4 and
 [export to Parquet](@/docs/export-parquet.md). MinIO and AWS S3 were not
 run with these steps. CI runs the store's conformance suite on Parquet
-storage against RustFS and against MinIO on each change.
+storage against RustFS on each push to main, each pull request from a
+branch of this repository and every night, and against MinIO on each push
+to main, every night and on release pull requests.
 
 ## Before you start
 
@@ -407,7 +409,8 @@ scanned
 An S3 DELETE removes the bytes from what any S3 call can read, at once. The
 storage system removes them from its disks later, on its own schedule:
 
-- **RustFS.** Measured on RustFS 1.0.1 on 2026-11-05: a deleted object's
+- **RustFS.** Measured by hand on RustFS 1.0.1 on 2026-11-05 (no record
+  of the run is kept in the repository): a deleted object's
   bytes were moved to `.rustfs.sys/tmp/.trash/` under the data directory.
   They were still on disk about a minute after the DELETE, and gone about
   3.6 minutes after it. RustFS removes them with a background task whose

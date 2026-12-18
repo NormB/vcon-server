@@ -39,7 +39,10 @@ them as damaged.
 
 - **RustFS 1.0.4** and **MinIO RELEASE.2025-09-07T16-13-09Z.** CI runs the
   store's conformance suite, the S3 backend's own tests and `serve` with its
-  objects in a bucket against each, on each change. CI also runs this page
+  objects in a bucket against RustFS on each push to main, each pull
+  request from a branch of this repository and every night, and against
+  MinIO on each push to main, every night and on release pull requests.
+  On those last three, CI also runs this page
   from top to bottom twice, once with RustFS and once with MinIO, after
   [getting started](@/docs/getting-started.md), in a Debian 13 container
   under systemd. The storage service runs in the same container there, at
@@ -63,7 +66,10 @@ were not tested.
   with `If-None-Match: *`, so that of two servers claiming one prefix at once,
   one is refused with `412`. A service that ignores the header lets both
   claims through. RustFS 1.0.4 and MinIO RELEASE.2025-09-07T16-13-09Z refuse
-  the second write with `412`: CI checks it on each change. AWS documents
+  the second write with `412`: CI checks it against RustFS on each push to
+  main, each pull request from a branch of this repository and every
+  night, and against MinIO on each push to main, every night and on
+  release pull requests. AWS documents
   the same behavior in
   [conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html).
 - **Signature Version 4**, `GetBucketVersioning`, `ListObjectsV2`,

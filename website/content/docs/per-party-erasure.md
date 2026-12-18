@@ -97,8 +97,9 @@ Where the code differs from the design or settles what it left open:
   view shows as "no number, address or name", the line it shows for any party
   that holds none of those. A party a producer stored as `{}` cannot be told
   from an erased one, so the view does not label it.
-- **Tests.** The rewrite has 59 unit tests, each fault of a list of 25
-  injected one at a time. The store has tests for each refusal, the races
+- **Tests.** The rewrite has 79 unit tests; pull request
+  [#372](https://github.com/NormB/vcon-server/pull/372), which added the
+  rewrite, describes its tests as including 25 injected faults. The store has tests for each refusal, the races
   with a hold and a replace, the counter, a cut before the commit and at the
   file step, and the truncated write-ahead log. The conformance suite has one
   check that runs on the local, Parquet-storage, S3 and PostgreSQL
@@ -950,6 +951,10 @@ the following, and it changes none of them:
 | `postgres` | 21 | No |
 | The audit leaf | forms 1 and 2 | No: `erase_party` has no purpose and no signer, so it is form 1 |
 | `parquet-storage`, `export-manifest`, `export-columns` | 1 | No |
+
+*As built:* the erasure's `fingerprint` added a third leaf form, so
+`catalog` is 17 and `postgres` 22 from release 0.4.26
+([what was built](#what-was-built)).
 
 Two contracts grow: the HTTP API gains a route, and the audit contract
 gains an action, which the project counts as additive

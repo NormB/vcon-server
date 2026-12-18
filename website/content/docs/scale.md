@@ -11,7 +11,8 @@ The scale harness, `vcon-scale`, stores synthetic vCons in a running
 server over HTTPS, reads some of them back, follows list pages, and
 writes a result file. This page shows every result file in the
 repository. A test holds the table to the files. CI runs the harness at
-100,000 vCons on each change; each run's result is kept 90 days as the
+100,000 vCons on each push to main, every night and on each release pull
+request; each run's result is kept 90 days as the
 job's `scale-t0` artifact, and the run on a release's commit is published
 here, named for the release. The [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
 names what is left: 10 million and 100 million vCons.
@@ -52,7 +53,8 @@ so about one read in twenty waited about 40 ms for the client's delayed
 acknowledgement: its read p95 was 42.6 ms. The newer pilot's server sets
 it. The two pilots ran at different loads, so they differ by more than
 that change. Back-to-back runs of the same build at a 1-minute load of
-about 10, with the option off and on, gave read p95 43.5 ms and 4.2 ms,
+about 10, with the option off and on, run by hand on the same machine
+(their result files were not kept), gave read p95 43.5 ms and 4.2 ms,
 and 463 and 947 stores a second.
 
 Each row is one run of one server, built in release mode from the commit
@@ -193,6 +195,12 @@ its tenants are the preparation's, and `SCALE_ACTIVE` takes the first key
 files. A run from a preparation serves the same catalog as one that makes
 its own (tests/scale_prepared.rs). Runs compared against each other use
 the same preparation. Remove one with `chmod -R u+w` and then `rm -r`.
+
+The measurements from here to the end of
+[threads and locked memory](#threads-and-locked-memory) were run by hand
+on the development host. Only the three result files of
+[the results](#results) are kept in the repository, so the numbers below
+are as they were written down on the day of each run.
 
 Measured on 2026-11-24 on the Jetson AGX Thor of the first row, 2,000
 stores then 10,000 reads, 8 clients and 2 writers in one tenant, with

@@ -19,8 +19,9 @@ Run each as the service account that owns the data directory, never as root.
 
 With the objects in an S3 bucket (`storage.objects = "s3"`; see
 [keep vCons in an S3 bucket](@/docs/s3-storage.md)),
-every command but `mcp`, `tui` and `rekey master` (which touches only
-`server.sqlite`) also reads the secret key file, reaches the bucket,
+every command but `mcp`, `tui`, `stop`, `convert`, `rekey master` (which
+touches only `server.sqlite`) and, with the catalogs in PostgreSQL,
+`migrate` also reads the secret key file, reaches the bucket,
 reads its versioning and checks the claim on its prefix before it does
 anything else, and exits 1 with `the storage cannot be used:` and the reason
 when one of these fails. So the bucket must be reachable from the host
@@ -33,7 +34,7 @@ into files.
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `serve --config <file>` | log lines on standard error; nothing on standard output | no |
-| `stop --config <file>` | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
+| `stop --config <file>` (from 0.6.1) | `{"pid":<pid>,"stopped":true}`, or `{"stopped":false}` when no server holds the data directory | yes |
 
 `serve` runs the server until SIGTERM or SIGINT, then exits 0. It refuses to
 start, with exit code 1 and the reason, when the configuration, the master
@@ -45,20 +46,27 @@ them is regulated and yours to determine; `serve --help` says the same, and
 [recording_law.acknowledged`](@/docs/configuration.md#recording-law) ends
 it.
 
+`stop` is from 0.6.1: release 0.6.0 does not have it. Stop a 0.6.0 server
+with `systemctl stop vcon-server`, or by sending SIGTERM to the
+`vcon-server serve` process that holds the data directory.
+
 `stop` stops the server that holds the configuration's data directory,
-and no other process. While a server runs, it keeps its process id in the
-data directory's `lock` file. Only a server writes that file: a command
-leaves it as it was, so `check` changes no byte of the data directory, and
-the id a stopped server left stays there until the next server starts.
+and no other process. From 0.6.1, while a server runs, it keeps its
+process id in the data directory's `lock` file. Only a server writes that
+file: a command leaves it as it was, so `check` changes no byte of the data
+directory, and the id a stopped server left stays there until the next
+server starts. (Release 0.6.0's server leaves `lock` empty, and its
+`check`, like every command that runs alone, empties it.)
 `stop` does not read that id. It finds the process that holds the lock
 in `/proc/locks`, and checks that its command line is `serve`. It then
 sends that process SIGTERM, waits until the lock is free and the process
-has exited, up to 10 minutes, and exits 0. A server of an earlier release
+has exited, and exits 0. If the server has not exited after 10 minutes,
+`stop` exits 1; run it again to wait longer. A server of an earlier release
 is found the same way. Another `vcon-server` on the host, with another
-data directory or in a container, is never signalled. `stop` exits 1 when
-the lock is held by a command that runs alone, or by a server it cannot
-see, such as one in another PID namespace; stop that one where it runs.
-Under systemd, use `systemctl stop vcon-server`.
+data directory or in a container, is never signalled. `stop` also exits 1
+when the lock is held by a command that runs alone, or by a server it
+cannot see, such as one in another PID namespace; stop that one where it
+runs. Under systemd, use `systemctl stop vcon-server`.
 
 ## Output and exit codes
 
@@ -67,7 +75,8 @@ Under systemd, use `systemctl stop vcon-server`.
   read line by line. A command with nothing to report prints nothing.
 - **0:** done.
 - **1:** refused or failed. Nothing is printed on standard output (except by
-  `check` and `audit erasures-missing`, which print their report first);
+  `check`, `recheck` and `audit erasures-missing`, which print their report
+  first);
   standard error says why, as `vcon-server: <reason>`.
 - **2:** the command line does not parse, such as a missing `--config` or
   `--override-holds` without `--force`.
@@ -139,8 +148,10 @@ holds `admin` or `metrics`, one of them.
 
 New in 0.4.4; release 0.4.3 does not have these commands. A user is a
 person who will sign in; a membership gives a user roles in a tenant, or
-the operator role. These commands are the only way to make either, and no
-request reads them yet. See
+the operator role. These commands are the only way to make either. No
+sign-in uses them yet; the one request that reads them is
+`GET /tenant/memberships`, a tenant administrator's list of the tenant's
+memberships. See
 [add users and memberships](@/docs/users-and-memberships.md).
 
 | Command | Prints | Runs beside `serve` |
@@ -230,8 +241,8 @@ read or written.
 |---|---|---|
 | `check` | one line per tenant, then a summary | no |
 
-`check` is the one command that prints its report and still exits 1, when it
-found a problem: the report says what. It opens every stored version and
+`check`, like `recheck` and `audit erasures-missing`, prints its report and
+still exits 1 when it found a problem: the report says what. It opens every stored version and
 prints one JSON line per tenant and a summary line. It migrates no catalog:
 on a `server.sqlite` of an older schema version it stops with
 `schema version <old> is older than this build's <new>, and check does not
@@ -262,7 +273,7 @@ The summary gives `tenants`, the number of tenants;
 `oldest_removal_awaiting_master_rotation`, the tenants removed since the
 master key was last rotated, and since when; `master_key_wraps`, the wraps
 counted against the master key, and `master_key_problem`, the problem of a
-master key with 2^31 or more of them (`null` below); `catalog_problem`,
+master key with 2^31 or more of them (`null` below); `catalog_problem` (from 0.6.1),
 with the catalogs in PostgreSQL on a release before 18, such as
 `PostgreSQL 16 is not supported; 18 is` (`null` otherwise); and the total
 `problems`. A problem is damage, a catalog that does not open (under its
@@ -304,7 +315,10 @@ found a problem.
 | `backup <dir>` | `{"tenants", "tries", "versions"}` | yes |
 
 `backup` writes a consistent copy of the data directory to `<dir>`, which
-must not exist yet, while the server runs. See
+must not exist yet, while the server runs. From 0.6.1 `<dir>` may be a
+bare name such as `backup-1`, made in the directory the command runs in.
+Release 0.6.0's `backup` and `export parquet` refuse a bare name after
+writing part of it: give them `./backup-1` or an absolute path. See
 [back up and restore](@/docs/operations.md#back-up-and-restore) for what it
 copies, how to restore the copy, and what to keep apart from it.
 
@@ -519,8 +533,8 @@ vcon-server: client file: vcon-server.toml is a server configuration file (it ha
 Earlier releases took the client file of `mcp` and `tui` with `--config`.
 That form still works in this release: the command prints one line,
 `vcon-server: warning: --config on mcp names the client file; use --client`
-(or `on tui`), and runs. A later release refuses it, so change each command
-line now.
+(or `on tui`), and runs. A later release may refuse it, so change each
+command line now.
 
 Prerequisites: nothing changes on the server, and the client file and its key
 file stay where they are. A command line kept outside this host changes there

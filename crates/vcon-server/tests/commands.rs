@@ -1885,3 +1885,39 @@ fn a_tenant_key_may_hold_tenant_admin_and_the_roles_spelling_is_refused() {
         "the role's spelling is refused, and the message names the scope"
     );
 }
+
+/// `backup` and `export parquet` take a bare directory name, relative to
+/// where they run: its parent is the empty path, the current directory,
+/// which is synced like any other.
+#[test]
+fn backup_and_export_take_a_bare_directory_name() {
+    let s = setup();
+    let tenant = s.ok(&["tenant", "create", "acme"])[0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let here = s.data.parent().expect("the temp dir");
+    let in_here = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+            .args(args)
+            .arg("--config")
+            .arg(&s.config)
+            .current_dir(here)
+            .output()
+            .expect("the binary runs");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+    };
+    in_here(&["backup", "backup-1"]);
+    assert!(
+        here.join("backup-1/server.sqlite").exists(),
+        "the backup is written in the directory the command ran in"
+    );
+    in_here(&["export", "parquet", "--tenant", &tenant, "--to", "export-1"]);
+    assert!(
+        here.join(format!(
+            "export-1/tenant={tenant}/manifest/00000000000000000001.json"
+        ))
+        .exists(),
+        "the export is written in the directory the command ran in"
+    );
+}

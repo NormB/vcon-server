@@ -20,7 +20,7 @@ every build keeps. To move a server to a newer release, see
   version whole. A PostgreSQL catalog is brought up to date by
   `vcon-server migrate`, never by a server at start.
 - A build refuses a version newer than its own, and names it: `schema
-  version 17 is not one this build knows` for a catalog in the data
+  version 18 is not one this build knows` for a catalog in the data
   directory, `the database schema is newer than this binary` for
   PostgreSQL. So an older binary cannot open data that a newer one has
   opened, and the way back from an upgrade is a copy taken before it.
@@ -158,15 +158,19 @@ The test
 runs on every change, against a copy of each release's data. For each
 release:
 
-- `check` passes, and counts each tenant's kept versions;
+- for a release whose catalog version is older than this build's, `check`
+  on the release's data, before anything else, refuses it, names its
+  version and `vcon-server migrate`, and changes no file;
+- `migrate` brings `server.sqlite` to this build's version; then `check`
+  passes and counts each tenant's kept versions, and a second `check`
+  changes no file;
 - every kept version reads back byte-equal to the body the release stored,
   in the order the release kept them, and each purged uuid stays gone;
-- `server.sqlite` is at this build's version after the first open, and a
-  second open changes no file;
 - `server.sqlite` set to one version past this build is refused by name,
   and the data is left as it was; the wrong master key changes nothing;
-- for 0.4.0 to 0.4.3, a migration made to fail at its last step leaves
-  version 4 whole, and opens once the cause is gone;
+- for every release whose catalog version is older than this build's
+  (0.4.0 to 0.4.25), a migration made to fail leaves the release's own
+  version whole, and opens once the cause is gone;
 - every object starts with the `envelope` version this page states, and
   the `catalog` version this page states is the one the release wrote.
 

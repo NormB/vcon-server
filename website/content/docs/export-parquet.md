@@ -29,7 +29,8 @@ them where only the people who may read the tenant's records can reach them.
 `export` command. Install 0.4.0 or later as [install](@/docs/install.md)
 shows.
 
-CI runs this page from top to bottom on each change: after
+CI runs this page from top to bottom on each push to main, every night and
+on release pull requests: after
 [getting started](@/docs/getting-started.md) in a Debian 13 container under
 systemd, and after [keep vCons in an S3 bucket](@/docs/s3-storage.md) with
 RustFS, where it also runs the steps for a bucket.
@@ -370,7 +371,8 @@ versions
 
 ## Other readers
 
-The files are plain Parquet 2, uncompressed, without dictionary pages, with
+The files are plain Parquet (format version 1, with version 1 data pages,
+as the parquet crate writes by default), uncompressed, without dictionary pages, with
 the `version` and `uuid` columns as `FIXED_LEN_BYTE_ARRAY(16)` with the UUID
 logical type, and the times as `INT64` with the logical type
 `TIMESTAMP(NANOS, UTC)`. The partition directories follow the Hive layout,
