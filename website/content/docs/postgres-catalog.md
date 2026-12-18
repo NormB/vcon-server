@@ -58,18 +58,16 @@ The other pages link here for these and do not repeat them.
   but a server of 0.4.17 or earlier serves a database alone, so a server
   of a later release beside it is refused at start, and it is refused
   beside one.
-- **A database starts with no tenant, and no command moves tenants.** No
-  command moves the tenants of a data directory into PostgreSQL, or out of
-  it. Setting `catalog.backend` to `"postgres"` on a deployment that has
-  tenants does not move them: the server then serves the database, which
-  has none, and that hides the deployment's tenants until the setting is
-  changed back, as
-  [serve from the data directory again](#serve-from-the-data-directory-again)
-  shows. Their files in the data directory and their objects are left as
-  they were. This page therefore sets up a new deployment beside the data
-  directory's.
-- **The database needs a bucket prefix of its own.** The prefix a data
-  directory claimed is refused to a database (see
+- **Tenants move into PostgreSQL, not out of it.**
+  [`catalog move --to postgres`](#move-the-data-directory-s-catalogs-into-postgresql)
+  moves a data directory's catalogs into an empty database, and the
+  bucket prefix's claim with them; no command moves them back yet. Setting
+  `catalog.backend` to `"postgres"` alone moves nothing: the server then
+  serves the database, which has no tenant, and the data directory's
+  claim keeps it from the deployment's prefix.
+- **A new database needs a bucket prefix of its own.** The prefix a data
+  directory claimed is refused to a database until `catalog move` gives
+  it the claim (see
   [the bucket prefix belongs to something else](#the-bucket-prefix-belongs-to-something-else)).
 - **The backup is PostgreSQL's.** A backup is `pg_dump` of the database or
   a base backup, the bucket, and the master key file, kept together (see
@@ -1180,13 +1178,151 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8
 {"status":"ok"}
 ```
 
-## Clean up
+## Move the data directory's catalogs into PostgreSQL
 
-The working directory holds the server certificate's key and the vCon of
-[verify](#verify). PostgreSQL has its own copy of the key; remove these:
+`vcon-server catalog move --to postgres` (from 0.6.1) moves a deployment
+that keeps its catalogs in the data directory into a database: the registry (the
+tenants, their keys and settings, the access keys, the users and their
+memberships, the admin log) and every tenant's catalog (its vCons and
+versions, holds, retention, erasures, purges and its audit log). The
+objects are not copied: they are in the bucket already, and stay where
+they are. The bucket prefix moves with the catalogs, so the deployment
+keeps its prefix and needs no `prefix` line of its own.
+
+What it needs:
+
+- The objects in the bucket (`storage.objects = "s3"`). A deployment
+  that keeps them in the data directory moves them first with
+  `vcon-server storage move-objects`.
+- No pack files: a tenant with packed versions (`[storage.parquet]`) is
+  refused, and this release does not move them.
+- An empty database that `migrate` made, and every server stopped.
+- The configuration the servers will run under after the move:
+  `catalog.backend = "postgres"` and its `[catalog.postgres]` table, with
+  the data directory, the master key file and the bucket of the
+  deployment to move.
+
+What it does, in order:
+
+1. It refuses, and writes nothing, unless all of the above hold.
+   `--dry-run` stops here and says what would move.
+2. It copies: the registry in one transaction, then each tenant's catalog.
+   The data directory is only read.
+3. It compares: every row read back out of the database against the data
+   directory's, and every kept version read through both catalogs, byte
+   for byte. A difference stops the move, and the data directory stays in
+   charge.
+4. It moves the claim of the bucket prefix: it records the move in the
+   data directory's admin log, renames the data directory's
+   `storage.claim` to `storage.claim.moved`, so that no server serves the
+   data directory's catalogs again, and gives the database the claim. It
+   records the move in the database's admin log (action `catalog_move`).
+
+A move that stops before step 4 leaves the data directory in charge: a
+server with the data directory's configuration serves it as before, and
+a server on the database is refused the bucket prefix. The database then
+holds part of a copy, which a second run refuses: make the database
+again, run `migrate`, and run the move again. A move that stops during
+step 4 is finished by the next run, which finds `storage.claim.moved`.
+
+What changes for the API and the logs: nothing a client sees, with one
+exception. Every audit record keeps its place in its log's hash tree, its
+leaf and every field, and the signed checkpoints are kept, so a log
+checked before the move checks the same after it. A record's `seq` is
+numbered again, since the database numbers the records of every tenant
+in one sequence: a reader that pages a log by `since` starts again from
+0. The sessions of users who signed in end with the move.
+
+This page's data directory holds tenant acme, served again by the step
+above. Store a vCon in it, and make a key that reads, to read it after
+the move:
 
 ```sh
-rm -f pg-server.key pg-server.pem pg-call.vcon
+MOVE_UUID=$(uuid_v8)
+sed "s/$PG_UUID/$MOVE_UUID/" pg-call.vcon > move-call.vcon
+curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/vcons \
+  -H "Authorization: Bearer $RECORDER" -H "Content-Type: application/vcon" --data-binary @move-call.vcon
+MOVE_READER=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label move-check \
+  --config /etc/vcon-server/vcon-server.toml | jq -r .token)
+```
+
+```text
+201
+```
+
+Make an empty database for it, as a superuser, and let the two roles in
+to it over TLS:
+
+```sh
+sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "CREATE DATABASE vcon_moved OWNER vcon_owner"
+sudo sed -i '1i hostssl vcon_moved vcon_app 0.0.0.0/0 scram-sha-256\nhostssl vcon_moved vcon_app ::/0 scram-sha-256\nhostssl vcon_moved vcon_migrate 0.0.0.0/0 scram-sha-256\nhostssl vcon_moved vcon_migrate ::/0 scram-sha-256' "$PGETC/pg_hba.conf"
+sudo -u postgres psql -Atc 'SELECT pg_reload_conf()'
+```
+
+```text
+t
+```
+
+Stop the server, give the configuration the database, with no `prefix`
+line, and make the schema:
+
+```sh
+sudo systemctl stop vcon-server
+printf '%s\n' '' '[catalog]' 'backend = "postgres"' '' '[catalog.postgres]' 'hosts = ["db1.example.com"]' \
+  'dbname = "vcon_moved"' 'user = "vcon_app"' 'ca_file = "/etc/vcon-server/pg-ca.pem"' \
+  'password_file = "/etc/vcon-server/pg.password"' \
+  | sudo tee -a /etc/vcon-server/vcon-server.toml >/dev/null
+sudo sed -e 's/^user = "vcon_app"/user = "vcon_migrate"/' -e 's|/pg\.password"|/pg-migrate.password"|' /etc/vcon-server/vcon-server.toml \
+  | sudo install -m 0400 -o vcon -g vcon /dev/stdin /etc/vcon-server/vcon-migrate.toml
+sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml | jq -c '{migrated}'
+```
+
+```text
+{"migrated":true}
+```
+
+Ask what would move, then move it (`catalog move` is from 0.6.1):
+
+```sh
+sudo -u vcon vcon-server catalog move --to postgres --dry-run --config /etc/vcon-server/vcon-server.toml | jq -c '{dry_run, tenants}'
+sudo -u vcon vcon-server catalog move --to postgres --config /etc/vcon-server/vcon-server.toml | jq -c '{moved, tenants}'
+sudo ls /var/lib/vcon-server/storage.claim.moved
+```
+
+```text
+{"dry_run":true,"tenants":1}
+{"moved":true,"tenants":1}
+/var/lib/vcon-server/storage.claim.moved
+```
+
+The line of the move also has `versions`, the versions it compared, and
+`audit_records`, the records it copied. Start the server, and read the
+vCon with the key made before the move:
+
+```sh
+sudo systemctl start vcon-server
+timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done'
+curl -sS --cacert /usr/local/share/vcon-server/ca.pem "https://vcon.example.com:8443/vcons/$MOVE_UUID" \
+  -H "Authorization: Bearer $MOVE_READER" | jq -c '{parties: (.parties | length)}'
+```
+
+```text
+{"parties":1}
+```
+
+The data directory's catalogs are still in it, and no server serves them:
+one started with the data directory's configuration is refused the bucket
+prefix, since the data directory no longer holds its claim. Delete them
+once a backup of the database holds what they held.
+
+## Clean up
+
+The working directory holds the server certificate's key and the vCons
+of [verify](#verify) and of the move. PostgreSQL has its own copy of the
+key; remove these:
+
+```sh
+rm -f pg-server.key pg-server.pem pg-call.vcon move-call.vcon
 ls pg-server.key 2>/dev/null || echo "pg-server.key is gone"
 ```
 

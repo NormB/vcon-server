@@ -44,7 +44,7 @@ mod tests;
 use crate::config::{PostgresSettings, StorageError};
 use crate::tenants::{RegistryError, TenantError};
 
-pub(crate) use catalog::Database;
+pub(crate) use catalog::{Database, PgCatalog};
 pub(crate) use claim::PgClaim;
 use connect::{Connector, Purpose};
 pub(crate) use registry::PgRegistry;

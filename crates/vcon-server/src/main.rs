@@ -95,6 +95,9 @@ enum Command {
     /// Moves the data to the storage the configuration names.
     #[command(subcommand)]
     Storage(StorageCommand),
+    /// Moves the catalogs between the data directory and PostgreSQL.
+    #[command(subcommand)]
+    Catalog(CatalogCommand),
     /// Brings the catalogs the configuration names up to this build's
     /// schema: those in the data directory, or the PostgreSQL catalog, as a
     /// role that may act as vcon_owner. Runs only while no server does.
@@ -126,6 +129,25 @@ enum StorageCommand {
     /// read back and compared before its file is removed. Runs only while
     /// no server does; run it again to finish a run that stopped.
     MoveObjects,
+}
+
+#[derive(Subcommand)]
+enum CatalogCommand {
+    /// Copies the registry and every tenant's catalog from the data
+    /// directory into the PostgreSQL database the configuration names,
+    /// compares every row and every kept version's bytes, and only then
+    /// gives the database the bucket prefix's claim. Run it under the
+    /// configuration with catalog.backend = "postgres", while no server
+    /// runs; run it again to finish a move that stopped after its copy was
+    /// compared.
+    Move {
+        /// Where the catalogs go: postgres.
+        #[arg(long, value_name = "BACKEND")]
+        to: String,
+        /// Runs the move's refusals only, and writes nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -579,6 +601,9 @@ fn run() -> ExitCode {
             commands::Command::Recheck(commands::recheck::Request { tenant, apply })
         }
         Command::Storage(StorageCommand::MoveObjects) => commands::Command::StorageMoveObjects,
+        Command::Catalog(CatalogCommand::Move { to, dry_run }) => {
+            commands::Command::CatalogMove { to, dry_run }
+        }
         Command::Backup { dir } => commands::Command::Backup { to: dir },
         Command::Export(ExportCommand::Parquet {
             tenant,

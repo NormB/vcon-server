@@ -1230,6 +1230,15 @@ impl Tenants {
     /// here, for the callers that see only the TenantError (a request, a
     /// command): `check` and `serve`'s start-up check, which call
     /// `store_or_why`, print it themselves.
+    /// Every row of the registry a move keeps, for `catalog move`.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn moved_registry(
+        &self,
+        master: crate::ids::KeyId,
+    ) -> Result<crate::backend::moving::RegistryRows, TenantError> {
+        self.registry.moved_rows(master)
+    }
+
     pub fn store(&self, id: TenantId) -> Result<Arc<Store>, TenantError> {
         let store = self
             .audit_refusal(id)

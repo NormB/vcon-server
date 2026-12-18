@@ -8,6 +8,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **`catalog move --to postgres` moves the catalogs into PostgreSQL.**
+  - Effect: Registry, tenants, holds, erasures and audit trees are copied
+    and compared before the bucket's claim moves; a stopped move changes
+    nothing.
+  - Do: Stop the servers, migrate an empty database, run the move.
+  - Docs: [Move them](https://vcon-server.com/docs/postgres-catalog/)
 - **`vcon-server stop --config <file>` stops one server and no other.**
   - Effect: It signals the server holding that data directory, waits
     until it exits, and leaves other servers and containers alone.

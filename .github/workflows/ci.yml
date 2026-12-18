@@ -409,9 +409,10 @@ jobs:
         # the commit hook lints too.
         run: python3 -I scripts/clippy_features.py run postgres
       - name: Catalog backend tests
-        # The serve and rotation tests run the binary, which locks all of
-        # its memory: a server and the commands on a database of each
-        # test's own, and the key rotation an operator runs. The formats
+        # The serve, rotation and catalog_move tests run the binary, which
+        # locks all of its memory: a server and the commands on a database
+        # of each test's own, the key rotation an operator runs, and the
+        # move of a data directory's catalogs into a database. The formats
         # tests load what each release wrote in PostgreSQL and RustFS into
         # a database and a bucket of their own and serve it with this build
         # (tests/formats.rs holds this line).
@@ -431,7 +432,7 @@ jobs:
           trap 'kill -TERM "$sampler" 2>/dev/null || true; wait "$sampler" || true' EXIT
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
           scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --lib "backend::postgres::" "backend::catalog_tests::" "config::"
-          scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --test serve --test rotation --test formats "postgres::"
+          scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --test serve --test rotation --test formats --test catalog_move "postgres::"
       - name: Keep the memory samples
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

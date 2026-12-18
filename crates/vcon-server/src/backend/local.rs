@@ -339,6 +339,12 @@ impl Catalog for LocalCatalog {
     /// written is synced before the copy is made (no commit can start while
     /// the connection is held); with `Beside`, the WAL is synced after the
     /// copy is made, before it is returned.
+    #[cfg(feature = "postgres")]
+    fn moved_rows(&self) -> Result<crate::backend::moving::TenantRows, StoreError> {
+        let conn = self.conn().map_err(io)?;
+        crate::backend::moving::local_tenant(&conn).map_err(io)
+    }
+
     fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         {
             let conn = self.conn().map_err(io)?;
@@ -1891,6 +1897,20 @@ impl Registry for LocalRegistry {
 
     fn export(&self, after: i64, out: &mut dyn Write) -> Result<(), AuditError> {
         audit::export(&*self.conn()?, Some(after), out)
+    }
+
+    #[cfg(feature = "postgres")]
+    fn moved_rows(
+        &self,
+        master: KeyId,
+    ) -> Result<crate::backend::moving::RegistryRows, TenantError> {
+        // The log first, on the connection the transaction then holds.
+        let log = {
+            let conn = self.conn().map_err(tenant_io)?;
+            crate::backend::moving::local_log(&conn).map_err(tenant_io)?
+        };
+        let mut tx = self.snapshot()?;
+        crate::backend::moving::registry_rows(&mut *tx, master, log)
     }
 
     fn backup_into(&self, to: &Path) -> Result<Vec<TenantId>, TenantError> {

@@ -36,6 +36,9 @@ mod registry_conformance;
 // Moving objects into a bucket, so only a build with S3 has it.
 #[cfg(feature = "s3")]
 pub(crate) mod migrate;
+// The rows `catalog move` copies between the backends.
+#[cfg(feature = "postgres")]
+pub(crate) mod moving;
 pub(crate) mod pack;
 // The catalogs in PostgreSQL, a preview: several servers serve a database.
 #[cfg(feature = "postgres")]
@@ -289,6 +292,10 @@ pub trait Catalog: Send + Sync {
     /// catalog file at `to` under the same catalog key, and returns the
     /// version ids that copy holds, each with its place in that copy.
     fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError>;
+    /// Every row of the catalog, its audit log included, for
+    /// `catalog move`.
+    #[cfg(feature = "postgres")]
+    fn moved_rows(&self) -> Result<moving::TenantRows, StoreError>;
     /// Makes the copy `backup_into` wrote at `copy` say that every version
     /// is in its own object: no place, no pack file, no purge left to
     /// finish.
@@ -818,6 +825,10 @@ pub trait Registry: Send + Sync {
     /// registry file at `to` under the same key, and returns the tenants
     /// that copy lists, by id.
     fn backup_into(&self, to: &Path) -> Result<Vec<TenantId>, TenantError>;
+    /// Every row of the registry a move keeps, its audit log included,
+    /// with the use of the master key `master` (`catalog move`).
+    #[cfg(feature = "postgres")]
+    fn moved_rows(&self, master: KeyId) -> Result<moving::RegistryRows, TenantError>;
     /// Takes the lease of `job` for `ttl`, or renews it when this process
     /// holds it already; true when this process holds it now, until `ttl`
     /// from now by the catalogs' clock. A registry in a data directory has
