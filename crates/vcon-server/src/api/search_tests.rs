@@ -683,12 +683,24 @@ async fn a_search_whose_record_fails_answers_audit_failed_and_no_hit() {
 }
 
 #[tokio::test]
-async fn search_turned_off_is_not_found_and_records_nothing() {
+async fn search_turned_off_is_no_route_and_records_nothing() {
     let s = server_searching(Settings::DEFAULT).await;
     store(&s, 1, "refund", "x").await;
     let answer = post(&s, &reader(&s), &body("refund", &json!({}))).await;
-    assert_eq!(answer.status(), 404, "as an unknown path");
-    assert!(answer.text().await.expect("text").is_empty(), "no body");
+    let off = (answer.status().as_u16(), problem(answer).await);
+    let unknown = s
+        .client()
+        .post(s.url("/no-such-route"))
+        .bearer_auth(reader(&s))
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(
+        off,
+        (unknown.status().as_u16(), problem(unknown).await),
+        "answered as a path no route serves"
+    );
+    assert_eq!(off, (404, "no-route".to_owned()), "the problem names it");
     assert!(s.tenant_log("search").is_empty(), "no record");
 }
 

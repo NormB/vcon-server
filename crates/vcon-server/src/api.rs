@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{MatchedPath, Path as UriPath, Request, State};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MATCH, LOCATION,
     RETRY_AFTER, WWW_AUTHENTICATE,
@@ -167,7 +167,49 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::console::router_with(post(csp_report::receive)))
         .with_state(app.clone())
         .merge(crate::mcp::router(app))
+        .fallback(no_route)
+        // After every route is added: it is the answer of each route
+        // whose method router has none of its own (the console's has).
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(axum::middleware::from_fn(log_request))
+}
+
+/// The answer to a path no route serves. No key is read and nothing is
+/// recorded.
+pub(crate) async fn no_route() -> Problem {
+    Problem::NoRoute
+}
+
+/// The path's parameters, as axum's `Path` reads them. A parameter that
+/// is not UTF-8 once its escapes are decoded names no uuid, version or id,
+/// so the request is refused `no-route`, as a path no route serves, before
+/// any key is read; axum's own refusal is plain text.
+#[derive(Debug)]
+pub(crate) struct UriPath<T>(pub(crate) T);
+
+impl<T, S> axum::extract::FromRequestParts<S> for UriPath<T>
+where
+    T: serde::de::DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = Problem;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Problem> {
+        axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Path(value)| UriPath(value))
+            .map_err(|_| Problem::NoRoute)
+    }
+}
+
+/// The answer to a method a route does not take; the router adds the
+/// `Allow` header of the methods it takes. No key is read and nothing is
+/// recorded.
+pub(crate) async fn method_not_allowed() -> Problem {
+    Problem::MethodNotAllowed
 }
 
 /// Logs each request once it is answered: a request id, the method, the
@@ -2485,6 +2527,11 @@ pub(crate) enum Problem {
     /// The vCon cannot be rewritten: it is not one JSON object, or has an
     /// `amended` member.
     ErasureUnsupported,
+    /// No route serves the path: no route has it, the console has no such
+    /// file, or the route is search while search is off.
+    NoRoute,
+    /// A route has the path and does not take the method.
+    MethodNotAllowed,
 }
 
 /// Why Format refused a body, one problem type each.
@@ -2660,6 +2707,8 @@ impl Problem {
             Problem::UnderHold | Problem::PartyShared => StatusCode::CONFLICT,
             Problem::PartyNotFound => StatusCode::NOT_FOUND,
             Problem::ErasureUnsupported => StatusCode::UNPROCESSABLE_ENTITY,
+            Problem::NoRoute => StatusCode::NOT_FOUND,
+            Problem::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Problem::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Problem::Invalid(_) | Problem::InvalidBody => StatusCode::UNPROCESSABLE_ENTITY,
             Problem::Store(error) => match error {
@@ -2868,6 +2917,10 @@ impl Problem {
                 "The vCon cannot be rewritten: it is amended or is not one JSON object",
             ),
             Problem::UnknownKey => ("unknown-key", "No key has the id"),
+            Problem::NoRoute => ("no-route", "No route serves the path"),
+            Problem::MethodNotAllowed => {
+                ("method-not-allowed", "The route does not take the method")
+            }
             Problem::InvalidBody | Problem::Tenant(TenantError::BadName) => {
                 ("invalid-body", "The body is not one this route takes")
             }
@@ -7616,7 +7669,7 @@ pub(crate) mod tests {
     /// its headers, and the API itself never asks a browser to keep or
     /// share anything.
     mod console {
-        use super::pipeline::server;
+        use super::pipeline::{self, server};
         use crate::access::Scope;
 
         #[tokio::test]
@@ -7658,8 +7711,17 @@ pub(crate) mod tests {
                 for (name, value) in crate::console::HEADERS {
                     assert_eq!(answer.headers()[name], value, "{status} {name}");
                 }
-                if status == 308 {
-                    assert_eq!(answer.headers()["location"], "/console/");
+                match status {
+                    308 => assert_eq!(answer.headers()["location"], "/console/"),
+                    404 => assert_eq!(pipeline::problem(answer).await, "no-route", "a 404"),
+                    _ => {
+                        assert_eq!(answer.headers()["allow"], "GET,HEAD", "the methods");
+                        assert_eq!(
+                            pipeline::problem(answer).await,
+                            "method-not-allowed",
+                            "a 405"
+                        );
+                    }
                 }
             }
             let elsewhere = client
@@ -7819,6 +7881,8 @@ mod site_pages {
             Problem::PartyNotFound,
             Problem::PartyShared,
             Problem::ErasureUnsupported,
+            Problem::NoRoute,
+            Problem::MethodNotAllowed,
         ];
         for problem in &all {
             match problem {
@@ -7858,6 +7922,8 @@ mod site_pages {
                 | Problem::PartyNotFound
                 | Problem::PartyShared
                 | Problem::ErasureUnsupported
+                | Problem::NoRoute
+                | Problem::MethodNotAllowed
                 | Problem::Invalid(_)
                 | Problem::Store(_)
                 | Problem::Tenant(_) => {}

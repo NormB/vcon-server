@@ -139,7 +139,9 @@ pub(crate) fn router_with<S: Clone + Send + Sync + 'static>(report: MethodRouter
     }
     router
         .route(REPORT_PATH, report)
-        .route("/console/{*other}", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/console/{*other}", any(crate::api::no_route))
+        // Before the headers' layer, so a 405 under /console carries them.
+        .method_not_allowed_fallback(crate::api::method_not_allowed)
         // On the console's own routes only, so the API's answers and its
         // fallback are left as they are.
         .route_layer(middleware::from_fn(with_headers))

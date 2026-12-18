@@ -15,7 +15,8 @@ In an encrypted vCon:
 - `recipients` is not an array of one object or more;
 - a recipient's `header` is not an object, or its `encrypted_key` is neither base64url nor the empty string;
 - `protected` is not base64url of a JSON object with at least one member, or `aad` is not base64url;
-- `alg` or `enc` is not a string, or is empty.
+- `alg` or `enc` is not a string, or is empty;
+- the operator gave the tenant a decryption key (`[decryption]`), and the vCon inside, once opened, is not a signed vCon (section 6.3 of the draft: a vCon is signed, then encrypted).
 
 ## What to do
 

@@ -12,13 +12,15 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path as UriPath, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use serde::de::DeserializeOwned;
 
-use super::{App, NewKeyBody, Problem, admit, blocking, json_answer, new_key_answer, refusal};
+use super::{
+    App, NewKeyBody, Problem, UriPath, admit, blocking, json_answer, new_key_answer, refusal,
+};
 use crate::access::Scope;
 use crate::audit::{Action, Actor};
 use crate::ids::{KeyId, TenantId};

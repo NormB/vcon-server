@@ -217,7 +217,7 @@ with what `migrate` makes of it. A test gives each to
   refuses a member 0.4.0 does not define in a vCon that lists no extension.
 - It never writes a vCon the reader refuses.
 
-About 720 of the 1,670 vectors are migrated, each to the model's vCon.
+About 720 of the 1,678 vectors are migrated, each to the model's vCon.
 
 ## The vectors and the comparison with the reader
 
@@ -243,7 +243,8 @@ number of vectors. The set is bounded and small on purpose:
   `redacted_strings` at and past the bounds of `ref`; and values of an
   extension with and without an entry in `extensions`.
 
-No vector has more than three parties, sessions or dialogs. Every rule is
+No vector has more than four parties, sessions or dialogs, and only six
+have four. Every rule is
 the first broken rule of at least one vector. Release 0.4.27 has six valid
 vCons and no vectors of the last kind: about 3,500 vectors where 0.5.0 has
 about 6,900.

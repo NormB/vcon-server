@@ -120,14 +120,13 @@ async fn the_one_listener_of_a_server_without_an_operator_listener_serves_both_k
 /// `/mcp` at the end. `vcon-server tui` with that address asks for
 /// `/mcp/key`, and the terminal UI's page says what the server answers.
 #[tokio::test]
-async fn a_path_under_mcp_is_not_a_route_and_answers_404_with_no_problem_document() {
+async fn a_path_under_mcp_is_not_a_route_and_answers_no_route() {
     let s = server().await;
     let answer = get(&s, "/mcp/key", &s.key(&[Scope::Read])).await;
-    assert_eq!(answer.status(), 404, "no route has this path");
-    let body = answer.text().await.expect("a body");
-    assert!(
-        serde_json::from_str::<Value>(&body).is_err(),
-        "the answer is not a problem document, so a client has only the status: {body:?}"
+    assert_eq!(
+        refusal(answer).await,
+        (404, "no-route".to_owned()),
+        "no route has this path, and the problem document says so"
     );
 }
 
@@ -726,12 +725,42 @@ async fn a_path_no_route_matches_is_404_on_every_plane() {
         ];
         for (sent, token) in keys {
             let answer = call(&s, Method::GET, "/no-such-route", token.as_deref()).await;
-            assert_eq!(answer.status(), 404, "{plane:?} with {sent}");
+            assert_eq!(
+                answer.headers()["content-type"],
+                "application/problem+json",
+                "{plane:?} with {sent}: a problem document"
+            );
+            assert_eq!(
+                refusal(answer).await,
+                (404, "no-route".to_owned()),
+                "{plane:?} with {sent}"
+            );
         }
         assert_eq!(
             admin_log(&s, "wrong_listener"),
             Vec::<Value>::new(),
             "{plane:?}: no route, so no key was checked"
+        );
+    }
+}
+
+/// A path parameter that is not UTF-8 once decoded names nothing a route
+/// serves: no uuid, version or id has such bytes.
+#[tokio::test]
+async fn a_path_parameter_that_is_not_utf8_is_no_route() {
+    let s = server().await;
+    let op = operator(&s);
+    let reader = s.key(&[Scope::Read]);
+    for (path, token) in [
+        ("/vcons/%FF%FE", &reader),
+        ("/legal/vcons/%FF/versions/%FE", &reader),
+        ("/admin/tenants/%FF/keys", &op),
+    ] {
+        let answer = call(&s, Method::GET, path, Some(token.as_str())).await;
+        assert_eq!(
+            refusal(answer).await,
+            (404, "no-route".to_owned()),
+            "{path}: a problem document, not axum's plain text"
         );
     }
 }
@@ -742,7 +771,21 @@ async fn a_method_a_path_does_not_take_is_405_on_every_plane() {
         let s = server_on(plane).await;
         let op = operator(&s);
         let answer = call(&s, Method::DELETE, "/key", Some(&op)).await;
-        assert_eq!(answer.status(), 405, "{plane:?}");
+        assert_eq!(
+            answer.headers()["allow"],
+            "GET,HEAD",
+            "{plane:?}: the methods the path takes"
+        );
+        assert_eq!(
+            answer.headers()["content-type"],
+            "application/problem+json",
+            "{plane:?}: a problem document"
+        );
+        assert_eq!(
+            refusal(answer).await,
+            (405, "method-not-allowed".to_owned()),
+            "{plane:?}"
+        );
     }
 }
 

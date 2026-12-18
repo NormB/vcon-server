@@ -14,9 +14,9 @@ the pull requests that hold the evidence. The
 requirements are met; this page records the work that checked it.
 
 The reviews of 2026-12-13 were made under the maintainer's direction by AI
-coding agents other than the ones that wrote the changes, as
+coding agents other than the ones that wrote the changes.
 [AI_POLICY.md](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md)
-describes. Each finding was fixed in a pull request of its own. The
+says how AI coding agents take part in the work. Each finding was fixed in a pull request of its own. The
 maintainer reviews every change before it reaches `main`; CONTRIBUTING.md's
 [code review](https://github.com/NormB/vcon-server/blob/main/CONTRIBUTING.md#code-review)
 says what that review checks.
@@ -139,8 +139,10 @@ write traces that the model checks.
 
 ## The checks that review every change
 
-Beside these reviews, every pull request passes the checks the
-[assurance case](@/docs/assurance-case.md#evidence) lists: the tests,
-AddressSanitizer and Miri, the fuzz targets, CodeQL's security queries
-(code scanning's `CodeQL` check is required on `main`), OSV-Scanner and
-cargo-deny over the dependencies.
+Beside these reviews, every pull request passes the tests, CodeQL's
+security queries (code scanning's `CodeQL` check is required on `main`),
+OSV-Scanner and cargo-deny over the dependencies. A pull request that
+changes the crates also runs AddressSanitizer and ClusterFuzzLite; every
+push to `main` runs the fuzz targets, and one that changes the crates
+runs Miri and AddressSanitizer too
+([assurance case](@/docs/assurance-case.md#evidence)).

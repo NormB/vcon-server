@@ -10,15 +10,15 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path as UriPath, State};
+use axum::extract::State;
 use axum::http::header::{CONTENT_TYPE, ETAG};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::{
-    Admitted, App, Problem, StoreCaller, StoreError, admit, blocking, entity_tag, failed, if_match,
-    refusal,
+    Admitted, App, Problem, StoreCaller, StoreError, UriPath, admit, blocking, entity_tag, failed,
+    if_match, refusal,
 };
 use crate::access::Scope;
 use crate::audit::Action;
