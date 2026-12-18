@@ -1,0 +1,25 @@
+{
+  "bytes": 6237,
+  "files": [
+    {
+      "bytes": 6237,
+      "path": "parquet/date=2026-12-18/part-b4b6629a7f6c758e493ad82ddf21dda2.parquet",
+      "rows": 10
+    }
+  ],
+  "format": "vcon-server.parquet-storage/1",
+  "live": [
+    "0b596448dab9f4442d1b7792ee487476",
+    "10ef8b885aecb350a6a7e3a44b0b0b1c",
+    "512b319aedea5af315e809ff97ca983a",
+    "69deb05136de20968fbf6c5b6d18f6be",
+    "7a28ba826b47d42ad879645621141565",
+    "966afe777f6ab715242c59047e19ea00",
+    "a06d244dc90d193be91da631419a9936",
+    "e65c5e1885bef9f8379734dab5720af5"
+  ],
+  "rows": 10,
+  "seq": 4,
+  "tenant": "14cf2d4cf31c854bfd9698bbc623edb8",
+  "written_at": "2026-12-18T23:30:28.785055Z"
+}
