@@ -56,3 +56,15 @@ published = ["vcon", "vcon-server"]
 [profile.mutants]
 inherits = "test"
 debug = "none"
+
+# Each SCRAM-SHA-256 login to PostgreSQL runs 4096 rounds of HMAC-SHA-256
+# in the client: postgres-protocol's loop over sha2. Unoptimized, one login
+# took 48 ms, optimized 1 ms, and the PostgreSQL tests and the debug server
+# they run log in thousands of times (backlog PG-CATALOG-STEP-MARGIN). Only
+# these two crates are optimized, and the debug assertions and overflow
+# checks stay on.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.postgres-protocol]
+opt-level = 3

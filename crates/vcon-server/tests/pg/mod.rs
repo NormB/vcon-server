@@ -192,6 +192,70 @@ pub struct Db {
 impl Db {
     /// A new empty database: `vcon-server migrate` makes its schema.
     pub fn fresh() -> Db {
+        Db::copy_of("template1")
+    }
+
+    /// A copy of the template database `vcon_tpl_<key>`, which `make`
+    /// fills the first time a test on this server asks for it: in a test
+    /// database of its own, which a killed run leaves to the sweep, renamed
+    /// once made, holding a lock file in the servers' directory so the
+    /// tests that start together wait for the one rather than each make
+    /// it. Nothing connects to the template after (connections are
+    /// refused), since a database with a session cannot be copied. `key`
+    /// names everything `make` reads, so a changed fixture or build makes
+    /// a template of its own.
+    #[allow(
+        dead_code,
+        reason = "this module is part of several test crates; only tests/formats.rs calls it"
+    )]
+    pub fn from_template(key: &str, make: impl FnOnce(&Db)) -> Db {
+        let template = format!("vcon_tpl_{key}");
+        let lock = std::fs::File::create(dir().join(format!("{template}.lock")))
+            .expect("the template's lock file");
+        lock.lock().expect("the template's lock");
+        let found = tester(
+            "vcon",
+            &format!("SELECT count(*) FROM pg_database WHERE datname = '{template}'"),
+        )
+        .expect("the databases");
+        if found == ["0"] {
+            let building = Db::fresh();
+            make(&building);
+            // Each helper's session has ended at this end; the server may
+            // still be closing it, and a database with a session cannot be
+            // renamed.
+            let closed = crate::live_deadline::poll(
+                crate::live_deadline::LIVE_DEADLINE,
+                std::time::Duration::from_millis(20),
+                || {
+                    tester(
+                        "vcon",
+                        &format!(
+                            "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}'",
+                            building.name
+                        ),
+                    )
+                    .expect("the sessions")
+                        == ["0"]
+                },
+            );
+            assert!(closed, "every session to the template ends");
+            tester(
+                "vcon",
+                &format!(
+                    "ALTER DATABASE {} RENAME TO {template}; \
+                     ALTER DATABASE {template} WITH ALLOW_CONNECTIONS false",
+                    building.name
+                ),
+            )
+            .expect("the made database becomes the template");
+        }
+        drop(lock);
+        Db::copy_of(&template)
+    }
+
+    /// A new database owned by `vcon_owner`, a copy of `template`.
+    fn copy_of(template: &str) -> Db {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("after 1970")
@@ -206,8 +270,11 @@ impl Db {
         }
         let random: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let name = format!("vcon_t_{now:x}_{random}");
-        tester("vcon", &format!("CREATE DATABASE {name} OWNER vcon_owner"))
-            .expect("creates the database");
+        tester(
+            "vcon",
+            &format!("CREATE DATABASE {name} TEMPLATE {template} OWNER vcon_owner"),
+        )
+        .expect("creates the database");
         Db { name }
     }
 

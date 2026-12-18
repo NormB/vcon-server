@@ -3423,6 +3423,10 @@ mod live {
         db: pg::Db,
         bucket: String,
         manifest: Manifest,
+        /// What `tenant list` printed, once read: a key for each of two
+        /// tenants needs it twice, and each run of the binary costs a
+        /// start.
+        tenants: std::cell::OnceCell<Vec<serde_json::Value>>,
     }
 
     impl Restored {
@@ -3430,16 +3434,10 @@ mod live {
         /// schema by `migrate` when the release wrote an older one, as the
         /// how-to's upgrade step does.
         fn new(release: &str) -> Restored {
-            let restored = Restored::as_written(release);
-            if super::pg_schema(release) < i64::from(vcon_server::formats::POSTGRES_SCHEMA) {
-                let out = restored.migrate();
-                assert!(
-                    out.status.success(),
-                    "{release}: migrate brings the schema up: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-            restored
+            Restored::restore(
+                release,
+                super::pg_schema(release) < i64::from(vcon_server::formats::POSTGRES_SCHEMA),
+            )
         }
 
         /// `migrate`, run as the how-to runs it.
@@ -3451,10 +3449,17 @@ mod live {
 
         /// The release's fixture restored as the release wrote it.
         fn as_written(release: &str) -> Restored {
+            Restored::restore(release, false)
+        }
+
+        /// The release's fixture restored, and migrated when `migrated`.
+        /// The database is a copy of a template that the first test of
+        /// the release on this server restores (and migrates) and every
+        /// later one copies: restoring and migrating took about 0.7 s of
+        /// each test, copying 30 ms (PG-CATALOG-STEP-MARGIN).
+        fn restore(release: &str, migrated: bool) -> Restored {
             let from = pg_formats_dir().join(release);
-            let db = pg::Db::fresh();
-            let dump = std::fs::read_to_string(from.join("dump.sql")).expect("the dump");
-            db.as_owner(&dump);
+            let dump = std::fs::read(from.join("dump.sql")).expect("the dump");
             let bucket = format!("vcon-fmt-{}", &TenantId::generate().to_string()[..12]);
             s3_ok("PUT", &bucket, &[]);
             for (key, path) in bucket_files(&from.join("bucket")) {
@@ -3478,12 +3483,37 @@ mod live {
             let tls = dir.path().join("key.pem");
             std::fs::write(&tls, made.signing_key.serialize_pem()).expect("write");
             chmod(&tls, 0o600);
+            let key = template_key(release, &dump, migrated);
+            let db = pg::Db::from_template(&key, |db| {
+                db.as_owner(std::str::from_utf8(&dump).expect("the dump is text"));
+                if migrated {
+                    // migrate changes nothing in the bucket or the data
+                    // directory (migrate_brings_the_release_s_schema_to_this_
+                    // build_s_and_keeps_every_row), so it runs on this
+                    // test's.
+                    let config = dir.path().join("vcon-template.toml");
+                    std::fs::write(
+                        &config,
+                        config_text(dir.path(), &bucket, &db.name, "vcon_migrate", true),
+                    )
+                    .expect("write");
+                    let out = binary(&["migrate"], &config)
+                        .output()
+                        .expect("migrate runs");
+                    assert!(
+                        out.status.success(),
+                        "{release}: migrate brings the schema up: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                }
+            });
             let restored = Restored {
                 release: release.to_owned(),
                 dir,
                 db,
                 bucket,
                 manifest: pg_manifest(release),
+                tenants: std::cell::OnceCell::new(),
             };
             restored.configure(true);
             restored
@@ -3497,29 +3527,7 @@ mod live {
         /// table when `parquet`, and `migrate`'s.
         fn configure(&self, parquet: bool) {
             let text = |user: &str| {
-                let mut text = format!(
-                    "listen = \"127.0.0.1:0\"\ndata_dir = {:?}\nmaster_key = {:?}\n\n[tls]\ncert = \
-                     {:?}\nkey = {:?}\n",
-                    self.path("data"),
-                    self.path("master.key"),
-                    self.path("cert.pem"),
-                    self.path("key.pem"),
-                );
-                text.push_str(&crate::live_deadline::s3_tables(
-                    &pg::var("VCON_TEST_S3_ENDPOINT"),
-                    &self.bucket,
-                    crate::live_deadline::LIVE_DEADLINE,
-                ));
-                if parquet {
-                    text.push_str("\n[storage.parquet]\npack_interval = 3600\n");
-                }
-                text.push_str(&pg::catalog_tables(
-                    &self.db.name,
-                    user,
-                    &pg::dir().join("ca.pem"),
-                    &self.path("pg.password"),
-                ));
-                text
+                config_text(self.dir.path(), &self.bucket, &self.db.name, user, parquet)
             };
             std::fs::write(self.path("vcon-server.toml"), text("vcon_app")).expect("write");
             std::fs::write(self.path("vcon-migrate.toml"), text("vcon_migrate")).expect("write");
@@ -3528,17 +3536,7 @@ mod live {
         /// The binary with `args` on the server's configuration (or
         /// `config`), with the bucket's keys in the environment only.
         fn command(&self, args: &[&str], config: &str) -> Command {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_vcon-server"));
-            command.args(args).arg("--config").arg(self.path(config));
-            for name in ["AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE"] {
-                command.env_remove(name);
-            }
-            command
-                .env("AWS_ACCESS_KEY_ID", pg::var("VCON_TEST_S3_ACCESS_KEY"))
-                .env("AWS_SECRET_ACCESS_KEY", pg::var("VCON_TEST_S3_SECRET_KEY"))
-                .env("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
-                .env("AWS_EC2_METADATA_DISABLED", "true");
-            command
+            binary(args, &self.path(config))
         }
 
         fn run(&self, args: &[&str]) -> Output {
@@ -3580,8 +3578,9 @@ mod live {
         }
 
         fn tenant_id(&self, name: &str) -> String {
-            self.ok(&["tenant", "list"])
-                .into_iter()
+            self.tenants
+                .get_or_init(|| self.ok(&["tenant", "list"]))
+                .iter()
                 .find(|t| t["name"] == name)
                 .unwrap_or_else(|| panic!("{}: tenant {name} is there", self.release))["id"]
                 .as_str()
@@ -3695,48 +3694,58 @@ mod live {
         /// What can change: each table's rows (read as the superuser, past
         /// row-level security), the bucket's listing and the data
         /// directory's files.
+        ///
+        /// The rows are read over two connections, one for the tables and
+        /// their columns and one for every table's digest: a connection per
+        /// query, two for each of some 37 tables, made one reading cost
+        /// 6 to 10 s on CI, most of the formats tests' time
+        /// (PG-CATALOG-STEP-MARGIN).
         fn state(&self) -> (Vec<String>, Vec<String>, BTreeMap<PathBuf, Vec<u8>>) {
-            let tables = pg::superuser(
+            // Each table's columns in order, as `table<TAB>column` lines.
+            let named = pg::superuser(
                 &self.db.name,
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'vcon' ORDER BY tablename",
+                "SELECT t.tablename || E'\\t' || quote_ident(c.column_name) \
+                 FROM pg_tables t JOIN information_schema.columns c \
+                 ON c.table_schema = t.schemaname AND c.table_name = t.tablename \
+                 WHERE t.schemaname = 'vcon' ORDER BY t.tablename, c.ordinal_position",
             )
-            .expect("the tables");
-            assert!(tables.len() > 10, "{}: the schema's tables", self.release);
+            .expect("the tables and their columns");
             let schema = super::pg_schema(&self.release);
+            let mut tables: Vec<(String, Vec<String>)> = Vec::new();
+            for line in &named {
+                let (t, column) = line.split_once('\t').expect("a table and a column");
+                if tables.last().is_none_or(|(last, _)| last != t) {
+                    tables.push((t.to_owned(), Vec::new()));
+                }
+                let added_later = ADDED_COLUMNS.iter().any(|(table, c, added)| {
+                    *table == t && column.trim_matches('"') == *c && *added > schema
+                });
+                if !added_later {
+                    tables.last_mut().expect("pushed").1.push(column.to_owned());
+                }
+            }
+            assert!(tables.len() > 10, "{}: the schema's tables", self.release);
+            let digests: String = tables
+                .iter()
+                .map(|(t, columns)| {
+                    format!(
+                        "SELECT md5(coalesce(string_agg(x, E'\\n' ORDER BY x), '')) \
+                         FROM (SELECT ROW({})::text AS x FROM vcon.{t}) r;",
+                        columns.join(",")
+                    )
+                })
+                .collect();
+            let sums = pg::superuser(&self.db.name, &digests).expect("the rows");
+            assert_eq!(
+                sums.len(),
+                tables.len(),
+                "{}: one digest for each table",
+                self.release
+            );
             let rows = tables
                 .iter()
-                .map(|t| {
-                    let skipped: Vec<String> = ADDED_COLUMNS
-                        .iter()
-                        .filter(|(table, _, added)| *table == t.as_str() && *added > schema)
-                        .map(|(_, column, _)| format!("'{column}'"))
-                        .collect();
-                    let columns = pg::superuser(
-                        &self.db.name,
-                        &format!(
-                            "SELECT string_agg(quote_ident(column_name), ',' \
-                             ORDER BY ordinal_position) FROM information_schema.columns \
-                             WHERE table_schema = 'vcon' AND table_name = '{t}' \
-                             AND column_name NOT IN ({})",
-                            if skipped.is_empty() {
-                                "''".to_owned()
-                            } else {
-                                skipped.join(",")
-                            }
-                        ),
-                    )
-                    .expect("the columns")
-                    .concat();
-                    let sum = pg::superuser(
-                        &self.db.name,
-                        &format!(
-                            "SELECT md5(coalesce(string_agg(x, E'\\n' ORDER BY x), '')) \
-                             FROM (SELECT ROW({columns})::text AS x FROM vcon.{t}) r"
-                        ),
-                    )
-                    .expect("the rows");
-                    format!("{t} {}", sum.concat())
-                })
+                .zip(&sums)
+                .map(|((t, _), sum)| format!("{t} {sum}"))
                 .collect();
             let listing =
                 listing_entries(&s3_ok("GET", &format!("{}?list-type=2", self.bucket), &[]));
@@ -3765,6 +3774,79 @@ mod live {
                 .filter(|r| r.tenant == tenant)
                 .collect()
         }
+    }
+
+    /// The configuration of a restored deployment in `dir`, on `bucket`
+    /// and the database `dbname` as `user`, with the [storage.parquet]
+    /// table when `parquet`.
+    fn config_text(dir: &Path, bucket: &str, dbname: &str, user: &str, parquet: bool) -> String {
+        let mut text = format!(
+            "listen = \"127.0.0.1:0\"\ndata_dir = {:?}\nmaster_key = {:?}\n\n[tls]\ncert = \
+             {:?}\nkey = {:?}\n",
+            dir.join("data"),
+            dir.join("master.key"),
+            dir.join("cert.pem"),
+            dir.join("key.pem"),
+        );
+        text.push_str(&crate::live_deadline::s3_tables(
+            &pg::var("VCON_TEST_S3_ENDPOINT"),
+            bucket,
+            crate::live_deadline::LIVE_DEADLINE,
+        ));
+        if parquet {
+            text.push_str("\n[storage.parquet]\npack_interval = 3600\n");
+        }
+        text.push_str(&pg::catalog_tables(
+            dbname,
+            user,
+            &pg::dir().join("ca.pem"),
+            &dir.join("pg.password"),
+        ));
+        text
+    }
+
+    /// The binary with `args` on the configuration `config`, with the
+    /// bucket's keys in the environment only.
+    fn binary(args: &[&str], config: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vcon-server"));
+        command.args(args).arg("--config").arg(config);
+        for name in ["AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE"] {
+            command.env_remove(name);
+        }
+        command
+            .env("AWS_ACCESS_KEY_ID", pg::var("VCON_TEST_S3_ACCESS_KEY"))
+            .env("AWS_SECRET_ACCESS_KEY", pg::var("VCON_TEST_S3_SECRET_KEY"))
+            .env("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
+            .env("AWS_EC2_METADATA_DISABLED", "true");
+        command
+    }
+
+    /// The template key of `release`'s fixture, restored from `dump` and
+    /// migrated when `migrated`: the release, a hash of the dump and, when
+    /// migrated, of this build's migrations, so a changed fixture or
+    /// build makes a template of its own.
+    fn template_key(release: &str, dump: &[u8], migrated: bool) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        dump.hash(&mut hasher);
+        if migrated {
+            let migrations = root().join("crates/vcon-server/src/backend/postgres");
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&migrations)
+                .expect("the migrations")
+                .map(|e| e.expect("an entry").path())
+                .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+                .collect();
+            files.sort();
+            for file in files {
+                std::fs::read(&file).expect("a migration").hash(&mut hasher);
+            }
+        }
+        format!(
+            "{}_{}_{:016x}",
+            release.replace('.', "_"),
+            if migrated { "m" } else { "w" },
+            hasher.finish()
+        )
     }
 
     /// A running server, killed when dropped, so a failed assertion leaves
@@ -4067,9 +4149,7 @@ mod live {
             // older schema is named with `migrate`, and nothing in the
             // database, the bucket or the data directory changes. Every
             // older schema takes the one refusal (schema::version_refusal),
-            // so the release furthest behind stands for all: a restore and
-            // a reading of the state cost about 15 s each on CI, and the
-            // step that runs these tests is bounded.
+            // so the release furthest behind stands for all.
             let said = r.refusal(&["check"]);
             assert!(
                 said.contains(&format!(

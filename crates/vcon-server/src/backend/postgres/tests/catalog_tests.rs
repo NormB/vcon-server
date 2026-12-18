@@ -1467,17 +1467,21 @@ pub(super) mod on_a_server {
             )
             .await
         }) == "t";
+        // A VACUUM counts itself in the server's shared statistics as each
+        // table's ends (pgstat_report_vacuum, from PostgreSQL 15), before
+        // after_purge returns, so the one that was skipped is seen at once:
+        // waiting the live deadline for a count that cannot come cost every
+        // run on PostgreSQL 16 30 s (PG-CATALOG-STEP-MARGIN).
         let vacuumed = wait(async {
             let admin = db.admin().await;
-            within_of(
-                &admin,
-                "SELECT count(*) FROM pg_stat_all_tables \
+            let counted = "SELECT count(*) FROM pg_stat_all_tables \
                  WHERE schemaname = 'vcon' AND relname IN ('version', 'vcon', 'tombstone') \
-                   AND vacuum_count > 0",
-                "3",
-                LIVE_DEADLINE,
-            )
-            .await
+                   AND vacuum_count > 0";
+            if may {
+                within_of(&admin, counted, "3", LIVE_DEADLINE).await
+            } else {
+                value(&admin, counted).await == "3"
+            }
         });
         assert_eq!(
             vacuumed, may,

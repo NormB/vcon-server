@@ -157,6 +157,11 @@ pub(super) mod live {
         /// A new empty database owned by `vcon_owner`, so a migration can
         /// make its schema.
         pub(crate) async fn fresh() -> Db {
+            Db::copy_of("template1").await
+        }
+
+        /// A new database owned by `vcon_owner`, a copy of `template`.
+        async fn copy_of(template: &str) -> Db {
             let (dir, admin) = as_user("vcon_tester");
             let bytes = aws_lc_rs::rand::generate::<[u8; 8]>(&aws_lc_rs::rand::SystemRandom::new())
                 .expect("random")
@@ -168,7 +173,9 @@ pub(super) mod live {
             sweep(&connected.client).await;
             connected
                 .client
-                .batch_execute(&format!("CREATE DATABASE {name} OWNER vcon_owner"))
+                .batch_execute(&format!(
+                    "CREATE DATABASE {name} TEMPLATE {template} OWNER vcon_owner"
+                ))
                 .await
                 .expect("creates the database");
             Db {
@@ -224,12 +231,74 @@ pub(super) mod live {
             self.migrate_with(MIGRATIONS).await.expect("migrates")
         }
 
-        /// A migrated database.
+        /// A migrated database: a copy of the template that holds this
+        /// binary's migrations. Copying it took 30 ms where running the
+        /// migrations took 210 ms, in each of some thousand tests
+        /// (PG-CATALOG-STEP-MARGIN).
         pub(crate) async fn migrated() -> Db {
-            let db = Db::fresh().await;
-            db.migrate().await;
-            db
+            Db::copy_of(&migrated_template().await).await
         }
+    }
+
+    /// The name of the template database that holds this binary's
+    /// migrations: `vcon_tpl_` and a hash of the migrations, so a build
+    /// with other migrations makes its own. The first test that finds it
+    /// missing on this server makes it: it migrates a test database of its
+    /// own, which a killed run leaves to the sweep, and renames it, holding
+    /// a lock file in the servers' directory so the tests that start
+    /// together wait for the one rather than each make it. Nothing
+    /// connects to it after (connections are refused), since a database
+    /// with a session cannot be copied.
+    async fn migrated_template() -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        MIGRATIONS.hash(&mut hasher);
+        let name = format!("vcon_tpl_{:016x}", hasher.finish());
+        let lock = std::fs::File::create(super::super::live::dir().join(format!("{name}.lock")))
+            .expect("the template's lock file");
+        lock.lock().expect("the template's lock");
+        let (_dir, admin) = as_user("vcon_tester");
+        let connected = connect(&admin, Purpose::Connect)
+            .await
+            .expect("the tester connects");
+        let tester = &connected.client;
+        let found = value(
+            tester,
+            &format!("SELECT count(*) FROM pg_database WHERE datname = '{name}'"),
+        )
+        .await;
+        if found == "0" {
+            let building = Db::fresh().await;
+            building.migrate().await;
+            // migrate's session has ended at this end; the server may still
+            // be closing it, and a database with a session cannot be renamed.
+            let closed = crate::live_deadline::poll_async(
+                crate::live_deadline::LIVE_DEADLINE,
+                std::time::Duration::from_millis(20),
+                || async {
+                    value(
+                        tester,
+                        &format!(
+                            "SELECT count(*) FROM pg_stat_activity WHERE datname = '{}'",
+                            building.name
+                        ),
+                    )
+                    .await
+                        == "0"
+                },
+            )
+            .await;
+            assert!(closed, "migrate's session to the template ends");
+            tester
+                .batch_execute(&format!(
+                    "ALTER DATABASE {} RENAME TO {name}; \
+                     ALTER DATABASE {name} WITH ALLOW_CONNECTIONS false",
+                    building.name
+                ))
+                .await
+                .expect("the migrated database becomes the template");
+        }
+        name
     }
 
     /// How long the drop of a test's database may take before the test
