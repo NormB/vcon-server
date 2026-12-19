@@ -285,8 +285,9 @@ says which they are.
 - **`backup` and `export parquet` take a bare directory name:** made in
   the directory the command runs in.
 - **A warning before a key expires:** once a day in the log, and
-  `vcon_keys_expiring_soon` in `GET /metrics`; 14 days before in 0.6.1,
-  and from 0.6.2 `keys.expiry_warning_days` days before, 31 by default.
+  `vcon_keys_expiring_soon` in `GET /metrics`. Release 0.6.1 warns 14 days
+  before; on `main` the period is the setting `keys.expiry_warning_days`,
+  31 days by default.
 
 ## Install
 
