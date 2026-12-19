@@ -38,8 +38,7 @@ const MINUTE: i64 = 60 * 1_000_000_000;
 pub const DEFAULT_EXPIRY_WARNING_DAYS: u32 = 31;
 
 /// The most days `keys.expiry_warning_days` may be: a key lives at most
-/// 365 days, the longest life of a key, so a longer period would warn of
-/// no more keys.
+/// 365 days, so a longer period would warn of no more keys.
 pub const MAX_EXPIRY_WARNING_DAYS: u32 = MAX_DAYS;
 
 /// What the maker of a key asked for its expiry.
