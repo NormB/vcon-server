@@ -32,8 +32,11 @@ still have under way for an hour, and one server at a time holds the
 purge sweep and the pack run under a lease timed by the database's
 clock. CI runs two server processes on one database on PostgreSQL 18.
 
-Left: a command that moves a data directory's tenants into PostgreSQL and
-back; and tests in CI that cut the
+`catalog move --to postgres` (since 0.6.1) moves a data directory's
+tenants into PostgreSQL, and `catalog move --to local` (from 0.6.2) moves
+them back; a tenant with packed versions does not move.
+
+Left: moving packed versions; and tests in CI that cut the
 connection to PostgreSQL at each step of a write and fail over from a
 primary to a standby, with every acknowledged write read back once.
 
@@ -44,6 +47,9 @@ Evidence:
   [ci.yml](https://github.com/NormB/vcon-server/blob/main/.github/workflows/ci.yml)
 - test `a_second_server_on_another_host_serves_the_database_beside_the_first` in
   [serve.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/serve.rs)
+- [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)
+  and the tests in
+  [catalog_move.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/catalog_move.rs)
 - the rule for writes under way in
   [pending.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/store/pending.rs)
 - test `a_postgres_catalog_with_s3_objects_conforms` in
