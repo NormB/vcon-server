@@ -252,6 +252,102 @@ above. To check it against the console, open the vCon there, choose
 **Reveal parties**, and run the command again: one more line appears, with
 the id of the key you signed in with.
 
+## Verify an audit log
+
+`vcon-server audit verify` (from 0.6.2) checks a log end to end: each
+record against its leaf, each place against the one before it, and each
+signed checkpoint against the records it covers. It names the first record
+that breaks the log and exits 1. Wait for the server's first checkpoint of
+the tenant's log, and keep a copy of the checkpoints and of the keys that
+sign them, as an auditor would, outside the server:
+
+```sh
+for _ in $(seq 60); do
+  curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit/checkpoints" -H "Authorization: Bearer $AUDITOR" > checkpoints.jsonl
+  [ -s checkpoints.jsonl ] && break
+  sleep 5
+done
+curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit/checkpoint-keys" -H "Authorization: Bearer $AUDITOR" > keys.jsonl
+jq -c '{alg}' keys.jsonl
+```
+
+```text
+{"alg":"ed25519"}
+```
+
+Check the live log on the host, beside the server (from 0.6.2). `break` is
+`null` when the log holds; `verified_to` is the place the last checkpoint
+covers, and `unsigned_tail` counts the records after it, which no
+checkpoint covers yet:
+
+```sh
+sudo -u vcon vcon-server audit verify --tenant "$TENANT" --config $CONFIG \
+  | jq -c '{signed: (.checkpoints > 0), break}'
+```
+
+```text
+{"signed":true,"break":null}
+```
+
+An export checks the same way anywhere, with no configuration, data
+directory or key (from 0.6.2). `--checkpoints` and `--keys` are the copies
+above, and `--witness` names a copy of checkpoints kept from an earlier
+read: the log's root at each of its places must be the same, so a log
+rewritten and signed again by someone who holds the signing key is found.
+Export after the copy of the checkpoints, so the export holds every record
+they cover:
+
+```sh
+sudo -u vcon vcon-server audit export --tenant "$TENANT" --config $CONFIG > copy.jsonl
+vcon-server audit verify --tenant "$TENANT" --log copy.jsonl \
+  --checkpoints checkpoints.jsonl --keys keys.jsonl --witness checkpoints.jsonl \
+  | jq -c '{signed: (.checkpoints > 0), break}'
+```
+
+```text
+{"signed":true,"break":null}
+```
+
+Change one record of the copy, and the check names it (from 0.6.2):
+
+```sh
+jq -c 'if .n == 1 then .status = 500 else . end' copy.jsonl > changed.jsonl
+vcon-server audit verify --tenant "$TENANT" --log changed.jsonl \
+  --checkpoints checkpoints.jsonl --keys keys.jsonl > report.json || echo "exit $?"
+jq -c '.break | {kind, n}' report.json
+```
+
+```text
+vcon-server: the audit log breaks at place 1, record <seq>: leaf; see its report
+exit 1
+{"kind":"leaf","n":1}
+```
+
+`kind` says how the log breaks:
+
+| `kind` | What it means |
+|---|---|
+| `leaf` | the record's members do not give its stored `leaf`: the record was changed |
+| `gap` | a place is missing or repeated: a record was removed, added or moved |
+| `order` | a `seq` does not rise with the place |
+| `root` | a checkpoint's root is not the root of the records it covers: a record was changed with its leaf made again |
+| `prev` | a checkpoint does not name the checkpoint before it: a checkpoint was removed |
+| `signature` | a checkpoint's signature does not verify |
+| `untrusted-key` | a checkpoint is signed by a key the log did not publish, or one `--trusted-key` does not name |
+| `wrong-log` | a checkpoint is of another log |
+| `truncated` | a checkpoint covers records the log no longer holds |
+| `witness-ahead` | a kept copy covers records the log no longer holds |
+| `witness-differs` | a kept copy's root is not the log's root at its place |
+| `count` | a counted record's `count` is not the count the record that closes it holds |
+| `legacy` | the records from before the hash tree are not the ones the checkpoints count |
+
+`n` is the place of the record, or of the checkpoint, that breaks, and
+`seq` that record's `seq` when the log holds one there. A `clock-back`
+warning names a record whose time is more than five minutes before the one
+before it, as two servers' clocks can be; it does not break the log.
+`--trusted-key <hex>`, the `public` of a key line, may be given more than
+once: then a checkpoint signed by any other key breaks the log.
+
 ## When a step fails
 
 - **A `curl` error, or `401` or `503` where this page shows another
@@ -274,13 +370,20 @@ the id of the key you signed in with.
 - **`audit export` stops with `the output could not be written: Broken pipe`:**
   the command it was piped to, such as `head`, stopped reading. The log is
   unchanged.
+- **`checkpoints.jsonl` stays empty:** the server has not yet made a
+  checkpoint of the log; it makes one `audit.checkpoint_interval` after it
+  starts (60 seconds unless configured) and then each interval in which
+  the log has new records.
+- **`audit verify --log` breaks as `truncated` on an export you did not
+  change:** the export was taken before the copy of the checkpoints, so
+  they cover records it does not hold. Export again.
 
 ## Clean up
 
 Delete the files, and revoke the two keys this page made:
 
 ```sh
-rm audit.vcon audit.jsonl
+rm audit.vcon audit.jsonl checkpoints.jsonl keys.jsonl copy.jsonl changed.jsonl report.json
 sudo -u vcon vcon-server key revoke "$AUDITOR_ID" --config $CONFIG
 sudo -u vcon vcon-server key revoke "$WORKER_ID" --config $CONFIG
 curl -sS -o /dev/null -w '%{http_code}\n' --cacert /usr/local/share/vcon-server/ca.pem "$URL/audit" -H "Authorization: Bearer $AUDITOR"

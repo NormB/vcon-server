@@ -18,8 +18,8 @@ use vcon_server::{config, envelope, runtime, serve};
 #[command(name = "vcon-server", version)]
 struct Cli {
     /// The server configuration file, before or after the subcommand. Every
-    /// command but mcp and tui reads it; mcp and tui read a client file,
-    /// named with --client.
+    /// command but mcp, tui and audit verify --log reads it; mcp and tui read
+    /// a client file, named with --client.
     #[arg(long, global = true, value_name = "FILE")]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -448,6 +448,11 @@ enum AuditCommand {
         #[arg(long)]
         since: Option<i64>,
     },
+    /// Checks an audit log end to end against its leaves and signed
+    /// checkpoints, and names the first record that breaks it; exits 1 when
+    /// one does. Reads the live log beside a running server, or, with
+    /// --log, an export in files, with no configuration.
+    Verify(VerifyArgs),
     /// Lists what a restore from an earlier backup undid in a tenant: the
     /// erasures, deletions and key revocations made after the backup that
     /// the restored data is missing, and the exports made since. Reads an
@@ -476,6 +481,35 @@ enum AuditCommand {
         #[arg(long, requires = "apply")]
         erase_shared: bool,
     },
+}
+
+/// What `audit verify` reads.
+#[derive(Args)]
+struct VerifyArgs {
+    /// The tenant whose log to check.
+    #[arg(long, required_unless_present = "admin", conflicts_with = "admin")]
+    tenant: Option<String>,
+    /// Check the admin log.
+    #[arg(long)]
+    admin: bool,
+    /// An export of the log, from audit export, to check in place of the
+    /// live log.
+    #[arg(long, value_name = "FILE")]
+    log: Option<PathBuf>,
+    /// The log's checkpoints, as GET /audit/checkpoints serves them.
+    #[arg(long, value_name = "FILE", requires = "log", requires = "keys")]
+    checkpoints: Option<PathBuf>,
+    /// The keys that sign them, as GET /audit/checkpoint-keys serves them.
+    #[arg(long, value_name = "FILE", requires = "checkpoints")]
+    keys: Option<PathBuf>,
+    /// Checkpoint lines kept outside the server; the log's root at each
+    /// one's place must be its root. May be given more than once.
+    #[arg(long, value_name = "FILE")]
+    witness: Vec<PathBuf>,
+    /// A public key, in hex, that may sign the checkpoints; with one or
+    /// more, a checkpoint signed by any other key breaks the log.
+    #[arg(long, value_name = "HEX")]
+    trusted_key: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -510,10 +544,11 @@ fn usage_error(root: &mut clap::Command, path: &[&str], kind: ErrorKind, message
     command.error(kind, message).exit()
 }
 
-/// The command line, and the file its command reads; or, for a command
+/// The command line, and the file its command reads, None for `audit
+/// verify --log`, which reads only the files it names; or, for a command
 /// line that does not parse, the exit after clap's message or the one
 /// [`cli_files`] gives.
-fn parse() -> (Command, Chosen) {
+fn parse() -> (Command, Option<Chosen>) {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -542,12 +577,24 @@ fn parse() -> (Command, Chosen) {
     if let Some(why) = cli_files::repeated_config(&args) {
         usage_error(&mut root, &path, ErrorKind::ArgumentConflict, why);
     }
+    if let Command::Audit(AuditCommand::Verify(VerifyArgs { log: Some(_), .. })) = &cli.command {
+        if cli.config.is_some() {
+            usage_error(
+                &mut root,
+                &path,
+                ErrorKind::ArgumentConflict,
+                "`vcon-server audit verify --log` reads only the files it names: drop --config"
+                    .to_owned(),
+            );
+        }
+        return (cli.command, None);
+    }
     let client = match &cli.command {
         Command::Mcp(c) | Command::Tui(c) => c.client.clone(),
         _ => None,
     };
     match cli_files::choose(&path, cli.config, client) {
-        Ok(chosen) => (cli.command, chosen),
+        Ok(chosen) => (cli.command, Some(chosen)),
         Err(why) => usage_error(&mut root, &path, ErrorKind::MissingRequiredArgument, why),
     }
 }
@@ -555,6 +602,11 @@ fn parse() -> (Command, Chosen) {
 fn run() -> ExitCode {
     // Parsing touches no secret, and `--help` must work anywhere.
     let (command, file) = parse();
+    // `audit verify --log` reads files that hold no key, token or vCon
+    // content, so an auditor runs it anywhere, with no memory lock allowed.
+    let Some(file) = file else {
+        return verify_files(command);
+    };
     // Before any thread starts, so no thread has made an arena of its own:
     // each arena reserves 64 MiB that the memory lock below counts.
     let _ = runtime::limit_malloc_arenas_unless_set();
@@ -625,6 +677,9 @@ fn run() -> ExitCode {
             log: tenant.map_or(Log::Admin, Log::Tenant),
             since,
         },
+        Command::Audit(AuditCommand::Verify(args)) => {
+            commands::Command::AuditVerify(verify_request(args))
+        }
         Command::Audit(AuditCommand::ErasuresMissing {
             tenant,
             log,
@@ -646,6 +701,42 @@ fn run() -> ExitCode {
         Err(e) => return fail(format!("configuration: {e}")),
     };
     match commands::run(&config, &command, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// What `audit verify` checks.
+fn verify_request(args: VerifyArgs) -> commands::audit_verify::Request {
+    let VerifyArgs {
+        tenant,
+        admin: _,
+        log,
+        checkpoints,
+        keys,
+        witness,
+        trusted_key,
+    } = args;
+    commands::audit_verify::Request {
+        log: tenant.map_or(Log::Admin, Log::Tenant),
+        files: log.map(|log| commands::audit_verify::Files {
+            log,
+            checkpoints,
+            keys,
+        }),
+        witnesses: witness,
+        trusted: trusted_key,
+    }
+}
+
+/// `vcon-server audit verify --log`: checks the files it names, with no
+/// configuration, data directory or key.
+fn verify_files(command: Command) -> ExitCode {
+    let Command::Audit(AuditCommand::Verify(args)) = command else {
+        unreachable!("only audit verify --log reads no configuration")
+    };
+    let request = verify_request(args);
+    match commands::audit_verify::files(&request, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
     }

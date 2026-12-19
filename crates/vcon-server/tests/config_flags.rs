@@ -168,6 +168,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
     &["membership", "grant"],
     &["membership", "revoke"],
     &["audit", "export"],
+    &["audit", "verify"],
     &["audit", "erasures-missing"],
     &["rekey", "tenant"],
     &["rekey", "master"],
@@ -201,6 +202,7 @@ server_command!(user_deactivate: ["user", "deactivate"] ["u1"]);
 server_command!(membership_grant: ["membership", "grant"] ["u1", "--operator"]);
 server_command!(membership_revoke: ["membership", "revoke"] ["u1", "--operator"]);
 server_command!(audit_export: ["audit", "export"] ["--admin"]);
+server_command!(audit_verify: ["audit", "verify"] ["--admin"]);
 server_command!(audit_erasures_missing: ["audit", "erasures-missing"] ["--tenant", "t1", "--log", "log.jsonl"]);
 server_command!(rekey_tenant: ["rekey", "tenant"] ["t1"]);
 server_command!(rekey_master: ["rekey", "master"] ["--new-master", "new.key"]);
@@ -354,6 +356,38 @@ fn refused_with(args: &[&str], wanted: &str) {
         args.join(" ")
     );
     assert!(err.contains(wanted), "the refusal says {wanted:?}: {err}");
+}
+
+#[test]
+fn audit_verify_of_an_export_reads_no_configuration() {
+    let out = run(&["audit", "verify", "--admin", "--log", "missing.jsonl"]);
+    let err = stderr(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "it runs, and fails on the file: {err}"
+    );
+    assert!(
+        err.starts_with("vcon-server: missing.jsonl is not an audit export: "),
+        "it read the export and no configuration: {err}"
+    );
+}
+
+#[test]
+fn audit_verify_of_an_export_refuses_config() {
+    for args in [
+        &[
+            "audit", "verify", "--admin", "--log", "a.jsonl", "--config", MISSING,
+        ][..],
+        &[
+            "--config", MISSING, "audit", "verify", "--admin", "--log", "a.jsonl",
+        ][..],
+    ] {
+        refused_with(
+            args,
+            "`vcon-server audit verify --log` reads only the files it names: drop --config",
+        );
+    }
 }
 
 #[test]
