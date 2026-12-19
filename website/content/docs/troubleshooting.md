@@ -32,8 +32,9 @@ fails. This page gathers them, and says where to look first.
 - **The data itself.** `vcon-server check`, run with the server stopped,
   opens every stored version and reports each problem. See
   [operations](@/docs/operations.md#checking-the-data).
-- **A key about to expire.** Since 0.6.1 the server warns 14 days before.
-  See [operations](@/docs/operations.md#key-expiry). With 0.6.0, list the
+- **A key about to expire.** Since 0.6.1 the server warns before it: 14
+  days before in 0.6.1; from 0.6.2 `keys.expiry_warning_days` days before,
+  31 by default. See [operations](@/docs/operations.md#key-expiry). With 0.6.0, list the
   keys (`vcon-server key list`) and read each one's `expires_at`.
 
 ## Each page's own list

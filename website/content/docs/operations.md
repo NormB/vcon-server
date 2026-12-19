@@ -416,8 +416,19 @@ stops storing. That includes the keys of
 [getting started](@/docs/getting-started.md#make-the-first-tenant-and-its-keys), the
 operator key and the monitor's.
 
-Since 0.6.1 (0.6.0 does not warn), the server warns from 14 days before a
-key's expiry, in two ways, until the key expires or is revoked:
+Since 0.6.1 (0.6.0 does not warn), the server warns from a set number of
+days before a key's expiry, in two ways, until the key expires or is
+revoked. Release 0.6.1 warns 14 days before; from 0.6.2 the period is the
+setting `keys.expiry_warning_days` in `[keys]`, from 1 to 365 days, 31 by
+default (see [configuration](@/docs/configuration.md#keys)). Release 0.6.1
+refuses to start with that key in its configuration.
+
+```toml
+[keys]
+expiry_warning_days = 45
+```
+
+The two ways:
 
 - At its start and then once a day it logs one warning line for each such
   key, with the key's id, its tenant (empty for an operator key) and the
@@ -435,8 +446,8 @@ key's expiry, in two ways, until the key expires or is revoked:
 To replace a key, make a new one with the same tenant and scopes, give it to
 whoever uses the old one, then revoke the old one.
 [Replace a key without a gap](@/docs/rotate-keys.md#replace-a-key-without-a-gap)
-shows the steps, and how to list the keys that expire within 14 days. A key cannot be
-extended: its expiry is fixed when it is made.
+shows the steps, and how to list the keys that expire within the warning
+period. A key cannot be extended: its expiry is fixed when it is made.
 
 ## Open tenants and their keys
 

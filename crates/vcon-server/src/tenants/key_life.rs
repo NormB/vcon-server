@@ -32,9 +32,15 @@ const DAY: i64 = 86_400 * SECOND;
 /// The nanoseconds in a minute: the resolution of a last-used time.
 const MINUTE: i64 = 60 * 1_000_000_000;
 
-/// How many days before its expiry a key is counted as expiring soon:
+/// How many days before its expiry a key is counted as expiring soon
+/// unless the configuration says otherwise (`keys.expiry_warning_days`):
 /// `GET /metrics` counts it and the server logs a warning that names it.
-pub const EXPIRY_WARNING_DAYS: u32 = 14;
+pub const DEFAULT_EXPIRY_WARNING_DAYS: u32 = 31;
+
+/// The most days `keys.expiry_warning_days` may be: a key lives at most
+/// 365 days, the longest life of a key, so a longer period would warn of
+/// no more keys.
+pub const MAX_EXPIRY_WARNING_DAYS: u32 = MAX_DAYS;
 
 /// What the maker of a key asked for its expiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,12 +116,16 @@ pub(crate) fn expired(expires_at: Option<i64>, now: i64) -> bool {
     expires_at.is_some_and(|at| now >= at)
 }
 
-/// Whether a key expires within [`EXPIRY_WARNING_DAYS`] of `now` and is
-/// still taken: not revoked, and not expired yet. A key with no expiry
-/// never does.
+/// Whether a key expires within `days` days of `now` and is still taken:
+/// not revoked, and not expired yet. A key with no expiry never does.
 #[must_use]
-pub(crate) fn expiring_soon(expires_at: Option<i64>, revoked_at: Option<i64>, now: i64) -> bool {
-    let warn = i64::from(EXPIRY_WARNING_DAYS) * DAY;
+pub(crate) fn expiring_soon(
+    expires_at: Option<i64>,
+    revoked_at: Option<i64>,
+    now: i64,
+    days: u32,
+) -> bool {
+    let warn = i64::from(days) * DAY;
     revoked_at.is_none() && expires_at.is_some_and(|at| now < at && at.saturating_sub(now) <= warn)
 }
 
@@ -148,7 +158,22 @@ impl Tenants {
         self.no_expiry.store(allowed, Ordering::Relaxed);
     }
 
-    /// The keys that expire within [`EXPIRY_WARNING_DAYS`] by the
+    /// How many days before its expiry a key is warned of and counted
+    /// (`keys.expiry_warning_days`): [`DEFAULT_EXPIRY_WARNING_DAYS`] until
+    /// [`Tenants::set_expiry_warning_days`] says otherwise.
+    #[must_use]
+    pub fn expiry_warning_days(&self) -> u32 {
+        self.expiry_warning_days.load(Ordering::Relaxed)
+    }
+
+    /// Sets how many days before its expiry a key is warned of and
+    /// counted, as the configuration says (`keys.expiry_warning_days`,
+    /// which it checks to be from 1 to [`MAX_EXPIRY_WARNING_DAYS`]).
+    pub fn set_expiry_warning_days(&self, days: u32) {
+        self.expiry_warning_days.store(days, Ordering::Relaxed);
+    }
+
+    /// The keys that expire within [`Tenants::expiry_warning_days`] by the
     /// registry's clock, which wrote their expiry, and are still taken:
     /// every tenant's and the operator keys, soonest first.
     ///
@@ -158,10 +183,11 @@ impl Tenants {
     pub fn keys_expiring_soon(&self) -> Result<Vec<crate::backend::KeyRow>, TenantError> {
         let mut tx = self.registry.snapshot()?;
         let now = self.now_in(tx.as_mut())?;
+        let days = self.expiry_warning_days();
         let mut soon: Vec<_> = tx
             .keys(None)?
             .into_iter()
-            .filter(|k| expiring_soon(k.expires_at, k.revoked_at, now))
+            .filter(|k| expiring_soon(k.expires_at, k.revoked_at, now, days))
             .collect();
         soon.sort_by_key(|k| (k.expires_at, k.id.0));
         Ok(soon)
@@ -1092,30 +1118,96 @@ mod tests {
     // What must work: the warning before a key expires.
 
     #[test]
+    fn the_warning_period_is_31_days_unless_configured() {
+        assert_eq!(
+            DEFAULT_EXPIRY_WARNING_DAYS, 31,
+            "keys.expiry_warning_days is 31 by default"
+        );
+        assert_eq!(
+            fixture().tenants.expiry_warning_days(),
+            DEFAULT_EXPIRY_WARNING_DAYS,
+            "a registry opened warns at the default until the configuration says otherwise"
+        );
+    }
+
+    #[test]
     fn a_key_expires_soon_within_the_warning_days_until_its_expiry() {
-        let at = 100 * DAY;
-        let warn = i64::from(EXPIRY_WARNING_DAYS) * DAY;
-        assert!(
-            expiring_soon(Some(at), None, at - warn),
-            "the first instant of the warning"
+        let at = 400 * DAY;
+        for days in [1, DEFAULT_EXPIRY_WARNING_DAYS, 45, MAX_EXPIRY_WARNING_DAYS] {
+            let warn = i64::from(days) * DAY;
+            assert!(
+                expiring_soon(Some(at), None, at - warn, days),
+                "{days} days: the first instant of the warning, exactly at the threshold"
+            );
+            assert!(
+                !expiring_soon(Some(at), None, at - warn - 1, days),
+                "{days} days: one nanosecond before it"
+            );
+            assert!(
+                expiring_soon(Some(at), None, at - 1, days),
+                "{days} days: the last instant before the expiry"
+            );
+            assert!(
+                !expiring_soon(Some(at), None, at, days),
+                "{days} days: expired: refused, not expiring"
+            );
+            assert!(
+                !expiring_soon(Some(at), Some(0), at - 1, days),
+                "{days} days: a revoked key is not taken"
+            );
+            assert!(
+                !expiring_soon(None, None, i64::MAX, days),
+                "{days} days: a key with no expiry"
+            );
+        }
+    }
+
+    #[test]
+    fn the_configured_days_choose_the_keys_warned_of_and_the_gauge() {
+        let f = fixture();
+        let t = tenant(&f);
+        for days in [31, 32, 45, 46] {
+            f.tenants
+                .create_key_for(
+                    Actor::Cli,
+                    Some(t),
+                    vcon_scopes(),
+                    &format!("d{days}"),
+                    KeyLife::Days(days),
+                )
+                .expect("made");
+        }
+        let warned = || -> (Vec<String>, u64) {
+            let listed = f
+                .tenants
+                .keys_expiring_soon()
+                .expect("read")
+                .into_iter()
+                .map(|k| k.label)
+                .collect();
+            let gauge = f.tenants.purges().expect("read").keys_expiring_soon;
+            (listed, gauge)
+        };
+        assert_eq!(
+            warned(),
+            (vec!["d31".to_owned()], 1),
+            "by default the key expiring exactly 31 days on warns and the one a day later does not"
         );
-        assert!(
-            !expiring_soon(Some(at), None, at - warn - 1),
-            "one nanosecond before it"
+        f.tenants.set_expiry_warning_days(45);
+        assert_eq!(
+            warned(),
+            (
+                vec!["d31".to_owned(), "d32".to_owned(), "d45".to_owned()],
+                3
+            ),
+            "at 45 days the key expiring exactly 45 days on warns and is counted; the one at 46 is not"
         );
-        assert!(
-            expiring_soon(Some(at), None, at - 1),
-            "the last instant before the expiry"
+        f.tenants.set_expiry_warning_days(14);
+        assert_eq!(
+            warned(),
+            (Vec::new(), 0),
+            "at 14 days none of the keys warns and the gauge is 0"
         );
-        assert!(
-            !expiring_soon(Some(at), None, at),
-            "expired: refused, not expiring"
-        );
-        assert!(
-            !expiring_soon(Some(at), Some(0), at - 1),
-            "a revoked key is not taken"
-        );
-        assert!(!expiring_soon(None, None, i64::MAX), "a key with no expiry");
     }
 
     #[test]
@@ -1127,9 +1219,9 @@ mod tests {
                 .create_key_for(Actor::Cli, Some(t), vcon_scopes(), label, life)
                 .expect("made")
         };
-        let late = make("late", KeyLife::Days(EXPIRY_WARNING_DAYS));
+        let late = make("late", KeyLife::Days(DEFAULT_EXPIRY_WARNING_DAYS));
         let _soon = make("soon", KeyLife::Days(1));
-        let far = make("far", KeyLife::Days(EXPIRY_WARNING_DAYS + 1));
+        let far = make("far", KeyLife::Days(DEFAULT_EXPIRY_WARNING_DAYS + 1));
         let _never = make("never", KeyLife::Never);
         let revoked = make("revoked", KeyLife::Days(2));
         f.tenants

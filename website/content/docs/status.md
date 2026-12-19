@@ -646,9 +646,11 @@ directory under `clients/` needs a row.
 - **`backup` and `export parquet` take a bare directory name**, since
   release 0.6.1, such as `backup-1`, made in the directory the command runs
   in.
-- **A warning 14 days before a key expires**, since release 0.6.1: the
+- **A warning before a key expires**, since release 0.6.1: the
   server logs each such key once a day, and `GET /metrics` counts them in
-  `vcon_keys_expiring_soon`. See [key expiry](@/docs/operations.md#key-expiry).
+  `vcon_keys_expiring_soon`. Release 0.6.1 warns 14 days before; from
+  0.6.2 the period is `keys.expiry_warning_days`, 31 days by default. See
+  [key expiry](@/docs/operations.md#key-expiry).
 
 ## The PostgreSQL catalog preview
 
@@ -760,6 +762,10 @@ release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
   (from 0.6.2): the registry and every tenant, copied into an empty data
   directory and compared before the bucket prefix's claim moves to it. See
   [move them back](@/docs/postgres-catalog.md#move-them-back).
+- **The key expiry warning period is configurable** (from 0.6.2):
+  `keys.expiry_warning_days`, from 1 to 365 days, 31 by default, where
+  0.6.1 warns 14 days before. See
+  [key expiry](@/docs/operations.md#key-expiry).
 
 ## Being built
 

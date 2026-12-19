@@ -120,12 +120,15 @@ and exits 0.
 A client keeps working while its key is replaced, when the new key exists
 before the old one goes. A key is due for it before it
 [expires](@/docs/operations.md#key-expiry); these are the keys that expire
-within 14 days. Since 0.6.1 the server also warns of them, once a day in
-its log and as `vcon_keys_expiring_soon` on `GET /metrics`; 0.6.0 does not
-warn:
+within the warning period: 14 days in release 0.6.1, and from 0.6.2
+`keys.expiry_warning_days`, 31 days by default. Since 0.6.1 the server
+also warns of them, once a day in its log and as `vcon_keys_expiring_soon`
+on `GET /metrics`; 0.6.0 does not warn. Set `DAYS` to the period your
+server uses, here the default from 0.6.2:
 
 ```sh
-SOON=$(date -u -d '+14 days' +%Y-%m-%dT%H:%M:%SZ)
+DAYS=31
+SOON=$(date -u -d "+$DAYS days" +%Y-%m-%dT%H:%M:%SZ)
 sudo -u vcon vcon-server key list --config $CONFIG \
   | jq -c --arg soon "$SOON" 'select(.revoked_at == null and .expires_at != null and .expires_at < $soon) | {id, label, expires_at}'
 ```

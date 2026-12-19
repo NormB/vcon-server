@@ -290,9 +290,12 @@ recorder-1 <expiry>
 monitor <expiry>
 ```
 
-Since 0.6.1, from 14 days before a key expires, the server logs a warning
-that names it once a day, and `GET /metrics` counts it in
-`vcon_keys_expiring_soon`. Release 0.6.0 does not warn: list the keys with
+Since 0.6.1, from a set number of days before a key expires, the server
+logs a warning that names it once a day, and `GET /metrics` counts it in
+`vcon_keys_expiring_soon`. Release 0.6.1 warns 14 days before; from 0.6.2
+the period is the setting
+[`keys.expiry_warning_days`](@/docs/configuration.md), 31 days by default.
+Release 0.6.0 does not warn: list the keys with
 `key list` and watch their `expires_at`.
 [Key expiry](@/docs/operations.md#key-expiry) shows how to replace a key
 before then.

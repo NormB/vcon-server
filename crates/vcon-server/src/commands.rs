@@ -698,6 +698,7 @@ fn run_on(
         other => CommandError::Open(other),
     })?;
     tenants.allow_no_expiry(config.keys_no_expiry);
+    tenants.set_expiry_warning_days(config.keys_expiry_warning_days);
     let who = Actor::Cli;
     match command {
         Command::TenantCreate { name, retention } => {
