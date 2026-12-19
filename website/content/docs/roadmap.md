@@ -119,13 +119,19 @@ release 1.0, the first stable release.
 
 ## Planned, with no target month
 
-- **A PostgreSQL catalog, the rest of it:** a command that moves a data
-  directory's tenants into PostgreSQL and back. From 0.4.6 on, a server
-  keeps the registry and the catalogs in PostgreSQL, as a preview behind the `postgres` cargo feature, which the
-  release build names (see
+- **A PostgreSQL catalog out of preview.** From 0.4.6 on, a server keeps
+  the registry and the catalogs in PostgreSQL, as a preview behind the
+  `postgres` cargo feature, which the release build names (see
   [what is built](@/docs/status.md#the-postgresql-catalog-preview) and
   [the limits of the preview](@/docs/postgres-catalog.md#the-limits-of-the-preview)).
-  Several servers on one database is
+  The command that moves a data directory's tenants into PostgreSQL and
+  back is built:
+  [`catalog move --to postgres`](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)
+  since 0.6.1, and [`catalog move --to local`](@/docs/postgres-catalog.md#move-them-back)
+  from 0.6.2. Left: moving packed versions, which a move refuses today.
+  The catalog stays a preview until packed versions move and the move
+  has served a deployment in use for a week. Several servers on one
+  database is
   [an item of the 1.0 checklist](@/docs/production-checklist.md#several-servers-on-one-postgresql-database).
 
 ## Not planned
