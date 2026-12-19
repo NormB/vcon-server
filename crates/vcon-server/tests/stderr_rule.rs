@@ -270,7 +270,7 @@ fn two_findings_on_two_lines_are_both_named() {
 }
 
 // The one `eprintln!` that `.log_internal_errors(false)` does not reach:
-// tracing-subscriber 0.3.23's fmt layer prints "Unable to format the
+// tracing-subscriber 0.3.24's fmt layer prints "Unable to format the
 // following event" with `eprintln!` when a NEW SPAN's fields fail to
 // format (fmt_layer.rs `on_new_span`), and that panics on a closed stderr.
 // A field fails only through a `Debug` or `Display` impl that returns
