@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 75
+weight = 76
 
 [extra]
 group = "project"
@@ -379,6 +379,7 @@ to one thing the server reads from outside:
 | `config` | any text as the configuration file |
 | `query` | any text as a query string, as `GET /vcons` reads it (names, percent decoding, limit, cursor, time bounds) and as the audit routes read it |
 | `sealed` | any bytes as a sealed vCon or a wrapped key read from disk; none may open |
+| `fleet_inventory` | any bytes as a server's answer to `GET /admin/inventory`, as `vcon-server fleet inventory` reads it; no text it keeps holds a control character or passes 256 bytes |
 | `http_request` | any request to the API, served in-process: token, path, media type, `Content-Length`, `If-Match`, the body and inflation limits, every handler; no answer is 500 or more, and a body over a limit is answered 413 |
 
 A target fails on a panic, on a failed check of what it reads, and on a
@@ -445,15 +446,15 @@ do what the request wants, and the set of scopes they read (`Scopes::of`,
 | Proof | What holds | For |
 | --- | --- | --- |
 | `a_key_never_passes_for_a_scope_it_lacks` | A scope the key's list does not name is refused with `Forbidden` naming that scope, and `tenant_for` gives no tenant. | Every list of 0 to 9 scopes, every scope asked for, a key of any tenant or of the operator. |
-| `no_scope_grants_another` | A key that holds exactly one scope passes for no other. | Every pair of the 8 scopes, either kind of key. |
-| `the_check_passes_only_for_a_held_scope_of_the_keys_kind` | The check passes exactly when the set holds the scope and the scope is of the key's kind: `admin` and `metrics` for the operator's key, the other six for a tenant's. A refusal names the scope asked for. | All 256 values of a set's byte, all 8 scopes, any tenant or none. |
+| `no_scope_grants_another` | A key that holds exactly one scope passes for no other. | Every pair of the 9 scopes, either kind of key. |
+| `the_check_passes_only_for_a_held_scope_of_the_keys_kind` | The check passes exactly when the set holds the scope and the scope is of the key's kind: `admin`, `metrics` and `inventory` for the operator's key, the other six for a tenant's. A refusal names the scope asked for. | All 65536 values of a set's two bytes, all 9 scopes, any tenant or none. |
 | `the_tenant_of_a_request_is_the_keys_own` | `tenant_for` gives a tenant only when the check passes, and then the key's own; an operator's key gets none. | As above. |
-| `a_set_holds_exactly_the_scopes_it_was_made_from` | A set holds a scope exactly when the list it was made from names it, and is empty exactly when the list is. | Every list of 0 to 9 scopes, every scope. |
-| `union_and_subset_add_no_scope` | A union holds a scope only if one side does; a set within another holds no scope the other lacks, and one not within it holds some scope beyond it. | Every pair of the 256 sets, every scope. |
+| `a_set_holds_exactly_the_scopes_it_was_made_from` | A set holds a scope exactly when the list it was made from names it, and is empty exactly when the list is. | Every list of 0 to 10 scopes, every scope. |
+| `union_and_subset_add_no_scope` | A union holds a scope only if one side does; a set within another holds no scope the other lacks, and one not within it holds some scope beyond it. | Every pair of the 65536 sets, every scope. |
 
-These have no bound beyond the types: a set is one byte and there are 8
-scopes, so every value is covered. A list is at most 9 long, one more than
-there are scopes; the unwind bound of 10 is for that list. The other four
+These have no bound beyond the types: a set is two bytes and there are 9
+scopes, so every value is covered. A list is at most 10 long, one more than
+there are scopes; the unwind bound of 11 is for that list. The other four
 read no list and loop over no input; their bound of 18 is past the 16
 bytes of an id, so a loop added to the code later fails the proof.
 

@@ -103,6 +103,11 @@ enum Command {
     /// role that may act as vcon_owner. Runs only while no server does.
     /// `check` migrates nothing.
     Migrate,
+    /// Reads several servers as one fleet, with an `inventory` key for each,
+    /// named in a hosts file. In builds with the cargo feature fleet, as the
+    /// release binaries are.
+    #[command(subcommand)]
+    Fleet(FleetCommand),
     /// Prints the 0.5.0 syntax of the unsigned 0.4.0 vCon in a file, as
     /// Appendix A.1 of the vCon core draft -05 describes. Reads the file
     /// only and changes nothing stored; a signed or an encrypted vCon is
@@ -120,6 +125,38 @@ struct ClientArg {
     /// The client file: the server's URL, the key file and the CA.
     #[arg(long, value_name = "FILE")]
     client: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum FleetCommand {
+    /// Reads `GET /admin/inventory` from every server the hosts file names,
+    /// at most 64 at once and 10 seconds and 1 MiB each, and reports them:
+    /// the servers that share one archive, and what needs attention (keys
+    /// and certificates expiring, catalogs not at their server's schema,
+    /// purges awaiting a key rotation, releases that differ). Exits 1 when a
+    /// server did not answer or anything was found. Reads no server
+    /// configuration file.
+    Inventory {
+        /// The hosts file: a [[server]] table for each server, with its
+        /// name, its operator listener's url, its key_file and its ca.
+        #[arg(long, value_name = "FILE")]
+        hosts: PathBuf,
+        /// Print one JSON document rather than lines of text.
+        #[arg(long)]
+        json: bool,
+        /// Let a server's name resolve to a loopback address, as on one
+        /// test host; refused otherwise.
+        #[arg(long)]
+        allow_loopback: bool,
+        /// Report a listener certificate that expires within this many
+        /// days.
+        #[arg(long, value_name = "DAYS", default_value_t = 30)]
+        tls_days: u32,
+        /// Report purges that have awaited a tenant key's rotation longer
+        /// than this many days.
+        #[arg(long, value_name = "DAYS", default_value_t = 30)]
+        purge_days: u32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -297,7 +334,7 @@ enum KeyCommand {
         tenant: Option<String>,
         /// A scope the key holds. A tenant key: write, read, delete, legal,
         /// audit or tenant_admin; repeat it for each scope. An operator
-        /// key: admin, the default, or metrics, one of them.
+        /// key: admin, the default, metrics or inventory, one of them.
         #[arg(long = "scope")]
         scopes: Vec<String>,
         /// Makes an operator key, holding the admin scope, or the one
@@ -589,6 +626,26 @@ fn parse() -> (Command, Option<Chosen>) {
         }
         return (cli.command, None);
     }
+    // `fleet inventory` reads the hosts file its --hosts names, and neither
+    // the server configuration nor a client file.
+    if let Command::Fleet(FleetCommand::Inventory { hosts, .. }) = &cli.command {
+        if cli.config.is_some() {
+            usage_error(
+                &mut root,
+                &path,
+                ErrorKind::ArgumentConflict,
+                "`vcon-server fleet inventory` reads the hosts file --hosts names, not the \
+                 server configuration file: drop --config"
+                    .to_owned(),
+            );
+        }
+        let chosen = Chosen {
+            file: hosts.clone(),
+            kind: cli_files::Kind::Hosts,
+            warning: None,
+        };
+        return (cli.command, Some(chosen));
+    }
     let client = match &cli.command {
         Command::Mcp(c) | Command::Tui(c) => c.client.clone(),
         _ => None,
@@ -637,6 +694,13 @@ fn run() -> ExitCode {
         Command::Convert { file } => return convert(&config, &file),
         Command::Mcp(_) => return mcp(&config),
         Command::Tui(_) => return tui(&config),
+        Command::Fleet(FleetCommand::Inventory {
+            hosts: _,
+            json,
+            allow_loopback,
+            tls_days,
+            purge_days,
+        }) => return fleet_inventory(&config, json, allow_loopback, tls_days, purge_days),
         Command::Tenant(c) => tenant(c),
         Command::Key(c) => key(c),
         Command::User(c) => user(c),
@@ -948,6 +1012,56 @@ fn tui(config: &Path) -> ExitCode {
 #[cfg(not(feature = "tui"))]
 fn tui(_config: &Path) -> ExitCode {
     fail("this build has no terminal UI: build vcon-server with the cargo feature tui")
+}
+
+/// `vcon-server fleet inventory`: 0 when every server answered and nothing
+/// was found, 1 otherwise.
+#[cfg(feature = "fleet")]
+fn fleet_inventory(
+    hosts: &Path,
+    json: bool,
+    allow_loopback: bool,
+    tls_days: u32,
+    purge_days: u32,
+) -> ExitCode {
+    use vcon_server::fleet::{Fanout, Thresholds};
+    let fanout = Fanout {
+        allow_loopback,
+        ..Fanout::DEFAULT
+    };
+    let thresholds = Thresholds {
+        tls_days,
+        purge_days,
+    };
+    let runtime = match runtime(runtime::FLEET_PULL) {
+        Ok(runtime) => runtime,
+        Err(failed) => return failed,
+    };
+    let pulled = runtime.block_on(vcon_server::fleet::inventory(
+        hosts,
+        fanout,
+        thresholds,
+        json,
+        &mut std::io::stdout().lock(),
+    ));
+    match pulled {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(why) => fail(why),
+    }
+}
+
+/// `vcon-server fleet inventory` in a build without the cargo feature
+/// fleet: says how to get one, and fails.
+#[cfg(not(feature = "fleet"))]
+fn fleet_inventory(
+    _hosts: &Path,
+    _json: bool,
+    _allow_loopback: bool,
+    _tls_days: u32,
+    _purge_days: u32,
+) -> ExitCode {
+    fail("this build has no fleet support: build vcon-server with the cargo feature fleet")
 }
 
 /// Takes SIGINT and SIGTERM from this call on, and gives a future that

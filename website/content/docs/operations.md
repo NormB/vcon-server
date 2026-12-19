@@ -1,7 +1,7 @@
 +++
 title = "Operations"
 description = "Running vcon-server day to day: the data directory, what may run beside the server, the purge sweep, logs, health checks and backups."
-weight = 54
+weight = 55
 
 [extra]
 group = "concepts"
@@ -16,6 +16,8 @@ data_dir/
 │                         nothing)
 ├── lock.commands         shared by commands that run beside the server
 ├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
+├── instance.id           from 0.6.2, with fleet.inventory = true: this
+│                         server's random id, which its inventory reports
 └── tenants/
     └── <tenant id>/
         ├── catalog.sqlite    versions, wrapped data keys, the tenant's audit log
@@ -102,7 +104,8 @@ and a command that runs alone each hold advisory locks there for as long
 as they run. Several servers, each with a data directory of its own,
 share a database; a command that runs alone is refused while any of them
 runs, on any host, as a second process on one host is. The data
-directory then holds its two lock files and nothing else; the registry,
+directory then holds its two lock files and nothing else (and
+`instance.id`, from 0.6.2, with `fleet.inventory = true`); the registry,
 the catalogs and the claim of the bucket prefix are rows of the database.
 
 ## The purge sweep

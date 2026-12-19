@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 73
+weight = 74
 
 [extra]
 group = "project"
@@ -34,6 +34,7 @@ directory under `clients/` needs a row.
 | Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
 | The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/aws_lc.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
+| Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |
@@ -771,6 +772,13 @@ release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
   export in files with no configuration, and names the first record that
   breaks it. See
   [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log).
+- **The inventory of a server, and `fleet inventory`** (from 0.6.2, cargo
+  feature `fleet`, off until the configuration says
+  `fleet.inventory = true`): `GET /admin/inventory` on the operator
+  listener for a key of the new operator scope `inventory`, and
+  `vcon-server fleet inventory`, which reads it from every server a hosts
+  file names and reports what needs attention. See
+  [read several servers as a fleet](@/docs/fleet.md).
 
 ## Being built
 

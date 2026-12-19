@@ -24,6 +24,18 @@ All notable changes to this project are recorded here. The format follows
     leaves, signed checkpoints, kept copies and pinned keys.
   - Do: Keep copies of `GET /audit/checkpoints`; run it with `--witness`.
   - Docs: [Verify an audit log](https://vcon-server.com/docs/read-audit-logs/)
+- **`GET /admin/inventory` reports a server to the operator of several.**
+  - Effect: Release, catalogs, disk, expiring keys and certificates,
+    purges and checkpoints, for a key of the new `inventory` scope; off by
+    default.
+  - Do: Set `fleet.inventory = true`, then
+    `key create --operator --scope inventory`.
+  - Docs: [Read several servers as a fleet](https://vcon-server.com/docs/fleet/)
+- **`vcon-server fleet inventory` reads every server of a hosts file.**
+  - Effect: At most 64 at once; groups servers by archive, reports
+    expiring keys and certificates, pending catalogs and split releases;
+    exits 1 on any.
+  - Docs: [Read several servers as a fleet](https://vcon-server.com/docs/fleet/)
 
 ### Changed
 

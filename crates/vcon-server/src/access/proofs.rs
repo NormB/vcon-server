@@ -5,7 +5,7 @@
 //! (scripts/kani.sh); the development page says what each proves, its
 //! bound, and what none of them covers.
 //!
-//! Every input is quantified in full: all 256 values of a set's byte, every
+//! Every input is quantified in full: all 65536 values of a set's two bytes, every
 //! [`Scope`], a key of a tenant with any id or of the operator. Nothing
 //! under proof loops over input. Each proof still names its unwind bound,
 //! so a loop added to the code later fails the proof at once: [`LIST`] + 1
@@ -23,9 +23,9 @@ const LIST: usize = Scope::ALL.len() + 1;
 const FIXED: u32 = 18;
 
 // The bounds are repeated in the proofs' attributes, which take a literal.
-const _: () = assert!(LIST + 1 == 10 && FIXED == 18, "the attributes' bounds");
+const _: () = assert!(LIST + 1 == 11 && FIXED == 18, "the attributes' bounds");
 
-/// Any set of scopes, as any byte a key's row could hold.
+/// Any set of scopes, as any bits a key's row could hold.
 fn any_scopes() -> Scopes {
     Scopes(kani::any())
 }
@@ -62,7 +62,7 @@ fn names(list: &[Scope], scope: Scope) -> bool {
 /// a key is made from, every scope asked for and every kind of key, a scope
 /// the list does not name is refused, and the refusal names that scope.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(11)]
 fn a_key_never_passes_for_a_scope_it_lacks() {
     let storage: [Scope; LIST] = kani::any();
     let held = any_list(&storage);
@@ -112,7 +112,7 @@ fn no_scope_grants_another() {
 fn the_check_passes_only_for_a_held_scope_of_the_keys_kind() {
     let caller = any_caller();
     let wanted: Scope = kani::any();
-    let of_operator = matches!(wanted, Scope::Admin | Scope::Metrics);
+    let of_operator = matches!(wanted, Scope::Admin | Scope::Metrics | Scope::Inventory);
     match require(&caller, wanted) {
         Ok(()) => {
             assert!(caller.scopes.contains(wanted), "passed, so held");
@@ -159,7 +159,7 @@ fn the_tenant_of_a_request_is_the_keys_own() {
 /// A set made from a list holds exactly the scopes the list names: each
 /// scope has a bit of its own, so no two share one and none is lost.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(11)]
 fn a_set_holds_exactly_the_scopes_it_was_made_from() {
     let storage: [Scope; LIST] = kani::any();
     let held = any_list(&storage);

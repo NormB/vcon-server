@@ -132,8 +132,9 @@ impl Tenants {
         report
     }
 
-    /// The installation's id, made with the first tick.
-    fn deployment(&self) -> Result<[u8; 16], TenantError> {
+    /// The installation's id, made with the first tick, or by the first
+    /// start that serves the inventory: the inventory's `archive_id`.
+    pub(crate) fn deployment(&self) -> Result<[u8; 16], TenantError> {
         let found = self
             .registry
             .snapshot()?

@@ -110,6 +110,57 @@ pub struct Config {
     /// (`recording_law.acknowledged`); false unless configured, and a start
     /// then logs [`crate::recording_law::notice`]. It changes nothing else.
     pub recording_law_acknowledged: bool,
+    /// The `[fleet]` table: what this server tells the operator of several
+    /// servers about itself. Off unless configured.
+    pub fleet: FleetSettings,
+    /// The SHA-256 of the file's bytes, in hex, for a configuration
+    /// [`load`] read from a file; None for one [`parse`] read from text.
+    pub source_sha256: Option<String>,
+}
+
+/// The `[fleet]` table: whether the operator listener serves the
+/// inventory (`fleet.inventory`, false unless configured, and true only in
+/// a build with the cargo feature `fleet`), and the name of the group of
+/// servers the inventory reports this one in (`fleet.group`, none unless
+/// configured).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FleetSettings {
+    /// Whether `GET /admin/inventory` is served.
+    pub inventory: bool,
+    /// The operator's name for the group this server is in.
+    pub group: Option<String>,
+}
+
+/// The longest `fleet.group`, in bytes.
+pub const FLEET_GROUP_MAX: usize = 64;
+
+/// The `[fleet]` table, checked: `inventory = true` needs a build with the
+/// cargo feature `fleet`, and a group is 1 to [`FLEET_GROUP_MAX`] bytes of
+/// ASCII letters, digits, `.`, `_` and `-`, so it names a group and
+/// nothing else.
+fn fleet(raw: RawFleet) -> Result<FleetSettings, ConfigError> {
+    let inventory = raw.inventory.unwrap_or(false);
+    if inventory && !cfg!(feature = "fleet") {
+        return Err(ConfigError(
+            "fleet.inventory: this build has no fleet support: build vcon-server with the \
+             cargo feature fleet, as the release binaries are"
+                .to_owned(),
+        ));
+    }
+    if let Some(group) = &raw.group {
+        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        if group.is_empty() || group.len() > FLEET_GROUP_MAX || !group.chars().all(allowed) {
+            return Err(ConfigError(format!(
+                "fleet.group: {group:?} must be 1 to {FLEET_GROUP_MAX} ASCII letters, digits, \
+                 '.', '_' or '-'"
+            )));
+        }
+    }
+    Ok(FleetSettings {
+        inventory,
+        group: raw.group,
+    })
 }
 
 /// The `[signatures]` table: a JWK Set of public keys
@@ -547,6 +598,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "url_fetch",
     "decryption",
     "recording_law",
+    "fleet",
 ];
 
 /// The top-level keys every configuration file has.
@@ -562,10 +614,14 @@ pub const REQUIRED_SERVER_KEYS: &[&str] = &["listen", "tls", "data_dir", "master
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
-    parse(&text).map_err(|e| {
+    let mut config = parse(&text).map_err(|e| {
         crate::cli_files::wrong_kind(path, &text, crate::cli_files::Kind::Server)
             .map_or(e, ConfigError)
-    })
+    })?;
+    config.source_sha256 = Some(crate::audit::chain::hex(
+        aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes()).as_ref(),
+    ));
+    Ok(config)
 }
 
 /// Reads a configuration from its TOML text.
@@ -674,6 +730,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         url_fetch,
         decryption_key_dir: raw.decryption.key_dir,
         recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
+        fleet: fleet(raw.fleet)?,
+        source_sha256: None,
     })
 }
 
@@ -1535,6 +1593,16 @@ struct Raw {
     decryption: RawDecryption,
     #[serde(default)]
     recording_law: RawRecordingLaw,
+    #[serde(default)]
+    fleet: RawFleet,
+}
+
+/// The `[fleet]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawFleet {
+    inventory: Option<bool>,
+    group: Option<String>,
 }
 
 /// The `[decryption]` table as written.
@@ -1903,6 +1971,10 @@ key_dir = "/etc/vcon-server/decryption"
 [recording_law]
 acknowledged = true
 
+[fleet]
+inventory = false
+group = "eu-west"
+
 [limits]
 body = 10485760
 inflated = 104857600
@@ -2146,6 +2218,11 @@ lock_timeout = 20
                 },
                 decryption_key_dir: Some("/etc/vcon-server/decryption".into()),
                 recording_law_acknowledged: true,
+                fleet: FleetSettings {
+                    inventory: false,
+                    group: Some("eu-west".to_owned()),
+                },
+                source_sha256: None,
             }),
             "every key the file writes is read into its field"
         );
@@ -2850,6 +2927,91 @@ lock_timeout = 20
                 error.0, "audit.anchor.file must be an absolute path",
                 "the refusal"
             );
+        }
+    }
+
+    /// `[fleet]`: whether the inventory is served, and the group named in
+    /// it.
+    mod fleet {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n{table}"))
+        }
+
+        #[test]
+        fn without_the_table_nothing_is_served() {
+            assert_eq!(
+                parse(LEAST).expect("parses").fleet,
+                FleetSettings::default(),
+                "off, and no group"
+            );
+            assert!(
+                !with("[fleet]\n").expect("parses").fleet.inventory,
+                "a table with no key serves no inventory"
+            );
+        }
+
+        #[cfg(feature = "fleet")]
+        #[test]
+        fn inventory_true_serves_it_in_a_fleet_build() {
+            let config =
+                with("[fleet]\ninventory = true\ngroup = \"eu-west.prod_1\"\n").expect("parses");
+            assert!(config.fleet.inventory, "inventory = true is read");
+            assert_eq!(
+                config.fleet.group.as_deref(),
+                Some("eu-west.prod_1"),
+                "the group is read as written"
+            );
+        }
+
+        #[cfg(not(feature = "fleet"))]
+        #[test]
+        fn inventory_true_is_refused_by_a_build_without_fleet() {
+            let error = with("[fleet]\ninventory = true\n").expect_err("no fleet support");
+            assert!(
+                error.0.contains("fleet.inventory") && error.0.contains("cargo feature fleet"),
+                "the refusal names the key and the feature: {error}"
+            );
+            assert!(
+                !with("[fleet]\ninventory = false\n")
+                    .expect("false parses in any build")
+                    .fleet
+                    .inventory,
+                "false is off"
+            );
+        }
+
+        #[test]
+        fn a_group_that_is_empty_long_or_not_a_name_is_refused() {
+            let long = "g".repeat(FLEET_GROUP_MAX + 1);
+            for group in ["", "eu west", "eu/west", "\u{e9}u", long.as_str()] {
+                let error = with(&format!("[fleet]\ngroup = {group:?}\n")).expect_err(group);
+                assert!(
+                    error.0.contains("fleet.group"),
+                    "{group:?}: the refusal names the key: {error}"
+                );
+            }
+            let longest = "g".repeat(FLEET_GROUP_MAX);
+            assert_eq!(
+                with(&format!("[fleet]\ngroup = {longest:?}\n"))
+                    .expect("the longest group parses")
+                    .fleet
+                    .group,
+                Some(longest),
+                "{FLEET_GROUP_MAX} bytes is allowed"
+            );
+        }
+
+        #[test]
+        fn another_key_or_a_wrong_type_is_refused() {
+            for table in [
+                "[fleet]\nreport_url = \"https://center.example.net\"\n",
+                "[fleet]\ninventory = \"yes\"\n",
+                "[fleet]\ngroup = 1\n",
+            ] {
+                assert!(with(table).is_err(), "{table}: refused");
+            }
         }
     }
 
@@ -5111,7 +5273,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 99, "{all:?}");
+            assert_eq!(all.len(), 101, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6139,7 +6301,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 99, "FULL sets 99 keys: {keys:?}");
+            assert_eq!(keys.len(), 101, "FULL sets 101 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

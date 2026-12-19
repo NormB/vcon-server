@@ -1931,6 +1931,98 @@
         }
       }
     },
+    "/admin/inventory": {
+      "get": {
+        "operationId": "inventory",
+        "summary": "The server's inventory, for the operator of several servers",
+        "description": "From 0.6.2, in a build with the cargo feature fleet and only with fleet.inventory = true, on a listener that serves operator keys; elsewhere the path is one no route serves (404 no-route), and no key is read. Needs an operator key with the inventory scope; every other key, admin included, is forbidden. Each answer is counted in the admin log as inventory, one record per key, status and minute. Every value is the server's own claim; it holds no tenant name, key label, token, uuid or vCon content. The blocks read from the registry and the catalogs are read at most once a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The inventory, schema_version 1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inventory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request carries both a key and a session cookie: key-and-session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid bearer key: unauthorized, or key-expired for a key past its expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not hold the inventory scope: forbidden; or this listener does not serve this kind of key: wrong-listener",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The inventory is not served here (a build without the cargo feature fleet, fleet.inventory not true, or the tenant listener): no-route",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The key, or its tenant, is past its rate (limits.rate); the problem's limit member says which, and retry_after_ms when to come back",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until a request would be taken, at least 1",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The registry cannot be read: unavailable; or the answer cannot be counted: audit-failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "openapi",
@@ -8573,6 +8665,866 @@
             }
           }
         }
+      },
+      "Inventory": {
+        "type": "object",
+        "description": "A server's report of itself (schema_version 1). Fields may be added within the version; a reader ignores fields it does not know. Every free text is at most 256 bytes with control characters replaced by U+FFFD.",
+        "properties": {
+          "product": {
+            "type": "string",
+            "enum": [
+              "vcon-server"
+            ]
+          },
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "self_reported": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "identity": {
+            "type": "object",
+            "description": "Who the server is",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "instance_id": {
+                "type": "string",
+                "description": "The server's random id, from instance.id in data_dir"
+              },
+              "archive_id": {
+                "type": "string",
+                "description": "The installation's id, the same for every server on one PostgreSQL database"
+              },
+              "hostname": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The host's name"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "primary"
+                ]
+              },
+              "fleet_group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "fleet.group"
+              }
+            },
+            "required": [
+              "source",
+              "instance_id",
+              "archive_id",
+              "hostname",
+              "role",
+              "fleet_group"
+            ]
+          },
+          "clock": {
+            "type": "object",
+            "description": "The server's clock",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "sent_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it answered"
+              }
+            },
+            "required": [
+              "source",
+              "sent_at"
+            ]
+          },
+          "build": {
+            "type": "object",
+            "description": "What runs",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "version": {
+                "type": "string",
+                "description": "The release"
+              },
+              "commit": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The commit a release binary was built from; null for another build"
+              },
+              "target": {
+                "type": "string",
+                "description": "The processor and the operating system"
+              },
+              "features": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "binary_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "SHA-256 of the running binary's file"
+              },
+              "signature": {
+                "type": "string",
+                "enum": [
+                  "unverified"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "version",
+              "commit",
+              "target",
+              "features",
+              "binary_sha256",
+              "signature"
+            ]
+          },
+          "process": {
+            "type": "object",
+            "description": "The process",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it started"
+              },
+              "uptime_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Seconds since"
+              },
+              "pid": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Its process id"
+              },
+              "memory_locked": {
+                "type": "boolean"
+              },
+              "core_dumps": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "source",
+              "started_at",
+              "uptime_secs",
+              "pid",
+              "memory_locked",
+              "core_dumps"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "description": "The configuration",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "file_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "SHA-256 of the configuration file's bytes"
+              },
+              "tls_profile": {
+                "type": "string",
+                "description": "tls.profile"
+              },
+              "listeners": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "plane": {
+                      "type": "string",
+                      "enum": [
+                        "both",
+                        "tenant",
+                        "operator"
+                      ]
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The address bound"
+                    }
+                  },
+                  "required": [
+                    "plane",
+                    "address"
+                  ]
+                }
+              },
+              "checkpoint_interval_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "audit.checkpoint_interval"
+              },
+              "anchor_file": {
+                "type": "boolean",
+                "description": "Whether audit.anchor.file is set"
+              },
+              "keys_no_expiry": {
+                "type": "boolean",
+                "description": "keys.no_expiry"
+              }
+            },
+            "required": [
+              "source",
+              "file_sha256",
+              "tls_profile",
+              "listeners",
+              "checkpoint_interval_secs",
+              "anchor_file",
+              "keys_no_expiry"
+            ]
+          },
+          "retention": {
+            "type": "object",
+            "description": "The purge sweep's settings",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "retention_default": {
+                "type": "string",
+                "description": "retention_default"
+              },
+              "purge_interval_secs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "purge_interval"
+              }
+            },
+            "required": [
+              "source",
+              "retention_default",
+              "purge_interval_secs"
+            ]
+          },
+          "tls": {
+            "type": "object",
+            "description": "The listeners' certificates, read at start",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "certificates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "plane": {
+                      "type": "string",
+                      "enum": [
+                        "both",
+                        "tenant",
+                        "operator"
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "live",
+                        "unavailable"
+                      ]
+                    },
+                    "not_after": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the certificate stops being valid"
+                    },
+                    "subject_sha256": {
+                      "type": "string",
+                      "description": "SHA-256 of the subject's DER bytes, in hex"
+                    },
+                    "key_algorithm": {
+                      "type": "string",
+                      "description": "rsa, ecdsa-p256, ecdsa-p384, ecdsa-p521, ed25519, ed448, ml-dsa-44, ml-dsa-65, ml-dsa-87, or a dotted object identifier"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Why it could not be read"
+                    }
+                  },
+                  "required": [
+                    "plane",
+                    "source"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "source",
+              "certificates"
+            ]
+          },
+          "catalog": {
+            "type": "object",
+            "description": "The catalogs",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "backend": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "postgres"
+                ]
+              },
+              "schema_version": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The schema the server's catalogs are at"
+              },
+              "tenant_catalogs": {
+                "type": "object",
+                "properties": {
+                  "at_schema_version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "at_schema_version"
+                  },
+                  "older_schema": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "older_schema"
+                  },
+                  "newer_schema": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "newer_schema"
+                  },
+                  "unread": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "unread"
+                  }
+                },
+                "required": [
+                  "at_schema_version",
+                  "older_schema",
+                  "newer_schema",
+                  "unread"
+                ]
+              },
+              "pending_migration": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "source",
+              "backend",
+              "schema_version",
+              "tenant_catalogs",
+              "pending_migration"
+            ]
+          },
+          "tenants": {
+            "type": "object",
+            "description": "The tenants",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tenants"
+              },
+              "unread": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tenants whose catalog could not be read"
+              }
+            },
+            "required": [
+              "source",
+              "count",
+              "unread"
+            ]
+          },
+          "storage": {
+            "type": "object",
+            "description": "Where the data is",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "backend": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "s3",
+                  "parquet"
+                ]
+              },
+              "filesystem": {
+                "type": "object",
+                "description": "The file system of data_dir, read for each answer",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "live",
+                      "unavailable"
+                    ]
+                  },
+                  "total_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Total"
+                  },
+                  "free_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Free to the server"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why it could not be read"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              },
+              "usage": {
+                "type": "object",
+                "properties": {
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "bytes"
+                  },
+                  "versions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "versions"
+                  },
+                  "vcons": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "vcons"
+                  }
+                },
+                "required": [
+                  "bytes",
+                  "versions",
+                  "vcons"
+                ]
+              },
+              "uncounted_tenants": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tenants whose usage is not counted"
+              },
+              "tenants_near_quota": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tenants at 90% or more of a storage quota"
+              }
+            },
+            "required": [
+              "source",
+              "backend",
+              "filesystem",
+              "usage",
+              "uncounted_tenants",
+              "tenants_near_quota"
+            ]
+          },
+          "keys": {
+            "type": "object",
+            "description": "The keys",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "master": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Its id"
+                  },
+                  "backend": {
+                    "type": "string",
+                    "description": "key_wrap.backend"
+                  },
+                  "wraps": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Wraps counted"
+                  },
+                  "past_wrap_warning": {
+                    "type": "boolean"
+                  },
+                  "since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "When its use began"
+                  }
+                },
+                "required": [
+                  "id",
+                  "backend",
+                  "wraps",
+                  "past_wrap_warning",
+                  "since"
+                ]
+              },
+              "tenant_keys": {
+                "type": "object",
+                "properties": {
+                  "past_wrap_warning": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Tenant keys with 2^31 wraps or more"
+                  },
+                  "oldest_rotation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "The oldest last rotation"
+                  }
+                },
+                "required": [
+                  "past_wrap_warning",
+                  "oldest_rotation"
+                ]
+              },
+              "purges_awaiting_rotation": {
+                "type": "object",
+                "properties": {
+                  "purges": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Purges"
+                  },
+                  "tenants": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Tenants"
+                  },
+                  "oldest": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "The oldest"
+                  }
+                },
+                "required": [
+                  "purges",
+                  "tenants",
+                  "oldest"
+                ]
+              },
+              "access": {
+                "type": "object",
+                "properties": {
+                  "expiry_warning_days": {
+                    "type": "object",
+                    "properties": {
+                      "days": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "keys.expiry_warning_days"
+                      },
+                      "configurable": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "days",
+                      "configurable"
+                    ]
+                  },
+                  "expiring_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Keys taken that expire within it"
+                  },
+                  "expiring": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "The key's id"
+                        },
+                        "tenant": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Its tenant; null for an operator key"
+                        },
+                        "expires_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Its expiry"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "tenant",
+                        "expires_at"
+                      ]
+                    }
+                  },
+                  "no_expiry": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Keys taken with no expiry"
+                  },
+                  "taken": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Keys neither revoked nor expired"
+                  }
+                },
+                "required": [
+                  "expiry_warning_days",
+                  "expiring_count",
+                  "expiring",
+                  "no_expiry",
+                  "taken"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "master",
+              "tenant_keys",
+              "purges_awaiting_rotation",
+              "access"
+            ]
+          },
+          "audit": {
+            "type": "object",
+            "description": "The audit chain's heads",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "server_checkpoint": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Its number"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "When it was made"
+                  },
+                  "key_id": {
+                    "type": "string",
+                    "description": "The signing key's id"
+                  },
+                  "payload_sha256": {
+                    "type": "string",
+                    "description": "SHA-256 of its payload"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Its Ed25519 signature, in hex"
+                  }
+                }
+              },
+              "admin_log": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Records covered"
+                  },
+                  "checkpoint_sha256": {
+                    "type": "string",
+                    "description": "SHA-256 of the admin log checkpoint's payload"
+                  }
+                }
+              },
+              "anchor_file": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "source",
+              "server_checkpoint",
+              "admin_log",
+              "anchor_file"
+            ]
+          },
+          "backup": {
+            "type": "object",
+            "description": "The last backup",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "cached"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "read_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the reading was made"
+              },
+              "last_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The newest backup the admin log records as done"
+              }
+            },
+            "required": [
+              "source",
+              "last_at"
+            ]
+          }
+        },
+        "required": [
+          "product",
+          "schema_version",
+          "self_reported",
+          "identity",
+          "clock",
+          "build",
+          "process",
+          "config",
+          "retention",
+          "tls",
+          "catalog",
+          "tenants",
+          "storage",
+          "keys",
+          "audit",
+          "backup"
+        ]
       }
     }
   }

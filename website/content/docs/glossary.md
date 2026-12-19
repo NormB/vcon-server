@@ -1,7 +1,7 @@
 +++
 title = "Glossary"
 description = "The words these pages use with a meaning of their own: tenant, the two kinds of key, scope, role, operator, version, warning, hold and more, each with the page that says the rest."
-weight = 71
+weight = 72
 
 [extra]
 group = "reference"

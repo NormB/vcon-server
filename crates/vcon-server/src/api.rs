@@ -43,6 +43,7 @@ use vcon::read::{Inspection, Rejection};
 mod consent_routes;
 mod csp_report;
 mod erase_routes;
+mod inventory_route;
 mod listen;
 mod metrics_route;
 pub(crate) mod purpose;
@@ -102,6 +103,11 @@ pub struct App {
     /// The private keys the encrypted vCons of some tenants are opened
     /// with, so the vCon inside is checked (`[decryption]`).
     pub decryption: crate::decryption::Keys,
+    /// The server's inventory, on a listener that serves operator keys of
+    /// a server whose configuration says `fleet.inventory = true`; None
+    /// elsewhere, where `GET /admin/inventory` is a path no route serves.
+    #[cfg(feature = "fleet")]
+    pub inventory: Option<Arc<crate::inventory::Inventory>>,
 }
 
 /// The routes, served from `app`.
@@ -120,6 +126,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/vcons/{uuid}/erase-party", post(erase_routes::erase_party))
         .route("/health", get(health))
         .route("/metrics", get(metrics_route::metrics))
+        .route("/admin/inventory", get(inventory_route::inventory))
         .route("/key", get(key_info))
         .route("/audit", get(audit_read))
         .route("/audit/checkpoints", get(tenant_checkpoints_read))
@@ -3544,6 +3551,13 @@ pub(crate) mod tests {
                 decryption: decryption
                     .map(|key| crate::decryption::Keys::with(tenant, key))
                     .unwrap_or_default(),
+                // Served where operator keys are, as serve.rs serves it.
+                #[cfg(feature = "fleet")]
+                inventory: (plane != Plane::Tenant).then(|| {
+                    Arc::new(crate::inventory::Inventory::new(
+                        crate::inventory::sample_facts(dir.path()),
+                    ))
+                }),
             });
             let certificate = certificate();
             let tls = tls_config(&certificate.cert, &certificate.key).expect("tls");

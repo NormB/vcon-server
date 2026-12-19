@@ -1,7 +1,7 @@
 +++
 title = "Assurance case"
 description = "Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered."
-weight = 52
+weight = 53
 
 [extra]
 group = "concepts"

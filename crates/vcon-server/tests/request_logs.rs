@@ -106,6 +106,8 @@ async fn each_request_is_logged_by_its_route_template_and_no_id() {
             vcon_server::tls::Profile::Hybrid,
         )
         .expect("a client"),
+        #[cfg(feature = "fleet")]
+        inventory: None,
     });
 
     let made =

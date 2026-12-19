@@ -56,6 +56,7 @@ const POLICY: &[(&str, &str, Needs)] = &[
     ),
     ("GET", "/health", Needs::AnyKey),
     ("GET", "/metrics", Needs::Scope(Scope::Metrics)),
+    ("GET", "/admin/inventory", Needs::Scope(Scope::Inventory)),
     ("GET", "/openapi.json", Needs::AnyKey),
     ("POST", "/mcp", Needs::AnyKey),
     ("GET", "/key", Needs::AnyKey),
@@ -185,10 +186,12 @@ fn path(template: &str) -> String {
         .replace("{other}", "nothing")
 }
 
-/// A key holding exactly `scopes`: an operator key for admin or metrics,
-/// and a key of the server's tenant for any other set.
+/// A key holding exactly `scopes`: an operator key for admin, metrics or
+/// inventory, and a key of the server's tenant for any other set.
 fn key(s: &Server, scopes: Scopes) -> String {
-    let operator = scopes.contains(Scope::Admin) || scopes.contains(Scope::Metrics);
+    let operator = [Scope::Admin, Scope::Metrics, Scope::Inventory]
+        .into_iter()
+        .any(|scope| scopes.contains(scope));
     let tenant = (!operator).then_some(s.tenant);
     s.tenants
         .create_key(Actor::Cli, tenant, scopes, "policy")
@@ -213,6 +216,11 @@ async fn held_to_the_table(scopes: Scopes, who: &str) {
     let s = server().await;
     let token = key(&s, scopes);
     for (method, template, needs) in policy() {
+        // A build without the cargo feature fleet serves no inventory: the
+        // path is one no route serves (inventory_route.rs).
+        if template == "/admin/inventory" && !cfg!(feature = "fleet") {
+            continue;
+        }
         let answer = status(&s, method, template, Some(&token)).await;
         if needs == Needs::Session {
             assert_eq!(answer, 401, "{who}: {method} {template} takes no key");
@@ -293,6 +301,13 @@ async fn a_metrics_key_reaches_the_metrics_route_alone() {
     held_to_the_table(Scopes::of(&[Scope::Metrics]), "metrics").await;
 }
 
+/// A fleet's key reaches `GET /admin/inventory` and is refused every
+/// other route that needs a scope.
+#[tokio::test]
+async fn an_inventory_key_reaches_the_inventory_route_alone() {
+    held_to_the_table(Scopes::of(&[Scope::Inventory]), "inventory").await;
+}
+
 #[tokio::test]
 async fn two_roles_reach_the_routes_of_either() {
     for (one, other) in [
@@ -329,9 +344,9 @@ fn each_route_that_needs_a_scope_is_reached_by_one_role() {
             .filter(|role| reaches(role.scopes(), needs))
             .collect();
         match needs {
-            // A scraper is no user: metrics is a key's scope, which no
-            // role gives.
-            Needs::Scope(Scope::Metrics) => {
+            // A scraper and a fleet are no users: metrics and inventory
+            // are keys' scopes, which no role gives.
+            Needs::Scope(Scope::Metrics | Scope::Inventory) => {
                 assert_eq!(roles.len(), 0, "{method} {route}: {roles:?}");
             }
             Needs::Scope(_) => assert_eq!(roles.len(), 1, "{method} {route}: {roles:?}"),

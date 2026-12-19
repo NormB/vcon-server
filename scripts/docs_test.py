@@ -412,6 +412,7 @@ HOWTO = (
     "search-text.md",
     "tui.md",
     "operator-listener.md",
+    "fleet.md",
     "users-and-memberships.md",
     "roles-and-scopes.md",
     "tenant-administration.md",

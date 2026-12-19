@@ -1,7 +1,7 @@
 +++
 title = "Recording and data-protection law"
 description = "What the law asks of whoever records conversations and keeps them: the questions an operator must answer, the recording and data-protection rules of each jurisdiction with their sources, the sector rules, and which features of vcon-server relate to each duty. Not legal advice."
-weight = 59
+weight = 60
 
 [extra]
 group = "concepts"
