@@ -48,7 +48,7 @@ Evidence:
 - test `a_second_server_on_another_host_serves_the_database_beside_the_first` in
   [serve.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/serve.rs)
 - [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)
-  and the tests in
+- test `a_deployment_moves_into_postgres_and_back_whole` in
   [catalog_move.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/tests/catalog_move.rs)
 - the rule for writes under way in
   [pending.rs](https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/store/pending.rs)
