@@ -150,6 +150,11 @@
       "required": "no",
       "type": "integer"
     },
+    "keys.expiry_warning_days": {
+      "default": "`31`",
+      "required": "no",
+      "type": "integer"
+    },
     "keys.no_expiry": {
       "default": "`true`",
       "required": "no",

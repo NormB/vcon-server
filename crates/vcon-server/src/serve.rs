@@ -315,6 +315,9 @@ fn open_on(
 /// tenant's log.
 fn examine_at_start(tenants: &Tenants, config: &Config) -> Result<(), ServeError> {
     tenants.set_start_parallel(config.key_wrap.start_parallel);
+    // Set before the key expiry warning job's first run and the first
+    // reading of `GET /metrics`.
+    tenants.set_expiry_warning_days(config.keys_expiry_warning_days);
     // Set before the key check, which opens every tenant's Store: with
     // max_open_tenants each open past it closes the least recently used.
     tenants.set_cache_bounds(config.key_wrap.cache_bounds());
@@ -1202,9 +1205,10 @@ fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
 const KEY_EXPIRY_CHECK: Duration = Duration::from_secs(86_400);
 
 /// Logs a warning for each key, not revoked, that expires within
-/// [`EXPIRY_WARNING_DAYS`](crate::tenants::EXPIRY_WARNING_DAYS): its id, its
-/// tenant (none for an operator key) and its expiry. A key's label is not
-/// logged, since its maker chose its words.
+/// `keys.expiry_warning_days`
+/// ([`Tenants::expiry_warning_days`](crate::tenants::Tenants::expiry_warning_days)):
+/// its id, its tenant (none for an operator key) and its expiry. A key's
+/// label is not logged, since its maker chose its words.
 fn warn_of_expiring_keys(tenants: &Tenants) {
     match tenants.keys_expiring_soon() {
         Ok(keys) => {
@@ -1568,6 +1572,7 @@ mod tests {
             operator: None,
             public_origin: None,
             keys_no_expiry: false,
+            keys_expiry_warning_days: 45,
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
@@ -1589,6 +1594,11 @@ mod tests {
             started.start_parallel(),
             3,
             "key_wrap.start_parallel reaches the start's key check"
+        );
+        assert_eq!(
+            started.expiry_warning_days(),
+            45,
+            "keys.expiry_warning_days reaches the registry before the warning job and the gauge read it"
         );
         drop(started);
         let mut bounded = config.clone();

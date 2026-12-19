@@ -62,6 +62,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `purge_interval` | Seconds between purge sweeps | `3600` (1 hour) |
 | `rotation_warn` | Seconds the oldest work may wait for key rotation before a warning is logged | `2592000` (30 days) |
 | `keys.no_expiry` | Whether a key may be made with no expiry (`"no_expiry": true`, or `key create --no-expiry`). With `false`, such a request is refused with [`bad-expiry`](@/problems/bad-expiry.md), and every new key expires within 365 days. Keys made earlier are not changed | `true` |
+| `keys.expiry_warning_days` | From 0.6.2: how many days before its expiry a key, not revoked, is warned of once a day in the log and counted in `vcon_keys_expiring_soon` (see [key expiry](@/docs/operations.md#key-expiry)), from 1 to 365; any other value is refused at start and by `check`. Release 0.6.1 warns 14 days before and refuses this key | `31` |
 | `key_wrap.backend` | The backend that holds the root key. This release has one, `file`: the master key file `master_key`. Any other name is refused at start, and a key backend's name says it is not in this release | `file` |
 | `key_wrap.start_parallel` | How many tenant keys a start unwraps at once, from 1 to 64 | `8` |
 | `key_wrap.idle_close_after` | Seconds, from 1 to 31536000, after which a tenant's Store that no request used is closed and its keys dropped; the next request opens it again; see [bound the open tenants](@/docs/bound-open-tenants.md) | none: a Store stays open |
