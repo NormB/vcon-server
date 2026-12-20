@@ -67,7 +67,7 @@ mod users;
 pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
 pub use cache::CacheBounds;
 pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExamination, Unexamined};
-pub use key_life::{EXPIRY_WARNING_DAYS, KeyLife};
+pub use key_life::{DEFAULT_EXPIRY_WARNING_DAYS, KeyLife, MAX_EXPIRY_WARNING_DAYS};
 pub use keys::{KeyInfo, NewKey};
 pub use rekey::rekey_master;
 pub(crate) use rekey::{MasterStep, Moved, rekey_root};
@@ -565,6 +565,9 @@ pub struct Tenants {
     clock: Arc<dyn Clock>,
     /// Whether a key may be made with no expiry (`keys.no_expiry`).
     no_expiry: std::sync::atomic::AtomicBool,
+    /// How many days before its expiry a key is warned of and counted
+    /// (`keys.expiry_warning_days`).
+    expiry_warning_days: std::sync::atomic::AtomicU32,
     /// How many tenant keys `key_order` unwraps at once
     /// (`key_wrap.start_parallel`).
     start_parallel: std::sync::atomic::AtomicUsize,
@@ -777,6 +780,9 @@ impl Tenants {
             fs,
             clock,
             no_expiry: std::sync::atomic::AtomicBool::new(true),
+            expiry_warning_days: std::sync::atomic::AtomicU32::new(
+                key_life::DEFAULT_EXPIRY_WARNING_DAYS,
+            ),
             start_parallel: std::sync::atomic::AtomicUsize::new(8),
             bounds: Mutex::new(CacheBounds::default()),
             limits: std::sync::OnceLock::new(),

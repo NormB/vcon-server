@@ -11,7 +11,7 @@
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::chain::{Frontier, Hash, Log, Record, leaf_hash, legacy_digest};
+use super::chain::{Frontier, Hash, LegacyDigest, Log, Record, leaf_hash};
 use super::checkpoint::{ED25519_ALG, Payload, verify_signature};
 
 /// A record of the chain with its place, seq and stored leaf.
@@ -52,22 +52,6 @@ pub struct Start {
     pub frontier: Frontier,
     /// The hash of that checkpoint's payload.
     pub prev: Hash,
-}
-
-/// What to check.
-#[derive(Debug, Clone, Copy)]
-pub struct Input<'a> {
-    pub log: Log,
-    /// The chain's records, in the order the log holds them.
-    pub entries: &'a [Entry<'a>],
-    pub checkpoints: &'a [Signed],
-    pub keys: &'a [Key],
-    /// When given, only these public keys may sign.
-    pub trusted: Option<&'a [[u8; 32]]>,
-    pub witnesses: &'a [Witness],
-    /// The records before the chain, in seq order.
-    pub legacy: &'a [Record<'a>],
-    pub from: Option<&'a Start>,
 }
 
 /// The kinds of break.
@@ -158,6 +142,34 @@ pub struct Report {
     pub broken: Option<Break>,
 }
 
+/// What a check reads besides the log's records.
+#[derive(Debug, Clone, Copy)]
+pub struct Setup<'a> {
+    pub log: Log,
+    pub checkpoints: &'a [Signed],
+    pub keys: &'a [Key],
+    /// When given, only these public keys may sign.
+    pub trusted: Option<&'a [[u8; 32]]>,
+    pub witnesses: &'a [Witness],
+    pub from: Option<&'a Start>,
+}
+
+/// What to check: a log held whole.
+#[derive(Debug, Clone, Copy)]
+pub struct Input<'a> {
+    pub log: Log,
+    /// The chain's records, in the order the log holds them.
+    pub entries: &'a [Entry<'a>],
+    pub checkpoints: &'a [Signed],
+    pub keys: &'a [Key],
+    /// When given, only these public keys may sign.
+    pub trusted: Option<&'a [[u8; 32]]>,
+    pub witnesses: &'a [Witness],
+    /// The records before the chain, in seq order.
+    pub legacy: &'a [Record<'a>],
+    pub from: Option<&'a Start>,
+}
+
 /// How far a record's time may be before the one before it without a
 /// warning.
 pub const CLOCK_BACK: time::Duration = time::Duration::minutes(5);
@@ -167,34 +179,61 @@ pub const CLOCK_BACK: time::Duration = time::Duration::minutes(5);
 /// covers, then what lies past the log's end. The check stops at the
 /// first break.
 pub fn verify(input: &Input<'_>) -> Report {
-    let mut check = Check::new(input);
-    check.run();
-    check.report
+    let mut check = Verifier::new(Setup {
+        log: input.log,
+        checkpoints: input.checkpoints,
+        keys: input.keys,
+        trusted: input.trusted,
+        witnesses: input.witnesses,
+        from: input.from,
+    });
+    for record in input.legacy {
+        check.legacy(record);
+    }
+    for entry in input.entries {
+        if check.is_broken() {
+            break;
+        }
+        check.entry(entry);
+    }
+    check.finish()
 }
 
-/// The state of one check.
-struct Check<'i, 'a> {
-    input: &'i Input<'a>,
+/// A check of a log read one record at a time, oldest first, as
+/// [`verify`] checks a log held whole: the records from before the chain
+/// first, then the chain's. Nothing of a record is kept but what the
+/// checks after it need, so a log of any length is checked in little
+/// memory.
+#[derive(Debug)]
+pub struct Verifier<'a> {
+    setup: Setup<'a>,
     frontier: Frontier,
     prev: Hash,
-    checkpoints: Vec<&'i Signed>,
+    checkpoints: Vec<&'a Signed>,
     next_checkpoint: usize,
     witnesses: Vec<Witness>,
     next_witness: usize,
+    /// Whether the checkpoints and witnesses at the start were checked:
+    /// at the first record of the chain, or at the end of a log with none.
+    started: bool,
     /// The counted records seen, by place: their count, and whether a
     /// close was seen.
     counts: std::collections::BTreeMap<u64, (i64, bool)>,
     last_seq: Option<i64>,
     last_at: Option<OffsetDateTime>,
-    legacy_checked: bool,
-    /// The legacy digest of the first checkpoint, once checked.
-    legacy_digest: Hash,
+    /// The records before the chain, hashed as they come.
+    legacy: Option<LegacyDigest>,
+    legacy_count: u64,
+    /// The digest of the records before the chain, once a checkpoint
+    /// needed it.
+    legacy_digest: Option<Hash>,
     report: Report,
 }
 
-impl<'i, 'a> Check<'i, 'a> {
-    fn new(input: &'i Input<'a>) -> Self {
-        let (frontier, prev) = match input.from {
+impl<'a> Verifier<'a> {
+    /// A check of `setup.log` that has read no record yet.
+    pub fn new(setup: Setup<'a>) -> Self {
+        let (frontier, prev) = match setup.from {
             Some(start) => (start.frontier.clone(), start.prev),
             None => (Frontier::new(), [0; 32]),
         };
@@ -202,79 +241,114 @@ impl<'i, 'a> Check<'i, 'a> {
         // From a start, the checkpoint there is the one already trusted;
         // from the first record, a checkpoint of no records is checked.
         let after_start = |n: u64| {
-            if input.from.is_some() {
+            if setup.from.is_some() {
                 n > start
             } else {
                 n >= start
             }
         };
-        let mut checkpoints: Vec<&Signed> = input
+        let mut checkpoints: Vec<&Signed> = setup
             .checkpoints
             .iter()
             .filter(|c| after_start(c.payload.n))
             .collect();
         checkpoints.sort_by_key(|c| c.payload.n);
         checkpoints.dedup_by(|a, b| a == b);
-        let mut witnesses: Vec<Witness> = input
+        let mut witnesses: Vec<Witness> = setup
             .witnesses
             .iter()
             .filter(|w| w.n >= start)
             .copied()
             .collect();
         witnesses.sort_by_key(|w| w.n);
-        Check {
-            input,
-            frontier,
+        Verifier {
+            setup,
             prev,
             checkpoints,
             next_checkpoint: 0,
             witnesses,
             next_witness: 0,
+            started: false,
             counts: std::collections::BTreeMap::new(),
             last_seq: None,
             last_at: None,
-            legacy_checked: false,
-            legacy_digest: [0; 32],
+            legacy: Some(LegacyDigest::new(setup.log)),
+            legacy_count: 0,
+            legacy_digest: None,
             report: Report {
-                legacy: input.legacy.len() as u64,
+                verified_to: start,
                 ..Report::default()
             },
+            frontier,
         }
-        .with_verified_start()
     }
 
-    fn with_verified_start(mut self) -> Self {
-        self.report.verified_to = self.frontier.n();
-        self
+    /// Whether a break was found: what is read after it is not checked.
+    pub fn is_broken(&self) -> bool {
+        self.report.broken.is_some()
     }
 
-    fn run(&mut self) {
-        if self.at_place().is_err() {
-            return self.finish();
+    /// Reads a record from before the chain. Each comes before the
+    /// chain's first record, as a log holds them; one after it breaks as
+    /// [`BreakKind::Legacy`].
+    pub fn legacy(&mut self, record: &Record<'_>) {
+        if self.is_broken() {
+            return;
         }
-        for entry in self.input.entries {
-            if self.entry(entry).is_err() || self.at_place().is_err() {
-                return self.finish();
+        match (&mut self.legacy, self.started) {
+            (Some(digest), false) => {
+                digest.push(record);
+                self.legacy_count += 1;
+            }
+            _ => {
+                let n = self.frontier.n();
+                self.broke(BreakKind::Legacy, n, None);
             }
         }
-        let end = self.frontier.n();
-        if let Some(c) = self.checkpoints.get(self.next_checkpoint) {
-            let n = c.payload.n;
-            self.broke(BreakKind::Truncated, n, None);
-        } else if let Some(w) = self.witnesses.get(self.next_witness) {
-            let n = w.n;
-            debug_assert!(
-                n > end,
-                "a witness at or before the end was checked at its place"
-            );
-            self.broke(BreakKind::WitnessAhead, n, None);
-        }
-        self.finish();
     }
 
-    fn finish(&mut self) {
+    /// Reads the chain's next record and checks it, and every checkpoint
+    /// and witness at the place it reaches.
+    pub fn entry(&mut self, entry: &Entry<'_>) {
+        if self.is_broken() || self.start().is_err() {
+            return;
+        }
+        if self.record(entry).is_ok() {
+            let _ = self.at_place();
+        }
+    }
+
+    /// The report, once every record was read: a checkpoint or witness
+    /// past the log's end breaks it.
+    pub fn finish(mut self) -> Report {
+        if !self.is_broken() && self.start().is_ok() {
+            let end = self.frontier.n();
+            if let Some(c) = self.checkpoints.get(self.next_checkpoint) {
+                let n = c.payload.n;
+                self.broke(BreakKind::Truncated, n, None);
+            } else if let Some(w) = self.witnesses.get(self.next_witness) {
+                let n = w.n;
+                debug_assert!(
+                    n > end,
+                    "a witness at or before the end was checked at its place"
+                );
+                self.broke(BreakKind::WitnessAhead, n, None);
+            }
+        }
+        self.report.legacy = self.legacy_count;
         self.report.open_counts = self.counts.values().filter(|(_, closed)| !closed).count() as u64;
         self.report.unsigned_tail = self.frontier.n() - self.report.verified_to;
+        self.report
+    }
+
+    /// Checks, once, what lies at the start: every record from before
+    /// the chain has been read by then.
+    fn start(&mut self) -> Result<(), ()> {
+        if self.started {
+            return Ok(());
+        }
+        self.started = true;
+        self.at_place()
     }
 
     fn broke(&mut self, kind: BreakKind, n: u64, seq: Option<i64>) {
@@ -282,14 +356,14 @@ impl<'i, 'a> Check<'i, 'a> {
     }
 
     /// Checks one record, and adds its leaf.
-    fn entry(&mut self, entry: &Entry<'_>) -> Result<(), ()> {
+    fn record(&mut self, entry: &Entry<'_>) -> Result<(), ()> {
         let expected = self.frontier.n();
         let seq = Some(entry.seq);
         if entry.n != expected {
             self.broke(BreakKind::Gap, expected, seq);
             return Err(());
         }
-        if leaf_hash(self.input.log, entry.n, &entry.record) != entry.leaf {
+        if leaf_hash(self.setup.log, entry.n, &entry.record) != entry.leaf {
             self.broke(BreakKind::Leaf, entry.n, seq);
             return Err(());
         }
@@ -310,7 +384,7 @@ impl<'i, 'a> Check<'i, 'a> {
         if let Some(of) = entry.record.closes {
             // A record before the check's start is not seen, so its close
             // cannot be checked here.
-            let start = self.input.from.map_or(0, |s| s.frontier.n());
+            let start = self.setup.from.map_or(0, |s| s.frontier.n());
             if of >= start {
                 match self.counts.get_mut(&of) {
                     Some((count, closed)) if *count == entry.record.count && !*closed => {
@@ -354,7 +428,7 @@ impl<'i, 'a> Check<'i, 'a> {
 
     fn checkpoint(&mut self, signed: &Signed) -> Result<(), ()> {
         let p = &signed.payload;
-        let kind = if p.log != self.input.log {
+        let kind = if p.log != self.setup.log {
             Some(BreakKind::WrongLog)
         } else if p.root != self.frontier.root() {
             Some(BreakKind::Root)
@@ -380,11 +454,11 @@ impl<'i, 'a> Check<'i, 'a> {
     /// The break of a checkpoint's signature, if it has one.
     fn signature(&self, signed: &Signed) -> Option<BreakKind> {
         let p = &signed.payload;
-        let Some(key) = self.input.keys.iter().find(|k| k.key_id == p.key_id) else {
+        let Some(key) = self.setup.keys.iter().find(|k| k.key_id == p.key_id) else {
             return Some(BreakKind::UntrustedKey);
         };
         if self
-            .input
+            .setup
             .trusted
             .is_some_and(|trusted| !trusted.contains(&key.public))
         {
@@ -399,25 +473,23 @@ impl<'i, 'a> Check<'i, 'a> {
 
     /// Whether the checkpoint's legacy fields are those of the records
     /// before the chain. Each checkpoint carries the same fields, so the
-    /// digest is computed once.
+    /// digest is made once.
     fn legacy_holds(&mut self, p: &Payload) -> bool {
-        let records = self.input.legacy;
-        if p.legacy_count != records.len() as u64 {
+        if p.legacy_count != self.legacy_count {
             return false;
         }
-        if !self.legacy_checked {
-            let expected = if records.is_empty() {
-                [0; 32]
-            } else {
-                legacy_digest(self.input.log, records)
-            };
-            if p.legacy_digest != expected {
-                return false;
+        let digest = match (self.legacy_digest, self.legacy.take()) {
+            (Some(digest), _) => digest,
+            (None, digest) => {
+                let made = match digest {
+                    Some(digest) if digest.count() > 0 => digest.finish(),
+                    _ => [0; 32],
+                };
+                self.legacy_digest = Some(made);
+                made
             }
-            self.legacy_checked = true;
-            self.legacy_digest = p.legacy_digest;
-        }
-        p.legacy_digest == self.legacy_digest
+        };
+        p.legacy_digest == digest
     }
 }
 

@@ -56,7 +56,8 @@ What is different in 0.6.1:
 - **The server warns of each key that expires within 14 days**, once a
   day in its log, and `GET /metrics` gives their number as
   `vcon_keys_expiring_soon` (see
-  [key expiry](@/docs/operations.md#key-expiry)).
+  [key expiry](@/docs/operations.md#key-expiry)). From 0.6.2 the period
+  is `keys.expiry_warning_days`, 31 days by default.
 - **A path no route serves, a method its route does not take and
   `POST /vcons/search` while search is off are answered with a problem
   document**: [`no-route`](@/problems/no-route.md) and
