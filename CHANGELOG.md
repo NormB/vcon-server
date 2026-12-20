@@ -19,6 +19,11 @@ All notable changes to this project are recorded here. The format follows
     expiring within that many days, 1 to 365; start and `check` refuse
     others.
   - Docs: [Key expiry](https://vcon-server.com/docs/operations/#key-expiry)
+- **`audit verify` checks an audit log and names its first broken record.**
+  - Effect: A tenant's or the admin log, live or exported, against its
+    leaves, signed checkpoints, kept copies and pinned keys.
+  - Do: Keep copies of `GET /audit/checkpoints`; run it with `--witness`.
+  - Docs: [Verify an audit log](https://vcon-server.com/docs/read-audit-logs/)
 
 ### Changed
 
