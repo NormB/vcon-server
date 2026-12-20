@@ -164,6 +164,83 @@
         }
       }
     },
+    "vcon-server audit verify": {
+      "arguments": [],
+      "flags": {
+        "--admin": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--checkpoints": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--keys": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--log": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--tenant": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TENANT>",
+          "values": null
+        },
+        "--trusted-key": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<HEX>",
+          "values": null
+        },
+        "--witness": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        }
+      }
+    },
     "vcon-server backup": {
       "arguments": [
         {

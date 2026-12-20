@@ -62,7 +62,8 @@ The other pages link here for these and do not repeat them.
   [`catalog move --to postgres`](#move-the-data-directory-s-catalogs-into-postgresql)
   moves a data directory's catalogs into an empty database, and the
   bucket prefix's claim with them; `catalog move --to local` (from 0.6.2)
-  moves them back (see [move them back](#move-them-back)). Setting
+  moves them back (see [move them back](#move-them-back)). A tenant with
+  packed versions does not move either way. Setting
   `catalog.backend` to `"postgres"` alone moves nothing: the server then
   serves the database, which has no tenant, and the data directory's
   claim keeps it from the deployment's prefix.

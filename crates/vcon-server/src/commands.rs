@@ -127,6 +127,9 @@ pub enum Command {
         log: Log,
         since: Option<i64>,
     },
+    /// Checks an audit log against its leaves and signed checkpoints, and
+    /// names the first record that breaks it.
+    AuditVerify(audit_verify::Request),
     /// Reports what a restore from an earlier backup undid in a tenant, from
     /// an export of its log taken before the restore, and with `apply` runs
     /// the missing erasures again. Runs only while no server does.
@@ -211,6 +214,7 @@ impl Command {
             Command::MembershipGrant { .. } => Work::MembershipGrant,
             Command::MembershipRevoke { .. } => Work::MembershipRevoke,
             Command::AuditExport { .. } => Work::AuditExport,
+            Command::AuditVerify(_) => Work::AuditVerify,
             Command::AuditErasuresMissing(_) => Work::AuditErasuresMissing,
             Command::RekeyTenant { .. } => Work::RekeyTenant,
             Command::RekeyMaster { .. } => Work::RekeyMaster,
@@ -296,6 +300,16 @@ pub enum CommandError {
     Convert(vcon::migrate::MigrateError),
     /// `catalog move` refused, or stopped, and why.
     CatalogMove(String),
+    /// `audit verify` found the log broken; its report says where.
+    AuditBroken(crate::audit::verify::Break),
+    /// A file `audit verify` reads is not `what`.
+    VerifyFile {
+        path: std::path::PathBuf,
+        what: &'static str,
+        why: String,
+    },
+    /// `audit verify` was asked for what it cannot check, and why.
+    AuditVerify(String),
 }
 
 impl fmt::Display for CommandError {
@@ -316,6 +330,19 @@ impl fmt::Display for CommandError {
             }
             CommandError::WrongDatabaseKey => f.write_str(crate::tenants::WRONG_DATABASE_KEY),
             CommandError::CatalogMove(why) => f.write_str(why),
+            CommandError::AuditBroken(broken) => write!(
+                f,
+                "the audit log breaks at place {}{}: {}; see its report",
+                broken.n,
+                broken
+                    .seq
+                    .map_or_else(String::new, |seq| format!(", record {seq}")),
+                broken.kind.as_str()
+            ),
+            CommandError::VerifyFile { path, what, why } => {
+                write!(f, "{} is not {what}: {why}", path.display())
+            }
+            CommandError::AuditVerify(why) => f.write_str(why),
             CommandError::BadPeriod(text) => write!(
                 f,
                 "{text:?} is not a period such as 7y, 18m or 90d (or, for set-retention, default)"
@@ -597,6 +624,13 @@ pub(crate) fn updated_now(vcon: &[u8], now: time::OffsetDateTime) -> Vec<u8> {
 }
 
 pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<(), CommandError> {
+    // An export in files is checked with no data directory, key or
+    // catalog.
+    if let Command::AuditVerify(request) = command
+        && request.files.is_some()
+    {
+        return audit_verify::files(request, out);
+    }
     let sharing = command.work().sharing();
     let _lock = datadir::lock(&config.data_dir, sharing).map_err(CommandError::DataDir)?;
     let master = Key::load_master(&config.master_key).map_err(CommandError::MasterKey)?;
@@ -698,6 +732,7 @@ fn run_on(
         other => CommandError::Open(other),
     })?;
     tenants.allow_no_expiry(config.keys_no_expiry);
+    tenants.set_expiry_warning_days(config.keys_expiry_warning_days);
     let who = Actor::Cli;
     match command {
         Command::TenantCreate { name, retention } => {
@@ -888,6 +923,7 @@ fn run_on(
         Command::AuditErasuresMissing(request) => {
             restore::erasures_missing(config, &tenants, request, out)
         }
+        Command::AuditVerify(request) => audit_verify::live(&tenants, request, out),
         #[cfg(feature = "s3")]
         Command::StorageMoveObjects => match bucket {
             Some(s3) => move_objects(config, &tenants, &s3, out),
@@ -1484,6 +1520,7 @@ fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandErr
     writeln!(out, "{value}").map_err(CommandError::Output)
 }
 
+pub mod audit_verify;
 pub(crate) mod catalog_move;
 pub mod recheck;
 pub mod restore;
@@ -3375,6 +3412,11 @@ mod tests {
             CommandError::VconFile { .. } => "the vCon file /srv/old.vcon cannot be read",
             CommandError::Convert(_) => "the vCon is not converted: a vCon in the signed form",
             CommandError::CatalogMove(_) => "the database is not empty",
+            CommandError::AuditBroken(_) => "breaks at place 3, record 9: leaf; see its report",
+            CommandError::VerifyFile { .. } => {
+                "/srv/keys.jsonl is not checkpoint key lines: line 2"
+            }
+            CommandError::AuditVerify(_) => "--trusted-key xyz is not a public key",
             CommandError::Backup(e) => match e {
                 BackupError::Exists => "already exists",
                 BackupError::KeptChanging => "try again",
@@ -4176,6 +4218,19 @@ mod tests {
             },
             CommandError::Convert(vcon::migrate::MigrateError::NotUnsigned(vcon::Form::Signed)),
             CommandError::CatalogMove("the database is not empty".to_owned()),
+            CommandError::AuditBroken(crate::audit::verify::Break {
+                kind: crate::audit::verify::BreakKind::Leaf,
+                n: 3,
+                seq: Some(9),
+            }),
+            CommandError::VerifyFile {
+                path: "/srv/keys.jsonl".into(),
+                what: "checkpoint key lines",
+                why: "line 2 is not a JSON object".to_owned(),
+            },
+            CommandError::AuditVerify(
+                "--trusted-key xyz is not a public key: 64 lowercase hex digits".to_owned(),
+            ),
         ];
         let user = [
             UserError::CliOnly,

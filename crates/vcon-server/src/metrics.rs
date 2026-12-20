@@ -52,7 +52,7 @@ pub struct Purges {
     /// The wraps counted against the master key.
     pub master_key_wraps: u64,
     /// The keys, tenants' and operators', still taken that expire within
-    /// [`EXPIRY_WARNING_DAYS`](crate::tenants::EXPIRY_WARNING_DAYS).
+    /// the configured warning period, `keys.expiry_warning_days`.
     pub keys_expiring_soon: u64,
 }
 
@@ -272,7 +272,7 @@ fn render(erasures: &BTreeMap<&'static str, u64>, encrypted: [u64; 4], purges: &
         &mut out,
         "vcon_keys_expiring_soon",
         "gauge",
-        "Access keys, tenants' and operators', not revoked, that expire within 14 days: each is refused with key-expired from its expiry on, so make its replacement first.",
+        "Access keys, tenants' and operators', not revoked, that expire within the configured warning period (keys.expiry_warning_days): each is refused with key-expired from its expiry on, so make its replacement first.",
     );
     let _ = writeln!(out, "vcon_keys_expiring_soon {}", purges.keys_expiring_soon);
     out
@@ -319,6 +319,25 @@ mod tests {
             sample(&text, "vcon_keys_expiring_soon"),
             Some("3"),
             "the reading's count"
+        );
+    }
+
+    /// The period is configured, so the help names the setting and no
+    /// number of days that a configuration can make untrue.
+    #[test]
+    fn the_keys_expiring_soon_help_names_the_setting_and_no_days() {
+        let text = Metrics::default().text(&purges());
+        let help = text
+            .lines()
+            .find_map(|line| line.strip_prefix("# HELP vcon_keys_expiring_soon "))
+            .expect("the gauge has a HELP line");
+        assert!(
+            help.contains("within the configured warning period (keys.expiry_warning_days)"),
+            "the help names the setting: {help}"
+        );
+        assert!(
+            !help.contains(" days"),
+            "the help gives no number of days: {help}"
         );
     }
 

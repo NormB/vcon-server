@@ -284,8 +284,10 @@ says which they are.
   process id; every other command leaves it as it was.
 - **`backup` and `export parquet` take a bare directory name:** made in
   the directory the command runs in.
-- **A warning 14 days before a key expires:** once a day in the log, and
-  `vcon_keys_expiring_soon` in `GET /metrics`.
+- **A warning before a key expires:** once a day in the log, and
+  `vcon_keys_expiring_soon` in `GET /metrics`. Release 0.6.1 warns 14 days
+  before; on `main` the period is the setting `keys.expiry_warning_days`,
+  31 days by default.
 
 ## Install
 

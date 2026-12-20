@@ -183,12 +183,31 @@ of those of its roles that the tenant's role cap allows.
 |---|---|---|
 | `audit export --admin [--since <seq>]` | the admin log's records | yes |
 | `audit export --tenant <id> [--since <seq>]` | the tenant's log's records | yes |
+| `audit verify (--tenant <id> \| --admin) [--witness <file>]... [--trusted-key <hex>]...` (from 0.6.2) | one line, the report | yes |
+| `audit verify (--tenant <id> \| --admin) --log <file> [--checkpoints <file> --keys <file>] [--witness <file>]... [--trusted-key <hex>]...` (from 0.6.2) | one line, the report | needs no data directory |
 | `audit erasures-missing --tenant <id> --log <file> [--since <time>] [--apply [--trust-index] [--erase-shared]]` | one line per record a restore undid, then the counts | no |
 
 Records are written oldest first, after `--since` if given; keep the last
 `seq` you read and pass it next time. See
 [audit log records](@/docs/audit-log-records.md) for the fields, and
 [read the audit logs](@/docs/read-audit-logs.md) for the steps.
+
+`audit verify` (from 0.6.2) checks a log against its leaves and its signed
+checkpoints and stops at the first record that breaks it. Without `--log`
+it reads the live log, its checkpoints and their keys from the catalogs.
+With `--log`, an `audit export` of the log, it reads the files alone:
+`--checkpoints` and `--keys` are what `GET /audit/checkpoints` and
+`GET /audit/checkpoint-keys` (or their `/admin/audit/` twins) served, and
+it takes no `--config`. Each `--witness` is a copy of checkpoint lines kept
+outside the server: the log's root at each of its places must be the
+same. With `--trusted-key`, a checkpoint signed by any other key breaks
+the log. The report is `{"log", "records", "legacy", "checkpoints",
+"verified_to", "unsigned_tail", "open_counts", "warnings", "break"}`:
+`verified_to` is the place the last checkpoint that verified covers,
+`unsigned_tail` the records after it, and `break` is `null` or
+`{"kind", "n", "seq"}`, the first break. The command exits 1 on a break.
+[Verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)
+lists each kind.
 
 `audit erasures-missing` reads `--log`, an `audit export --tenant` of the
 tenant's log taken before a restore, and the restored data directory,

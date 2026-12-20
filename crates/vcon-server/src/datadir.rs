@@ -51,6 +51,7 @@ pub enum Work {
     RekeyTenant,
     RekeyMaster,
     AuditExport,
+    AuditVerify,
     AuditErasuresMissing,
     Check,
     Recheck,
@@ -84,6 +85,7 @@ impl Work {
             | Work::MembershipGrant
             | Work::MembershipRevoke
             | Work::AuditExport
+            | Work::AuditVerify
             | Work::Backup
             | Work::TenantSetMetadata
             | Work::TenantLimits
@@ -375,6 +377,7 @@ mod tests {
             Work::RekeyTenant => Sharing::Alone,
             Work::RekeyMaster => Sharing::Alone,
             Work::AuditExport => Sharing::Beside,
+            Work::AuditVerify => Sharing::Beside,
             Work::AuditErasuresMissing => Sharing::Alone,
             Work::Check => Sharing::Alone,
             Work::Recheck => Sharing::Alone,
@@ -405,6 +408,7 @@ mod tests {
             Work::RekeyTenant,
             Work::RekeyMaster,
             Work::AuditExport,
+            Work::AuditVerify,
             Work::AuditErasuresMissing,
             Work::Check,
             Work::Recheck,

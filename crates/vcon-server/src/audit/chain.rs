@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::digest::{Context, SHA256, digest};
 
 use crate::ids::TenantId;
 
@@ -440,12 +440,55 @@ const LEGACY_FORM: &[u8] = b"vcon-server/audit-legacy/1\0";
 /// the order of their seq: SHA-256 of the form's name and each record's
 /// leaf, at its place in that order.
 pub fn legacy_digest(log: Log, records: &[Record<'_>]) -> Hash {
-    let mut bytes = Vec::with_capacity(LEGACY_FORM.len() + 32 * records.len());
-    bytes.extend_from_slice(LEGACY_FORM);
-    for (n, record) in (0_u64..).zip(records) {
-        bytes.extend_from_slice(&leaf_hash(log, n, record));
+    let mut digest = LegacyDigest::new(log);
+    for record in records {
+        digest.push(record);
     }
-    sha256(&bytes)
+    digest.finish()
+}
+
+/// A [`legacy_digest`] made one record at a time, so a log read as a
+/// stream is never held whole.
+pub struct LegacyDigest {
+    log: Log,
+    n: u64,
+    context: Context,
+}
+
+impl fmt::Debug for LegacyDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LegacyDigest")
+            .field("log", &self.log)
+            .field("n", &self.n)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LegacyDigest {
+    /// The digest of no record yet, of `log`.
+    pub fn new(log: Log) -> Self {
+        let mut context = Context::new(&SHA256);
+        context.update(LEGACY_FORM);
+        LegacyDigest { log, n: 0, context }
+    }
+
+    /// Adds the next record, in the order of their seq.
+    pub fn push(&mut self, record: &Record<'_>) {
+        self.context.update(&leaf_hash(self.log, self.n, record));
+        self.n += 1;
+    }
+
+    /// The records added.
+    pub fn count(&self) -> u64 {
+        self.n
+    }
+
+    /// The digest of the records added.
+    pub fn finish(self) -> Hash {
+        let mut out = [0; 32];
+        out.copy_from_slice(self.context.finish().as_ref());
+        out
+    }
 }
 
 #[cfg(test)]

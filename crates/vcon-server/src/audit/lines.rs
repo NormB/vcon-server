@@ -14,7 +14,8 @@ use std::fmt;
 use serde_json::Value;
 
 use super::chain::{Check, Detail, Hash, Record, Signer};
-use super::verify::Entry;
+use super::checkpoint::Payload;
+use super::verify::{Entry, Key, Signed};
 
 /// One record, as its line holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,17 @@ impl Line {
             },
         }
     }
+
+    /// The record as a record of the tree; None for a record from before
+    /// the tree.
+    pub fn entry(&self) -> Option<Entry<'_>> {
+        Some(Entry {
+            n: self.n?,
+            seq: self.seq,
+            leaf: self.leaf?,
+            record: self.record(),
+        })
+    }
 }
 
 /// Every line of `text`, in order; an empty line ends no record and is
@@ -106,8 +118,59 @@ impl Line {
 pub fn parse(text: &str) -> Result<Vec<Line>, LineError> {
     text.lines()
         .enumerate()
-        .map(|(i, line)| one(line).map_err(|what| LineError { line: i + 1, what }))
+        .map(|(i, line)| parse_line(i + 1, line))
         .collect()
+}
+
+/// The line numbered `number` (from 1), read.
+pub fn parse_line(number: usize, text: &str) -> Result<Line, LineError> {
+    one(text).map_err(|what| LineError { line: number, what })
+}
+
+/// A line of `GET /audit/checkpoints` read back: its payload and
+/// signature. The other members repeat what the payload holds, or prove
+/// it is covered by a server checkpoint, and a check of the log does not
+/// need them.
+pub fn checkpoint(number: usize, text: &str) -> Result<Signed, LineError> {
+    let wrong = |what| LineError { line: number, what };
+    let value: Value = serde_json::from_str(text).map_err(|_| wrong(Wrong::NotAnObject))?;
+    let object = value.as_object().ok_or(wrong(Wrong::NotAnObject))?;
+    let bytes = |name: &'static str| {
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(unhex_bytes)
+            .ok_or(wrong(Wrong::Member(name)))
+    };
+    let payload =
+        Payload::from_bytes(&bytes("payload")?).map_err(|_| wrong(Wrong::Member("payload")))?;
+    Ok(Signed {
+        payload,
+        signature: bytes("signature")?,
+    })
+}
+
+/// A line of `GET /audit/checkpoint-keys` read back: the key's id and its
+/// public part.
+pub fn key(number: usize, text: &str) -> Result<Key, LineError> {
+    let wrong = |what| LineError { line: number, what };
+    let value: Value = serde_json::from_str(text).map_err(|_| wrong(Wrong::NotAnObject))?;
+    let object = value.as_object().ok_or(wrong(Wrong::NotAnObject))?;
+    let sized = |name: &'static str| {
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(unhex_bytes)
+            .ok_or(wrong(Wrong::Member(name)))
+    };
+    Ok(Key {
+        key_id: sized("key_id")?
+            .try_into()
+            .map_err(|_| wrong(Wrong::Member("key_id")))?,
+        public: sized("public")?
+            .try_into()
+            .map_err(|_| wrong(Wrong::Member("public")))?,
+    })
 }
 
 /// One line read.
@@ -200,12 +263,7 @@ fn signer(object: &serde_json::Map<String, Value>) -> Result<Option<Signer>, Wro
 }
 
 /// A hash from its 64 lowercase hex digits, as the export writes it.
-fn unhex(digits: &str) -> Option<Hash> {
-    let digit = |d: u8| match d {
-        b'0'..=b'9' => Some(d - b'0'),
-        b'a'..=b'f' => Some(d - b'a' + 10),
-        _ => None,
-    };
+pub fn unhex(digits: &str) -> Option<Hash> {
     let bytes = digits.as_bytes();
     if bytes.len() != 64 {
         return None;
@@ -218,19 +276,30 @@ fn unhex(digits: &str) -> Option<Hash> {
     Some(hash)
 }
 
+/// Bytes from their lowercase hex digits, two to a byte.
+fn unhex_bytes(digits: &str) -> Option<Vec<u8>> {
+    let (pairs, odd) = digits.as_bytes().as_chunks::<2>();
+    if !odd.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
+        .collect()
+}
+
+/// The value of one lowercase hex digit.
+fn digit(d: u8) -> Option<u8> {
+    match d {
+        b'0'..=b'9' => Some(d - b'0'),
+        b'a'..=b'f' => Some(d - b'a' + 10),
+        _ => None,
+    }
+}
+
 /// The records of the tree, in the order of the lines.
 pub fn entries(lines: &[Line]) -> Vec<Entry<'_>> {
-    lines
-        .iter()
-        .filter_map(|line| {
-            Some(Entry {
-                n: line.n?,
-                seq: line.seq,
-                leaf: line.leaf?,
-                record: line.record(),
-            })
-        })
-        .collect()
+    lines.iter().filter_map(Line::entry).collect()
 }
 
 /// The records from before the tree, in the order of the lines.
