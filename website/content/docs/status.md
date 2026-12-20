@@ -766,9 +766,10 @@ release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
   `keys.expiry_warning_days`, from 1 to 365 days, 31 by default, where
   0.6.1 warns 14 days before. See
   [key expiry](@/docs/operations.md#key-expiry).
-- **`vcon-server audit verify`** (from 0.6.2) checks a tenant's log or the
-  admin log end to end, live beside a server or as an export in files
-  with no configuration, and names the first record that breaks it. See
+- **`audit verify`** (from 0.6.2): `vcon-server audit verify` checks a
+  tenant's log or the admin log end to end, live beside a server or as an
+  export in files with no configuration, and names the first record that
+  breaks it. See
   [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log).
 
 ## Being built
