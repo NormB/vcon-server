@@ -14,6 +14,25 @@ All notable changes to this project are recorded here. The format follows
   - Do: Empty the data directory of catalogs, run the move, remove
     `[catalog]`.
   - Docs: [Move them back](https://vcon-server.com/docs/postgres-catalog/)
+- **`keys.expiry_warning_days` sets when a key's expiry is warned of.**
+  - Effect: The daily warning and `vcon_keys_expiring_soon` count keys
+    expiring within that many days, 1 to 365; start and `check` refuse
+    others.
+  - Docs: [Key expiry](https://vcon-server.com/docs/operations/#key-expiry)
+- **`audit verify` checks an audit log and names its first broken record.**
+  - Effect: A tenant's or the admin log, live or exported, against its
+    leaves, signed checkpoints, kept copies and pinned keys.
+  - Do: Keep copies of `GET /audit/checkpoints`; run it with `--witness`.
+  - Docs: [Verify an audit log](https://vcon-server.com/docs/read-audit-logs/)
+
+### Changed
+
+- **The server warns 31 days before a key expires, not 14.**
+  - Effect: The daily warning and `vcon_keys_expiring_soon` start 17 days
+    sooner by default.
+  - Do: Set `keys.expiry_warning_days = 14` in `[keys]` to keep 0.6.1's
+    period.
+  - Docs: [Key expiry](https://vcon-server.com/docs/operations/#key-expiry)
 
 ## [0.6.1] - 2026-12-18
 

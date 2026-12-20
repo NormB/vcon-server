@@ -245,6 +245,17 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             command.words.join(" ")
         ));
     }
+    // `audit verify --log` checks the files it names and reads no
+    // configuration: it refuses `--config`.
+    if command
+        .words
+        .starts_with(&["audit".to_owned(), "verify".to_owned()])
+        && shown.iter().any(|f| f == "--log")
+    {
+        return shown.iter().any(|f| f == "--config").then(|| {
+            "`vcon-server audit verify --log` is shown with `--config`, which it refuses".to_owned()
+        });
+    }
     let file_flag = if reads_client { "--client" } else { "--config" };
     if !shown.iter().any(|f| f == file_flag) {
         return Some(format!(

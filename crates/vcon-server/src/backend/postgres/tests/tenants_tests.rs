@@ -1858,6 +1858,7 @@ mod on_a_server {
         assert_eq!(w.rows(id, "version"), 1, "nothing was purged");
     }
 
+    mod audit_verify;
     mod clocks;
     mod round_trips;
 }

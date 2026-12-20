@@ -87,6 +87,10 @@ pub struct Config {
     /// Whether a key may be made with no expiry (`keys.no_expiry`); true
     /// unless configured. Keys made earlier are not changed.
     pub keys_no_expiry: bool,
+    /// How many days before its expiry a key is warned of in the log and
+    /// counted in `vcon_keys_expiring_soon` (`keys.expiry_warning_days`),
+    /// from 1 to 365; 31 unless configured.
+    pub keys_expiry_warning_days: u32,
     /// The `[key_wrap]` table: the backend that holds the root key.
     pub key_wrap: KeyWrapSettings,
     /// The `[audit]` table: the audit checkpoint job and the anchor file.
@@ -663,6 +667,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         operator: operator(raw.operator, raw.listen, &tls, public_origin.as_ref())?,
         public_origin,
         keys_no_expiry: raw.keys.no_expiry.unwrap_or(true),
+        keys_expiry_warning_days: expiry_warning_days(raw.keys.expiry_warning_days)?,
         key_wrap: key_wrap(raw.key_wrap)?,
         audit,
         signatures,
@@ -670,6 +675,25 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         decryption_key_dir: raw.decryption.key_dir,
         recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
     })
+}
+
+/// `keys.expiry_warning_days`, from 1 to
+/// [`MAX_EXPIRY_WARNING_DAYS`](crate::tenants::MAX_EXPIRY_WARNING_DAYS);
+/// [`DEFAULT_EXPIRY_WARNING_DAYS`](crate::tenants::DEFAULT_EXPIRY_WARNING_DAYS)
+/// when absent.
+fn expiry_warning_days(value: Option<i64>) -> Result<u32, ConfigError> {
+    use crate::tenants::{DEFAULT_EXPIRY_WARNING_DAYS, MAX_EXPIRY_WARNING_DAYS};
+    match value {
+        None => Ok(DEFAULT_EXPIRY_WARNING_DAYS),
+        Some(days) => u32::try_from(days)
+            .ok()
+            .filter(|days| (1..=MAX_EXPIRY_WARNING_DAYS).contains(days))
+            .ok_or_else(|| {
+                ConfigError(format!(
+                    "keys.expiry_warning_days is {days}: it must be from 1 to {MAX_EXPIRY_WARNING_DAYS} days"
+                ))
+            }),
+    }
 }
 
 /// The `[audit]` table, checked. The anchor file is an absolute path
@@ -1575,6 +1599,7 @@ struct RawKeyWrap {
 #[serde(deny_unknown_fields)]
 struct RawKeys {
     no_expiry: Option<bool>,
+    expiry_warning_days: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -1847,6 +1872,7 @@ key = "/etc/vcon-server/operator-key.pem"
 
 [keys]
 no_expiry = false
+expiry_warning_days = 45
 
 [key_wrap]
 backend = "file"
@@ -2094,6 +2120,7 @@ lock_timeout = 20
                 }),
                 public_origin: Origin::parse("https://vcon.example.com"),
                 keys_no_expiry: false,
+                keys_expiry_warning_days: 45,
                 key_wrap: KeyWrapSettings {
                     start_parallel: 4,
                     idle_close_after: Some(Duration::from_secs(900)),
@@ -2917,6 +2944,54 @@ lock_timeout = 20
             for text in ["\"false\"", "0", "1", "[]", "90"] {
                 let error = with(&format!("[keys]\nno_expiry = {text}\n")).expect_err(text);
                 assert!(error.0.contains("no_expiry"), "{text}: {error}");
+            }
+        }
+
+        #[test]
+        fn without_the_key_the_warning_period_is_31_days() {
+            assert_eq!(
+                parse(LEAST).expect("parses").keys_expiry_warning_days,
+                31,
+                "keys.expiry_warning_days is 31 by default"
+            );
+            assert_eq!(
+                with("[keys]\n").expect("parses").keys_expiry_warning_days,
+                31,
+                "a table with no key"
+            );
+        }
+
+        #[test]
+        fn the_warning_period_is_read_as_written_from_1_to_365() {
+            for days in [1, 14, 31, 90, 365] {
+                let config =
+                    with(&format!("[keys]\nexpiry_warning_days = {days}\n")).expect("parses");
+                assert_eq!(
+                    config.keys_expiry_warning_days, days,
+                    "expiry_warning_days = {days}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_warning_period_of_0_or_past_365_days_is_refused_by_name() {
+            for days in ["0", "366", "100000", "-1", "9223372036854775807"] {
+                let error =
+                    with(&format!("[keys]\nexpiry_warning_days = {days}\n")).expect_err(days);
+                assert!(
+                    error.0.contains("keys.expiry_warning_days")
+                        && error.0.contains("from 1 to 365"),
+                    "{days}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_warning_period_that_is_not_an_integer_is_refused() {
+            for text in ["\"31\"", "31.5", "true", "[]"] {
+                let error =
+                    with(&format!("[keys]\nexpiry_warning_days = {text}\n")).expect_err(text);
+                assert!(error.0.contains("expiry_warning_days"), "{text}: {error}");
             }
         }
 
@@ -5036,7 +5111,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 98, "{all:?}");
+            assert_eq!(all.len(), 99, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -5106,6 +5181,9 @@ key = "/etc/vcon-server/key.pem"
                 "limits.rate.key_burst" => "`limits.rate.key`".to_owned(),
                 "limits.rate.tenant_burst" => "`limits.rate.tenant`".to_owned(),
                 "keys.no_expiry" => format!("`{}`", defaults.keys_no_expiry),
+                "keys.expiry_warning_days" => {
+                    format!("`{}`", defaults.keys_expiry_warning_days)
+                }
                 "signatures.trusted_keys" => {
                     assert_eq!(defaults.signatures.trusted_keys, None, "the page says none");
                     "none".to_owned()
@@ -6061,7 +6139,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 98, "FULL sets 98 keys: {keys:?}");
+            assert_eq!(keys.len(), 99, "FULL sets 99 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
