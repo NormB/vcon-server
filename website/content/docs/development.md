@@ -451,8 +451,8 @@ do what the request wants, and the set of scopes they read (`Scopes::of`,
 | `no_scope_grants_another` | A key that holds exactly one scope passes for no other. | Every pair of the 9 scopes, either kind of key. |
 | `the_check_passes_only_for_a_held_scope_of_the_keys_kind` | The check passes exactly when the set holds the scope and the scope is of the key's kind: `admin`, `metrics` and `inventory` for the operator's key, the other six for a tenant's. A refusal names the scope asked for. | All 65536 values of a set's two bytes, all 9 scopes, any tenant or none. |
 | `the_tenant_of_a_request_is_the_keys_own` | `tenant_for` gives a tenant only when the check passes, and then the key's own; an operator's key gets none. | As above. |
-| `a_set_holds_exactly_the_scopes_it_was_made_from` | A set holds a scope exactly when the list it was made from names it, and is empty exactly when the list is. | Every list of 0 to 10 scopes, every scope. |
-| `union_and_subset_add_no_scope` | A union holds a scope only if one side does; a set within another holds no scope the other lacks, and one not within it holds some scope beyond it. | Every pair of the 65536 sets, every scope. |
+| `a_set_holds_exactly_the_scopes_it_was_made_from` | A set holds a scope exactly when the list it was made from names it, is empty exactly when the list is, and holds no bit that is not a scope's. | Every list of 0 to 10 scopes, every scope. |
+| `union_and_subset_add_no_scope` | A union holds a scope only if one side does; a set within another holds no scope the other lacks, and one not within it holds some scope beyond it. | Every pair of the 65536 sets, every scope; for the last rule, a first set of the 512 that hold no bit past the ninth scope's, the only ones the code makes. |
 
 These have no bound beyond the types: a set is two bytes and there are 9
 scopes, so every value is covered. A list is at most 10 long, one more than
@@ -1739,6 +1739,8 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   - `read`: a key of A with `read` alone, which may change or administer
     nothing: such an operation answered 2xx fails;
   - `operator`: the operator key;
+  - `inventory`: an operator key of the `inventory` scope alone, which
+    `GET /admin/inventory` answers;
   - `none`: no key, where every operation the document marks with a
     security requirement must answer 401.
 
@@ -1756,7 +1758,7 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
   ```sh
   python3 -m venv .st
   .st/bin/pip install --require-hashes --no-deps --only-binary :all: -r scripts/schemathesis-requirements.txt
-  cargo build --locked -p vcon-server
+  cargo build --locked -p vcon-server --features fleet
   .st/bin/python -I scripts/api_fuzz.py run --server target/debug/vcon-server --st .st/bin/st --reports api-fuzz-reports
   ```
 

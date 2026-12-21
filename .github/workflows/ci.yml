@@ -1473,10 +1473,12 @@ jobs:
     # The API schema fuzz (scripts/api_fuzz.py): schemathesis, pinned with
     # its whole tree by hash in scripts/schemathesis-requirements.txt, runs
     # against a live server from the OpenAPI document that server serves,
-    # once per key (every tenant scope, read alone, the operator, none),
-    # with a fixed seed and a fixed number of examples per operation.
+    # once per key (every tenant scope, read alone, the operator, the
+    # inventory scope, none), with a fixed seed and a fixed number of
+    # examples per operation.
     name: API schema fuzz against a live server
-    # Tier 3: it never failed.
+    # Tier 3: it runs after a merge, so it first failed on main
+    # (939b0a47, 2026-12-21: a route the fuzzed server did not serve).
     if: inputs.full
     timeout-minutes: 45
     runs-on: ubuntu-24.04
@@ -1495,7 +1497,8 @@ jobs:
           "$RUNNER_TEMP/st/bin/pip" install --require-hashes --no-deps --only-binary :all: \
             -r scripts/schemathesis-requirements.txt
       - name: Build the server
-        run: cargo build --locked -p vcon-server
+        # With `fleet`, so that GET /admin/inventory is served and fuzzed.
+        run: cargo build --locked -p vcon-server --features fleet
       - name: Fuzz every operation with each key
         # The server locks all of its memory; the runner's default lock limit
         # is too small.

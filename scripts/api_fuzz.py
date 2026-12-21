@@ -7,8 +7,9 @@ OpenAPI document that server serves.
   api_fuzz.py run --server BIN --st ST --reports DIR
 
 makes a fresh server: a data directory, a master key, a CA and a server
-certificate, two tenants, A and B, and four keys: one of A with every
-tenant scope, one of A with `read` alone, one of B, and an operator key.
+certificate, two tenants, A and B, and five keys: one of A with every
+tenant scope, one of A with `read` alone, one of B, an operator key, and
+an operator key of the `inventory` scope alone.
 It stores a vCon in each tenant; each carries a marker of its own, made
 at random for the run, in its subject and dialog. It fetches
 /openapi.json from the server with A's key and runs `st run` on that file
@@ -18,6 +19,8 @@ once per pass:
   read      A's read-only key: an operation that changes or administers
             anything and answers 2xx fails (scope_violation)
   operator  the operator key
+  inventory the operator key of the `inventory` scope, the one that
+            GET /admin/inventory answers
   none      no key: an operation that needs a key and answers anything
             but 401 fails (auth_violation)
 
@@ -38,7 +41,8 @@ passed or failed, leaves the server's log as DIR/server.log.
 Run with: python3 -I scripts/api_fuzz.py run ... (from anywhere); the
 schemathesis tree is pinned with hashes in
 scripts/schemathesis-requirements.txt. scripts/test_api_fuzz.py tests the
-rules; CI's api-fuzz job runs the whole fuzz on every pull request.
+rules; CI's api-fuzz job runs the whole fuzz on each push to main and
+every night (CI full), not on a pull request.
 """
 
 from __future__ import annotations
@@ -64,7 +68,7 @@ METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
 SEED = 1
 MAX_EXAMPLES = 50
 REQUEST_TIMEOUT = 20
-PASSES = ("full", "read", "operator", "none")
+PASSES = ("full", "read", "operator", "inventory", "none")
 # The operations a key with `read` alone may be answered 2xx on: the reads
 # of the vCons, the key's own description, the health check and the
 # document. /mcp answers JSON-RPC: a tool call the key's scopes refuse is
@@ -298,7 +302,7 @@ def st_env(p: dict, markers_file: str, base: dict) -> dict:
 
 
 # What follows makes a live server and runs schemathesis: CI's api-fuzz
-# job runs it on every pull request; no unit test can (it needs the server
+# job runs it on each push to main; no unit test can (it needs the server
 # and the pinned schemathesis).
 
 
@@ -350,11 +354,14 @@ def server_config(work: pathlib.Path) -> str:
     """The server's configuration: every operation the document lists is
     served. Search is off by default, and then answers 404 before any key
     is read, so it is turned on, at the ceilings of its rates
-    (search.rs CEILING) so the run reaches its rules, not its limit."""
+    (search.rs CEILING) so the run reaches its rules, not its limit. The
+    inventory is off by default and answers the same way; it needs a
+    server built with the cargo feature `fleet`."""
     return (
         f'listen = "127.0.0.1:0"\ndata_dir = "{work / "data"}"\nmaster_key = "{work / "master.key"}"\n\n'
         f'[tls]\ncert = "{work / "cert.pem"}"\nkey = "{work / "key.pem"}"\n\n'
-        "[search]\nenabled = true\nper_key_per_minute = 600\nper_tenant_per_minute = 6000\n"
+        "[search]\nenabled = true\nper_key_per_minute = 600\nper_tenant_per_minute = 6000\n\n"
+        "[fleet]\ninventory = true\n"
     )
 
 
@@ -377,6 +384,7 @@ def run(server: str, st: str, reports: str) -> int:
             "full": key("--tenant", tenant_a, *scopes, "--label", "fuzz-full"),
             "read": key("--tenant", tenant_a, "--scope", "read", "--label", "fuzz-read"),
             "operator": key("--operator", "--label", "fuzz-operator"),
+            "inventory": key("--operator", "--scope", "inventory", "--label", "fuzz-inventory"),
             "none": None,
         }
         key_b = key("--tenant", tenant_b, *scopes, "--label", "fuzz-b")

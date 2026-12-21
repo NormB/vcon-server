@@ -30,6 +30,11 @@ fn any_scopes() -> Scopes {
     Scopes(kani::any())
 }
 
+/// The set of every scope: the bits a set the code makes can hold.
+fn every_scope() -> Scopes {
+    Scopes::of(&Scope::ALL)
+}
+
 /// Any caller: any key id, any tenant or the operator, any set of scopes.
 fn any_caller() -> Caller {
     Caller {
@@ -170,6 +175,7 @@ fn a_set_holds_exactly_the_scopes_it_was_made_from() {
         "held exactly when named"
     );
     assert!(set.is_empty() == held.is_empty(), "empty exactly when so");
+    assert!(set.within(every_scope()), "no bit past the last scope's");
 }
 
 /// The union and the subset test, which the role caps are built on, add
@@ -187,8 +193,10 @@ fn union_and_subset_add_no_scope() {
     if a.within(b) && a.contains(scope) {
         assert!(b.contains(scope), "within, so every scope is the other's");
     }
-    if !a.within(b) {
-        // Some scope shows the difference: every bit of a set is a scope's.
+    if a.within(every_scope()) && !a.within(b) {
+        // Some scope shows the difference: every bit of a set the code
+        // makes is a scope's (a_set_holds_exactly_the_scopes_it_was_made_from),
+        // where any_scopes gives bits past the last scope's too.
         let mut shown = false;
         for candidate in Scope::ALL {
             if a.contains(candidate) && !b.contains(candidate) {
