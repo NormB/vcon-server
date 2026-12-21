@@ -6,14 +6,14 @@ fuzz of CI's "api-fuzz" job.
 The job runs schemathesis (pinned in scripts/schemathesis-requirements.txt)
 against a live server from the OpenAPI document that server serves, once
 per key: a tenant key with every tenant scope, a read-only key of the same
-tenant, the operator key and no key. Besides schemathesis's own checks,
+tenant, the operator key, an operator key of the inventory scope and no key. Besides schemathesis's own checks,
 each pass holds rules of this server: no answer carries the other
 tenant's vCon, a masked view never carries content, a read-only key
 changes nothing, and no operation that needs a key answers without one.
 These tests drive each rule with values given here, the hooks module
 through a stand-in for schemathesis's `check` decorator, and the command
 line of each pass. No server and no schemathesis run here; CI's job runs
-both on every pull request. ServerLog drives `run` itself against small
+both on each push to main. ServerLog drives `run` itself against small
 stand-ins for both, to show the server's log is kept on every outcome.
 
 Run with: python3 -I scripts/test_api_fuzz.py
@@ -243,11 +243,11 @@ class Markers(unittest.TestCase):
 
 class Passes(unittest.TestCase):
     def keys(self):
-        return {"full": "vcs_a", "read": "vcs_r", "operator": "vcs_o", "none": None}
+        return {"full": "vcs_a", "read": "vcs_r", "operator": "vcs_o", "inventory": "vcs_i", "none": None}
 
-    def test_four_passes_in_order(self):
+    def test_five_passes_in_order(self):
         names = [p["name"] for p in af.passes(self.keys())]
-        self.assertEqual(names, ["full", "read", "operator", "none"], "every key, then none")
+        self.assertEqual(names, ["full", "read", "operator", "inventory", "none"], "every key, then none")
 
     def test_a_missing_key_is_refused(self):
         keys = self.keys()
@@ -272,14 +272,14 @@ class Passes(unittest.TestCase):
         self.assertIn("Authorization: Bearer vcs_r", argv, "one argument")
 
     def test_no_key_sends_no_header(self):
-        argv = af.st_command(af.passes(self.keys())[3], "https://localhost:1", "/w/o.json", "/w/ca.pem", "/r")
+        argv = af.st_command(af.passes(self.keys())[4], "https://localhost:1", "/w/o.json", "/w/ca.pem", "/r")
         self.assertNotIn("-H", argv, "no header at all")
 
     def test_each_pass_writes_its_own_reports(self):
         dirs = {
             af.st_command(p, "https://h:1", "/o.json", "/ca", "/r")[-1] for p in af.passes(self.keys())
         }
-        self.assertEqual(len(dirs), 4, "one directory each")
+        self.assertEqual(len(dirs), 5, "one directory each")
 
     def test_the_command_never_prints_the_key(self):
         argv = af.st_command(af.passes(self.keys())[0], "https://h:1", "/o.json", "/ca", "/r")
@@ -305,7 +305,7 @@ class SessionRoutes(unittest.TestCase):
     that take a session alone; the pass without a key runs them."""
 
     def keys(self):
-        return {"full": "vcs_a", "read": "vcs_r", "operator": "vcs_o", "none": None}
+        return {"full": "vcs_a", "read": "vcs_r", "operator": "vcs_o", "inventory": "vcs_i", "none": None}
 
     def test_the_session_routes_are_the_ones_that_take_a_session_alone(self):
         self.assertEqual(af.session_only_paths(DOC), ["/session", "/session/logout"], "from the document")
@@ -320,7 +320,7 @@ class SessionRoutes(unittest.TestCase):
         self.assertEqual(pairs, ["/session", "/session/logout"], "both left out")
 
     def test_the_pass_without_a_key_runs_them(self):
-        argv = af.st_command(af.passes(self.keys())[3], "https://h:1", "/o.json", "/ca", "/r", DOC)
+        argv = af.st_command(af.passes(self.keys())[4], "https://h:1", "/o.json", "/ca", "/r", DOC)
         self.assertNotIn("--exclude-path", argv, "every operation")
 
 
@@ -587,7 +587,7 @@ class Settings(unittest.TestCase):
         return tomllib.loads((HERE / "schemathesis.toml").read_text())
 
     def test_the_run_reads_the_settings_file(self):
-        p = af.passes({"full": "k", "read": "r", "operator": "o", "none": None})[0]
+        p = af.passes({"full": "k", "read": "r", "operator": "o", "inventory": "i", "none": None})[0]
         argv = af.st_command(p, "https://h:1", "/o.json", "/ca", "/r", DOC)
         self.assertEqual(argv[:4], ["st", "--config-file", str(HERE / "schemathesis.toml"), "run"], "before run")
 
@@ -766,6 +766,18 @@ class ServerConfig(unittest.TestCase):
 
     def test_search_is_on(self):
         self.assertIs(self.config().get("search", {}).get("enabled"), True, "search must be on")
+
+    def test_the_inventory_is_on(self):
+        self.assertIn("/admin/inventory", DOC["paths"], "the document no longer lists the inventory")
+        self.assertIs(self.config().get("fleet", {}).get("inventory"), True, "the inventory must be on")
+
+    def test_ci_fuzzes_a_server_built_with_the_inventory(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = ci.split("\n    name: API schema fuzz against a live server\n", 1)[1].split("\n  lean:\n", 1)[0]
+        self.assertIn(
+            "cargo build --locked -p vcon-server --features fleet\n", job,
+            "without the feature the server refuses fleet.inventory = true",
+        )
 
     def test_a_key_may_search_as_often_as_the_ceiling_lets_it(self):
         search = self.config().get("search", {})
