@@ -1,7 +1,7 @@
 +++
 title = "Read the audit logs"
 description = "Read a tenant's audit log and the admin log, with a command on the host and over HTTPS a page at a time, and list who revealed which part of a vCon. Every command and what it prints is shown."
-weight = 34
+weight = 35
 
 [extra]
 group = "how-to"

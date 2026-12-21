@@ -1,7 +1,7 @@
 +++
 title = "Run it in a container"
 description = "Build a container image from a checked release, keep the configuration and the data in volumes, allow the server to lock its memory, make the first keys, run it, back it up, and stop it, with Docker or Docker Compose."
-weight = 27
+weight = 28
 
 [extra]
 group = "how-to"

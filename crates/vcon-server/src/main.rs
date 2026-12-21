@@ -223,7 +223,7 @@ enum RekeyCommand {
     Master {
         /// The file holding the new 32-byte master key. Needed unless
         /// --to-backend names a key backend.
-        #[arg(long)]
+        #[arg(long, required_unless_present = "to_backend")]
         new_master: Option<PathBuf>,
         /// Moves the registry root to this key backend: `file`, a master
         /// key file, with --new-master; or `vault-transit` or
