@@ -72,14 +72,14 @@ allowed a group to write them. To check a host before an upgrade, see
 | `key_wrap.openbao-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.openbao-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.openbao-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on the same host | `false` |
+| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
 | `key_wrap.openbao-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `key_wrap.vault-transit.address` | From 0.6.2, the URL of the Vault server whose transit engine holds the key: `https://` (or `http://` with `allow_http`), a host and a port, with no path, such as `https://bao.example.com:8200` | required with the table |
 | `key_wrap.vault-transit.mount` | Where the transit engine is mounted: names of letters, digits, `-`, `_` and `.`, joined by `/` | `transit` |
 | `key_wrap.vault-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.vault-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.vault-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on the same host | `false` |
+| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
 | `key_wrap.vault-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |

@@ -41,8 +41,9 @@ catalogs in the data directory: with the
   and the `MONITOR` key that page made.
 - **An OpenBao or Vault server** that this host reaches over TLS, unsealed,
   with the file of the certificate authority that signed its certificate.
-  Plain HTTP is refused unless the table sets `allow_http = true`, which
-  is for a test service on the same host only.
+  Plain HTTP is refused unless the table sets `allow_http = true`, and
+  even then only to `localhost`, 127.0.0.0/8 or `::1`: it is for a test
+  service on the same host.
 - **A token on that service** that may enable a secrets engine, write a
   policy and make a token, in `BAO_TOKEN`, with `BAO_ADDR` and
   `BAO_CACERT` set for the `bao` command. Run the service's steps from a

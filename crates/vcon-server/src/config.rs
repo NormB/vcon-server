@@ -988,6 +988,18 @@ fn master_key(
 /// The most seconds one request to a transit engine may take.
 const TRANSIT_TIMEOUT_MAX: i64 = 300;
 
+/// Whether `url`'s host is this host: `localhost`, 127.0.0.0/8 or ::1.
+fn loopback(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
 /// A `[key_wrap.<kind>]` table of a transit engine, checked.
 fn transit(
     kind: crate::key_wrap::blob::BackendKind,
@@ -1009,7 +1021,19 @@ fn transit(
                 ),
             ));
         }
-        "http" if allow_http => {}
+        // The token and the key material travel in the request: plain HTTP
+        // only to this host, for a test service.
+        "http" if allow_http && loopback(&url) => {}
+        "http" if allow_http => {
+            return Err(refused(
+                "address",
+                &format!(
+                    "{:?} is plain HTTP to another host; allow_http accepts only \
+                     localhost, 127.0.0.0/8 and ::1",
+                    raw.address
+                ),
+            ));
+        }
         "http" => {
             return Err(refused(
                 "address",
@@ -3053,6 +3077,16 @@ lock_timeout = 20
                     "http://127.0.0.1:8200",
                     "allow_http = true\nca_file = \"/ca.pem\"\n",
                     "uses no certificate",
+                ),
+                (
+                    "http://bao.example.com:8200",
+                    "allow_http = true\n",
+                    "plain HTTP to another host",
+                ),
+                (
+                    "http://192.0.2.5:8200",
+                    "allow_http = true\n",
+                    "plain HTTP to another host",
                 ),
                 ("ftp://bao.example.com", "", "is not an https:// URL"),
                 ("bao.example.com:8200", "", "is not an https:// URL"),
