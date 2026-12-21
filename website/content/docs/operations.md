@@ -1,7 +1,7 @@
 +++
 title = "Operations"
 description = "Running vcon-server day to day: the data directory, what may run beside the server, the purge sweep, logs, health checks and backups."
-weight = 55
+weight = 56
 
 [extra]
 group = "concepts"
@@ -247,7 +247,9 @@ server locks, as measured:
   start (256 pages of 4,368 bytes);
 - 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
   and 2 more, and 10 more with S3 storage and 10 more with a PostgreSQL
-  catalog (each client's 2 workers and at most 8 blocking threads);
+  catalog (each client's 2 workers and at most 8 blocking threads), and,
+  from 0.6.2, 2 more with the root key in a transit engine (its client's
+  1 worker and at most 1 blocking thread);
 - 0.36 MiB for each tenant in the registry, since all are opened at start.
 
 ```text
@@ -255,7 +257,8 @@ LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 
 ```
 
 where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
-both and 0 for neither.
+both and 0 for neither, plus 2 from 0.6.2 with the root key in a transit
+engine.
 
 Add 25% for other hosts and other loads: the numbers were measured with a
 release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).

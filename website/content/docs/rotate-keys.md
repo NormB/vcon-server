@@ -392,10 +392,13 @@ The registry root is the key at the top of the key hierarchy: every tenant
 key is wrapped under it. `rekey master --to-backend <backend>` moves the root,
 and every tenant key under it, a pending one too, to the backend it names.
 
-This release moves keys only to a master key file, `--to-backend file`. Key
-backends, a KMS or an HSM whose key never leaves it, come in later releases,
-and this release refuses their names before it reads anything. Until then the
-root is always in a master key file, so the move does what `rekey master`
+This section moves the root to a master key file, `--to-backend file`. From
+0.6.2 the root can also move to a key in the transit engine of OpenBao or
+HashiCorp Vault, `--to-backend openbao-transit` or `vault-transit`: see
+[keep the root key in OpenBao or Vault](@/docs/openbao-transit.md). The
+other key backends, AWS KMS, Google Cloud KMS, Azure Key Vault and PKCS#11,
+come in later releases, and their names are refused before anything is
+read. With the root in a master key file, the move does what `rekey master`
 does, and its line also says which backend holds the root, whether this run
 moved the keys and how many tenants it moved.
 
@@ -430,11 +433,11 @@ changes:
 
 <!-- docs-test: exit 1 -->
 ```sh
-sudo -u vcon vcon-server rekey master --to-backend vault-transit --new-master "$NEW_MASTER" --config $CONFIG
+sudo -u vcon vcon-server rekey master --to-backend pkcs11 --new-master "$NEW_MASTER" --config $CONFIG
 ```
 
 ```text
-vcon-server: --to-backend vault-transit: this release moves the keys only to a master key file (--to-backend file)
+vcon-server: --to-backend pkcs11: this release moves the keys only to a master key file (--to-backend file) or to the transit engine of HashiCorp Vault or OpenBao (vault-transit, openbao-transit)
 ```
 
 Make a new master key file, under a name not used before, and move the root
@@ -566,16 +569,19 @@ The test suite plays the move with the binary
   the configuration naming another key, no successful `check`, or a vCon
   that did not read back. Both key files are kept. Find the step that did
   not print what this page shows, finish it, then run the last step again.
-- **`--to-backend <name>: this release moves the keys only to a master key file (--to-backend file)`:**
+- **`--to-backend <name>: this release moves the keys only to a master key file (--to-backend file) or to the transit engine of HashiCorp Vault or OpenBao (vault-transit, openbao-transit)`:**
   the name is a key backend that a later release brings. Nothing changed.
   Move the root with `--to-backend file`.
 - **`--to-backend <name> is not a key backend`:** the name is misspelled.
-  The message lists the names; this release takes only `file`.
+  The message lists the names; this release takes `file`, and from 0.6.2
+  `openbao-transit` and `vault-transit`.
 - **`the registry's root key is wrapped by the key backend <kind> (registry.key), not by the master key file`:**
   the data directory, or the PostgreSQL registry (`vcon.registry_key`), was
-  moved to a key backend by a later release. This release opens only a root
-  in a master key file. Run the release that made the move, and move the
-  root back with `--to-backend file`.
+  moved to a key backend. With `openbao-transit` or `vault-transit`, name it
+  in `key_wrap.backend` as
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md#point-the-configuration-at-the-backend)
+  says. With another backend, a later release made the move: run it, and
+  move the root back with `--to-backend file`.
 - **The old key still works after its replacement was made:** making a key
   revokes no other key. Revoke the old one, as in
   [replace a key without a gap](#replace-a-key-without-a-gap).

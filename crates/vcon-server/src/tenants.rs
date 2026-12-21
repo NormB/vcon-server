@@ -24,7 +24,7 @@ use crate::export::Metadata;
 use crate::fs::Fs;
 use crate::ids::TenantId;
 use crate::key_wrap::blob::{BackendKind, Blob};
-use crate::key_wrap::{FileWrap, KeyWrap};
+use crate::key_wrap::{BackendWrap, FileWrap, KeyWrap, Root, WrapError};
 use crate::retention::Retention;
 use crate::store::pending::{self, Writers};
 use crate::store::{OpenError, Store};
@@ -72,6 +72,8 @@ pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExaminat
 pub use key_life::{DEFAULT_EXPIRY_WARNING_DAYS, KeyLife, MAX_EXPIRY_WARNING_DAYS};
 pub use keys::{KeyInfo, NewKey};
 pub use rekey::rekey_master;
+#[cfg(all(test, feature = "backend-tests"))]
+pub(crate) use rekey::rekey_root_stopping;
 pub(crate) use rekey::{MasterStep, Moved, rekey_root};
 pub use sessions::{Proof, SessionError, SessionInfo, Started};
 pub use tenant_admin::MemberInfo;
@@ -173,6 +175,12 @@ pub enum RegistryError {
     /// build knows), where the second names it is kept, and the master key
     /// file was given to open it.
     RootWrapped(Option<BackendKind>, &'static str),
+    /// The registry's root key, kept where the second names, could not be
+    /// unwrapped by the key backend, or a new one wrapped.
+    KeyBackend(&'static str, WrapError),
+    /// A key backend holds the root, but server.sqlite is there with no
+    /// registry.key: the registry is still under the master key file.
+    NoRoot,
 }
 
 /// What a start says when the catalog database names another master key.
@@ -246,6 +254,15 @@ impl std::fmt::Display for RegistryError {
                 "the registry's root key is wrapped by a key backend this build does not know \
                  ({place}), not by the master key file"
             ),
+            RegistryError::KeyBackend(place, e) => {
+                write!(f, "the registry's root key ({place}): {e}")
+            }
+            RegistryError::NoRoot => write!(
+                f,
+                "server.sqlite is under the master key file and there is no {ROOT_FILE}: \
+                 move it to the key backend with vcon-server rekey master --to-backend, run \
+                 with key_wrap.backend = \"file\" and master_key, then set key_wrap.backend"
+            ),
         }
     }
 }
@@ -254,11 +271,13 @@ impl std::error::Error for RegistryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             RegistryError::Failed { source, .. } => Some(source.as_ref()),
+            RegistryError::KeyBackend(_, e) => e.source(),
             RegistryError::WrongKey
             | RegistryError::Recovery(_)
             | RegistryError::WrongDatabaseKey
             | RegistryError::Database(_)
-            | RegistryError::RootWrapped(..) => None,
+            | RegistryError::RootWrapped(..)
+            | RegistryError::NoRoot => None,
         }
     }
 }
@@ -276,16 +295,37 @@ pub(crate) fn with_causes(error: &dyn std::error::Error) -> String {
     text
 }
 
-/// The master key file's backend over `master`, for a registry whose root
-/// no key backend wraps. A registry whose root a key backend wraps is
-/// refused, naming the backend, before anything is opened or made.
-fn file_wrap(
+/// The backend of `root` for the registry in `dir` or `catalogs`. With
+/// the master key file, a registry whose root a key backend wraps is
+/// refused, naming the backend, before anything is opened or made. With a
+/// key backend, the root is unwrapped from where the registry keeps it; a
+/// new data directory, with no server.sqlite yet, gets a new root, kept in
+/// registry.key, synced, before server.sqlite is made.
+fn root_wrap(
     dir: &Path,
-    master: Key,
+    root: Root,
     catalogs: &Catalogs,
 ) -> Result<Box<dyn KeyWrap>, RegistryError> {
-    refuse_wrapped_root(dir, catalogs)?;
-    Ok(Box::new(FileWrap::new(master)))
+    let backend = match root {
+        Root::File(master) => {
+            refuse_wrapped_root(dir, catalogs)?;
+            return Ok(Box::new(FileWrap::new(master)));
+        }
+        Root::Transit(transit) => *transit,
+    };
+    if let Some((blob, place)) = stored_root(dir, catalogs)? {
+        let wrap =
+            BackendWrap::open(backend, &blob).map_err(|e| RegistryError::KeyBackend(place, e))?;
+        return Ok(Box::new(wrap));
+    }
+    if !matches!(catalogs, Catalogs::Local) || dir.join("server.sqlite").exists() {
+        return Err(RegistryError::NoRoot);
+    }
+    let (wrap, blob) =
+        BackendWrap::create(backend).map_err(|e| RegistryError::KeyBackend(ROOT_FILE, e))?;
+    crate::backend::local::write_root(dir, &blob)
+        .map_err(|e| RegistryError::failed(OpenStep::RootKey, dir.join(ROOT_FILE), e))?;
+    Ok(Box::new(wrap))
 }
 
 /// Refuses a registry whose root a key backend wraps, naming the backend
@@ -329,8 +369,11 @@ impl From<RegistryError> for TenantError {
         match e {
             RegistryError::WrongKey
             | RegistryError::WrongDatabaseKey
-            | RegistryError::RootWrapped(..) => TenantError::WrongKey,
-            RegistryError::Failed { .. } | RegistryError::Database(_) => TenantError::Io,
+            | RegistryError::RootWrapped(..)
+            | RegistryError::NoRoot => TenantError::WrongKey,
+            RegistryError::Failed { .. }
+            | RegistryError::Database(_)
+            | RegistryError::KeyBackend(..) => TenantError::Io,
             RegistryError::Recovery(e) => e,
         }
     }
@@ -591,11 +634,11 @@ impl Tenants {
     /// without its row.
     pub fn open(
         dir: &Path,
-        master: Key,
+        root: impl Into<Root>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
     ) -> Result<Tenants, RegistryError> {
-        Tenants::open_in(dir, master, fs, clock, ObjectPlace::Local, &Catalogs::Local)
+        Tenants::open_in(dir, root, fs, clock, ObjectPlace::Local, &Catalogs::Local)
     }
 
     /// Opens the registry as `open` does, with each tenant's objects kept
@@ -605,7 +648,7 @@ impl Tenants {
     /// no row.
     pub(crate) fn open_in(
         dir: &Path,
-        master: Key,
+        root: impl Into<Root>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         objects: ObjectPlace,
@@ -613,7 +656,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         let registry = Tenants::opened(
             dir,
-            file_wrap(dir, master, catalogs)?,
+            root_wrap(dir, root.into(), catalogs)?,
             fs,
             clock,
             false,
@@ -636,13 +679,13 @@ impl Tenants {
     /// crash's leftovers.
     pub fn open_beside(
         dir: &Path,
-        master: Key,
+        root: impl Into<Root>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened(
             dir,
-            file_wrap(dir, master, &Catalogs::Local)?,
+            root_wrap(dir, root.into(), &Catalogs::Local)?,
             fs,
             clock,
             true,
@@ -655,7 +698,7 @@ impl Tenants {
     /// kept in `objects` and the catalogs in `catalogs`.
     pub(crate) fn open_beside_in(
         dir: &Path,
-        master: Key,
+        root: impl Into<Root>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         objects: ObjectPlace,
@@ -663,7 +706,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened(
             dir,
-            file_wrap(dir, master, catalogs)?,
+            root_wrap(dir, root.into(), catalogs)?,
             fs,
             clock,
             true,
@@ -679,7 +722,7 @@ impl Tenants {
     /// never migrated by opening it.
     pub(crate) fn open_to_check_in(
         dir: &Path,
-        master: Key,
+        root: impl Into<Root>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         objects: ObjectPlace,
@@ -687,7 +730,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened_as(
             dir,
-            file_wrap(dir, master, catalogs)?,
+            root_wrap(dir, root.into(), catalogs)?,
             fs,
             clock,
             true,

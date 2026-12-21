@@ -80,7 +80,8 @@ impl Setup {
     fn tenants(config: &Config) -> Tenants {
         Tenants::open_beside(
             &config.data_dir,
-            Key::load_master(&config.master_key).expect("master"),
+            Key::load_master(config.master_key.as_deref().expect("a master key file"))
+                .expect("master"),
             Arc::new(OsFs),
             Arc::new(SystemClock),
         )
@@ -99,7 +100,13 @@ impl Setup {
         let to = self.dir.path().join("backup");
         let mut out = Vec::new();
         run(&self.config, &Command::Backup { to: to.clone() }, &mut out).expect("backed up");
-        config_for(&to, &self.config.master_key)
+        config_for(
+            &to,
+            self.config
+                .master_key
+                .as_deref()
+                .expect("a master key file"),
+        )
     }
 
     /// Exports the tenant's log of the live directory to a file.

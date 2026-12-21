@@ -461,6 +461,96 @@ jobs:
             scripts/pg-test-server.sh stop "$RUNNER_TEMP/pg"
           fi
 
+  key-backends:
+    # The transit key backend (key_wrap::transit) against real services:
+    # an OpenBao dev server over plain HTTP, one with TLS (-dev-tls, its CA
+    # certificate copied out for the client) and a Vault dev server, each
+    # image pinned by the digest of its multi-platform index. They run with
+    # `docker run`, not as service containers, since a service container
+    # cannot be given the TLS server's command. The tests fail, never skip,
+    # when a service is not there.
+    #
+    # Tier 2, GitHub-hosted (the ports are free there).
+    name: key backends (OpenBao 2.7.4, Vault 2.2.2)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    env:
+      OPENBAO_IMAGE: openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
+      VAULT_IMAGE: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
+      VCON_TEST_OPENBAO_ADDR: http://127.0.0.1:8200
+      VCON_TEST_OPENBAO_TOKEN: vcon-ci-only-root
+      VCON_TEST_VAULT_ADDR: http://127.0.0.1:8202
+      VCON_TEST_VAULT_TOKEN: vcon-ci-only-root
+      VCON_TEST_OPENBAO_TLS_ADDR: https://127.0.0.1:8201
+      VCON_TEST_OPENBAO_TLS_CA: ${{ github.workspace }}/.openbao-tls/ca.pem
+      VCON_TEST_OPENBAO_TLS_TOKEN: vcon-ci-only-root
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-nextest
+        # The tests run under it, for the per-test deadline in
+        # .config/nextest.toml; scripts/nextest.sh pins it by SHA-256, and
+        # the action fetches it through the one pinned-download rule.
+        uses: ./.github/actions/nextest
+      - name: Start OpenBao and Vault
+        # Each answers /v1/sys/health with 200 once it is unsealed and
+        # active. The TLS server gets its transit engine here; the plain
+        # ones get it from the first test.
+        run: |
+          set -euo pipefail
+          scripts/retry.sh docker pull --quiet "$OPENBAO_IMAGE"
+          scripts/retry.sh docker pull --quiet "$VAULT_IMAGE"
+          docker run -d --name openbao -p 127.0.0.1:8200:8200 \
+            -e BAO_DEV_ROOT_TOKEN_ID="$VCON_TEST_OPENBAO_TOKEN" \
+            "$OPENBAO_IMAGE" server -dev -dev-listen-address=0.0.0.0:8200
+          docker run -d --name openbao-tls -p 127.0.0.1:8201:8200 --entrypoint sh "$OPENBAO_IMAGE" \
+            -c "mkdir -p /tmp/devtls && exec bao server -dev -dev-tls -dev-tls-cert-dir=/tmp/devtls -dev-root-token-id=$VCON_TEST_OPENBAO_TLS_TOKEN -dev-listen-address=0.0.0.0:8200"
+          docker run -d --name vault --cap-add IPC_LOCK -p 127.0.0.1:8202:8200 \
+            -e VAULT_DEV_ROOT_TOKEN_ID="$VCON_TEST_VAULT_TOKEN" -e VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
+            "$VAULT_IMAGE" server -dev
+          up() {
+            for _ in $(seq 60); do
+              if curl -fsS -o /dev/null "$@"; then return 0; fi
+              sleep 1
+            done
+            echo "no answer from $*" >&2
+            return 1
+          }
+          up "$VCON_TEST_OPENBAO_ADDR/v1/sys/health"
+          up "$VCON_TEST_VAULT_ADDR/v1/sys/health"
+          mkdir -p "$(dirname "$VCON_TEST_OPENBAO_TLS_CA")"
+          for _ in $(seq 60); do
+            if docker cp openbao-tls:/tmp/devtls/vault-ca.pem "$VCON_TEST_OPENBAO_TLS_CA" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          up --cacert "$VCON_TEST_OPENBAO_TLS_CA" "$VCON_TEST_OPENBAO_TLS_ADDR/v1/sys/health"
+          curl -fsS --cacert "$VCON_TEST_OPENBAO_TLS_CA" -H "X-Vault-Token: $VCON_TEST_OPENBAO_TLS_TOKEN" \
+            -d '{"type":"transit"}' "$VCON_TEST_OPENBAO_TLS_ADDR/v1/sys/mounts/transit"
+      - name: Key backend tests
+        # The tests lock their keys' memory. Ended before the job
+        # (scripts/test_ci_step_bounds.py).
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          scripts/nextest.sh run -p vcon-server --locked --features backend-tests --no-fail-fast --lib "key_wrap::transit::"
+      - name: The services' logs
+        if: failure()
+        run: |
+          for c in openbao openbao-tls vault; do
+            echo "::group::$c"
+            docker logs "$c" 2>&1 | tail -n 200 || true
+            echo "::endgroup::"
+          done
+      - name: Remove the OpenBao and Vault containers
+        if: always()
+        run: docker rm -f openbao openbao-tls vault || true
+
   coverage:
     name: coverage
     # Tier 2: its two catches in the report's window were the rust job's
@@ -1573,7 +1663,7 @@ jobs:
   ci-extended-success:
     name: CI extended success
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [rust-extended, backends, backends-postgres, coverage, hooks]
+    needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

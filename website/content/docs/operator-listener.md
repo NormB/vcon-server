@@ -1,7 +1,7 @@
 +++
 title = "Operator listener"
 description = "Give operator keys a listener of their own, on an address only operators reach, so the address tenants use serves tenant keys only: the configuration, the restart, the checks, and what to change in proxies and clients."
-weight = 35
+weight = 36
 
 [extra]
 group = "how-to"

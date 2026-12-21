@@ -1,7 +1,7 @@
 +++
 title = "The 1.0 checklist"
 description = "The work planned before vcon-server's release 1.0, the first stable release: each item's state, what is left, and the evidence."
-weight = 77
+weight = 78
 
 [extra]
 group = "project"
@@ -100,13 +100,19 @@ through one interface for wrapping keys, `KeyWrap`, whose one backend,
 leaves it) at the root: the registry gets a random root key of its own,
 which the backend wraps and the on-disk format `key-wrap` keeps, and each
 tenant key is wrapped under a key-encryption key of its own that the
-backend wraps. No key backend ships yet: `key_wrap.backend` takes only
-`file`, and a start refuses a registry whose root a key backend wraps.
+backend wraps. From 0.6.2 two key backends ship, OpenBao and HashiCorp
+Vault Transit (their transit engines, `key_wrap.backend =
+"openbao-transit"` or `"vault-transit"`): the server and every command open a data directory
+whose root one of them wraps, `rekey master --to-backend` moves a data
+directory's root to it and back to a master key file, and CI tests both
+against a local service (see
+[keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)).
 
-Left: backends for HashiCorp Vault Transit, OpenBao, PKCS#11 (for HSMs),
-AWS KMS, Azure Key Vault and Google Cloud KMS; a server and commands that
-open a registry under one; and a key rotation drill for each. CI tests the
-first five against a local service. Google Cloud KMS has no local service:
+Left: backends for PKCS#11 (for HSMs), AWS KMS, Azure Key Vault and Google
+Cloud KMS; a key backend with the catalogs in PostgreSQL; rewrapping every
+key under a backend's newest key version; an inventory of the keys and
+their cryptoperiods; and a key rotation drill for each backend. CI is to test
+the first three against a local service. Google Cloud KMS has no local service:
 CI tests its backend against recorded responses, and a maintainer runs
 its drill by hand.
 

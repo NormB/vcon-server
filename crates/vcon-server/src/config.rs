@@ -32,8 +32,10 @@ pub struct Config {
     pub tls_profile: crate::tls::Profile,
     /// The data directory (`data_dir`).
     pub data_dir: PathBuf,
-    /// The file holding the 32-byte master key (`master_key`).
-    pub master_key: PathBuf,
+    /// The file holding the 32-byte master key (`master_key`): set with
+    /// the master key file as the root (`key_wrap.backend = "file"`, the
+    /// default), and None with a key backend, which refuses it.
+    pub master_key: Option<PathBuf>,
     /// For tenants that set none; 7 years unless configured.
     pub retention_default: Retention,
     /// Time between purge sweeps; [`PURGE_INTERVAL`] unless configured.
@@ -269,12 +271,20 @@ pub struct RateLimits {
     pub tenant: Option<crate::limits::Rate>,
 }
 
-/// The `[key_wrap]` table. This release has one key-wrapping backend, the
-/// master key file `master_key` (`backend = "file"`); the others are
-/// refused by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The `[key_wrap]` table. The root key is held by the master key file
+/// `master_key` (`backend = "file"`), or by the transit engine of
+/// HashiCorp Vault or OpenBao (`vault-transit`, `openbao-transit`, each
+/// with its table); the other backends are refused by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KeyWrapSettings {
+    /// The key backend that holds the root (`key_wrap.backend`); None for
+    /// the master key file.
+    pub backend: Option<crate::key_wrap::blob::BackendKind>,
+    /// The `[key_wrap.vault-transit]` table.
+    pub vault_transit: Option<TransitSettings>,
+    /// The `[key_wrap.openbao-transit]` table.
+    pub openbao_transit: Option<TransitSettings>,
     /// How many tenant keys a start unwraps at once
     /// (`key_wrap.start_parallel`, 1 to 64, 8 unless configured).
     pub start_parallel: usize,
@@ -290,6 +300,9 @@ pub struct KeyWrapSettings {
 impl Default for KeyWrapSettings {
     fn default() -> KeyWrapSettings {
         KeyWrapSettings {
+            backend: None,
+            vault_transit: None,
+            openbao_transit: None,
             start_parallel: 8,
             idle_close_after: None,
             max_open_tenants: None,
@@ -298,12 +311,62 @@ impl Default for KeyWrapSettings {
 }
 
 impl KeyWrapSettings {
+    /// The table of the transit backend `kind`, when the file has it; None
+    /// for a kind that is not a transit engine.
+    #[must_use]
+    pub fn transit(&self, kind: crate::key_wrap::blob::BackendKind) -> Option<&TransitSettings> {
+        use crate::key_wrap::blob::BackendKind;
+        match kind {
+            BackendKind::VaultTransit => self.vault_transit.as_ref(),
+            BackendKind::OpenbaoTransit => self.openbao_transit.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The bounds on open Stores these settings give the registry.
     #[must_use]
     pub fn cache_bounds(&self) -> crate::tenants::CacheBounds {
         crate::tenants::CacheBounds {
             idle_close_after: self.idle_close_after,
             max_open_tenants: self.max_open_tenants,
+        }
+    }
+}
+
+/// A transit engine's key: the `[key_wrap.vault-transit]` or
+/// `[key_wrap.openbao-transit]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TransitSettings {
+    /// Which service: `vault-transit` or `openbao-transit`.
+    pub kind: crate::key_wrap::blob::BackendKind,
+    /// The service's URL, such as `https://bao.example.com:8200`, with no
+    /// path.
+    pub address: String,
+    /// Where the transit engine is mounted (`mount`, `transit` unless
+    /// configured).
+    pub mount: String,
+    /// The name of the engine's key (`key`).
+    pub key: String,
+    /// The file holding the token each request sends (`token_file`),
+    /// read at each request.
+    pub token_file: PathBuf,
+    /// PEM certificates of the authorities trusted for the service's TLS
+    /// certificate, in place of the system's (`ca_file`).
+    pub ca_file: Option<PathBuf>,
+    /// Accept an `http://` address (`allow_http`).
+    pub allow_http: bool,
+    /// How long one request may take (`timeout`).
+    pub timeout: Duration,
+}
+
+impl TransitSettings {
+    /// The table's name, as errors give it: `key_wrap.<kind>`.
+    #[must_use]
+    pub fn table(&self) -> &'static str {
+        match self.kind {
+            crate::key_wrap::blob::BackendKind::VaultTransit => "key_wrap.vault-transit",
+            _ => "key_wrap.openbao-transit",
         }
     }
 }
@@ -675,6 +738,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let search = search_settings(&raw.search, inflated_limit, cores)?;
     let mcp = mcp_limits(&raw.mcp)?;
     answers_fit(&search, &mcp)?;
+    let key_wrap = key_wrap(raw.key_wrap)?;
+    let master_key = master_key(raw.master_key, &key_wrap, &catalog)?;
     let audit = audit(raw.audit, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
     let url_fetch = url_fetch(raw.url_fetch)?;
@@ -691,7 +756,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         tls_key: tls.1.clone(),
         tls_profile,
         data_dir: raw.data_dir,
-        master_key: raw.master_key,
+        master_key,
         retention_default,
         purge_interval: seconds("purge_interval", raw.purge_interval, PURGE_INTERVAL)?,
         rotation_warn: seconds("rotation_warn", raw.rotation_warn, ROTATION_WARN)?,
@@ -724,7 +789,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         public_origin,
         keys_no_expiry: raw.keys.no_expiry.unwrap_or(true),
         keys_expiry_warning_days: expiry_warning_days(raw.keys.expiry_warning_days)?,
-        key_wrap: key_wrap(raw.key_wrap)?,
+        key_wrap,
         audit,
         signatures,
         url_fetch,
@@ -807,19 +872,45 @@ fn lexical(path: &Path) -> PathBuf {
 
 /// The `[key_wrap]` table, checked.
 fn key_wrap(raw: RawKeyWrap) -> Result<KeyWrapSettings, ConfigError> {
-    if let Some(name) = raw.backend.filter(|name| name != "file") {
-        return Err(ConfigError(
-            match crate::key_wrap::blob::BackendKind::from_name(&name) {
-                Some(_) => format!(
+    use crate::key_wrap::blob::BackendKind;
+    let backend = match raw.backend.filter(|name| name != "file") {
+        None => None,
+        Some(name) => match BackendKind::from_name(&name) {
+            Some(kind @ (BackendKind::VaultTransit | BackendKind::OpenbaoTransit)) => Some(kind),
+            Some(_) => {
+                return Err(ConfigError(format!(
                     "key_wrap.backend = \"{name}\": this release keeps the root key in the \
-                     master key file only (backend = \"file\", with master_key)"
-                ),
-                None => format!(
+                     master key file (backend = \"file\", with master_key) or in the transit \
+                     engine of HashiCorp Vault or OpenBao (vault-transit, openbao-transit)"
+                )));
+            }
+            None => {
+                return Err(ConfigError(format!(
                     "key_wrap.backend = \"{name}\" is not a key backend: file, aws-kms, \
                      gcp-kms, azure-key-vault, vault-transit, openbao-transit or pkcs11"
-                ),
-            },
-        ));
+                )));
+            }
+        },
+    };
+    let vault_transit = raw
+        .vault_transit
+        .map(|t| transit(BackendKind::VaultTransit, t))
+        .transpose()?;
+    let openbao_transit = raw
+        .openbao_transit
+        .map(|t| transit(BackendKind::OpenbaoTransit, t))
+        .transpose()?;
+    if let Some(kind) = backend {
+        let has = match kind {
+            BackendKind::VaultTransit => vault_transit.is_some(),
+            _ => openbao_transit.is_some(),
+        };
+        if !has {
+            return Err(ConfigError(format!(
+                "key_wrap.backend = \"{kind}\" needs the [key_wrap.{kind}] table: the \
+                 service's address, its key and the file of its token"
+            )));
+        }
     }
     let start_parallel = match raw.start_parallel {
         None => KeyWrapSettings::default().start_parallel,
@@ -852,9 +943,175 @@ fn key_wrap(raw: RawKeyWrap) -> Result<KeyWrapSettings, ConfigError> {
         }
     };
     Ok(KeyWrapSettings {
+        backend,
+        vault_transit,
+        openbao_transit,
         start_parallel,
         idle_close_after,
         max_open_tenants,
+    })
+}
+
+/// `master_key`, checked against the backend that holds the root: the
+/// master key file needs it, and a key backend refuses it, as the file
+/// would be a second root. A key backend also needs the catalogs in the
+/// data directory: this release moves no registry in PostgreSQL to one.
+fn master_key(
+    raw: Option<PathBuf>,
+    key_wrap: &KeyWrapSettings,
+    catalog: &CatalogStore,
+) -> Result<Option<PathBuf>, ConfigError> {
+    let Some(kind) = key_wrap.backend else {
+        return raw.map(Some).ok_or_else(|| {
+            ConfigError(
+                "missing field `master_key`: the file of the master key, which holds the root \
+                 with key_wrap.backend = \"file\", the default"
+                    .to_owned(),
+            )
+        });
+    };
+    if raw.is_some() {
+        return Err(ConfigError(format!(
+            "master_key is set, but key_wrap.backend = \"{kind}\" holds the root key: remove \
+             master_key (rekey master --to-backend moves the data from the master key file)"
+        )));
+    }
+    if !matches!(catalog, CatalogStore::Local) {
+        return Err(ConfigError(format!(
+            "key_wrap.backend = \"{kind}\" needs the catalogs in the data directory: this \
+             release keeps the root of a registry in PostgreSQL in the master key file only"
+        )));
+    }
+    Ok(None)
+}
+
+/// The most seconds one request to a transit engine may take.
+const TRANSIT_TIMEOUT_MAX: i64 = 300;
+
+/// Whether `url`'s host is this host: `localhost`, 127.0.0.0/8 or ::1.
+fn loopback(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
+/// A `[key_wrap.<kind>]` table of a transit engine, checked.
+fn transit(
+    kind: crate::key_wrap::blob::BackendKind,
+    raw: RawTransit,
+) -> Result<TransitSettings, ConfigError> {
+    let table = format!("key_wrap.{kind}");
+    let refused = |key: &str, why: &str| ConfigError(format!("{table}.{key}: {why}"));
+    let allow_http = raw.allow_http.unwrap_or(false);
+    let url = reqwest::Url::parse(&raw.address)
+        .map_err(|e| refused("address", &format!("{:?} is not a URL: {e}", raw.address)))?;
+    match url.scheme() {
+        "https" => {}
+        "http" if raw.ca_file.is_some() => {
+            return Err(refused(
+                "address",
+                &format!(
+                    "{:?} is plain HTTP, which uses no certificate, but {table}.ca_file is set",
+                    raw.address
+                ),
+            ));
+        }
+        // The token and the key material travel in the request: plain HTTP
+        // only to this host, for a test service.
+        "http" if allow_http && loopback(&url) => {}
+        "http" if allow_http => {
+            return Err(refused(
+                "address",
+                &format!(
+                    "{:?} is plain HTTP to another host; allow_http accepts only \
+                     localhost, 127.0.0.0/8 and ::1",
+                    raw.address
+                ),
+            ));
+        }
+        "http" => {
+            return Err(refused(
+                "address",
+                &format!(
+                    "{:?} is plain HTTP; set {table}.allow_http = true only for a test \
+                     service on this host",
+                    raw.address
+                ),
+            ));
+        }
+        _ => {
+            return Err(refused(
+                "address",
+                &format!("{:?} is not an https:// URL", raw.address),
+            ));
+        }
+    }
+    if url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(refused(
+            "address",
+            &format!(
+                "{:?} must be the service's scheme, host and port only, such as \
+                 https://bao.example.com:8200",
+                raw.address
+            ),
+        ));
+    }
+    let name_part = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    let mount = raw.mount.unwrap_or_else(|| "transit".to_owned());
+    if !mount.split('/').all(name_part) {
+        return Err(refused(
+            "mount",
+            &format!(
+                "{mount:?} is not a mount path: names of letters, digits, '-', '_' and '.', \
+                 joined by '/'"
+            ),
+        ));
+    }
+    if !name_part(&raw.key) {
+        return Err(refused(
+            "key",
+            &format!(
+                "{:?} is not a key name: letters, digits, '-', '_' and '.'",
+                raw.key
+            ),
+        ));
+    }
+    let timeout = match raw.timeout {
+        None => crate::key_wrap::transit::TIMEOUT_DEFAULT,
+        Some(n @ 1..=TRANSIT_TIMEOUT_MAX) => Duration::from_secs(n.unsigned_abs()),
+        Some(n) => {
+            return Err(refused(
+                "timeout",
+                &format!("{n}: a request may take 1 to {TRANSIT_TIMEOUT_MAX} seconds"),
+            ));
+        }
+    };
+    Ok(TransitSettings {
+        kind,
+        address: url.as_str().trim_end_matches('/').to_owned(),
+        mount,
+        key: raw.key,
+        token_file: raw.token_file,
+        ca_file: raw.ca_file,
+        allow_http,
+        timeout,
     })
 }
 
@@ -1559,7 +1816,7 @@ struct Raw {
     listen: SocketAddr,
     tls: RawTls,
     data_dir: PathBuf,
-    master_key: PathBuf,
+    master_key: Option<PathBuf>,
     retention_default: Option<String>,
     purge_interval: Option<u64>,
     rotation_warn: Option<u64>,
@@ -1660,6 +1917,23 @@ struct RawKeyWrap {
     start_parallel: Option<i64>,
     idle_close_after: Option<i64>,
     max_open_tenants: Option<i64>,
+    #[serde(rename = "vault-transit")]
+    vault_transit: Option<RawTransit>,
+    #[serde(rename = "openbao-transit")]
+    openbao_transit: Option<RawTransit>,
+}
+
+/// A `[key_wrap.<kind>]` table of a transit engine as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTransit {
+    address: String,
+    mount: Option<String>,
+    key: String,
+    token_file: PathBuf,
+    ca_file: Option<PathBuf>,
+    allow_http: Option<bool>,
+    timeout: Option<i64>,
 }
 
 /// The `[keys]` table: the rules for new access keys.
@@ -1948,6 +2222,24 @@ start_parallel = 4
 idle_close_after = 900
 max_open_tenants = 4096
 
+[key_wrap.vault-transit]
+address = "https://vault.example.com:8200"
+mount = "transit"
+key = "vcon-server"
+token_file = "/etc/vcon-server/vault.token"
+ca_file = "/etc/vcon-server/vault-ca.pem"
+allow_http = false
+timeout = 10
+
+[key_wrap.openbao-transit]
+address = "https://bao.example.com:8200"
+mount = "transit"
+key = "vcon-server"
+token_file = "/etc/vcon-server/bao.token"
+ca_file = "/etc/vcon-server/bao-ca.pem"
+allow_http = false
+timeout = 10
+
 [audit]
 checkpoint_interval = 300
 close_after = 900
@@ -2077,7 +2369,7 @@ lock_timeout = 20
                 tls_key: "/etc/vcon-server/key.pem".into(),
                 tls_profile: crate::tls::Profile::Hybrid,
                 data_dir: "/var/lib/vcon-server".into(),
-                master_key: "/etc/vcon-server/master.key".into(),
+                master_key: Some("/etc/vcon-server/master.key".into()),
                 retention_default: Retention::Months(18),
                 purge_interval: Duration::from_secs(1800),
                 rotation_warn: Duration::from_secs(604_800),
@@ -2194,6 +2486,27 @@ lock_timeout = 20
                 keys_no_expiry: false,
                 keys_expiry_warning_days: 45,
                 key_wrap: KeyWrapSettings {
+                    backend: None,
+                    vault_transit: Some(TransitSettings {
+                        kind: crate::key_wrap::blob::BackendKind::VaultTransit,
+                        address: "https://vault.example.com:8200".to_owned(),
+                        mount: "transit".to_owned(),
+                        key: "vcon-server".to_owned(),
+                        token_file: "/etc/vcon-server/vault.token".into(),
+                        ca_file: Some("/etc/vcon-server/vault-ca.pem".into()),
+                        allow_http: false,
+                        timeout: Duration::from_secs(10),
+                    }),
+                    openbao_transit: Some(TransitSettings {
+                        kind: crate::key_wrap::blob::BackendKind::OpenbaoTransit,
+                        address: "https://bao.example.com:8200".to_owned(),
+                        mount: "transit".to_owned(),
+                        key: "vcon-server".to_owned(),
+                        token_file: "/etc/vcon-server/bao.token".into(),
+                        ca_file: Some("/etc/vcon-server/bao-ca.pem".into()),
+                        allow_http: false,
+                        timeout: Duration::from_secs(10),
+                    }),
                     start_parallel: 4,
                     idle_close_after: Some(Duration::from_secs(900)),
                     max_open_tenants: std::num::NonZeroUsize::new(4096),
@@ -2595,25 +2908,288 @@ lock_timeout = 20
         }
 
         #[test]
-        fn a_backend_this_release_lacks_is_refused_naming_it_and_master_key() {
-            for name in [
-                "aws-kms",
-                "gcp-kms",
-                "azure-key-vault",
-                "vault-transit",
-                "openbao-transit",
-                "pkcs11",
-            ] {
+        fn a_backend_this_release_lacks_is_refused_naming_those_it_has() {
+            for name in ["aws-kms", "gcp-kms", "azure-key-vault", "pkcs11"] {
                 let error = with(&format!("[key_wrap]\nbackend = \"{name}\"\n")).expect_err(name);
                 assert_eq!(
                     error.0,
                     format!(
                         "key_wrap.backend = \"{name}\": this release keeps the root key in the \
-                         master key file only (backend = \"file\", with master_key)"
+                         master key file (backend = \"file\", with master_key) or in the transit \
+                         engine of HashiCorp Vault or OpenBao (vault-transit, openbao-transit)"
                     ),
                     "{name}"
                 );
             }
+        }
+
+        const MASTER_LINE: &str = "master_key = \"/etc/vcon-server/master.key\"\n";
+
+        /// LEAST without master_key, with `table` after it.
+        fn without_master(table: &str) -> Result<Config, ConfigError> {
+            assert!(LEAST.contains(MASTER_LINE), "LEAST sets master_key");
+            parse(&format!("{}\n{table}", LEAST.replace(MASTER_LINE, "")))
+        }
+
+        /// A `[key_wrap.<kind>]` table with `lines` after its three
+        /// required keys.
+        fn transit_table(kind: &str, lines: &str) -> String {
+            format!(
+                "[key_wrap.{kind}]\naddress = \"https://bao.example.com:8200\"\n\
+                 key = \"vcon-server\"\ntoken_file = \"/etc/vcon-server/bao.token\"\n{lines}"
+            )
+        }
+
+        #[test]
+        fn a_transit_engine_holds_the_root_with_its_table_and_no_master_key() {
+            for (kind, name) in [
+                (
+                    crate::key_wrap::blob::BackendKind::VaultTransit,
+                    "vault-transit",
+                ),
+                (
+                    crate::key_wrap::blob::BackendKind::OpenbaoTransit,
+                    "openbao-transit",
+                ),
+            ] {
+                let config = without_master(&format!(
+                    "[key_wrap]\nbackend = \"{name}\"\n{}",
+                    transit_table(name, "")
+                ))
+                .expect(name);
+                assert_eq!(config.key_wrap.backend, Some(kind), "{name}");
+                assert_eq!(config.master_key, None, "{name}: no master key file");
+                let table = config.key_wrap.transit(kind).expect("its table");
+                assert_eq!(
+                    table,
+                    &TransitSettings {
+                        kind,
+                        address: "https://bao.example.com:8200".to_owned(),
+                        mount: "transit".to_owned(),
+                        key: "vcon-server".to_owned(),
+                        token_file: "/etc/vcon-server/bao.token".into(),
+                        ca_file: None,
+                        allow_http: false,
+                        timeout: Duration::from_secs(10),
+                    },
+                    "{name}: the defaults"
+                );
+            }
+        }
+
+        #[test]
+        fn every_key_of_a_transit_table_is_read_as_written() {
+            let config = with(&transit_table(
+                "openbao-transit",
+                "mount = \"kms/transit\"\nca_file = \"/etc/vcon-server/bao-ca.pem\"\n\
+                 timeout = 300\n",
+            ))
+            .expect("parses");
+            let table = config.key_wrap.openbao_transit.expect("the table");
+            assert_eq!(table.mount, "kms/transit", "a nested mount");
+            assert_eq!(
+                table.ca_file,
+                Some("/etc/vcon-server/bao-ca.pem".into()),
+                "ca_file"
+            );
+            assert_eq!(
+                table.timeout,
+                Duration::from_secs(300),
+                "the longest timeout"
+            );
+            assert_eq!(
+                config.key_wrap.backend, None,
+                "a table alone, for rekey master --to-backend, leaves the file the root"
+            );
+        }
+
+        #[test]
+        fn a_transit_backend_without_its_table_is_refused() {
+            let error = without_master("[key_wrap]\nbackend = \"openbao-transit\"\n")
+                .expect_err("no table");
+            assert_eq!(
+                error.0,
+                "key_wrap.backend = \"openbao-transit\" needs the [key_wrap.openbao-transit] \
+                 table: the service's address, its key and the file of its token",
+                "the text"
+            );
+            let error = without_master(&format!(
+                "[key_wrap]\nbackend = \"vault-transit\"\n{}",
+                transit_table("openbao-transit", "")
+            ))
+            .expect_err("the other kind's table");
+            assert!(error.0.contains("[key_wrap.vault-transit]"), "{error}");
+        }
+
+        #[test]
+        fn master_key_with_a_key_backend_is_refused_as_a_second_root() {
+            let error = with(&format!(
+                "[key_wrap]\nbackend = \"openbao-transit\"\n{}",
+                transit_table("openbao-transit", "")
+            ))
+            .expect_err("both");
+            assert_eq!(
+                error.0,
+                "master_key is set, but key_wrap.backend = \"openbao-transit\" holds the root \
+                 key: remove master_key (rekey master --to-backend moves the data from the master \
+                 key file)",
+                "the text"
+            );
+        }
+
+        #[test]
+        fn the_master_key_file_backend_needs_master_key() {
+            for table in ["", "[key_wrap]\nbackend = \"file\"\n"] {
+                let error = without_master(table).expect_err("no master key");
+                assert!(
+                    error.0.starts_with("missing field `master_key`"),
+                    "{table:?}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_key_backend_with_the_catalogs_in_postgresql_is_refused() {
+            let text = format!(
+                "{}\n[key_wrap]\nbackend = \"openbao-transit\"\n{}",
+                super::catalog::postgres_text().replace(MASTER_LINE, ""),
+                transit_table("openbao-transit", "")
+            );
+            let error = parse(&text).expect_err("postgres");
+            assert_eq!(
+                error.0,
+                "key_wrap.backend = \"openbao-transit\" needs the catalogs in the data \
+                 directory: this release keeps the root of a registry in PostgreSQL in the \
+                 master key file only",
+                "the text"
+            );
+        }
+
+        #[test]
+        fn a_transit_address_that_is_not_an_https_origin_is_refused() {
+            for (address, extra, why) in [
+                (
+                    "http://127.0.0.1:8200",
+                    "",
+                    "is plain HTTP; set key_wrap.openbao-transit.allow_http",
+                ),
+                (
+                    "http://127.0.0.1:8200",
+                    "allow_http = true\nca_file = \"/ca.pem\"\n",
+                    "uses no certificate",
+                ),
+                (
+                    "http://bao.example.com:8200",
+                    "allow_http = true\n",
+                    "plain HTTP to another host",
+                ),
+                (
+                    "http://192.0.2.5:8200",
+                    "allow_http = true\n",
+                    "plain HTTP to another host",
+                ),
+                ("ftp://bao.example.com", "", "is not an https:// URL"),
+                ("bao.example.com:8200", "", "is not an https:// URL"),
+                ("not a url", "", "is not a URL"),
+                (
+                    "https://bao.example.com:8200/v1",
+                    "",
+                    "scheme, host and port only",
+                ),
+                (
+                    "https://u:p@bao.example.com",
+                    "",
+                    "scheme, host and port only",
+                ),
+                (
+                    "https://bao.example.com/?a=1",
+                    "",
+                    "scheme, host and port only",
+                ),
+            ] {
+                let text = transit_table("openbao-transit", extra)
+                    .replace("https://bao.example.com:8200", address);
+                let error = with(&text).expect_err(address);
+                assert!(
+                    error.0.starts_with("key_wrap.openbao-transit.address: ")
+                        && error.0.contains(why),
+                    "{address}: {error}"
+                );
+            }
+            let config = with(
+                &transit_table("openbao-transit", "allow_http = true\n")
+                    .replace("https://bao.example.com:8200", "http://127.0.0.1:8200/"),
+            )
+            .expect("a test service");
+            assert_eq!(
+                config.key_wrap.openbao_transit.expect("table").address,
+                "http://127.0.0.1:8200",
+                "plain HTTP when allowed, the trailing slash left out"
+            );
+        }
+
+        #[test]
+        fn a_mount_or_key_that_is_not_a_name_is_refused() {
+            for mount in ["/transit", "transit/", "a//b", "..", "a b", "a?b", ""] {
+                let error = with(&transit_table(
+                    "openbao-transit",
+                    &format!("mount = {mount:?}\n"),
+                ))
+                .expect_err(mount);
+                assert!(
+                    error.0.starts_with("key_wrap.openbao-transit.mount: "),
+                    "{mount:?}: {error}"
+                );
+            }
+            for key in ["a/b", ".", "", "k%y"] {
+                let error = with(
+                    &transit_table("openbao-transit", "")
+                        .replace("key = \"vcon-server\"", &format!("key = {key:?}")),
+                )
+                .expect_err(key);
+                assert!(
+                    error.0.starts_with("key_wrap.openbao-transit.key: "),
+                    "{key:?}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_transit_timeout_out_of_range_is_refused() {
+            for n in ["0", "301", "-5"] {
+                let error = with(&transit_table(
+                    "openbao-transit",
+                    &format!("timeout = {n}\n"),
+                ))
+                .expect_err(n);
+                assert_eq!(
+                    error.0,
+                    format!(
+                        "key_wrap.openbao-transit.timeout: {n}: a request may take 1 to 300 seconds"
+                    ),
+                    "{n}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_transit_table_missing_a_required_key_or_with_an_unknown_one_is_refused() {
+            for key in ["address", "key", "token_file"] {
+                let text = transit_table("openbao-transit", "")
+                    .lines()
+                    .filter(|l| !l.starts_with(&format!("{key} =")))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let error = with(&text).expect_err(key);
+                assert!(
+                    error.0.contains(&format!("missing field `{key}`")),
+                    "{key}: {error}"
+                );
+            }
+            assert!(
+                with(&transit_table("openbao-transit", "role_id_file = \"/r\"\n")).is_err(),
+                "an unknown key"
+            );
         }
 
         #[test]
@@ -2754,15 +3330,6 @@ lock_timeout = 20
             ] {
                 assert!(with(table).is_err(), "{table}");
             }
-        }
-
-        #[test]
-        fn a_backend_table_of_its_own_is_refused() {
-            assert!(
-                with("[key_wrap]\nbackend = \"file\"\n[key_wrap.vault-transit]\nkey = \"k\"\n")
-                    .is_err(),
-                "no backend has settings in this release"
-            );
         }
 
         #[test]
@@ -5273,7 +5840,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 101, "{all:?}");
+            assert_eq!(all.len(), 115, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -5299,9 +5866,8 @@ key = "/etc/vcon-server/key.pem"
             let defaults = parse(LEAST).expect("least");
             let pg = catalog::postgres_least();
             Some(match key {
-                "listen" | "data_dir" | "master_key" | "tls.cert" | "tls.key" => {
-                    "required".to_owned()
-                }
+                "listen" | "data_dir" | "tls.cert" | "tls.key" => "required".to_owned(),
+                "master_key" => "required with `file`".to_owned(),
                 "operator.listen" => "none: `listen` serves both".to_owned(),
                 "operator.tls.cert" => "`tls.cert`".to_owned(),
                 "operator.tls.key" => "`tls.key`".to_owned(),
@@ -5373,6 +5939,24 @@ key = "/etc/vcon-server/key.pem"
                     format!("`{}`", defaults.recording_law_acknowledged)
                 }
                 "key_wrap.backend" => "`file`".to_owned(),
+                "key_wrap.vault-transit.address"
+                | "key_wrap.vault-transit.key"
+                | "key_wrap.vault-transit.token_file"
+                | "key_wrap.openbao-transit.address"
+                | "key_wrap.openbao-transit.key"
+                | "key_wrap.openbao-transit.token_file" => "required with the table".to_owned(),
+                "key_wrap.vault-transit.mount" | "key_wrap.openbao-transit.mount" => {
+                    "`transit`".to_owned()
+                }
+                "key_wrap.vault-transit.ca_file" | "key_wrap.openbao-transit.ca_file" => {
+                    "none".to_owned()
+                }
+                "key_wrap.vault-transit.allow_http" | "key_wrap.openbao-transit.allow_http" => {
+                    "`false`".to_owned()
+                }
+                "key_wrap.vault-transit.timeout" | "key_wrap.openbao-transit.timeout" => {
+                    format!("`{}`", crate::key_wrap::transit::TIMEOUT_DEFAULT.as_secs())
+                }
                 "key_wrap.start_parallel" => format!("`{}`", defaults.key_wrap.start_parallel),
                 "key_wrap.idle_close_after" | "key_wrap.max_open_tenants" => "none".to_owned(),
                 "audit.checkpoint_interval" => {
@@ -6165,6 +6749,11 @@ key = "/etc/vcon-server/key.pem"
             least: &toml::Table,
             load: impl Fn(&str) -> Result<(), String>,
         ) -> &'static str {
+            // The master key file holds the root with the file backend
+            // only, and a key backend refuses it: a file may leave it out.
+            if key == "master_key" {
+                return NO;
+            }
             if has(least, key) {
                 return ALWAYS;
             }
@@ -6306,7 +6895,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 101, "FULL sets 101 keys: {keys:?}");
+            assert_eq!(keys.len(), 115, "FULL sets 115 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
@@ -6316,7 +6905,7 @@ key = "/etc/vcon-server/key.pem"
         #[test]
         fn the_keys_of_the_least_file_are_always_required() {
             let d = snapshot_json();
-            for key in ["listen", "data_dir", "master_key", "tls.cert", "tls.key"] {
+            for key in ["listen", "data_dir", "tls.cert", "tls.key"] {
                 assert_eq!(d["keys"][key]["required"], ALWAYS, "{key} is in LEAST");
             }
         }
@@ -6339,7 +6928,12 @@ key = "/etc/vcon-server/key.pem"
                 ("data_dir", ALWAYS),
                 ("export.s3.region", WITH_TABLE),
                 ("listen", ALWAYS),
-                ("master_key", ALWAYS),
+                ("key_wrap.openbao-transit.address", WITH_TABLE),
+                ("key_wrap.openbao-transit.key", WITH_TABLE),
+                ("key_wrap.openbao-transit.token_file", WITH_TABLE),
+                ("key_wrap.vault-transit.address", WITH_TABLE),
+                ("key_wrap.vault-transit.key", WITH_TABLE),
+                ("key_wrap.vault-transit.token_file", WITH_TABLE),
                 ("operator.listen", WITH_TABLE),
                 ("operator.tls.cert", WITH_TABLE),
                 ("operator.tls.key", WITH_TABLE),

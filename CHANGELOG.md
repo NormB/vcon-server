@@ -45,6 +45,14 @@ All notable changes to this project are recorded here. The format follows
   - Do: Set `keys.expiry_warning_days = 14` in `[keys]` to keep 0.6.1's
     period.
   - Docs: [Key expiry](https://vcon-server.com/docs/operations/#key-expiry)
+- **The root key can live in OpenBao's or Vault's transit engine.**
+  - Effect: The service wraps the root and each tenant's key; its key
+    never leaves it. Catalogs in the data directory only.
+  - Do: Add `[key_wrap.openbao-transit]`, run
+    `rekey master --to-backend openbao-transit`, set `key_wrap.backend`.
+  - Limit: `master_key` is required only with `key_wrap.backend = "file"`,
+    and refused with a key backend.
+  - Docs: [OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/)
 
 ## [0.6.1] - 2026-12-18
 

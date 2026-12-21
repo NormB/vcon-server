@@ -162,7 +162,7 @@ pub(crate) fn client_for(settings: &S3Settings, table: &str) -> Result<Arc<S3>, 
     let ca = settings
         .ca_file
         .as_deref()
-        .map(|path| read_ca(path, table))
+        .map(|path| crate::tls::read_ca(path, table).map_err(StorageError))
         .transpose()?;
     S3::connect(settings, secret.as_ref().map(|s| s.as_str()), ca.as_deref())
         .map_err(|e| StorageError(format!("the S3 client cannot start: {e}")))
@@ -182,44 +182,7 @@ fn read_secret(path: &std::path::Path, table: &str) -> Result<Zeroizing<String>,
         refused("the file is not UTF-8")
     })?;
     let text = Zeroizing::new(text);
-    secret_line(&text).map_err(refused)
-}
-
-/// The one line a secret file holds, its line ending left out; the reason
-/// when the text is empty or holds more than one line. The PostgreSQL
-/// catalog's password file is held to the same rule.
-pub(crate) fn secret_line(text: &str) -> Result<Zeroizing<String>, &'static str> {
-    let line = text.trim_end_matches(['\r', '\n']);
-    if line.is_empty() {
-        return Err("the file is empty");
-    }
-    if line.contains(['\r', '\n']) {
-        return Err("the file holds more than one line");
-    }
-    Ok(Zeroizing::new(line.to_owned()))
-}
-
-/// The PEM file in `path`, once each certificate in it has been parsed
-/// and taken as a trust anchor; at least one must be there. The client's
-/// TLS layer panics on a file that fails either step, so it is refused
-/// here, by name. The PostgreSQL catalog's `ca_file` is read with it too.
-pub(crate) fn read_ca(path: &std::path::Path, table: &str) -> Result<Vec<u8>, StorageError> {
-    use rustls::pki_types::CertificateDer;
-    use rustls::pki_types::pem::PemObject;
-
-    let refused = |why: &str| StorageError(format!("{table}.ca_file {}: {why}", path.display()));
-    let pem = std::fs::read(path).map_err(|e| refused(&e.to_string()))?;
-    let mut roots = rustls::RootCertStore::empty();
-    for cert in CertificateDer::pem_slice_iter(&pem) {
-        let cert = cert.map_err(|e| refused(&format!("not PEM: {e}")))?;
-        roots
-            .add(cert)
-            .map_err(|e| refused(&format!("a certificate cannot be trusted: {e}")))?;
-    }
-    if roots.is_empty() {
-        return Err(refused("the file holds no certificate"));
-    }
-    Ok(pem)
+    crate::secret_file::secret_line(&text).map_err(refused)
 }
 
 /// The runtime every call to the bucket runs on, apart from the caller's.
@@ -1198,7 +1161,7 @@ mod tests {
 
     #[test]
     fn alternate_debug_of_a_secret_line_is_redacted_too() {
-        let line = secret_line("k3y-0123456789\r\n").expect("one line");
+        let line = crate::secret_file::secret_line("k3y-0123456789\r\n").expect("one line");
         let shown = format!("{line:#?}");
         assert!(
             shown.starts_with("Zeroizing {") && !shown.contains("k3y"),
@@ -1279,15 +1242,15 @@ mod tests {
             ),
         ] {
             let (_dir, path) = secret_in(text.as_bytes());
-            let error = read_ca(&path, "storage.s3").expect_err(why);
+            let error = crate::tls::read_ca(&path, "storage.s3").expect_err(why);
             assert!(
-                error.0.contains("storage.s3.ca_file"),
+                error.contains("storage.s3.ca_file"),
                 "{why}: the error names the key: {error}"
             );
         }
         let (_dir, path) = secret_in(made.ca.as_bytes());
         assert!(
-            read_ca(&path, "storage.s3").is_ok(),
+            crate::tls::read_ca(&path, "storage.s3").is_ok(),
             "a CA certificate is read"
         );
     }

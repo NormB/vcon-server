@@ -1,7 +1,7 @@
 +++
 title = "Troubleshooting"
 description = "Where to look when something fails: the server that does not start, the request that is refused, the problem type in the answer, the log, and each page's own list of what goes wrong and what to do."
-weight = 73
+weight = 74
 
 [extra]
 group = "reference"
@@ -54,6 +54,7 @@ Keys, tenants and TLS:
 - [Administer a tenant with a key](@/docs/tenant-administration.md#when-a-step-fails)
 - [Tenant limits](@/docs/tenant-limits.md#when-a-step-fails)
 - [Bound the open tenants](@/docs/bound-open-tenants.md#when-a-step-fails)
+- [Keep the root key in OpenBao or Vault](@/docs/openbao-transit.md#when-a-step-fails)
 - [Operator listener](@/docs/operator-listener.md#when-a-step-fails)
 - [Post-quantum TLS](@/docs/post-quantum-tls.md#when-a-step-fails)
 - [CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md#when-it-does-not-work)

@@ -48,7 +48,7 @@ impl Secrets {
             .transpose()?;
         let roots = match &settings.ca_file {
             Some(path) => {
-                let pem = crate::backend::s3::read_ca(path, "catalog.postgres")?;
+                let pem = crate::tls::read_ca(path, "catalog.postgres").map_err(StorageError)?;
                 let mut roots = RootCertStore::empty();
                 let (_, _) = roots.add_parsable_certificates(
                     CertificateDer::pem_slice_iter(&pem).filter_map(Result::ok),
@@ -97,7 +97,7 @@ fn read_password(path: &Path) -> Result<Zeroizing<String>, StorageError> {
         refused("the file is not UTF-8")
     })?;
     let text = Zeroizing::new(text);
-    crate::backend::s3::secret_line(&text).map_err(refused)
+    crate::secret_file::secret_line(&text).map_err(refused)
 }
 
 /// The client certificate chain in the file `cert_path` and its private key

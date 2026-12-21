@@ -1,7 +1,7 @@
 +++
 title = "Set a listener's public origin for sessions"
 description = "Tell the server the origin browsers reach each listener at, so it can serve sessions: the configuration key, the restart, the checks a request by session passes, the refusals, and what to change in proxies and DNS."
-weight = 41
+weight = 42
 
 [extra]
 group = "how-to"

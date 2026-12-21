@@ -1,0 +1,351 @@
++++
+title = "Keep the root key in OpenBao or Vault"
+description = "Move the root of the key hierarchy from the master key file to a key in the transit engine of OpenBao or HashiCorp Vault: the key, policy and token on the service's side, the configuration, the move with rekey master --to-backend, the check, the way back to a master key file, and what each refusal means."
+weight = 25
+
+[extra]
+group = "how-to"
++++
+
+From 0.6.2, the root of the key hierarchy can be held by a key in the
+transit secrets engine of [OpenBao](https://openbao.org/) or
+[HashiCorp Vault](https://developer.hashicorp.com/vault). The key never
+leaves the service. The server keeps a random root key wrapped by it, in
+`registry.key` in the data directory, and each tenant key wrapped under a
+key of its own that the service wraps. A copy of the data directory, or a
+backup made after the move, then opens only with that service's key.
+
+The service is asked to unwrap a key when the server starts, when a command
+opens the data, when a tenant is made or rotated, and when a tenant's Store
+opens; storing and reading a vCon asks nothing of it. The service must
+answer at each of those moments: with it down or sealed, the server does
+not start, and a request that needs a tenant's Store opened fails. The
+table on the [security page](@/docs/security.md#what-each-theft-gives)
+says what the move changes for a stolen disk or backup.
+
+This page uses OpenBao, the `openbao-transit` backend and the `bao`
+command. With Vault, use the `vault-transit` backend, its table
+`[key_wrap.vault-transit]`, and the `vault` command in place of `bao`,
+with `VAULT_ADDR`, `VAULT_CACERT` and `VAULT_TOKEN` in place of
+`BAO_ADDR`, `BAO_CACERT` and `BAO_TOKEN`. CI runs every command on this
+page with OpenBao 2.7.4, after [getting started](@/docs/getting-started.md),
+and the server's own tests run the backend against OpenBao 2.7.4 and
+Vault 2.2.2. This release keeps a root in a key backend only with the
+catalogs in the data directory: with the
+[catalogs in PostgreSQL](@/docs/postgres-catalog.md) it is refused.
+
+## Before you start
+
+- **A running server**, set up as [getting started](@/docs/getting-started.md)
+  leaves it: its configuration in `/etc/vcon-server/vcon-server.toml`,
+  and the `MONITOR` key that page made.
+- **An OpenBao or Vault server** that this host reaches over TLS, unsealed,
+  with the file of the certificate authority that signed its certificate.
+  Plain HTTP is refused unless the table sets `allow_http = true`, and
+  even then only to `localhost`, 127.0.0.0/8 or `::1`: it is for a test
+  service on the same host.
+- **A token on that service** that may enable a secrets engine, write a
+  policy and make a token, in `BAO_TOKEN`, with `BAO_ADDR` and
+  `BAO_CACERT` set for the `bao` command. Run the service's steps from a
+  host that has `bao`; this page runs them on the server's host.
+- **A backup** of the data directory and the master key file, as in
+  [back up and restore](@/docs/backup-and-restore.md). The move rewrites
+  `server.sqlite`; the backup is the way back if the service's key is lost.
+- **Changes on other systems:** on the service, the transit engine, a key,
+  a policy and a token. Nothing changes on clients: the server keeps its
+  address, certificate and API keys.
+- **The server stopped** for the move, so plan the minutes it takes. One
+  shell for the steps: later steps use variables that earlier steps set.
+
+## A development server, for this page's test only
+
+CI runs this page with a development server of OpenBao on the server's
+host. A development server keeps everything in memory and loses its keys
+when it stops: never keep data under one. With a server of your own, skip
+to [make the key and the token](#make-the-key-and-the-token).
+
+<!-- docs-test: only openbao -->
+```sh
+BAO_VERSION=2.7.4
+case "$(uname -m)" in
+  x86_64) BAO_ARCH=amd64 BAO_SHA256=07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4 ;;
+  aarch64) BAO_ARCH=arm64 BAO_SHA256=983ce6e4c9bc431d2f8767f72286bb4989859c3526ecc30c529d2c36a7c098b8 ;;
+esac
+BAO_TAR="openbao_${BAO_VERSION}_linux_${BAO_ARCH}.tar.gz"
+curl -fsSL --retry 5 --retry-all-errors -O "https://github.com/openbao/openbao/releases/download/v$BAO_VERSION/$BAO_TAR"
+echo "$BAO_SHA256  $BAO_TAR" | sha256sum -c
+tar -xzf "$BAO_TAR" bao
+sudo install -m 0755 bao /usr/local/bin/bao
+bao version | cut -d' ' -f1-2
+```
+
+```text
+openbao_2.7.4_linux_<arch>.tar.gz: OK
+OpenBao v2.7.4
+```
+
+<!-- docs-test: only openbao -->
+```sh
+BAO_TOKEN=$(openssl rand -hex 16)
+sudo install -d -m 0700 /var/lib/openbao-dev
+sudo systemd-run --unit=openbao-dev /usr/local/bin/bao server -dev -dev-tls \
+  -dev-tls-cert-dir=/var/lib/openbao-dev -dev-root-token-id="$BAO_TOKEN" -dev-listen-address=127.0.0.1:8200
+timeout 60 sh -c 'until sudo test -s /var/lib/openbao-dev/vault-ca.pem; do sleep 1; done'
+sudo install -m 0444 /var/lib/openbao-dev/vault-ca.pem /usr/local/share/openbao-dev-ca.pem
+export BAO_ADDR=https://127.0.0.1:8200 BAO_CACERT=/usr/local/share/openbao-dev-ca.pem BAO_TOKEN
+timeout 60 sh -c 'until bao status >/dev/null 2>&1; do sleep 1; done' && echo unsealed
+```
+
+```text
+Running as unit: openbao-dev.service<words>
+unsealed
+```
+
+## Make the key and the token
+
+Enable the transit engine at `transit`, if it is not there yet:
+
+```sh
+bao secrets enable transit
+```
+
+```text
+Success! Enabled the transit secrets engine at: transit/
+```
+
+Make the key, of the type `aes256-gcm96`: the server binds each wrapped key
+to what it is for with the engine's associated data, which needs an AEAD
+key.
+
+```sh
+bao write -format=json -f transit/keys/vcon-server type=aes256-gcm96 | jq -c '.data | {name, type}'
+```
+
+```text
+{"name":"vcon-server","type":"aes256-gcm96"}
+```
+
+Write a policy that may only encrypt and decrypt with that key. With no
+`create` capability, a request for a key that is not there is refused,
+not answered with a new key:
+
+```sh
+printf '%s\n' 'path "transit/encrypt/vcon-server" { capabilities = ["update"] }' \
+  'path "transit/decrypt/vcon-server" { capabilities = ["update"] }' | bao policy write vcon-server -
+```
+
+```text
+Success! Uploaded policy: vcon-server
+```
+
+Make the server's token with that policy, and keep it in a file only the
+`vcon` account reads. The server reads the file at each request to the
+service and never renews the token. This token is periodic: it stops
+working once a period of 32 days passes without a renewal, so renew it
+before then (`bao token renew` with the token, from a timer), or have an
+OpenBao Agent's auto-auth write the token to this file in its place.
+
+```sh
+bao token create -orphan -policy=vcon-server -period=768h -field=token \
+  | sudo install -m 0400 -o vcon -g vcon /dev/stdin /etc/vcon-server/bao.token
+sudo install -m 0444 "$BAO_CACERT" /etc/vcon-server/bao-ca.pem
+sudo stat -c '%a %U %n' /etc/vcon-server/bao.token /etc/vcon-server/bao-ca.pem
+```
+
+```text
+400 vcon /etc/vcon-server/bao.token
+444 root /etc/vcon-server/bao-ca.pem
+```
+
+## Add the backend's table
+
+The check below and the move after it run only with the server stopped:
+
+```sh
+sudo systemctl stop vcon-server
+```
+
+Add the `[key_wrap.openbao-transit]` table at the end of the
+configuration: the service's address, the key, the token's file and the
+certificate authority's file. With the table alone, the master key file
+still holds the root:
+
+```sh
+CONFIG=/etc/vcon-server/vcon-server.toml
+printf '\n[key_wrap.openbao-transit]\naddress = "%s"\nkey = "vcon-server"\ntoken_file = "/etc/vcon-server/bao.token"\nca_file = "/etc/vcon-server/bao-ca.pem"\n' \
+  "$BAO_ADDR" | sudo tee -a $CONFIG >/dev/null
+sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+```
+
+```text
+{"problems":0}
+```
+
+The table also takes `mount`, where the engine is mounted (`transit`
+unless set), and `timeout`, the seconds one request may take (`10` unless
+set); see [configuration](@/docs/configuration.md).
+
+## Move the root
+
+Move the root, and every tenant key under it, a pending one too:
+
+```sh
+sudo -u vcon vcon-server rekey master --to-backend openbao-transit --config $CONFIG \
+  | jq -c '{backend, key, moved, tenants}'
+```
+
+```text
+{"backend":"openbao-transit","key":"openbao-transit:transit/vcon-server","moved":true,"tenants":<the number of tenants>}
+```
+
+The service wrapped a new root, which the move wrote to `registry.key.next`
+first; it then copied `server.sqlite` under the new root, wrapped every
+tenant key again in the copy, put the copy in place and renamed the root's
+file to `registry.key`. A move stopped at any point is finished by running
+the same command again; one run after the move is complete changes nothing
+and says `"moved":false`. A service that cannot be reached, or refuses,
+stops the move before anything changes.
+
+```sh
+sudo ls /var/lib/vcon-server | grep registry
+```
+
+```text
+registry.key
+```
+
+## Point the configuration at the backend
+
+Name the backend in a `[key_wrap]` table, and take `master_key` out: with a
+key backend it is refused, as a second root. If the configuration has a
+`[key_wrap]` table already, put `backend = "openbao-transit"` in it in
+place of the new table.
+
+```sh
+sudo sed -i -e '/^master_key = /d' \
+  -e 's/^\[key_wrap\.openbao-transit\]$/[key_wrap]\nbackend = "openbao-transit"\n\n&/' $CONFIG
+sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+```
+
+```text
+{"problems":0}
+```
+
+Start the server. `systemctl start` returns before the server listens, so
+the second command waits until it answers:
+
+```sh
+sudo systemctl start vcon-server
+timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health -H "Authorization: Bearer $MONITOR"
+```
+
+```text
+answering
+{"status":"ok"}
+```
+
+## Destroy the old master key
+
+The data no longer opens under the master key file, but a backup made
+before the move still does. Destroy the file, and every copy of it, once
+the backups made before the move are no longer needed:
+
+```sh
+sudo shred -u /etc/vcon-server/master.key && echo destroyed
+```
+
+```text
+destroyed
+```
+
+## Rotate the service's key
+
+`bao write -f transit/keys/vcon-server/rotate` makes a new version of the
+key. The keys the server wraps after it (a new tenant, a tenant key
+rotation, a move) use the new version, and every older version still
+decrypts. This release has no command that wraps every key again under the
+newest version, so do not raise the key's `min_decryption_version` or trim
+its versions: the keys still under an older version would no longer
+unwrap, and the data under them would not open.
+
+## Move back to a master key file
+
+To stop using the service, move the root to a new master key file. The
+service must still decrypt with the key. Stop the server, make the file,
+and move the root to it:
+
+```sh
+sudo systemctl stop vcon-server
+MOVED_MASTER=/etc/vcon-server/master-$(date -u +%Y%m%dT%H%M%SZ)-moved.key
+head -c 32 /dev/urandom | sudo -u vcon tee "$MOVED_MASTER" >/dev/null
+sudo chmod 0400 "$MOVED_MASTER"
+sudo -u vcon vcon-server rekey master --to-backend file --new-master "$MOVED_MASTER" --config $CONFIG \
+  | jq -c '{backend, moved, tenants}'
+```
+
+```text
+{"backend":"file","moved":true,"tenants":<the number of tenants>}
+```
+
+The move removed `registry.key`. Name the file in `master_key`, take the
+`backend` line out, check, and start the server:
+
+```sh
+sudo sed -i -e '/^backend = "openbao-transit"$/d' -e "1i master_key = \"$MOVED_MASTER\"" $CONFIG
+sudo -u vcon vcon-server check --config $CONFIG | jq -c 'select(.name == null) | {problems}'
+sudo systemctl start vcon-server
+timeout 30 sh -c 'until curl -s -o /dev/null --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8443/health; do sleep 1; done' && echo answering
+```
+
+```text
+{"problems":0}
+answering
+```
+
+Back up the new master key file as [getting started](@/docs/getting-started.md)
+says. The `[key_wrap.openbao-transit]` table may stay: with no `backend`
+line, it is read and not used.
+
+## When a step fails
+
+A refusal of the service reads the same in each place, after what was
+being done: `the key backend cannot be used:` for `rekey master`, and
+`the registry cannot be opened: the registry's root key (registry.key):`
+for a start or any other command.
+
+- **`the key backend is unavailable: openbao-transit at <address>: <cause>`:**
+  the service could not be reached, did not answer within `timeout`, or
+  answered that it cannot serve now (`HTTP 503: Vault is sealed`, another
+  HTTP 5xx, or `HTTP 429`). Nothing changed. Check the address, the
+  certificate authority's file and the service's state, then run the step
+  again. A server that cannot start for this reason exits 1; under systemd
+  its restart policy starts it again.
+- **`the key backend refused: openbao-transit at <address>: HTTP 403: <...> permission denied`:**
+  the token is wrong, expired or revoked, or its policy does not allow the
+  key; with the policy of this page, a key that is not there is refused
+  this way too. Check the key's name in the table, or make a new token as
+  in [make the key and the token](#make-the-key-and-the-token).
+- **`the key backend refused: openbao-transit at <address>: HTTP 400: encryption key not found`:**
+  the key the root was wrapped by is gone from the service, or the table
+  names another mount. Name the mount in the table, or bring the key back
+  on the service; without the key, the data opens only from a backup made
+  before the move, with its master key file.
+- **`the key backend refused: key_wrap.openbao-transit.token_file /etc/vcon-server/bao.token: other users may read or change the file (mode <mode>); ...`:**
+  the token's file is held to the same rule as the master key file. Run
+  `sudo chmod 0400 /etc/vcon-server/bao.token`.
+- **`the registry cannot be opened: server.sqlite is under the master key file and there is no registry.key: ...`:**
+  `key_wrap.backend` names the service, but the root was not moved, or a
+  move stopped part way. Put `master_key` back, take the `backend` line
+  out, and [move the root](#move-the-root).
+- **`the registry cannot be opened: the registry's root key is wrapped by the key backend openbao-transit (registry.key), not by the master key file`:**
+  the root was moved, and the configuration still names the master key
+  file. [Point the configuration at the backend](#point-the-configuration-at-the-backend).
+- **`configuration: master_key is set, but key_wrap.backend = "openbao-transit" holds the root key: ...`:**
+  take the `master_key` line out.
+- **`configuration: key_wrap.openbao-transit.address: "http://<...>" is plain HTTP; ...`:**
+  use the service's `https://` address and its certificate authority's
+  file.
+- **`the key is wrapped under the key backend key <reference>, not under this backend's key`:**
+  the table names another key, mount or kind than the one the root was
+  moved to. Name that key again.

@@ -125,6 +125,41 @@ impl Key {
         Ok(Key { page })
     }
 
+    /// The key whose standard base64 (with padding) is `text`, decoded
+    /// straight into the key's own locked page, as a key backend returns a
+    /// key it unwrapped.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Memory`] if the key's page cannot be locked, and
+    /// [`KeyError::WrongSize`] if `text` is not base64 of exactly 32 bytes.
+    pub(crate) fn from_base64(text: &[u8]) -> Result<Key, KeyError> {
+        use base64::Engine as _;
+        let mut page = LockedPage::new().map_err(KeyError::Memory)?;
+        // The page is far larger than 32 bytes, so a longer text decodes
+        // into it, and is refused by its length, never by a short buffer.
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode_slice(text, page.bytes_mut())
+            .map_err(|_| KeyError::WrongSize)?;
+        if decoded != KEY_LEN {
+            return Err(KeyError::WrongSize);
+        }
+        Ok(Key { page })
+    }
+
+    /// The key's bytes in standard base64 with padding, in a buffer that is
+    /// zeroed when dropped and made at its final size, as a key backend
+    /// takes a key to wrap.
+    pub(crate) fn to_base64(&self) -> Zeroizing<String> {
+        use base64::Engine as _;
+        let engine = &base64::engine::general_purpose::STANDARD;
+        let mut text = Zeroizing::new(String::with_capacity(
+            base64::encoded_len(KEY_LEN, true).unwrap_or(44),
+        ));
+        engine.encode_string(self.bytes(), &mut text);
+        text
+    }
+
     /// A key with the given bytes, for tests that need a known key.
     #[cfg(test)]
     pub(crate) fn from_bytes(bytes: [u8; KEY_LEN]) -> Key {

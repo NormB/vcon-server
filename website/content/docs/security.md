@@ -1,7 +1,7 @@
 +++
 title = "Security"
 description = "The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal."
-weight = 52
+weight = 53
 
 [extra]
 group = "concepts"
@@ -52,8 +52,20 @@ master key (32-byte file, never stored by the server)
   request signatures and checksums (`aws-sigv4`, `aws-smithy-checksums`).
   These use the RustCrypto `sha2`, `hmac`, `sha1` and `md-5` crates.
 - The root of the hierarchy is held by a key-wrapping backend,
-  `key_wrap.backend`. This release has one, `file`: the master key file. A
-  KMS or HSM backend is planned (see
+  `key_wrap.backend`: `file`, the master key file; or, from 0.6.2, a key in
+  the transit engine of OpenBao or HashiCorp Vault (`openbao-transit`,
+  `vault-transit`; see [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)).
+  With a transit key, the root is a random key that the service wraps,
+  kept in `registry.key`, and each tenant key is wrapped under a random key
+  of its own that the service wraps, bound to the tenant (the engine's
+  associated data, `vcon-server/v1 tenant <id>`) as well as by the local
+  AES-256-GCM wrap. The transit key never leaves the service. The keys'
+  base64, sent and received, is built in buffers the server zeroes and an
+  unwrapped key goes straight to its locked page; the copies the HTTP and
+  TLS libraries make on the way are freed without being zeroed, and kept
+  out of swap by the locked memory below. The cryptography of the wrap is
+  the service's; a FIPS-validated module there covers that wrap only. A
+  KMS or HSM backend over PKCS#11 or a cloud KMS is planned (see
   [the 1.0 checklist](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
 
 ## In memory
@@ -110,6 +122,8 @@ could sign new checkpoints. See
 | A backup of the data directory | the same, until someone also has the master key of that time |
 | The master key alone | nothing without the data |
 | Both | everything they cover, as of when they were taken |
+| The data directory, or a backup made after a move to a transit key (from 0.6.2), with no access to the service | nothing readable: `registry.key` and each tenant's wrapped key open only through the service's key, which never leaves it |
+| The token file of `key_wrap.openbao-transit` or `vault-transit` | with the data, while the token is valid and its policy allows it, the root and each tenant key, one request each, each in the service's audit log if it keeps one; revoking the token ends it, and data copied before then stays sealed |
 | A tenant's API key (bearer token) | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise). Not the tenant key of the diagram above, which no API key holds |
 | An operator's API key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |
 | The request log | for each request, its method, route template, status and timing; no uuid, key, token or body. The MCP library logs two more things a client sends: the `Origin` of a request it refuses, at `WARN`, and the parameters an MCP client sends when it starts (its protocol version, capabilities and `clientInfo`: name, version and any title or website), at `INFO` |

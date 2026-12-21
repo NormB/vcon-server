@@ -1,7 +1,7 @@
 +++
 title = "Tenant limits"
 description = "Limit how many requests a second each key and each tenant may send, and how much storage each tenant may keep: the configuration, the restart, the refusals a client sees, one tenant's own limits, the usage, and how to take the limits away."
-weight = 43
+weight = 44
 
 [extra]
 group = "how-to"

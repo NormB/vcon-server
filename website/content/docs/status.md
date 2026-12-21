@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 74
+weight = 75
 
 [extra]
 group = "project"
@@ -779,6 +779,14 @@ release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
   `vcon-server fleet inventory`, which reads it from every server a hosts
   file names and reports what needs attention. See
   [read several servers as a fleet](@/docs/fleet.md).
+- **The root key in the transit engine of OpenBao or HashiCorp Vault**
+  (from 0.6.2): `key_wrap.backend = "openbao-transit"` or
+  `"vault-transit"`, with its `[key_wrap.<backend>]` table, and
+  `rekey master --to-backend openbao-transit` (or `vault-transit`) to move
+  a data directory's root to it and `--to-backend file` to move it back,
+  with the catalogs in the data directory. Its tests run against OpenBao
+  2.7.4 and Vault 2.2.2 in CI. See
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
 
 ## Being built
 

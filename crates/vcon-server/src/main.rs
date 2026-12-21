@@ -221,11 +221,13 @@ enum RekeyCommand {
     /// Rotates the master key: every tenant key is rewrapped under the new
     /// one, in a copy of server.sqlite that replaces it only once complete.
     Master {
-        /// The file holding the new 32-byte master key.
-        #[arg(long)]
-        new_master: PathBuf,
-        /// Moves the registry root to this key backend. This release moves
-        /// it only to a master key file: `file`, with --new-master.
+        /// The file holding the new 32-byte master key. Needed unless
+        /// --to-backend names a key backend.
+        #[arg(long, required_unless_present = "to_backend")]
+        new_master: Option<PathBuf>,
+        /// Moves the registry root to this key backend: `file`, a master
+        /// key file, with --new-master; or `vault-transit` or
+        /// `openbao-transit`, with the backend's table in the configuration.
         #[arg(long, value_name = "BACKEND")]
         to_backend: Option<String>,
     },

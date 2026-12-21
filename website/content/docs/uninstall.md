@@ -1,7 +1,7 @@
 +++
 title = "Uninstall vcon-server"
 description = "Take vcon-server off a host: stop the server, remove the program, its systemd unit and its service account, and decide on purpose what becomes of the data, the master key, the configuration and the backups, which stay until you remove them."
-weight = 26
+weight = 27
 
 [extra]
 group = "how-to"

@@ -58,6 +58,10 @@ pub const S3_CLIENT: Threads = fixed(2, 8);
 /// database's names for each new connection.
 pub const POSTGRES_CLIENT: Threads = fixed(2, 8);
 
+/// A key backend's client's own runtime (a transit engine's): its one
+/// blocking thread resolves the service's name for each new connection.
+pub const KEY_BACKEND_CLIENT: Threads = fixed(1, 1);
+
 const fn fixed(workers: usize, blocking: usize) -> Threads {
     Threads {
         workers: NonZeroUsize::new(workers).expect("above 0"),
@@ -222,6 +226,29 @@ mod tests {
             cpus.get().min(16),
             "the default on this host"
         );
+    }
+
+    /// A key backend's client runs at most 2 threads, which the
+    /// locked-memory formula counts (operations.md and
+    /// bound-open-tenants.md).
+    #[test]
+    fn the_key_backend_client_runtime_is_at_most_the_2_threads_the_formula_counts() {
+        assert_eq!(
+            KEY_BACKEND_CLIENT.workers.get() + KEY_BACKEND_CLIENT.blocking.get(),
+            2,
+            "workers and blocking threads"
+        );
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website/content/docs");
+        for page in ["operations.md", "bound-open-tenants.md"] {
+            let text = std::fs::read_to_string(format!("{root}/{page}")).expect("the page");
+            assert!(
+                text.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("1 worker and at most 1 blocking thread"),
+                "{page} states the key backend client's bound"
+            );
+        }
     }
 
     /// The S3 and PostgreSQL clients' runtimes are at most 10 threads each,

@@ -1,7 +1,7 @@
 +++
 title = "Upgrade"
 description = "Move a running server to a newer release: check the new binary, stop the server, copy the data directory, install the binary, check the data with it, start it, and go back to the old version if you need to."
-weight = 25
+weight = 26
 
 [extra]
 group = "how-to"

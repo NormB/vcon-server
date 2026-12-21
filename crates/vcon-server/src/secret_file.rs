@@ -167,6 +167,21 @@ pub(crate) fn read(path: &Path, key: &str) -> Result<Zeroizing<Vec<u8>>, String>
     Ok(bytes)
 }
 
+/// The one line a secret file holds, its line ending left out; the reason
+/// when the text is empty or holds more than one line. The S3 secret key,
+/// the PostgreSQL catalog's password and a transit engine's token files
+/// are held to it.
+pub(crate) fn secret_line(text: &str) -> Result<Zeroizing<String>, &'static str> {
+    let line = text.trim_end_matches(['\r', '\n']);
+    if line.is_empty() {
+        return Err("the file is empty");
+    }
+    if line.contains(['\r', '\n']) {
+        return Err("the file holds more than one line");
+    }
+    Ok(Zeroizing::new(line.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

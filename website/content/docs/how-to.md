@@ -119,6 +119,9 @@ command prints something other than the guide shows. `scripts/docs_test.py` runs
   tenant's Store unused for a while, or past a number of open tenants, so
   its keys leave memory; size the memory-lock limit, and see what a cap
   below the active tenants costs.
+- [Keep the root key in OpenBao or Vault](@/docs/openbao-transit.md):
+  from 0.6.2, move the root of the key hierarchy to a key in the transit
+  engine of OpenBao or HashiCorp Vault, and back to a master key file.
 
 ## Connect an AI agent
 
