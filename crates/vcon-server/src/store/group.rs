@@ -20,6 +20,7 @@ use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::Packed;
 use crate::ids::{KeyId, VersionId};
+use crate::lock_rank::{self, Rank, Ranked};
 
 /// A read's last step: what it read, and how.
 pub(super) struct Confirm {
@@ -78,10 +79,13 @@ pub(super) struct Group {
 }
 
 impl Group {
-    fn lock(&self) -> MutexGuard<'_, Queue> {
-        self.queue
+    fn lock(&self) -> Ranked<MutexGuard<'_, Queue>> {
+        let held = lock_rank::take(Rank::Group);
+        let queue = self
+            .queue
             .lock()
-            .expect("no thread panicked holding the queue")
+            .expect("no thread panicked holding the queue");
+        Ranked::new(held, queue)
     }
 
     /// Runs `read`'s last step, in a batch with every other read waiting
@@ -112,9 +116,8 @@ impl Group {
                 return queue.done.swap_remove(at).1;
             }
             if queue.leading {
-                queue = self
-                    .turn
-                    .wait(queue)
+                queue = queue
+                    .wait(&self.turn)
                     .expect("no thread panicked holding the queue");
                 continue;
             }

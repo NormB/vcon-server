@@ -81,6 +81,7 @@ pub mod limits;
 #[cfg(test)]
 #[path = "../tests/support/live_deadline.rs"]
 pub(crate) mod live_deadline;
+pub(crate) mod lock_rank;
 pub mod masked;
 pub mod mcp;
 pub mod metrics;

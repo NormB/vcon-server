@@ -1355,6 +1355,9 @@ pub(super) struct PgTx<'a> {
     /// ([`TX_CLOCK`]), read in the begin's batch: every time the
     /// transaction writes or judges, on whichever server runs it.
     clock: Cell<Option<i64>>,
+    /// Its hold as a registry or catalog transaction (lock_rank.rs),
+    /// ended after its lease goes back to the pool.
+    _rank: crate::lock_rank::Held,
 }
 
 impl Drop for PgTx<'_> {
@@ -1407,6 +1410,11 @@ impl<'a> PgTx<'a> {
             aborted: Cell::new(false),
             broken: Cell::new(false),
             clock: Cell::new(None),
+            _rank: crate::lock_rank::take(if tenant == REGISTRY {
+                crate::lock_rank::Rank::Registry
+            } else {
+                crate::lock_rank::Rank::Catalog
+            }),
         }
     }
 

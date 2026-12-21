@@ -16,6 +16,7 @@
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use crate::fs::SyncHandle;
+use crate::lock_rank::{self, Rank, Ranked};
 
 /// The catalog had a failed sync: what was written since the last good one
 /// may or may not be on disk, until the catalog is opened again.
@@ -59,10 +60,13 @@ impl Durable {
         }
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state
+    fn state(&self) -> Ranked<MutexGuard<'_, State>> {
+        let held = lock_rank::take(Rank::Durable);
+        let state = self
+            .state
             .lock()
-            .expect("no thread panicked holding the durable state")
+            .expect("no thread panicked holding the durable state");
+        Ranked::new(held, state)
     }
 
     /// Fails once a sync has failed.
@@ -142,9 +146,8 @@ impl Durable {
             }
             state.waiting += 1;
             if state.syncing {
-                state = self
-                    .turn
-                    .wait(state)
+                state = state
+                    .wait(&self.turn)
                     .expect("no thread panicked holding the durable state");
                 state.waiting -= 1;
                 continue;
