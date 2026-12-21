@@ -1300,19 +1300,20 @@ jobs:
           path: target/debug/vcon-server
           retention-days: 1
           if-no-files-found: error
-      # The postgres scenario's pages need the postgres cargo feature, which
-      # the release binaries have (scripts/reproducible-build.sh names it;
-      # tests/release_features.rs holds this build to that list) and
-      # the default build does not have (`docs_test.py artifact <scenario>`
+      # The how-tos' and the postgres scenario's pages need the cargo
+      # features the release binaries have (scripts/reproducible-build.sh
+      # names them; tests/release_features.rs holds this build to that
+      # list) and the default build does not have: postgres-catalog.md
+      # `postgres`, fleet.md `fleet` (`docs_test.py artifact <scenario>`
       # names the artifact each scenario gets; scripts/test_docs_test.py
       # holds these steps to the scenarios' features). Built after the
       # default server is kept, since it replaces target/debug/vcon-server.
-      - name: Build the server with the postgres feature
-        run: cargo build --locked -p vcon-server --features postgres
-      - name: Keep that server for the postgres scenario
+      - name: Build the server with the release features
+        run: cargo build --locked -p vcon-server --features postgres,fleet
+      - name: Keep that server for the scenarios that need them
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: docs-vcon-server-postgres
+          name: docs-vcon-server-postgres-fleet
           path: target/debug/vcon-server
           retention-days: 1
           if-no-files-found: error

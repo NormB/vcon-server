@@ -9,7 +9,8 @@
 //!
 //! The release binaries are the default features and the ones the release
 //! build's one command names (scripts/reproducible-build.sh): `postgres`,
-//! the PostgreSQL catalog preview. Every other place that names features
+//! the PostgreSQL catalog preview, and `fleet`, the inventory (from 0.6.2).
+//! Every other place that names features
 //! for a reader (the install page, the how-to, the CI build its scenario
 //! runs) names that list, read here from the script, and no page says the
 //! release binaries lack it. The preview's limits are stated once, in the
@@ -508,7 +509,7 @@ fn a_changelog_entry_is_found_in_a_released_section_too() {
 }
 
 #[test]
-fn the_release_build_is_the_default_features_and_postgres() {
+fn the_release_build_is_the_default_features_postgres_and_fleet() {
     let command = release_build();
     assert!(
         command.starts_with("cargo build --release --locked -p vcon-server"),
@@ -520,8 +521,8 @@ fn the_release_build_is_the_default_features_and_postgres() {
     );
     assert_eq!(
         release_features(),
-        ["postgres"],
-        "the release binaries hold the PostgreSQL catalog preview: {command}"
+        ["postgres", "fleet"],
+        "the release binaries hold the PostgreSQL catalog preview and the inventory: {command}"
     );
 }
 

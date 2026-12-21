@@ -149,6 +149,17 @@ pub struct Inventory {
     /// The last reading, when it was made by the process's clock and by
     /// the wall clock.
     reading: Mutex<Option<(Instant, OffsetDateTime, Arc<Reading>)>>,
+    /// The last purge sweep this server ran since it started.
+    last_sweep: Mutex<Option<Sweep>>,
+}
+
+/// A purge sweep this server ran: when it ended and what it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sweep {
+    /// When it ended.
+    pub at: OffsetDateTime,
+    /// What it did.
+    pub report: crate::serve::SweepReport,
 }
 
 /// The SHA-256 of the running binary, read on the first answer: the file
@@ -164,7 +175,19 @@ impl Inventory {
             facts,
             started: Instant::now(),
             reading: Mutex::new(None),
+            last_sweep: Mutex::new(None),
         }
+    }
+
+    /// Notes a purge sweep this server ran, ending now.
+    pub fn swept(&self, report: crate::serve::SweepReport) {
+        *self
+            .last_sweep
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Sweep {
+            at: OffsetDateTime::now_utc(),
+            report,
+        });
     }
 
     /// The facts it was made with.
@@ -205,6 +228,11 @@ impl Inventory {
     pub fn document(&self, tenants: &Tenants, quota: Quota) -> Result<Value, TenantError> {
         let (read_at, reading) = self.reading(tenants, quota)?;
         let binary = BINARY_SHA256.clone();
+        let last_sweep = *self
+            .last_sweep
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let healthy = tenants.check().is_ok();
         let now = OffsetDateTime::now_utc();
         Ok(document(
             &self.facts,
@@ -214,6 +242,9 @@ impl Inventory {
                 binary_sha256: binary,
                 filesystem: filesystem(&self.facts.data_dir),
                 expiry_warning_days: tenants.expiry_warning_days(),
+                stderr_dropped: crate::stderr::dropped(),
+                healthy,
+                last_sweep,
             },
             read_at,
             &reading,
@@ -235,6 +266,13 @@ pub struct Live {
     pub filesystem: Result<(u64, u64), String>,
     /// The warning period of access keys, in days.
     pub expiry_warning_days: u32,
+    /// The log lines dropped since start because standard error was full.
+    pub stderr_dropped: u64,
+    /// What `GET /health` would answer an operator key: whether the
+    /// registry answers a query.
+    pub healthy: bool,
+    /// The last purge sweep this server ran since it started.
+    pub last_sweep: Option<Sweep>,
 }
 
 /// The most bytes of one free-text field of the inventory.
@@ -384,6 +422,7 @@ pub fn document(facts: &Facts, live: &Live, read_at: OffsetDateTime, reading: &R
             // otherwise.
             "memory_locked": true,
             "core_dumps": false,
+            "stderr_dropped_lines": live.stderr_dropped,
         },
         "config": {
             "source": "live",
@@ -398,6 +437,16 @@ pub fn document(facts: &Facts, live: &Live, read_at: OffsetDateTime, reading: &R
             "source": "live",
             "retention_default": facts.retention_default,
             "purge_interval_secs": facts.purge_interval_secs,
+            "last_sweep": live.last_sweep.map(|sweep| json!({
+                "at": rfc3339(sweep.at),
+                "purged": sweep.report.purged,
+                "expired": sweep.report.expired,
+                "failed": sweep.report.failed,
+            })),
+        },
+        "health": {
+            "source": "live",
+            "status": if live.healthy { "ok" } else { "unavailable" },
         },
         "tls": {
             "source": "live",

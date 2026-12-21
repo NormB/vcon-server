@@ -138,7 +138,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/admin/tenants" -H "
 ```
 
 [The HTTP API](@/docs/http-api.md#inventory) lists every member of the
-inventory.
+inventory, and what it does not report yet.
 
 ## Read every server at once
 
@@ -162,7 +162,8 @@ A `[[server]]` table for each server: `name`, your name for it (letters,
 digits, `.`, `_` and `-`); `url`, its operator listener, `https://`, a host
 and a port; `key_file`; and `ca`, the certificates to trust for it (the
 system's when absent). A top-level `tls_profile` sets the algorithms of
-every connection, `hybrid` unless named. Then read them all:
+every connection, `hybrid` unless named. Then read them all with
+`vcon-server fleet inventory`, from 0.6.2:
 
 <!-- docs-test: exit 1 -->
 ```sh

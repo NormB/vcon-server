@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use time::macros::datetime;
 
 use super::{
-    EXPIRING_LISTED, INSTANCE_FILE, Live, TEXT_MAX, certificate, der_time, document, dotted,
+    EXPIRING_LISTED, INSTANCE_FILE, Live, Sweep, TEXT_MAX, certificate, der_time, document, dotted,
     instance_id, key_algorithm, printable, sample_facts,
 };
 use crate::backend::KeyRow;
@@ -280,6 +280,16 @@ fn live(days: u32) -> Live {
         binary_sha256: Some("ab".repeat(32)),
         filesystem: Ok((1000, 50)),
         expiry_warning_days: days,
+        stderr_dropped: 3,
+        healthy: true,
+        last_sweep: Some(Sweep {
+            at: datetime!(2027-01-15 07:00 UTC),
+            report: crate::serve::SweepReport {
+                purged: 12,
+                expired: 2,
+                failed: 1,
+            },
+        }),
     }
 }
 
@@ -379,6 +389,7 @@ fn each_block_says_where_its_values_come_from() {
         "config",
         "tls",
         "retention",
+        "health",
     ] {
         assert_eq!(answer[block]["source"], "live", "{block}");
     }
@@ -430,6 +441,41 @@ fn the_reading_is_reported_as_read() {
     assert_eq!(
         answer["backup"]["last_at"], "2026-12-18T03:00:00Z",
         "the last backup"
+    );
+}
+
+#[test]
+fn the_last_sweep_health_and_dropped_log_lines_are_reported_as_found() {
+    let answer = answered(31, Vec::new());
+    assert_eq!(
+        answer["retention"]["last_sweep"],
+        json!({"at": "2027-01-15T07:00:00Z", "purged": 12, "expired": 2, "failed": 1}),
+        "the last sweep this server ran"
+    );
+    assert_eq!(answer["health"]["status"], "ok", "a registry that answers");
+    assert_eq!(
+        answer["process"]["stderr_dropped_lines"], 3,
+        "the log lines dropped"
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let answer = document(
+        &sample_facts(dir.path()),
+        &Live {
+            healthy: false,
+            last_sweep: None,
+            ..live(31)
+        },
+        datetime!(2027-01-15 07:59 UTC),
+        &reading(Vec::new()),
+    );
+    assert_eq!(
+        answer["retention"]["last_sweep"],
+        Value::Null,
+        "no sweep run since the start, or another server of the group runs them"
+    );
+    assert_eq!(
+        answer["health"]["status"], "unavailable",
+        "a registry that does not answer"
     );
 }
 

@@ -5346,6 +5346,11 @@ key = "/etc/vcon-server/key.pem"
                 "keys.expiry_warning_days" => {
                     format!("`{}`", defaults.keys_expiry_warning_days)
                 }
+                "fleet.inventory" => format!("`{}`", defaults.fleet.inventory),
+                "fleet.group" => {
+                    assert_eq!(defaults.fleet.group, None, "the page says none");
+                    "none".to_owned()
+                }
                 "signatures.trusted_keys" => {
                     assert_eq!(defaults.signatures.trusted_keys, None, "the page says none");
                     "none".to_owned()

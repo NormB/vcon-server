@@ -442,11 +442,20 @@ async fn serve_opened(
     // checkpoint run are done by the one that holds the job's lease.
     let (swept, default) = (tenants.clone(), config.retention_default);
     let ttl = lease_for(config.purge_interval);
+    // The inventory reports this server's last sweep.
+    #[cfg(feature = "fleet")]
+    let sweeps = inventory.clone();
     let mut jobs = vec![Background::start(
         "purge sweep",
         config.purge_interval,
         move |stopping| {
-            lead_sweep(&swept, default, ttl, stopping);
+            let report = lead_sweep(&swept, default, ttl, stopping);
+            #[cfg(feature = "fleet")]
+            if let (Some(inventory), Some(report)) = (&sweeps, report) {
+                inventory.swept(report);
+            }
+            #[cfg(not(feature = "fleet"))]
+            let _ = report;
         },
     )];
     if let Some(parquet) = config.storage.parquet {

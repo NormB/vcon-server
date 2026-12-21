@@ -26,7 +26,7 @@ All notable changes to this project are recorded here. The format follows
   - Docs: [Verify an audit log](https://vcon-server.com/docs/read-audit-logs/)
 - **`GET /admin/inventory` reports a server to the operator of several.**
   - Effect: Release, catalogs, disk, expiring keys and certificates,
-    purges and checkpoints, for a key of the new `inventory` scope; off by
+    purges, checkpoints, sweep and health, for an `inventory` key; off by
     default.
   - Do: Set `fleet.inventory = true`, then
     `key create --operator --scope inventory`.

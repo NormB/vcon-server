@@ -582,7 +582,7 @@ mod tests {
         );
         assert_eq!(
             Scopes::of(&Scope::ALL).to_string(),
-            "write,read,delete,legal,audit,admin,tenant_admin,metrics",
+            "write,read,delete,legal,audit,admin,tenant_admin,metrics,inventory",
             "every scope, in the fixed order"
         );
         assert_eq!(

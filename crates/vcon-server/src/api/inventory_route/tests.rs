@@ -129,8 +129,8 @@ async fn only_an_inventory_key_is_answered_and_it_reaches_nothing_else() {
     }
     assert_eq!(
         counted(&s),
-        [(403, 2)],
-        "the admin and metrics keys' refusals are counted in the admin log"
+        [(403, 1), (403, 1)],
+        "the admin and metrics keys' refusals are counted in the admin log, one record per key"
     );
     let reader_log: Vec<(Value, Value)> = s
         .tenant_log("inventory")

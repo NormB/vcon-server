@@ -342,8 +342,9 @@ objects in an S3 bucket. Several servers of one release can serve one
 database, each with a data directory of its own. The release
 binaries have the `postgres` feature.
 `cargo install` and a build from source get it with
-`--features postgres`. It does nothing
-until `catalog.backend` is `"postgres"`. Read
+`--features postgres,fleet`; `fleet` builds in the
+[fleet inventory](https://vcon-server.com/docs/fleet/). The preview does
+nothing until `catalog.backend` is `"postgres"`. Read
 [the limits of the preview](https://vcon-server.com/docs/postgres-catalog/#the-limits-of-the-preview)
 before using it.
 

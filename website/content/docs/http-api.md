@@ -814,6 +814,14 @@ know of this one. Without both, the path is one no route serves (404
 - **Compatibility.** A field may be added to `schema_version` 1, and a
   reader ignores the fields it does not know. Only a removed field, or one
   whose type or meaning changes, makes a new version.
+- **Not reported yet.** The inventory does not report a digest of the
+  configuration as it takes effect (only `file_sha256`, of the file's
+  bytes), the admin log's head as of the answer (only as the newest
+  checkpoint covers it) and how far checkpoints lag behind it, the
+  holders of the sweep, pack and checkpoint leases on a PostgreSQL
+  database, or the counts of refused keys and rate-limited requests.
+  The [roadmap](@/docs/roadmap.md#planned-with-no-target-month) lists
+  them.
 
 | Block | Members |
 |---|---|
@@ -821,9 +829,10 @@ know of this one. Without both, the path is one no route serves (404
 | `identity` | `instance_id`: the server's random id, made by its first start with the inventory on, in `instance.id` in `data_dir` (mode 0600); `archive_id`: the installation's id, the same for every server on one PostgreSQL database, and the one each audit checkpoint names; `hostname`; `role` (`"primary"`); `fleet_group` (`fleet.group`, or `null`) |
 | `clock` | `sent_at`: the server's clock when it answered |
 | `build` | `version`; `commit` (the commit a release binary was built from, or `null` for another build); `target` (the processor and the operating system); `features` (the cargo features built in); `binary_sha256` (of the running binary's file); `signature` (`"unverified"`: the server does not vouch for its own binary) |
-| `process` | `started_at`, `uptime_secs`, `pid`, `memory_locked` (`true`) and `core_dumps` (`false`): a server runs only with its memory locked and core dumps off |
+| `process` | `started_at`, `uptime_secs`, `pid`, `memory_locked` (`true`) and `core_dumps` (`false`): a server runs only with its memory locked and core dumps off; `stderr_dropped_lines`: the log lines dropped since the start because standard error was full |
 | `config` | `file_sha256` (of the configuration file's bytes), `tls_profile`, `listeners` (each `{"plane", "address"}`, `plane` `both`, `tenant` or `operator`), `checkpoint_interval_secs`, `anchor_file` (whether `audit.anchor.file` is set), `keys_no_expiry` |
-| `retention` | `retention_default`, `purge_interval_secs` |
+| `retention` | `retention_default`, `purge_interval_secs`, `last_sweep`: the last purge sweep this server ran since it started, `{"at", "purged", "expired", "failed"}` (when it ended, the versions purged, the live vCons expired and the tenants that could not be swept), or `null` until this server runs one (on a PostgreSQL database, the server that holds the sweep's lease runs it) |
+| `health` | `status`: `ok` when the registry answers a query, else `unavailable`: the test [`GET /health`](#health-and-description) makes for an operator key |
 | `tls` | `certificates`: for each listener, `plane`, `not_after`, `subject_sha256` (of the certificate's subject) and `key_algorithm`, read at start |
 | `catalog` | `backend` (`local` or `postgres`); `schema_version` (the catalogs' schema, which a server migrates its data directory's catalogs to as it opens them, and which a PostgreSQL database must be at for it to start); `tenant_catalogs`: `at_schema_version`, `older_schema`, `newer_schema` and `unread` (a tenant's catalog that did not open or could not be read); `pending_migration`: whether any is at an older schema |
 | `tenants` | `count`, `unread` |

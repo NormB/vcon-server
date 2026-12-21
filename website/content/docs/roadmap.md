@@ -119,6 +119,17 @@ release 1.0, the first stable release.
 
 ## Planned, with no target month
 
+- **The rest of a server's inventory.** From 0.6.2,
+  [`GET /admin/inventory`](@/docs/http-api.md#inventory) reports a server
+  to the operator of several (see
+  [read several servers as a fleet](@/docs/fleet.md)). Left: a digest of
+  the configuration as it takes effect, with each secret replaced by its
+  own digest; the admin log's head as of the answer and how far
+  checkpoints lag behind it; the holders of the sweep, pack and checkpoint
+  leases on a PostgreSQL database, with their expiry by the database's
+  clock; and the counts of refused keys and rate-limited requests since
+  the last report.
+
 - **A PostgreSQL catalog out of preview.** From 0.4.6 on, a server keeps
   the registry and the catalogs in PostgreSQL, as a preview behind the
   `postgres` cargo feature, which the release build names (see

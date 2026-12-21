@@ -452,6 +452,88 @@
         }
       }
     },
+    "vcon-server fleet": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server fleet inventory": {
+      "arguments": [],
+      "flags": {
+        "--allow-loopback": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--hosts": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--json": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--purge-days": {
+          "default": "30",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DAYS>",
+          "values": null
+        },
+        "--tls-days": {
+          "default": "30",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DAYS>",
+          "values": null
+        }
+      }
+    },
     "vcon-server key": {
       "arguments": [],
       "flags": {

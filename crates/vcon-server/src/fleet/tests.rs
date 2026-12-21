@@ -60,7 +60,12 @@ fn a_hosts_file_names_each_server_and_its_files() {
 #[test]
 fn a_hosts_file_that_names_a_server_wrongly_is_refused_by_the_key() {
     let server = |name: &str, url: &str| {
-        format!("[[server]]\nname = {name:?}\nurl = {url:?}\nkey_file = \"k\"\n")
+        let quote = |text: &str| toml::Value::String(text.to_owned()).to_string();
+        format!(
+            "[[server]]\nname = {}\nurl = {}\nkey_file = \"k\"\n",
+            quote(name),
+            quote(url)
+        )
     };
     let long = "n".repeat(NAME_MAX + 1);
     for (text, key) in [

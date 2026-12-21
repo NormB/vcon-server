@@ -8846,6 +8846,11 @@
               },
               "core_dumps": {
                 "type": "boolean"
+              },
+              "stderr_dropped_lines": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Log lines dropped since the start because standard error was full"
               }
             },
             "required": [
@@ -8854,7 +8859,8 @@
               "uptime_secs",
               "pid",
               "memory_locked",
-              "core_dumps"
+              "core_dumps",
+              "stderr_dropped_lines"
             ]
           },
           "config": {
@@ -8946,12 +8952,73 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "purge_interval"
+              },
+              "last_sweep": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The last purge sweep this server ran since it started, or null",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "When it ended"
+                  },
+                  "purged": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Versions purged"
+                  },
+                  "expired": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Live vCons expired under a tenant's live_retention"
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Tenants that could not be swept"
+                  }
+                },
+                "required": [
+                  "at",
+                  "purged",
+                  "expired",
+                  "failed"
+                ]
               }
             },
             "required": [
               "source",
               "retention_default",
-              "purge_interval_secs"
+              "purge_interval_secs",
+              "last_sweep"
+            ]
+          },
+          "health": {
+            "type": "object",
+            "description": "What GET /health would answer an operator key",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "description": "live: read now or at start; cached: from a reading kept up to 60 seconds; unavailable: not read"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "unavailable"
+                ],
+                "description": "ok when the registry answers a query"
+              }
+            },
+            "required": [
+              "source",
+              "status"
             ]
           },
           "tls": {
@@ -9517,6 +9584,7 @@
           "process",
           "config",
           "retention",
+          "health",
           "tls",
           "catalog",
           "tenants",
