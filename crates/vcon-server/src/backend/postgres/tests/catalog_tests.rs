@@ -1100,6 +1100,36 @@ pub(super) mod on_a_server {
         );
     }
 
+    /// The smallest pool a server starts with leaves one connection for
+    /// transactions (the other holds the locks). The one the mark was made
+    /// on is back in the pool while the objects go, so it serves the rest.
+    #[test]
+    fn a_tenant_is_removed_with_the_smallest_pool() {
+        let (db, _) = database();
+        let (_dir, mut settings) = db.settings("vcon_app");
+        settings.pool = 2;
+        settings.connect_timeout = std::time::Duration::from_secs(5);
+        let one = Database::connect(&settings).expect("the application role connects");
+        let (tenant, _, catalog) = tenant_catalog(&one);
+        store_one(&catalog, a_uuid(1), 1);
+        let mut waiting = None;
+        let removed = PgCatalog::remove(&one, tenant, 1000, || {
+            waiting = Some(one.idle());
+            Ok(())
+        });
+        assert_eq!(
+            waiting,
+            Some(1),
+            "the connection of the mark waits unused while the objects go"
+        );
+        assert_eq!(removed, Ok(()), "the rows go on that connection");
+        assert_eq!(
+            PgCatalog::exists(&one, tenant),
+            Ok(false),
+            "the tenant is gone"
+        );
+    }
+
     #[test]
     fn a_snapshot_reads_one_state_while_a_write_commits() {
         let (_db, database) = database();
