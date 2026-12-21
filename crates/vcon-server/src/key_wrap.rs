@@ -25,8 +25,67 @@ use crate::envelope::{self, Context, Key, KeyError};
 use crate::ids::{KeyId, TenantId};
 
 pub mod blob;
+pub mod transit;
 
 use blob::{Blob, BlobError, WrapRef};
+
+/// What holds the root of the key hierarchy, as the configuration says:
+/// the master key file's key, or a key backend's client. The registry's
+/// opener makes the [`KeyWrap`] of it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Root {
+    /// The master key, from its file.
+    File(Key),
+    /// The transit engine of Vault or OpenBao.
+    Transit(Box<transit::Transit>),
+}
+
+impl From<Key> for Root {
+    fn from(master: Key) -> Root {
+        Root::File(master)
+    }
+}
+
+/// Why the root's holder could not be had.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum RootError {
+    /// The master key file could not be read.
+    MasterKey(KeyError),
+    /// The key backend's client could not be made; the text says why.
+    Backend(String),
+}
+
+impl Root {
+    /// The holder of the root `config` names: the master key, read from
+    /// `master_key`, or the client of the `[key_wrap.<kind>]` table of
+    /// `key_wrap.backend`. Nothing is asked of a key backend here.
+    ///
+    /// # Errors
+    ///
+    /// [`RootError::MasterKey`] when the master key file cannot be read,
+    /// and [`RootError::Backend`] when the backend's client cannot be made.
+    pub fn load(config: &crate::config::Config) -> Result<Root, RootError> {
+        match (config.key_wrap.backend, &config.master_key) {
+            (None, Some(path)) => Key::load_master(path)
+                .map(Root::File)
+                .map_err(RootError::MasterKey),
+            (Some(kind), _) => {
+                let settings = config.key_wrap.transit(kind).ok_or_else(|| {
+                    RootError::Backend(format!("the [key_wrap.{kind}] table is missing"))
+                })?;
+                transit::Transit::new(settings, config.tls_profile)
+                    .map(|transit| Root::Transit(Box::new(transit)))
+                    .map_err(RootError::Backend)
+            }
+            // config::parse refuses a file backend without the file.
+            (None, None) => Err(RootError::Backend(
+                "master_key is missing, and key_wrap.backend names no key backend".to_owned(),
+            )),
+        }
+    }
+}
 
 /// Why a backend could not wrap or unwrap a key.
 #[derive(Debug)]
@@ -49,6 +108,16 @@ pub enum WrapError {
     /// A `key-wrap` blob could not be read, or the backend's wrapped key
     /// does not fit in one.
     Blob(BlobError),
+    /// The key backend could not be reached, or answered that it cannot
+    /// serve now (an error of its own, a sealed service, too many
+    /// requests); the text names the backend, its address and what it
+    /// said. Asking again later may work.
+    Unavailable(String),
+    /// The key backend refused: the request's credential is missing,
+    /// unreadable or not allowed, or its key or mount is not there; the
+    /// text names the backend, its address and what it said. Only the
+    /// operator can change that.
+    Refused(String),
 }
 
 /// The I/O error and the blob's error are given by `source`, not repeated
@@ -71,6 +140,10 @@ impl fmt::Display for WrapError {
                  backend's key"
             ),
             WrapError::Blob(_) => f.write_str("a key-wrap blob could not be read or made"),
+            WrapError::Unavailable(detail) => {
+                write!(f, "the key backend is unavailable: {detail}")
+            }
+            WrapError::Refused(detail) => write!(f, "the key backend refused: {detail}"),
         }
     }
 }
@@ -80,7 +153,10 @@ impl std::error::Error for WrapError {
         match self {
             WrapError::Memory(e) => Some(e),
             WrapError::Blob(e) => Some(e),
-            WrapError::Damaged | WrapError::Elsewhere { .. } => None,
+            WrapError::Damaged
+            | WrapError::Elsewhere { .. }
+            | WrapError::Unavailable(_)
+            | WrapError::Refused(_) => None,
         }
     }
 }

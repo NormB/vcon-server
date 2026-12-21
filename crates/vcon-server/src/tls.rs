@@ -334,6 +334,34 @@ impl Profile {
     }
 }
 
+/// The PEM file in `path`, once each certificate in it has been parsed
+/// and taken as a trust anchor; at least one must be there. A client's TLS
+/// layer may panic on a file that fails either step, so it is refused
+/// here, naming `<table>.ca_file`. The S3 client, the PostgreSQL catalog
+/// and a transit engine's client read their `ca_file` with it.
+///
+/// # Errors
+///
+/// The text of why the file was refused.
+pub(crate) fn read_ca(path: &std::path::Path, table: &str) -> Result<Vec<u8>, String> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+
+    let refused = |why: &str| format!("{table}.ca_file {}: {why}", path.display());
+    let pem = std::fs::read(path).map_err(|e| refused(&e.to_string()))?;
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(&pem) {
+        let cert = cert.map_err(|e| refused(&format!("not PEM: {e}")))?;
+        roots
+            .add(cert)
+            .map_err(|e| refused(&format!("a certificate cannot be trusted: {e}")))?;
+    }
+    if roots.is_empty() {
+        return Err(refused("the file holds no certificate"));
+    }
+    Ok(pem)
+}
+
 /// The rustls error among `e` and its causes; None when there is none. A
 /// failed handshake arrives as an I/O error that holds an I/O error that
 /// holds it, and `source` does not look inside one, so each cause's I/O

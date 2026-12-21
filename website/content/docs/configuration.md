@@ -49,7 +49,7 @@ allowed a group to write them. To check a host before an upgrade, see
 |---|---|---|
 | `listen` | Address and port to serve on, such as `0.0.0.0:8443` | required |
 | `data_dir` | Directory holding `server.sqlite` and the tenant directories | required |
-| `master_key` | File holding the 32-byte master key | required |
+| `master_key` | File holding the 32-byte master key, which holds the root key with `key_wrap.backend = "file"`. From 0.6.2 a key backend holds the root in its place, and `master_key` is then refused | required with `file` (`key_wrap.backend`); refused with a key backend |
 | `tls.cert` | PEM certificate chain | required |
 | `tls.key` | PEM private key | required |
 | `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`, or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3 and a catalog in PostgreSQL; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
@@ -63,10 +63,24 @@ allowed a group to write them. To check a host before an upgrade, see
 | `rotation_warn` | Seconds the oldest work may wait for key rotation before a warning is logged | `2592000` (30 days) |
 | `keys.no_expiry` | Whether a key may be made with no expiry (`"no_expiry": true`, or `key create --no-expiry`). With `false`, such a request is refused with [`bad-expiry`](@/problems/bad-expiry.md), and every new key expires within 365 days. Keys made earlier are not changed | `true` |
 | `keys.expiry_warning_days` | From 0.6.2: how many days before its expiry a key, not revoked, is warned of once a day in the log and counted in `vcon_keys_expiring_soon` (see [key expiry](@/docs/operations.md#key-expiry)), from 1 to 365; any other value is refused at start and by `check`. Release 0.6.1 warns 14 days before and refuses this key | `31` |
-| `key_wrap.backend` | The backend that holds the root key. This release has one, `file`: the master key file `master_key`. Any other name is refused at start, and a key backend's name says it is not in this release | `file` |
+| `key_wrap.backend` | The backend that holds the root key: `file`, the master key file `master_key`; or, from 0.6.2, `openbao-transit` or `vault-transit`, a key in the transit engine of OpenBao or HashiCorp Vault, set with its table below and without `master_key`. The data is moved to a backend with `rekey master --to-backend` (see [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)). Any other name is refused at start, and a key backend's name says it is not in this release. A key backend is refused with the catalogs in PostgreSQL | `file` |
 | `key_wrap.start_parallel` | How many tenant keys a start unwraps at once, from 1 to 64 | `8` |
 | `key_wrap.idle_close_after` | Seconds, from 1 to 31536000, after which a tenant's Store that no request used is closed and its keys dropped; the next request opens it again; see [bound the open tenants](@/docs/bound-open-tenants.md) | none: a Store stays open |
 | `key_wrap.max_open_tenants` | How many tenants' Stores may be open at once, from 1 to 1000000; past it, the least recently used one that no request holds is closed; see [bound the open tenants](@/docs/bound-open-tenants.md) | none: no limit |
+| `key_wrap.openbao-transit.address` | From 0.6.2, the URL of the OpenBao server whose transit engine holds the key: `https://` (or `http://` with `allow_http`), a host and a port, with no path, such as `https://bao.example.com:8200` | required with the table |
+| `key_wrap.openbao-transit.mount` | Where the transit engine is mounted: names of letters, digits, `-`, `_` and `.`, joined by `/` | `transit` |
+| `key_wrap.openbao-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
+| `key_wrap.openbao-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
+| `key_wrap.openbao-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
+| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on the same host | `false` |
+| `key_wrap.openbao-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
+| `key_wrap.vault-transit.address` | From 0.6.2, the URL of the Vault server whose transit engine holds the key: `https://` (or `http://` with `allow_http`), a host and a port, with no path, such as `https://bao.example.com:8200` | required with the table |
+| `key_wrap.vault-transit.mount` | Where the transit engine is mounted: names of letters, digits, `-`, `_` and `.`, joined by `/` | `transit` |
+| `key_wrap.vault-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
+| `key_wrap.vault-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
+| `key_wrap.vault-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
+| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on the same host | `false` |
+| `key_wrap.vault-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |

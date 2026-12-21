@@ -18,8 +18,9 @@ use crate::backend::{self, Job};
 use crate::clock::SystemClock;
 use crate::config::{AuditSettings, Config, Operator, ParquetSettings, StorageError};
 use crate::datadir::{self, LockError, Work};
-use crate::envelope::{Key, KeyError};
+use crate::envelope::KeyError;
 use crate::fs::OsFs;
+use crate::key_wrap::{Root, RootError};
 use crate::retention::Retention;
 use crate::store::ExpireReport;
 use crate::tenants::checkpoint::{StartCheck, TickReport};
@@ -33,6 +34,9 @@ pub enum ServeError {
     DataDir(LockError),
     /// The master key file could not be read.
     MasterKey(KeyError),
+    /// The client of the key backend that holds the root key could not be
+    /// made; the text says why.
+    KeyBackend(String),
     /// server.sqlite was made under another master key.
     WrongMasterKey,
     /// The registry in the catalog database was made under another master
@@ -99,6 +103,7 @@ impl fmt::Display for ServeError {
                 write!(f, "the master key cannot be read: {why}")
             }
             ServeError::MasterKey(e) => write!(f, "the master key cannot be read: {e:?}"),
+            ServeError::KeyBackend(why) => write!(f, "the key backend cannot be used: {why}"),
             ServeError::WrongMasterKey => {
                 f.write_str("the master key is not the one server.sqlite was made under")
             }
@@ -270,10 +275,13 @@ pub(crate) type Opened = (datadir::DataDirLock, backend::Catalogs, Tenants);
 fn open(config: &Config) -> Result<Opened, ServeError> {
     let lock =
         datadir::lock(&config.data_dir, Work::Serve.sharing()).map_err(ServeError::DataDir)?;
-    let master = Key::load_master(&config.master_key).map_err(ServeError::MasterKey)?;
+    let root = Root::load(config).map_err(|e| match e {
+        RootError::MasterKey(e) => ServeError::MasterKey(e),
+        RootError::Backend(why) => ServeError::KeyBackend(why),
+    })?;
     let catalogs = backend::catalog_for(&config.catalog, Work::Serve.sharing())
         .map_err(ServeError::Storage)?;
-    let tenants = open_or_give_up(config, master, &catalogs)?;
+    let tenants = open_or_give_up(config, root, &catalogs)?;
     Ok((lock, catalogs, tenants))
 }
 
@@ -281,24 +289,24 @@ fn open(config: &Config) -> Result<Opened, ServeError> {
 /// database given up while the connections still answer.
 pub(crate) fn open_or_give_up(
     config: &Config,
-    master: Key,
+    root: impl Into<Root>,
     catalogs: &backend::Catalogs,
 ) -> Result<Tenants, ServeError> {
-    open_on(config, master, catalogs).inspect_err(|_| catalogs.give_up_locks())
+    open_on(config, root.into(), catalogs).inspect_err(|_| catalogs.give_up_locks())
 }
 
 /// The registry on `catalogs`, with the objects bound to them, and the
 /// checks a start makes of it before it listens.
 fn open_on(
     config: &Config,
-    master: Key,
+    root: Root,
     catalogs: &backend::Catalogs,
 ) -> Result<Tenants, ServeError> {
     let objects = backend::objects_for(&config.storage, &config.data_dir, catalogs)
         .map_err(ServeError::Storage)?;
     let tenants = Tenants::open_in(
         &config.data_dir,
-        master,
+        root,
         Arc::new(OsFs),
         Arc::new(SystemClock),
         objects,
@@ -1353,6 +1361,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::envelope::Key;
 
     mod startup {
         use time::macros::datetime;
@@ -1648,7 +1657,7 @@ mod tests {
             tls_key: "key.pem".into(),
             tls_profile: crate::tls::Profile::default(),
             data_dir: dir.path().to_owned(),
-            master_key: "master.key".into(),
+            master_key: Some("master.key".into()),
             retention_default: Retention::Months(18),
             purge_interval: Duration::from_secs(3600),
             rotation_warn: Duration::from_secs(86400),

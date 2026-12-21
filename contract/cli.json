@@ -939,7 +939,7 @@
         "--new-master": {
           "default": null,
           "repeated": false,
-          "required": true,
+          "required": false,
           "short": null,
           "value": "<NEW_MASTER>",
           "values": null

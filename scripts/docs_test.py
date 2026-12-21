@@ -466,6 +466,9 @@ SCENARIOS = [
     # in a bucket.
     Scenario("s3", "systemd", frozenset({"debian", "apt", "systemd", "rustfs", "s3"}), ("getting-started.md", "s3-storage.md", "export-parquet.md", "parquet-storage.md", "backup-and-restore.md"), image=DOCS_SYSTEMD),
     Scenario("s3-minio", "systemd", frozenset({"debian", "apt", "systemd", "minio", "s3"}), ("getting-started.md", "s3-storage.md", "backup-and-restore.md"), image=DOCS_SYSTEMD),
+    # The root key in OpenBao's transit engine: an OpenBao development
+    # server with TLS, under systemd beside the server, in one container.
+    Scenario("openbao", "systemd", frozenset({"debian", "apt", "systemd", "openbao"}), ("getting-started.md", "openbao-transit.md"), image=DOCS_SYSTEMD),
     # The PostgreSQL catalog preview: a PostgreSQL server from Debian's own
     # packages beside the server and RustFS, each under systemd, in one
     # container. The page needs the objects in a bucket and a server built

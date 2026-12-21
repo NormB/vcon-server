@@ -122,8 +122,16 @@ mod to_postgres {
         }
     }
 
+    /// The master key: a registry in PostgreSQL keeps its root in the
+    /// master key file only, which configuration loading holds to.
     pub(super) fn master(config: &Config) -> Result<Key, CommandError> {
-        Key::load_master(&config.master_key).map_err(CommandError::MasterKey)
+        let path = config.master_key.as_deref().ok_or_else(|| {
+            CommandError::KeyBackend(
+                "catalog move needs the root key in the master key file (key_wrap.backend = \"file\")"
+                    .to_owned(),
+            )
+        })?;
+        Key::load_master(path).map_err(CommandError::MasterKey)
     }
 
     pub(super) fn opened(e: RegistryError) -> CommandError {

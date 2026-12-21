@@ -139,7 +139,13 @@ impl Deployment {
     fn tenants(&self) -> Tenants {
         Tenants::open_beside(
             &self.config.data_dir,
-            Key::load_master(&self.config.master_key).expect("master"),
+            Key::load_master(
+                self.config
+                    .master_key
+                    .as_deref()
+                    .expect("a master key file"),
+            )
+            .expect("master"),
             Arc::new(OsFs),
             Arc::new(crate::clock::SystemClock),
         )

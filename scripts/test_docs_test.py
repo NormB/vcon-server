@@ -2739,6 +2739,7 @@ class CiImages(unittest.TestCase):
             "s3": dt.DOCS_SYSTEMD,
             "s3-minio": dt.DOCS_SYSTEMD,
             "parquet": dt.DOCS_SYSTEMD,
+            "openbao": dt.DOCS_SYSTEMD,
             "postgres": dt.DOCS_POSTGRES,
             "sipnab": dt.DOCS_SIPNAB,
             "lets-encrypt-http": dt.DOCS_ACME,

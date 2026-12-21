@@ -55,6 +55,9 @@ const KMS_ITEM: &str = "Keys kept in a KMS or an HSM";
 /// The words that open the list of key wrapping backends.
 const BACKEND_LIST: &str = "backends for ";
 
+/// The words before the list of the key backends a release has shipped.
+const SHIPPED_LIST: &str = "key backends ship";
+
 /// The key wrapping backends of the owner's plan and the approved KMS
 /// design, as the pages name them. The roadmap milestone and the
 /// checklist item each list all of them.
@@ -352,9 +355,15 @@ fn unlisted_backends(text: &str) -> Result<Vec<&'static str>, String> {
         return Err(format!("the text has no list `{BACKEND_LIST}...`"));
     };
     let list = rest.split([';', '.']).next().unwrap_or_default();
+    // A backend that has shipped is named in the sentence `... key
+    // backends ship, ...` instead of in the list of those left.
+    let shipped = text
+        .split_once(SHIPPED_LIST)
+        .and_then(|(_, rest)| rest.split([';', '.']).next())
+        .unwrap_or_default();
     Ok(BACKENDS
         .into_iter()
-        .filter(|backend| !list.contains(backend))
+        .filter(|backend| !list.contains(backend) && !shipped.contains(backend))
         .collect())
 }
 

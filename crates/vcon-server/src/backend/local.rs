@@ -3193,7 +3193,20 @@ pub(crate) fn rekey_root(
 
 /// The root file a move writes before its copy of server.sqlite, and
 /// renames over registry.key once the copy has replaced server.sqlite.
-const NEXT_ROOT_FILE: &str = "registry.key.next";
+pub(crate) const NEXT_ROOT_FILE: &str = "registry.key.next";
+
+/// Whether server.sqlite in `dir` opens under `root`'s catalog key.
+pub(crate) fn registry_under(dir: &Path, root: &Key) -> Result<bool, TenantError> {
+    let key = envelope::catalog_key(root).map_err(tenant_io)?;
+    match catalog::open(&dir.join("server.sqlite"), &key, "") {
+        Ok(conn) => {
+            drop(conn);
+            Ok(true)
+        }
+        Err(catalog::CatalogError::WrongKey) => Ok(false),
+        Err(e) => Err(tenant_io(e)),
+    }
+}
 
 /// A tenant's row as a move of the root reads it.
 struct MovedRow {
@@ -3235,6 +3248,14 @@ fn place_root(dir: &Path, wrapped: bool) -> Result<(), TenantError> {
             .map_err(tenant_io)?;
     }
     Ok(())
+}
+
+/// Writes the registry root's `key-wrap` blob of a new data directory to
+/// registry.key in `dir`, synced with the directory, before server.sqlite
+/// is made under the root.
+pub(crate) fn write_root(dir: &Path, blob: &[u8]) -> std::io::Result<()> {
+    write_synced(&dir.join(crate::tenants::ROOT_FILE), blob)?;
+    std::fs::File::open(dir)?.sync_all()
 }
 
 /// Writes `bytes` to `path`, replacing what is there, mode 0600, synced.

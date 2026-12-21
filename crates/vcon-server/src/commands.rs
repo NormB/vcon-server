@@ -20,8 +20,9 @@ use crate::datadir::{self, LockError, Sharing, Work};
 use crate::envelope::{Key, KeyError};
 use crate::fs::OsFs;
 use crate::ids::{KeyId, TenantId, UserId};
-use crate::key_wrap::FileWrap;
 use crate::key_wrap::blob::BackendKind;
+use crate::key_wrap::transit::Transit;
+use crate::key_wrap::{Backend as _, BackendWrap, FileWrap, KeyWrap, Root, RootError};
 use crate::retention::Retention;
 use crate::roles::{Role, Roles};
 use crate::store::ExamineError;
@@ -139,10 +140,11 @@ pub enum Command {
         id: String,
     },
     /// Rotates the master key to the one in `new_master`; with
-    /// `to_backend`, moves the registry root to the backend it names, which
-    /// in this release is `file`, the master key file `new_master`.
+    /// `to_backend`, moves the registry root to the backend it names: the
+    /// master key file `new_master` (`file`), or the transit engine of
+    /// Vault or OpenBao its `[key_wrap.<kind>]` table names.
     RekeyMaster {
-        new_master: std::path::PathBuf,
+        new_master: Option<std::path::PathBuf>,
         to_backend: Option<String>,
     },
     /// Examines every tenant and reports what needs attention.
@@ -231,6 +233,12 @@ impl Command {
 pub enum CommandError {
     DataDir(LockError),
     MasterKey(KeyError),
+    /// The key backend that holds the root key, or the one a move goes to,
+    /// cannot be used; the text says why.
+    KeyBackend(String),
+    /// `rekey master` was given flags that do not go together; the text
+    /// says which it needs.
+    RekeyFlags(&'static str),
     /// server.sqlite was made under another master key.
     WrongMasterKey,
     /// The registry in the catalog database was made under another master
@@ -320,6 +328,8 @@ impl fmt::Display for CommandError {
                 write!(f, "the master key cannot be read: {why}")
             }
             CommandError::MasterKey(e) => write!(f, "the master key cannot be read: {e:?}"),
+            CommandError::KeyBackend(why) => write!(f, "the key backend cannot be used: {why}"),
+            CommandError::RekeyFlags(why) => f.write_str(why),
             CommandError::Open(e) => write!(
                 f,
                 "the registry cannot be opened: {}",
@@ -378,7 +388,8 @@ impl fmt::Display for CommandError {
             CommandError::BackendLater(kind) => write!(
                 f,
                 "--to-backend {kind}: this release moves the keys only to a master key file \
-                 (--to-backend file)"
+                 (--to-backend file) or to the transit engine of HashiCorp Vault or OpenBao \
+                 (vault-transit, openbao-transit)"
             ),
             CommandError::NoSuchBackend(name) => write!(
                 f,
@@ -526,7 +537,7 @@ fn migrate_data_dir(config: &Config, out: &mut dyn Write) -> Result<(), CommandE
         };
         open(
             &config.data_dir,
-            Key::load_master(&config.master_key).map_err(CommandError::MasterKey)?,
+            load_root(config)?,
             Arc::new(OsFs),
             Arc::new(SystemClock),
             objects.clone(),
@@ -633,12 +644,20 @@ pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<()
     }
     let sharing = command.work().sharing();
     let _lock = datadir::lock(&config.data_dir, sharing).map_err(CommandError::DataDir)?;
-    let master = Key::load_master(&config.master_key).map_err(CommandError::MasterKey)?;
+    let root = load_root(config)?;
     // With the catalogs in PostgreSQL the command holds the locks of its
     // kind on the database, as it holds the data directory's: beside a
     // server, or alone.
     let catalogs = backend::catalog_for(&config.catalog, sharing).map_err(CommandError::Storage)?;
-    run_and_give_up(config, command, master, &catalogs, out)
+    run_and_give_up(config, command, root, &catalogs, out)
+}
+
+/// The holder of the root key the configuration names ([`Root::load`]).
+fn load_root(config: &Config) -> Result<Root, CommandError> {
+    Root::load(config).map_err(|e| match e {
+        RootError::MasterKey(e) => CommandError::MasterKey(e),
+        RootError::Backend(why) => CommandError::KeyBackend(why),
+    })
 }
 
 /// Runs `command` on `catalogs`, and then gives up the command's locks on
@@ -647,11 +666,11 @@ pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<()
 pub(crate) fn run_and_give_up(
     config: &Config,
     command: &Command,
-    master: Key,
+    root: impl Into<Root>,
     catalogs: &backend::Catalogs,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
-    let done = run_on(config, command, master, catalogs, out);
+    let done = run_on(config, command, root.into(), catalogs, out);
     catalogs.give_up_locks();
     done
 }
@@ -672,7 +691,7 @@ pub(crate) fn opens_beside(command: &Command) -> bool {
 fn run_on(
     config: &Config,
     command: &Command,
-    master: Key,
+    root: Root,
     catalogs: &backend::Catalogs,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
@@ -685,8 +704,8 @@ fn run_on(
     {
         return rekey_master(
             config,
-            &master,
-            new_master,
+            root,
+            new_master.as_deref(),
             to_backend.as_deref(),
             catalogs,
             out,
@@ -720,7 +739,7 @@ fn run_on(
     };
     let tenants = open(
         &config.data_dir,
-        master,
+        root,
         Arc::new(OsFs),
         Arc::new(SystemClock),
         objects,
@@ -1123,34 +1142,75 @@ fn nothing_to_move_on_a_database() -> CommandError {
 const AFTER_REKEY_MASTER: &str = "point master_key in the configuration at the new key file, \
                                   start the server, then destroy every copy of the old master key";
 
+/// What the operator does after `rekey master --to-backend file` from a
+/// key backend.
+const AFTER_BACKEND_TO_FILE: &str = "set master_key in the configuration to the new key file \
+                                     and key_wrap.backend = \"file\", then start the server";
+
+/// What the operator does after `rekey master --to-backend <kind>` to the
+/// transit engine `kind`.
+fn after_to_backend(kind: BackendKind) -> String {
+    format!(
+        "set key_wrap.backend = \"{kind}\" and remove master_key in the configuration, start \
+         the server, then destroy every copy of the old master key"
+    )
+}
+
 /// The key backend `--to-backend` names, when this release moves keys to
-/// it: the master key file only.
-fn to_backend(name: &str) -> Result<(), CommandError> {
+/// it: None for the master key file, or a transit engine's kind.
+fn to_backend(name: &str) -> Result<Option<BackendKind>, CommandError> {
     if name == "file" {
-        return Ok(());
+        return Ok(None);
     }
     Err(match BackendKind::from_name(name) {
+        Some(kind @ (BackendKind::VaultTransit | BackendKind::OpenbaoTransit)) => {
+            return Ok(Some(kind));
+        }
         Some(kind) => CommandError::BackendLater(kind),
         None => CommandError::NoSuchBackend(name.to_owned()),
     })
 }
 
 /// Rotates the master key, or with `to_backend` moves the registry root to
-/// that backend (in this release the master key file `new_master`), and
-/// says what the operator does next.
+/// that backend: the master key file `new_master`, or a transit engine;
+/// and says what the operator does next.
 fn rekey_master(
     config: &Config,
-    master: &Key,
-    new_master: &std::path::Path,
+    root: Root,
+    new_master: Option<&std::path::Path>,
     to_backend: Option<&str>,
     catalogs: &backend::Catalogs,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
-    if let Some(name) = to_backend {
-        self::to_backend(name)?;
+    let target = to_backend.map(self::to_backend).transpose()?.flatten();
+    if let Some(kind) = target {
+        if new_master.is_some() {
+            return Err(CommandError::RekeyFlags(
+                "--new-master names a master key file; a move to a key backend takes none",
+            ));
+        }
+        return rekey_to_transit(config, root, kind, catalogs, out);
     }
+    let Some(new_master) = new_master else {
+        return Err(CommandError::RekeyFlags(
+            "rekey master needs --new-master <file>, or --to-backend with a key backend",
+        ));
+    };
     let new =
         Key::load_master_named(new_master, "--new-master").map_err(CommandError::MasterKey)?;
+    let master = match root {
+        Root::File(master) => master,
+        Root::Transit(transit) if to_backend.is_some() => {
+            return rekey_from_transit(config, *transit, &new, out);
+        }
+        Root::Transit(_) => {
+            return Err(CommandError::RekeyFlags(
+                "a key backend holds the root key, so there is no master key to rotate: move \
+                 the root to a new master key file with --to-backend file --new-master <file>",
+            ));
+        }
+    };
+    let master = &master;
     if new.id() == master.id() {
         return Err(CommandError::SameMasterKey);
     }
@@ -1201,15 +1261,163 @@ fn rekey_master(
     });
     // A PostgreSQL registry moves in one transaction, which does not say
     // whether a run before had moved it.
+    if let Some(moved) = moved {
+        said_moved(&mut report, moved);
+    }
+    line(out, &report)
+}
+
+/// `moved`, and with the tenants moved their number, in `report`.
+fn said_moved(report: &mut serde_json::Value, moved: tenants::Moved) {
     match moved {
-        Some(tenants::Moved::Tenants(n)) => {
+        tenants::Moved::Tenants(n) => {
             report["moved"] = true.into();
             report["tenants"] = n.into();
         }
-        Some(tenants::Moved::Already) => report["moved"] = false.into(),
-        None => {}
+        tenants::Moved::Already => report["moved"] = false.into(),
     }
+}
+
+/// What a failed move of the root is, as the command reports it.
+fn moving(e: TenantError) -> CommandError {
+    match e {
+        TenantError::WrongKey => CommandError::WrongMasterKey,
+        other => CommandError::Tenant(other),
+    }
+}
+
+/// `rekey master --to-backend <kind>`: moves the local registry's root
+/// from the key that holds it now (the master key file, or another
+/// transit engine) to a root the transit engine `kind` wraps, as
+/// [`tenants::rekey_root`] moves it. A move stopped part way is finished
+/// with the root it left in registry.key.next; a move already made says so.
+fn rekey_to_transit(
+    config: &Config,
+    root: Root,
+    kind: BackendKind,
+    catalogs: &backend::Catalogs,
+    out: &mut dyn Write,
+) -> Result<(), CommandError> {
+    if !matches!(catalogs, backend::Catalogs::Local) {
+        return Err(CommandError::RekeyFlags(
+            "this release moves the root key of a registry in PostgreSQL only between master \
+             key files",
+        ));
+    }
+    let settings = config.key_wrap.transit(kind).ok_or_else(|| {
+        CommandError::KeyBackend(format!(
+            "--to-backend {kind} needs the [key_wrap.{kind}] table in the configuration: the \
+             service's address, its key and the file of its token"
+        ))
+    })?;
+    let target = Transit::new(settings, config.tls_profile).map_err(CommandError::KeyBackend)?;
+    let dir = &config.data_dir;
+    let backend_error = |e: crate::key_wrap::WrapError| CommandError::KeyBackend(e.to_string());
+    let root_file = read_root_file(dir, tenants::ROOT_FILE)?;
+    let from: Box<dyn KeyWrap> = match root {
+        Root::File(master) => {
+            // The master key file was the source, and registry.key is
+            // there: a move made before, when its root opens under the
+            // target's key; another key backend's root is refused.
+            if let Some(blob) = &root_file
+                && read_root_file(dir, crate::backend::local::NEXT_ROOT_FILE)?.is_none()
+            {
+                let reference = target.reference().to_string();
+                BackendWrap::open(target, blob).map_err(backend_error)?;
+                let mut report = serde_json::json!({
+                    "backend": kind.name(),
+                    "key": reference,
+                    "next": after_to_backend(kind),
+                });
+                said_moved(&mut report, tenants::Moved::Already);
+                return line(out, &report);
+            }
+            Box::new(FileWrap::new(master))
+        }
+        Root::Transit(source) => {
+            if source.reference() == target.reference() {
+                return Err(CommandError::RekeyFlags(
+                    "the root key is held by that key backend's key already",
+                ));
+            }
+            let blob = root_file.ok_or(CommandError::Open(RegistryError::NoRoot))?;
+            Box::new(BackendWrap::open(*source, &blob).map_err(backend_error)?)
+        }
+    };
+    let reference = target.reference().to_string();
+    // A move stopped part way left its root in registry.key.next: it is
+    // finished with that root, which must be under the target's key.
+    let (to, blob) = match read_root_file(dir, crate::backend::local::NEXT_ROOT_FILE)? {
+        Some(blob) => (
+            BackendWrap::open(target, &blob).map_err(backend_error)?,
+            blob,
+        ),
+        None => BackendWrap::create(target).map_err(backend_error)?,
+    };
+    let moved = tenants::rekey_root(dir, from.as_ref(), &to, Some(&blob), SystemClock.now())
+        .map_err(moving)?;
+    let mut report = serde_json::json!({
+        "backend": kind.name(),
+        "key": reference,
+        "next": after_to_backend(kind),
+    });
+    said_moved(&mut report, moved);
     line(out, &report)
+}
+
+/// `rekey master --to-backend file --new-master <file>` with a transit
+/// engine holding the root: moves the local registry's root to the
+/// master key `new`, as [`tenants::rekey_root`] moves it; a move already
+/// made says so.
+fn rekey_from_transit(
+    config: &Config,
+    source: Transit,
+    new: &Key,
+    out: &mut dyn Write,
+) -> Result<(), CommandError> {
+    let dir = &config.data_dir;
+    let moved = match read_root_file(dir, tenants::ROOT_FILE)? {
+        Some(blob) => {
+            let from = BackendWrap::open(source, &blob)
+                .map_err(|e| CommandError::KeyBackend(e.to_string()))?;
+            tenants::rekey_root(
+                dir,
+                &from,
+                &FileWrap::borrowing(new),
+                None,
+                SystemClock.now(),
+            )
+            .map_err(moving)?
+        }
+        // The root file goes once server.sqlite is under the new key: a
+        // move made before, when it opens under that key.
+        None if crate::backend::local::registry_under(dir, new).map_err(moving)? => {
+            tenants::Moved::Already
+        }
+        None => return Err(CommandError::Open(RegistryError::NoRoot)),
+    };
+    let mut report = serde_json::json!({
+        "backend": "file",
+        "master_key_id": new.id().to_string(),
+        "next": AFTER_BACKEND_TO_FILE,
+    });
+    said_moved(&mut report, moved);
+    line(out, &report)
+}
+
+/// The bytes of the root file `name` in the data directory `dir`, or None
+/// when there is none.
+fn read_root_file(dir: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, CommandError> {
+    let path = dir.join(name);
+    match std::fs::read(&path) {
+        Ok(blob) => Ok(Some(blob)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(CommandError::Open(RegistryError::failed(
+            tenants::OpenStep::RootKey,
+            path,
+            e,
+        ))),
+    }
 }
 
 /// Examines every tenant, prints a line for each and a summary, and fails
@@ -1657,6 +1865,14 @@ mod tests {
     }
 
     impl Setup {
+        /// The master key file the configuration names.
+        fn master(&self) -> &std::path::Path {
+            self.config
+                .master_key
+                .as_deref()
+                .expect("a master key file")
+        }
+
         /// Runs `command` and parses each line it prints.
         fn run(&self, command: Command) -> Result<Vec<Value>, CommandError> {
             let mut out = Vec::new();
@@ -1682,7 +1898,7 @@ mod tests {
         fn tenants(&self) -> Tenants {
             Tenants::open_beside(
                 &self.config.data_dir,
-                Key::load_master(&self.config.master_key).expect("master"),
+                Key::load_master(self.master()).expect("master"),
                 Arc::new(OsFs),
                 Arc::new(SystemClock),
             )
@@ -2182,12 +2398,12 @@ mod tests {
     fn rekey_master_moves_the_data_to_the_new_master_key() {
         let mut s = setup();
         s.create("acme");
-        let new_file = s.config.master_key.with_file_name("new.key");
+        let new_file = s.master().with_file_name("new.key");
         std::fs::write(&new_file, [0x5c; 32]).expect("new key");
         chmod(&new_file, 0o600);
         assert!(matches!(
             s.run(Command::RekeyMaster {
-                new_master: s.config.master_key.clone(),
+                new_master: Some(s.master().to_path_buf()),
                 to_backend: None,
             }),
             Err(CommandError::SameMasterKey)
@@ -2195,7 +2411,7 @@ mod tests {
         let server = datadir::lock(&s.config.data_dir, Sharing::Serve).expect("a server");
         assert!(matches!(
             s.run(Command::RekeyMaster {
-                new_master: new_file.clone(),
+                new_master: Some(new_file.clone()),
                 to_backend: None,
             }),
             Err(CommandError::DataDir(LockError::InUse(Sharing::Alone)))
@@ -2203,7 +2419,7 @@ mod tests {
         drop(server);
         let out = s
             .run(Command::RekeyMaster {
-                new_master: new_file.clone(),
+                new_master: Some(new_file.clone()),
                 to_backend: None,
             })
             .expect("rotated");
@@ -2219,7 +2435,7 @@ mod tests {
             s.run(Command::TenantList),
             Err(CommandError::WrongMasterKey)
         ));
-        s.config.master_key = new_file;
+        s.config.master_key = Some(new_file);
         assert_eq!(s.run(Command::TenantList).expect("listed").len(), 1);
     }
 
@@ -3033,9 +3249,9 @@ mod tests {
     fn a_master_key_other_users_may_read_stops_every_command() {
         let s = setup();
         s.create("acme");
-        chmod(&s.config.master_key, 0o644);
+        chmod(s.master(), 0o644);
         let error = s.run(Command::TenantList).expect_err("refused");
-        let path = s.config.master_key.display();
+        let path = s.master().display();
         assert_eq!(
             error.to_string(),
             format!(
@@ -3051,12 +3267,12 @@ mod tests {
     fn rekey_master_refuses_a_new_key_other_users_may_read_under_its_option() {
         let s = setup();
         s.create("acme");
-        let new_file = s.config.master_key.with_file_name("new.key");
+        let new_file = s.master().with_file_name("new.key");
         std::fs::write(&new_file, [0x5c; 32]).expect("new key");
         chmod(&new_file, 0o644);
         let error = s
             .run(Command::RekeyMaster {
-                new_master: new_file.clone(),
+                new_master: Some(new_file.clone()),
                 to_backend: None,
             })
             .expect_err("refused");
@@ -3070,7 +3286,7 @@ mod tests {
 
     /// A second master key file beside the configuration's, mode 0600.
     fn new_master_file(s: &Setup) -> std::path::PathBuf {
-        let new_file = s.config.master_key.with_file_name("new.key");
+        let new_file = s.master().with_file_name("new.key");
         std::fs::write(&new_file, [0x5d; 32]).expect("new key");
         chmod(&new_file, 0o600);
         new_file
@@ -3078,7 +3294,7 @@ mod tests {
 
     fn to_file(new_master: &std::path::Path) -> Command {
         Command::RekeyMaster {
-            new_master: new_master.to_path_buf(),
+            new_master: Some(new_master.to_path_buf()),
             to_backend: Some("file".to_owned()),
         }
     }
@@ -3101,7 +3317,7 @@ mod tests {
                 .is_some_and(|n| n.contains("destroy every copy of the old master key")),
             "what comes next: {out:?}"
         );
-        s.config.master_key = new_file;
+        s.config.master_key = Some(new_file);
         assert_eq!(
             s.run(Command::TenantList).expect("listed").len(),
             1,
@@ -3131,18 +3347,19 @@ mod tests {
         let before = std::fs::read(s.config.data_dir.join("server.sqlite")).expect("read");
         let error = s
             .run(Command::RekeyMaster {
-                new_master: new_file,
-                to_backend: Some("vault-transit".to_owned()),
+                new_master: Some(new_file),
+                to_backend: Some("pkcs11".to_owned()),
             })
             .expect_err("refused");
         assert!(
-            matches!(error, CommandError::BackendLater(BackendKind::VaultTransit)),
+            matches!(error, CommandError::BackendLater(BackendKind::Pkcs11)),
             "{error:?}"
         );
         assert_eq!(
             error.to_string(),
-            "--to-backend vault-transit: this release moves the keys only to a master key file \
-             (--to-backend file)",
+            "--to-backend pkcs11: this release moves the keys only to a master key file \
+             (--to-backend file) or to the transit engine of HashiCorp Vault or OpenBao \
+             (vault-transit, openbao-transit)",
             "the text"
         );
         assert_eq!(
@@ -3152,13 +3369,125 @@ mod tests {
         );
     }
 
+    /// A `[key_wrap.openbao-transit]` table for `s`, at `address`, with its
+    /// token file beside the master key.
+    fn with_transit(s: &mut Setup, address: &str) {
+        let token = s.master().with_file_name("bao.token");
+        std::fs::write(&token, "s.token\n").expect("token");
+        chmod(&token, 0o600);
+        let raw = format!(
+            "listen = \"127.0.0.1:1\"\ndata_dir = {:?}\nmaster_key = {:?}\n\
+             [tls]\ncert = \"c\"\nkey = \"k\"\n\
+             [key_wrap.openbao-transit]\naddress = {address:?}\nkey = \"vcon\"\n\
+             token_file = {token:?}\nallow_http = true\ntimeout = 2\n",
+            s.config.data_dir,
+            s.master()
+        );
+        s.config = crate::config::parse(&raw).expect("a configuration");
+    }
+
+    /// The files of the data directory a move to a key backend writes or
+    /// replaces, as they are.
+    fn root_files(s: &Setup) -> Vec<Option<Vec<u8>>> {
+        ["server.sqlite", tenants::ROOT_FILE, "registry.key.next"]
+            .map(|f| std::fs::read(s.config.data_dir.join(f)).ok())
+            .to_vec()
+    }
+
+    #[test]
+    fn rekey_master_to_a_transit_engine_without_its_table_is_refused() {
+        let s = setup();
+        s.create("acme");
+        let before = root_files(&s);
+        let error = s.run(to_bao()).expect_err("refused");
+        assert_eq!(
+            error.to_string(),
+            "the key backend cannot be used: --to-backend openbao-transit needs the \
+             [key_wrap.openbao-transit] table in the configuration: the service's address, its \
+             key and the file of its token",
+            "the text"
+        );
+        assert_eq!(root_files(&s), before, "nothing changed");
+    }
+
+    #[test]
+    fn rekey_master_to_a_transit_engine_that_is_not_there_changes_nothing() {
+        let mut s = setup();
+        s.create("acme");
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+            format!("http://{}", listener.local_addr().expect("address"))
+        };
+        with_transit(&mut s, &closed);
+        let before = root_files(&s);
+        let error = s.run(to_bao()).expect_err("refused");
+        assert!(
+            matches!(&error, CommandError::KeyBackend(why)
+            if why.starts_with(&format!(
+                "the key backend is unavailable: openbao-transit at {closed}: "
+            ))),
+            "{error:?}"
+        );
+        assert_eq!(root_files(&s), before, "nothing changed");
+        assert_eq!(
+            s.run(Command::TenantList).expect("listed").len(),
+            1,
+            "still opens under the master key"
+        );
+    }
+
+    #[test]
+    fn rekey_master_flags_that_do_not_go_together_are_refused() {
+        let s = setup();
+        s.create("acme");
+        let new_file = new_master_file(&s);
+        let before = root_files(&s);
+        for (command, why) in [
+            (
+                Command::RekeyMaster {
+                    new_master: None,
+                    to_backend: None,
+                },
+                "rekey master needs --new-master <file>, or --to-backend with a key backend",
+            ),
+            (
+                Command::RekeyMaster {
+                    new_master: None,
+                    to_backend: Some("file".to_owned()),
+                },
+                "rekey master needs --new-master <file>, or --to-backend with a key backend",
+            ),
+            (
+                Command::RekeyMaster {
+                    new_master: Some(new_file.clone()),
+                    to_backend: Some("openbao-transit".to_owned()),
+                },
+                "--new-master names a master key file; a move to a key backend takes none",
+            ),
+        ] {
+            let error = s.run(command).expect_err(why);
+            assert!(
+                matches!(&error, CommandError::RekeyFlags(text) if *text == why),
+                "{error:?}"
+            );
+        }
+        assert_eq!(root_files(&s), before, "nothing changed");
+    }
+
+    fn to_bao() -> Command {
+        Command::RekeyMaster {
+            new_master: None,
+            to_backend: Some("openbao-transit".to_owned()),
+        }
+    }
+
     #[test]
     fn rekey_master_to_an_unknown_backend_is_refused() {
         let s = setup();
         let new_file = new_master_file(&s);
         let error = s
             .run(Command::RekeyMaster {
-                new_master: new_file,
+                new_master: Some(new_file),
                 to_backend: Some("filez".to_owned()),
             })
             .expect_err("refused");
@@ -3178,10 +3507,7 @@ mod tests {
     fn rekey_master_to_backend_file_with_the_same_key_is_refused() {
         let s = setup();
         assert!(
-            matches!(
-                s.run(to_file(&s.config.master_key.clone())),
-                Err(CommandError::SameMasterKey)
-            ),
+            matches!(s.run(to_file(s.master())), Err(CommandError::SameMasterKey)),
             "the key in use"
         );
     }
@@ -3216,7 +3542,7 @@ mod tests {
             let before = std::fs::read(s.config.data_dir.join("server.sqlite")).expect("read");
             let error = s
                 .run(Command::RekeyMaster {
-                    new_master: new_file,
+                    new_master: Some(new_file),
                     to_backend: to_backend.clone(),
                 })
                 .expect_err("refused");
@@ -3242,7 +3568,7 @@ mod tests {
         let new_file = new_master_file(&s);
         let out = s.run(to_file(&new_file)).expect("moved");
         assert_eq!(out[0]["tenants"], 0, "no tenant: {out:?}");
-        s.config.master_key = new_file;
+        s.config.master_key = Some(new_file);
         assert_eq!(
             s.run(Command::TenantList).expect("listed").len(),
             0,
@@ -3254,7 +3580,7 @@ mod tests {
     #[test]
     fn an_export_secret_other_users_may_read_is_refused_under_export_s3() {
         let s = setup();
-        let secret = s.config.master_key.with_file_name("export.secret");
+        let secret = s.master().with_file_name("export.secret");
         std::fs::write(&secret, "k3y-0123\n").expect("secret");
         chmod(&secret, 0o644);
         let mut config = s.config.clone();
@@ -3312,11 +3638,11 @@ mod tests {
     fn a_wrong_master_key_is_named() {
         let s = setup();
         s.create("acme");
-        std::fs::write(&s.config.master_key, [0x5b; 32]).expect("another key");
+        std::fs::write(s.master(), [0x5b; 32]).expect("another key");
         let error = s.run(Command::TenantList).expect_err("refused");
         assert!(matches!(error, CommandError::WrongMasterKey), "{error:?}");
         assert!(error.to_string().contains("master key"), "{error}");
-        std::fs::write(&s.config.master_key, [0x5a; 31]).expect("short key");
+        std::fs::write(s.master(), [0x5a; 31]).expect("short key");
         let error = s.run(Command::TenantList).expect_err("refused");
         assert!(matches!(error, CommandError::MasterKey(_)), "{error:?}");
     }
@@ -3394,6 +3720,8 @@ mod tests {
             },
             CommandError::Output(_) => "the output could not be written",
             CommandError::SameMasterKey => "already in use",
+            CommandError::KeyBackend(_) => "the key backend cannot be used: openbao-transit at",
+            CommandError::RekeyFlags(_) => "rekey master needs --new-master",
             CommandError::BackendLater(_) => "only to a master key file",
             CommandError::NoSuchBackend(_) => "is not a key backend",
             CommandError::CheckFound(_) => "check found 2 problem(s)",
@@ -3509,7 +3837,8 @@ mod tests {
         );
         let tenants = Tenants::open_beside_in(
             &config.data_dir,
-            Key::load_master(&config.master_key).expect("master"),
+            Key::load_master(config.master_key.as_deref().expect("a master key file"))
+                .expect("master"),
             Arc::new(OsFs),
             Arc::new(SystemClock),
             crate::backend::ObjectPlace::S3(bucket.clone()),
@@ -4187,6 +4516,10 @@ mod tests {
             CommandError::UnknownKey,
             CommandError::Output(io::Error::other("closed")),
             CommandError::SameMasterKey,
+            CommandError::KeyBackend("openbao-transit at https://bao:8200: HTTP 503".to_owned()),
+            CommandError::RekeyFlags(
+                "rekey master needs --new-master <file>, or --to-backend with a key backend",
+            ),
             CommandError::BackendLater(BackendKind::Pkcs11),
             CommandError::NoSuchBackend("hsm".to_owned()),
             CommandError::CheckFound(2),

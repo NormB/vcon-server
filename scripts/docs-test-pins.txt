@@ -215,6 +215,10 @@ df8d6ab3d82bd3210c827bbe29f21c15988e0365f57111ced37190119e72ad78  https://github
 4924ad4b699b9f59943051efedae2d1eb6d4cac503a1b0384c4b25f7c2c31b5c  https://github.com/rustfs/rustfs/releases/download/1.0.4/rustfs-linux-x86_64-musl-v1.0.4.zip
 81414fd0e41969f4f5c2e0555951cee76d3f224c112c269c80f52b31276f187a  https://github.com/rustfs/rustfs/releases/download/1.0.4/rustfs-linux-aarch64-musl-v1.0.4.zip
 
+# OpenBao 2.7.4 (openbao-transit.md).
+07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4  https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_linux_amd64.tar.gz
+983ce6e4c9bc431d2f8767f72286bb4989859c3526ecc30c529d2c36a7c098b8  https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_linux_arm64.tar.gz
+
 # MinIO and mc (s3-storage.md).
 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f  https://github.com/minio/minio/releases/download/RELEASE.2025-09-07T16-13-09Z/minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z
 5c83cd2cf151717ba0243f73e1c7802ff36e272b67144bdd7f1f7d684fd6f03d  https://github.com/minio/minio/releases/download/RELEASE.2025-09-07T16-13-09Z/minio.linux-arm64.RELEASE.2025-09-07T16-13-09Z

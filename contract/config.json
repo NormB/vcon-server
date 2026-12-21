@@ -155,10 +155,80 @@
       "required": "no",
       "type": "integer"
     },
+    "key_wrap.openbao-transit.address": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
+    "key_wrap.openbao-transit.allow_http": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "key_wrap.openbao-transit.ca_file": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
+    "key_wrap.openbao-transit.key": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
+    "key_wrap.openbao-transit.mount": {
+      "default": "`transit`",
+      "required": "no",
+      "type": "string"
+    },
+    "key_wrap.openbao-transit.timeout": {
+      "default": "`10`",
+      "required": "no",
+      "type": "integer"
+    },
+    "key_wrap.openbao-transit.token_file": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
     "key_wrap.start_parallel": {
       "default": "`8`",
       "required": "no",
       "type": "integer"
+    },
+    "key_wrap.vault-transit.address": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
+    "key_wrap.vault-transit.allow_http": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "key_wrap.vault-transit.ca_file": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
+    "key_wrap.vault-transit.key": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
+    },
+    "key_wrap.vault-transit.mount": {
+      "default": "`transit`",
+      "required": "no",
+      "type": "string"
+    },
+    "key_wrap.vault-transit.timeout": {
+      "default": "`10`",
+      "required": "no",
+      "type": "integer"
+    },
+    "key_wrap.vault-transit.token_file": {
+      "default": null,
+      "required": "with its table",
+      "type": "string"
     },
     "keys.expiry_warning_days": {
       "default": "`31`",
@@ -266,8 +336,8 @@
       "type": "string"
     },
     "master_key": {
-      "default": null,
-      "required": "always",
+      "default": "required with `file`",
+      "required": "no",
       "type": "string"
     },
     "mcp.calls_per_second": {

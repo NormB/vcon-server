@@ -30,6 +30,14 @@ where the commands run, as from the server. `check` reads every object, one
 request for each version, and `backup` copies every object from the bucket
 into files.
 
+From 0.6.2, with the root key in the transit engine of OpenBao or Vault
+(`key_wrap.backend`; see
+[keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)), every
+command but `mcp`, `tui`, `stop` and `convert` reads the token's file and
+asks the service to unwrap the root key before it opens the data, and exits
+1 when the service cannot be reached or refuses. So the service must be
+reachable from the host where the commands run, as from the server.
+
 ## Serving
 
 | Command | Prints | Runs beside `serve` |
@@ -234,6 +242,7 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 | `rekey tenant <id>` | nothing | no |
 | `rekey master --new-master <file>` | `{"master_key_id", "next"}` | no |
 | `rekey master --to-backend file --new-master <file>` | `{"backend", "master_key_id", "moved", "tenants", "next"}` | no |
+| `rekey master --to-backend openbao-transit` or `vault-transit` (from 0.6.2) | `{"backend", "key", "moved", "tenants", "next"}` | no |
 
 `rekey tenant` gives the tenant a new key: every stored version's data key is
 rewrapped under it, in batches, and the tenant's catalog is re-encrypted under
@@ -254,9 +263,20 @@ file; the old key no longer opens anything. The full procedure is in
 file in `--new-master` in the same way. Its line says whether this run moved
 `server.sqlite` (`"moved": true`, with `tenants`, how many it moved) or a run
 before it had (`"moved": false`); on PostgreSQL, which moves in one
-transaction, the line has neither. This release moves keys only to a master
-key file: any other name after `--to-backend` is refused before anything is
-read or written.
+transaction, the line has neither. From 0.6.2 it also moves a root that the
+transit engine of OpenBao or Vault holds back to a master key file.
+
+From 0.6.2, `rekey master --to-backend openbao-transit` (or
+`vault-transit`) moves the root to a new root key that a key in the transit
+engine of OpenBao (or HashiCorp Vault) wraps, kept in `registry.key`, with
+the settings of the configuration's `[key_wrap.openbao-transit]` (or
+`[key_wrap.vault-transit]`) table; it takes no `--new-master`. Its line
+names the backend and its `key`, and says `moved` and `tenants` as above. A
+move stopped part way is finished by running it again with the same
+backend. It runs only with the catalogs in the data directory. See
+[keep the root key in OpenBao or Vault](@/docs/openbao-transit.md). The
+other key backends' names (`aws-kms`, `gcp-kms`, `azure-key-vault`,
+`pkcs11`) are refused before anything is read or written.
 
 ## Checking
 
