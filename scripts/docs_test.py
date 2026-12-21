@@ -412,6 +412,7 @@ HOWTO = (
     "search-text.md",
     "tui.md",
     "operator-listener.md",
+    "fleet.md",
     "users-and-memberships.md",
     "roles-and-scopes.md",
     "tenant-administration.md",
@@ -428,15 +429,22 @@ UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
 # The release before this one, which the upgrade scenario upgrades from.
 PREVIOUS = "0.6.0"
 
+# The cargo features the release binaries are built with beyond the default
+# ones (scripts/reproducible-build.sh; tests/release_features.rs holds CI's
+# build of them to that script).
+RELEASE_FEATURES = ("postgres", "fleet")
+
 SCENARIOS = [
     # The how-tos, on a Debian and a Fedora with no systemd: the server runs
     # in the foreground. `service`: getting-started.md made the service
-    # account and its files, which uninstall.md removes at the end.
-    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_DEBIAN),
-    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, image=DOCS_FEDORA),
+    # account and its files, which uninstall.md removes at the end. The
+    # server is built as the release binaries are: fleet.md needs `fleet`,
+    # which the default build does not have.
+    Scenario("foreground", "debian:trixie-slim", frozenset({"debian", "apt", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, features=RELEASE_FEATURES, image=DOCS_DEBIAN),
+    Scenario("foreground-fedora", "fedora:44", frozenset({"dnf", "no-systemd", "service"}), HOWTO, UNDER_TEST, docker=AS_A_HOST, features=RELEASE_FEATURES, image=DOCS_FEDORA),
     # The same, under systemd. No memory-lock option: the unit and the
     # limits file are what allow it, as on a host.
-    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd", "service"}), HOWTO, UNDER_TEST, image=DOCS_SYSTEMD),
+    Scenario("systemd", "systemd", frozenset({"debian", "apt", "systemd", "service"}), HOWTO, UNDER_TEST, features=RELEASE_FEATURES, image=DOCS_SYSTEMD),
     # An upgrade from the previous release, installed as the install page
     # says, to the server under test, and back.
     Scenario(
@@ -468,7 +476,7 @@ SCENARIOS = [
         "systemd",
         frozenset({"debian", "apt", "systemd", "rustfs", "s3", "postgres"}),
         ("getting-started.md", "s3-storage.md", "postgres-catalog.md"),
-        features=("postgres",),
+        features=RELEASE_FEATURES,
         image=DOCS_POSTGRES,
     ),
     # The Parquet export to a directory, read with DuckDB, after the server

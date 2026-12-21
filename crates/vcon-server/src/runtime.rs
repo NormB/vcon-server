@@ -46,6 +46,10 @@ pub const THREADS_MAX: usize = 1024;
 /// blocking threads resolve the server's name.
 pub const MCP_STDIO: Threads = fixed(2, 4);
 
+/// `vcon-server fleet inventory`: up to 64 servers asked at once, each
+/// name resolved on a blocking thread.
+pub const FLEET_PULL: Threads = fixed(2, 16);
+
 /// The S3 client's own runtime, beside the caller's: its blocking threads
 /// resolve the bucket's name for each new connection.
 pub const S3_CLIENT: Threads = fixed(2, 8);

@@ -168,6 +168,9 @@ impl World {
             .expect("a fetcher"),
             // No [decryption] table: no tenant's encrypted vCon is opened.
             decryption: Default::default(),
+            // No [fleet] table: the inventory is not served, so its path is
+            // one no route serves.
+            inventory: None,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()

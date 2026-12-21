@@ -72,6 +72,13 @@ pub fn drain(within: Duration) -> bool {
     STDERR.get().is_none_or(|sink| sink.drain(within))
 }
 
+/// The log lines dropped since the process started because standard error
+/// was full, for the inventory: 0 before the first line.
+#[must_use]
+pub fn dropped() -> u64 {
+    STDERR.get().map_or(0, Sink::dropped)
+}
+
 impl<W: Write> Write for Quiet<W> {
     /// The length of `buf`, whether or not `W` took it: a part it did not
     /// take is dropped with the rest, never written again.
@@ -210,7 +217,6 @@ impl Sink {
         true
     }
 
-    #[cfg(test)]
     fn dropped(&self) -> u64 {
         lock(&self.shared.state).dropped
     }

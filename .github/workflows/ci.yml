@@ -147,6 +147,15 @@ jobs:
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
           scripts/nextest.sh run -p vcon-server --locked --features postgres --no-fail-fast
+      - name: Tests the fleet feature compiles
+        # Every target of the server with the fleet feature (off by
+        # default): the inventory, its route and `fleet inventory`; none
+        # needs a database (scripts/check_test_runner.py holds this job to it).
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          scripts/nextest.sh run -p vcon-server --locked --features fleet --no-fail-fast
       - name: Packages
         # What each crate would publish to crates.io, checked from the
         # .crate files themselves; the commit hook runs the same.
@@ -432,7 +441,7 @@ jobs:
           trap 'kill -TERM "$sampler" 2>/dev/null || true; wait "$sampler" || true' EXIT
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
           scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --lib "backend::postgres::" "backend::catalog_tests::" "config::"
-          scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests --no-fail-fast --test serve --test rotation --test formats --test catalog_move "postgres::"
+          scripts/nextest.sh run -p vcon-server --locked --features postgres,backend-tests,fleet --no-fail-fast --test serve --test rotation --test formats --test catalog_move "postgres::"
       - name: Keep the memory samples
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -524,7 +533,7 @@ jobs:
           token: ${{ env.CODECOV_TOKEN }}
           fail_ci_if_error: true
 
-  # Tier 3, with `fuzz`: 13 targets a push, 480 jobs in the report's window,
+  # Tier 3, with `fuzz`: 14 targets a push, 480 jobs in the report's window,
   # no failure.
   fuzz-targets:
     name: list the fuzz targets
@@ -1291,19 +1300,20 @@ jobs:
           path: target/debug/vcon-server
           retention-days: 1
           if-no-files-found: error
-      # The postgres scenario's pages need the postgres cargo feature, which
-      # the release binaries have (scripts/reproducible-build.sh names it;
-      # tests/release_features.rs holds this build to that list) and
-      # the default build does not have (`docs_test.py artifact <scenario>`
+      # The how-tos' and the postgres scenario's pages need the cargo
+      # features the release binaries have (scripts/reproducible-build.sh
+      # names them; tests/release_features.rs holds this build to that
+      # list) and the default build does not have: postgres-catalog.md
+      # `postgres`, fleet.md `fleet` (`docs_test.py artifact <scenario>`
       # names the artifact each scenario gets; scripts/test_docs_test.py
       # holds these steps to the scenarios' features). Built after the
       # default server is kept, since it replaces target/debug/vcon-server.
-      - name: Build the server with the postgres feature
-        run: cargo build --locked -p vcon-server --features postgres
-      - name: Keep that server for the postgres scenario
+      - name: Build the server with the release features
+        run: cargo build --locked -p vcon-server --features postgres,fleet
+      - name: Keep that server for the scenarios that need them
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: docs-vcon-server-postgres
+          name: docs-vcon-server-postgres-fleet
           path: target/debug/vcon-server
           retention-days: 1
           if-no-files-found: error

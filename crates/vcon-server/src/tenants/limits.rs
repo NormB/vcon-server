@@ -19,7 +19,7 @@ use crate::settings::{EncryptedVcons, Rule, Settings};
 /// A tenant's limits as the registry keeps them. A row this server cannot
 /// read is damage, answered 500 `internal`, not a refused change: the
 /// rows are written only through `TenantLimits::rows`.
-fn stored(rows: &[(String, String)]) -> Result<TenantLimits, TenantError> {
+pub(super) fn stored(rows: &[(String, String)]) -> Result<TenantLimits, TenantError> {
     TenantLimits::from_rows(rows).map_err(|why| {
         tracing::error!(%why, "a tenant's stored limits cannot be read");
         TenantError::Io

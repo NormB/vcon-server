@@ -3538,6 +3538,106 @@ mod postgres {
         start(s3::with_keys(serve(s)))
     }
 
+    /// Two servers on one database are one archive: `fleet inventory`
+    /// lists both, under the archive id they both report, beside a server
+    /// in a data directory of its own, which is an archive alone.
+    #[cfg(feature = "fleet")]
+    #[test]
+    fn fleet_inventory_groups_the_servers_of_one_database_by_their_archive() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let w = world();
+        let other = another_host(&w);
+        let alone = setup();
+        for s in [&w.s, &other, &alone] {
+            let mut text = std::fs::read_to_string(&s.config).expect("reads");
+            text.push_str("\n[fleet]\ninventory = true\n");
+            std::fs::write(&s.config, text).expect("writes");
+        }
+        let key_of = |s: &Setup, out: Output| {
+            assert!(out.status.success(), "an inventory key: {}", stderr(&out));
+            let file = s.dir.path().join("inventory.key");
+            std::fs::write(&file, token_of(&out.stdout)).expect("writes");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("mode");
+            file
+        };
+        let make = [
+            "key",
+            "create",
+            "--operator",
+            "--scope",
+            "inventory",
+            "--label",
+            "fleet",
+        ];
+        let shared = key_of(&w.s, run(&w.s, &make));
+        let own = key_of(
+            &alone,
+            Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+                .args(make)
+                .arg("--config")
+                .arg(&alone.config)
+                .output()
+                .expect("runs"),
+        );
+        let (first, second, third) = (started(&w.s), started(&other), start(serve(&alone)));
+        let entry = |name: &str, at: &Started, key: &std::path::Path, s: &Setup| {
+            format!(
+                "[[server]]\nname = {name:?}\nurl = \"https://localhost:{}\"\nkey_file = {key:?}\nca = {:?}\n",
+                at.addr.port(),
+                s.dir.path().join("cert.pem"),
+            )
+        };
+        let hosts = alone.dir.path().join("hosts.toml");
+        std::fs::write(
+            &hosts,
+            [
+                entry("pg-1", &first, &shared, &w.s),
+                entry("pg-2", &second, &shared, &other),
+                entry("alone", &third, &own, &alone),
+            ]
+            .concat(),
+        )
+        .expect("writes");
+        let out = Command::new(env!("CARGO_BIN_EXE_vcon-server"))
+            .args([
+                "fleet",
+                "inventory",
+                "--json",
+                "--allow-loopback",
+                "--hosts",
+            ])
+            .arg(&hosts)
+            .output()
+            .expect("runs");
+        let report: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("one JSON document");
+        let servers = report["servers"].as_array().expect("servers");
+        for server in servers {
+            assert_eq!(
+                server["status"], "answered",
+                "every server answers: {report}"
+            );
+        }
+        assert_eq!(
+            servers[0]["archive_id"], servers[1]["archive_id"],
+            "one database, one archive: {report}"
+        );
+        assert_ne!(
+            servers[0]["archive_id"], servers[2]["archive_id"],
+            "a data directory of its own is another archive: {report}"
+        );
+        let archive = servers[0]["archive_id"].as_str().expect("an archive id");
+        assert_eq!(
+            report["archives"][archive],
+            serde_json::json!(["pg-1", "pg-2"]),
+            "the archive lists its two servers: {report}"
+        );
+        assert_ne!(
+            servers[0]["instance_id"], servers[1]["instance_id"],
+            "each server of the archive has its own instance id: {report}"
+        );
+    }
+
     /// Sends SIGTERM and waits for the server to end; its exit status.
     fn stop(mut started: Started) -> std::process::ExitStatus {
         let pid = started.running.0.id();

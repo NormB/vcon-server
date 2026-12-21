@@ -1,7 +1,7 @@
 +++
 title = "Roadmap"
 description = "What vcon-server plans to do through December 2027, by target month, and what it does not plan to do."
-weight = 74
+weight = 75
 
 [extra]
 group = "project"
@@ -118,6 +118,17 @@ release 1.0, the first stable release.
     and the other items of the [1.0 checklist](@/docs/production-checklist.md).
 
 ## Planned, with no target month
+
+- **The rest of a server's inventory.** From 0.6.2,
+  [`GET /admin/inventory`](@/docs/http-api.md#inventory) reports a server
+  to the operator of several (see
+  [read several servers as a fleet](@/docs/fleet.md)). Left: a digest of
+  the configuration as it takes effect, with each secret replaced by its
+  own digest; the admin log's head as of the answer and how far
+  checkpoints lag behind it; the holders of the sweep, pack and checkpoint
+  leases on a PostgreSQL database, with their expiry by the database's
+  clock; and the counts of refused keys and rate-limited requests since
+  the last report.
 
 - **A PostgreSQL catalog out of preview.** From 0.4.6 on, a server keeps
   the registry and the catalogs in PostgreSQL, as a preview behind the

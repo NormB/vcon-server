@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every key of the configuration file, its default, and why the default is what it is."
-weight = 65
+weight = 66
 
 [extra]
 group = "reference"
@@ -77,6 +77,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `url_fetch.timeout_seconds` | Seconds one fetch may take, its redirects and its body with it | `30` |
 | `url_fetch.max_files` | The most files of one vCon fetched; a vCon that refers to more is refused unfetched | `16` |
 | `decryption.key_dir` | A directory of each tenant's private key, `<tenant id>.pem`, that its encrypted vCons are opened with so the vCon inside is checked. An absolute path; see [encrypted vCons a tenant's key opens](#encrypted-vcons-a-tenant-s-key-opens) | none |
+| `fleet.inventory` | From 0.6.2, in a build with the cargo feature `fleet` (the release binaries have it): whether the operator listener serves [`GET /admin/inventory`](@/docs/http-api.md#inventory), to an operator key that holds the `inventory` scope, and the first start with it makes `instance.id` in `data_dir`; see [read several servers as a fleet](@/docs/fleet.md). With `false` the path is one no route serves. `true` in a build without the feature is refused at start and by `check` | `false` |
+| `fleet.group` | From 0.6.2: the name the inventory reports this server's group by, so `fleet inventory` compares the releases of each group apart: 1 to 64 ASCII letters, digits, `.`, `_` or `-` | none |
 | `recording_law.acknowledged` | Whether you have read the notice on [recording law](#recording-law). With `false`, each start logs it as one `WARN` line. `true` ends that line and changes nothing else; it does not make a recording lawful | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |

@@ -291,6 +291,10 @@ pub enum Action {
     /// checkpoint that first uses it: the target is the key's id in hex.
     /// It answers no request.
     CheckpointKey,
+    /// A read of the server's inventory (`GET /admin/inventory`), under the
+    /// status that answered it; counted (`count`), not recorded, as a
+    /// scrape of the metrics is.
+    Inventory,
 }
 
 impl Action {
@@ -378,6 +382,7 @@ impl Action {
             Action::AuditChainStart => "audit_chain_start",
             Action::CountClosed => "count_closed",
             Action::CheckpointKey => "checkpoint_key",
+            Action::Inventory => "inventory",
         }
     }
 }
@@ -1333,6 +1338,7 @@ mod tests {
             Action::AuditChainStart => "audit_chain_start",
             Action::CountClosed => "count_closed",
             Action::CheckpointKey => "checkpoint_key",
+            Action::Inventory => "inventory",
         };
         let every = [
             Action::Create,
@@ -1416,6 +1422,7 @@ mod tests {
             Action::AuditChainStart,
             Action::CountClosed,
             Action::CheckpointKey,
+            Action::Inventory,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for action in every {

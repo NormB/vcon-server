@@ -128,6 +128,13 @@ postgres = ["s3", "dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:rustls
 # and a build from source carry it (tests/release_features.rs holds that
 # rule); `--no-default-features` leaves it out.
 tui = ["dep:ratatui"]
+# Fleet support (website/content/docs/fleet.md): `GET /admin/inventory` on
+# the operator listener, served only with `fleet.inventory = true`, and
+# `vcon-server fleet inventory`, which reads it from several servers. Not a
+# default feature: the release binaries are built with it, by the one build
+# command of scripts/reproducible-build.sh, and every part of it is off
+# until the configuration turns it on.
+fleet = []
 
 [dev-dependencies]
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }

@@ -1,7 +1,7 @@
 +++
 title = "Store sipnab's calls"
 description = "Store each call sipnab captures as a vCon: sipnab's Debian package, a key that may only write, a capture rule that writes each call to a spool, the forwarder that posts the spool to vcon-server, a test call with SIPp, the stored vCon read back, and a key replaced without a gap."
-weight = 46
+weight = 47
 
 [extra]
 group = "how-to"

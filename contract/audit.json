@@ -18,6 +18,7 @@
     "export",
     "health",
     "hold",
+    "inventory",
     "key_create",
     "key_info",
     "key_list",

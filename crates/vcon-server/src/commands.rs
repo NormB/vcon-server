@@ -458,7 +458,7 @@ impl fmt::Display for CommandError {
                     "a vCon of the tenant is under a legal hold; only --override-holds removes it"
                 }
                 TenantError::BadScopes => {
-                    "a tenant key's scopes are one or more of write, read, delete, legal, audit and tenant_admin, each named once; an operator key holds admin or metrics, one of them"
+                    "a tenant key's scopes are one or more of write, read, delete, legal, audit and tenant_admin, each named once; an operator key holds one of admin, metrics and inventory"
                 }
                 TenantError::BadExpiry => {
                     "a key expires in 1 to 365 days, or never where keys.no_expiry allows it"

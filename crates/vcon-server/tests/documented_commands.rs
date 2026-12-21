@@ -256,7 +256,16 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             "`vcon-server audit verify --log` is shown with `--config`, which it refuses".to_owned()
         });
     }
-    let file_flag = if reads_client { "--client" } else { "--config" };
+    // `fleet inventory` reads neither file: its hosts file names the
+    // servers it asks.
+    let reads_hosts = leaf.options.iter().any(|o| o.key == "--hosts");
+    let file_flag = if reads_hosts {
+        "--hosts"
+    } else if reads_client {
+        "--client"
+    } else {
+        "--config"
+    };
     if !shown.iter().any(|f| f == file_flag) {
         return Some(format!(
             "`vcon-server {}` is shown without `{file_flag}`, which it requires",

@@ -13,3 +13,4 @@ config	crates/vcon-server/src/config.rs	let retention_default = match raw.retent
 sealed	crates/vcon-server/src/envelope.rs	gcm_open(key, *nonce, &ctx.associated_data(format), text)
 http_request	crates/vcon-server/src/api.rs	Err(Problem::TooLarge)
 query	crates/vcon-server/src/query.rs	if read.insert(name.into_owned(), value.into_owned()).is_some() {
+fleet_inventory	crates/vcon-server/src/fleet.rs	let certificates = value

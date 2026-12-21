@@ -48,7 +48,9 @@ done
 
 That sets `KEY_WRITE`, `KEY_READ`, `KEY_DELETE`, `KEY_LEGAL` and `KEY_AUDIT`.
 An operator key belongs to no tenant and holds `admin`, or, for a metrics
-scraper, `metrics` alone (see [metrics](@/docs/http-api.md#metrics)). It is
+scraper, `metrics` alone (see [metrics](@/docs/http-api.md#metrics)), or,
+from 0.6.2, for reading the server as one of a fleet, `inventory` alone (see
+[the inventory](@/docs/http-api.md#inventory)). It is
 made on the server's host only, never over HTTP:
 
 ```sh

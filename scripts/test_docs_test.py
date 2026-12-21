@@ -462,13 +462,14 @@ class Features(unittest.TestCase):
         return next(s for s in dt.SCENARIOS if s.name == name)
 
     def test_most_scenarios_need_no_feature(self):
-        self.assertEqual(self.by_name("foreground").features, ())
-        self.assertEqual(dt.artifact(self.by_name("foreground")), "docs-vcon-server")
+        self.assertEqual(self.by_name("s3").features, ())
+        self.assertEqual(dt.artifact(self.by_name("s3")), "docs-vcon-server")
 
-    def test_the_postgres_scenario_needs_the_postgres_feature(self):
-        s = self.by_name("postgres")
-        self.assertEqual(s.features, ("postgres",))
-        self.assertEqual(dt.artifact(s), "docs-vcon-server-postgres")
+    def test_the_how_tos_and_the_postgres_scenario_run_the_release_features(self):
+        for name in ("foreground", "foreground-fedora", "systemd", "postgres"):
+            s = self.by_name(name)
+            self.assertEqual(s.features, ("postgres", "fleet"), f"{name}: fleet.md needs fleet, postgres-catalog.md postgres")
+            self.assertEqual(dt.artifact(s), "docs-vcon-server-postgres-fleet", name)
 
     def test_it_runs_the_guide_after_the_bucket_it_needs(self):
         s = self.by_name("postgres")
@@ -480,11 +481,11 @@ class Features(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(dt.main(["artifact", "postgres"]), 0)
-        self.assertEqual(out.getvalue(), "docs-vcon-server-postgres\n")
+        self.assertEqual(out.getvalue(), "docs-vcon-server-postgres-fleet\n", "a scenario with the release features")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(dt.main(["artifact", "systemd"]), 0)
-        self.assertEqual(out.getvalue(), "docs-vcon-server\n")
+            self.assertEqual(dt.main(["artifact", "parquet"]), 0)
+        self.assertEqual(out.getvalue(), "docs-vcon-server\n", "a scenario with the default build")
 
     def test_the_artifact_command_refuses_a_name_that_is_no_scenario(self):
         err = io.StringIO()

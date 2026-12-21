@@ -1,18 +1,19 @@
 +++
 title = "Command line"
 description = "Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server."
-weight = 64
+weight = 65
 
 [extra]
 group = "reference"
 +++
 
-Every command but `mcp` and `tui` takes `--config <file>`, the server
+Every command but `mcp`, `tui` and `fleet inventory` takes `--config <file>`, the server
 configuration file `serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
 are the same command), and acts on the data directory it names. `mcp` and
 `tui` read a client file instead, named with `--client <file>` (see
-[which file a command reads](#which-file-a-command-reads)). Like `serve`, each turns core dumps off and
+[which file a command reads](#which-file-a-command-reads)), and
+`fleet inventory` a hosts file, named with `--hosts <file>`. Like `serve`, each turns core dumps off and
 locks its memory before it reads a key, so it needs the same memory-lock
 allowance (see [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).
 Run each as the service account that owns the data directory, never as root.
@@ -131,7 +132,7 @@ counter `check` reports as differing. See
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `key create --tenant <id> --scope <s> [--scope <s>...] --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
-| `key create --operator [--scope metrics] --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
+| `key create --operator [--scope metrics \| --scope inventory] --label <label> [--expires-days <n> \| --no-expiry]` | `{"id", "token", "expires_at"}` | yes |
 | `key list [--tenant <id>]` | `{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}` per key, oldest first | yes |
 | `key revoke <id>` | nothing | yes |
 
@@ -139,8 +140,11 @@ A token is printed once and never again; the server keeps only its hash.
 `key create --operator` is the only way to make an operator key, which is
 what the admin routes need. With `--scope metrics` the key holds `metrics`
 alone, which reaches [`GET /metrics`](@/docs/http-api.md#metrics) and,
-of the other routes, only those any valid key reaches; an operator key
-holds `admin` or `metrics`, one of them.
+of the other routes, only those any valid key reaches. From 0.6.2,
+`--scope inventory` makes a key that holds `inventory` alone, which reaches
+[`GET /admin/inventory`](@/docs/http-api.md#inventory) and, of the other
+routes, only those any valid key reaches. An operator key holds one of
+`admin`, `metrics` and `inventory`.
 `key list` without `--tenant` lists every key, operator keys included
 (their `tenant` is `null`).
 
@@ -545,12 +549,35 @@ when the user quits, and code 1 when the client file or the key file cannot
 be used, or when standard input or standard output is not a terminal
 (`a terminal is required`). See [the terminal UI](@/docs/tui.md).
 
+## A fleet of servers
+
+| Command | Prints | Runs beside `serve` |
+|---|---|---|
+| `fleet inventory --hosts <file> [--json] [--allow-loopback] [--tls-days <n>] [--purge-days <n>]` | a line for each server, a line for each archive of two or more, and a line for each finding; with `--json`, one object `{"servers", "archives", "findings"}` | yes |
+
+From 0.6.2, in a build with the cargo feature `fleet` (the release
+binaries have it; another build exits 1 with
+`this build has no fleet support`). It reads
+[`GET /admin/inventory`](@/docs/http-api.md#inventory) from every server
+its hosts file names, with the `inventory` key the file names for each,
+and reads no server configuration and no data directory. It asks at most
+64 servers at once, gives each 10 seconds, at most 64 header lines of
+16 KiB together and a body of 1 MiB, and follows no redirect. A server's
+name must resolve to no link-local, multicast, broadcast or unspecified
+address, and to a loopback address only with `--allow-loopback`; the
+connection goes to the address checked. Each text a server sends is
+printed with its control characters replaced by U+FFFD. It exits 0 when
+every server answered and nothing was found, and 1 otherwise. See
+[read several servers as a fleet](@/docs/fleet.md), which lists the
+findings.
+
 ## Which file a command reads
 
 There are two files, and each has one flag:
 
 - `--config <file>`: the server configuration file, with `listen`, `tls`,
-  `data_dir` and `master_key`. Every command but `mcp` and `tui` reads it.
+  `data_dir` and `master_key`. Every command but `mcp`, `tui` and
+  `fleet inventory` reads it.
   It goes before or after the subcommand.
 - `--client <file>`: the client file, with `url`, `key_file`, `ca` and
   `tls_profile`. Only

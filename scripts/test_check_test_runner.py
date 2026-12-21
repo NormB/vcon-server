@@ -233,7 +233,7 @@ class FeatureTests(unittest.TestCase):
 
     def test_the_real_manifest_asks_for_postgres(self):
         text = (HERE.parent / "crates/vcon-server/Cargo.toml").read_text(encoding="utf-8")
-        self.assertEqual(check.extra_features(text), ["postgres"], "the one feature off by default")
+        self.assertIn("postgres", check.extra_features(text), "a feature off by default")
 
     def test_the_features_come_sorted(self):
         self.assertEqual(check.extra_features('[features]\nzeta = []\nalpha = []\n'), ["alpha", "zeta"], "sorted")

@@ -238,7 +238,7 @@ impl Tenants {
 
     /// Makes a key. A tenant key holds any of write, read, delete, legal,
     /// audit and tenant_admin; a key with no tenant is an operator key,
-    /// holds admin alone or metrics alone, and only the command line may
+    /// holds admin, metrics or inventory alone, and only the command line may
     /// make one. The key expires as `life` says; a life the key cannot have
     /// is refused after its scopes are.
     pub fn create_key_for(
@@ -258,8 +258,9 @@ impl Tenants {
         };
         let shape = match tenant {
             None if who != Actor::Cli => Some((403, TenantError::CliOnly)),
-            None if scopes != Scopes::of(&[Scope::Admin])
-                && scopes != Scopes::of(&[Scope::Metrics]) =>
+            None if ![Scope::Admin, Scope::Metrics, Scope::Inventory]
+                .iter()
+                .any(|alone| scopes == Scopes::of(&[*alone])) =>
             {
                 Some((422, TenantError::BadScopes))
             }
@@ -587,6 +588,47 @@ mod tests {
                 "{scopes}"
             );
         }
+    }
+
+    /// A fleet's key: an operator key that holds inventory and nothing
+    /// else, made by the command line only.
+    #[test]
+    fn an_operator_key_may_hold_inventory_alone() {
+        let f = fixture();
+        let inventory = Scopes::of(&[Scope::Inventory]);
+        let key = f
+            .tenants
+            .create_key(Actor::Cli, None, inventory, "fleet")
+            .expect("made");
+        let listed = f.tenants.list_keys(Actor::Cli, None).expect("listed");
+        assert_eq!(listed[0].id, key.id, "the new key is listed");
+        assert_eq!(listed[0].scopes, inventory, "with inventory alone");
+        assert_eq!(
+            f.tenants
+                .create_key(Actor::Key(key.id), None, inventory, "another")
+                .err(),
+            Some(TenantError::CliOnly),
+            "only the command line makes an operator key"
+        );
+        for scopes in [
+            Scopes::of(&[Scope::Inventory, Scope::Admin]),
+            Scopes::of(&[Scope::Inventory, Scope::Metrics]),
+            Scopes::of(&[Scope::Inventory, Scope::Read]),
+        ] {
+            assert_eq!(
+                f.tenants.create_key(Actor::Cli, None, scopes, "x").err(),
+                Some(TenantError::BadScopes),
+                "{scopes}: inventory is held alone"
+            );
+        }
+        let t = tenant(&f, "acme");
+        assert_eq!(
+            f.tenants
+                .create_key(Actor::Cli, Some(t), inventory, "x")
+                .err(),
+            Some(TenantError::BadScopes),
+            "a tenant key never holds inventory"
+        );
     }
 
     #[test]

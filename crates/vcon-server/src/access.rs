@@ -43,11 +43,15 @@ pub enum Scope {
     /// Reads the server's metrics, `GET /metrics`, and nothing else; held
     /// only by an operator key, which then holds no other scope.
     Metrics,
+    /// Reads the server's inventory, `GET /admin/inventory`, and no other
+    /// `/admin/` route; held only by an operator key, which then holds no
+    /// other scope. No other scope reads the inventory, `admin` included.
+    Inventory,
 }
 
 impl Scope {
     /// Every scope, in the order a key's scopes are written.
-    pub const ALL: [Scope; 8] = [
+    pub const ALL: [Scope; 9] = [
         Scope::Write,
         Scope::Read,
         Scope::Delete,
@@ -56,13 +60,14 @@ impl Scope {
         Scope::Admin,
         Scope::TenantAdmin,
         Scope::Metrics,
+        Scope::Inventory,
     ];
 
     /// Whether the scope is an operator key's: only a key with no tenant
     /// may use it.
     #[must_use]
     pub fn of_operator(self) -> bool {
-        matches!(self, Scope::Admin | Scope::Metrics)
+        matches!(self, Scope::Admin | Scope::Metrics | Scope::Inventory)
     }
 
     /// The scope with this exact name.
@@ -71,8 +76,8 @@ impl Scope {
         Scope::ALL.into_iter().find(|s| s.name() == name)
     }
 
-    fn bit(self) -> u8 {
-        1 << self as u8
+    fn bit(self) -> u16 {
+        1 << self as u16
     }
 
     fn name(self) -> &'static str {
@@ -85,13 +90,14 @@ impl Scope {
             Scope::Admin => "admin",
             Scope::TenantAdmin => "tenant_admin",
             Scope::Metrics => "metrics",
+            Scope::Inventory => "inventory",
         }
     }
 }
 
 /// A set of scopes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Scopes(u8);
+pub struct Scopes(u16);
 
 impl Scopes {
     /// The set of `scopes`; a scope given twice is held once.
@@ -341,8 +347,8 @@ fn check(
     Ok((caller, (key.last_used_at, key.read_at)))
 }
 
-/// Refuses a caller whose key does not hold `scope`. Admin and metrics
-/// belong only to an operator key, and the vCon, legal and audit scopes
+/// Refuses a caller whose key does not hold `scope`. Admin, metrics and
+/// inventory belong only to an operator key, and the vCon, legal and audit scopes
 /// only to a tenant key, so a key holding a scope of the other kind is
 /// still refused it.
 ///
@@ -576,7 +582,7 @@ mod tests {
         );
         assert_eq!(
             Scopes::of(&Scope::ALL).to_string(),
-            "write,read,delete,legal,audit,admin,tenant_admin,metrics",
+            "write,read,delete,legal,audit,admin,tenant_admin,metrics,inventory",
             "every scope, in the fixed order"
         );
         assert_eq!(
@@ -651,9 +657,14 @@ mod tests {
                 "the scopes of every earlier release keep their places"
             );
             assert_eq!(
+                Scope::ALL[7],
+                Scope::Metrics,
+                "metrics, added after it, keeps its place"
+            );
+            assert_eq!(
                 Scope::ALL.last(),
-                Some(&Scope::Metrics),
-                "metrics, added after it, comes last"
+                Some(&Scope::Inventory),
+                "inventory, added after metrics, comes last"
             );
         }
 

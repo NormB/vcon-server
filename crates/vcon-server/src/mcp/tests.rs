@@ -137,6 +137,8 @@ async fn serving_under(
         },
         fetcher: api::tests::pipeline::no_fetch(),
         decryption: Default::default(),
+        #[cfg(feature = "fleet")]
+        inventory: None,
     });
     let made =
         rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("a certificate");

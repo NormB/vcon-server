@@ -7,12 +7,13 @@
 # Usage:
 #   reproducible-build.sh build <target-triple>
 #       the release build: `cargo build --release --locked -p vcon-server
-#       --features postgres` for <target-triple> (the default features and
-#       the PostgreSQL catalog preview; tests/release_features.rs reads the
-#       feature list from the command below and holds the pages and CI to
-#       it), with the path remaps appended to RUSTFLAGS,
-#       SOURCE_DATE_EPOCH set to the commit's time, and the target directory
-#       at $TARGET_DIR below. Prints the binary's path last. release.yml
+#       --features postgres,fleet` for <target-triple> (the default features,
+#       the PostgreSQL catalog preview and fleet support;
+#       tests/release_features.rs reads the feature list from the command
+#       below and holds the pages and CI to it), with the path remaps
+#       appended to RUSTFLAGS, SOURCE_DATE_EPOCH set to the commit's time,
+#       VCON_SERVER_COMMIT set to the commit (the inventory's build.commit),
+#       and the target directory at $TARGET_DIR below. Prints the binary's path last. release.yml
 #       builds through this.
 #   reproducible-build.sh check <target-triple> <workdir> [<rev>]
 #       clones <rev> (default HEAD) into <workdir>/a and <workdir>/b, builds
@@ -147,9 +148,15 @@ cmd_build() {
   cd "$ROOT"
   SOURCE_DATE_EPOCH=$(build_epoch)
   export SOURCE_DATE_EPOCH
-  # The two inputs beyond the tree, so a log shows why two digests differ.
+  # The commit the binary names as build.commit in GET /admin/inventory
+  # (src/inventory.rs reads it at compile time). The same for every build
+  # of one commit, so it keeps the build reproducible.
+  VCON_SERVER_COMMIT=$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}') \
+    || die "$ROOT is not a git checkout, so there is no commit for VCON_SERVER_COMMIT. Build from a checkout."
+  export VCON_SERVER_COMMIT
+  # The inputs beyond the tree, so a log shows why two digests differ.
   printf 'reproducible-build: commit %s, SOURCE_DATE_EPOCH=%s\n' \
-    "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || printf 'unknown')" "$SOURCE_DATE_EPOCH" >&2
+    "$VCON_SERVER_COMMIT" "$SOURCE_DATE_EPOCH" >&2
   # Appended, never replacing what the caller set.
   RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$(rustflags)"
   export RUSTFLAGS
@@ -162,7 +169,7 @@ cmd_build() {
   case "$target" in
     aarch64-unknown-linux-gnu) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=cc ;;
   esac
-  cargo build --release --locked -p vcon-server --features postgres --target "$target" >&2
+  cargo build --release --locked -p vcon-server --features postgres,fleet --target "$target" >&2
   printf '%s\n' "$TARGET_DIR/$target/release/vcon-server"
 }
 

@@ -86,6 +86,9 @@ pub enum ServeError {
     UrlFetch(String),
     /// A key of `[decryption]` cannot be used.
     Decryption(String),
+    /// The inventory (`fleet.inventory = true`) could not be set up: its
+    /// instance id or the installation's id could not be read or made.
+    Inventory(String),
 }
 
 impl fmt::Display for ServeError {
@@ -198,6 +201,7 @@ impl fmt::Display for ServeError {
                 file.display()
             ),
             ServeError::UrlFetch(why) | ServeError::Decryption(why) => f.write_str(why),
+            ServeError::Inventory(why) => write!(f, "the inventory cannot be set up: {why}"),
         }
     }
 }
@@ -401,6 +405,18 @@ async fn serve_opened(
         None => None,
     };
     let tenants = Arc::new(tenants);
+    #[cfg(feature = "fleet")]
+    let inventory = match config.fleet.inventory {
+        false => None,
+        true => {
+            let (config, tenants) = (config.clone(), tenants.clone());
+            let operator_bound = operator.as_ref().map(|(_, _, bound)| *bound);
+            Some(Arc::new(
+                blocking(move || inventory_at_start(&config, &tenants, bound, operator_bound))
+                    .await?,
+            ))
+        }
+    };
     // Kept to give up this server's leases when it stops.
     let leaving = tenants.clone();
     // The start's lines, logged before any background job is spawned: whoever
@@ -426,11 +442,20 @@ async fn serve_opened(
     // checkpoint run are done by the one that holds the job's lease.
     let (swept, default) = (tenants.clone(), config.retention_default);
     let ttl = lease_for(config.purge_interval);
+    // The inventory reports this server's last sweep.
+    #[cfg(feature = "fleet")]
+    let sweeps = inventory.clone();
     let mut jobs = vec![Background::start(
         "purge sweep",
         config.purge_interval,
         move |stopping| {
-            lead_sweep(&swept, default, ttl, stopping);
+            let report = lead_sweep(&swept, default, ttl, stopping);
+            #[cfg(feature = "fleet")]
+            if let (Some(inventory), Some(report)) = (&sweeps, report) {
+                inventory.swept(report);
+            }
+            #[cfg(not(feature = "fleet"))]
+            let _ = report;
         },
     )];
     if let Some(parquet) = config.storage.parquet {
@@ -488,7 +513,8 @@ async fn serve_opened(
     let both = async {
         let Some((operator_listener, operator_tls, _)) = operator else {
             let full = counts_full("listen");
-            let app = app_from(
+            #[cfg_attr(not(feature = "fleet"), expect(unused_mut, reason = "set with fleet"))]
+            let mut app = app_from(
                 config,
                 tenants,
                 Plane::Both,
@@ -496,6 +522,10 @@ async fn serve_opened(
                 &fetcher,
                 &decryption,
             );
+            #[cfg(feature = "fleet")]
+            {
+                app.inventory = inventory;
+            }
             return api::serve_observed(
                 listener,
                 tls,
@@ -515,7 +545,8 @@ async fn serve_opened(
             &fetcher,
             &decryption,
         );
-        let operator_app = app_from(
+        #[cfg_attr(not(feature = "fleet"), expect(unused_mut, reason = "set with fleet"))]
+        let mut operator_app = app_from(
             config,
             tenants,
             Plane::Operator,
@@ -523,6 +554,10 @@ async fn serve_opened(
             &fetcher,
             &decryption,
         );
+        #[cfg(feature = "fleet")]
+        {
+            operator_app.inventory = inventory;
+        }
         let (tenant, operator) = tokio::join!(
             api::serve_observed(
                 listener,
@@ -1116,7 +1151,77 @@ fn app_from(
         },
         fetcher: fetcher.clone(),
         decryption: decryption.clone(),
+        #[cfg(feature = "fleet")]
+        inventory: None,
     }
+}
+
+/// The inventory of a server that serves it (`fleet.inventory = true`),
+/// set up after its listeners are bound to `tenant` and `operator`: its
+/// instance id, read or made in the data directory, the installation's
+/// id, read or made in the registry, and the facts of its configuration
+/// and certificates.
+#[cfg(feature = "fleet")]
+fn inventory_at_start(
+    config: &Config,
+    tenants: &Tenants,
+    tenant: std::net::SocketAddr,
+    operator: Option<std::net::SocketAddr>,
+) -> Result<crate::inventory::Inventory, ServeError> {
+    use crate::config::{CatalogStore, ObjectStore};
+    use crate::inventory::{self, Facts, Listener};
+    let instance_id = inventory::instance_id(&config.data_dir).map_err(|e| {
+        ServeError::Inventory(format!(
+            "{}: {e}",
+            config.data_dir.join(inventory::INSTANCE_FILE).display()
+        ))
+    })?;
+    let archive_id = tenants
+        .deployment()
+        .map(|id| crate::audit::chain::hex(&id))
+        .map_err(ServeError::Registry)?;
+    let mut listeners = vec![Listener {
+        plane: if operator.is_some() {
+            Plane::Tenant
+        } else {
+            Plane::Both
+        },
+        address: tenant,
+        certificate: inventory::certificate_file(&config.tls_cert),
+    }];
+    if let (Some(address), Some(settings)) = (operator, &config.operator) {
+        listeners.push(Listener {
+            plane: Plane::Operator,
+            address,
+            certificate: inventory::certificate_file(&settings.tls_cert),
+        });
+    }
+    Ok(inventory::Inventory::new(Facts {
+        instance_id,
+        archive_id,
+        hostname: inventory::hostname(),
+        group: config.fleet.group.clone(),
+        started_at: time::OffsetDateTime::now_utc(),
+        config_sha256: config.source_sha256.clone(),
+        tls_profile: config.tls_profile.name(),
+        listeners,
+        catalog_backend: match config.catalog {
+            CatalogStore::Local => "local",
+            CatalogStore::Postgres(_) => "postgres",
+        },
+        storage_backend: match (&config.storage.objects, config.storage.parquet) {
+            (ObjectStore::Local, _) => "local",
+            (ObjectStore::S3(_), None) => "s3",
+            (ObjectStore::S3(_), Some(_)) => "parquet",
+        },
+        data_dir: config.data_dir.clone(),
+        retention_default: config.retention_default.to_string(),
+        purge_interval_secs: config.purge_interval.as_secs(),
+        checkpoint_interval_secs: config.audit.checkpoint_interval.as_secs(),
+        anchor_file: config.audit.anchor.is_some(),
+        keys_no_expiry: config.keys_no_expiry,
+        master_key_backend: "file",
+    }))
 }
 
 /// The public origin of the listener of `plane`: `operator.public_origin`
@@ -1579,6 +1684,8 @@ mod tests {
             url_fetch: crate::fetch::Settings::default(),
             decryption_key_dir: None,
             recording_law_acknowledged: false,
+            fleet: crate::config::FleetSettings::default(),
+            source_sha256: None,
         };
         let other = tempfile::tempdir().expect("temp dir");
         let mut three = config.clone();

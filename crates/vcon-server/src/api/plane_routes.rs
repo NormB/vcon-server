@@ -344,7 +344,14 @@ async fn the_tenant_listener_refuses_an_operator_key_on_every_operation() {
     let op = operator(&s);
     for (method, path) in keyed_operations() {
         let answer = call(&s, method.clone(), &path, Some(&op)).await;
-        assert_eq!(refusal(answer).await, wrong_listener(), "{method} {path}");
+        // The inventory is served only where operator keys are; on a
+        // tenant listener its path is one no route serves.
+        let expected = if path == "/admin/inventory" {
+            (404, "no-route".to_owned())
+        } else {
+            wrong_listener()
+        };
+        assert_eq!(refusal(answer).await, expected, "{method} {path}");
     }
 }
 

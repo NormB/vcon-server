@@ -156,6 +156,16 @@ pub(crate) fn https_client(
     ca: Option<&Path>,
     profile: crate::tls::Profile,
 ) -> Result<reqwest::Client, StdioError> {
+    https_client_builder(ca, profile)?
+        .build()
+        .map_err(|e| StdioError::Tls(e.to_string()))
+}
+
+/// The builder of [`https_client`], for a caller that adds its own bounds.
+pub(crate) fn https_client_builder(
+    ca: Option<&Path>,
+    profile: crate::tls::Profile,
+) -> Result<reqwest::ClientBuilder, StdioError> {
     if !crate::tls::install_default(profile) {
         return Err(StdioError::Tls(format!(
             "the process's TLS provider is not the {} profile's",
@@ -176,7 +186,7 @@ pub(crate) fn https_client(
         }
         builder = builder.tls_certs_only(roots);
     }
-    builder.build().map_err(|e| StdioError::Tls(e.to_string()))
+    Ok(builder)
 }
 
 /// Why the handshake with the server failed: the 401 when the server

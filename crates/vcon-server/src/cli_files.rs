@@ -23,6 +23,9 @@ pub enum Kind {
     /// The client file of `mcp` and `tui`: `url`, `key_file`, `ca`,
     /// `tls_profile`.
     Client,
+    /// The hosts file of `fleet inventory`, which its `--hosts` names: a
+    /// `[[server]]` table for each server.
+    Hosts,
 }
 
 /// The commands that read a client file rather than the server
@@ -80,6 +83,8 @@ pub fn wrong_kind(path: &Path, text: &str, wanted: Kind) -> Option<String> {
             present(text, SERVER_KEYS)?.join(", "),
             CLIENT_KEYS.join(", "),
         ),
+        // kind_of tells only the other two apart.
+        Kind::Hosts => return None,
     })
 }
 

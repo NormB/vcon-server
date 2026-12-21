@@ -378,11 +378,15 @@ That command builds the package's default features. From 0.4.6 on, the
 release binaries have one feature more, the `postgres` cargo feature: the
 PostgreSQL catalog, a preview whose limits are in
 [the limits of the preview](@/docs/postgres-catalog.md#the-limits-of-the-preview).
-To build it in, run this in place of the command above:
-`cargo install vcon-server --locked --features postgres`
-A server built this way from the package of release 0.4.6 serves from the
-database. The package of release 0.4.5 holds the feature as that release
-had it: its server connects, checks the database and stops.
+From 0.6.2 they also have the `fleet` cargo feature:
+[the inventory](@/docs/fleet.md), off until the configuration turns it on.
+To build both in, run this in place of the command above:
+`cargo install vcon-server --locked --features postgres,fleet`
+The package of a release before 0.6.2 has no `fleet` feature; name
+`postgres` alone for it. A server built with `postgres` from the package of
+release 0.4.6 or later serves from the database. The package of release
+0.4.5 holds the feature as that release had it: its server connects,
+checks the database and stops.
 
 Cargo prints each crate as it compiles it, and near the end:
 
@@ -461,9 +465,9 @@ vcon-server <version>
 ```
 
 `-p vcon-server` builds the server alone. Without it, `cargo build` builds
-every package in the repository. For the PostgreSQL catalog preview, which
-[install with cargo](#install-with-cargo) describes, build with
-`cargo build --release --locked -p vcon-server --features postgres`
+every package in the repository. For the features the release binaries add,
+which [install with cargo](#install-with-cargo) describes, build with
+`cargo build --release --locked -p vcon-server --features postgres,fleet`
 in place of the build above. Install the binary:
 
 <!-- docs-test: only source -->

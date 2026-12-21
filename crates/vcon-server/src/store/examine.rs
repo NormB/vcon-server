@@ -182,6 +182,13 @@ impl Store {
         Ok((count, oldest))
     }
 
+    /// The tenant's storage as its counter holds it, read without a
+    /// write: None while it is not counted yet (`tenant recount`).
+    #[cfg(feature = "fleet")]
+    pub fn counted_usage(&self) -> Result<Option<crate::limits::Usage>, StoreError> {
+        self.read(|tx| tx.usage())
+    }
+
     /// How many purges the log records, and how many of them were recorded
     /// since `since`: the counts of `GET /metrics` ([`crate::metrics`]).
     pub fn purge_counts(&self, since: OffsetDateTime) -> Result<(u64, u64), StoreError> {

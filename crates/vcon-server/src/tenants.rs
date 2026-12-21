@@ -39,6 +39,8 @@ pub mod checkpoint;
 #[cfg(test)]
 mod checkpoint_tests;
 mod examine;
+#[cfg(feature = "fleet")]
+pub mod fleet;
 pub(crate) mod key_life;
 #[cfg(test)]
 mod key_order_tests;

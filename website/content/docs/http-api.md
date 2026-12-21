@@ -1,7 +1,7 @@
 +++
 title = "HTTP API"
 description = "Every route: the scope it needs, what it takes, and what it answers."
-weight = 60
+weight = 61
 
 [extra]
 group = "reference"
@@ -544,7 +544,9 @@ take the optional `reveal` parameter; see [reveals](#reveals).
 
 ## Admin
 
-All need an operator key (scope `admin`). A tenant key gets
+All need an operator key (scope `admin`), but
+[`GET /admin/inventory`](#inventory), from 0.6.2, which needs the
+`inventory` scope instead. A tenant key gets
 [`forbidden`](@/problems/forbidden.md). Bodies are JSON objects, and a member
 a route does not take is refused with
 [`invalid-body`](@/problems/invalid-body.md) (422), so a misspelled member never
@@ -765,4 +767,82 @@ metric holds a uuid, a party or any content of a vCon.
 # Each tenant's purges that wait for a key rotation
 curl $URL/metrics -H "Authorization: Bearer $METRICS_KEY" \
   | grep '^vcon_purges_awaiting_rotation'
+```
+
+## Inventory
+
+From 0.6.2, in a build with the cargo feature `fleet` (the release
+binaries have it), and only when the configuration says
+`fleet.inventory = true`: what an operator of several servers needs to
+know of this one. Without both, the path is one no route serves (404
+[`no-route`](@/problems/no-route.md)), and no key is read. The how-to is
+[read several servers as a fleet](@/docs/fleet.md).
+
+| Route | Scope | Answers |
+|---|---|---|
+| `GET /admin/inventory` | `inventory` (an operator key) | `200`: one JSON object, `schema_version` 1, below |
+
+- **The key.** An operator key that holds `inventory` holds nothing else.
+  It reaches this route and the routes any valid key reaches
+  (`GET /health`, `GET /key`, `GET /openapi.json`, and `POST /mcp`, which
+  lists it no tool): no other `/admin/` route, no metrics and no vCon. It
+  is made on the server's host only, with
+  `vcon-server key create --operator --scope inventory --label <label>`.
+  Every other key, `admin` and `metrics` keys included, gets
+  [`forbidden`](@/problems/forbidden.md) (403). On a server with an
+  [operator listener](@/docs/operator-listener.md), the route is served
+  there only: on the tenant listener it is a path no route serves.
+- **A claim.** Every value is the server's own report of itself, and the
+  object says so (`"self_reported": true`). Each text a server supplies is
+  at most 256 bytes, with each control character replaced by U+FFFD.
+- **What it never holds:** a tenant's name, a key's label, a token or its
+  digest, a uuid, a key's bytes or any content of a vCon. Tenants and keys
+  are named by their ids.
+- **Where each block comes from.** Each block has `source`: `"live"`, read
+  for this answer or at the server's start (the facts of the process, the
+  configuration and the certificates); or `"cached"`, with `read_at`,
+  from a reading of the registry and every tenant's catalog that the server
+  keeps for 60 seconds, as it keeps the purge counts of
+  [`GET /metrics`](#metrics). A value that could not be read is
+  `"source": "unavailable"` with a `reason`.
+- **The audit log.** Each answer is
+  [counted](@/docs/audit-logs.md#counted-records) as action `inventory`:
+  one record per key, status and minute, in the admin log, or a tenant
+  key's refusal in its tenant's log. An answer that cannot be counted is
+  [`audit-failed`](@/problems/audit-failed.md) (503); a registry that
+  cannot be read is [`unavailable`](@/problems/unavailable.md) (503).
+- **Compatibility.** A field may be added to `schema_version` 1, and a
+  reader ignores the fields it does not know. Only a removed field, or one
+  whose type or meaning changes, makes a new version.
+- **Not reported yet.** The inventory does not report a digest of the
+  configuration as it takes effect (only `file_sha256`, of the file's
+  bytes), the admin log's head as of the answer (only as the newest
+  checkpoint covers it) and how far checkpoints lag behind it, the
+  holders of the sweep, pack and checkpoint leases on a PostgreSQL
+  database, or the counts of refused keys and rate-limited requests.
+  The [roadmap](@/docs/roadmap.md#planned-with-no-target-month) lists
+  them.
+
+| Block | Members |
+|---|---|
+| top level | `product` (`"vcon-server"`), `schema_version` (`1`), `self_reported` (`true`) |
+| `identity` | `instance_id`: the server's random id, made by its first start with the inventory on, in `instance.id` in `data_dir` (mode 0600); `archive_id`: the installation's id, the same for every server on one PostgreSQL database, and the one each audit checkpoint names; `hostname`; `role` (`"primary"`); `fleet_group` (`fleet.group`, or `null`) |
+| `clock` | `sent_at`: the server's clock when it answered |
+| `build` | `version`; `commit` (the commit a release binary was built from, or `null` for another build); `target` (the processor and the operating system); `features` (the cargo features built in); `binary_sha256` (of the running binary's file); `signature` (`"unverified"`: the server does not vouch for its own binary) |
+| `process` | `started_at`, `uptime_secs`, `pid`, `memory_locked` (`true`) and `core_dumps` (`false`): a server runs only with its memory locked and core dumps off; `stderr_dropped_lines`: the log lines dropped since the start because standard error was full |
+| `config` | `file_sha256` (of the configuration file's bytes), `tls_profile`, `listeners` (each `{"plane", "address"}`, `plane` `both`, `tenant` or `operator`), `checkpoint_interval_secs`, `anchor_file` (whether `audit.anchor.file` is set), `keys_no_expiry` |
+| `retention` | `retention_default`, `purge_interval_secs`, `last_sweep`: the last purge sweep this server ran since it started, `{"at", "purged", "expired", "failed"}` (when it ended, the versions purged, the live vCons expired and the tenants that could not be swept), or `null` until this server runs one (on a PostgreSQL database, the server that holds the sweep's lease runs it) |
+| `health` | `status`: `ok` when the registry answers a query, else `unavailable`: the test [`GET /health`](#health-and-description) makes for an operator key |
+| `tls` | `certificates`: for each listener, `plane`, `not_after`, `subject_sha256` (of the certificate's subject) and `key_algorithm`, read at start |
+| `catalog` | `backend` (`local` or `postgres`); `schema_version` (the catalogs' schema, which a server migrates its data directory's catalogs to as it opens them, and which a PostgreSQL database must be at for it to start); `tenant_catalogs`: `at_schema_version`, `older_schema`, `newer_schema` and `unread` (a tenant's catalog that did not open or could not be read); `pending_migration`: whether any is at an older schema |
+| `tenants` | `count`, `unread` |
+| `storage` | `backend` (`local`, `s3`, or `parquet` for objects packed in a bucket); `filesystem`: `total_bytes` and `free_bytes` of the file system that holds `data_dir`, read for each answer; `usage`: the tenants' counted `{"bytes", "versions", "vcons"}` added up; `uncounted_tenants`; `tenants_near_quota` (at 90% or more of a storage quota) |
+| `keys` | `master`: `id`, `backend`, `wraps`, `past_wrap_warning` (2^31 wraps or more), `since` (when its use began, if recorded); `tenant_keys`: `past_wrap_warning` (a count), `oldest_rotation`; `purges_awaiting_rotation`: `purges`, `tenants` and `oldest`; `access`: `expiry_warning_days` (`{"days", "configurable": true}`, the server's `keys.expiry_warning_days`), `expiring_count` and `expiring` (the first 100 keys, not revoked, that expire within it, soonest first, each `{"id", "tenant", "expires_at"}`, `tenant` `null` for an operator key), `no_expiry` (keys taken with no expiry) and `taken` (keys neither revoked nor expired) |
+| `audit` | `server_checkpoint`: the newest server checkpoint, `{"n", "at", "key_id", "payload_sha256", "signature"}`, or `null`; `admin_log`: the admin log as that checkpoint covers it, `{"n", "checkpoint_sha256"}`; `anchor_file` |
+| `backup` | `last_at`: the time of the newest `backup` the admin log records as done, or `null` |
+
+```sh
+# The server's release, its catalogs' schema and the keys expiring soon
+curl -sS $OPS_URL/admin/inventory -H "Authorization: Bearer $INVENTORY_KEY" \
+  | jq '{version: .build.version, schema: .catalog.schema_version, expiring: .keys.access.expiring}'
 ```

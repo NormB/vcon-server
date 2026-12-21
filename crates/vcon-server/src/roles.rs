@@ -279,8 +279,9 @@ mod tests {
                 .into_iter()
                 .filter(|role| role.scopes().contains(scope))
                 .collect();
-            // metrics is a scraper's key's scope; no user holds it.
-            let given = usize::from(scope != Scope::Metrics);
+            // metrics is a scraper's key's scope and inventory a fleet's;
+            // no user holds either.
+            let given = usize::from(!matches!(scope, Scope::Metrics | Scope::Inventory));
             assert_eq!(givers.len(), given, "{scope:?} is given by {givers:?}");
         }
         for (role, scope) in TABLE {

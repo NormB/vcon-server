@@ -64,9 +64,13 @@ pub mod envelope;
 pub mod erasure;
 pub(crate) mod export;
 pub mod fetch;
+#[cfg(feature = "fleet")]
+pub mod fleet;
 pub mod formats;
 pub mod fs;
 pub mod ids;
+#[cfg(feature = "fleet")]
+pub mod inventory;
 pub mod key_wrap;
 pub mod limits;
 #[allow(
