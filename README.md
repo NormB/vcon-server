@@ -24,6 +24,14 @@ the keys allowed to see them.
 > [Recording and data-protection law](https://vcon-server.com/docs/recording-law/)
 > lists the rules by jurisdiction, with their sources. It is not legal advice.
 
+A vCon holds a conversation: who took part, the dialog itself, and what was
+learned from it. That is some of the most sensitive data a business keeps,
+and much of it must be kept for a fixed time and then destroyed, unless a
+court says otherwise. vcon-server is the place a producer sends vCons to and
+the place they are read back from: an HTTP API over an encrypted store, with
+tenants kept apart, every API request recorded, and retention periods and
+legal holds applied to each vCon.
+
 This vcon-server, an encrypted vCon store with retention, legal holds and an
 audit log, is not the vCon Conserver. The Conserver, a pipeline that runs
 vCons through chains of processing steps, is at
@@ -80,6 +88,14 @@ where each item is described in full. Features no user has asked for are
 frozen: maintained for security and correctness, no new features until a user asks.
 [Feature status](https://vcon-server.com/docs/status/#feature-status)
 says which they are.
+
+In short: the server seals every stored version under its own AES-256-GCM
+key, keeps tenants and their keys apart, records every API request in an
+audit log kept as a hash tree with signed checkpoints, and purges what the
+retention periods say to purge, unless a legal hold stops it. Around that
+store sit the HTTP API, the console, the terminal UI, the MCP server for AI
+agents, S3 and Parquet storage, and post-quantum TLS. The list below names
+every part.
 
 - **Input checks:** the three vCon forms, plain or gzipped, checked by the
   `vcon` library crate. An encrypted vCon is stored unread: the server
