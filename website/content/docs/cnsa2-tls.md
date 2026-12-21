@@ -1,7 +1,7 @@
 +++
 title = "CNSA 2.0 TLS profile"
 description = "Hold every TLS connection to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 with tls.profile = \"cnsa2\": when to use it and when not, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the configuration and restart, the checks with curl, OpenSSL and wolfSSL, the way back, and what each refusal means."
-weight = 45
+weight = 46
 
 [extra]
 group = "how-to"

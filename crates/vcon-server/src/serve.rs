@@ -1228,7 +1228,10 @@ fn inventory_at_start(
         checkpoint_interval_secs: config.audit.checkpoint_interval.as_secs(),
         anchor_file: config.audit.anchor.is_some(),
         keys_no_expiry: config.keys_no_expiry,
-        master_key_backend: "file",
+        master_key_backend: config
+            .key_wrap
+            .backend
+            .map_or("file", crate::key_wrap::blob::BackendKind::name),
     }))
 }
 

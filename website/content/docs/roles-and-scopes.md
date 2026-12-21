@@ -1,7 +1,7 @@
 +++
 title = "Roles, scopes and a tenant's role cap"
 description = "See which scope each role of a membership gives, read a membership's scopes, set the roles a tenant's memberships may be given, and find each change in the audit logs."
-weight = 39
+weight = 40
 
 [extra]
 group = "how-to"

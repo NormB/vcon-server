@@ -1,7 +1,7 @@
 +++
 title = "Read several servers as a fleet"
 description = "From 0.6.2: turn on each server's inventory, give it a key of the inventory scope, and read every server at once with vcon-server fleet inventory: which servers share an archive, and the keys, certificates, catalogs, purges and releases that need attention."
-weight = 36
+weight = 37
 
 [extra]
 group = "how-to"

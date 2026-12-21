@@ -1,7 +1,7 @@
 +++
 title = "Get a Let's Encrypt certificate"
 description = "Replace the self-signed certificate with a free, publicly trusted one from Let's Encrypt, by HTTP-01 or DNS-01 with certbot, and renew it automatically with a hook that installs it for the server and restarts it."
-weight = 37
+weight = 38
 
 [extra]
 group = "how-to"
