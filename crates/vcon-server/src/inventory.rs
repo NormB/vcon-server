@@ -544,6 +544,10 @@ pub fn file_sha256(path: &Path) -> std::io::Result<String> {
 /// unprivileged process may use them.
 fn filesystem(dir: &Path) -> Result<(u64, u64), String> {
     use std::os::unix::ffi::OsStrExt as _;
+    // statvfs's fields are u64 on some targets and narrower on others.
+    fn wide<T: Into<u64>>(n: T) -> u64 {
+        n.into()
+    }
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `path` is a NUL-terminated string that outlives the call,
@@ -554,10 +558,10 @@ fn filesystem(dir: &Path) -> Result<(u64, u64), String> {
     }
     // SAFETY: statvfs returned 0, so it wrote the whole buffer.
     let stat = unsafe { stat.assume_init() };
-    let unit = u64::from(stat.f_frsize);
+    let unit = wide(stat.f_frsize);
     Ok((
-        u64::from(stat.f_blocks).saturating_mul(unit),
-        u64::from(stat.f_bavail).saturating_mul(unit),
+        wide(stat.f_blocks).saturating_mul(unit),
+        wide(stat.f_bavail).saturating_mul(unit),
     ))
 }
 
@@ -582,6 +586,11 @@ pub fn hostname() -> Option<String> {
 /// # Errors
 ///
 /// The file cannot be made or read, or it holds no id.
+///
+/// # Panics
+///
+/// Never: AWS-LC aborts the process instead of failing to make random
+/// bytes.
 pub fn instance_id(dir: &Path) -> std::io::Result<String> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;

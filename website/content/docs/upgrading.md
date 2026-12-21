@@ -1464,13 +1464,12 @@ sudo install -d -m 0700 /backup/stopped
 BEFORE=/backup/stopped/vcon-server-before-$NEW_VERSION.tar
 sudo flock --nonblock /var/lib/vcon-server/lock flock --nonblock /var/lib/vcon-server/lock.commands \
   tar -C /var/lib -cf "$BEFORE" vcon-server
-sudo tar -tf "$BEFORE" | sed -n 's|^vcon-server/\([^/]*\)$|\1|p' | sort
+sudo tar -tf "$BEFORE" | sed -n 's|^vcon-server/\(lock[^/]*\)$|\1|p' | sort
 ```
 
 ```text
 lock
 lock.commands
-server.sqlite
 ```
 
 `flock` exits 1, and copies nothing, if a server or a command still holds

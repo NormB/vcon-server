@@ -111,6 +111,8 @@ impl Tenants {
                 .newest_server_checkpoint()
                 .map_err(|_| TenantError::AuditFailed)?;
             let limits = tx.all_limits()?;
+            // The snapshot ends here, before any tenant's Store is opened.
+            drop(tx);
             (
                 now,
                 rows,

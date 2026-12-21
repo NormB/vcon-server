@@ -265,7 +265,7 @@ fn key_create_makes_an_operator_key_for_metrics_and_no_other_scope() {
         }
         let why = s.refused(&args);
         assert!(
-            why.contains("an operator key holds admin or metrics"),
+            why.contains("an operator key holds one of admin, metrics and inventory"),
             "{scopes:?}: {why}"
         );
     }

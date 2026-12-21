@@ -162,8 +162,14 @@ const POLICY: &[(&str, &str, Needs)] = &[
     ("POST", "/session/logout", Needs::Session),
 ];
 
+/// The table's routes this build serves: `GET /admin/inventory` only
+/// with the cargo feature `fleet` (without it, a path no route serves).
 fn policy() -> Vec<(&'static str, &'static str, Needs)> {
-    POLICY.to_vec()
+    POLICY
+        .iter()
+        .copied()
+        .filter(|(_, route, _)| *route != "/admin/inventory" || cfg!(feature = "fleet"))
+        .collect()
 }
 
 /// Whether a caller holding `scopes` reaches a route that needs `needs`.
@@ -249,15 +255,11 @@ fn the_table_names_every_route_the_description_lists() {
             }
         }
     }
-    let table: BTreeSet<(String, String)> = policy()
-        .into_iter()
-        .map(|(method, route, _)| (method.to_owned(), route.to_owned()))
+    let table: BTreeSet<(String, String)> = POLICY
+        .iter()
+        .map(|(method, route, _)| ((*method).to_owned(), (*route).to_owned()))
         .collect();
-    assert_eq!(
-        table.len(),
-        policy().len(),
-        "no route is in the table twice"
-    );
+    assert_eq!(table.len(), POLICY.len(), "no route is in the table twice");
     assert_eq!(
         table, listed,
         "the table and openapi.json name the same routes"
@@ -328,8 +330,8 @@ async fn every_tenant_role_together_reaches_every_route_but_the_admin_ones() {
 #[test]
 fn each_scope_is_needed_by_a_route() {
     for scope in Scope::ALL {
-        let routes = policy()
-            .into_iter()
+        let routes = POLICY
+            .iter()
             .filter(|(_, _, needs)| *needs == Needs::Scope(scope))
             .count();
         assert!(routes > 0, "{scope:?}");

@@ -8259,10 +8259,15 @@ mod description {
             .is_none_or(|ways| ways.iter().any(|way| way.get("bearer").is_some()))
     }
 
-    /// Every path and its methods, as the description names them.
+    /// Every path and its methods, as the description names them, that
+    /// this build serves: `GET /admin/inventory` only with the cargo
+    /// feature `fleet`; without it the path is one no route serves (404).
     pub(super) fn operations() -> Vec<(String, String)> {
         let mut all = Vec::new();
         for (path, item) in parsed()["paths"].as_object().expect("paths") {
+            if path == "/admin/inventory" && !cfg!(feature = "fleet") {
+                continue;
+            }
             for method in item.as_object().expect("a path item").keys() {
                 if ["get", "put", "post", "delete", "patch"].contains(&method.as_str()) {
                     all.push((method.to_ascii_uppercase(), path.clone()));
