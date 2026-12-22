@@ -2732,7 +2732,9 @@ impl Problem {
                     StatusCode::SERVICE_UNAVAILABLE
                 }
                 StoreError::Damaged | StoreError::Io => StatusCode::INTERNAL_SERVER_ERROR,
-                StoreError::OverQuota(_) => StatusCode::INSUFFICIENT_STORAGE,
+                StoreError::OverQuota(_) | StoreError::DirectoryFull => {
+                    StatusCode::INSUFFICIENT_STORAGE
+                }
             },
             Problem::Tenant(error) => match error {
                 TenantError::NotFound => StatusCode::NOT_FOUND,
@@ -2881,6 +2883,10 @@ impl Problem {
                 }
                 StoreError::Busy => ("unavailable", "The service cannot answer now"),
                 StoreError::Io => ("internal", "The server failed"),
+                StoreError::DirectoryFull => (
+                    "directory-full",
+                    "The tenant's directory takes no more files",
+                ),
                 StoreError::OverQuota(_) => (
                     "quota-exceeded",
                     "The write would pass the tenant's storage quota",
@@ -4083,6 +4089,7 @@ pub(crate) mod tests {
             (StoreError::Damaged, 500, "damaged"),
             (StoreError::AuditFailed, 503, "audit-failed"),
             (StoreError::Busy, 503, "unavailable"),
+            (StoreError::DirectoryFull, 507, "directory-full"),
             (StoreError::Io, 500, "internal"),
         ];
         for (error, status, name) in cases {
@@ -8068,6 +8075,7 @@ mod site_pages {
             StoreError::Damaged,
             StoreError::AuditFailed,
             StoreError::Busy,
+            StoreError::DirectoryFull,
             StoreError::Io,
             StoreError::OverQuota(crate::limits::OverQuota {
                 over: crate::limits::Over::Bytes,
@@ -8087,6 +8095,7 @@ mod site_pages {
                 | StoreError::Damaged
                 | StoreError::AuditFailed
                 | StoreError::Busy
+                | StoreError::DirectoryFull
                 | StoreError::Io
                 | StoreError::OverQuota(_) => all.push(Problem::Store(error)),
             }

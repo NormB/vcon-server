@@ -240,7 +240,9 @@ impl Inventory {
                 now,
                 uptime_secs: self.started.elapsed().as_secs(),
                 binary_sha256: binary,
-                filesystem: filesystem(&self.facts.data_dir),
+                filesystem: crate::fs::space(&self.facts.data_dir)
+                    .map(|space| (space.total, space.free))
+                    .map_err(|e| e.to_string()),
                 expiry_warning_days: tenants.expiry_warning_days(),
                 stderr_dropped: crate::stderr::dropped(),
                 healthy,
@@ -538,31 +540,6 @@ pub fn file_sha256(path: &Path) -> std::io::Result<String> {
         hash.update(&buffer[..n]);
     }
     Ok(hex(hash.finish().as_ref()))
-}
-
-/// The total and free bytes of the file system that holds `dir`, as an
-/// unprivileged process may use them.
-fn filesystem(dir: &Path) -> Result<(u64, u64), String> {
-    use std::os::unix::ffi::OsStrExt as _;
-    // statvfs's fields are u64 on some targets and narrower on others.
-    fn wide<T: Into<u64>>(n: T) -> u64 {
-        n.into()
-    }
-    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `path` is a NUL-terminated string that outlives the call,
-    // and `stat` is a buffer of the type statvfs writes.
-    let done = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
-    if done != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    // SAFETY: statvfs returned 0, so it wrote the whole buffer.
-    let stat = unsafe { stat.assume_init() };
-    let unit = wide(stat.f_frsize);
-    Ok((
-        wide(stat.f_blocks).saturating_mul(unit),
-        wide(stat.f_bavail).saturating_mul(unit),
-    ))
 }
 
 /// The host's name, as the system gives it.

@@ -82,7 +82,7 @@ impl ExamineError {
 /// says there is nothing of the name, which a listing never means.
 fn unlisted(e: ObjectError) -> ExamineError {
     match e {
-        ObjectError::Io(e) => ExamineError::storage(&e),
+        ObjectError::Io(e) | ObjectError::DirectoryFull(e) => ExamineError::storage(&e),
         ObjectError::Missing => ExamineError::Failed(StoreError::Io),
     }
 }

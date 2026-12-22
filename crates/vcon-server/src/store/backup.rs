@@ -101,7 +101,9 @@ impl Store {
                     // Purged since the copy, or its file rewritten since:
                     // the next try copies the catalog again.
                     Err(Unread::Object(ObjectError::Missing)) => missing = true,
-                    Err(Unread::Object(ObjectError::Io(e))) => return Err(fail(e)),
+                    Err(Unread::Object(ObjectError::Io(e) | ObjectError::DirectoryFull(e))) => {
+                        return Err(fail(e));
+                    }
                     Err(Unread::Damaged) => return Err(BackupError::Io),
                 }
             }

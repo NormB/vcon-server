@@ -365,10 +365,14 @@ unless asked, refuses new names in a directory once its index is full,
 however much space is left. The run above reached that limit in its last
 minutes, near ten million files, and a benchmark that only made files
 reached it before ten million; both on ext4 with 4 KiB blocks, the only file
-system measured. The kernel logs `Directory index full`, stores answer 500
-[`internal`](@/problems/internal.md), and what is stored stays readable. For
-a tenant that will grow so large, keep the data directory on an ext4 made
+system measured. The kernel logs `Directory index full`, and what is stored stays readable.
+Stores are refused: with 500 [`internal`](@/problems/internal.md) up to
+0.6.2, and from 0.6.3 with 507
+[`directory-full`](@/problems/directory-full.md), with the reason in the
+server's log. For a tenant that will grow so large, keep the data directory on an ext4 made
 with `large_dir`, or the objects in [an S3 bucket](@/docs/s3-storage.md).
+That `large_dir` lifts the limit is what ext4's documentation says; it was
+not measured here.
 
 ## Check the result
 

@@ -1155,6 +1155,9 @@ pub(crate) mod tests {
             fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
                 OsFs.rename_new(from, to)
             }
+            fn has_room(&self, dir: &Path, bytes: u64) -> std::io::Result<bool> {
+                OsFs.has_room(dir, bytes)
+            }
             fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
                 OsFs.sync_dir(dir)
             }

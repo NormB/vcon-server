@@ -116,6 +116,22 @@ mod tests {
         kept
     }
 
+    /// An object below its two digits moves as one in the directory itself.
+    #[test]
+    fn a_version_object_below_its_two_digits_moves_too() {
+        let (from_dir, from) = objects();
+        let (_to_dir, to) = objects();
+        let version = VersionId::generate();
+        let name = version.to_string();
+        let below = from_dir.path().join(&name[..2]);
+        std::fs::create_dir(&below).expect("made");
+        std::fs::write(below.join(&name), b"sealed").expect("written");
+        assert_eq!(move_objects(&from, &to).expect("moved"), 1, "one version");
+        assert_eq!(to.get(version).expect("moved"), b"sealed", "byte for byte");
+        assert!(!below.join(&name).exists(), "gone from the old storage");
+        assert_eq!(move_objects(&from, &to).expect("again"), 0, "none left");
+    }
+
     /// Every version object moves, byte for byte; the temporary name and the
     /// one not ours stay, and a second run moves nothing.
     #[test]

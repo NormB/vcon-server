@@ -100,7 +100,55 @@ pub trait Fs: Send + Sync {
     ///
     /// `NotFound` if there is no such file, or any other I/O error.
     fn open_for_sync(&self, path: &Path) -> io::Result<Box<dyn SyncHandle>>;
+    /// Whether the file system that holds `dir` has room for one more file
+    /// of `bytes`: what tells a directory that takes no more names from a
+    /// disk that is full, since a write fails with the same error for both.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error that stopped the question.
+    fn has_room(&self, dir: &Path, bytes: u64) -> io::Result<bool>;
 }
+
+/// The room of a file system, as an unprivileged process may use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Space {
+    pub(crate) total: u64,
+    pub(crate) free: u64,
+    /// The files it can still make; None where it sets no such limit.
+    pub(crate) free_files: Option<u64>,
+}
+
+/// The room of the file system that holds `dir`.
+pub(crate) fn space(dir: &Path) -> io::Result<Space> {
+    use std::os::unix::ffi::OsStrExt as _;
+    // statvfs's fields are u64 on some targets and narrower on others.
+    fn wide<T: Into<u64>>(n: T) -> u64 {
+        n.into()
+    }
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a NUL-terminated string that outlives the call,
+    // and `stat` is a buffer of the type statvfs writes.
+    let done = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
+    if done != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statvfs returned 0, so it wrote the whole buffer.
+    let stat = unsafe { stat.assume_init() };
+    let unit = wide(stat.f_frsize);
+    Ok(Space {
+        total: wide(stat.f_blocks).saturating_mul(unit),
+        free: wide(stat.f_bavail).saturating_mul(unit),
+        free_files: (wide(stat.f_files) > 0).then(|| wide(stat.f_favail)),
+    })
+}
+
+/// What a file system keeps free beside a file's own bytes before
+/// [`Fs::has_room`] says it has room: its directory and its own records
+/// take blocks too.
+const SPARE: u64 = 1 << 20;
 
 /// A file kept open so its data can be made durable again and again.
 pub trait SyncHandle: Send + Sync {
@@ -193,6 +241,11 @@ impl Fs for OsFs {
         Ok(names)
     }
 
+    fn has_room(&self, dir: &Path, bytes: u64) -> io::Result<bool> {
+        let space = space(dir)?;
+        Ok(space.free >= bytes.saturating_add(SPARE) && space.free_files != Some(0))
+    }
+
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         DirBuilder::new().recursive(true).mode(DIR_MODE).create(dir)
     }
@@ -268,6 +321,11 @@ mod crash {
         log: Vec<Op>,
         /// From this many changes on, every change fails.
         fail_from: Option<usize>,
+        /// New names still taken, then each fails as in a directory whose
+        /// index, or a disk that, is full.
+        names_left: Option<usize>,
+        /// What `has_room` answers.
+        room: bool,
         /// While set, a sync through a handle waits.
         hold_syncs: bool,
         /// The syncs waiting now.
@@ -326,6 +384,18 @@ mod crash {
             }
         }
 
+        /// Takes a new name, unless no more are taken.
+        fn new_name(&mut self) -> io::Result<()> {
+            match &mut self.names_left {
+                Some(0) => Err(io::Error::from_raw_os_error(libc::ENOSPC)),
+                Some(left) => {
+                    *left -= 1;
+                    Ok(())
+                }
+                None => Ok(()),
+            }
+        }
+
         /// Whether `dir` is the root or is reached from it through
         /// entries as they are now.
         fn exists(&self, dir: &Path) -> bool {
@@ -369,6 +439,8 @@ mod crash {
                         files: Vec::new(),
                         log: Vec::new(),
                         fail_from: None,
+                        names_left: None,
+                        room: true,
                         hold_syncs: false,
                         held: 0,
                         fail_syncs: false,
@@ -447,6 +519,15 @@ mod crash {
             self.state().fail_from = Some(n);
         }
 
+        /// After `n` more new names, a file made or renamed fails with
+        /// ENOSPC, on a file system that has `room` left or not; None takes
+        /// every name again.
+        pub(crate) fn take_names(&self, n: Option<usize>, room: bool) {
+            let mut state = self.state();
+            state.names_left = n;
+            state.room = room;
+        }
+
         /// Ends the fail point without a crash: later changes work again
         /// and nothing is lost, as after an I/O error the process lived
         /// through. A test uses it to see what a live process does next
@@ -467,10 +548,11 @@ mod crash {
             let mut state = self.state();
             state.alive()?;
             let index = state.files.len();
-            let entries = &mut state.dir(&dir)?.now;
-            if entries.contains_key(&name) {
+            if state.dir(&dir)?.now.contains_key(&name) {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
+            state.new_name()?;
+            let entries = &mut state.dir(&dir)?.now;
             entries.insert(name, Entry::File(index));
             state.files.push(File {
                 now: data.to_vec(),
@@ -495,7 +577,9 @@ mod crash {
             let mut state = self.state();
             state.alive()?;
             let index = state.file(from)?;
-            state.dir(&to_dir)?;
+            if !state.dir(&to_dir)?.now.contains_key(&to_name) {
+                state.new_name()?;
+            }
             state.dir(&from_dir)?.now.remove(&from_name);
             state.dir(&to_dir)?.now.insert(to_name, Entry::File(index));
             state.log.push(Op::Rename(from.to_owned(), to.to_owned()));
@@ -541,6 +625,10 @@ mod crash {
 
         fn list(&self, dir: &Path) -> io::Result<Vec<OsString>> {
             Ok(self.state().dir(dir)?.now.keys().cloned().collect())
+        }
+
+        fn has_room(&self, _dir: &Path, _bytes: u64) -> io::Result<bool> {
+            Ok(self.state().room)
         }
 
         fn create_dir_all(&self, dir: &Path) -> io::Result<()> {

@@ -31,6 +31,10 @@ without the master key. Do not edit or move files by hand: start-up recovery
 treats an object file with no catalog row as a crash's leftover and removes
 it.
 
+From 0.6.3 an object file is read, checked, backed up and removed at
+`objects/<first two digits>/<version id>` as well, where a later release may
+write it. This release writes each one in `objects/` itself.
+
 ## Objects in an S3 bucket
 
 With `storage.objects = "s3"` (see
@@ -163,6 +167,11 @@ take them:
   2026-11-06T04:36:06.578959Z  WARN vcon_server::store: a stored version's object could not be read kind=permission denied
   ```
 
+- from 0.6.3, `a version's object could not be written`, when a store,
+  a replace or an erasure could not write its file or S3 object: a `WARN`
+  line with `kind` and `os_error` as above, or an `ERROR` line that says the
+  tenant's directory takes no more files
+  ([directory full](@/docs/troubleshooting.md#directory-full));
 - a `WARN` line, at start and then daily, while key rotation is overdue,
   with counts only: `tenants_with_purges`, the tenants with purges since
   their key was last rotated; `purges`, those purges; and `removals`, the

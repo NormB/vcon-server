@@ -1026,7 +1026,7 @@ mod tests {
                         );
                     }
                 }
-                Err(ObjectError::Missing) => panic!("{why}: missing"),
+                Err(e) => panic!("{why}: {e}"),
                 Ok(_) => panic!("{why}: read"),
             }
         }
@@ -1959,7 +1959,7 @@ pub(crate) mod remote {
                         "{why}: the service's secret is in the text"
                     );
                 }
-                Err(ObjectError::Missing) => panic!("{why}: missing"),
+                Err(e) => panic!("{why}: {e}"),
                 Ok(_) => panic!("{why}: read"),
             }
         }

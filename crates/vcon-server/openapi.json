@@ -214,7 +214,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -903,7 +903,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1843,7 +1843,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7505,6 +7505,7 @@
               "https://vcon-server.com/problems/consent-required",
               "https://vcon-server.com/problems/consent-scope",
               "https://vcon-server.com/problems/damaged",
+              "https://vcon-server.com/problems/directory-full",
               "https://vcon-server.com/problems/duplicate-member",
               "https://vcon-server.com/problems/encrypted-refused",
               "https://vcon-server.com/problems/erasure-unsupported",

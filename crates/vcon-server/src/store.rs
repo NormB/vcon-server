@@ -58,6 +58,8 @@ pub(crate) mod manifest;
 #[cfg(test)]
 mod manifest_grace_tests;
 #[cfg(test)]
+mod object_places_tests;
+#[cfg(test)]
 mod pack_pending_tests;
 pub(crate) mod packed;
 pub(crate) mod packer;
@@ -152,6 +154,9 @@ pub enum StoreError {
     /// The tenant's catalog was held by other work for as long as the
     /// request may wait (holds.rs): nothing was done.
     Busy,
+    /// The tenant's objects directory takes no more files, though the disk
+    /// has room (an ext4 directory's index is full); nothing was kept.
+    DirectoryFull,
     Io,
     /// The write would pass the tenant's storage quota; nothing was kept.
     OverQuota(crate::limits::OverQuota),
@@ -1125,7 +1130,9 @@ impl Store {
         let data_key = Key::generate().map_err(|_| StoreError::Io)?;
         let blob = envelope::seal(&data_key, &ctx, body);
         let wrapped = envelope::wrap(&self.tenant_key, &ctx, &data_key);
-        self.objects.put(version, &blob).map_err(io)?;
+        self.objects
+            .put(version, &blob)
+            .map_err(|e| write_failed(&e))?;
         Ok(wrapped)
     }
 
@@ -1217,7 +1224,9 @@ impl Store {
             envelope::unwrap(&self.tenant_key, &ctx, &row.wrapped).map_err(key_failed)?;
         let blob = match self.sealed_blob(version, row.place.as_ref()) {
             Ok(blob) => blob,
-            Err(packed::Unread::Object(ObjectError::Io(e))) => return Err(Unopened::Storage(e)),
+            Err(packed::Unread::Object(ObjectError::Io(e) | ObjectError::DirectoryFull(e))) => {
+                return Err(Unopened::Storage(e));
+            }
             Err(other) => return Err(Unopened::Store(other.into_store())),
         };
         Ok(envelope::open(&data_key, &ctx, &blob).map_err(|_| StoreError::Damaged)?)
@@ -1861,10 +1870,33 @@ fn key_failed(e: envelope::KeyError) -> StoreError {
 fn read_failed(e: ObjectError) -> StoreError {
     match e {
         ObjectError::Missing => StoreError::Damaged,
-        ObjectError::Io(e) => {
+        ObjectError::Io(e) | ObjectError::DirectoryFull(e) => {
             storage_failed(&e);
             StoreError::Io
         }
+    }
+}
+
+/// A write of an object that failed, logged by its kind only, as a failed
+/// read is. A directory that takes no more names is told apart from a full
+/// disk, whose error it gives.
+fn write_failed(e: &ObjectError) -> StoreError {
+    match e {
+        ObjectError::DirectoryFull(_) => {
+            tracing::error!(
+                "a version's object could not be written: the tenant's objects directory takes no more files, though the disk has room; see https://vcon-server.com/docs/troubleshooting/#directory-full"
+            );
+            StoreError::DirectoryFull
+        }
+        ObjectError::Io(e) => {
+            tracing::warn!(
+                kind = %e.kind(),
+                os_error = e.raw_os_error(),
+                "a version's object could not be written"
+            );
+            StoreError::Io
+        }
+        ObjectError::Missing => StoreError::Io,
     }
 }
 

@@ -37,6 +37,26 @@ fails. This page gathers them, and says where to look first.
   31 by default. See [operations](@/docs/operations.md#key-expiry). With 0.6.0, list the
   keys (`vcon-server key list`) and read each one's `expires_at`.
 
+## Directory full
+
+`directory-full` in an answer (507), or in the server's log from 0.6.3
+`the tenant's objects directory takes no more files, though the disk has
+room`: the file system refuses another name in one tenant's
+`tenants/<tenant id>/objects/`, while `df` shows free space. On ext4 the
+kernel says so too: `journalctl -k` shows `Directory (ino: …) index full`.
+Nothing of a refused store is kept, and what is stored is still read. Up to
+0.6.2 the answer is 500 `internal`, with no line that names the cause.
+
+1. Check that it is the directory and not the disk: `df -h` and `df -i` of
+   the data directory both show room.
+2. With the server stopped, move the objects to
+   [an S3 bucket](@/docs/s3-storage.md#move-objects-stored-in-the-data-directory);
+   or copy the data directory to an ext4 file system made with
+   `mke2fs -t ext4 -O large_dir`, and serve it from there.
+
+[The directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)
+says when to expect it.
+
 ## Each page's own list
 
 Start here:
