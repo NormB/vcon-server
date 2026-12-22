@@ -30,7 +30,8 @@
   "0.4.27",
   "0.5.0",
   "0.6.0",
-  "0.6.1"
+  "0.6.1",
+  "0.6.2"
  ],
  "cells": {
   "0.4.0": {
@@ -178,6 +179,11 @@
    "postgres-18": "possible"
   },
   "0.6.1": {
+   "to": "0.6.2",
+   "sqlite": "possible",
+   "postgres-18": "possible"
+  },
+  "0.6.2": {
    "to": "head",
    "sqlite": "possible",
    "postgres-18": "possible"
