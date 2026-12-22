@@ -784,6 +784,11 @@ release holds yet. Release 0.6.2 does not have this; it is from 0.6.3:
   longer and, with `log.catalog_holds = true`, the time of each job and class
   of work once a minute. See
   [who holds a catalog](@/docs/operations.md#who-holds-a-catalog).
+- **A bounded wait for a tenant's catalog** (from 0.6.3): a request that
+  has waited 30 seconds for it is answered 503 `unavailable` with
+  `Retry-After`, and nothing is stored; and the server's own scans of a
+  large tenant let requests in between. See
+  [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons).
 
 ## Being built
 

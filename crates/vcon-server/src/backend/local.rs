@@ -16,10 +16,10 @@ use uuid::Uuid;
 
 use super::{
     Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job,
-    KeptRow, KeyRow, ListedRow, LiveClock, MembershipRow, NewPackFile, NewVersion, ObjectError,
-    ObjectPlace, Objects, PackFileRow, Packed, PageQuery, Registry, RegistryTx, SessionRow,
-    TenantRow, TenantSpace, Under, UnpackedRow, UsageChange, UserRow, VconRow, VersionRow,
-    WrappedKek, WrappedRow, kek_of,
+    KeptRow, KeyRow, ListedRow, LiveClock, Looked, MembershipRow, NewPackFile, NewVersion,
+    ObjectError, ObjectPlace, Objects, PART_ROWS, PackFileRow, Packed, PageQuery, Part, Registry,
+    RegistryTx, SessionRow, TenantRow, TenantSpace, Under, UnpackedRow, UsageChange, UserRow,
+    VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
 };
 use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
@@ -27,7 +27,7 @@ use crate::clock::{Clock, nanos};
 use crate::consent::Consent;
 use crate::envelope::{self, Key};
 use crate::fs::Fs;
-use crate::holds::{Class, HOLDS, Hold, Holds};
+use crate::holds::{Class, HOLDS, Hold, Holds, Turn, Turned};
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
 use crate::limits::Usage;
 use crate::lock_rank::{self, Rank, Ranked};
@@ -165,6 +165,8 @@ fn durability_of(recover: Option<crate::store::pending::Writers>) -> Durability 
 
 /// A tenant catalog in a SQLCipher file.
 pub struct LocalCatalog {
+    /// Taken before `conn`, by every holder: a wait for it can end.
+    turn: Turn,
     conn: Mutex<Connection>,
     /// The tenant's log, which every leaf of its audit records names.
     log: Log,
@@ -236,6 +238,7 @@ impl LocalCatalog {
             })
             .map_err(catalog::CatalogError::Io)?;
         Ok(LocalCatalog {
+            turn: Turn::default(),
             conn: Mutex::new(conn),
             log,
             catalog_key,
@@ -251,18 +254,21 @@ impl LocalCatalog {
 
     /// The connection, held as a catalog transaction is (lock_rank.rs) and
     /// timed as `class` (holds.rs).
-    fn conn(&self, class: Class) -> rusqlite::Result<Connected<'_>> {
+    /// Busy when a request's wait for it ran out.
+    fn conn(&self, class: Class) -> Result<Connected<'_>, StoreError> {
         let held = lock_rank::take(Rank::Catalog);
         let asked = Instant::now();
-        let conn = Ranked::new(held, hold(&self.conn)?);
+        let turn = self.turn.take().ok_or(StoreError::Busy)?;
+        let conn = Ranked::new(held, hold(&self.conn).map_err(io)?);
         Ok(Connected {
             conn,
+            _turn: turn,
             hold: self.holds.got(class, asked),
         })
     }
 
     fn begin(&self, how: &str, class: Class) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
-        let conn = self.conn(class).map_err(io)?;
+        let conn = self.conn(class)?;
         self.durable.check().map_err(io)?;
         conn.cached_run(how, []).map_err(io)?;
         Ok(Box::new(LocalTx {
@@ -281,6 +287,7 @@ impl LocalCatalog {
 /// the connection is let go before a long hold is logged.
 struct Connected<'a> {
     conn: Ranked<MutexGuard<'a, Connection>>,
+    _turn: Turned<'a>,
     hold: Hold,
 }
 
@@ -321,8 +328,7 @@ impl Catalog for LocalCatalog {
 
     fn recover(&self) -> Result<(), StoreError> {
         let busy: i64 = self
-            .conn(Class::WalCheckpoint)
-            .map_err(io)?
+            .conn(Class::WalCheckpoint)?
             .cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(io)?;
         if busy != 0 {
@@ -346,7 +352,7 @@ impl Catalog for LocalCatalog {
         let began = std::time::Instant::now();
         loop {
             let busy: i64 = {
-                let conn = self.conn(Class::WalCheckpoint).map_err(io)?;
+                let conn = self.conn(Class::WalCheckpoint)?;
                 conn.busy_timeout(std::time::Duration::ZERO).map_err(io)?;
                 let busy = conn.cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
                 conn.busy_timeout(catalog::BUSY_TIMEOUT).map_err(io)?;
@@ -369,13 +375,13 @@ impl Catalog for LocalCatalog {
     /// copy is made, before it is returned.
     #[cfg(feature = "postgres")]
     fn moved_rows(&self) -> Result<crate::backend::moving::TenantRows, StoreError> {
-        let conn = self.conn(Class::Copy).map_err(io)?;
+        let conn = self.conn(Class::Copy)?;
         crate::backend::moving::local_tenant(&conn).map_err(io)
     }
 
     fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         {
-            let conn = self.conn(Class::Copy).map_err(io)?;
+            let conn = self.conn(Class::Copy)?;
             if self.durability == Durability::Group {
                 self.durable.wait(self.durable.seen()).map_err(io)?;
             }
@@ -417,7 +423,9 @@ impl Catalog for LocalCatalog {
     /// held); with `Beside`, a read transaction fixes what is read, the WAL
     /// is synced, and only then are the records written out.
     fn export(&self, after: i64, out: &mut dyn Write) -> Result<(), AuditError> {
-        let conn = self.conn(Class::Copy)?;
+        let conn = self
+            .conn(Class::Copy)
+            .map_err(|e| AuditError::Database(format!("the catalog: {e:?}")))?;
         let poisoned = |_| AuditError::Sqlite(not_durable());
         match self.durability {
             Durability::Group => {
@@ -446,7 +454,7 @@ impl Catalog for LocalCatalog {
     /// own commits sync inside COMMIT and whose reads synced at their end:
     /// Io once a sync failed.
     fn close(&self) -> Result<(), StoreError> {
-        let _conn = self.conn(Class::Read).map_err(io)?;
+        let _conn = self.conn(Class::Read)?;
         match self.durability {
             Durability::Group => self.durable.wait(self.durable.seen()).map_err(io),
             Durability::Beside => self.durable.check().map_err(io),
@@ -461,6 +469,11 @@ impl Catalog for LocalCatalog {
     #[cfg(test)]
     fn on_checkpoint_wait(&self, busy: std::sync::mpsc::Sender<()>) {
         *self.checkpoint_wait.lock().expect("hook") = Some(busy);
+    }
+
+    #[cfg(test)]
+    fn time_in(&mut self, holds: &'static Holds) {
+        self.holds = holds;
     }
 
     #[cfg(test)]
@@ -1180,12 +1193,71 @@ impl CatalogTx for LocalTx<'_> {
         self.count_of("SELECT count(*) FROM vcon WHERE hold != 0", [])
     }
 
-    fn hidden_versions(&mut self, uuid: Option<Uuid>) -> Result<Vec<VersionId>, StoreError> {
+    /// By rowid, the order the rows lie in: by version id, a random one,
+    /// each row would be a page of its own to read and decrypt. A new row's
+    /// rowid is past every other's, so no part misses a row there before
+    /// the first.
+    fn places_part(
+        &mut self,
+        after: Option<i64>,
+    ) -> Result<Part<(VersionId, Result<Option<Packed>, StoreError>)>, StoreError> {
+        let mut rows = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT v.rowid, v.version, {PLACE} FROM version v {PLACE_JOIN}
+                 WHERE v.rowid > ?1 ORDER BY v.rowid LIMIT ?2"
+            ))
+            .map_err(io)?;
+        let mut rows = rows
+            .query([after.unwrap_or(i64::MIN), PART_ROWS])
+            .map_err(io)?;
+        let mut read = Vec::new();
+        let mut last = None;
+        while let Some(row) = rows.next().map_err(io)? {
+            last = Some(row.get(0).map_err(io)?);
+            let place = raw_place(row, 2).map_err(io)?;
+            read.push((VersionId(row.get(1).map_err(io)?), packed(place)));
+        }
+        let full = i64::try_from(read.len()).is_ok_and(|n| n == PART_ROWS);
+        Ok(Part {
+            rows: read,
+            next: last.filter(|_| full),
+        })
+    }
+
+    fn hidden_versions(&mut self, uuid: Uuid) -> Result<Vec<VersionId>, StoreError> {
         self.versions(
-            "SELECT version FROM version
-             WHERE hidden_at IS NOT NULL AND (?1 IS NULL OR uuid = ?1)",
-            [uuid.map(|u| *u.as_bytes())],
+            "SELECT version FROM version WHERE uuid = ?1 AND hidden_at IS NOT NULL",
+            [uuid.as_bytes()],
         )
+    }
+
+    fn hidden_part(&mut self, after: Option<i64>) -> Result<Part<VersionId>, StoreError> {
+        let mut rows = self
+            .conn
+            .prepare_cached(
+                "SELECT rowid, CASE WHEN hidden_at IS NOT NULL THEN version END FROM version
+                 WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+            )
+            .map_err(io)?;
+        let mut rows = rows
+            .query([after.unwrap_or(i64::MIN), PART_ROWS])
+            .map_err(io)?;
+        let mut hidden = Vec::new();
+        let (mut last, mut read) = (None, 0);
+        while let Some(row) = rows.next().map_err(io)? {
+            last = Some(row.get(0).map_err(io)?);
+            read += 1;
+            hidden.extend(
+                row.get::<_, Option<[u8; 16]>>(1)
+                    .map_err(io)?
+                    .map(VersionId),
+            );
+        }
+        Ok(Part {
+            rows: hidden,
+            next: last.filter(|_| read == PART_ROWS),
+        })
     }
 
     fn hidden_row(&mut self, version: VersionId) -> Result<Option<HiddenRow>, StoreError> {
@@ -1532,7 +1604,19 @@ impl CatalogTx for LocalTx<'_> {
     fn purge_times(&mut self) -> Result<Vec<String>, StoreError> {
         let mut rows = self
             .conn
-            .prepare_cached("SELECT at FROM audit WHERE action = ?1 AND status = 200")
+            // An index holds the records by actor, then action and status:
+            // each actor is found by one step in it, so only the purges
+            // themselves are read, never the whole log.
+            .prepare_cached(
+                "WITH RECURSIVE actors (actor) AS (
+                     SELECT min(actor) FROM audit
+                     UNION ALL
+                     SELECT (SELECT min(actor) FROM audit WHERE actor > actors.actor)
+                     FROM actors WHERE actors.actor IS NOT NULL
+                 )
+                 SELECT audit.at FROM actors CROSS JOIN audit
+                 WHERE audit.actor = actors.actor AND audit.action = ?1 AND audit.status = 200",
+            )
             .map_err(io)?;
         rows.query_map([Action::Purge.as_str()], |r| r.get(0))
             .map_err(io)?
@@ -1567,6 +1651,10 @@ impl CatalogTx for LocalTx<'_> {
         now: OffsetDateTime,
     ) -> Result<(), AuditError> {
         audit::record_with(&self.conn, self.log, entry, detail, now)
+    }
+
+    fn look_for_open_count(&mut self, from: u64) -> Result<Looked, AuditError> {
+        audit::local_tree::look_for_open_count(&self.conn, from, PART_ROWS)
     }
 
     fn checkpoint(
@@ -1666,7 +1754,7 @@ impl LocalTx<'_> {
             return outcome.map(|()| None);
         }
         let outcome = match &mut self.conn {
-            Held::On(Connected { conn, hold }) => hold.commit(|| end(conn)),
+            Held::On(Connected { conn, hold, .. }) => hold.commit(|| end(conn)),
             Held::Gone => unreachable!("a transaction commits before it ends"),
         };
         if let Some(n) = number {
@@ -2054,7 +2142,7 @@ pub(crate) fn load_moved_tenant(
         catalog::Upgrade::Migrate,
     )
     .map_err(io)?;
-    let conn = catalog.conn(Class::Copy).map_err(io)?;
+    let conn = catalog.conn(Class::Copy)?;
     conn.execute_batch("BEGIN IMMEDIATE").map_err(io)?;
     match crate::backend::moving::load_local_tenant(&conn, rows, Log::Tenant(id)) {
         Ok(()) => conn.execute_batch("COMMIT").map_err(io)?,

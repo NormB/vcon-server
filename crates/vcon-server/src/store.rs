@@ -6,6 +6,7 @@
 //! the catalog and the objects are reached through the backend traits.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
@@ -18,7 +19,8 @@ use crate::audit::chain::{Detail, Signer};
 use crate::audit::{self, Action, Actor, Entry};
 use crate::backend::local::{Durability, LocalCatalog, LocalObjects};
 use crate::backend::{
-    Catalog, CatalogTx, CommitError, NewVersion, ObjectError, Objects, Packed, Packs, UsageChange,
+    Catalog, CatalogTx, CommitError, Looked, NewVersion, ObjectError, Objects, Packed, Packs,
+    UsageChange,
 };
 use crate::catalog;
 use crate::clock::{Clock, nanos};
@@ -59,6 +61,8 @@ mod manifest_grace_tests;
 mod pack_pending_tests;
 pub(crate) mod packed;
 pub(crate) mod packer;
+#[cfg(test)]
+mod parts_tests;
 pub(crate) mod pending;
 mod purge;
 #[cfg(test)]
@@ -145,6 +149,9 @@ pub enum StoreError {
     Damaged,
     /// The audit record could not be written, so nothing was done.
     AuditFailed,
+    /// The tenant's catalog was held by other work for as long as the
+    /// request may wait (holds.rs): nothing was done.
+    Busy,
     Io,
     /// The write would pass the tenant's storage quota; nothing was kept.
     OverQuota(crate::limits::OverQuota),
@@ -239,6 +246,9 @@ pub struct Store {
     /// The wraps of the tenant key reserved by a synced commit and not
     /// yet taken (WRAP_RESERVE), and the key they are of.
     reserve: Mutex<Option<(KeyId, u64)>>,
+    /// A place of the audit log before which every counted record is
+    /// closed (`look_for_open_counts`).
+    open_counts_from: AtomicU64,
     /// Whether a checkpoint after a purge is owed: one that a reader or a
     /// stop cut short, which the next purge makes.
     checkpoint: purge::Owed,
@@ -396,6 +406,7 @@ impl Store {
             clock,
             group: group::Group::default(),
             reserve: Mutex::new(None),
+            open_counts_from: AtomicU64::new(0),
             checkpoint: purge::Owed::default(),
             checkpoint_patience: purge::CHECKPOINT_PATIENCE,
             #[cfg(test)]
@@ -466,13 +477,17 @@ impl Store {
             Some(packs) => packs.list().map_err(io)?,
             None => Vec::new(),
         };
-        // Nothing is removed on what the read saw until it is durable.
-        let (places, files, writing, putting) = self.read(|tx| {
-            let places: std::collections::HashMap<VersionId, bool> = tx
-                .places()?
-                .into_iter()
-                .map(|(version, place)| (version, names_its_object(&place)))
-                .collect();
+        // The objects no row is known to name yet, and the temporary names.
+        let mut leftovers = std::collections::HashSet::new();
+        let mut temporary = Vec::new();
+        for name in names {
+            match name.strip_suffix(".tmp") {
+                Some(id) => temporary.extend(VersionId::parse(id)),
+                None => leftovers.extend(VersionId::parse(&name)),
+            }
+        }
+        // Nothing is removed on what a read saw until it is durable.
+        let (files, writing, putting) = self.read(|tx| {
             let files: std::collections::HashSet<_> = tx.pack_files()?.into_iter().collect();
             let writing: std::collections::HashSet<VersionId> = tx
                 .pending()?
@@ -486,8 +501,24 @@ impl Store {
                 .filter(|(_, started_at)| pending::under_way(writers, *started_at, now))
                 .map(|(file, _)| file)
                 .collect();
-            Ok((places, files, writing, putting))
+            Ok((files, writing, putting))
         })?;
+        // The version rows after the pending ones, a part at a time so the
+        // tenant's requests go on: a listed object whose write was not
+        // pending had its row, or no write, before the first part is read.
+        let mut after = None;
+        while !leftovers.is_empty() {
+            let part = self.read(|tx| tx.places_part(after))?;
+            for (version, place) in &part.rows {
+                if names_its_object(place) {
+                    leftovers.remove(version);
+                }
+            }
+            after = part.next;
+            if after.is_none() {
+                break;
+            }
+        }
         #[cfg(test)]
         {
             let hook = self.hooks.after_snapshot.lock().expect("hook").take();
@@ -496,18 +527,24 @@ impl Store {
             }
         }
         let mut removed: u64 = 0;
-        for name in names {
-            let (id, temporary) = match name.strip_suffix(".tmp") {
-                Some(id) => (id, true),
-                None => (name.as_str(), false),
-            };
-            let Some(version) = VersionId::parse(id) else {
+        let listed = leftovers
+            .into_iter()
+            .map(|version| (version, false))
+            .chain(temporary.into_iter().map(|version| (version, true)));
+        for (version, temporary) in listed {
+            if !pending::leftover(false, temporary, writing.contains(&version)) {
                 continue;
+            }
+            let name = if temporary {
+                format!("{version}.tmp")
+            } else {
+                version.to_string()
             };
-            let named = places.get(&version).copied().unwrap_or(false);
-            if pending::leftover(named, temporary, writing.contains(&version)) {
-                self.objects.remove_name(&name).map_err(io)?;
-                removed += 1;
+            match self.objects.remove_name(&name) {
+                Ok(()) => removed += 1,
+                // Its write or a purge removed it since the listing.
+                Err(ObjectError::Missing) => {}
+                Err(e) => return Err(io(e)),
             }
         }
         if let Some(packs) = &self.packs {
@@ -1327,14 +1364,41 @@ impl Store {
     /// A checkpoint of the tenant's log, in a write transaction of its own,
     /// committed only when one was made: an idle log writes nothing.
     pub fn checkpoint(&self, job: &audit::tree::Job) -> Result<audit::tree::Outcome, StoreError> {
+        let job = audit::tree::Job {
+            open_from: self.look_for_open_counts()?,
+            ..*job
+        };
         let mut tx = self.catalog.immediate()?;
         let outcome = tx
-            .checkpoint(job, self.clock.now())
+            .checkpoint(&job, self.clock.now())
             .map_err(|_| StoreError::AuditFailed)?;
         if let audit::tree::Outcome::Made(_) = outcome {
             commit(tx)?;
         }
         Ok(outcome)
+    }
+
+    /// The place of the log's first counted record that is not closed, or
+    /// one before it. Looked for from the place found last, a part of the
+    /// log at a time so the tenant's requests go on: the first look after a
+    /// start goes through the whole log, a later one through what is new.
+    fn look_for_open_counts(&self) -> Result<u64, StoreError> {
+        let mut from = self.open_counts_from.load(Ordering::Relaxed);
+        loop {
+            let looked = self.read(|tx| {
+                tx.look_for_open_count(from)
+                    .map_err(|_| StoreError::AuditFailed)
+            })?;
+            let (next, done) = match looked {
+                Looked::Open(n) | Looked::End(n) => (n, true),
+                Looked::More(n) => (n, false),
+            };
+            from = next;
+            self.open_counts_from.fetch_max(from, Ordering::Relaxed);
+            if done {
+                return Ok(from);
+            }
+        }
     }
 
     /// The tenant's newest checkpoint: the records it covers and the

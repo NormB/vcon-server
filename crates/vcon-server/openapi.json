@@ -197,6 +197,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -341,6 +349,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -498,6 +514,14 @@
           },
           "503": {
             "description": "The service cannot answer now: search-busy, unavailable, audit-rolled-back or audit-failed",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -666,6 +690,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -854,6 +886,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1006,6 +1046,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1143,6 +1191,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1293,6 +1349,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1416,6 +1480,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1546,6 +1618,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1746,6 +1826,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2094,6 +2182,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2206,6 +2302,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back or audit-failed",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2296,6 +2400,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2721,6 +2833,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2823,6 +2943,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2922,6 +3050,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3410,6 +3546,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3550,6 +3694,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3718,6 +3870,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3866,6 +4026,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3996,6 +4164,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4119,6 +4295,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5316,6 +5500,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5446,6 +5638,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5596,6 +5796,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5729,6 +5937,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5849,6 +6065,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5974,6 +6198,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6482,6 +6714,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6604,6 +6844,14 @@
           },
           "503": {
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

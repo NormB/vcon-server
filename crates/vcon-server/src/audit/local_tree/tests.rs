@@ -28,6 +28,7 @@ const JOB: Job = Job {
     deployment: [0x5e; 16],
     close_after: Duration::from_secs(120),
     close_limit: CLOSE_LIMIT,
+    open_from: 0,
 };
 
 struct Db {

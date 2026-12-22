@@ -321,6 +321,55 @@ rest; between servers of 100 and 300 tenants it grew by 368 kB for each
 tenant. These are the numbers of the
 [locked memory](@/docs/operations.md#locked-memory) formula.
 
+## A tenant of ten million vCons
+
+A run of 10,000,000 vCons in one tenant, made on 2026-12-20 with a build
+between 0.6.1 and 0.6.2 (`0a00c32`), failed and is not in the table: 72
+stores had no answer within the client's 120 seconds or an error, and the
+rate was 130 stores a second over the 21 hours, against about 1,000 at
+10,000 vCons. What the runs and benchmarks of 2026-12-22 found, on the same
+machine, by hand:
+
+- **The stall was the purge sweep.** Each sweep first repeats the tenant's
+  recovery, which read every version's row, in the order of its random id,
+  in one hold of the tenant's one connection. Of SQLCipher catalogs filled
+  for the purpose, that read took 9.9 seconds at 1,000,000 rows and 186
+  seconds at 10,000,000. From 0.6.3 it reads the rows in the order they
+  lie, 4,096 in a hold.
+- **The audit checkpoint read the whole log each minute** in one hold: 0.5
+  seconds at 1,000,000 records and 10 seconds at 10,000,000. From 0.6.3 it
+  reads what is new since its last run.
+
+| 1,000,000 vCons, a sweep every 5 minutes | Before | From 0.6.3 |
+|---|---|---|
+| Longest hold by recovery | 6.8 s | 10 ms |
+| Audit checkpoint's hold, first and last minute | 102 ms, 497 ms | 63 ms, 44 ms |
+| Slowest store | 7.3 s | 0.32 s |
+| Store p99 | 28.4 ms | 22.4 ms |
+| Stores a second | 1,154 | 1,252 |
+
+Each column is one run, at 1-minute loads near 30, so the last two rows are
+within what the machine varies by: a third run, with no sweep but its
+first, stored 800 a second while that load reached 60. In every run the
+rate followed the time an object file took to write and sync, 2.1 to 17.9
+ms. The catalog's own time for a store did not grow: 0.30 ms at 1,000,000
+rows and 0.29 ms at 10,000,000, and a larger SQLite page cache changed it by
+less than a tenth.
+
+### The directory limit of ext4
+
+With the objects in the data directory, each stored version is one file in
+its tenant's `objects/` directory, under a name of 32 characters. An ext4
+file system made without the `large_dir` feature, which `mke2fs` leaves out
+unless asked, refuses new names in a directory once its index is full,
+however much space is left. The run above reached that limit in its last
+minutes, near ten million files, and a benchmark that only made files
+reached it before ten million; both on ext4 with 4 KiB blocks, the only file
+system measured. The kernel logs `Directory index full`, stores answer 500
+[`internal`](@/problems/internal.md), and what is stored stays readable. For
+a tenant that will grow so large, keep the data directory on an ext4 made
+with `large_dir`, or the objects in [an S3 bucket](@/docs/s3-storage.md).
+
 ## Check the result
 
 The harness prints one line, the count, the rate, the read p99 and the

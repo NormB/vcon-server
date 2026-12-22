@@ -724,6 +724,7 @@ fn a_tenant_ahead_of_the_server_checkpoint_is_whole() {
             deployment: [0; 16],
             close_after: CLOSE_AFTER,
             close_limit: crate::audit::tree::CLOSE_LIMIT,
+            open_from: 0,
         })
         .expect("a checkpoint the server checkpoint has not seen");
     assert_eq!(
@@ -1516,6 +1517,7 @@ fn checkpoint_alone(f: &Fixture, id: TenantId) {
             deployment: [0; 16],
             close_after: CLOSE_AFTER,
             close_limit: crate::audit::tree::CLOSE_LIMIT,
+            open_from: 0,
         })
         .expect("a checkpoint the server checkpoint has not seen");
 }

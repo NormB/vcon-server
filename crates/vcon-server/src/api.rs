@@ -35,7 +35,7 @@ use crate::reveal::Part;
 use crate::settings::{EncryptedVcons, Rule};
 use crate::store::{Caller as StoreCaller, Created, ListQuery, Store, StoreError};
 use crate::tenants::{KeyInfo, KeyLife, Removal, TenantError, TenantInfo, Tenants};
-use crate::{consent, masked};
+use crate::{consent, holds, masked};
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 use vcon::read::{Inspection, Rejection};
@@ -2446,8 +2446,11 @@ pub(crate) async fn remove_tenant(
 }
 
 /// Runs blocking work, SQLite and files, off the async workers.
+/// What it asks of a tenant's catalog waits for it no longer than a request
+/// may, counted from here (holds.rs).
 pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work)
+    let until = std::time::Instant::now() + holds::PATIENCE;
+    tokio::task::spawn_blocking(move || holds::waiting_until(until, work))
         .await
         .expect("blocking work does not panic")
 }
@@ -2725,7 +2728,7 @@ impl Problem {
                 StoreError::Gone => StatusCode::GONE,
                 StoreError::NotFound => StatusCode::NOT_FOUND,
                 StoreError::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
-                StoreError::LimitReached | StoreError::AuditFailed => {
+                StoreError::LimitReached | StoreError::AuditFailed | StoreError::Busy => {
                     StatusCode::SERVICE_UNAVAILABLE
                 }
                 StoreError::Damaged | StoreError::Io => StatusCode::INTERNAL_SERVER_ERROR,
@@ -2876,6 +2879,7 @@ impl Problem {
                 StoreError::AuditFailed => {
                     ("audit-failed", "The audit record could not be written")
                 }
+                StoreError::Busy => ("unavailable", "The service cannot answer now"),
                 StoreError::Io => ("internal", "The server failed"),
                 StoreError::OverQuota(_) => (
                     "quota-exceeded",
@@ -3051,8 +3055,12 @@ impl IntoResponse for Problem {
                 .headers_mut()
                 .insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
         }
-        if let Problem::Rated(refused) = self {
-            let seconds = crate::limits::retry_after_seconds(refused.wait);
+        let retry_after = match self {
+            Problem::Rated(refused) => Some(crate::limits::retry_after_seconds(refused.wait)),
+            Problem::Store(StoreError::Busy) => Some(holds::RETRY_AFTER),
+            _ => None,
+        };
+        if let Some(seconds) = retry_after {
             answer
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from(seconds));
@@ -4035,6 +4043,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_request_refused_for_a_busy_catalog_is_told_when_to_try_again() {
+        let answer = Problem::Store(StoreError::Busy).into_response();
+        assert_eq!(answer.status(), 503, "the service cannot answer now");
+        assert_eq!(
+            answer.headers().get(RETRY_AFTER).map(HeaderValue::as_bytes),
+            Some(&b"10"[..]),
+            "Retry-After, in seconds"
+        );
+        assert!(
+            !Problem::Unavailable
+                .into_response()
+                .headers()
+                .contains_key(RETRY_AFTER),
+            "a failure with no known end names no time"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_s_work_waits_for_a_catalog_no_longer_than_its_patience() {
+        let until = blocking(holds::limit).await.expect("a limit");
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        assert!(
+            left <= holds::PATIENCE && left > holds::PATIENCE / 2,
+            "counted from when the work was given out: {left:?}"
+        );
+    }
+
+    #[test]
     fn every_store_outcome_has_its_problem() {
         let cases = [
             (StoreError::Conflict, 409, "conflict"),
@@ -4046,6 +4082,7 @@ pub(crate) mod tests {
             (StoreError::LimitReached, 503, "limit-reached"),
             (StoreError::Damaged, 500, "damaged"),
             (StoreError::AuditFailed, 503, "audit-failed"),
+            (StoreError::Busy, 503, "unavailable"),
             (StoreError::Io, 500, "internal"),
         ];
         for (error, status, name) in cases {
@@ -8030,6 +8067,7 @@ mod site_pages {
             StoreError::LimitReached,
             StoreError::Damaged,
             StoreError::AuditFailed,
+            StoreError::Busy,
             StoreError::Io,
             StoreError::OverQuota(crate::limits::OverQuota {
                 over: crate::limits::Over::Bytes,
@@ -8048,6 +8086,7 @@ mod site_pages {
                 | StoreError::LimitReached
                 | StoreError::Damaged
                 | StoreError::AuditFailed
+                | StoreError::Busy
                 | StoreError::Io
                 | StoreError::OverQuota(_) => all.push(Problem::Store(error)),
             }

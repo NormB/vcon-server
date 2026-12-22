@@ -51,8 +51,8 @@ use crate::audit::{self, Action, AuditError, Entry};
 use crate::backend::pack::Place;
 use crate::backend::{
     Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, KeptRow,
-    ListedRow, LiveClock, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, UnpackedRow,
-    UsageChange, VconRow, VersionRow, WrappedRow,
+    ListedRow, LiveClock, Looked, NewPackFile, NewVersion, PackFileRow, Packed, PageQuery, Part,
+    UnpackedRow, UsageChange, VconRow, VersionRow, WrappedRow,
 };
 use crate::config::{PostgresSettings, StorageError};
 use crate::consent::Consent;
@@ -3089,13 +3089,23 @@ impl CatalogTx for PgTx<'_> {
         )
     }
 
-    fn hidden_versions(&mut self, uuid: Option<Uuid>) -> Result<Vec<VersionId>, StoreError> {
-        let mac = uuid
-            .map(|uuid| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
-            .transpose()?;
+    /// Every row in one part: a scan holds up no other transaction of the
+    /// tenant here.
+    fn places_part(
+        &mut self,
+        _after: Option<i64>,
+    ) -> Result<Part<(VersionId, Result<Option<Packed>, StoreError>)>, StoreError> {
+        Ok(Part {
+            rows: self.places()?,
+            next: None,
+        })
+    }
+
+    fn hidden_versions(&mut self, uuid: Uuid) -> Result<Vec<VersionId>, StoreError> {
+        let mac = self.uuid_mac(uuid)?.to_vec();
         let ids = self.ids(
             "SELECT version FROM vcon.version
-             WHERE tenant = $1 AND hidden_at IS NOT NULL AND ($2::bytea IS NULL OR uuid_mac = $2)
+             WHERE tenant = $1 AND hidden_at IS NOT NULL AND uuid_mac = $2
              ORDER BY seq",
             &[
                 (&self.tenant.0.as_slice(), Type::BYTEA),
@@ -3103,6 +3113,19 @@ impl CatalogTx for PgTx<'_> {
             ],
         )?;
         Ok(ids.into_iter().map(VersionId).collect())
+    }
+
+    /// Every hidden version in one part, as `places_part`.
+    fn hidden_part(&mut self, _after: Option<i64>) -> Result<Part<VersionId>, StoreError> {
+        let ids = self.ids(
+            "SELECT version FROM vcon.version
+             WHERE tenant = $1 AND hidden_at IS NOT NULL ORDER BY seq",
+            &[(&self.tenant.0.as_slice(), Type::BYTEA)],
+        )?;
+        Ok(Part {
+            rows: ids.into_iter().map(VersionId).collect(),
+            next: None,
+        })
     }
 
     fn hidden_row(&mut self, version: VersionId) -> Result<Option<HiddenRow>, StoreError> {
@@ -3580,6 +3603,11 @@ impl CatalogTx for PgTx<'_> {
         times: u64,
     ) -> Result<(), AuditError> {
         self.count_record(entry, now, times)
+    }
+
+    /// Not looked: the checkpoint itself finds the open ones.
+    fn look_for_open_count(&mut self, from: u64) -> Result<Looked, AuditError> {
+        Ok(Looked::Open(from))
     }
 
     fn checkpoint(
