@@ -85,7 +85,7 @@ is what this page recommends. For a number, in KiB:
   `/proc/<pid>/status`): at most `limits.workers`, plus
   `limits.blocking_threads` for disk and catalog work, plus 2, plus 10
   with S3 storage and 10 with a PostgreSQL catalog (each client's own 2
-  workers and at most 8 blocking threads), and, from 0.6.2, 2 with the
+  workers and at most 8 blocking threads), and, since 0.6.2, 2 with the
   root key in a transit engine (its client's 1 worker and at most 1
   blocking thread). See
   [locked memory](@/docs/operations.md#locked-memory) for both keys and

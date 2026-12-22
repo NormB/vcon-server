@@ -7,7 +7,7 @@ weight = 75
 group = "project"
 +++
 
-vcon-server 0.6.1 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.2 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -649,9 +649,29 @@ directory under `clients/` needs a row.
   in.
 - **A warning before a key expires**, since release 0.6.1: the
   server logs each such key once a day, and `GET /metrics` counts them in
-  `vcon_keys_expiring_soon`. Release 0.6.1 warns 14 days before; from
+  `vcon_keys_expiring_soon`. Release 0.6.1 warns 14 days before; since
   0.6.2 the period is `keys.expiry_warning_days`, 31 days by default. See
   [key expiry](@/docs/operations.md#key-expiry).
+- **`audit verify`** (since 0.6.2): `vcon-server audit verify` checks a
+  tenant's log or the admin log end to end, live beside a server or as an
+  export in files with no configuration, and names the first record that
+  breaks it. See
+  [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log).
+- **The inventory of a server, and `fleet inventory`** (since 0.6.2, cargo
+  feature `fleet`, off until the configuration says
+  `fleet.inventory = true`): `GET /admin/inventory` on the operator
+  listener for a key of the new operator scope `inventory`, and
+  `vcon-server fleet inventory`, which reads it from every server a hosts
+  file names and reports what needs attention. See
+  [read several servers as a fleet](@/docs/fleet.md).
+- **The root key in the transit engine of OpenBao or HashiCorp Vault**
+  (since 0.6.2): `key_wrap.backend = "openbao-transit"` or
+  `"vault-transit"`, with its `[key_wrap.<backend>]` table, and
+  `rekey master --to-backend openbao-transit` (or `vault-transit`) to move
+  a data directory's root to it and `--to-backend file` to move it back,
+  with the catalogs in the data directory. Its tests run against OpenBao
+  2.7.4 and Vault 2.2.2 in CI. See
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
 
 ## The PostgreSQL catalog preview
 
@@ -738,7 +758,7 @@ once, for every entry here:
   in charge. Tests move a deployment with replaced, erased, held, deleted
   and purged vCons on PostgreSQL 18, stop a move during its copy and after
   its comparison, and serve the database after. `catalog move --to local`
-  (from 0.6.2) moves them back the same way, tested both ways and cut off
+  (since 0.6.2) moves them back the same way, tested both ways and cut off
   part way. Packed versions do not move. See
   [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql).
 - **Removing a tenant, and rotating a tenant key, in PostgreSQL.** A
@@ -753,40 +773,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.1 does not have this; it is from 0.6.2:
-
-- **`catalog move --to local` moves the catalogs back from PostgreSQL**
-  (from 0.6.2): the registry and every tenant, copied into an empty data
-  directory and compared before the bucket prefix's claim moves to it. See
-  [move them back](@/docs/postgres-catalog.md#move-them-back).
-- **The key expiry warning period is configurable** (from 0.6.2):
-  `keys.expiry_warning_days`, from 1 to 365 days, 31 by default, where
-  0.6.1 warns 14 days before. See
-  [key expiry](@/docs/operations.md#key-expiry).
-- **`audit verify`** (from 0.6.2): `vcon-server audit verify` checks a
-  tenant's log or the admin log end to end, live beside a server or as an
-  export in files with no configuration, and names the first record that
-  breaks it. See
-  [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log).
-- **The inventory of a server, and `fleet inventory`** (from 0.6.2, cargo
-  feature `fleet`, off until the configuration says
-  `fleet.inventory = true`): `GET /admin/inventory` on the operator
-  listener for a key of the new operator scope `inventory`, and
-  `vcon-server fleet inventory`, which reads it from every server a hosts
-  file names and reports what needs attention. See
-  [read several servers as a fleet](@/docs/fleet.md).
-- **The root key in the transit engine of OpenBao or HashiCorp Vault**
-  (from 0.6.2): `key_wrap.backend = "openbao-transit"` or
-  `"vault-transit"`, with its `[key_wrap.<backend>]` table, and
-  `rekey master --to-backend openbao-transit` (or `vault-transit`) to move
-  a data directory's root to it and `--to-backend file` to move it back,
-  with the catalogs in the data directory. Its tests run against OpenBao
-  2.7.4 and Vault 2.2.2 in CI. See
-  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
 
 ## Being built
 

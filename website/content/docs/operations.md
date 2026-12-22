@@ -16,7 +16,7 @@ data_dir/
 │                         nothing)
 ├── lock.commands         shared by commands that run beside the server
 ├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
-├── instance.id           from 0.6.2, with fleet.inventory = true: this
+├── instance.id           since 0.6.2, with fleet.inventory = true: this
 │                         server's random id, which its inventory reports
 └── tenants/
     └── <tenant id>/
@@ -105,7 +105,7 @@ as they run. Several servers, each with a data directory of its own,
 share a database; a command that runs alone is refused while any of them
 runs, on any host, as a second process on one host is. The data
 directory then holds its two lock files and nothing else (and
-`instance.id`, from 0.6.2, with `fleet.inventory = true`); the registry,
+`instance.id`, since 0.6.2, with `fleet.inventory = true`); the registry,
 the catalogs and the claim of the bucket prefix are rows of the database.
 
 ## The purge sweep
@@ -248,7 +248,7 @@ server locks, as measured:
 - 2.2 MiB for each thread: `limits.workers`, `limits.blocking_threads`
   and 2 more, and 10 more with S3 storage and 10 more with a PostgreSQL
   catalog (each client's 2 workers and at most 8 blocking threads), and,
-  from 0.6.2, 2 more with the root key in a transit engine (its client's
+  since 0.6.2, 2 more with the root key in a transit engine (its client's
   1 worker and at most 1 blocking thread);
 - 0.36 MiB for each tenant in the registry, since all are opened at start.
 
@@ -257,7 +257,7 @@ LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 
 ```
 
 where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
-both and 0 for neither, plus 2 from 0.6.2 with the root key in a transit
+both and 0 for neither, plus 2 since 0.6.2 with the root key in a transit
 engine.
 
 Add 25% for other hosts and other loads: the numbers were measured with a
@@ -424,7 +424,7 @@ operator key and the monitor's.
 
 Since 0.6.1 (0.6.0 does not warn), the server warns from a set number of
 days before a key's expiry, in two ways, until the key expires or is
-revoked. Release 0.6.1 warns 14 days before; from 0.6.2 the period is the
+revoked. Release 0.6.1 warns 14 days before; since 0.6.2 the period is the
 setting `keys.expiry_warning_days` in `[keys]`, from 1 to 365 days, 31 by
 default (see [configuration](@/docs/configuration.md#keys)). Release 0.6.1
 refuses to start with that key in its configuration.

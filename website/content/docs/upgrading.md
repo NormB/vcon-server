@@ -31,6 +31,50 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.1 to 0.6.2
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.2 and start it.
+
+A downgrade is possible: install 0.6.1 again and start it on the same
+data directory. Two things 0.6.2 can do change what 0.6.1 reads:
+
+- **A root key moved to OpenBao or Vault.** 0.6.1 refuses to open the data
+  directory, and says that the root key is wrapped by that key backend.
+  Before the downgrade, move the root back to a master key file with
+  `rekey master --to-backend file`, as in
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
+- **An access key with the `inventory` scope.** 0.6.1 does not know the
+  scope. It starts, serves and passes `check`, but `vcon-server key list`
+  fails with `the data could not be read or written`, and revoking the key
+  first does not change that. Make such a key only once you no longer need
+  to go back.
+
+What is different in 0.6.2:
+
+- **The server warns 31 days before a key expires, not 14.** To keep the
+  14 days of 0.6.1, set `keys.expiry_warning_days = 14` (see
+  [key expiry](@/docs/operations.md#key-expiry)).
+- **The root key can be held in the transit engine of OpenBao or HashiCorp
+  Vault** (see
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)).
+- **`vcon-server audit verify` checks an audit log** and names its first
+  broken record (see
+  [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)).
+- **`GET /admin/inventory` and `vcon-server fleet inventory` report on one
+  server and on several**, off until the configuration says
+  `fleet.inventory = true` (see
+  [read several servers as a fleet](@/docs/fleet.md)).
+- **`vcon-server catalog move --to local` moves the catalogs from
+  PostgreSQL back to a data directory** (see
+  [move them back](@/docs/postgres-catalog.md#move-them-back)).
+- **Removing a tenant works with `catalog.postgres.pool = 2`**, the
+  smallest pool a server accepts. In 0.6.1 such a removal deletes the
+  tenant's objects and then fails; repeat it on 0.6.2 and it finishes.
+
 ## From 0.6.0 to 0.6.1
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a
@@ -56,7 +100,7 @@ What is different in 0.6.1:
 - **The server warns of each key that expires within 14 days**, once a
   day in its log, and `GET /metrics` gives their number as
   `vcon_keys_expiring_soon` (see
-  [key expiry](@/docs/operations.md#key-expiry)). From 0.6.2 the period
+  [key expiry](@/docs/operations.md#key-expiry)). Since 0.6.2 the period
   is `keys.expiry_warning_days`, 31 days by default.
 - **A path no route serves, a method its route does not take and
   `POST /vcons/search` while search is off are answered with a problem
@@ -1394,7 +1438,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.1
+NEW_VERSION=0.6.2
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

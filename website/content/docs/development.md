@@ -34,8 +34,8 @@ crates/
         ├── console.rs     serves the console's files with their headers
         ├── mcp.rs         the MCP server at /mcp; mcp/stdio.rs, the stdio command
         ├── metrics.rs     the metrics GET /metrics serves, in Prometheus's text format
-        ├── inventory.rs   what GET /admin/inventory answers about this server (from 0.6.2)
-        ├── fleet.rs       vcon-server fleet inventory: reads several servers' inventories (from 0.6.2)
+        ├── inventory.rs   what GET /admin/inventory answers about this server (since 0.6.2)
+        ├── fleet.rs       vcon-server fleet inventory: reads several servers' inventories (since 0.6.2)
         ├── tui.rs         the terminal UI, a client of a running server
         ├── reveal.rs      the reveal marker on a read, for the audit log
         ├── masked.rs      a vCon's masked view: the one masking rule, for the console and the TUI
@@ -381,7 +381,7 @@ to one thing the server reads from outside:
 | `config` | any text as the configuration file |
 | `query` | any text as a query string, as `GET /vcons` reads it (names, percent decoding, limit, cursor, time bounds) and as the audit routes read it |
 | `sealed` | any bytes as a sealed vCon or a wrapped key read from disk; none may open |
-| `fleet_inventory` | from 0.6.2: any bytes as a server's answer to `GET /admin/inventory`, as `vcon-server fleet inventory` reads it; no text it keeps holds a control character or passes 256 bytes |
+| `fleet_inventory` | since 0.6.2: any bytes as a server's answer to `GET /admin/inventory`, as `vcon-server fleet inventory` reads it; no text it keeps holds a control character or passes 256 bytes |
 | `http_request` | any request to the API, served in-process: token, path, media type, `Content-Length`, `If-Match`, the body and inflation limits, every handler; no answer is 500 or more, and a body over a limit is answered 413 |
 
 A target fails on a panic, on a failed check of what it reads, and on a
@@ -2026,7 +2026,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.6.1 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.6.2 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

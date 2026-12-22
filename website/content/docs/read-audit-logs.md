@@ -254,7 +254,7 @@ the id of the key you signed in with.
 
 ## Verify an audit log
 
-`vcon-server audit verify` (from 0.6.2) checks a log end to end: each
+`vcon-server audit verify` (since 0.6.2) checks a log end to end: each
 record against its leaf, each place against the one before it, and each
 signed checkpoint against the records it covers. It names the first record
 that breaks the log and exits 1. Wait for the server's first checkpoint of
@@ -275,7 +275,7 @@ jq -c '{alg}' keys.jsonl
 {"alg":"ed25519"}
 ```
 
-Check the live log on the host, beside the server (from 0.6.2). `break` is
+Check the live log on the host, beside the server (since 0.6.2). `break` is
 `null` when the log holds; `verified_to` is the place the last checkpoint
 covers, and `unsigned_tail` counts the records after it, which no
 checkpoint covers yet:
@@ -290,7 +290,7 @@ sudo -u vcon vcon-server audit verify --tenant "$TENANT" --config $CONFIG \
 ```
 
 An export checks the same way anywhere, with no configuration, data
-directory or key (from 0.6.2). `--checkpoints` and `--keys` are the copies
+directory or key (since 0.6.2). `--checkpoints` and `--keys` are the copies
 above, and `--witness` names a copy of checkpoints kept from an earlier
 read: the log's root at each of its places must be the same, so a log
 rewritten and signed again by someone who holds the signing key is found.
@@ -308,7 +308,7 @@ vcon-server audit verify --tenant "$TENANT" --log copy.jsonl \
 {"signed":true,"break":null}
 ```
 
-Change one record of the copy, and the check names it (from 0.6.2):
+Change one record of the copy, and the check names it (since 0.6.2):
 
 ```sh
 jq -c 'if .n == 1 then .status = 500 else . end' copy.jsonl > changed.jsonl

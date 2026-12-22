@@ -61,7 +61,7 @@ The other pages link here for these and do not repeat them.
 - **Tenants move with `catalog move`.**
   [`catalog move --to postgres`](#move-the-data-directory-s-catalogs-into-postgresql)
   moves a data directory's catalogs into an empty database, and the
-  bucket prefix's claim with them; `catalog move --to local` (from 0.6.2)
+  bucket prefix's claim with them; `catalog move --to local` (since 0.6.2)
   moves them back (see [move them back](#move-them-back)). A tenant with
   packed versions does not move either way. Setting
   `catalog.backend` to `"postgres"` alone moves nothing: the server then
@@ -514,7 +514,7 @@ Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
-Release 0.6.1 makes version 22, as each release from 0.4.26 does, so a
+Release 0.6.2 makes version 22, as each release from 0.4.26 does, so a
 database that a release before 0.4.26 migrated needs the command once
 more, with the new binary and before any server starts:
 
@@ -1319,7 +1319,7 @@ once a backup of the database holds what they held.
 
 ## Move them back
 
-`vcon-server catalog move --to local` (from 0.6.2) is the same move the
+`vcon-server catalog move --to local` (since 0.6.2) is the same move the
 other way: it
 runs under the configuration with `catalog.backend = "postgres"`, every
 server stopped, and copies the registry and every tenant's catalog from

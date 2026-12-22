@@ -16,7 +16,7 @@
 - [Add a second tenant](https://vcon-server.com/docs/second-tenant/): a tenant made over the admin API, its key, its data kept apart, its retention period, its removal
 - [Revoke and rotate keys](https://vcon-server.com/docs/rotate-keys/): revoke an API key, replace one without a gap, rotate a tenant key and the master key
 - [Back up and restore](https://vcon-server.com/docs/backup-and-restore/): the master key and the data directory, a restore, and what the restore brings back
-- [Keep the root key in OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/): from 0.6.2, the root key in the transit engine of OpenBao or HashiCorp Vault, the move and the way back
+- [Keep the root key in OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/): since 0.6.2, the root key in the transit engine of OpenBao or HashiCorp Vault, the move and the way back
 - [Upgrade](https://vcon-server.com/docs/upgrading/): a new binary over a running server, the data checked with it, the way back, and the steps for each release
 - [Run it in a container](https://vcon-server.com/docs/container/): an image built from a checked release, volumes, the memory-lock limit, Docker and Docker Compose
 - [Uninstall vcon-server](https://vcon-server.com/docs/uninstall/): the server stopped, the program, unit and service account removed, and what to do with the data, the master key and the backups
@@ -31,7 +31,7 @@
 - [Search vCon text](https://vcon-server.com/docs/search-text/): turn search on, find the vCons of a time window whose parties, subject, dialog or analysis hold a text, over HTTPS and MCP, follow the cursor, and read the audit records
 - [Terminal UI](https://vcon-server.com/docs/tui/): Look at a tenant's vCons in a terminal with vcon-server tui: set it up on one machine or two, use it task by task, and look up every key, setting and message.
 - [Operator listener](https://vcon-server.com/docs/operator-listener/): a second listener for operator keys only, its configuration, checks and what to change in proxies and clients
-- [Read several servers as a fleet](https://vcon-server.com/docs/fleet/): from 0.6.2, each server's inventory on the operator listener, a key of the inventory scope, and vcon-server fleet inventory over every server at once
+- [Read several servers as a fleet](https://vcon-server.com/docs/fleet/): since 0.6.2, each server's inventory on the operator listener, a key of the inventory scope, and vcon-server fleet inventory over every server at once
 - [Get a Let's Encrypt certificate](https://vcon-server.com/docs/lets-encrypt/): certbot by HTTP-01 or DNS-01, a deploy hook that installs each renewal and restarts the server, no CA file for clients
 - [CNSA 2.0 TLS profile](https://vcon-server.com/docs/cnsa2-tls/): tls.profile = "cnsa2" for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, ML-DSA-87 certificates from OpenSSL 3.5 or wolfCLU, the checks with curl, OpenSSL and wolfSSL, and when not to use it
 - [Add users and memberships](https://vcon-server.com/docs/users-and-memberships/): users made on the host, roles in a tenant or the operator role, each change in the audit logs; no request is allowed by a membership yet
