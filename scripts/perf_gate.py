@@ -583,6 +583,7 @@ def run_env(environ, root: pathlib.Path, name: str, tool: str, out: pathlib.Path
         SCALE_START_SECONDS="300",
         SCALE_LABEL=f"perf-{name}-{tool}",
         SCALE_CATALOG=str(limits),
+        SCALE_HOLDS="0",
         PERF_GATE_TOOL=tool,
         PERF_GATE_OUT=str(out),
     )

@@ -21,6 +21,22 @@ pub struct Summary {
     pub max: u64,
 }
 
+impl Summary {
+    /// The summary as the result file and the series file write it.
+    #[must_use]
+    pub fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "count": self.count,
+            "min": self.min,
+            "p50": self.p50,
+            "p95": self.p95,
+            "p99": self.p99,
+            "p999": self.p999,
+            "max": self.max,
+        })
+    }
+}
+
 /// The nearest-rank percentile `per_mille` (thousandths: 990 is p99) of
 /// `sorted`, which is in ascending order; `None` when it is empty or
 /// `per_mille` passes 1000.

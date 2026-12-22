@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use vcon_scale::args::{self, ArgError, Options};
@@ -12,6 +13,7 @@ use vcon_scale::keys::{self, Keys};
 use vcon_scale::mix::{DEFAULT_MIX, MixError, SizeMix};
 use vcon_scale::report::{self, Hardware, Phase, Run, TABLE_HEADER};
 use vcon_scale::rng::{self, SplitMix64};
+use vcon_scale::series::{self, Ended, Series};
 use vcon_scale::stats::{self, Summary};
 use vcon_scale::{host, synth};
 
@@ -1616,5 +1618,89 @@ fn failure_tls_profile_given_twice_is_refused() {
         refused(&["--tls-profile", "cnsa2", "--tls-profile", "hybrid"]),
         ArgError::Twice("--tls-profile".to_owned()),
         "a second --tls-profile is refused"
+    );
+}
+
+// ---- The series file ----
+
+/// The lines `requests` (seconds after the phase began, latency, error)
+/// leave in the series of a phase that ended `end` seconds after it began.
+fn series_of(requests: &[(u64, u64, Option<&str>)], end: u64) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut series = Series::new(&mut out, "ingest");
+    for (index, (after, latency_us, error)) in requests.iter().enumerate() {
+        series
+            .ended(&Ended {
+                after: Duration::from_secs(*after),
+                at: time::macros::datetime!(2026-12-21 03:04:05 UTC) + Duration::from_secs(*after),
+                index: index as u64,
+                latency_us: *latency_us,
+                error: *error,
+            })
+            .expect("a Vec takes every line");
+    }
+    series
+        .finish(Duration::from_secs(end))
+        .expect("a Vec takes every line");
+    String::from_utf8(out)
+        .expect("UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a JSON object a line"))
+        .collect()
+}
+
+#[test]
+fn success_each_minute_has_its_rate_and_latencies() {
+    let lines = series_of(&[(1, 10, None), (59, 30, None), (61, 500, None)], 90);
+    assert_eq!(lines.len(), 2, "two minutes: {lines:?}");
+    assert_eq!(lines[0]["event"], "minute", "a minute's line");
+    assert_eq!(lines[0]["requests"], 2, "the requests that ended in it");
+    assert_eq!(lines[0]["latency_us"]["max"], 30, "their latencies alone");
+    assert_eq!(lines[1]["minute"], 1, "minutes count from 0");
+    assert_eq!(lines[1]["seconds"], 30.0, "the last is as long as it was");
+    assert_eq!(
+        lines[1]["per_second"].as_f64(),
+        Some(1.0 / 30.0),
+        "its rate is over its own length"
+    );
+}
+
+#[test]
+fn failure_a_failed_request_is_written_with_its_time() {
+    let lines = series_of(&[(2, 120_000_000, Some("POST /vcons: timed out"))], 3);
+    assert_eq!(lines[0]["event"], "failure", "the failure first: {lines:?}");
+    assert_eq!(lines[0]["at"], "2026-12-21T03:04:07Z", "when it failed");
+    assert_eq!(lines[0]["index"], 0, "which request it was");
+    assert_eq!(lines[0]["latency_us"], 120_000_000, "how long it took");
+    assert_eq!(lines[0]["error"], "POST /vcons: timed out", "why");
+    assert_eq!(lines[1]["errors"], 1, "its minute counts it");
+}
+
+#[test]
+fn edge_a_minute_in_which_nothing_ended_has_its_line() {
+    let lines = series_of(&[(1, 10, None), (130, 120_000_000, None)], 131);
+    assert_eq!(lines.len(), 3, "three minutes: {lines:?}");
+    assert_eq!(lines[1]["requests"], 0, "the stall");
+    assert!(lines[1]["latency_us"].is_null(), "no latency to sum up");
+}
+
+#[test]
+fn edge_a_request_of_a_minute_already_written_counts_in_the_present_one() {
+    let lines = series_of(&[(60, 1, None), (59, 2, None)], 61);
+    assert_eq!(lines[0]["requests"], 0, "the first minute was written");
+    assert_eq!(lines[1]["requests"], 2, "no request is lost: {lines:?}");
+}
+
+#[test]
+fn edge_a_phase_of_no_length_has_no_line() {
+    assert!(series_of(&[], 0).is_empty(), "nothing was measured");
+}
+
+#[test]
+fn success_the_series_file_is_beside_the_result() {
+    assert_eq!(
+        series::path_beside(std::path::Path::new("/runs/s2.10m.json")),
+        std::path::PathBuf::from("/runs/s2.10m-series.jsonl"),
+        "the result's name, with -series.jsonl for its .json"
     );
 }

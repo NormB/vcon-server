@@ -119,6 +119,26 @@ Flags after `--` go to `vcon-scale run`:
 | `--max-load` | 28 | the highest 1-minute load at which a run starts |
 | `--tls-profile` | `hybrid` | `cnsa2` holds the run's connections to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, for a server with `tls.profile = "cnsa2"` and its ML-DSA-87 CA in `--ca` ([CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)); the script's own server is on `hybrid` |
 
+### What a run leaves beside its result
+
+From 0.6.3 a run explains itself, whether it ends well or not. For
+`my-run.json`:
+
+- **`my-run-series.jsonl`** is written by `vcon-scale` as the run goes, one
+  JSON object a line. Each failed request has a `failure` line: `at`, the
+  time it failed, its `index`, `latency_us` and `error`. Each minute of the
+  stores and of the reads has a `minute` line: the requests that ended in it,
+  `errors`, `per_second` and `latency_us`. A minute in which no request ended
+  has its line too.
+- **`my-run-server.log`** is the server's log without its request lines. The
+  script sets `log.catalog_holds = true`, so it says each minute
+  [which job held the tenants' catalogs](@/docs/operations.md#who-holds-a-catalog),
+  and names every hold of a second or longer.
+
+`SCALE_HOLDS=0` leaves that setting out, which a server before 0.6.3 needs.
+`SCALE_PURGE_INTERVAL` sets the server's `purge_interval` in seconds: a run
+shorter than the default hour otherwise has one sweep, at its start.
+
 ### Reads while the tenant is written
 
 To measure reads while other clients write to the same tenant, set

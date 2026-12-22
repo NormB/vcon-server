@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The server logs which job held a tenant's catalog for long.**
+  - Effect: One `WARN` line for each hold of a second or longer; with
+    `log.catalog_holds = true`, totals by job and class each minute.
+  - Limit: Catalogs in the data directory only.
+  - Docs: [Logs](https://vcon-server.com/docs/operations/#logs)
+
 ## [0.6.2] - 2026-12-22
 
 ### Added

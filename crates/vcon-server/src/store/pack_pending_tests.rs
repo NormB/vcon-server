@@ -423,3 +423,23 @@ fn an_unknown_record_that_was_kept_keeps_its_file_past_the_lease() {
     assert_eq!(names(&packs).len(), 1, "the recorded file stays");
     held_once(&f, &packs, &kept, "recorded, its objects removed");
 }
+
+/// What recovery holds the catalog for is logged as recovery's, whichever
+/// job runs it.
+#[test]
+fn recovery_holds_the_catalog_as_recovery() {
+    use crate::holds::{By, works_for};
+    let f = fixture();
+    let seen = Arc::new(Mutex::new(None));
+    let slot = seen.clone();
+    *f.store.hooks.after_snapshot.lock().expect("hook") = Some(Box::new(move |_: &Store| {
+        *slot.lock().expect("slot") = Some(works_for());
+    }));
+    f.store.recover(Writers::Maybe).expect("recovers");
+    assert_eq!(
+        *seen.lock().expect("slot"),
+        Some(By::Recovery),
+        "inside recovery"
+    );
+    assert_eq!(works_for(), By::Request, "and not after it");
+}

@@ -774,6 +774,17 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.2 does not have this; it is from 0.6.3:
+
+- **The log says which job held a tenant's catalog** (from 0.6.3): one
+  `WARN` line for each hold of a SQLite catalog's connection of a second or
+  longer and, with `log.catalog_holds = true`, the time of each job and class
+  of work once a minute. See
+  [who holds a catalog](@/docs/operations.md#who-holds-a-catalog).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

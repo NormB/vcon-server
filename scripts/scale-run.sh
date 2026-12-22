@@ -42,6 +42,15 @@
 # tenants are the preparation's, SCALE_ACTIVE takes its first key files.
 # Runs compared against each other use the same preparation.
 #
+# The run explains itself beside OUT: vcon-scale writes `-series.jsonl` in
+# place of `.json` (each failed request with its time, and the rate and
+# latencies of each minute), and this script writes the server's lines,
+# its request lines left out, to `-server.log`, with how long each job
+# held the tenants' catalogs each minute (log.catalog_holds). SCALE_HOLDS=0
+# leaves that setting out: for a server that does not know it, and for the
+# performance gate. SCALE_PURGE_INTERVAL=N sets the server's purge_interval,
+# in seconds.
+#
 # SCALE_SERVE_WRAP=FILE starts `serve` as `FILE SERVER serve ...`, for
 # example scripts/perf-serve.sh, which runs it under valgrind for the
 # performance gate (scripts/perf_gate.py). SCALE_START_SECONDS (default
@@ -100,6 +109,15 @@ start_seconds="${SCALE_START_SECONDS:-600}"
 case "$start_seconds" in
   '' | *[!0-9]* | 0) echo "scale-run: SCALE_START_SECONDS must be a number of seconds above 0, not \"$start_seconds\"" >&2; exit 2 ;;
 esac
+purge_interval="${SCALE_PURGE_INTERVAL:-}"
+case "$purge_interval" in
+  *[!0-9]*) echo "scale-run: SCALE_PURGE_INTERVAL must be a number of seconds, not \"$purge_interval\"" >&2; exit 2 ;;
+esac
+holds="${SCALE_HOLDS:-1}"
+case "$holds" in
+  0 | 1) ;;
+  *) echo "scale-run: SCALE_HOLDS must be 0 or 1, not \"$holds\"" >&2; exit 2 ;;
+esac
 neighbors="${SCALE_NEIGHBOR_WRITERS:-0}"
 case "$neighbors" in
   '' | *[!0-9]*) echo "scale-run: SCALE_NEIGHBOR_WRITERS must be a number of writers, not \"$neighbors\"" >&2; exit 2 ;;
@@ -133,6 +151,10 @@ cleanup() {
   if [ -n "$wpid" ]; then kill "$wpid" 2>/dev/null || true; wait "$wpid" 2>/dev/null || true; fi
   if [ -n "$npid" ]; then kill "$npid" 2>/dev/null || true; wait "$npid" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  # The server's own lines outlive the directory; a request's do not.
+  if [ -s "$work/server.log" ]; then
+    grep -v ' request request_id=' "$work/server.log" > "${out%.json}-server.log" || true
+  fi
   # A copy of a preparation is read-only until it is made writable; a run
   # that stops before then still removes it.
   chmod -R u+w "$work" 2>/dev/null || true
@@ -171,8 +193,10 @@ printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsa
   > "$work/server.ext"
 openssl x509 -req -in "$work/server.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
   -days 1 -extfile "$work/server.ext" -out "$work/cert.pem" 2>/dev/null
+if [ -n "$purge_interval" ]; then printf 'purge_interval = %s\n' "$purge_interval"; fi > "$work/vcon-server.toml"
 printf 'listen = "127.0.0.1:0"\ndata_dir = "%s"\nmaster_key = "%s"\n\n[tls]\ncert = "%s"\nkey = "%s"\n' \
-  "$work/data" "$work/master.key" "$work/cert.pem" "$work/key.pem" > "$work/vcon-server.toml"
+  "$work/data" "$work/master.key" "$work/cert.pem" "$work/key.pem" >> "$work/vcon-server.toml"
+if [ "$holds" = 1 ]; then printf '\n[log]\ncatalog_holds = true\n' >> "$work/vcon-server.toml"; fi
 if [ -n "$catalog" ]; then
   { echo; cat "$catalog"; } >> "$work/vcon-server.toml"
 fi

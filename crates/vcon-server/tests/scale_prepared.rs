@@ -151,6 +151,13 @@ fn a_prepared_run_serves_the_same_catalog_as_one_that_makes_its_own() {
         "the run that makes its files passes: {stderr}"
     );
 
+    let log = std::fs::read_to_string(dir.path().join("run-server.log"))
+        .expect("the server's lines are beside the result");
+    assert!(
+        log.contains(" serving listen=") && !log.contains("request_id="),
+        "the server's own lines, and none of a request: {log}"
+    );
+
     let prepared = dir.path().join("prepared");
     let prep_out = dir.path().join("prep-out");
     let (status, stderr) = scale_run(

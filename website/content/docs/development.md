@@ -48,6 +48,7 @@ crates/
         ├── limits.rs      the request rate of each key and tenant, and each tenant's storage quota
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread
         ├── runtime.rs     the async runtimes of the long-lived commands, with bounded threads
+        ├── holds.rs       how long a local catalog's connection is held, by job and class, for the log
         ├── lock_rank.rs   the order the registry, catalog, queue, sync and pool locks are taken in, checked in debug builds
         ├── store.rs       one tenant's vCons: versions, deletes, purges, legal reads
         ├── backend.rs     where the data is kept: local files, an S3 bucket, PostgreSQL

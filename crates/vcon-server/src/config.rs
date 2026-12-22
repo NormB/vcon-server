@@ -112,6 +112,10 @@ pub struct Config {
     /// (`recording_law.acknowledged`); false unless configured, and a start
     /// then logs [`crate::recording_law::notice`]. It changes nothing else.
     pub recording_law_acknowledged: bool,
+    /// Whether the server logs, once a minute, how long the tenant catalogs'
+    /// connections were held, by job and class (`log.catalog_holds`); false
+    /// unless configured.
+    pub log_catalog_holds: bool,
     /// The `[fleet]` table: what this server tells the operator of several
     /// servers about itself. Off unless configured.
     pub fleet: FleetSettings,
@@ -662,6 +666,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "decryption",
     "recording_law",
     "fleet",
+    "log",
 ];
 
 /// The top-level keys every configuration file has.
@@ -795,6 +800,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         url_fetch,
         decryption_key_dir: raw.decryption.key_dir,
         recording_law_acknowledged: raw.recording_law.acknowledged.unwrap_or(false),
+        log_catalog_holds: raw.log.catalog_holds.unwrap_or(false),
         fleet: fleet(raw.fleet)?,
         source_sha256: None,
     })
@@ -1852,6 +1858,15 @@ struct Raw {
     recording_law: RawRecordingLaw,
     #[serde(default)]
     fleet: RawFleet,
+    #[serde(default)]
+    log: RawLog,
+}
+
+/// The `[log]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawLog {
+    catalog_holds: Option<bool>,
 }
 
 /// The `[fleet]` table as written.
@@ -2267,6 +2282,9 @@ acknowledged = true
 inventory = false
 group = "eu-west"
 
+[log]
+catalog_holds = true
+
 [limits]
 body = 10485760
 inflated = 104857600
@@ -2531,6 +2549,7 @@ lock_timeout = 20
                 },
                 decryption_key_dir: Some("/etc/vcon-server/decryption".into()),
                 recording_law_acknowledged: true,
+                log_catalog_holds: true,
                 fleet: FleetSettings {
                     inventory: false,
                     group: Some("eu-west".to_owned()),
@@ -3633,6 +3652,43 @@ lock_timeout = 20
             let error =
                 parse(&format!("acknowledged = true\n{LEAST}")).expect_err("the wrong place");
             assert!(error.0.contains("acknowledged"), "{error}");
+        }
+    }
+
+    /// `log.catalog_holds`: whether the holds of the catalogs' connections
+    /// are logged each minute.
+    mod log {
+        use super::*;
+
+        #[test]
+        fn the_totals_are_off_unless_the_key_is_true() {
+            for (table, want) in [
+                ("", false),
+                ("[log]\n", false),
+                ("[log]\ncatalog_holds = false\n", false),
+                ("[log]\ncatalog_holds = true\n", true),
+            ] {
+                assert_eq!(
+                    parse(&format!("{LEAST}\n{table}"))
+                        .expect("parses")
+                        .log_catalog_holds,
+                    want,
+                    "with {table:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_value_that_is_not_a_boolean_or_another_key_is_refused() {
+            for line in [
+                "catalog_holds = 1",
+                "catalog_holds = \"true\"",
+                "level = \"debug\"",
+            ] {
+                let error = parse(&format!("{LEAST}\n[log]\n{line}\n")).expect_err(line);
+                let key = line.split(' ').next().expect("a key");
+                assert!(error.0.contains(key), "{line}: {error}");
+            }
         }
     }
 
@@ -5840,7 +5896,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 115, "{all:?}");
+            assert_eq!(all.len(), 116, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -5938,6 +5994,7 @@ key = "/etc/vcon-server/key.pem"
                 "recording_law.acknowledged" => {
                     format!("`{}`", defaults.recording_law_acknowledged)
                 }
+                "log.catalog_holds" => format!("`{}`", defaults.log_catalog_holds),
                 "key_wrap.backend" => "`file`".to_owned(),
                 "key_wrap.vault-transit.address"
                 | "key_wrap.vault-transit.key"
@@ -6895,7 +6952,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 115, "FULL sets 115 keys: {keys:?}");
+            assert_eq!(keys.len(), 116, "FULL sets 116 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"
