@@ -1337,11 +1337,13 @@ pub(super) mod on_a_server {
             let pid = on_the_connection(&lease, "SELECT pg_backend_pid()::text");
             let tx = PgTx::begin(&database, lease, tenant, None, Begin::Read);
             let at = tx.clock().expect("the transaction's reading");
+            // The connection goes back to the pool with the transaction,
+            // whichever way it ends.
             if commit {
                 tx.finish().expect("commits");
+            } else {
+                drop(tx);
             }
-            // The connection goes back to the pool with the transaction.
-            drop(tx);
             // The pool's other connections are held until it gives this
             // one again.
             let mut others = Vec::new();

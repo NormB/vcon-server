@@ -54,6 +54,13 @@ All notable changes to this project are recorded here. The format follows
     and refused with a key backend.
   - Docs: [OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/)
 
+### Fixed
+
+- **Removing a tenant works with the smallest PostgreSQL pool.**
+  - Effect: With `catalog.postgres.pool = 2` a removal deleted the
+    objects, then failed waiting for a connection it held itself.
+  - Do: Repeat a removal that failed this way.
+
 ## [0.6.1] - 2026-12-18
 
 ### Added

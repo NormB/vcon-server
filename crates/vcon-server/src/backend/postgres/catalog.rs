@@ -2217,8 +2217,10 @@ impl<'a> PgTx<'a> {
         Ok(())
     }
 
-    /// Ends the transaction, keeping what it wrote.
-    pub(super) fn finish(&self) -> Result<(), CommitError> {
+    /// Ends the transaction, keeping what it wrote, and gives its
+    /// connection back to the pool: it takes the transaction, so no
+    /// caller holds the connection past the commit.
+    pub(super) fn finish(self) -> Result<(), CommitError> {
         #[cfg(test)]
         if let Some(how) = self.fault.and_then(injected) {
             let end = match how {
