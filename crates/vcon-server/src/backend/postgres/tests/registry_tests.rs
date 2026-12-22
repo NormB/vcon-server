@@ -533,12 +533,14 @@ pub(super) mod on_a_server {
         });
         let mut writing = registry.immediate().expect("a write begins");
         writing.insert_tenant(&tenant(2, "beta")).expect("inserts");
-        let seen = registry
-            .snapshot()
-            .expect("a read begins")
-            .tenants()
-            .expect("lists")
-            .len();
+        let seen = crate::lock_rank::as_another_thread(|| {
+            registry
+                .snapshot()
+                .expect("a read begins")
+                .tenants()
+                .expect("lists")
+                .len()
+        });
         assert_eq!(
             seen, 1,
             "the read sees the committed row and not the open write's"

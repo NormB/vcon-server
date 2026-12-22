@@ -6,7 +6,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::{Rank, forbid, take};
+use super::{Rank, as_another_thread, forbid, take};
 
 const IN_ORDER: [Rank; 5] = [
     Rank::Registry,
@@ -45,6 +45,35 @@ fn a_lock_whose_hold_ended_does_not_count() {
         panic_of(|| drop(take(Rank::Registry))),
         None,
         "nothing is held once each hold is dropped"
+    );
+}
+
+#[test]
+fn what_runs_as_another_thread_sees_none_of_this_one_s_holds() {
+    let _catalog = take(Rank::Catalog);
+    let registry = as_another_thread(|| panic_of(|| drop(take(Rank::Registry))));
+    assert_eq!(registry, None, "the other thread holds nothing");
+    assert!(
+        panic_of(|| drop(take(Rank::Registry))).is_some(),
+        "this thread's hold is back after it"
+    );
+    let nested = as_another_thread(|| {
+        let _registry = take(Rank::Registry);
+        panic_of(|| drop(take(Rank::Registry)))
+    });
+    assert!(nested.is_some(), "the other thread's own order is checked");
+}
+
+#[test]
+fn this_thread_s_holds_are_back_after_the_other_panics() {
+    let _catalog = take(Rank::Catalog);
+    assert!(
+        panic_of(|| as_another_thread(|| panic!("the other thread's"))).is_some(),
+        "the panic goes on"
+    );
+    assert!(
+        panic_of(|| drop(take(Rank::Registry))).is_some(),
+        "the hold is still counted"
     );
 }
 

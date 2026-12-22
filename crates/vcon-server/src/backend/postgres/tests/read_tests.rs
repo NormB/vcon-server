@@ -152,7 +152,9 @@ mod on_a_server {
         let once = Mutex::new(Some((Arc::downgrade(t), write)));
         t.store.on_last_step(Some(Arc::new(move || {
             if let Some((t, write)) = once.lock().expect("once").take() {
-                write(&t.upgrade().expect("the tenant"));
+                // Another client's write, inside the read's transaction.
+                let t = t.upgrade().expect("the tenant");
+                crate::lock_rank::as_another_thread(|| write(&t));
             }
         })));
     }
@@ -359,7 +361,9 @@ mod on_a_server {
         let once = Mutex::new(Some((Arc::downgrade(t), write)));
         let run = move || {
             if let Some((t, write)) = once.lock().expect("once").take() {
-                write(&t.upgrade().expect("the tenant"));
+                // Another client's write, inside the read's transaction.
+                let t = t.upgrade().expect("the tenant");
+                crate::lock_rank::as_another_thread(|| write(&t));
             }
         };
         match gap {

@@ -290,6 +290,7 @@ mod on_a_server {
             Some(hash),
             "the checkpoint at 11 is the newest"
         );
+        drop(tx);
         let (all, _) = stored(&catalog, 0);
         assert_eq!(
             hash,

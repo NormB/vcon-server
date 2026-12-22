@@ -1137,7 +1137,7 @@ pub(super) mod on_a_server {
         store_one(&catalog, a_uuid(1), 1);
         let mut snapshot = catalog.snapshot().expect("begins");
         assert_eq!(snapshot.count_versions(), Ok(1), "one version at the start");
-        store_one(&catalog, a_uuid(2), 2);
+        crate::lock_rank::as_another_thread(|| store_one(&catalog, a_uuid(2), 2));
         assert_eq!(
             snapshot.count_versions(),
             Ok(1),
@@ -1202,7 +1202,7 @@ pub(super) mod on_a_server {
             Ok(0),
             "and holds its tenant's lock"
         );
-        store_one(&two, a_uuid(1), 1);
+        crate::lock_rank::as_another_thread(|| store_one(&two, a_uuid(1), 1));
         held.commit().expect("and commits after the other's");
         assert_eq!(
             two.snapshot().expect("begins").count_versions(),

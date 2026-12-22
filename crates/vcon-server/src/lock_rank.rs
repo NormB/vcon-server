@@ -134,6 +134,32 @@ impl Drop for Held {
     }
 }
 
+/// Runs `run` as if on a thread of its own, with none of this thread's
+/// holds: for a test that plays a second server or client while the first
+/// holds a transaction. What `run` takes it must give back before it ends.
+#[cfg(all(test, not(debug_assertions)))]
+pub(crate) fn as_another_thread<T>(run: impl FnOnce() -> T) -> T {
+    run()
+}
+
+/// As above, with the check on.
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn as_another_thread<T>(run: impl FnOnce() -> T) -> T {
+    /// Puts the holds back, on a panic too.
+    struct Back(Vec<Rank>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let own = std::mem::take(&mut self.0);
+            let left = HELD.with_borrow_mut(|held| std::mem::replace(held, own));
+            if !std::thread::panicking() {
+                assert_eq!(left, [], "the other thread gave back all it took");
+            }
+        }
+    }
+    let _back = Back(HELD.with_borrow_mut(std::mem::take));
+    run()
+}
+
 /// A lock's guard with its hold, which ends after the guard is dropped.
 #[derive(Debug)]
 pub(crate) struct Ranked<G> {

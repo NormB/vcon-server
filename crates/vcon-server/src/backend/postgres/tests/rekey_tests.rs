@@ -938,6 +938,7 @@ mod on_a_server {
             Ok(2),
             "each rotation has its record"
         );
+        drop(tx);
         assert_eq!(
             open(&w, &w.new).err(),
             Some(TenantError::WrongKey),
