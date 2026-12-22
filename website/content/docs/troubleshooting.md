@@ -33,7 +33,7 @@ fails. This page gathers them, and says where to look first.
   opens every stored version and reports each problem. See
   [operations](@/docs/operations.md#checking-the-data).
 - **A key about to expire.** Since 0.6.1 the server warns before it: 14
-  days before in 0.6.1; from 0.6.2 `keys.expiry_warning_days` days before,
+  days before in 0.6.1; since 0.6.2 `keys.expiry_warning_days` days before,
   31 by default. See [operations](@/docs/operations.md#key-expiry). With 0.6.0, list the
   keys (`vcon-server key list`) and read each one's `expires_at`.
 

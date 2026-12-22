@@ -119,7 +119,7 @@ release 1.0, the first stable release.
 
 ## Planned, with no target month
 
-- **The rest of a server's inventory.** From 0.6.2,
+- **The rest of a server's inventory.** Since 0.6.2,
   [`GET /admin/inventory`](@/docs/http-api.md#inventory) reports a server
   to the operator of several (see
   [read several servers as a fleet](@/docs/fleet.md)). Left: a digest of
@@ -139,7 +139,7 @@ release 1.0, the first stable release.
   back is built:
   [`catalog move --to postgres`](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)
   since 0.6.1, and [`catalog move --to local`](@/docs/postgres-catalog.md#move-them-back)
-  from 0.6.2. Left: moving packed versions, which a move refuses today.
+  since 0.6.2. Left: moving packed versions, which a move refuses today.
   The catalog stays a preview until packed versions move and the move
   has served a deployment in use for a week. Several servers on one
   database is

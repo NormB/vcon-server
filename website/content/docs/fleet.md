@@ -1,13 +1,13 @@
 +++
 title = "Read several servers as a fleet"
-description = "From 0.6.2: turn on each server's inventory, give it a key of the inventory scope, and read every server at once with vcon-server fleet inventory: which servers share an archive, and the keys, certificates, catalogs, purges and releases that need attention."
+description = "Since 0.6.2: turn on each server's inventory, give it a key of the inventory scope, and read every server at once with vcon-server fleet inventory: which servers share an archive, and the keys, certificates, catalogs, purges and releases that need attention."
 weight = 37
 
 [extra]
 group = "how-to"
 +++
 
-From 0.6.2. An operator who runs more than one vcon-server, one per region,
+Since 0.6.2. An operator who runs more than one vcon-server, one per region,
 per customer or a canary beside production, reads each one alone today:
 one `check`, one key list, one `/metrics` at a time. This page turns on
 each server's **inventory**, a JSON object that says what the server runs
@@ -163,7 +163,7 @@ digits, `.`, `_` and `-`); `url`, its operator listener, `https://`, a host
 and a port; `key_file`; and `ca`, the certificates to trust for it (the
 system's when absent). A top-level `tls_profile` sets the algorithms of
 every connection, `hybrid` unless named. Then read them all with
-`vcon-server fleet inventory`, from 0.6.2:
+`vcon-server fleet inventory`, since 0.6.2:
 
 <!-- docs-test: exit 1 -->
 ```sh

@@ -9,7 +9,7 @@
 //!
 //! The release binaries are the default features and the ones the release
 //! build's one command names (scripts/reproducible-build.sh): `postgres`,
-//! the PostgreSQL catalog preview, and `fleet`, the inventory (from 0.6.2).
+//! the PostgreSQL catalog preview, and `fleet`, the inventory (since 0.6.2).
 //! Every other place that names features
 //! for a reader (the install page, the how-to, the CI build its scenario
 //! runs) names that list, read here from the script, and no page says the
@@ -958,7 +958,7 @@ const LIMITS: [(&str, &[&str]); 9] = [
         "tenants move both ways",
         &[
             "`catalog move --to postgres`",
-            "`catalog move --to local` (from 0.6.2)",
+            "`catalog move --to local` (since 0.6.2)",
             "`catalog.backend`",
             "has no tenant",
         ],

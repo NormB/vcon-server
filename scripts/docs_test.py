@@ -427,7 +427,7 @@ HOWTO = (
 # docs/upgrading.md installs the binary it names as NEW: the one under test.
 UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
 # The release before this one, which the upgrade scenario upgrades from.
-PREVIOUS = "0.6.0"
+PREVIOUS = "0.6.1"
 
 # The cargo features the release binaries are built with beyond the default
 # ones (scripts/reproducible-build.sh; tests/release_features.rs holds CI's

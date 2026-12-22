@@ -136,7 +136,7 @@ archive names:
 
 <!-- docs-test: only release -->
 ```sh
-VERSION=0.6.1
+VERSION=0.6.2
 ARCHIVE=vcon-server-$VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$ARCHIVE
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/SHA256SUMS.txt
@@ -378,7 +378,7 @@ That command builds the package's default features. From 0.4.6 on, the
 release binaries have one feature more, the `postgres` cargo feature: the
 PostgreSQL catalog, a preview whose limits are in
 [the limits of the preview](@/docs/postgres-catalog.md#the-limits-of-the-preview).
-From 0.6.2 they also have the `fleet` cargo feature:
+Since 0.6.2 they also have the `fleet` cargo feature:
 [the inventory](@/docs/fleet.md), off until the configuration turns it on.
 To build both in, run this in place of the command above:
 `cargo install vcon-server --locked --features postgres,fleet`

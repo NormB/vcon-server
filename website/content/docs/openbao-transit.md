@@ -7,7 +7,7 @@ weight = 25
 group = "how-to"
 +++
 
-From 0.6.2, the root of the key hierarchy can be held by a key in the
+Since 0.6.2, the root of the key hierarchy can be held by a key in the
 transit secrets engine of [OpenBao](https://openbao.org/) or
 [HashiCorp Vault](https://developer.hashicorp.com/vault). The key never
 leaves the service. The server keeps a random root key wrapped by it, in

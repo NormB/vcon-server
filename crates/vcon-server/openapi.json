@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.6.1",
+    "version": "0.6.2",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -1935,7 +1935,7 @@
       "get": {
         "operationId": "inventory",
         "summary": "The server's inventory, for the operator of several servers",
-        "description": "From 0.6.2, in a build with the cargo feature fleet and only with fleet.inventory = true, on a listener that serves operator keys; elsewhere the path is one no route serves (404 no-route), and no key is read. Needs an operator key with the inventory scope; every other key, admin included, is forbidden. Each answer is counted in the admin log as inventory, one record per key, status and minute. Every value is the server's own claim; it holds no tenant name, key label, token, uuid or vCon content. The blocks read from the registry and the catalogs are read at most once a minute.",
+        "description": "Since 0.6.2, in a build with the cargo feature fleet and only with fleet.inventory = true, on a listener that serves operator keys; elsewhere the path is one no route serves (404 no-route), and no key is read. Needs an operator key with the inventory scope; every other key, admin included, is forbidden. Each answer is counted in the admin log as inventory, one record per key, status and minute. Every value is the server's own claim; it holds no tenant name, key label, token, uuid or vCon content. The blocks read from the registry and the catalogs are read at most once a minute.",
         "security": [
           {
             "bearer": []

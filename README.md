@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.1 released.** The `vcon` and
+**Status: 0.6.2 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -301,9 +301,15 @@ every part.
 - **`backup` and `export parquet` take a bare directory name:** made in
   the directory the command runs in.
 - **A warning before a key expires:** once a day in the log, and
-  `vcon_keys_expiring_soon` in `GET /metrics`. Release 0.6.1 warns 14 days
-  before; on `main` the period is the setting `keys.expiry_warning_days`,
-  31 days by default.
+  `vcon_keys_expiring_soon` in `GET /metrics`, `keys.expiry_warning_days`
+  before, 31 days by default.
+- **`audit verify`:** a tenant's log or the admin log checked end to end,
+  live or as an export, and its first broken record named.
+- **The inventory of a server, and `fleet inventory`:** `GET
+  /admin/inventory` for a key of the `inventory` scope, and one command
+  that reads it from every server a hosts file names.
+- **The root key in the transit engine of OpenBao or HashiCorp Vault:**
+  `rekey master --to-backend` moves it there, and back to a file.
 
 ## Install
 
@@ -356,7 +362,7 @@ The `postgres` cargo feature adds a preview of the
 and every tenant's catalog in PostgreSQL, reached over TLS, with the
 objects in an S3 bucket. Several servers of one release can serve one
 database, each with a data directory of its own. The release
-binaries have the `postgres` feature.
+binaries have the `postgres` and `fleet` features.
 `cargo install` and a build from source get it with
 `--features postgres,fleet`; `fleet` builds in the
 [fleet inventory](https://vcon-server.com/docs/fleet/). The preview does

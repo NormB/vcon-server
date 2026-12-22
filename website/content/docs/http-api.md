@@ -545,7 +545,7 @@ take the optional `reveal` parameter; see [reveals](#reveals).
 ## Admin
 
 All need an operator key (scope `admin`), but
-[`GET /admin/inventory`](#inventory), from 0.6.2, which needs the
+[`GET /admin/inventory`](#inventory), since 0.6.2, which needs the
 `inventory` scope instead. A tenant key gets
 [`forbidden`](@/problems/forbidden.md). Bodies are JSON objects, and a member
 a route does not take is refused with
@@ -732,7 +732,7 @@ minute. A health check that cannot be counted is answered as unhealthy.
 | `vcon_metrics_tenants_unread` | gauge | | the tenants whose catalog the reading could not open or read, such as one being removed, which have no purge lines |
 | `vcon_master_key_wraps` | gauge | | the wraps counted against the master key: from 2^31 it needs rotating with `rekey master`, and at 2^32 tenant creations and rotations are refused |
 | `vcon_keys_past_wrap_warning` | gauge | | the tenant keys and the master key with 2^31 or more wraps counted ([Operations](@/docs/operations.md#key-rotation)) |
-| `vcon_keys_expiring_soon` | gauge | | the access keys, tenants' and operators', not revoked, that expire within the configured warning period and are still taken: 14 days in 0.6.1; from 0.6.2 `keys.expiry_warning_days`, 31 days by default ([Operations](@/docs/operations.md#key-expiry)); since 0.6.1: release 0.6.0 does not send it |
+| `vcon_keys_expiring_soon` | gauge | | the access keys, tenants' and operators', not revoked, that expire within the configured warning period and are still taken: 14 days in 0.6.1; since 0.6.2 `keys.expiry_warning_days`, 31 days by default ([Operations](@/docs/operations.md#key-expiry)); since 0.6.1: release 0.6.0 does not send it |
 
 A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
 metric holds a uuid, a party or any content of a vCon.
@@ -771,7 +771,7 @@ curl $URL/metrics -H "Authorization: Bearer $METRICS_KEY" \
 
 ## Inventory
 
-From 0.6.2, in a build with the cargo feature `fleet` (the release
+Since 0.6.2, in a build with the cargo feature `fleet` (the release
 binaries have it), and only when the configuration says
 `fleet.inventory = true`: what an operator of several servers needs to
 know of this one. Without both, the path is one no route serves (404

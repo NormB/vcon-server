@@ -120,11 +120,11 @@ and exits 0.
 A client keeps working while its key is replaced, when the new key exists
 before the old one goes. A key is due for it before it
 [expires](@/docs/operations.md#key-expiry); these are the keys that expire
-within the warning period: 14 days in release 0.6.1, and from 0.6.2
+within the warning period: 14 days in release 0.6.1, and since 0.6.2
 `keys.expiry_warning_days`, 31 days by default. Since 0.6.1 the server
 also warns of them, once a day in its log and as `vcon_keys_expiring_soon`
 on `GET /metrics`; 0.6.0 does not warn. Set `DAYS` to the period your
-server uses, here the default from 0.6.2:
+server uses, here the default since 0.6.2:
 
 ```sh
 DAYS=31
@@ -392,7 +392,7 @@ The registry root is the key at the top of the key hierarchy: every tenant
 key is wrapped under it. `rekey master --to-backend <backend>` moves the root,
 and every tenant key under it, a pending one too, to the backend it names.
 
-This section moves the root to a master key file, `--to-backend file`. From
+This section moves the root to a master key file, `--to-backend file`. Since
 0.6.2 the root can also move to a key in the transit engine of OpenBao or
 HashiCorp Vault, `--to-backend openbao-transit` or `vault-transit`: see
 [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md). The
@@ -573,7 +573,7 @@ The test suite plays the move with the binary
   the name is a key backend that a later release brings. Nothing changed.
   Move the root with `--to-backend file`.
 - **`--to-backend <name> is not a key backend`:** the name is misspelled.
-  The message lists the names; this release takes `file`, and from 0.6.2
+  The message lists the names; this release takes `file`, and since 0.6.2
   `openbao-transit` and `vault-transit`.
 - **`the registry's root key is wrapped by the key backend <kind> (registry.key), not by the master key file`:**
   the data directory, or the PostgreSQL registry (`vcon.registry_key`), was

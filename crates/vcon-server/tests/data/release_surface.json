@@ -4,6 +4,7 @@
     "vcon-server audit",
     "vcon-server audit erasures-missing",
     "vcon-server audit export",
+    "vcon-server audit verify",
     "vcon-server backup",
     "vcon-server catalog",
     "vcon-server catalog move",
@@ -11,6 +12,8 @@
     "vcon-server convert",
     "vcon-server export",
     "vcon-server export parquet",
+    "vcon-server fleet",
+    "vcon-server fleet inventory",
     "vcon-server key",
     "vcon-server key create",
     "vcon-server key list",
@@ -58,5 +61,5 @@
     "vcon_purges_total",
     "vcon_tenant_key_wraps"
   ],
-  "version": "0.6.1"
+  "version": "0.6.2"
 }

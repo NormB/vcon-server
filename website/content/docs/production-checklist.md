@@ -33,7 +33,7 @@ purge sweep and the pack run under a lease timed by the database's
 clock. CI runs two server processes on one database on PostgreSQL 18.
 
 `catalog move --to postgres` (since 0.6.1) moves a data directory's
-tenants into PostgreSQL, and `catalog move --to local` (from 0.6.2) moves
+tenants into PostgreSQL, and `catalog move --to local` (since 0.6.2) moves
 them back; a tenant with packed versions does not move.
 
 Left: moving packed versions; and tests in CI that cut the
@@ -100,7 +100,7 @@ through one interface for wrapping keys, `KeyWrap`, whose one backend,
 leaves it) at the root: the registry gets a random root key of its own,
 which the backend wraps and the on-disk format `key-wrap` keeps, and each
 tenant key is wrapped under a key-encryption key of its own that the
-backend wraps. From 0.6.2 two key backends ship, OpenBao and HashiCorp
+backend wraps. Since 0.6.2 two key backends ship, OpenBao and HashiCorp
 Vault Transit (their transit engines, `key_wrap.backend =
 "openbao-transit"` or `"vault-transit"`): the server and every command open a data directory
 whose root one of them wraps, `rekey master --to-backend` moves a data

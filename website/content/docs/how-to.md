@@ -109,7 +109,7 @@ command prints something other than the guide shows. `scripts/docs_test.py` runs
 - [Give operator keys their own listener](@/docs/operator-listener.md): a
   second address that serves operator keys only, so the address tenants
   use refuses them, with what to change in proxies and clients.
-- [Read several servers as a fleet](@/docs/fleet.md): from 0.6.2, each
+- [Read several servers as a fleet](@/docs/fleet.md): since 0.6.2, each
   server's inventory turned on and read with a key of its own scope, and
   `vcon-server fleet inventory` over every server at once.
 - [Administer a tenant with a key](@/docs/tenant-administration.md): a key
@@ -120,7 +120,7 @@ command prints something other than the guide shows. `scripts/docs_test.py` runs
   its keys leave memory; size the memory-lock limit, and see what a cap
   below the active tenants costs.
 - [Keep the root key in OpenBao or Vault](@/docs/openbao-transit.md):
-  from 0.6.2, move the root of the key hierarchy to a key in the transit
+  since 0.6.2, move the root of the key hierarchy to a key in the transit
   engine of OpenBao or HashiCorp Vault, and back to a master key file.
 
 ## Connect an AI agent

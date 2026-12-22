@@ -77,7 +77,7 @@ directory.
   record after it, `audit_chain_start`, counts them.
 
 [Checkpoints and signing keys](@/docs/http-api.md#checkpoints-and-signing-keys)
-gives the routes that serve the checkpoints and the public keys. From
+gives the routes that serve the checkpoints and the public keys. Since
 0.6.2, `vcon-server audit verify` checks a log, live or exported, against
 them and names the first record that breaks it (see
 [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)).

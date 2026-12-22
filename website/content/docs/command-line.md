@@ -30,7 +30,7 @@ where the commands run, as from the server. `check` reads every object, one
 request for each version, and `backup` copies every object from the bucket
 into files.
 
-From 0.6.2, with the root key in the transit engine of OpenBao or Vault
+Since 0.6.2, with the root key in the transit engine of OpenBao or Vault
 (`key_wrap.backend`; see
 [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md)), every
 command but `mcp`, `tui`, `stop` and `convert` reads the token's file and
@@ -148,7 +148,7 @@ A token is printed once and never again; the server keeps only its hash.
 `key create --operator` is the only way to make an operator key, which is
 what the admin routes need. With `--scope metrics` the key holds `metrics`
 alone, which reaches [`GET /metrics`](@/docs/http-api.md#metrics) and,
-of the other routes, only those any valid key reaches. From 0.6.2,
+of the other routes, only those any valid key reaches. Since 0.6.2,
 `--scope inventory` makes a key that holds `inventory` alone, which reaches
 [`GET /admin/inventory`](@/docs/http-api.md#inventory) and, of the other
 routes, only those any valid key reaches. An operator key holds one of
@@ -195,8 +195,8 @@ of those of its roles that the tenant's role cap allows.
 |---|---|---|
 | `audit export --admin [--since <seq>]` | the admin log's records | yes |
 | `audit export --tenant <id> [--since <seq>]` | the tenant's log's records | yes |
-| `audit verify (--tenant <id> \| --admin) [--witness <file>]... [--trusted-key <hex>]...` (from 0.6.2) | one line, the report | yes |
-| `audit verify (--tenant <id> \| --admin) --log <file> [--checkpoints <file> --keys <file>] [--witness <file>]... [--trusted-key <hex>]...` (from 0.6.2) | one line, the report | needs no data directory |
+| `audit verify (--tenant <id> \| --admin) [--witness <file>]... [--trusted-key <hex>]...` (since 0.6.2) | one line, the report | yes |
+| `audit verify (--tenant <id> \| --admin) --log <file> [--checkpoints <file> --keys <file>] [--witness <file>]... [--trusted-key <hex>]...` (since 0.6.2) | one line, the report | needs no data directory |
 | `audit erasures-missing --tenant <id> --log <file> [--since <time>] [--apply [--trust-index] [--erase-shared]]` | one line per record a restore undid, then the counts | no |
 
 Records are written oldest first, after `--since` if given; keep the last
@@ -204,7 +204,7 @@ Records are written oldest first, after `--since` if given; keep the last
 [audit log records](@/docs/audit-log-records.md) for the fields, and
 [read the audit logs](@/docs/read-audit-logs.md) for the steps.
 
-`audit verify` (from 0.6.2) checks a log against its leaves and its signed
+`audit verify` (since 0.6.2) checks a log against its leaves and its signed
 checkpoints and stops at the first record that breaks it. Without `--log`
 it reads the live log, its checkpoints and their keys from the catalogs.
 With `--log`, an `audit export` of the log, it reads the files alone:
@@ -242,7 +242,7 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 | `rekey tenant <id>` | nothing | no |
 | `rekey master --new-master <file>` | `{"master_key_id", "next"}` | no |
 | `rekey master --to-backend file --new-master <file>` | `{"backend", "master_key_id", "moved", "tenants", "next"}` | no |
-| `rekey master --to-backend openbao-transit` or `vault-transit` (from 0.6.2) | `{"backend", "key", "moved", "tenants", "next"}` | no |
+| `rekey master --to-backend openbao-transit` or `vault-transit` (since 0.6.2) | `{"backend", "key", "moved", "tenants", "next"}` | no |
 
 `rekey tenant` gives the tenant a new key: every stored version's data key is
 rewrapped under it, in batches, and the tenant's catalog is re-encrypted under
@@ -263,10 +263,10 @@ file; the old key no longer opens anything. The full procedure is in
 file in `--new-master` in the same way. Its line says whether this run moved
 `server.sqlite` (`"moved": true`, with `tenants`, how many it moved) or a run
 before it had (`"moved": false`); on PostgreSQL, which moves in one
-transaction, the line has neither. From 0.6.2 it also moves a root that the
+transaction, the line has neither. Since 0.6.2 it also moves a root that the
 transit engine of OpenBao or Vault holds back to a master key file.
 
-From 0.6.2, `rekey master --to-backend openbao-transit` (or
+Since 0.6.2, `rekey master --to-backend openbao-transit` (or
 `vault-transit`) moves the root to a new root key that a key in the transit
 engine of OpenBao (or HashiCorp Vault) wraps, kept in `registry.key`, with
 the settings of the configuration's `[key_wrap.openbao-transit]` (or
@@ -397,7 +397,7 @@ the data directory.
 | Command | Prints | Beside a server |
 |---|---|---|
 | `catalog move --to postgres [--dry-run]` | `{"to", "tenants", "versions", "audit_records", "moved", "next"}`; with `--dry-run`, `"dry_run": true` and no `moved` | no |
-| `catalog move --to local [--dry-run]` (from 0.6.2) | the same | no |
+| `catalog move --to local [--dry-run]` (since 0.6.2) | the same | no |
 
 `catalog move --to postgres` moves the registry and every tenant's catalog
 from the data directory into the empty PostgreSQL database the
@@ -407,7 +407,7 @@ kept version's bytes before it gives the database the bucket prefix's
 claim, and a run that stops before then leaves the data directory in
 charge (see
 [move the data directory's catalogs into PostgreSQL](@/docs/postgres-catalog.md#move-the-data-directory-s-catalogs-into-postgresql)).
-`catalog move --to local` (from 0.6.2) moves them back, from the database into a data
+`catalog move --to local` (since 0.6.2) moves them back, from the database into a data
 directory that holds no catalogs and no claim file, under the same
 configuration, and gives the data directory the bucket prefix: then remove
 the `[catalog]` tables. `--dry-run` runs its refusals only and writes
@@ -575,7 +575,7 @@ be used, or when standard input or standard output is not a terminal
 |---|---|---|
 | `fleet inventory --hosts <file> [--json] [--allow-loopback] [--tls-days <n>] [--purge-days <n>]` | a line for each server, a line for each archive of two or more, and a line for each finding; with `--json`, one object `{"servers", "archives", "findings"}` | yes |
 
-From 0.6.2, in a build with the cargo feature `fleet` (the release
+Since 0.6.2, in a build with the cargo feature `fleet` (the release
 binaries have it; another build exits 1 with
 `this build has no fleet support`). It reads
 [`GET /admin/inventory`](@/docs/http-api.md#inventory) from every server
