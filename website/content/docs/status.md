@@ -789,6 +789,12 @@ release holds yet. Release 0.6.2 does not have this; it is from 0.6.3:
   `Retry-After`, and nothing is stored; and the server's own scans of a
   large tenant let requests in between. See
   [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons).
+- **Objects read from either place** (from 0.6.3): an object file is read
+  and removed in its tenant's `objects/` or in the directory below it named
+  by its id's first two digits. This release writes the first place only; a
+  later one can write the second and still go back to this one. A directory
+  that takes no more files is answered 507 `directory-full`. See
+  [directory full](@/docs/troubleshooting.md#directory-full).
 
 ## Being built
 

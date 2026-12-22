@@ -86,7 +86,9 @@ impl Store {
                         Some(_) => return Err(StoreError::Damaged),
                     }
                 }
-                Err(Unread::Object(e @ ObjectError::Io(_))) => return Err(read_failed(e)),
+                Err(Unread::Object(e @ (ObjectError::Io(_) | ObjectError::DirectoryFull(_)))) => {
+                    return Err(read_failed(e));
+                }
             }
         }
     }

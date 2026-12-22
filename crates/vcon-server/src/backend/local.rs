@@ -5,6 +5,7 @@
 //! to a temporary name, synced, renamed to its version id and its directory
 //! synced.
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1767,16 +1768,72 @@ impl LocalTx<'_> {
     }
 }
 
-/// A tenant's object files in one directory.
+/// A tenant's object files. This build writes each into the tenant's
+/// `objects/` itself, and reads and removes one there or in the directory
+/// below it named by the first two digits of its version id
+/// (`objects/ab/ab…`), where a later release writes it: a directory of ext4
+/// takes a bounded number of names. So a data directory that release wrote
+/// can go back to this one.
 pub struct LocalObjects {
     dir: PathBuf,
     fs: Arc<dyn Fs>,
+    /// The directories below `dir` that removals changed since `sync`.
+    changed: Mutex<BTreeSet<PathBuf>>,
 }
 
 impl LocalObjects {
     pub fn new(dir: PathBuf, fs: Arc<dyn Fs>) -> LocalObjects {
-        LocalObjects { dir, fs }
+        LocalObjects {
+            dir,
+            fs,
+            changed: Mutex::new(BTreeSet::new()),
+        }
     }
+
+    /// The directory below `dir` that `name`, a version id with or without
+    /// `.tmp`, may be in.
+    fn below(&self, name: &str) -> Option<PathBuf> {
+        VersionId::parse(name.strip_suffix(".tmp").unwrap_or(name))?;
+        Some(self.dir.join(&name[..2]))
+    }
+
+    /// Removes `name` from the place it is in; `NotFound` when it is in
+    /// neither. A second copy, which only a restore over newer files can
+    /// leave, is then named by no row, and the next recovery removes it.
+    fn remove_file(&self, name: &str) -> std::io::Result<()> {
+        let here = self.fs.remove(&self.dir.join(name));
+        if !here.as_ref().is_err_and(absent) {
+            return here;
+        }
+        let Some(below) = self.below(name) else {
+            return here;
+        };
+        match self.fs.remove(&below.join(name)) {
+            Ok(()) => {
+                self.changed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(below);
+                Ok(())
+            }
+            Err(e) if absent(&e) => here,
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Whether an error says there is no such file: no name, or no directory to
+/// hold it.
+fn absent(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// Whether `name` names a directory of [`LocalObjects::below`].
+fn is_prefix(name: &str) -> bool {
+    name.len() == 2 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn object_error(e: std::io::Error) -> ObjectError {
@@ -1803,38 +1860,87 @@ impl Objects for LocalObjects {
             // Best effort: start-up recovery removes any file left over.
             let _ = self.fs.remove(&tmp);
             let _ = self.fs.remove(&file);
-            return Err(ObjectError::Io(e));
+            let bytes = u64::try_from(blob.len()).unwrap_or(u64::MAX);
+            let full = e.raw_os_error() == Some(libc::ENOSPC)
+                && self.fs.has_room(&self.dir, bytes).unwrap_or(false);
+            return Err(if full {
+                ObjectError::DirectoryFull(e)
+            } else {
+                ObjectError::Io(e)
+            });
         }
         Ok(())
     }
 
     fn get(&self, version: VersionId) -> Result<Vec<u8>, ObjectError> {
-        self.fs
-            .read(&self.dir.join(version.to_string()))
-            .map_err(object_error)
+        let name = version.to_string();
+        match self.fs.read(&self.dir.join(&name)) {
+            Err(e) if absent(&e) => match self.fs.read(&self.dir.join(&name[..2]).join(&name)) {
+                Err(e) if absent(&e) => Err(ObjectError::Missing),
+                read => read.map_err(object_error),
+            },
+            read => read.map_err(object_error),
+        }
     }
 
     fn remove(&self, version: VersionId) -> Result<(), ObjectError> {
-        self.fs
-            .remove(&self.dir.join(version.to_string()))
-            .map_err(object_error)
+        self.remove_file(&version.to_string()).map_err(object_error)
     }
 
+    /// A version's object is named by its id alone, wherever it is; one in
+    /// both places, once. A name that is in the wrong directory, or that is
+    /// no version's, is given with its directory: no read finds it, so it is
+    /// not ours.
     fn list(&self) -> Result<Vec<String>, ObjectError> {
-        Ok(self
-            .fs
-            .list(&self.dir)
-            .map_err(object_error)?
-            .into_iter()
-            .filter_map(|name| name.into_string().ok())
-            .collect())
+        let read = |dir: &Path| {
+            Ok(self
+                .fs
+                .list(dir)?
+                .into_iter()
+                .filter_map(|name| name.into_string().ok())
+                .collect::<Vec<_>>())
+        };
+        let mut names = read(&self.dir).map_err(object_error)?;
+        let prefixes: Vec<String> = names.iter().filter(|n| is_prefix(n)).cloned().collect();
+        for prefix in &prefixes {
+            let below = self.dir.join(prefix);
+            match read(&below) {
+                Ok(found) => {
+                    names.retain(|name| name != prefix);
+                    names.extend(found.into_iter().map(|name| {
+                        if self.below(&name).as_ref() == Some(&below) {
+                            name
+                        } else {
+                            format!("{prefix}/{name}")
+                        }
+                    }));
+                }
+                // A file with such a name, or one removed since.
+                Err(e) if absent(&e) => {}
+                Err(e) => return Err(object_error(e)),
+            }
+        }
+        if !prefixes.is_empty() {
+            names.sort_unstable();
+            names.dedup();
+        }
+        Ok(names)
     }
 
     fn remove_name(&self, name: &str) -> Result<(), ObjectError> {
-        self.fs.remove(&self.dir.join(name)).map_err(object_error)
+        self.remove_file(name).map_err(object_error)
     }
 
     fn sync(&self) -> Result<(), ObjectError> {
+        let changed = std::mem::take(
+            &mut *self
+                .changed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for below in &changed {
+            self.fs.sync_dir(below).map_err(ObjectError::Io)?;
+        }
         self.fs.sync_dir(&self.dir).map_err(ObjectError::Io)
     }
 }
@@ -3799,7 +3905,7 @@ mod tests {
                 ObjectError::Io(e) => {
                     assert_eq!(e.raw_os_error(), Some(errno), "errno {errno} is kept");
                 }
-                ObjectError::Missing => panic!("errno {errno} is not a missing object"),
+                other => panic!("errno {errno} is a failure of the storage: {other:?}"),
             }
         }
     }
@@ -3824,7 +3930,7 @@ mod tests {
                     "the system's error: {e}"
                 );
             }
-            Err(ObjectError::Missing) => panic!("a file that is there is not missing"),
+            Err(e) => panic!("a file that is there is not missing: {e}"),
             Ok(_) => panic!("read a file without permission: is the test run as root?"),
         }
         assert_eq!(

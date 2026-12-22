@@ -678,6 +678,9 @@ pub enum ObjectError {
     Missing,
     /// The storage failed; the error says how.
     Io(std::io::Error),
+    /// A write failed as on a full disk, and the disk has room: the
+    /// tenant's directory takes no more names.
+    DirectoryFull(std::io::Error),
 }
 
 impl std::fmt::Display for ObjectError {
@@ -685,6 +688,9 @@ impl std::fmt::Display for ObjectError {
         match self {
             ObjectError::Missing => f.write_str("no object has the name"),
             ObjectError::Io(e) => write!(f, "the object storage failed: {e}"),
+            ObjectError::DirectoryFull(e) => {
+                write!(f, "the directory of the objects takes no more files: {e}")
+            }
         }
     }
 }
@@ -693,7 +699,7 @@ impl std::error::Error for ObjectError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ObjectError::Missing => None,
-            ObjectError::Io(e) => Some(e),
+            ObjectError::Io(e) | ObjectError::DirectoryFull(e) => Some(e),
         }
     }
 }

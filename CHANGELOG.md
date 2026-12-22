@@ -13,6 +13,16 @@ All notable changes to this project are recorded here. The format follows
     `log.catalog_holds = true`, totals by job and class each minute.
   - Limit: Catalogs in the data directory only.
   - Docs: [Logs](https://vcon-server.com/docs/operations/#logs)
+- **A directory that takes no more files is named as such.**
+  - Effect: A write it refuses is answered 507 `directory-full`, not 500,
+    logged with its reason, and leaves nothing.
+  - Do: See the page for the ways out; ext4 without `large_dir` has the
+    limit.
+  - Docs: [Directory full](https://vcon-server.com/docs/troubleshooting/)
+- **Object files are read below their first two digits too.**
+  - Effect: A file at `objects/ab/<version id>` is read, checked, backed up
+    and removed as one in `objects/`; new files still go there.
+  - Docs: [Files](https://vcon-server.com/docs/operations/)
 
 ### Changed
 
