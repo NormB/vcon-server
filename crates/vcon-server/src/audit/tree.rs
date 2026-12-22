@@ -86,10 +86,10 @@ pub trait TreeTx {
     fn end(&mut self) -> Result<u64, AuditError>;
     /// The leaves at place `from` and after, by place.
     fn leaves(&mut self, from: u64) -> Result<Vec<Hash>, AuditError>;
-    /// At most `limit` open counted records of the tree whose time is at
-    /// or before `until` (a minute's start, as a count writes it), oldest
-    /// place first.
-    fn open_counts(&mut self, until: &str, limit: u32) -> Result<Vec<Open>, AuditError>;
+    /// At most `limit` open counted records of the tree at place `from` or
+    /// after whose time is at or before `until` (a minute's start, as a
+    /// count writes it), oldest place first.
+    fn open_counts(&mut self, from: u64, until: &str, limit: u32) -> Result<Vec<Open>, AuditError>;
     /// Appends a record at the log's next place, as every record is.
     fn append(&mut self, record: &chain::Record<'_>) -> Result<(), AuditError>;
     /// The key with the largest ordinal, if the log has one.
@@ -114,6 +114,8 @@ pub struct Plan {
     pub close_after: Duration,
     /// The most records closed at once.
     pub close_limit: u32,
+    /// As [`Job::open_from`].
+    pub open_from: u64,
 }
 
 /// What every checkpoint of a tick is made with; a log's transaction
@@ -123,6 +125,10 @@ pub struct Job {
     pub deployment: [u8; 16],
     pub close_after: Duration,
     pub close_limit: u32,
+    /// A place of the log before which every counted record is closed; 0
+    /// when it is not known. A record is counted from the start or never,
+    /// and a close is never undone, so it stays true.
+    pub open_from: u64,
 }
 
 impl Job {
@@ -134,6 +140,7 @@ impl Job {
             now,
             close_after: self.close_after,
             close_limit: self.close_limit,
+            open_from: self.open_from,
         }
     }
 }
@@ -185,7 +192,7 @@ pub fn checkpoint(
         })
         .transpose()?;
     let covered = newest.as_ref().map_or(0, |stored| stored.n);
-    let due = tx.open_counts(&due_until(plan), plan.close_limit)?;
+    let due = tx.open_counts(plan.open_from, &due_until(plan), plan.close_limit)?;
     let end = tx.end()?;
     if end < covered {
         return Err(AuditError::Database(format!(

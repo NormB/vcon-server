@@ -53,6 +53,8 @@ impl Tenants {
             deployment,
             close_after,
             close_limit: CLOSE_LIMIT,
+            // Each Store says its own (Store::checkpoint).
+            open_from: 0,
         };
         let previous = self
             .registry

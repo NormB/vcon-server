@@ -478,7 +478,7 @@ impl TreeTx for PgTree<'_, '_> {
             .collect()
     }
 
-    fn open_counts(&mut self, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
+    fn open_counts(&mut self, from: u64, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
         let table = self.0.audit_table();
         let same_tenant = if table.by_tenant {
             "AND c.tenant = a.tenant"
@@ -490,12 +490,16 @@ impl TreeTx for PgTree<'_, '_> {
             .tree_rows(
                 &format!(
                     "SELECT a.n, a.at, a.count FROM {t} a \
-                     WHERE a.counted AND a.n IS NOT NULL AND a.at <= $1 {{and}} \
+                     WHERE a.counted AND a.n >= $3 AND a.at <= $1 {{and}} \
                      AND NOT EXISTS (SELECT 1 FROM {t} c WHERE c.closes = a.n {same_tenant}) \
                      ORDER BY a.n LIMIT $2",
                     t = table.sql
                 ),
-                &[(&until, Type::TEXT), (&limit, Type::INT8)],
+                &[
+                    (&until, Type::TEXT),
+                    (&limit, Type::INT8),
+                    (&signed(from)?, Type::INT8),
+                ],
             )?
             .iter()
             .map(|row| {

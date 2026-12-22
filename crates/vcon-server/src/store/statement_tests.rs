@@ -243,7 +243,7 @@ fn the_lists_of_versions_and_files_keep_their_statements() {
             "one live version"
         );
         assert_eq!(
-            tx.hidden_versions(None).expect("hidden").len(),
+            tx.hidden_part(None).expect("hidden").rows.len(),
             1,
             "the replaced version"
         );
@@ -267,7 +267,7 @@ fn the_lists_of_versions_and_files_keep_their_statements() {
     let after_one = prepared(&f.store.conn());
     for sql in [
         "SELECT current FROM vcon WHERE current IS NOT NULL AND deleted_at IS NULL",
-        "SELECT version FROM version WHERE hidden_at IS NOT NULL",
+        "SELECT rowid, CASE WHEN hidden_at IS NOT NULL THEN version END FROM version",
         "SELECT file_id FROM parquet_file ORDER BY file_id",
         "SELECT file_id FROM purge_pending ORDER BY file_id",
         "SELECT file_id FROM parquet_file WHERE unnamed_at IS NOT NULL",

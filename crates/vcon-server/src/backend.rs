@@ -255,6 +255,33 @@ pub enum Checkpointed {
     Busy,
 }
 
+/// How many rows of a local catalog one [`Part`] reads. A tenant's requests
+/// wait while a part is read, a few milliseconds, and get their turn before
+/// the next.
+pub const PART_ROWS: i64 = 4096;
+
+/// A part of a scan over every row of a table. A scan in one transaction
+/// would hold a local catalog's one connection for as long as it takes,
+/// which grows with the tenant, and every request of the tenant would wait.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part<T> {
+    pub rows: Vec<T>,
+    /// What to read the next part after; None when this was the last.
+    pub next: Option<i64>,
+}
+
+/// What a part of a log held ([`CatalogTx::look_for_open_count`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Looked {
+    /// The first counted record that no close names is at this place, or
+    /// may be.
+    Open(u64),
+    /// There is none before this place, where the next part begins.
+    More(u64),
+    /// There is none in the log, whose next record takes this place.
+    End(u64),
+}
+
 /// One tenant's catalog.
 pub trait Catalog: Send + Sync {
     /// A transaction that writes: one at a time per tenant, so a tenant's
@@ -315,6 +342,9 @@ pub trait Catalog: Send + Sync {
     fn on_checkpoint_wait(&self, busy: std::sync::mpsc::Sender<()>);
     #[cfg(test)]
     fn local_conn(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection>;
+    /// For tests: a local catalog's holds are timed in `holds` from now on.
+    #[cfg(test)]
+    fn time_in(&mut self, _holds: &'static crate::holds::Holds) {}
     /// For tests: returns once `n` threads wait for a sync of the local
     /// catalog's WAL (panics after 20 s); a catalog with no such sync
     /// returns at once.
@@ -451,8 +481,19 @@ pub trait CatalogTx {
     /// The versions whose row names a pack file.
     fn count_packed(&mut self) -> Result<u64, StoreError>;
     fn count_held(&mut self) -> Result<u64, StoreError>;
-    /// The hidden versions, of one uuid or of all.
-    fn hidden_versions(&mut self, uuid: Option<Uuid>) -> Result<Vec<VersionId>, StoreError>;
+    /// The version rows after `after`, a [`Part`] of them, each with its
+    /// place as [`CatalogTx::places`] gives it. Rows that were there before
+    /// the first part was read, and still are, are each in one part.
+    #[expect(clippy::type_complexity, reason = "one result per version")]
+    fn places_part(
+        &mut self,
+        after: Option<i64>,
+    ) -> Result<Part<(VersionId, Result<Option<Packed>, StoreError>)>, StoreError>;
+    /// The hidden versions of `uuid`.
+    fn hidden_versions(&mut self, uuid: Uuid) -> Result<Vec<VersionId>, StoreError>;
+    /// The hidden ones of the version rows after `after`, read in parts as
+    /// [`CatalogTx::places_part`] reads them.
+    fn hidden_part(&mut self, after: Option<i64>) -> Result<Part<VersionId>, StoreError>;
     /// A hidden version with its uuid's hold and deletion; None if it is
     /// gone or not hidden.
     fn hidden_row(&mut self, version: VersionId) -> Result<Option<HiddenRow>, StoreError>;
@@ -571,6 +612,9 @@ pub trait CatalogTx {
         now: OffsetDateTime,
         times: u64,
     ) -> Result<(), AuditError>;
+    /// Looks through the log's records from place `from`, a part of them,
+    /// for a counted record that no close names.
+    fn look_for_open_count(&mut self, from: u64) -> Result<Looked, AuditError>;
     /// Makes a checkpoint of the log at `now` (`audit::tree::checkpoint`);
     /// the transaction is to be committed when one was made.
     fn checkpoint(

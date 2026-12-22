@@ -13,6 +13,7 @@ use super::{Store, StoreError, commit, io};
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::{Checkpointed, ObjectError, UsageChange};
 use crate::clock::{from_nanos, nanos};
+use crate::holds;
 use crate::ids::VersionId;
 use crate::retention::Retention;
 
@@ -113,14 +114,17 @@ impl Store {
     }
 
     /// Purges, as `purge_due` does, the hidden versions that are due, with
-    /// `who` as the actor of each record; with `uuid`, only that uuid's.
+    /// `who` as the actor of each record; with `uuid`, only that uuid's. A
+    /// request runs it after its change is committed (`holds::finishing`).
     pub(super) fn purge_hidden(
         &self,
         who: Actor,
         retention: Retention,
         uuid: Option<Uuid>,
     ) -> Result<PurgeReport, StoreError> {
-        self.purge_hidden_until(who, retention, uuid, &Between::new(&between::never))
+        holds::finishing(|| {
+            self.purge_hidden_until(who, retention, uuid, &Between::new(&between::never))
+        })
     }
 
     /// `purge_hidden`, ending between two items once `between` says so.
@@ -131,7 +135,10 @@ impl Store {
         uuid: Option<Uuid>,
         between: &Between<'_>,
     ) -> Result<PurgeReport, StoreError> {
-        let hidden = self.read(|tx| tx.hidden_versions(uuid))?;
+        let hidden = match uuid {
+            Some(uuid) => self.read(|tx| tx.hidden_versions(uuid))?,
+            None => self.hidden(between)?,
+        };
         // A restore, hold or read may commit here, between the listing and
         // each version's own transaction, which checks the rule again.
         self.pause();
@@ -152,6 +159,22 @@ impl Store {
             self.checkpoint_after_purge(between)?;
         }
         Ok(report)
+    }
+
+    /// Every hidden version, read a part of the catalog at a time so the
+    /// tenant's requests go on; those found so far once `between` says to
+    /// stop.
+    fn hidden(&self, between: &Between<'_>) -> Result<Vec<VersionId>, StoreError> {
+        let mut hidden = Vec::new();
+        let mut after = None;
+        loop {
+            let part = self.read(|tx| tx.hidden_part(after))?;
+            hidden.extend(part.rows);
+            after = part.next;
+            if after.is_none() || between.now() {
+                return Ok(hidden);
+            }
+        }
     }
 
     /// The checkpoint after a purge (`Catalog::after_purge`), asking

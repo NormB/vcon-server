@@ -35,6 +35,7 @@ mod on_a_server {
         deployment: [0x5e; 16],
         close_after: Duration::from_secs(120),
         close_limit: CLOSE_LIMIT,
+        open_from: 0,
     };
 
     const BATCH: i64 = 1_000;

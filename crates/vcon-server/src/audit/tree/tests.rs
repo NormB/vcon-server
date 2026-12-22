@@ -184,7 +184,7 @@ impl TreeTx for Fake {
         Ok(leaves.into_iter().map(|(_, leaf)| leaf).collect())
     }
 
-    fn open_counts(&mut self, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
+    fn open_counts(&mut self, from: u64, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
         self.check("open_counts")?;
         let closed: Vec<u64> = self.rows.iter().filter_map(|l| l.closes).collect();
         let mut open: Vec<Open> = self
@@ -192,7 +192,7 @@ impl TreeTx for Fake {
             .iter()
             .filter(|l| l.counted && l.at.as_str() <= until)
             .filter_map(|l| Some((l.n?, l)))
-            .filter(|(n, _)| !closed.contains(n))
+            .filter(|(n, _)| *n >= from && !closed.contains(n))
             .map(|(n, l)| Open {
                 n,
                 at: l.at.clone(),
@@ -279,6 +279,7 @@ fn plan(now: OffsetDateTime) -> Plan {
         now,
         close_after: Duration::from_secs(120),
         close_limit: CLOSE_LIMIT,
+        open_from: 0,
     }
 }
 

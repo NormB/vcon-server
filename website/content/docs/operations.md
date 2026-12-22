@@ -226,6 +226,15 @@ held for a second or longer is logged when it is let go:
 - `held_ms` is the whole hold, `commit_ms` the part of it in COMMIT, and
   `waited_ms` how long this work itself waited for the connection.
 
+No request waits for ever. One that has not got its tenant's catalog 30
+seconds after the server began to work on it is answered 503
+[`unavailable`](@/problems/unavailable.md) with `Retry-After: 10`, and
+nothing is stored; the client sends it again. The 30 seconds bound the wait
+for other work, not the disk: a disk that does not answer still holds the
+request that writes to it. The server's own work over a whole tenant (the
+recovery and the purge of each sweep, and the look for counted audit records
+to close) reads 4,096 rows at a time and lets requests in between.
+
 To see where the time goes when no hold is that long, set
 `log.catalog_holds = true` and restart the server. Once a minute it then
 logs one line for each job and class that took any time, over all tenants:

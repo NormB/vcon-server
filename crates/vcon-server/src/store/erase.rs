@@ -18,9 +18,9 @@ use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::{NewVersion, ObjectError, UsageChange};
 use crate::clock::nanos;
-use crate::envelope;
 use crate::erasure::{self, Refusal, Request};
 use crate::limits::Quota;
+use crate::{envelope, holds};
 
 /// The parts of a vCon that a request would erase and that are shared
 /// with another party: the request is refused unless it allows them.
@@ -534,8 +534,10 @@ impl Store {
                 Err(e) => return Err(io(e).into()),
             }
         }
-        self.finish_purges_until(&Between::new(&between::never))?;
-        self.checkpoint_after_purge(&Between::new(&between::never))?;
+        holds::finishing(|| {
+            self.finish_purges_until(&Between::new(&between::never))?;
+            self.checkpoint_after_purge(&Between::new(&between::never))
+        })?;
         Ok(report(version, gone.len() as u64))
     }
 

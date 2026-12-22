@@ -14,6 +14,24 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Catalogs in the data directory only.
   - Docs: [Logs](https://vcon-server.com/docs/operations/#logs)
 
+### Changed
+
+- **A request waits at most 30 seconds for its tenant's catalog.**
+  - Effect: Then it is answered 503 `unavailable` with `Retry-After: 10`,
+    and nothing is stored; before, it waited without end.
+  - Do: Have clients send such a request again after that many seconds.
+  - Limit: Catalogs in the data directory only; a disk that does not answer
+    still holds a write.
+  - Docs: [unavailable](https://vcon-server.com/problems/unavailable/)
+
+### Fixed
+
+- **A purge sweep no longer stops a large tenant's requests.**
+  - Effect: Each sweep's recovery and purge, and the audit checkpoint,
+    read the catalog 4,096 rows at a time and let requests in between.
+  - Limit: Catalogs in the data directory only.
+  - Docs: [Scale numbers](https://vcon-server.com/docs/scale/)
+
 ## [0.6.2] - 2026-12-22
 
 ### Added

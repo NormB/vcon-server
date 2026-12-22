@@ -2228,12 +2228,12 @@ pub(super) mod on_a_server {
         );
         assert_eq!(tx.count_held(), Ok(1), "one vCon held");
         assert_eq!(
-            tx.hidden_versions(Some(a_uuid(1))),
+            tx.hidden_versions(a_uuid(1)),
             Ok(vec![version]),
             "the version is hidden"
         );
         assert_eq!(
-            tx.hidden_versions(Some(a_uuid(2))),
+            tx.hidden_versions(a_uuid(2)),
             Ok(vec![]),
             "none for another uuid"
         );

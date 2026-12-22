@@ -10,10 +10,13 @@
 //! wrote an object file or synced a WAL. Lines hold counts and times only,
 //! never a tenant. With the setting off, a hold costs three readings of the
 //! monotonic clock and a comparison.
+//!
+//! A request does not wait for a held connection for ever: after
+//! [`PATIENCE`] it is refused, with nothing done.
 
 use std::cell::Cell as Local;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// A hold this long is logged when it ends.
@@ -99,8 +102,98 @@ impl Class {
     }
 }
 
+/// How long a request waits for its tenant's catalog, from when its work
+/// was given out: below the 60 seconds and more that HTTP clients and
+/// proxies wait by default, and above what other work may hold a catalog.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The seconds a request that waited so long in vain is told to wait before
+/// it is sent again (`Retry-After`).
+pub(crate) const RETRY_AFTER: u64 = 10;
+
 thread_local! {
     static BY: Local<By> = const { Local::new(By::Request) };
+    static UNTIL: Local<Option<Instant>> = const { Local::new(None) };
+}
+
+/// Runs `work`, which waits for a tenant's catalog until `until` at the
+/// latest and is then refused (`StoreError::Busy`). Work outside this, a
+/// job's or a command's, waits for as long as it takes.
+pub(crate) fn waiting_until<T>(until: Instant, work: impl FnOnce() -> T) -> T {
+    limited(Some(until), work)
+}
+
+/// Runs `work`, the rest of a request whose change is committed, which
+/// waits for the catalog for as long as it takes: refused now, the request
+/// would answer that nothing was done.
+pub(crate) fn finishing<T>(work: impl FnOnce() -> T) -> T {
+    limited(None, work)
+}
+
+fn limited<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    /// Puts the thread's limit back, on a panic too.
+    struct Back(Option<Instant>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            UNTIL.set(self.0);
+        }
+    }
+    let _back = Back(UNTIL.replace(until));
+    work()
+}
+
+/// This thread's limit, for tests.
+#[cfg(test)]
+pub(crate) fn limit() -> Option<Instant> {
+    UNTIL.get()
+}
+
+/// The turn at a catalog's connection: one holder at a time, and a wait
+/// for it that can end.
+#[derive(Default)]
+pub(crate) struct Turn {
+    taken: Mutex<bool>,
+    free: Condvar,
+}
+
+/// A turn held, given back when dropped.
+pub(crate) struct Turned<'a>(&'a Turn);
+
+impl Turn {
+    /// The turn, once it is free; None when this thread's limit
+    /// ([`waiting_until`]) passes first.
+    pub(crate) fn take(&self) -> Option<Turned<'_>> {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        while *taken {
+            taken = match UNTIL.get() {
+                None => self
+                    .free
+                    .wait(taken)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(until) => {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        // The wake this thread may have taken goes on.
+                        self.free.notify_one();
+                        return None;
+                    }
+                    self.free
+                        .wait_timeout(taken, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
+        }
+        *taken = true;
+        Some(Turned(self))
+    }
+}
+
+impl Drop for Turned<'_> {
+    fn drop(&mut self) {
+        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        self.0.free.notify_one();
+    }
 }
 
 /// The job a thread works for, until dropped; then the one before it.
@@ -208,6 +301,15 @@ impl Holds {
         self.add(BY.get(), class, began.elapsed(), Duration::ZERO);
         self.log_if_due();
         done
+    }
+
+    /// How many times `by` worked in `class` since the totals began, for
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn times(&self, by: By, class: Class) -> u64 {
+        self.totals[by as usize][class as usize]
+            .times
+            .load(Ordering::Relaxed)
     }
 
     fn add(&self, by: By, class: Class, took: Duration, waited: Duration) {
@@ -396,12 +498,46 @@ pub(crate) mod tests {
         let ((), text) = logged(|| drop(holds.got(Class::Read, Instant::now())));
         assert_eq!(text, "", "no line before the time");
         assert_eq!(
-            holds.totals[By::Request as usize][Class::Read as usize]
-                .times
-                .load(Ordering::Relaxed),
+            holds.times(By::Request, Class::Read),
             1,
             "and the hold is kept for it"
         );
+    }
+
+    #[test]
+    fn a_turn_is_refused_once_the_limit_passes_and_given_after() {
+        let turn = Turn::default();
+        let held = turn.take().expect("free");
+        std::thread::scope(|t| {
+            let refused = t.spawn(|| {
+                let until = Instant::now() + Duration::from_millis(30);
+                waiting_until(until, || turn.take().is_none() && Instant::now() >= until)
+            });
+            assert!(
+                refused.join().expect("ends"),
+                "refused, and not before its limit"
+            );
+        });
+        drop(held);
+        let past = Instant::now();
+        assert!(
+            waiting_until(past, || turn.take().is_some()),
+            "a free turn is given whatever the limit"
+        );
+        assert_eq!(UNTIL.get(), None, "the thread's limit is put back");
+    }
+
+    #[test]
+    fn a_turn_without_a_limit_waits_until_it_is_free() {
+        let turn = Turn::default();
+        let held = turn.take().expect("free");
+        std::thread::scope(|t| {
+            let waiting = t.spawn(|| turn.take().is_some());
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(!waiting.is_finished(), "it waits while the turn is held");
+            drop(held);
+            assert!(waiting.join().expect("ends"), "and gets it");
+        });
     }
 
     #[test]

@@ -13,6 +13,7 @@ use super::checkpoint::Signer;
 use super::lines::Line;
 use super::server::{StoredServer, covered_bytes, covered_from};
 use super::tree::{Job, Open, Outcome, Plan, PublicKey, Stored, StoredKey, TreeTx};
+use crate::backend::Looked;
 use crate::catalog::Cached;
 
 /// The checkpoint of `log`, the log `tx` holds, at `now`, with a new key's
@@ -40,6 +41,34 @@ pub fn checkpoint_with(
         plan,
         seed,
     )
+}
+
+/// Looks through the `rows` records from place `from` for a counted one
+/// that no close names.
+pub(crate) fn look_for_open_count(
+    log: &Connection,
+    from: u64,
+    rows: i64,
+) -> Result<Looked, AuditError> {
+    let mut found = log.prepare_cached(
+        "SELECT n, counted = 1 AND NOT EXISTS (SELECT 1 FROM audit c WHERE c.closes = audit.n)
+         FROM audit WHERE n >= ?1 ORDER BY n LIMIT ?2",
+    )?;
+    let mut found = found.query([signed(from)?, rows])?;
+    let (mut next, mut read) = (from, 0);
+    while let Some(row) = found.next()? {
+        let n = unsigned(row.get(0)?)?;
+        if row.get(1)? {
+            return Ok(Looked::Open(n));
+        }
+        next = n + 1;
+        read += 1;
+    }
+    Ok(if read == rows {
+        Looked::More(next)
+    } else {
+        Looked::End(next)
+    })
 }
 
 /// The checkpoints that cover more than `after` records, by n.
@@ -335,14 +364,14 @@ impl TreeTx for Local<'_> {
         Ok(out)
     }
 
-    fn open_counts(&mut self, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
+    fn open_counts(&mut self, from: u64, until: &str, limit: u32) -> Result<Vec<Open>, AuditError> {
         let mut rows = self.conn.prepare_cached(
             "SELECT n, at, count FROM audit
-             WHERE counted = 1 AND n IS NOT NULL AND at <= ?1
+             WHERE n >= ?3 AND counted = 1 AND at <= ?1
                AND NOT EXISTS (SELECT 1 FROM audit c WHERE c.closes = audit.n)
              ORDER BY n LIMIT ?2",
         )?;
-        let mut rows = rows.query(params![until, limit])?;
+        let mut rows = rows.query(params![until, limit, signed(from)?])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(Open {

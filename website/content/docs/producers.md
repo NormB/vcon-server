@@ -108,7 +108,7 @@ The OpenAPI description gives the body as the `Warnings` schema, and
 | `401` [`key-expired`](@/problems/key-expired.md) | the key is past its `expires_at` | give the producer a new key; an expired key is never taken again |
 | `429` [`rate-limited`](@/problems/rate-limited.md) | the key's or the tenant's request rate is spent; nothing ran | wait the `Retry-After` seconds (or `retry_after_ms` in the body), then send again |
 | `507` [`quota-exceeded`](@/problems/quota-exceeded.md) | the store would take the tenant past its storage quota; nothing was kept | stop sending; the tenant's administrator or an operator frees space or raises the quota |
-| `503` [`unavailable`](@/problems/unavailable.md) | the server cannot read what the request needs now, or the tenant is being removed | retry with backoff; a key of a removed tenant soon answers `401` |
+| `503` [`unavailable`](@/problems/unavailable.md) | the server cannot read what the request needs now, the tenant's catalog was busy for 30 seconds (from 0.6.3, with `Retry-After`), or the tenant is being removed | retry with backoff; a key of a removed tenant soon answers `401` |
 | `408` [`timeout`](@/problems/timeout.md), other `503`s, connection errors | the request may not have been carried out | retry with backoff: a retry of the same bytes is safe |
 
 Because the same bytes answer `200`, a producer can retry any request whose
