@@ -1882,7 +1882,9 @@ comment.
 The release binaries do not take their glibc from the runner: the build
 job of `release.yml` runs in an AlmaLinux 9 container pinned by digest
 (glibc 2.34, the floor in `GLIBC_FLOOR`), and `scripts/check_glibc.py`
-checks each binary against that floor. The runner image decides which
+checks each binary against that floor. `scripts/check_build_paths.py`
+fails when a binary names a directory of the build machine, below `/tmp`,
+`/home`, `/root` or the runner's own. The runner image decides which
 tools the other jobs find: apt packages, Docker, Node, Python.
 
 To move to a newer image:

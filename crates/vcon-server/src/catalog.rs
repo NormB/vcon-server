@@ -439,8 +439,35 @@ pub const PAGE_CACHE_SLOTS: usize = 256;
 /// The catalogs' page: SQLCipher's default page size, which they keep.
 const CATALOG_PAGE: usize = 4096;
 
+// libcrypto, which SQLCipher links; openssl-sys binds neither of these.
+unsafe extern "C" {
+    fn OPENSSL_init_crypto(opts: u64, settings: *const std::ffi::c_void) -> c_int;
+}
+const OPENSSL_INIT_NO_LOAD_CONFIG: u64 = 0x80;
+
+/// Keeps the host's OpenSSL configuration out of this process: OpenSSL
+/// otherwise reads `openssl.cnf`, or the file `OPENSSL_CONF` names, at its
+/// first use, and loads the providers it lists. Before every use of
+/// SQLCipher, since OpenSSL decides this once; after the first it only
+/// reads a flag. Whether it worked.
+fn ignore_openssl_config() -> bool {
+    // SAFETY: OpenSSL takes a null `settings`, and the call from any thread.
+    unsafe { OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, std::ptr::null()) == 1 }
+}
+
+/// Opens a connection to the SQLite file at `path`.
+fn connect(path: &Path) -> Result<Connection, CatalogError> {
+    if !ignore_openssl_config() {
+        return Err(CatalogError::Io(std::io::Error::other(
+            "OpenSSL could not be set up",
+        )));
+    }
+    Ok(Connection::open(path)?)
+}
+
 /// SQLite's one-time set-up, done once per process:
 ///
+/// - OpenSSL reads no configuration of the host.
 /// - its page cache: a buffer of [`PAGE_CACHE_SLOTS`] pages it takes pages
 ///   from before malloc. Page-cache growth then grows no malloc arena; it
 ///   moved between the main arena and a secondary one between runs of one
@@ -461,6 +488,9 @@ const CATALOG_PAGE: usize = 4096;
 pub fn initialize() -> Result<(), i32> {
     static DONE: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
     *DONE.get_or_init(|| {
+        if !ignore_openssl_config() {
+            return Err(rusqlite::ffi::SQLITE_ERROR);
+        }
         let mut header: std::ffi::c_int = 0;
         // SAFETY: SQLITE_CONFIG_PCACHE_HDRSZ writes one int through the
         // pointer, which is to a live int; SQLite takes it at any time.
@@ -531,7 +561,7 @@ pub fn open_as(
     } else {
         make_file(path)?;
     }
-    let conn = Connection::open(path)?;
+    let conn = connect(path)?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     // SQLCipher otherwise writes its own error lines to standard error, a
@@ -709,7 +739,7 @@ pub fn backup(source: &Connection, to: &Path, key: &Key) -> Result<(), CatalogEr
     let io = CatalogError::Io;
     make_file(to)?;
     {
-        let mut copy = Connection::open(to)?;
+        let mut copy = connect(to)?;
         copy.pragma_update(None, "cipher_log_level", "NONE")?;
         set_key(&copy, key)?;
         let backup = rusqlite::backup::Backup::new(source, &mut copy)?;

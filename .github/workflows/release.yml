@@ -26,6 +26,7 @@ on:
       - '.github/images/release-build.Dockerfile'
       - '.github/images/smoke-*.Dockerfile'
       - 'scripts/check_glibc.py'
+      - 'scripts/check_build_paths.py'
       - 'scripts/run-clients.sh'
       - '.github/workflows/release.yml'
   workflow_dispatch:
@@ -138,6 +139,8 @@ jobs:
           echo "size: $TARGET $(stat -c %s "$bin") bytes"
       - name: Needs no glibc above the floor
         run: python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$BIN"
+      - name: Names no directory of the build
+        run: python3 -I scripts/check_build_paths.py "$BIN"
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}

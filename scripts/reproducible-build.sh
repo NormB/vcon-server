@@ -38,12 +38,11 @@
 #
 #   1. Panic locations in registry crates name $CARGO_HOME/registry/src.
 #      Remapped for rustc with --remap-path-prefix.
-#   2. The vendored OpenSSL compiles its install directory into libcrypto
-#      as ENGINESDIR and MODULESDIR, and openssl-src puts that directory in
-#      cargo's target directory. They are string constants, which no prefix
-#      map reaches, so the target directory is one fixed path, $TARGET_DIR,
-#      for every build. vcon-server loads no engine or module (openssl-src
-#      builds with no-module), so the path is never used.
+#   2. The vendored OpenSSL compiles its install prefix into libcrypto.
+#      openssl-src before 400.0.3 put it in cargo's target directory, so
+#      the target directory is one fixed path, $TARGET_DIR, for every build.
+#      Now the prefix is fixed too, and scripts/check_build_paths.py holds
+#      each release binary to naming no directory of the build.
 #   3. OpenSSL writes its build date into the library, from
 #      SOURCE_DATE_EPOCH when it is set (util/mkbuildinf.pl), else from the
 #      clock. Set here to the commit's time.
