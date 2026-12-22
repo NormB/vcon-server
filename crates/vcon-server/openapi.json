@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.6.2",
+    "version": "0.6.3",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -214,7 +214,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (since 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -903,7 +903,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (since 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1843,7 +1843,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (from 0.6.3): directory-full; nothing was kept",
+            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (since 0.6.3): directory-full; nothing was kept",
             "content": {
               "application/problem+json": {
                 "schema": {
