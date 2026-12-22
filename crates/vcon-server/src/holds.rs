@@ -314,8 +314,15 @@ pub(crate) mod tests {
     use crate::store::tests::logged;
 
     /// Holds of a test's own, long from `long` and logged each `every`.
+    /// They stay named here, so the leak check of a sanitizer build knows
+    /// they are kept on purpose.
     pub(crate) fn holds(long: Duration, every: Duration) -> &'static Holds {
-        Box::leak(Box::new(Holds::new(long, every)))
+        static KEPT: Mutex<Vec<&'static Holds>> = Mutex::new(Vec::new());
+        let made: &'static Holds = Box::leak(Box::new(Holds::new(long, every)));
+        KEPT.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(made);
+        made
     }
 
     const NEVER: Duration = Duration::from_secs(3600);
