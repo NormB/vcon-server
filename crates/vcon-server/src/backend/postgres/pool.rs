@@ -12,7 +12,7 @@
 //!   under it, as a primary turned standby does.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -20,6 +20,7 @@ use tokio_postgres::Client;
 use tokio_postgres::error::SqlState;
 
 use super::connect::{ConnectError, Connected, Connector, Server};
+use crate::lock_rank::{self, Rank, Ranked};
 
 /// Why no connection was handed out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +58,17 @@ struct Shared {
     slots: Arc<Semaphore>,
     size: u32,
     wait: Duration,
+}
+
+impl Shared {
+    /// The idle connections, locked (lock_rank.rs). A thread that panicked
+    /// holding them left a list that is whole: each change is one push or
+    /// pop.
+    fn idle(&self) -> Ranked<MutexGuard<'_, Vec<Connected>>> {
+        let held = lock_rank::take(Rank::Pool);
+        let idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        Ranked::new(held, idle)
+    }
 }
 
 /// The pool; clones share it.
@@ -132,11 +144,7 @@ impl Pool {
             })?
             .expect("the pool never closes its semaphore");
         let kept = loop {
-            let next = shared
-                .idle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop();
+            let next = shared.idle().pop();
             match next {
                 Some(c) if c.client.is_closed() => {}
                 other => break other,
@@ -176,9 +184,7 @@ impl Pool {
     #[cfg(all(test, feature = "backend-tests"))]
     pub(crate) fn idle_closed(&self) -> usize {
         self.shared
-            .idle
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .idle()
             .iter()
             .filter(|c| c.client.is_closed())
             .count()
@@ -186,11 +192,7 @@ impl Pool {
 
     /// How many connections wait unused.
     pub(crate) fn idle(&self) -> usize {
-        self.shared
-            .idle
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.shared.idle().len()
     }
 }
 
@@ -234,11 +236,7 @@ impl Drop for Lease {
             && self.keep
             && !connected.client.is_closed()
         {
-            self.shared
-                .idle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(connected);
+            self.shared.idle().push(connected);
         }
     }
 }

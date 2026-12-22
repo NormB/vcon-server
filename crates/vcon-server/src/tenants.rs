@@ -1307,6 +1307,9 @@ impl Tenants {
 
     /// `store`, saying why a Store that did not open did not.
     pub fn store_or_why(&self, id: TenantId) -> Result<Arc<Store>, OpenFailure> {
+        // Even a Store open already: a thread that opens one inside a
+        // registry transaction waits on itself when the Store is not.
+        crate::lock_rank::forbid(crate::lock_rank::Rank::Registry, "opening a Store");
         // The Store is opened under this lock, so it is opened once: a
         // second open's recovery could remove a write's temporary file.
         let mut stores = self.stores();
@@ -1431,6 +1434,7 @@ impl Tenants {
     /// make sure no other Store of the tenant is open: `store` holds the
     /// lock, and `remove` has drained the tenant.
     fn open_store(&self, id: TenantId) -> Result<Store, OpenFailure> {
+        crate::lock_rank::forbid(crate::lock_rank::Rank::Registry, "opening a Store");
         let row = self
             .registry
             .snapshot()?

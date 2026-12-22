@@ -28,6 +28,7 @@ use crate::envelope::{self, Key};
 use crate::fs::Fs;
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
 use crate::limits::Usage;
+use crate::lock_rank::{self, Rank, Ranked};
 use crate::store::{OpenError, Store, StoreError};
 use crate::tenants::{OpenStep, RegistryError, TenantError};
 
@@ -244,8 +245,10 @@ impl LocalCatalog {
         })
     }
 
-    fn conn(&self) -> rusqlite::Result<MutexGuard<'_, Connection>> {
-        hold(&self.conn)
+    /// The connection, held as a catalog transaction is (lock_rank.rs).
+    fn conn(&self) -> rusqlite::Result<Ranked<MutexGuard<'_, Connection>>> {
+        let held = lock_rank::take(Rank::Catalog);
+        hold(&self.conn).map(|conn| Ranked::new(held, conn))
     }
 
     fn begin(&self, how: &str) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
@@ -267,7 +270,7 @@ impl LocalCatalog {
 /// A transaction's hold on the tenant's connection, let go before the
 /// transaction waits for a sync.
 enum Held<'a> {
-    On(MutexGuard<'a, Connection>),
+    On(Ranked<MutexGuard<'a, Connection>>),
     Gone,
 }
 
@@ -437,7 +440,7 @@ impl Catalog for LocalCatalog {
 
     #[cfg(test)]
     fn local_conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn().expect("the catalog's connection")
+        hold(&self.conn).expect("the catalog's connection")
     }
 
     #[cfg(test)]
@@ -1870,8 +1873,10 @@ impl LocalRegistry {
         })
     }
 
-    fn conn(&self) -> rusqlite::Result<MutexGuard<'_, Connection>> {
-        hold(&self.conn)
+    /// The connection, held as a registry transaction is (lock_rank.rs).
+    fn conn(&self) -> rusqlite::Result<Ranked<MutexGuard<'_, Connection>>> {
+        let held = lock_rank::take(Rank::Registry);
+        hold(&self.conn).map(|conn| Ranked::new(held, conn))
     }
 
     fn begin(&self, how: &str) -> Result<Box<dyn RegistryTx + '_>, TenantError> {
@@ -1953,7 +1958,7 @@ impl LocalRegistry {
     /// The connection to server.sqlite, for tests that read or break the
     /// registry directly.
     pub(crate) fn local_conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn().expect("server.sqlite's connection")
+        hold(&self.conn).expect("server.sqlite's connection")
     }
 }
 
@@ -2037,7 +2042,7 @@ pub(crate) fn load_moved_tenant(
 /// A transaction on server.sqlite, rolled back when dropped without a
 /// commit.
 struct LocalRegistryTx<'a> {
-    conn: MutexGuard<'a, Connection>,
+    conn: Ranked<MutexGuard<'a, Connection>>,
     open: bool,
     #[cfg(test)]
     fault: &'a Mutex<Option<(usize, CommitError)>>,

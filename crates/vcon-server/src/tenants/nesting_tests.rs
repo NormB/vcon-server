@@ -396,3 +396,57 @@ fn g(&self) {
         "to f's closing brace, not into g"
     );
 }
+
+// The same rule at run time (lock_rank.rs): what the scan cannot follow,
+// a debug build stops where it happens, before it waits.
+
+/// The message `f` panicked with, or None if it returned.
+fn panic_of(f: impl FnOnce()) -> Option<String> {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).err()?;
+    Some(
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default(),
+    )
+}
+
+/// The quotas self-deadlock replayed on server.sqlite: a Store opened
+/// while the thread holds a registry transaction. Unchecked, it waits on
+/// its own connection for good.
+#[cfg(debug_assertions)]
+#[test]
+fn a_store_opened_inside_a_registry_transaction_panics_instead_of_waiting() {
+    let f = super::tests::fixture();
+    let id = f
+        .tenants
+        .create(crate::audit::Actor::Cli, "acme", None)
+        .expect("made");
+    let tx = f.tenants.registry.immediate().expect("a write begins");
+    let message = panic_of(|| drop(f.tenants.store(id))).expect("the open panics");
+    drop(tx);
+    assert!(
+        message.contains("opening a Store while it holds a registry transaction"),
+        "the message names the open and the lock: {message}"
+    );
+    assert!(
+        f.tenants.store(id).is_ok(),
+        "with the transaction ended the Store opens"
+    );
+}
+
+/// A second registry transaction on the thread that holds one: on
+/// server.sqlite it would wait on the connection the first holds.
+#[cfg(debug_assertions)]
+#[test]
+fn a_registry_transaction_inside_another_panics_naming_both() {
+    let f = super::tests::fixture();
+    let tx = f.tenants.registry.snapshot().expect("a read begins");
+    let message = panic_of(|| drop(f.tenants.registry.snapshot())).expect("the second one panics");
+    drop(tx);
+    assert!(
+        message.contains("takes a registry transaction while it holds a registry transaction"),
+        "the message names both: {message}"
+    );
+}
