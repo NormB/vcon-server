@@ -8,6 +8,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use time::OffsetDateTime;
@@ -26,6 +27,7 @@ use crate::clock::{Clock, nanos};
 use crate::consent::Consent;
 use crate::envelope::{self, Key};
 use crate::fs::Fs;
+use crate::holds::{Class, HOLDS, Hold, Holds};
 use crate::ids::{FileId, KeyId, TenantId, UserId, VersionId};
 use crate::limits::Usage;
 use crate::lock_rank::{self, Rank, Ranked};
@@ -169,6 +171,7 @@ pub struct LocalCatalog {
     catalog_key: Key,
     durable: durable::Durable,
     durability: Durability,
+    holds: &'static Holds,
     #[cfg(test)]
     fault: Mutex<Option<(usize, CommitError)>>,
     #[cfg(test)]
@@ -238,6 +241,7 @@ impl LocalCatalog {
             catalog_key,
             durable: durable::Durable::new(wal),
             durability,
+            holds: &HOLDS,
             #[cfg(test)]
             fault: Mutex::new(None),
             #[cfg(test)]
@@ -245,14 +249,20 @@ impl LocalCatalog {
         })
     }
 
-    /// The connection, held as a catalog transaction is (lock_rank.rs).
-    fn conn(&self) -> rusqlite::Result<Ranked<MutexGuard<'_, Connection>>> {
+    /// The connection, held as a catalog transaction is (lock_rank.rs) and
+    /// timed as `class` (holds.rs).
+    fn conn(&self, class: Class) -> rusqlite::Result<Connected<'_>> {
         let held = lock_rank::take(Rank::Catalog);
-        hold(&self.conn).map(|conn| Ranked::new(held, conn))
+        let asked = Instant::now();
+        let conn = Ranked::new(held, hold(&self.conn)?);
+        Ok(Connected {
+            conn,
+            hold: self.holds.got(class, asked),
+        })
     }
 
-    fn begin(&self, how: &str) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
-        let conn = self.conn().map_err(io)?;
+    fn begin(&self, how: &str, class: Class) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
+        let conn = self.conn(class).map_err(io)?;
         self.durable.check().map_err(io)?;
         conn.cached_run(how, []).map_err(io)?;
         Ok(Box::new(LocalTx {
@@ -267,10 +277,25 @@ impl LocalCatalog {
     }
 }
 
+/// A tenant's connection while it is held. The fields drop in this order:
+/// the connection is let go before a long hold is logged.
+struct Connected<'a> {
+    conn: Ranked<MutexGuard<'a, Connection>>,
+    hold: Hold,
+}
+
+impl std::ops::Deref for Connected<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
 /// A transaction's hold on the tenant's connection, let go before the
 /// transaction waits for a sync.
 enum Held<'a> {
-    On(Ranked<MutexGuard<'a, Connection>>),
+    On(Connected<'a>),
     Gone,
 }
 
@@ -287,16 +312,16 @@ impl std::ops::Deref for Held<'_> {
 
 impl Catalog for LocalCatalog {
     fn immediate(&self) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
-        self.begin("BEGIN IMMEDIATE")
+        self.begin("BEGIN IMMEDIATE", Class::Write)
     }
 
     fn snapshot(&self) -> Result<Box<dyn CatalogTx + '_>, StoreError> {
-        self.begin("BEGIN DEFERRED")
+        self.begin("BEGIN DEFERRED", Class::Read)
     }
 
     fn recover(&self) -> Result<(), StoreError> {
         let busy: i64 = self
-            .conn()
+            .conn(Class::WalCheckpoint)
             .map_err(io)?
             .cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(io)?;
@@ -321,7 +346,7 @@ impl Catalog for LocalCatalog {
         let began = std::time::Instant::now();
         loop {
             let busy: i64 = {
-                let conn = self.conn().map_err(io)?;
+                let conn = self.conn(Class::WalCheckpoint).map_err(io)?;
                 conn.busy_timeout(std::time::Duration::ZERO).map_err(io)?;
                 let busy = conn.cached_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
                 conn.busy_timeout(catalog::BUSY_TIMEOUT).map_err(io)?;
@@ -344,13 +369,13 @@ impl Catalog for LocalCatalog {
     /// copy is made, before it is returned.
     #[cfg(feature = "postgres")]
     fn moved_rows(&self) -> Result<crate::backend::moving::TenantRows, StoreError> {
-        let conn = self.conn().map_err(io)?;
+        let conn = self.conn(Class::Copy).map_err(io)?;
         crate::backend::moving::local_tenant(&conn).map_err(io)
     }
 
     fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         {
-            let conn = self.conn().map_err(io)?;
+            let conn = self.conn(Class::Copy).map_err(io)?;
             if self.durability == Durability::Group {
                 self.durable.wait(self.durable.seen()).map_err(io)?;
             }
@@ -392,7 +417,7 @@ impl Catalog for LocalCatalog {
     /// held); with `Beside`, a read transaction fixes what is read, the WAL
     /// is synced, and only then are the records written out.
     fn export(&self, after: i64, out: &mut dyn Write) -> Result<(), AuditError> {
-        let conn = self.conn()?;
+        let conn = self.conn(Class::Copy)?;
         let poisoned = |_| AuditError::Sqlite(not_durable());
         match self.durability {
             Durability::Group => {
@@ -421,7 +446,7 @@ impl Catalog for LocalCatalog {
     /// own commits sync inside COMMIT and whose reads synced at their end:
     /// Io once a sync failed.
     fn close(&self) -> Result<(), StoreError> {
-        let _conn = self.conn().map_err(io)?;
+        let _conn = self.conn(Class::Read).map_err(io)?;
         match self.durability {
             Durability::Group => self.durable.wait(self.durable.seen()).map_err(io),
             Durability::Beside => self.durable.check().map_err(io),
@@ -1640,7 +1665,10 @@ impl LocalTx<'_> {
             // to wait for.
             return outcome.map(|()| None);
         }
-        let outcome = end(&self.conn);
+        let outcome = match &mut self.conn {
+            Held::On(Connected { conn, hold }) => hold.commit(|| end(conn)),
+            Held::Gone => unreachable!("a transaction commits before it ends"),
+        };
         if let Some(n) = number {
             self.durable.written(n);
         }
@@ -1676,12 +1704,13 @@ impl Objects for LocalObjects {
     fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
         let tmp = self.dir.join(format!("{version}.tmp"));
         let file = self.dir.join(version.to_string());
-        let written = self
-            .fs
-            .write_new(&tmp, blob)
-            .and_then(|()| self.fs.sync_file(&tmp))
-            .and_then(|()| self.fs.rename(&tmp, &file))
-            .and_then(|()| self.fs.sync_dir(&self.dir));
+        let written = HOLDS.step(Class::ObjectWrite, || {
+            self.fs
+                .write_new(&tmp, blob)
+                .and_then(|()| self.fs.sync_file(&tmp))
+                .and_then(|()| self.fs.rename(&tmp, &file))
+                .and_then(|()| self.fs.sync_dir(&self.dir))
+        });
         if let Err(e) = written {
             // Best effort: start-up recovery removes any file left over.
             let _ = self.fs.remove(&tmp);
@@ -2025,7 +2054,7 @@ pub(crate) fn load_moved_tenant(
         catalog::Upgrade::Migrate,
     )
     .map_err(io)?;
-    let conn = catalog.conn().map_err(io)?;
+    let conn = catalog.conn(Class::Copy).map_err(io)?;
     conn.execute_batch("BEGIN IMMEDIATE").map_err(io)?;
     match crate::backend::moving::load_local_tenant(&conn, rows, Log::Tenant(id)) {
         Ok(()) => conn.execute_batch("COMMIT").map_err(io)?,
@@ -3350,6 +3379,40 @@ mod tests {
             |r| r.get(0),
         )
         .expect("reads the schema")
+    }
+
+    #[test]
+    fn each_hold_of_the_connection_is_timed_by_its_class() {
+        use crate::holds::tests::holds;
+        use crate::store::tests::logged;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("a directory");
+        let (_, _, mut catalog) = tenant_catalog(&dir);
+        catalog.holds = holds(Duration::ZERO, Duration::from_secs(3600));
+        type Work = fn(&LocalCatalog);
+        let cases: [(&str, Work); 4] = [
+            ("write", |c| {
+                let mut tx = c.immediate().expect("a write");
+                tx.add_pending(VersionId([0x01; 16]), 1).expect("adds");
+                tx.commit().expect("commits");
+            }),
+            ("read", |c| {
+                c.snapshot().expect("a snapshot").end().expect("ends");
+            }),
+            ("WAL checkpoint", |c| c.recover().expect("recovers")),
+            ("copy", |c| {
+                let mut out = Vec::new();
+                c.export(0, &mut out).expect("exports");
+            }),
+        ];
+        for (class, work) in cases {
+            let ((), text) = logged(|| work(&catalog));
+            assert_eq!(text.lines().count(), 1, "{class}: one hold: {text}");
+            assert!(
+                text.contains(&format!("job=\"request\" class=\"{class}\"")),
+                "{class}: the class of the work: {text}"
+            );
+        }
     }
 
     #[test]

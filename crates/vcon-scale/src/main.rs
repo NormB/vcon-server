@@ -12,10 +12,12 @@ use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use reqwest::blocking::Client;
+use time::OffsetDateTime;
 use vcon_scale::answers::Answers;
 use vcon_scale::args::{self, Options};
 use vcon_scale::mix::SizeMix;
 use vcon_scale::report::{self, Hardware, Phase, Run};
+use vcon_scale::series::{self, Ended, Series};
 use vcon_scale::{guard, host, keys, stats, synth};
 use vcon_server::stderr;
 
@@ -30,16 +32,20 @@ const USAGE: &str = "usage: vcon-scale run --url https://HOST:PORT (--key-file F
 [--max-load L] [--data-dir DIR] [--server-pid PID] [--commit SHA] [--disk TEXT] [--label NAME]";
 
 /// Runs `call(i)` for every `i` in `0..total` on `clients` threads; `call`
-/// answers whether the request succeeded, or the error's text.
+/// answers whether the request succeeded, or the error's text. Each request
+/// that ends is added to the phase's series, written to `series`.
 fn phase(
+    name: &'static str,
+    series: &std::fs::File,
     clients: usize,
     total: u64,
     call: impl Fn(u64, &Answers) -> Result<(), String> + Sync,
-) -> Phase {
+) -> std::io::Result<Phase> {
     let answers = Answers::new();
     let next = AtomicU64::new(0);
     let errors = AtomicU64::new(0);
     let first_error: Mutex<Option<String>> = Mutex::new(None);
+    let series = Mutex::new((Series::new(series, name), Ok(())));
     let latencies: Mutex<Vec<u64>> = Mutex::new(Vec::new());
     let started = Instant::now();
     std::thread::scope(|scope| {
@@ -53,7 +59,21 @@ fn phase(
                     }
                     let sent = Instant::now();
                     let answer = call(i, &answers);
-                    mine.push(u64::try_from(sent.elapsed().as_micros()).unwrap_or(u64::MAX));
+                    let latency_us = u64::try_from(sent.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    mine.push(latency_us);
+                    if let Ok(mut held) = series.lock() {
+                        let (series, written) = &mut *held;
+                        let line = series.ended(&Ended {
+                            after: started.elapsed(),
+                            at: OffsetDateTime::now_utc(),
+                            index: i,
+                            latency_us,
+                            error: answer.as_ref().err().map(String::as_str),
+                        });
+                        if written.is_ok() {
+                            *written = line;
+                        }
+                    }
                     if let Err(why) = answer {
                         errors.fetch_add(1, Ordering::Relaxed);
                         if let Ok(mut first) = first_error.lock() {
@@ -67,18 +87,23 @@ fn phase(
             });
         }
     });
-    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let took = started.elapsed();
+    let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+    let (series, written) = series
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    written.and_then(|()| series.finish(took))?;
     if let Some(why) = first_error.into_inner().ok().flatten() {
         stderr::line(&format!("vcon-scale: first error: {why}"));
     }
     let mut all = latencies.into_inner().unwrap_or_default();
-    Phase {
+    Ok(Phase {
         requests: total,
         errors: errors.into_inner(),
         micros,
         latency: stats::summarize(&mut all),
         answers: answers.value(),
-    }
+    })
 }
 
 /// Reads an answer's body and adds it, with its `ETag`, to `answers`.
@@ -217,7 +242,8 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
     let http = builder.build()?;
     let stores = format!("{}/vcons", o.url);
 
-    let ingest = phase(o.concurrency, o.count, |i, answers| {
+    let series = std::fs::File::create(series::path_beside(&o.out))?;
+    let ingest = phase("ingest", &series, o.concurrency, o.count, |i, answers| {
         let made = synth::vcon(o.seed, i, &mix);
         let sent = http
             .post(&stores)
@@ -228,9 +254,9 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         expect_status("POST /vcons", sent, StatusCode::CREATED)
             .and_then(|answer| received(answers, "POST /vcons", answer))
             .map(|_| ())
-    });
+    })?;
     let data_bytes = o.data_dir.as_deref().map(host::tree_bytes).transpose()?;
-    let reads = phase(o.concurrency, o.reads, |j, answers| {
+    let reads = phase("reads", &series, o.concurrency, o.reads, |j, answers| {
         let index = synth::read_index(o.seed, j, o.count);
         let path = format!("{stores}/{}", synth::id(o.seed, index));
         let answer = expect_status(
@@ -239,7 +265,7 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
             StatusCode::OK,
         )?;
         received(answers, "GET /vcons/{uuid}", answer).map(|_| ())
-    });
+    })?;
     // The list pages are the first tenant's.
     let lists = lists(&http, &o, bearer(0), o.list_pages);
 

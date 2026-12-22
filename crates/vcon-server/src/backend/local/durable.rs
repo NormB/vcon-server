@@ -16,6 +16,7 @@
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use crate::fs::SyncHandle;
+use crate::holds::{Class, HOLDS};
 use crate::lock_rank::{self, Rank, Ranked};
 
 /// The catalog had a failed sync: what was written since the last good one
@@ -161,7 +162,7 @@ impl Durable {
                 ok: false,
             };
             drop(state);
-            sync.ok = self.wal.sync_data().is_ok();
+            sync.ok = HOLDS.step(Class::WalSync, || self.wal.sync_data()).is_ok();
             drop(sync);
             state = self.state();
         }

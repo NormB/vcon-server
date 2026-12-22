@@ -335,6 +335,11 @@
       "required": "always",
       "type": "string"
     },
+    "log.catalog_holds": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
     "master_key": {
       "default": "required with `file`",
       "required": "no",

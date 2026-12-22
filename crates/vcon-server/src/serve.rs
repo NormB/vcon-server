@@ -20,6 +20,7 @@ use crate::config::{AuditSettings, Config, Operator, ParquetSettings, StorageErr
 use crate::datadir::{self, LockError, Work};
 use crate::envelope::KeyError;
 use crate::fs::OsFs;
+use crate::holds::{self, By};
 use crate::key_wrap::{Root, RootError};
 use crate::retention::Retention;
 use crate::store::ExpireReport;
@@ -441,6 +442,7 @@ async fn serve_opened(
     // one line, from a module of its own, so the lines of this one are as
     // they were.
     crate::recording_law::warn_at_start(config.recording_law_acknowledged);
+    holds::HOLDS.log_totals(config.log_catalog_holds);
     // The background jobs, each at start (the audit checkpoint run one
     // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after
     // each run ends, until the server stops: the purge sweep, the pack run
@@ -848,6 +850,7 @@ pub fn lead_sweep(
     ttl: Duration,
     stopping: &dyn Fn() -> bool,
 ) -> Option<SweepReport> {
+    let _job = holds::working(By::Sweep);
     if stopping() {
         return None;
     }
@@ -875,6 +878,7 @@ pub fn lead_pack(
     ttl: Duration,
     stopping: &dyn Fn() -> bool,
 ) -> Option<PackRunReport> {
+    let _job = holds::working(By::Pack);
     if stopping() {
         return None;
     }
@@ -900,6 +904,7 @@ pub fn lead_checkpoint(
     ttl: Duration,
     stopping: &dyn Fn() -> bool,
 ) -> Option<TickReport> {
+    let _job = holds::working(By::Checkpoint);
     if stopping() {
         return None;
     }
@@ -1302,6 +1307,7 @@ fn key_cache_job(tenants: &Arc<Tenants>) -> Option<Background> {
 
 /// Logs a warning, with counts only, when key rotation is overdue.
 fn warn_if_rotation_overdue(tenants: &Tenants, rotation_warn: Duration) {
+    let _job = holds::working(By::Rotation);
     match overdue_backlog(tenants, rotation_warn) {
         Ok(Some(backlog)) => {
             tracing::warn!(
@@ -1696,6 +1702,7 @@ mod tests {
             url_fetch: crate::fetch::Settings::default(),
             decryption_key_dir: None,
             recording_law_acknowledged: false,
+            log_catalog_holds: false,
             fleet: crate::config::FleetSettings::default(),
             source_sha256: None,
         };

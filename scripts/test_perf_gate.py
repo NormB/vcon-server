@@ -1303,6 +1303,7 @@ class OneThread(unittest.TestCase):
         self.assertEqual(env["SCALE_SERVE_WRAP"], "/r/scripts/perf-serve.sh", "under valgrind")
         self.assertEqual((env["PERF_GATE_TOOL"], env["PERF_GATE_OUT"]), ("dhat", "/w/o"), "the tool")
         self.assertEqual(env["SCALE_LABEL"], "perf-list-dhat", "the label")
+        self.assertEqual(env["SCALE_HOLDS"], "0", "the server as it runs unless configured otherwise")
         self.assertEqual(env["PATH"], "/usr/bin", "the rest kept")
 
     def test_edge_an_inherited_scale_catalog_is_replaced(self):

@@ -10,12 +10,14 @@ publish = false
 [dependencies]
 reqwest = { version = "0.13.5", features = ["blocking"] }
 serde_json = "1.0.154"
+time = { version = "0.3.55", features = ["formatting"] }
 # Its stderr module: the one writer the stderr rule allows (a write that
 # fails is dropped, never a panic).
 vcon-server = { path = "../vcon-server", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["macros"] }
 vcon = { path = "../vcon" }
 
 [lints]

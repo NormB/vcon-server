@@ -184,6 +184,9 @@ take them:
   lawful. [Configuration](@/docs/configuration.md#recording-law) shows the
   line and the setting that ends it, which does not make a recording
   lawful;
+- from 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
+  catalog was held for a second or longer (see
+  [who holds a catalog](#who-holds-a-catalog));
 - `stopped` after SIGTERM or SIGINT.
 
 A server started, asked for its health with no key, and stopped (the
@@ -204,6 +207,39 @@ say an encrypted vCon was stored unchecked, shown only by its form or
 passed over by a search, the `ERROR` line of a tenant's catalog that did
 not sync as it closed, and `DEBUG` lines. Who did what is in
 the [audit logs](@/docs/audit-logs.md), inside the encrypted catalogs.
+
+### Who holds a catalog
+
+From 0.6.3. With the catalogs in the data directory, each tenant's catalog
+has one connection, and every request of the tenant waits for it. One that is
+held for a second or longer is logged when it is let go:
+
+```text
+2026-12-22T06:10:12.301442Z  WARN vcon_server::holds: a tenant catalog's connection was held for long: the tenant's other requests waited job="recovery" class="read" held_ms=1840 commit_ms=0 waited_ms=3
+```
+
+- `job` is whose work it was: `request` (a request or a command),
+  `purge sweep`, `recovery` (a tenant's start-up recovery, which each sweep
+  repeats), `pack run`, `audit checkpoint` or `rotation warning`;
+- `class` is `read`, `write`, `WAL checkpoint` or `copy` (a backup or an
+  export);
+- `held_ms` is the whole hold, `commit_ms` the part of it in COMMIT, and
+  `waited_ms` how long this work itself waited for the connection.
+
+To see where the time goes when no hold is that long, set
+`log.catalog_holds = true` and restart the server. Once a minute it then
+logs one line for each job and class that took any time, over all tenants:
+
+```text
+2026-12-22T06:11:00.120310Z  INFO vcon_server::holds: tenant catalogs' connections seconds=60 job="request" class="write" times=15630 took_ms=21400 longest_ms=41 waited_ms=98210
+```
+
+`commit` is a class of its own here, apart from its transaction's `write`,
+and two classes hold no connection: `object write`, an object file written
+and synced, and `WAL sync`, the sync that a commit waits for. `took_ms` is
+the sum of the times, `longest_ms` the longest one. Work that outlasts the
+minute is in the lines logged when it ends, and `seconds` says how long
+those cover. The lines name no tenant.
 
 ### When the log's reader goes away
 

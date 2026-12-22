@@ -19,5 +19,6 @@ pub mod mix;
 pub mod pages;
 pub mod report;
 pub mod rng;
+pub mod series;
 pub mod stats;
 pub mod synth;

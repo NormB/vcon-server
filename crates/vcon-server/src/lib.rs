@@ -68,6 +68,7 @@ pub mod fetch;
 pub mod fleet;
 pub mod formats;
 pub mod fs;
+pub(crate) mod holds;
 pub mod ids;
 #[cfg(feature = "fleet")]
 pub mod inventory;

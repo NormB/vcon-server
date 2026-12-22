@@ -31,7 +31,8 @@ use crate::datadir::{self, Sharing};
 use crate::ids::{KeyId, TenantId};
 use crate::retention::Retention;
 use crate::serve::{
-    Background, PackRunReport, STOP_WARN, ServeError, SweepReport, pack_all, run_opened, sweep,
+    Background, PackRunReport, STOP_WARN, ServeError, SweepReport, lead_pack, lead_sweep, pack_all,
+    run_opened, sweep,
 };
 use crate::store::Caller;
 use crate::store::testing::vcon;
@@ -1087,6 +1088,27 @@ mod steps {
             counted.fetch_add(1, Ordering::SeqCst);
         }));
         steps
+    }
+
+    /// What a job holds a catalog for is logged as that job's.
+    #[test]
+    fn each_job_holds_the_catalogs_under_its_own_name() {
+        use crate::holds::{By, works_for};
+        let (f, _) = due_tenants(1);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let slot = seen.clone();
+        f.tenants.when_a_job_steps_for_test(Arc::new(move |_| {
+            slot.lock().expect("slot").push(works_for());
+        }));
+        let ttl = Duration::from_secs(60);
+        lead_sweep(&f.tenants, Retention::Days(1), ttl, &|| false).expect("swept");
+        lead_pack(&f.tenants, &SETTINGS, ttl, &|| false).expect("packed");
+        assert_eq!(
+            *seen.lock().expect("slot"),
+            [By::Sweep, By::Pack],
+            "each job's step under its name"
+        );
+        assert_eq!(works_for(), By::Request, "and no name is left behind");
     }
 
     #[test]

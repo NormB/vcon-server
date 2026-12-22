@@ -24,6 +24,7 @@ use crate::catalog;
 use crate::clock::{Clock, nanos};
 use crate::envelope::{self, Context, Key};
 use crate::fs::Fs;
+use crate::holds::{self, By};
 use crate::ids::{KeyId, TenantId, VersionId};
 use crate::limits::{Over, OverQuota, Quota, Usage, fits};
 use crate::retention::Retention;
@@ -441,6 +442,7 @@ impl Store {
     /// pending row before it puts its object or its file, so every one
     /// listed has its pending row or its own row in that read.
     pub(crate) fn recover(&self, writers: Writers) -> Result<(), StoreError> {
+        let _job = holds::working(By::Recovery);
         self.catalog.recover()?;
         let host = nanos(self.clock.now());
         let now = {

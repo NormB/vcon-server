@@ -101,15 +101,7 @@ fn phase_json(phase: &Phase) -> Value {
         "micros": phase.micros,
         "per_second": stats::per_second(phase.requests, phase.micros),
         "answers": format!("{:016x}", phase.answers),
-        "latency_us": phase.latency.map(|s| json!({
-            "count": s.count,
-            "min": s.min,
-            "p50": s.p50,
-            "p95": s.p95,
-            "p99": s.p99,
-            "p999": s.p999,
-            "max": s.max,
-        })),
+        "latency_us": phase.latency.map(Summary::json),
     })
 }
 
