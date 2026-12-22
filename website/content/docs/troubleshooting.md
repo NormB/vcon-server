@@ -39,7 +39,7 @@ fails. This page gathers them, and says where to look first.
 
 ## Directory full
 
-`directory-full` in an answer (507), or in the server's log from 0.6.3
+`directory-full` in an answer (507), or in the server's log since 0.6.3
 `the tenant's objects directory takes no more files, though the disk has
 room`: the file system refuses another name in one tenant's
 `tenants/<tenant id>/objects/`, while `df` shows free space. On ext4 the

@@ -7,7 +7,7 @@ weight = 75
 group = "project"
 +++
 
-vcon-server 0.6.2 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.3 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -672,6 +672,22 @@ directory under `clients/` needs a row.
   with the catalogs in the data directory. Its tests run against OpenBao
   2.7.4 and Vault 2.2.2 in CI. See
   [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
+- **The log says which job held a tenant's catalog** (since 0.6.3): one
+  `WARN` line for each hold of a SQLite catalog's connection of a second or
+  longer and, with `log.catalog_holds = true`, the time of each job and class
+  of work once a minute. See
+  [who holds a catalog](@/docs/operations.md#who-holds-a-catalog).
+- **A bounded wait for a tenant's catalog** (since 0.6.3): a request that
+  has waited 30 seconds for it is answered 503 `unavailable` with
+  `Retry-After`, and nothing is stored; and the server's own scans of a
+  large tenant let requests in between. See
+  [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons).
+- **Objects read from either place** (since 0.6.3): an object file is read
+  and removed in its tenant's `objects/` or in the directory below it named
+  by its id's first two digits. Release 0.6.3 writes the first place only; a
+  later one can write the second and still go back to 0.6.3. A directory
+  that takes no more files is answered 507 `directory-full`. See
+  [directory full](@/docs/troubleshooting.md#directory-full).
 
 ## The PostgreSQL catalog preview
 
@@ -773,28 +789,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.2 does not have this; it is from 0.6.3:
-
-- **The log says which job held a tenant's catalog** (from 0.6.3): one
-  `WARN` line for each hold of a SQLite catalog's connection of a second or
-  longer and, with `log.catalog_holds = true`, the time of each job and class
-  of work once a minute. See
-  [who holds a catalog](@/docs/operations.md#who-holds-a-catalog).
-- **A bounded wait for a tenant's catalog** (from 0.6.3): a request that
-  has waited 30 seconds for it is answered 503 `unavailable` with
-  `Retry-After`, and nothing is stored; and the server's own scans of a
-  large tenant let requests in between. See
-  [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons).
-- **Objects read from either place** (from 0.6.3): an object file is read
-  and removed in its tenant's `objects/` or in the directory below it named
-  by its id's first two digits. This release writes the first place only; a
-  later one can write the second and still go back to this one. A directory
-  that takes no more files is answered 507 `directory-full`. See
-  [directory full](@/docs/troubleshooting.md#directory-full).
 
 ## Being built
 

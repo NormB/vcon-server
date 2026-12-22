@@ -121,7 +121,7 @@ Flags after `--` go to `vcon-scale run`:
 
 ### What a run leaves beside its result
 
-From 0.6.3 a run explains itself, whether it ends well or not. For
+Since 0.6.3 a run explains itself, whether it ends well or not. For
 `my-run.json`:
 
 - **`my-run-series.jsonl`** is written by `vcon-scale` as the run goes, one
@@ -334,13 +334,13 @@ machine, by hand:
   recovery, which read every version's row, in the order of its random id,
   in one hold of the tenant's one connection. Of SQLCipher catalogs filled
   for the purpose, that read took 9.9 seconds at 1,000,000 rows and 186
-  seconds at 10,000,000. From 0.6.3 it reads the rows in the order they
+  seconds at 10,000,000. Since 0.6.3 it reads the rows in the order they
   lie, 4,096 in a hold.
 - **The audit checkpoint read the whole log each minute** in one hold: 0.5
-  seconds at 1,000,000 records and 10 seconds at 10,000,000. From 0.6.3 it
+  seconds at 1,000,000 records and 10 seconds at 10,000,000. Since 0.6.3 it
   reads what is new since its last run.
 
-| 1,000,000 vCons, a sweep every 5 minutes | Before | From 0.6.3 |
+| 1,000,000 vCons, a sweep every 5 minutes | Before | Since 0.6.3 |
 |---|---|---|
 | Longest hold by recovery | 6.8 s | 10 ms |
 | Audit checkpoint's hold, first and last minute | 102 ms, 497 ms | 63 ms, 44 ms |
@@ -367,7 +367,7 @@ minutes, near ten million files, and a benchmark that only made files
 reached it before ten million; both on ext4 with 4 KiB blocks, the only file
 system measured. The kernel logs `Directory index full`, and what is stored stays readable.
 Stores are refused: with 500 [`internal`](@/problems/internal.md) up to
-0.6.2, and from 0.6.3 with 507
+0.6.2, and since 0.6.3 with 507
 [`directory-full`](@/problems/directory-full.md), with the reason in the
 server's log. For a tenant that will grow so large, keep the data directory on an ext4 made
 with `large_dir`, or the objects in [an S3 bucket](@/docs/s3-storage.md).

@@ -31,6 +31,39 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.2 to 0.6.3
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format changes. Copy the
+data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.3 and start it.
+
+A downgrade is possible: install 0.6.2 again and start it on the same
+data directory; it opens the data 0.6.3 wrote. If you set
+`log.catalog_holds`, take the whole `[log]` table out of the configuration
+first: 0.6.2 does not know the table and refuses to start with it.
+
+What is different in 0.6.3:
+
+- **The purge sweep and the audit checkpoint no longer stop a large
+  tenant's requests**: they read its catalog in steps and let requests in
+  between (see
+  [a tenant of ten million vCons](@/docs/scale.md#a-tenant-of-ten-million-vcons)).
+- **A request waits at most 30 seconds for its tenant's catalog.** Then it
+  is answered 503 [`unavailable`](@/problems/unavailable.md) with
+  `Retry-After: 10`, and nothing is stored; 0.6.2 lets it wait without
+  end. A client should send such a request again.
+- **A directory that takes no more files is answered 507
+  [`directory-full`](@/problems/directory-full.md)**, where 0.6.2 answers
+  500 (see [directory full](@/docs/troubleshooting.md#directory-full)).
+- **The log says which job held a tenant's catalog**, for each hold of a
+  second or longer (see
+  [who holds a catalog](@/docs/operations.md#who-holds-a-catalog)).
+- **An object file is read in either of two places**, in its tenant's
+  `objects/` or one directory below it. 0.6.3 writes the first only; this
+  prepares a later release that writes the second.
+
 ## From 0.6.1 to 0.6.2
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a
@@ -1438,7 +1471,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.2
+NEW_VERSION=0.6.3
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

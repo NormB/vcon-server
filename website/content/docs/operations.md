@@ -31,7 +31,7 @@ without the master key. Do not edit or move files by hand: start-up recovery
 treats an object file with no catalog row as a crash's leftover and removes
 it.
 
-From 0.6.3 an object file is read, checked, backed up and removed at
+Since 0.6.3 an object file is read, checked, backed up and removed at
 `objects/<first two digits>/<version id>` as well, where a later release may
 write it. This release writes each one in `objects/` itself.
 
@@ -167,7 +167,7 @@ take them:
   2026-11-06T04:36:06.578959Z  WARN vcon_server::store: a stored version's object could not be read kind=permission denied
   ```
 
-- from 0.6.3, `a version's object could not be written`, when a store,
+- since 0.6.3, `a version's object could not be written`, when a store,
   a replace or an erasure could not write its file or S3 object: a `WARN`
   line with `kind` and `os_error` as above, or an `ERROR` line that says the
   tenant's directory takes no more files
@@ -193,7 +193,7 @@ take them:
   lawful. [Configuration](@/docs/configuration.md#recording-law) shows the
   line and the setting that ends it, which does not make a recording
   lawful;
-- from 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
+- since 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
   catalog was held for a second or longer (see
   [who holds a catalog](#who-holds-a-catalog));
 - `stopped` after SIGTERM or SIGINT.
@@ -219,7 +219,7 @@ the [audit logs](@/docs/audit-logs.md), inside the encrypted catalogs.
 
 ### Who holds a catalog
 
-From 0.6.3. With the catalogs in the data directory, each tenant's catalog
+Since 0.6.3. With the catalogs in the data directory, each tenant's catalog
 has one connection, and every request of the tenant waits for it. One that is
 held for a second or longer is logged when it is let go:
 

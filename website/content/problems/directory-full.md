@@ -8,7 +8,7 @@ problem_title = "The tenant's directory takes no more files"
 
 ## When
 
-From 0.6.3. A store (`POST /vcons`), a replace (`PUT /vcons/{uuid}`) or an erasure (`POST /vcons/{uuid}/erase-party`) had to write a file, and the file system refused another name in the tenant's `objects/` directory although it has free space. An ext4 file system made without the `large_dir` feature does so once the directory's index is full (see [the directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)). Nothing was kept: no version, no file, and nothing added to the tenant's usage. A disk that is full is answered [`internal`](@/problems/internal.md) instead.
+Since 0.6.3. A store (`POST /vcons`), a replace (`PUT /vcons/{uuid}`) or an erasure (`POST /vcons/{uuid}/erase-party`) had to write a file, and the file system refused another name in the tenant's `objects/` directory although it has free space. An ext4 file system made without the `large_dir` feature does so once the directory's index is full (see [the directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)). Nothing was kept: no version, no file, and nothing added to the tenant's usage. A disk that is full is answered [`internal`](@/problems/internal.md) instead.
 
 ## What to do
 
