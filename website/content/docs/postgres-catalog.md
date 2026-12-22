@@ -95,7 +95,7 @@ The other pages link here for these and do not repeat them.
   version 14, one that release 0.4.18 migrated is at version 15, one that
   release 0.4.19 migrated is at version 16, one that releases 0.4.20 to
   0.4.22 migrated is at version 18, one that releases 0.4.23 to 0.4.25
-  migrated is at version 21, and releases 0.4.26 to 0.6.2 and this one use
+  migrated is at version 21, and releases 0.4.26 to 0.6.3 and this one use
   version 22 (see
   [after an upgrade from 0.4.5](#after-an-upgrade-from-0-4-5)).
 - **The data directory stays.** It holds the two lock files of
