@@ -43,7 +43,9 @@ them as damaged.
   request from a branch of this repository and every night, and against
   MinIO on each push to main, every night and on release pull requests.
   On those last three, CI also runs this page
-  from top to bottom twice, once with RustFS and once with MinIO, after
+  from top to bottom twice, but for the step that
+  [takes the keys from the environment](#give-vcon-server-the-key),
+  once with RustFS and once with MinIO, after
   [getting started](@/docs/getting-started.md), in a Debian 13 container
   under systemd. The storage service runs in the same container there, at
   the name `objects.example.com`. In a real deployment the storage service

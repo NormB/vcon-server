@@ -18,11 +18,11 @@ shows how to read them.
 |---|---|
 | `seq` | the record's number in its log, rising |
 | `at` | when, RFC 3339 in UTC |
-| `actor` | the key id; `user:` and the user id for a request by session; `sweep` for the purge sweep; `cli` for a command on the host; `restore` for an erasure that `audit erasures-missing --apply` ran again after a restore; empty for a token that did not parse or names no known key, and for a request by session refused before its session is known |
+| `actor` | the key id; `user:` and the user id for a request by session; `sweep` for the purge sweep; `cli` for a command on the host; `restore` for an erasure that `audit erasures-missing --apply` ran again after a restore; empty for a token that did not parse or names no known key, for a request by session refused before its session is known, and for what no key asked: `listener_full`, `csp_report`, `audit_chain_start`, `count_closed` and `checkpoint_key` |
 | `action` | what was asked: one of the [actions](#every-action) below |
 | `target` | the uuid, tenant id, key id or user id acted on, if any; for `listener_full`, the configuration key of the listener, `listen` or `operator.listen`; for `membership_grant` and `membership_revoke`, the user id, then the tenant id or `operator`, then the roles the command named if it named any, joined by `/`; for `role_cap_set`, the tenant id, then the cap's roles or `all`, joined by `/`; for `settings_set`, the tenant id, then after a `/` the names of the settings changed, joined by `,`, and never a value |
 | `version` | the version id involved, if any |
-| `status` | the HTTP status answered, or `null` for a record that answers no request (`listener_full`) |
+| `status` | the HTTP status answered, or `null` for a record that answers no request (`listener_full`, and since 0.4.20 `audit_chain_start`, `count_closed` and `checkpoint_key`) |
 | `count` | how many requests the record stands for; for `listener_full`, how many times the listener became full, not how many connections waited; for `audit_chain_start`, how many records the log held before its hash tree |
 | `n` | the record's place in its log's hash tree, from 0 with no gap; `null` for a record written before the tree, by release 0.4.19 or earlier |
 | `leaf` | the record's leaf in the hash tree, 64 hex digits: the SHA-256 of its place, its log, and every member but `seq`, `n` and `leaf` as this line holds them, with a counted record's `count` taken as 0; `null` with `n`. [The leaf of a record](#the-leaf-of-a-record) gives the bytes |
@@ -212,7 +212,7 @@ action through MCP is recorded as its HTTP route records it.
 | `tenant_limits` | a tenant's own limits changed, or the change refused with its status (`PUT /admin/tenants/{id}/limits`, `vcon-server tenant limits` with a flag); see [tenant limits](@/docs/tenant-limits.md) | admin |
 | `tenant_limits_read` | a tenant's limits and usage read by an operator (`GET /admin/tenants/{id}/limits`, `vcon-server tenant limits` with no flag) | admin |
 | `tenant_remove` | a tenant removed | admin |
-| `rekey_tenant` | a tenant key rotated (`vcon-server rekey tenant`) | admin |
+| `rekey_tenant` | a tenant key rotated (`vcon-server rekey tenant`) | admin, and a copy in the tenant's own |
 | `rekey_master` | the master key rotated (`vcon-server rekey master`) | admin |
 | `catalog_move` | the catalogs moved between the data directory and PostgreSQL (`vcon-server catalog move`, since 0.6.1; `--to local` since 0.6.2); the target is where they went, `postgres` or `local`. Written twice: last in the log moved from, and first after the copy in the log moved to | admin |
 | `backup` | a run of `vcon-server backup`, with its outcome | admin |

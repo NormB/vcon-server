@@ -7,7 +7,9 @@ weight = 35
 group = "how-to"
 +++
 
-Every request leaves a record in an audit log: each tenant has one, and the
+Every request that reads or changes data leaves a record in an audit log
+([what is not recorded](@/docs/audit-logs.md#what-is-not-recorded) is a short
+list): each tenant has one, and the
 server has one for its own administration. This how-to reads both, on the
 server's host and over HTTPS, and lists the reveals of one vCon.
 [Audit logs](@/docs/audit-logs.md) explains what is recorded, and

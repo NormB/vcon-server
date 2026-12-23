@@ -396,7 +396,7 @@ rule the migration rests on. The choices it takes where the appendix leaves
 one open are those of the
 [Lean model](@/docs/formal-model.md#migration-from-0-4-0), and
 [`vcon-server convert`](@/docs/command-line.md#convert-a-0-4-0-vcon) is the
-same function on a file.
+same function on a file, and then sets `updated_at` to the time it runs.
 
 ## Sign and encrypt with the draft's algorithms
 

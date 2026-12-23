@@ -442,8 +442,14 @@ the old master key is destroyed
 
 Then destroy every other copy of it, backups included.
 
-From this step on, no copy taken before the erasure can be read. The test
-suite plays the erasure and this rotation end to end
+From this step on, no backup taken before the erasure can be read. Two
+copies are out of its reach: a Parquet export made at the metadata level
+`full` holds names, numbers and addresses in clear, so find the files by the
+`export` records of the tenant's log and remove them
+([exports](@/docs/export-parquet.md)); and with the root key in OpenBao or
+Vault, the backups open until
+[the service's key of their time is deleted](@/docs/openbao-transit.md#what-opens-an-old-backup).
+The test suite plays the erasure and this rotation end to end
 (`crates/vcon-server/tests/rotation.rs`).
 
 ## When a step fails

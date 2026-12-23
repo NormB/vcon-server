@@ -52,7 +52,9 @@ HOOK_NAME = re.compile(r"[a-z]+(?:-[a-z]+)*")
 CI_ONLY = {
     # Tests of the hooks themselves: each commits in a throwaway repository,
     # which runs the commit hook, so the commit hook cannot run them.
-    "scripts/test-hook-isolation.sh": "runs the two hook tests again from inside a real hook, in a scratch copy of the tree (166 s here on 2026-11-15); the push hook runs them from inside a real hook already",
+    "scripts/test-hook-isolation.sh": "runs the two hook tests again from inside a real hook, in a scratch copy of the tree (166 s here on 2026-11-15)",
+    "scripts/test-hooks.sh": "commits in a throwaway repository, one hook run a case: minutes on every push of a page until 2026-12-23",
+    "scripts/test-pre-push.sh": "runs with scripts/test-hooks.sh, in CI's git hooks job",
     # Checks that need a tool, a service or a build the commit hook has none of.
     "scripts/check_build_paths.py": "reads the release binary the same job built; the hook runs scripts/test_check_build_paths.py, which tests the rule",
     "scripts/check-site.sh": "builds the site with zola, which the commit hook does not install",

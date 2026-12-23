@@ -15,8 +15,10 @@ Parquet storage is in release 0.4.0 and later; release 0.3.0 refuses a
 With [S3 object storage](@/docs/s3-storage.md), the server keeps one sealed
 object per stored version in a bucket. With Parquet storage on as well, it
 packs those objects into [Apache Parquet](https://parquet.apache.org/)
-files: one file for each tenant and each date a version was stored, at
+files, each of one tenant and one date a version was stored, at
 `<prefix>tenants/<tenant id>/parquet/date=<yyyy-mm-dd>/part-<file id>.parquet`.
+A date can have several: each pack run writes new files, a file is closed at
+about 128 MiB, and small ones are merged later.
 Each row of a file is one version's sealed object, byte for byte, beside
 its version id and the time it was stored, and nothing else: the files
 hold no clear part of any vCon.

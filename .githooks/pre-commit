@@ -72,10 +72,27 @@ else
   echo "pre-commit: the pass stamp cannot be keyed; every check runs"
 fi
 
-# fmt, clippy and the script tests on exactly what is staged.
-staged="$(mktemp -d)"
-trap 'rm -rf "$staged"' EXIT
-git checkout-index -a -f --prefix="$staged/"
+# fmt, clippy and the script tests on exactly what is staged: a copy that
+# stays in one place per checkout, outside every repository, where only the
+# files that differ are written (scripts/hook_copy.py), so cargo builds only
+# what they reach. A second hook at the same time checks a new copy.
+fresh="$(mktemp -d)"
+trap 'rm -rf "$fresh"' EXIT
+git checkout-index -a -f --prefix="$fresh/"
+staged="${XDG_CACHE_HOME:-$HOME/.cache}/vcon-server-hook/$(printf %s "$root" | git hash-object --stdin)"
+mkdir -p "$staged"
+user="$(readlink -- "$staged.user" || true)"
+if [ -n "$user" ] && kill -0 "$user" 2>/dev/null; then
+  staged="$fresh"
+else
+  rm -f -- "$staged.user"
+  if ln -s "$$" "$staged.user" 2>/dev/null; then
+    trap 'rm -rf "$fresh" "$staged.user"' EXIT
+    python3 -I "$root/scripts/hook_copy.py" "$fresh" "$staged"
+  else
+    staged="$fresh"
+  fi
+fi
 cd "$staged"
 # From here on the tests run with git's GIT_* variables pointed at a decoy
 # repository, and each runs through `isolated`, which refuses by name a test
@@ -85,8 +102,11 @@ cd "$staged"
 # scripts/check_hook_steps.py holds every test line below to `isolated`.
 . scripts/hook-decoy.sh
 decoy="$(mktemp -d)"
-trap 'rm -rf "$staged" "$decoy"' EXIT
+trap 'rm -rf "$fresh" "$decoy"; [ "$staged" = "$fresh" ] || rm -f -- "$staged.user"' EXIT
 decoy_start "$decoy/repo"
+# Up to eight at once: one after another they took 5 to 18 minutes on a busy
+# host for one minute of work (2026-12-23).
+decoy_pool 8
 # Every path .bestpractices.json links to on main still exists.
 isolated python3 -I scripts/test_scan_forbidden.py
 isolated python3 -I scripts/test_check_dco.py
@@ -141,7 +161,6 @@ isolated python3 -I scripts/test_check_runner_images.py
 isolated python3 -I scripts/test_check_changelog.py
 isolated python3 -I scripts/test_check_changelog_released.py
 isolated python3 -I scripts/test_advertised_release.py
-isolated python3 -I scripts/test_hook_tests.py
 isolated python3 -I scripts/test_codeql_pr_gate.py
 isolated python3 -I scripts/test_codeql_pin.py
 isolated python3 -I scripts/test_codeql_extraction.py
@@ -158,6 +177,8 @@ isolated python3 -I scripts/test_docs_test.py
 isolated python3 -I scripts/test_live_pg.py
 # The pass stamps this hook writes and reads (scripts/hook_stamp.py).
 isolated python3 -I scripts/test_hook_stamp.py
+# The copy this hook checks (scripts/hook_copy.py).
+isolated python3 -I scripts/test_hook_copy.py
 # The decoy itself: a test that leaves git's GIT_* variables in place is
 # refused by name, and the repository a hook belongs to stays as it was.
 isolated scripts/test-hook-decoy.sh
@@ -182,15 +203,16 @@ python3 -I scripts/check_test_names.py --walk
 # allows, with more than 60 days of support left.
 python3 -I scripts/check_bundled_openssl.py
 python3 -I scripts/check_glibc.py --docs .
+# What failed so far stops the hook before a build starts.
+decoy_wait
 # Always a directory of its own: a test binary records the directory it was
 # built from, so sharing the caller's target directory would leave binaries
 # there that read files from this deleted copy.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}/pre-commit"
 # .cargo/config.toml names scripts/cc-lld.sh, the linker of aarch64 test
-# builds, by a path relative to the checkout, which here is a new temporary
-# copy each run; cargo's fingerprint of every crate holds the linker's path,
-# so every dependency would be rebuilt on every run. The staged script, at a
-# fixed path in the target directory, keeps them built.
+# builds, by a path relative to the checkout; cargo's fingerprint of every
+# crate holds the linker's path. The staged script, at a fixed path in the
+# target directory, is one path for every checkout that shares it.
 mkdir -p "$CARGO_TARGET_DIR"
 install -m 0755 scripts/cc-lld.sh "$CARGO_TARGET_DIR/cc-lld.sh"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$CARGO_TARGET_DIR/cc-lld.sh"
@@ -239,6 +261,7 @@ isolated python3 -I scripts/test_check_glibc.py
 # The rule that a release binary names no directory of its build.
 isolated python3 -I scripts/test_check_build_paths.py
 python3 -I scripts/check_package.py
+decoy_wait
 
 # Every check passed: a later run on this tree skips them. A stamp that
 # cannot be written costs the next run a full check, not this commit.

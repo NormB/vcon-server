@@ -18,8 +18,12 @@ Durations are whole seconds and sizes are bytes; each must be more than zero.
 Every file that holds a secret is held to one rule: `master_key`, `tls.key`,
 `storage.s3.secret_access_key_file`, `export.s3.secret_access_key_file`,
 `catalog.postgres.password_file` and `catalog.postgres.client_key_file`,
-each file of `decryption.key_dir`, the key file `rekey master --new-master`
-names, and the MCP stdio configuration's `key_file`. The server, or the command, stops before it uses
+each file of `decryption.key_dir`, `key_wrap.openbao-transit.token_file` and
+`key_wrap.vault-transit.token_file`, the key file `rekey master --new-master`
+names, the MCP stdio configuration's `key_file`, and the `key_file` of each
+server in the hosts file of `fleet inventory`. Since 0.6.5 so is
+`registry.key` in the data directory, the root key as OpenBao or Vault
+wrapped it. The server, or the command, stops before it uses
 a file that is:
 
 - not a regular file, such as a directory or a FIFO;
@@ -126,7 +130,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `search.max_seconds` | Longest one search call runs, in seconds, from 1 to 30 | `5` |
 | `search.per_key_per_minute` | Searches one key may make in a minute, from 1 to 600; one past it is refused with [`search-limited`](@/problems/search-limited.md) | `6` |
 | `search.per_tenant_per_minute` | Searches one tenant's keys may make in a minute, from 1 to 6000 | `30` |
-| `search.concurrent` | Searches running at once on the server, from 1 to the host's cores; one tenant runs one at a time. One past it is refused with [`search-busy`](@/problems/search-busy.md) | `2` |
+| `search.concurrent` | Searches running at once on the server, from 1 to the host's cores; one tenant runs one at a time. One past it is refused with [`search-busy`](@/problems/search-busy.md) | `2`, or `1` on a host with one core |
 | `storage.objects` | Where the sealed vCon objects are kept: `local`, beside each tenant's catalog in `data_dir`, or `s3`, in an S3-compatible bucket (see [Storage](#storage)) | `local` |
 | `storage.s3.endpoint` | URL of the S3-compatible service, `https://`; absent means AWS S3 for the region | none |
 | `storage.s3.region` | Region name, used in request signing | required with `s3` |
@@ -156,8 +160,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `catalog.postgres.dbname` | Database name, at most 63 bytes | required with `postgres` |
 | `catalog.postgres.user` | Role the server logs in as, at most 63 bytes; not a superuser, without `BYPASSRLS`, not the catalog's owner or a member of it, and a member of `vcon_app` or `vcon_app` itself. `vcon-server migrate` logs in with a copy of the configuration whose role may act as `vcon_owner` | required with `postgres` |
 | `catalog.postgres.ca_file` | PEM file of the certificate authorities trusted for the servers' certificates, in place of the system's | none |
-| `catalog.postgres.password_file` | File holding the role's password, used only with SCRAM-SHA-256 and channel binding; one line | none |
-| `catalog.postgres.client_cert_file` | PEM client certificate chain; required with `client_key_file` | none |
+| `catalog.postgres.password_file` | File holding the role's password, used only with SCRAM-SHA-256 and channel binding; one line. This key, `catalog.postgres.client_cert_file` or both must be set: a server that asks for neither is not accepted | none |
+| `catalog.postgres.client_cert_file` | PEM client certificate chain; required with `client_key_file`, and without `catalog.postgres.password_file` | none |
 | `catalog.postgres.client_key_file` | PEM private key of the client certificate | none |
 | `catalog.postgres.pool` | Most connections open at once; at least 2, since one holds the locks | `16` |
 | `catalog.postgres.connect_timeout` | Seconds a connection, or a wait for a free one, may take | `5` |

@@ -57,7 +57,7 @@ The server makes everything inside the data directory.
 
 At start the server locks all of its memory, so that no key or vCon body can
 reach swap, and it turns core dumps off. It refuses to start if it cannot
-lock its memory. Every other `vcon-server` command does the same, so the
+lock its memory. Every other `vcon-server` command that reads a key does the same, so the
 account that runs them needs the same allowance. The
 [systemd unit](#start-it-with-systemd) below allows it for the server. For
 the commands you run by hand, allow it for the `vcon` account:

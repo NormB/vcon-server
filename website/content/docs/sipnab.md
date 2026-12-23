@@ -87,8 +87,9 @@ vcon
 ## Make a key that may only write
 
 The forwarder only stores vCons, so its key has the one scope `write`: it
-may store a vCon and replace one, and is refused every read, list and
-delete. Like every new key, it expires in 90 days (see
+may store a vCon and replace one, set and revoke a vCon's
+[consent record](@/docs/http-api.md#reading-under-consent) and renew a vCon,
+and is refused every read, list and delete. Like every new key, it expires in 90 days (see
 [replace the key](#replace-the-key)). `key create` runs beside the server:
 
 ```sh
@@ -266,7 +267,7 @@ jq -c '[.dialog[] | .type]' stored.vcon
 ["recording"]
 ```
 
-The forwarder's key may store, and nothing else. It is refused a read:
+The forwarder's key holds `write` alone. It is refused a read:
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/vcons/$UUID" -H "$(sudo cat /etc/sipnab/vcon-forward.auth)"

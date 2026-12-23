@@ -22,14 +22,21 @@ key file, which never leaves the server's host.
 **What the database holds.** The uuid of a vCon is kept as an HMAC and a
 sealed copy. A version's form, gzip flag and size, an audit record's
 target and a vCon's consent record are sealed. Times, holds, counts and
-random ids are in the clear. A tenant that is removed keeps its audit
-records.
+random ids are in the clear, and so are an audit record's actor, action and
+status, the purpose a read named, the id and algorithm of the key a stored
+vCon's signer claimed, and the fingerprint of an erased party. A tenant that
+is removed keeps its audit records.
 
 It is a preview because of
 [the limits below](#the-limits-of-the-preview): read them before using it.
 
-CI runs every command on this page on each push to main, every night and
-on release pull requests, after
+CI runs the commands on this page on each push to main, every night and
+on release pull requests, but for eight that its one host cannot run or
+that would change what the next steps need: the check of the package
+source, the login with a client certificate, the upgrade of an older
+schema, the question for the `MAINTAIN` grant, the attempt to empty a log,
+the second host's start, the list of leases, and the move back. It runs
+them after
 [getting started](@/docs/getting-started.md) and
 [keep vCons in an S3 bucket](@/docs/s3-storage.md), on Debian 13 with
 PostgreSQL 18 from the PostgreSQL project's apt repository, the database
@@ -75,9 +82,9 @@ The other pages link here for these and do not repeat them.
   a base backup, the bucket, and the master key file, kept together (see
   [back it up](#back-it-up)). `vcon-server backup` is refused, and so is
   `storage move-objects`, each with what to use.
-- **Six commands need every server stopped:** `rekey master`,
-  `rekey tenant`, `tenant create`, `tenant remove`, `check` and `migrate`
-  (see [commands beside a server, and alone](#commands-beside-a-server-and-alone)).
+- **Nine commands need every server stopped:** `rekey master`,
+  `rekey tenant`, `tenant create`, `tenant remove`, `check`, `recheck`,
+  `audit erasures-missing`, `catalog move` and `migrate` (see [commands beside a server, and alone](#commands-beside-a-server-and-alone)).
 - **No connection pooler in transaction mode.** A session's lock would be
   held by no connection (the same section says why). No pooler was tested,
   in any mode.
@@ -95,7 +102,7 @@ The other pages link here for these and do not repeat them.
   version 14, one that release 0.4.18 migrated is at version 15, one that
   release 0.4.19 migrated is at version 16, one that releases 0.4.20 to
   0.4.22 migrated is at version 18, one that releases 0.4.23 to 0.4.25
-  migrated is at version 21, and releases 0.4.26 to 0.6.4 and this one use
+  migrated is at version 21, and releases 0.4.26 to 0.6.5 and this one use
   version 22 (see
   [after an upgrade from 0.4.5](#after-an-upgrade-from-0-4-5)).
 - **The data directory stays.** It holds the two lock files of
@@ -509,7 +516,9 @@ binary's.
 
 ### After an upgrade from 0.4.5
 
-Release 0.4.5 and the releases before it leave the schema at version 6.
+Releases 0.4.4 and 0.4.5 leave the schema at version 6. A build of 0.4.2 or
+0.4.3 with the `postgres` feature, which no release binary had, leaves it at
+version 1.
 Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
@@ -712,8 +721,8 @@ wrote keeps its server's clock, and is judged by the database's from
 version 15 on.
 
 Version 15 also makes the table `lease`, where the registry records
-which server does a job that one server does for all: the purge sweep
-and the pack run. A row holds the job's name, its holder, the time it
+which server does a job that one server does for all: the purge sweep,
+the pack run and the audit checkpoint. A row holds the job's name, its holder, the time it
 was taken and the time it ends. Both times are by the database's clock
 (`now()` in the one statement that takes or renews a lease), and no
 server's own clock is read, so servers whose clocks disagree still agree
@@ -733,8 +742,9 @@ under the master key file, or both set. The one row of `registry_key`
 gains `wrapped_root` and `pending_wrapped_root`, the blob of the root the
 registry's keys are derived from when a backend holds it. `vcon_app` may
 update those two columns. Every row there is keeps NULL in each new
-column, so no row is rewritten, and this build writes none yet: its command line
-moves keys to a master key file only.
+column, so no row is rewritten. This build writes none: it refuses to move
+the root key of a registry in PostgreSQL to a key backend, which it does
+only for a registry in the data directory.
 
 Version 17 adds the table `tenant_usage`, each tenant's storage counter
 for [tenant limits](@/docs/tenant-limits.md): one row a tenant at most,
@@ -751,7 +761,8 @@ Version 17 also adds the table `tenant_limit`, the limits an operator
 sets for one tenant: one row a tenant and name, its value sealed as a
 setting's is. The rows are the registry's, as `tenant_setting`'s are, so
 a tenant's transaction cannot read or change them. The migration adds no
-row, and this build writes none yet.
+row; `vcon-server tenant limits` and `PUT /admin/tenants/{id}/limits` write
+them.
 
 Version 18 makes every audit log a hash tree. Each row of `audit` and
 `admin_audit` gains `n`, its place in its log's tree from 0, `leaf`, the
@@ -1055,13 +1066,14 @@ sudo -u postgres psql -At -d vcon -c "SELECT name, holder, expires_at > now() FR
 ```
 
 ```text
+checkpoint|5b0e9c1f6a2d4e8b9c7a3f1e0d2b4c6a@vcon-a.example.com:4242|t
 pack|5b0e9c1f6a2d4e8b9c7a3f1e0d2b4c6a@vcon-a.example.com:4242|t
 sweep|5b0e9c1f6a2d4e8b9c7a3f1e0d2b4c6a@vcon-a.example.com:4242|t
 ```
 
 The `pack` row is there with `[storage.parquet]` only. The other servers
-log `purge sweep: another server holds it` and `pack run: another server
-holds it` at each interval. Each server's start, and the holder of the
+log `purge sweep: another server holds it`, `pack run: another server
+holds it` and `audit checkpoint: another server holds it` at each interval. Each server's start, and the holder of the
 sweep before each sweep, keeps any create, write or pack file another
 server has under way for an hour, and removes the leftovers of one that
 was cut off.
@@ -1074,8 +1086,8 @@ If it does not work:
 - **No server sweeps after the holder stopped.** A server that stops gives
   its leases up, and another takes them at its next interval. A server
   that was killed, or lost its connection, keeps them until they end: two
-  intervals of the job (`purge_interval`, `storage.parquet.pack_interval`),
-  at least a minute.
+  intervals of the job (`purge_interval`, `storage.parquet.pack_interval`,
+  `audit.checkpoint_interval`), at least a minute.
 - **A session, a key or a retention period ends early or late, by the
   hosts' clocks.** It ends by the database's clock, which a superuser
   reads with `SELECT now()`. A time that release 0.4.17 or earlier wrote
@@ -1095,8 +1107,8 @@ the process runs. The database's locks are what stop a second host.
 | Work | Runs | Refused while |
 |---|---|---|
 | `serve` | beside other servers and the commands beside a server | a command that runs alone, `migrate`, or a server of release 0.4.17 or earlier holds the database |
-| `tenant list`, the `tenant set-` commands, `tenant role-cap`, `key create`, `key list`, `key revoke`, the `user` and `membership` commands, `audit export`, `export parquet` | beside a server and beside each other | a command that runs alone, or `migrate`, holds the database |
-| `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`, `check` | alone | a server or any other command holds the database |
+| `tenant list`, the `tenant set-` commands, `tenant role-cap`, `tenant limits`, `tenant recount`, `key create`, `key list`, `key revoke`, the `user` and `membership` commands, `audit export`, `audit verify`, `export parquet` | beside a server and beside each other | a command that runs alone, or `migrate`, holds the database |
+| `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`, `check`, `recheck`, `audit erasures-missing`, `catalog move` | alone | a server or any other command holds the database |
 | `migrate` | alone | a server or any command holds the database |
 
 A lock is tried once and never waited for: the refused process says what

@@ -54,8 +54,8 @@ configured prefix:
 Each object holds the same sealed bytes the local file would. The
 catalogs, `server.sqlite`, the lock files, `storage.claim` and the master
 key stay in `data_dir`. At start, `serve` and every command but `mcp`,
-`tui`, `stop`, `convert` and `rekey master` read the secret key file,
-reach the bucket, read its
+`tui`, `stop`, `convert`, `rekey master` and, with the catalogs in
+PostgreSQL, `migrate` read the secret key file, reach the bucket, read its
 versioning, and check the claim; a
 bucket with versioning on or suspended is refused unless
 `storage.s3.allow_versioning` is set, because it keeps a removed object's
@@ -94,11 +94,11 @@ recovery, and one could remove a write the other has under way.
 
 The commands that change the registry wholesale, or read every catalog,
 run alone: `tenant create`, `tenant remove`, `rekey tenant`, `rekey master`,
-`check`, `recheck`, `migrate`, `audit erasures-missing` and
+`check`, `recheck`, `migrate`, `audit erasures-missing`, `catalog move` and
 `storage move-objects` refuse while the server or any other command runs.
 The others that open the data directory (`tenant list` and the other
 `tenant` settings, the `key`, `user` and `membership` commands,
-`audit export`, `export parquet` and `backup`) run beside the server, but
+`audit export`, `audit verify`, `export parquet` and `backup`) run beside the server, but
 never beside a command that runs alone, so nothing they write can be lost
 to a rewrite. Commands that run beside the server open the data
 without start-up recovery, so they never mistake the server's work in progress

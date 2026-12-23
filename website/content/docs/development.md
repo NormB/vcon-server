@@ -174,7 +174,7 @@ in a bucket. As with S3, the tests fail, never skip, when the servers are
 not there. With the RustFS above still running:
 
 ```sh
-image=postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36 # 16.15-alpine
+image=postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
 scripts/pg-test-server.sh start "$image" "$PWD/target/pg-test"
 set -a; . target/pg-test/env; set +a
 scripts/nextest.sh run -p vcon-server --features postgres,backend-tests --lib backend::postgres::
@@ -346,7 +346,9 @@ Miri cannot run the rest. Each was tried on the pinned nightly, on
 | `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
 | `faccessat` | `catalog.rs` | Miri does not know the call. |
 | `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
-| `gethostname` | `backend/postgres/lease.rs` | Miri runs the call, but the file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C. |
+| `gethostname` | `backend/postgres/lease.rs`, `inventory.rs` | Miri runs the call, but the first file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C; the second is called as a server with the inventory on starts, which opens SQLCipher catalogs. |
+| `statvfs` | `fs.rs` | Miri does not know the call. |
+| `OPENSSL_init_crypto` | `catalog.rs` | OpenSSL is C. |
 
 AddressSanitizer covers what Miri cannot: the crate's tests, the
 library's and the binary's, run against a standard library built with the
@@ -631,7 +633,8 @@ make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change
 that alters no answer (a bound no input reaches): leave it, or leave it
-out by an `exclude_re` line in `.cargo/mutants.toml` that says why. Or
+out by an `exclude_re` line that says why in `.cargo/mutants.toml`, a file
+you make with the first such line. Or
 the tests that would catch it are not the ones that judged it, which is
 the first limit below.
 
@@ -706,7 +709,9 @@ git config core.hooksPath .githooks
   that the staged `CHANGELOG.md` keeps the released sections of HEAD and
   of the merge base with `origin/main`
   (`scripts/check_changelog_released.py index`, see
-  [Changelog entries](#changelog-entries)). On a copy of exactly what is staged,
+  [Changelog entries](#changelog-entries)). On a copy of exactly what is staged
+  (kept per checkout under `~/.cache/vcon-server-hook`, with only the changed
+  files written, `scripts/hook_copy.py`, so cargo builds only what they reach),
   it checks that every action is pinned by commit
   (`scripts/check_action_pins.py`, see
   [adding a GitHub Action](#adding-a-github-action)) and that `deny.toml`
@@ -842,18 +847,8 @@ took about 48 ms on the maintainer's build host when the decoy was added
 
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
 themselves, in throwaway repositories made from files of the tree. CI's
-"git hooks" job runs them, and so does **pre-push** when the outgoing
-commits change a file they copy: `scripts/hook_tests.py needed` reads
-each `"$src/<path>"` the two scripts name, and a push that changes one of
-those files, or a file under one of those directories, runs both. The hook
-prints `hook tests: needed: the push changes <path> ...` or `hook tests:
-not needed: ...`, and refuses the push with `pre-push: refused: the hook
-tests failed` when one fails. On the maintainer's build host on
-2026-11-24, `scripts/test-hooks.sh` took 125 seconds: the cases the hook
-must accept share one commit, and the case that
-needs one real test of `scripts/test_docs_test.py` runs only that test
-(`scripts/hook_fixture.py only`), and `scripts/test-pre-push.sh` took about
-4 seconds. CI also runs both again from inside a
+"git hooks" job runs them on every pull request, and `CI extended success`
+needs it; no hook runs them. CI also runs both again from inside a
 scratch hook; that check stays in CI only. Every commit on `main` is
 signed and shows as verified on GitHub.
 
@@ -965,8 +960,8 @@ since: one run of every scenario it could run took about 25 minutes: `foreground
 57 s, `systemd` 67 s, `s3` 97 s, `s3-minio` 75 s, `postgres` 84 s,
 `parquet` 32 s, `lets-encrypt-http` 296 s, `lets-encrypt-dns` 507 s and
 `container` 91 s, after the builds. A change to the server's source needs
-all of those but `container`, the `sipnab` scenario added since, and
-`upgrade` when `GH_TOKEN` is set.
+all of those but `container`, the `sipnab` and `openbao` scenarios added
+since, and `upgrade` when `GH_TOKEN` is set.
 
 **pre-push** also refuses the push to `main` whose live PostgreSQL tests
 have not passed on its tip. Those tests need the servers that the
@@ -1415,7 +1410,7 @@ Each job of `ci.yml` is in one tier, by its job-level condition
 | Tier | Runs | Verdict | Jobs |
 |---|---|---|---|
 | 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
-| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on the self-hosted aarch64 runners; coverage, RustFS, the PostgreSQL catalog (18), and the key backends (OpenBao and Vault transit) |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on aarch64; coverage, RustFS, the PostgreSQL catalog (18), and the key backends (OpenBao and Vault transit) |
 | 3 | `ci-full.yml`: every push to `main`, each night at 02:07 UTC, by hand, and a release pull request (head branch `release/...` or `release-...`) | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
 
 Which job went where follows what each caught in the 20 pull requests
@@ -1865,9 +1860,8 @@ bring the change into `CleartextLoggingQuery.qll`, run the query's tests
 
 Every job names a fixed runner image: `ubuntu-24.04`, or
 `ubuntu-24.04-arm` for the aarch64 builds (`release.yml`,
-`reproducible.yml` and `ci-images.yml`); the jobs "postgres feature tests,
-packages" and "git hooks" of `ci.yml` run on the self-hosted aarch64
-runners (`self-hosted`, `ARM64`, `overflow`). No job runs on macOS or
+`reproducible.yml` and `ci-images.yml`) and for the jobs "postgres feature
+tests, packages" and "git hooks" of `ci.yml`. No job runs on macOS or
 Windows. A label that ends in `-latest` moves to a new operating system
 release on a day GitHub chooses, and a commit that passed can then fail
 with no change of its own: on 2026-11-13 `ubuntu-latest` began to give

@@ -46,7 +46,10 @@ catalogs in the data directory: with the
   with the file of the certificate authority that signed its certificate.
   Plain HTTP is refused unless the table sets `allow_http = true`, and
   even then only to `localhost`, 127.0.0.0/8 or `::1`: it is for a test
-  service on the same host.
+  service on the same host. With
+  [`tls.profile = "cnsa2"`](@/docs/cnsa2-tls.md) the service must speak TLS
+  1.3 with ML-KEM-1024 and have an ML-DSA-87 certificate; this was not
+  tested with OpenBao or Vault.
 - **A token on that service** that may enable a secrets engine, write a
   policy and make a token, in `BAO_TOKEN`, with `BAO_ADDR` and
   `BAO_CACERT` set for the `bao` command. Run the service's steps from a

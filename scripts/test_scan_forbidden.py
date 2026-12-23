@@ -335,7 +335,7 @@ class Edges(unittest.TestCase):
 
 # A script that reads standard input as text decodes it with the locale's
 # codec, strictly: a byte that is not UTF-8 crashes it, and an uncaught
-# exception exits 1, which some callers read as a verdict (hook_tests.py:
+# exception exits 1, which some callers read as a verdict (once hook_tests.py:
 # "not needed"). Every script reads the bytes and decodes them itself.
 TEXT_STDIN = re.compile(r"\bsys\.stdin\b(?!\.buffer\b)")
 

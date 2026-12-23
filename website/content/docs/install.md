@@ -12,8 +12,8 @@ vcon-server is one binary, `vcon-server`. This page puts it at
 `/usr/local/bin/vcon-server`. [Getting started](@/docs/getting-started.md)
 then makes its account, its keys and its configuration, and starts it.
 
-CI runs the commands on this page on each push to `main`, each night and on
-each release pull request. Each install path runs in a
+CI runs the commands on this page, but for the build without network access,
+on each push to `main`, each night and on each release pull request. Each install path runs in a
 fresh Debian 13 container and a fresh Fedora 44 container. The release path
 also runs in a fresh Ubuntu 24.04 container. Each command must print what this
 page shows.

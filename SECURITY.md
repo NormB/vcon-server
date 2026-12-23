@@ -52,8 +52,11 @@ A report that one of them does not hold is in scope, for example:
 - **TLS and HTTP**: a way past TLS, a request smuggled between two others, or
   a header that changes what the server does in a way it should not.
 
-Out of scope: problems that need the master key file, root on the host or
-write access to the data directory, since those already hold every vCon;
+Out of scope: problems that need the data directory together with the master
+key file or the right to decrypt with the key in OpenBao or Vault, or root on
+the host, since those already hold every vCon; problems that need write
+access to the data directory, whose holder can destroy it (reading a vCon
+that way, without the key, is in scope);
 denial of service by sending more traffic than the configured limits allow;
 reports from automated scanners without a demonstrated impact.
 
@@ -71,7 +74,8 @@ named in that function. Under the default profile, `tls.profile =
 4. secp384r1.
 
 That covers every listener (the API listener and the operator listener) and
-every client (the PostgreSQL catalog client, the MCP stdio proxy, the TUI
+every client (the PostgreSQL catalog client, the client of OpenBao or Vault,
+the `[url_fetch]` client, the MCP stdio proxy, the TUI, `fleet inventory`
 and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
 client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
 setting, which lists the same groups with X25519MLKEM768 first and
@@ -139,7 +143,8 @@ the requirement it failed. The server refuses to start with a
 certificate, chain or key that is not ML-DSA-87, and with S3 storage or
 an S3 export, whose client (its credential requests included) cannot take
 the profile; a PostgreSQL catalog needs S3 objects, so it is refused too.
-The server then makes no outbound TLS connection. The certificate status
+The TLS connections it may still make, to OpenBao or Vault for the root key
+and to the hosts of `[url_fetch]`, are held to the profile. The certificate status
 the draft's section 11 requires of a server (CRL distribution points, or
 OCSP with or without stapling) is not provided. The tests are in
 `crates/vcon-server/src/tls/cnsa2_tests.rs`;

@@ -395,7 +395,12 @@ refused by the same choice as in `core-05`, and their entries say so in
 A test sends each vector of each suite to `POST /vcons` of a server, as its
 entry says. The server supports the extensions the suite's
 `supported_critical` names, and for `core-04` its tenant takes a vCon
-with no `vcon` member, as said above. A vector to accept must be stored
+with no `vcon` member, as said above. For `core-05` the tenant has the
+suite's private key in [`[decryption]`](@/docs/storing-vcons.md#encrypted-vcons).
+A tenant without it stores four vectors that are invalid inside their
+encryption, since the server cannot read them:
+`encrypted-inner-uuid-differs`, `encrypted-inner-unsigned`,
+`encrypted-inner-breaks-rule` and `encrypted-tag-changed`. A vector to accept must be stored
 (201). A vector to refuse must be refused 422 with the entry's problem
 type, and
 with the entry's `rule` when it has one. The one
@@ -438,8 +443,8 @@ implementation names its errors the same way.
 
 Each suite's `vcon-server.json` lists the vectors vcon-server stores
 although the draft says they are invalid, and names for each the piece of
-work that makes the server refuse it. Both lists are empty: the server
-refuses every invalid vector of both suites.
+work that makes the server refuse it. Both lists are empty: the server,
+with the key above, refuses every invalid vector of both suites.
 
 | Work | What it adds |
 |---|---|
@@ -450,7 +455,8 @@ it lands, its vectors leave the list and gain a `problem`.
 
 ## What vcon-server does not check yet of core-05
 
-Nothing in the suite: the server refuses every invalid vector of core-05,
+Nothing in the suite: with the suite's key in `[decryption]`, the server
+refuses every invalid vector of core-05,
 and the table has no row.
 
 | Vector | Section | Closed by | Why it is stored |

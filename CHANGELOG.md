@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two overlapping stores of the same bytes both succeed.**
+  - Was: One of them was refused 409 `conflict`, though its vCon was stored.
+  - Effect: It is answered 200 with the stored version, as when it comes
+    second.
+  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
+- **The OpenAPI description lists 429 for the four checkpoint reads.**
+  - Was: They answered it past a request rate, and the description did not
+    say so.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+
 ## [0.6.5] - 2026-12-23
 
 ### Fixed

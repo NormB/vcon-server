@@ -38,7 +38,8 @@ release since 0.4.0 with every change.
 ## Environment variables
 
 The code of vcon-server reads only the variables this table lists as read
-by a command, and the AWS SDK it links reads the others. A test reads the
+by a command; the AWS SDK it links reads the others, and one library reads
+the two named [below the table](#environment-variables). A test reads the
 source of every crate and refuses a variable the code reads outside its
 tests that the table does not list.
 
@@ -50,6 +51,13 @@ tests that the table does not list.
 | `GLIBC_TUNABLES` | every `vcon-server` command | With `glibc.malloc.arena_max` in it, that is glibc's malloc arena limit, and the command does not set its own limit of 2. |
 | `AWS_ACCESS_KEY_ID` | the AWS SDK | The access key id of the S3 backend, when the configuration sets no `storage.s3.access_key_id`. |
 | `AWS_SECRET_ACCESS_KEY` | the AWS SDK | The secret access key that goes with `AWS_ACCESS_KEY_ID`. |
+
+The library that loads the system's certificate authorities reads
+`SSL_CERT_FILE` and `SSL_CERT_DIR`: where one is set, the file or directory it
+names replaces the system's authorities. That holds for a catalog in
+PostgreSQL with no `catalog.postgres.ca_file`, and for `mcp` and `tui` with
+no `ca` in the client file. Set `ca_file` or `ca`, and neither variable is
+read. They are the library's, and not part of this contract.
 
 The rows read by the AWS SDK are those of its default credential chain
 that the [configuration page](@/docs/configuration.md) names. The chain

@@ -484,7 +484,9 @@ Whatever is sent for a uuid after its first body, by `POST /vcons`,
 received, the time the uuid was first stored (`stored_at` in a list) and
 the time of its version (`updated_at`) as they were:
 
-- the same bytes again answer `200` and store nothing;
+- the same bytes again answer `200` and store nothing, also when the two
+  requests overlap (up to 0.6.5 one of two such requests is answered
+  `409`);
 - other bytes for the uuid, such as the same vCon encrypted again, are a
   [`conflict`](@/problems/conflict.md) (409);
 - a replace is [`immutable`](@/problems/immutable.md) (409), with the same

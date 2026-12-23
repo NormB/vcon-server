@@ -106,7 +106,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 40] = [
+    let checks: [Check; 41] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -212,6 +212,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "a_replace_past_the_quota_keeps_the_current_version",
             a_replace_past_the_quota_keeps_the_current_version,
+        ),
+        (
+            "a_create_overtaken_by_another_answers_by_its_bytes",
+            a_create_overtaken_by_another_answers_by_its_bytes,
         ),
         (
             "at_the_quota_everything_but_a_new_write_works",
@@ -1022,6 +1026,41 @@ fn a_replace_past_the_quota_keeps_the_current_version(h: &dyn Harness) {
         Ok(first),
         "{name}: the current version is still the first"
     );
+}
+
+/// A create stopped between its object and its row, while another create
+/// of the uuid commits, answers as if it had come after it: the version
+/// that is there for the same bytes, a conflict for others. Its own object
+/// goes either way.
+fn a_create_overtaken_by_another_answers_by_its_bytes(h: &dyn Harness) {
+    let name = "a_create_overtaken_by_another_answers_by_its_bytes";
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let mut kept = Vec::new();
+    for (n, other, same) in [(1, "first", true), (2, "second", false)] {
+        let (found, body) = vcon(&uuid(n), "first");
+        let answer = stopped(
+            &f.store,
+            |store| store.create(&who, &found, &body),
+            || kept.push(new_version(&f.store, &who, &uuid(n), other).0),
+        );
+        let won = kept[kept.len() - 1];
+        let wanted = if same {
+            Ok(Created::Same(won))
+        } else {
+            Err(StoreError::Conflict)
+        };
+        assert_eq!(answer, wanted, "{name}: overtaken by {other:?}");
+        assert_eq!(
+            f.store.get(&who, found.uuid).map(|s| s.version),
+            Ok(won),
+            "{name}: {other:?} stays the current version"
+        );
+        assert!(
+            others(&f.held, &kept).is_empty(),
+            "{name}: the object of the create that lost to {other:?} is gone"
+        );
+    }
 }
 
 fn at_the_quota_everything_but_a_new_write_works(h: &dyn Harness) {

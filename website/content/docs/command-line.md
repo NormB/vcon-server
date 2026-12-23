@@ -7,13 +7,15 @@ weight = 66
 group = "reference"
 +++
 
-Every command but `mcp`, `tui` and `fleet inventory` takes `--config <file>`, the server
-configuration file `serve` reads, before or after the subcommand
+Every command but `mcp`, `tui`, `fleet inventory` and `audit verify --log`
+takes `--config <file>`, the server configuration file `serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
 are the same command), and acts on the data directory it names. `mcp` and
 `tui` read a client file instead, named with `--client <file>` (see
 [which file a command reads](#which-file-a-command-reads)), and
-`fleet inventory` a hosts file, named with `--hosts <file>`. Like `serve`, each turns core dumps off and
+`fleet inventory` a hosts file, named with `--hosts <file>`. `audit verify
+--log` reads only the files it names and no key, so it takes no `--config`
+and runs without locked memory. Every other command, like `serve`, turns core dumps off and
 locks its memory before it reads a key, so it needs the same memory-lock
 allowance (see [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).
 Run each as the service account that owns the data directory, never as root.
@@ -84,8 +86,8 @@ runs. Under systemd, use `systemctl stop vcon-server`.
   read line by line. A command with nothing to report prints nothing.
 - **0:** done.
 - **1:** refused or failed. Nothing is printed on standard output (except by
-  `check`, `recheck` and `audit erasures-missing`, which print their report
-  first);
+  `check`, `recheck`, `audit erasures-missing`, `audit verify` and
+  `fleet inventory`, which print their report first);
   standard error says why, as `vcon-server: <reason>`.
 - **2:** the command line does not parse, such as a missing `--config` or
   `--override-holds` without `--force`.
@@ -126,7 +128,8 @@ is the cap's roles, or `null` for a tenant with no cap. See
 `tenant limits` sets the tenant's own request rates and storage quota over
 the server's `[limits.rate]` and `[limits.quota]`: each flag is a number,
 `none` for no limit, or `default` for the server's value, and a flag left
-out keeps its value. With no flag it prints the limits and the tenant's
+out keeps its value. The two bursts, `--rate-burst` and `--key-burst`, take a
+number or `default` only: `none` is refused. With no flag it prints the limits and the tenant's
 usage. `limits` holds each of `rate`, `rate_burst`, `key_rate`,
 `key_burst`, `bytes` and `vcons` as `{"value", "source"}`: the value in
 force (`null` for no limit) and `tenant` or `server`. A running server takes
@@ -607,8 +610,8 @@ findings.
 There are two files, and each has one flag:
 
 - `--config <file>`: the server configuration file, with `listen`, `tls`,
-  `data_dir` and `master_key`. Every command but `mcp`, `tui` and
-  `fleet inventory` reads it.
+  `data_dir` and `master_key`. Every command but `mcp`, `tui`,
+  `fleet inventory` and `audit verify --log` reads it.
   It goes before or after the subcommand.
 - `--client <file>`: the client file, with `url`, `key_file`, `ca` and
   `tls_profile`. Only

@@ -88,8 +88,8 @@ Where the code differs from the design or settles what it left open:
   added; the call writes no version, still records `erase_party`, and answers
   with the current version.
 - **Duplicate member names** in the vCon, in the top-level object or in a
-  dialog, an analysis or an attachment, make the rewrite refuse with
-  `erasure-unsupported`: the server cannot tell which one is meant.
+  dialog, an analysis, an attachment, a session, an event or an entry of
+  `redacted_strings`, make the rewrite refuse with `erasure-unsupported`: the server cannot tell which one is meant.
 - **No storage quota refuses an erasure.** Since 0.6.5 none is asked: the
   one version left takes the place of every other, and a tenant that is full
   must be able to erase. Releases 0.4.24 to 0.6.4 did not count the version
@@ -839,7 +839,8 @@ nothing to it.
 | Someone who takes the running server's disk after the commit | No: the wrapped keys' rows are deleted from a catalog with `secure_delete` and its log is checkpointed; the old objects are ciphertext without a key, and the new one holds no data of the party |
 | Someone who takes the server's memory later | No: bodies and keys are held in locked pages, never swapped, and keys are zeroed on drop. A process that has the plaintext in memory during the rewrite is what the host's trust already covers |
 | Someone with a backup, export or replica made before, and the keys of that time | Yes, everything in it |
-| Someone with such a copy but no key | No |
+| Someone with such a backup or replica but no key | No |
+| Someone with a Parquet export made before at the metadata level `full`, and no key | The names, numbers, addresses and subjects: they are columns in clear, which no key rotation reaches. Find the files by the `export` records and remove them |
 | Someone who read the vCon before | Yes, and no server can change that |
 
 What **remains** after an erasure, and is meant to:
@@ -848,8 +849,15 @@ What **remains** after an erasure, and is meant to:
   attachments, and each index;
 - each erased dialog's type, `start`, `duration`, `mediatype`,
   `disposition` and parties' indices, and the version's store time;
+- each erased analysis's `type`, `vendor`, `product` and `schema`, each
+  erased attachment's `purpose` and `start`, each dialog's `voice_signal`,
+  and the times and indices of sessions and events;
+- the vCon's `subject`, which the erasure does not touch, and an analysis or
+  attachment that names no dialog or party, which the answer lists in
+  `not_attributed`: read both, since they can name the person;
 - everything about other parties and about dialogs, analyses and
-  attachments that were not erased;
+  attachments that were not erased, what another party said about the
+  person included;
 - the placeholder and the `redacted_from` member (`redacted` in a vCon of
   0.4.0);
 - the audit records of the fact, and the earlier records of the vCon's
@@ -918,11 +926,15 @@ current version, [`under-hold`](@/problems/under-hold.md) (409),
 each with a page and a status, none repeating any part of the vCon:
 
 - `party-not-found` (404): the version has no party at that index;
-- `party-shared` (409): a session, dialog, analysis or attachment that the erasure
-  would touch is shared; the answer lists their indices and the request
+- `party-shared` (409): a session, dialog, event, analysis or attachment that the
+  erasure would touch is shared; the answer lists their indices and the request
   may be sent again with `"shared": "erase"`;
 - `erasure-unsupported` (422): the vCon is not one JSON object, or has an
-  `amended_from` member (`amended` in a vCon of 0.4.0).
+  `amended_from` member (`amended` in a vCon of 0.4.0), or a member name
+  twice where the erasure reads.
+
+Since 0.6.3 a tenant's directory that takes no more files is
+[`directory-full`](@/problems/directory-full.md) (507).
 
 **MCP.** No tool, as no tool sets a consent record. The destruction of data
 is for a person who sent an HTTP request.
@@ -938,7 +950,7 @@ that no file has fails.
 | route | `POST /vcons/{uuid}/erase-party` | the request that erases one party's data from the current version |
 | action | `erase_party` | the audit action of that request |
 | problem | `party-not-found` | the version has no party at that index |
-| problem | `party-shared` | a shared session, dialog, analysis or attachment would be touched |
+| problem | `party-shared` | a shared session, dialog, event, analysis or attachment would be touched |
 | problem | `erasure-unsupported` | the vCon cannot be rewritten: it is amended, or not an object |
 | type | `party-erasure` | the `type` of the `redacted_from` member the new version carries (`redacted` in a vCon of 0.4.0) |
 

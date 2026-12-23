@@ -591,7 +591,8 @@ keys says `The next page was not read:` and why. When the server did not
 answer, or refused the key, the first line says `not connected` and
 `tenant unknown`.
 
-**Leave.** Any key removes the message. As from [the list](#the-list).
+**Leave.** Any key that does something removes the message; another key does
+nothing. As from [the list](#the-list).
 
 **What to do.** Press `n` to try the page again. If the message says the
 server did not answer, check that the server runs and that this machine
@@ -1125,8 +1126,8 @@ vcon-server tui --client <client file>
 
 `--client` is required and names the [client file](#the-client-file).
 `--config` names the server's configuration file, which `tui` does not read;
-for one release `--config` on `tui` still names the client file and prints a
-warning (see [move mcp and tui to --client](@/docs/command-line.md#move-mcp-and-tui-to-client)). The
+`--config` on `tui` still names the client file in this release and prints a
+warning; a later release may refuse it (see [move mcp and tui to --client](@/docs/command-line.md#move-mcp-and-tui-to-client)). The
 command reads the client file, the token and the certificate authority
 once, at start. A change to any of them takes effect at the next start.
 
@@ -1134,6 +1135,7 @@ once, at start. A change to any of them takes effect at the next start.
 |---|---|
 | 0 | You quit with `q` or Ctrl-C. |
 | 1 | The command could not start, or the terminal failed. One line on standard error says why; see [the messages](#when-it-does-not-work). |
+| 2 | The command line does not parse, such as one with no `--client`. Lines that start with `error:` say why. |
 
 ### The client file
 
@@ -1202,8 +1204,11 @@ keys of its view.
 
 With color, the connection is green, yellow or red, and bold. Without it,
 the screen uses bold and reverse video only. The command reads no other
-variable: `HTTPS_PROXY` and the like do not apply, and the token and the
-address come from the client file alone.
+variable, but the library that loads the system's trusted roots does: with
+no `ca` in the client file, `SSL_CERT_FILE` and `SSL_CERT_DIR`, where set,
+name the certificates to trust in their place. Set `ca` to be sure of them.
+`HTTPS_PROXY` and the like do not apply, and the token and the address come
+from the client file alone.
 
 ### Sizes and limits
 
@@ -1221,7 +1226,8 @@ address come from the client file alone.
 ## When it does not work
 
 A command that cannot start writes one line to standard error, after
-`vcon-server: `, and exits with code 1. Once the screen is up, a failure is
+`vcon-server: `, and exits with code 1. A command line that does not parse
+exits with code 2, after lines that start with `error:`. Once the screen is up, a failure is
 a message on the screen. In the tables, `<path>` and the like stand for
 text that differs from one machine to the next.
 
@@ -1290,10 +1296,11 @@ The screen: [A server that did not answer](#a-server-that-did-not-answer).
 | `the server answered 404` | `url` holds a path, or the address is another service's. | Give `url` the server's address with no path and start again. |
 | `the server answered 503 (The service cannot answer now)` | The server cannot read its key table now, or the tenant is being removed. | Press `r` after a moment. See [unavailable](@/problems/unavailable.md). |
 | `the server answered 503 (The audit record could not be written)` | The server could not record the request, so it did not answer it. | See [audit-failed](@/problems/audit-failed.md), then press `r`. |
-| `the server's answer could not be read: <reason>` | The address answers, and not as a vcon-server does. | Check that `url` names the vcon-server and not a proxy's own page. |
+| `the server's answer could not be read: <reason>` | The address answers, and not as a vcon-server does; or, for a reveal, the vCon is longer than 16 MiB, the most the command reads, and `<reason>` says so. | Check that `url` names the vcon-server and not a proxy's own page. Read a longer vCon over the API or in the console. |
 
 A key that the server stops accepting while the command runs gives the same
-screen at the next request the command makes:
+screen at the next `r`. Until then, a vCon you open says that it was not
+read, since the server refused the key (401):
 
 The screen: [A key the server refused](#a-key-the-server-refused).
 
@@ -1351,7 +1358,7 @@ The screens: [A masked view refused under consent](#a-masked-view-refused-under-
 | Question | Answer |
 |---|---|
 | Where is the token? | In the file `key_file` names, and in the command's locked memory while it runs. The command refuses a token file that other users can read. It never draws the token, and it takes no token from a command line or the environment. |
-| Is the server's certificate checked? | Always, against `ca`, or against the system's trusted roots without it. No setting turns the check off. |
+| Is the server's certificate checked? | Always, against `ca`, or without it against the system's trusted roots, or those `SSL_CERT_FILE` and `SSL_CERT_DIR` name. No setting turns the check off. |
 | What content reaches the terminal? | Until a reveal key is pressed, none. The command asks the server for the key's own description (`GET /key`), the list (`GET /vcons`: uuids, versions and times) and, for a vCon opened, its masked view (`GET /vcons/{uuid}?view=masked`), which the server sends without any name, subject, full number, address or content. A reveal key asks for the whole vCon (`GET /vcons/{uuid}?reveal=<part>`) and shows one part of it: that part is on the screen, and the whole vCon is in the command's memory until the part is drawn from it. [Keep revealed text off this machine](#keep-revealed-text-off-this-machine) says where it can stay after that. |
 | What does the audit log record? | A `key_info` record at each start, a `list` record for each page, a `read_masked` record for each vCon opened, a `reveal_<part>` record for each reveal and a `consent_read` record for each consent record shown, under the key's id, as for any client ([audit logs](@/docs/audit-logs.md#reveals)). A read the server refuses under consent is recorded as the read it was, with its status. The server's scopes and tenant bounds apply: a key sees its own tenant only. |
 | What can the key do if it leaks? | Read the tenant's vCons over the API until it is revoked. Make it with `read` alone, and revoke it as below. |

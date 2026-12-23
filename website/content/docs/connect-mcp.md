@@ -155,8 +155,8 @@ vcon-server: the server refused the key (401)
 
 ## Every request is in the audit log
 
-Each request to `/mcp` is counted in the key's tenant log under the action
-`mcp`, with its status. Read the statuses with a key that holds `audit`.
+Each `POST` to `/mcp` is counted in the key's tenant log under the action
+`mcp`, with its status; a `GET` or `DELETE`, answered `405`, is not. Read the statuses with a key that holds `audit`.
 Here they are `200` for the answers, `202` for the notification, and `403`
 for the request with an `Origin` header:
 

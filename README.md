@@ -168,7 +168,8 @@ every part.
 - **`check`:** every stored version opened and every problem reported.
 - **Start-up refusals:** for keys, rotations and catalogs that do not hold
   together.
-- **The operator guide:** how-to guides that CI runs on each change.
+- **The operator guide:** how-to guides that CI runs, some on each change and
+  all on each push to `main`.
 - **Fuzzing:** every parser of outside input.
 - **Releases:** Linux binaries, an SBOM, checksums with a Sigstore
   signature, and signed build provenance for each archive, the SBOM and
@@ -181,12 +182,12 @@ every part.
   holds the root key and wraps tenant keys, with the master key file
   backend the server uses.
 - **The `Backend` trait:** a key backend at the root of the key hierarchy,
-  which wraps each tenant key under a key of its own; no key backend ships
-  yet.
+  which wraps each tenant key under a key of its own.
 - **`rekey master --to-backend file`:** moves the registry root, and every
   tenant key, to a new master key file.
-- **The `[key_wrap]` table:** the root key's backend, `file` only, and how
-  many tenant keys a start unwraps at once.
+- **The `[key_wrap]` table:** the root key's backend (a file, or the transit
+  engine of OpenBao or HashiCorp Vault), and how many tenant keys a start
+  unwraps at once.
 - **The `key-wrap` format:** the on-disk record of a key a key backend
   wrapped.
 - **Catalog schema version 11:** room in `server.sqlite` for a key a key
@@ -455,8 +456,9 @@ Test data uses reserved values only: `example.com` addresses, 555-01xx
 numbers, and RFC 5737 and RFC 3849 IP addresses. The one exception is the IETF
 draft's own examples in `crates/vcon/tests/fixtures/ietf/`, kept unchanged.
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
-themselves; `.githooks/pre-push` runs them when `scripts/hook_tests.py`
-finds that a push changes a file they read. The commit hook runs its tests
+themselves, in CI. The commit hook checks a copy of the staged files that it
+keeps between commits (`scripts/hook_copy.py`), so cargo builds only what
+changed. It runs its tests
 with git's `GIT_*` variables pointed at a decoy repository
 (`scripts/hook-decoy.sh`), and refuses a test that changes it, so no test
 can act on this repository through them; `scripts/test-hook-decoy.sh` tests

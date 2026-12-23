@@ -9,7 +9,8 @@ group = "how-to"
 
 A tenant's administrator looks after one tenant without the operator's
 key: it reads and changes the tenant's settings, issues and revokes the
-tenant's own keys, and lists the tenant's memberships. Each of those is a
+tenant's own keys, lists the tenant's memberships, and reads what the tenant
+keeps against its limits. Each of those is a
 route under `/tenant`, and each needs a key of the tenant that holds the
 scope `tenant_admin`. Only the operator issues such a key. This how-to
 gives a tenant an administrator's key and uses every route with it.
@@ -410,6 +411,20 @@ curl -sS --cacert $CA "$URL/tenant/memberships" -H "Authorization: Bearer $ADMIN
 The list is read only: granting and revoking a role stay with the operator
 until sign-in is released.
 
+## Read the tenant's usage
+
+`GET /tenant/usage` answers what the tenant keeps, in bytes, versions and
+vCons, and the [limits](@/docs/tenant-limits.md) in force for it, each with
+its source:
+
+```sh
+curl -sS --cacert $CA "$URL/tenant/usage" -H "Authorization: Bearer $ADMIN" | jq -c keys
+```
+
+```text
+["limits","usage"]
+```
+
 ## Check the tenant's audit log
 
 Every call above is in the tenant's own log under the administrator's key,
@@ -436,6 +451,7 @@ key_list 200
 key_list 200
 key_create 422
 membership_list 200
+usage_read 200
 ```
 
 ```sh

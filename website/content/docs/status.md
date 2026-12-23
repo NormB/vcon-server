@@ -62,7 +62,8 @@ directory under `clients/` needs a row.
   0.5.0 it writes the syntax of draft -05 (`"vcon": "0.5.0"`, with
   sessions and events) and builds that draft's examples B.1, B.4, B.8 and
   B.9; the writer's API changed with it.
-  vcon-server itself never writes a vCon.
+  vcon-server writes one of its own only on request: the erasure of a party,
+  `recheck --apply` and `convert` each write a vCon from one it was given.
 - **Encrypted storage.** AES-256-GCM per version under a per-version data key,
   tenant keys wrapped by the master key, SQLCipher catalogs, crash-safe writes
   and start-up recovery.
@@ -250,13 +251,14 @@ directory under `clients/` needs a row.
 - **The operator guide.** [Getting started](@/docs/getting-started.md) takes
   a fresh host to a running server under systemd, from a release, from
   crates.io or from source; [operations](@/docs/operations.md) covers
-  backups, restores and key rotation. CI runs every step of the
-  [how-to guides](@/docs/how-to.md) on each change, in fresh Debian 13 and
-  Fedora 44 containers with the server in the foreground, and on Debian 13
-  under systemd; on each push to main, every night and on release pull
-  requests, the backup and restore how-to also with the objects in a
+  backups, restores and key rotation. On each change CI runs the
+  [how-to guides](@/docs/how-to.md) that need no other service, in fresh
+  Debian 13 and Fedora 44 containers with the server in the foreground, and
+  on Debian 13 under systemd. On each push to main, every night and on
+  release pull requests it runs the others too: S3 and Parquet storage,
+  PostgreSQL, OpenBao, Let's Encrypt, containers and sipnab. The backup and restore how-to then runs also with the objects in a
   MinIO bucket and in Parquet files in a RustFS bucket.
-- **Fuzzing.** Every parser of outside input has a
+- **Fuzzing.** Every parser of what a client or another server sends has a
   [fuzz target](@/docs/development.md#fuzzing), run in CI and by
   ClusterFuzzLite.
 - **Releases.** Each release holds the server for Linux on x86_64 and
@@ -280,16 +282,18 @@ directory under `clients/` needs a row.
   the master key file backend the server uses. Stored data is unchanged.
 - **The `Backend` trait**, from 0.4.19: `BackendWrap` puts a key backend (a
   KMS or an HSM) at the root of the key hierarchy and wraps each tenant key
-  under a key of its own. No key backend ships yet.
+  under a key of its own. The first key backends that ship are those of 0.6.2,
+  the transit engines of OpenBao and HashiCorp Vault.
 - **`rekey master --to-backend file`**, from 0.4.19: moves the registry
   root, and every tenant key, to the master key file in `--new-master`. It
-  is the only target in this release.
-- **The `[key_wrap]` table**, from 0.4.19: `key_wrap.backend` takes `file`
-  only, and `key_wrap.start_parallel` sets how many tenant keys a start
+  was the only target until 0.6.2.
+- **The `[key_wrap]` table**, from 0.4.19: `key_wrap.backend` takes `file`,
+  and from 0.6.2 also `openbao-transit` and `vault-transit`, and
+  `key_wrap.start_parallel` sets how many tenant keys a start
   unwraps at once.
 - **The `key-wrap` format**, from 0.4.19: version 1 of the on-disk format
   that records a key a key backend wrapped, with the backend and its key
-  named. No release writes it yet.
+  named. Release 0.6.2 is the first that writes it.
 - **Catalog schema version 11**, from 0.4.19: `server.sqlite` gains, for
   each tenant, the columns of the key-encryption key a key backend wrapped
   its tenant key under, NULL for every tenant there is. Release 0.4.18 and
@@ -488,7 +492,8 @@ directory under `clients/` needs a row.
   refused. A broken rule is answered 422 with the rule's id, its draft and
   a JSON Pointer to the place, by create, replace and the MCP tools alike.
   A vCon already stored is not checked again. A `content_hash` beside an
-  inline `body` is compared with it; the file at a `url` is not fetched.
+  inline `body` is compared with it; the file at a `url` is fetched only since
+  0.6.0, for a tenant that asks for it with `url_fetch`.
   Release
   0.4.27 stores a vCon that breaks these rules, so read
   [what 0.5.0 refuses](@/docs/upgrading.md#what-0-5-0-refuses-that-0-4-27-stores)
@@ -516,7 +521,8 @@ directory under `clients/` needs a row.
   `ContentHash::matches` and `ContentHash::check` compare the bytes of a
   file your code fetched with the hashes beside its `url`, for SHA-512,
   SHA-384 and SHA-256, and `ContentHash::sha512` makes the hash to write.
-  The server fetches no `url`. See
+  The server itself fetches a `url` only since 0.6.0, for a tenant whose
+  `url_fetch` is `require`. See
   [the vcon library](@/docs/library.md#the-rules-of-each-draft).
 - **The Lean model states 113 rules, and judges the migration**, from release 0.5.0.
   The model of `formal/lean` also holds the rules on the syntax of a date,
