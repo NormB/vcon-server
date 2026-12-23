@@ -593,8 +593,9 @@ tenant's catalog. A copy that does not open is removed, and `backup` exits
 It leaves out on purpose: `lock` and `lock.commands`, which the server and
 the commands make; `storage.claim`, so that a restored copy never takes the
 bucket from the running server; `instance.id`, which a server makes again;
-the `-wal` and `-shm` files, whose content is in the copied catalogs; and
-the files of a `rekey master` or `catalog move` that stopped part way
+the `-wal` and `-shm` files, whose content is in the copied catalogs;
+`backup-scratch`, where a sealed backup prepares its copies of the catalogs
+(from 0.7.0); and the files of a `rekey master` or `catalog move` that stopped part way
 (`registry.key.next`, `server.sqlite.rekey`, `storage.claim.moving`,
 `storage.claim.moved`). Any other file in the data directory is named in
 `not_copied`.
