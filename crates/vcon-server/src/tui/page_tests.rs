@@ -1235,14 +1235,20 @@ fn child_requests_with_proxy_settings() {
     );
 }
 
+/// 0 and 1 are the command's own; 2 is the command line that does not
+/// parse, which tests/config_flags.rs has the binary answer with.
 #[test]
-fn the_exit_codes_on_the_page_are_the_two_the_command_has() {
+fn the_exit_codes_on_the_page_are_the_three_the_command_has() {
     let rows = table(&section(&page(), "### The command"), "Exit code");
     let codes: Vec<&str> = rows
         .iter()
         .filter_map(|row| row.first().map(String::as_str))
         .collect();
-    assert_eq!(codes, ["0", "1"], "ExitCode::SUCCESS and ExitCode::FAILURE");
+    assert_eq!(
+        codes,
+        ["0", "1", "2"],
+        "ExitCode::SUCCESS, ExitCode::FAILURE and clap's usage error"
+    );
 }
 
 // Screens.
