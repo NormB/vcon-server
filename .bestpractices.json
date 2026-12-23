@@ -92,7 +92,7 @@
   "crypto_floss_status": "Met",
   "crypto_floss_justification": "AWS-LC, aws-lc-rs, rustls, SQLCipher community edition and OpenSSL are all FLOSS.",
   "crypto_keylength_status": "Met",
-  "crypto_keylength_justification": "Every key the server makes is 256 bits. TLS uses rustls's defaults with AWS-LC: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, with X25519, P-256, P-384 or X25519MLKEM768 key agreement. The configuration has no TLS version or cipher setting, so none of this can be lowered; the TLS certificate and its key are the operator's.",
+  "crypto_keylength_justification": "Every key the server makes is 256 bits. TLS uses rustls's defaults with AWS-LC: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, with X25519, P-256, P-384 or X25519MLKEM768 key agreement. The configuration's TLS profiles only take algorithms away (tls.profile = approved or cnsa2), so none of this can be lowered; the TLS certificate and its key are the operator's.",
   "crypto_working_status": "Met",
   "crypto_working_justification": "No MD4, MD5, DES, RC4 or Dual_EC_DRBG. Every encryption is AES-256-GCM with a random 96-bit nonce; SQLCipher 4 pages are AES-256-CBC authenticated with HMAC-SHA512.",
   "crypto_weaknesses_status": "Met",

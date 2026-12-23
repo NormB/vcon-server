@@ -284,6 +284,7 @@ async fn connection(
             .negotiated_key_exchange_group()
             .map(|g| g.name()),
     );
+    crate::tls::unapproved::accepted(peer, stream.get_ref().1);
     // What the connection is doing: told of the bytes that arrive, of
     // each request and of the end of each answer.
     let held = Held::new(stream.get_ref().1.alpn_protocol() == Some(b"h2"));

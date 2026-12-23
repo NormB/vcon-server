@@ -812,6 +812,18 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.5 does not have this; it is from 0.6.7:
+
+- **The TLS profile `approved`** (from 0.6.7): `tls.profile = "approved"`
+  is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
+  algorithms no NIST standard approves. It becomes the default in a later
+  release; until then the log names each peer that used one of the two, and
+  `GET /metrics` says when one was last used. See
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

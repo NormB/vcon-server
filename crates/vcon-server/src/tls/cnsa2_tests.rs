@@ -1367,7 +1367,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
 }
 
 /// What `f` logs.
-fn logged(f: impl FnOnce()) -> String {
+pub(super) fn logged(f: impl FnOnce()) -> String {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
@@ -1397,7 +1397,7 @@ fn ok_ml_kem_1024_is_counted_in_its_own_place() {
 
 #[test]
 fn ok_a_refused_handshake_line_names_the_requirement() {
-    let log = logged(|| super::log_refused(NEEDS_GROUP));
+    let log = logged(|| super::log_refused(Profile::Cnsa2, NEEDS_GROUP));
     assert!(
         log.contains("ML-KEM-1024 (0x0202)") && log.contains("cnsa2"),
         "{log}"

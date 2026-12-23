@@ -46,7 +46,7 @@ fn a_ca_file_and_a_client_certificate_make_the_tls_settings() {
     assert_eq!(secrets.roots.len(), 1, "the CA is the one trust anchor");
     let (chain, _key) = secrets.client.as_ref().expect("a client certificate");
     assert_eq!(chain.len(), 1, "the client certificate");
-    let config = tls_config(&secrets).expect("the TLS settings");
+    let config = tls_config(&secrets, s.tls_profile).expect("the TLS settings");
     assert!(
         config.client_auth_cert_resolver.has_certs(),
         "the client certificate is offered when the server asks"

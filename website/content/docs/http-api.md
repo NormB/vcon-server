@@ -752,6 +752,7 @@ minute. A health check that cannot be counted is answered as unhealthy.
 | `vcon_master_key_wraps` | gauge | | the wraps counted against the master key: from 2^31 it needs rotating with `rekey master`, and at 2^32 tenant creations and rotations are refused |
 | `vcon_keys_past_wrap_warning` | gauge | | the tenant keys and the master key with 2^31 or more wraps counted ([Operations](@/docs/operations.md#key-rotation)) |
 | `vcon_keys_expiring_soon` | gauge | | the access keys, tenants' and operators', not revoked, that expire within the configured warning period and are still taken: 14 days in 0.6.1; since 0.6.2 `keys.expiry_warning_days`, 31 days by default ([Operations](@/docs/operations.md#key-expiry)); since 0.6.1: release 0.6.0 does not send it |
+| `vcon_tls_unapproved_last_use_timestamp_seconds` | gauge | `direction`, `algorithm` | from release 0.6.7: when a TLS connection last used an algorithm that `tls.profile = "approved"` does not offer (`X25519` alone or `ChaCha20-Poly1305`), in seconds since 1970, by this server process since it started; `direction` is `inbound` for a client of a listener and `outbound` for a server this one connects to; no line while there is none. The server's log names the peers. See [the coming default](@/docs/post-quantum-tls.md#the-coming-default) |
 
 A tenant is labeled by its id, as `vcon-server tenant list` prints it. No
 metric holds a uuid, a party or any content of a vCon.

@@ -73,6 +73,11 @@ named in that function. Under the default profile, `tls.profile =
 3. secp256r1,
 4. secp384r1.
 
+Its cipher suites are AES-GCM and ChaCha20-Poly1305. `tls.profile =
+"approved"` leaves out X25519 alone and ChaCha20-Poly1305, which no NIST
+standard approves; it becomes the default in a later release
+([the coming default](https://vcon-server.com/docs/post-quantum-tls/#the-coming-default)).
+
 That covers every listener (the API listener and the operator listener) and
 every client (the PostgreSQL catalog client, the client of OpenBao or Vault,
 the `[url_fetch]` client, the MCP stdio proxy, the TUI, `fleet inventory`
