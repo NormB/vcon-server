@@ -179,10 +179,17 @@ jobs:
           echo "The home page states $n automated tests and $c% of lines covered"
       # A static file beside the pages, which the release workflow and the
       # daily check (site-release.yml) read from the live site.
+      # The footer names the same release.
       - name: Record the release the site names
         env:
           TREE: ${{ needs.decide.outputs.tree }}
-        run: printf '%s\n' "$TREE" > website/public/advertised-release.txt
+        run: |
+          set -euo pipefail
+          if ! grep -qF "/releases/tag/v$TREE\">v$TREE</a>" website/public/index.html; then
+            echo "::error::the footer of the built home page does not name v$TREE"
+            exit 1
+          fi
+          printf '%s\n' "$TREE" > website/public/advertised-release.txt
       # RFC 9116 places security.txt under /.well-known/, and the upload
       # leaves out every path that starts with a dot unless told otherwise.
       # check-site.sh above refused any other hidden path in the build.

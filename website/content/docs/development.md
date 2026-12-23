@@ -1083,7 +1083,8 @@ The site is [Zola](https://www.getzola.org/) 0.23.6, in `website/`. Preview it
 with `zola serve` from that directory, after
 `python3 -I scripts/stage_site.py website` copies in the files the site
 publishes from elsewhere in the tree (`openapi.json`, from
-`crates/vcon-server/`). Every build of the site runs that copy first.
+`crates/vcon-server/`) and writes the version the footer names, from
+`Cargo.toml`. Every build of the site runs that script first.
 
 ```sh
 scripts/check-site.sh   # builds the site and checks it, as the deploy does

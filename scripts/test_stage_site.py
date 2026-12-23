@@ -3,7 +3,7 @@
 """Tests scripts/stage_site.py: the site publishes files that are built and
 tracked elsewhere (crates/vcon-server/openapi.json), and the site's builds
 copy each one into the website's static/ directory, so the repository holds
-one copy of each.
+one copy of each; and the footer's version is the one in Cargo.toml.
 
 Run with: python3 -I scripts/test_stage_site.py
 """
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
@@ -66,7 +67,19 @@ class Success(Website):
 
     def test_it_returns_each_path_it_wrote(self):
         written = stage_site.stage(self.site)
-        self.assertEqual(written, [self.site / "static/openapi.json"], "the paths written")
+        self.assertEqual(
+            written, [self.site / "static/openapi.json", self.site / "data/release.toml"], "the paths written"
+        )
+
+    def test_the_release_named_is_the_workspaces_version(self):
+        (self.site / "data").mkdir()
+        release = self.site / "data/release.toml"
+        release.write_text('version = "0.0.1"\n')
+        stage_site.stage(self.site)
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        self.assertEqual(
+            tomllib.loads(release.read_text()), {"version": workspace}, "a stale version is replaced"
+        )
 
     def test_the_command_line_stages_into_the_directory_named(self):
         done = run(str(self.site))

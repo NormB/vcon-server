@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The website's footer has the same groups as sipnab.com and
+  scitt-server.com.**
+  - Effect: It shows the newest release, linked to its notes, and links the
+    changelog, the AI policy, the license and three related projects.
+
 ### Fixed
 
 - **Two overlapping stores of the same bytes both succeed.**
