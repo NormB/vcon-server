@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.4 released.** The `vcon` and
+**Status: 0.6.5 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -320,6 +320,11 @@ every part.
   the directory below it named by the id's first two digits.
 - **The host's OpenSSL configuration is not read:** the OpenSSL compiled in
   for the catalogs takes no provider of the host.
+- **A backup under OpenBao or Vault opens:** it holds `registry.key`, and
+  `backup` opens each copy before it reports success.
+- **Object files spread over 256 directories:** a tenant can hold far more of
+  them than one ext4 directory takes.
+- **`check` names the OpenSSL compiled into the server:** in its summary line.
 
 ## Install
 

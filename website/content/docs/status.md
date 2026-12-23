@@ -7,7 +7,7 @@ weight = 75
 group = "project"
 +++
 
-vcon-server 0.6.4 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.5 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -691,6 +691,19 @@ directory under `clients/` needs a row.
 - **The host's OpenSSL configuration is not read** (since 0.6.4): the
   OpenSSL compiled in for SQLCipher, 4.0.4, takes no `openssl.cnf` and no
   provider of the host. See [keys](@/docs/security.md#keys).
+- **A backup under OpenBao or Vault opens** (since 0.6.5): `backup` copies
+  `registry.key`, which releases 0.6.2 to 0.6.4 leave out, opens the copy
+  before it reports success, and names the key the copy needs. See
+  [repair a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
+- **Object files spread over 256 directories** (since 0.6.5): a new object
+  file is written in the directory below its tenant's `objects/` named by
+  its id's first two digits. A file that a release up to 0.6.4 wrote stays in
+  `objects/` itself, and is read and removed there. A downgrade reaches back
+  to 0.6.3 only. See
+  [upgrade from 0.6.4](@/docs/upgrading.md#from-0-6-4-to-0-6-5).
+- **`check` names the OpenSSL compiled into the server** (since 0.6.5), in
+  the member `openssl` of its summary line. See
+  [checking](@/docs/command-line.md#checking).
 
 ## The PostgreSQL catalog preview
 
@@ -792,21 +805,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.4 does not have these; they are from 0.6.5:
-
-- **Object files spread over 256 directories** (from 0.6.5): a new object
-  file is written in the directory below its tenant's `objects/` named by
-  its id's first two digits. A file that a release up to 0.6.4 wrote stays in
-  `objects/` itself, and is read and removed there. A downgrade reaches back
-  to 0.6.3 only. See
-  [upgrade from 0.6.4](@/docs/upgrading.md#from-0-6-4-to-0-6-5).
-- **`check` names the OpenSSL compiled into the server** (from 0.6.5), in
-  the member `openssl` of its summary line. See
-  [checking](@/docs/command-line.md#checking).
 
 ## Being built
 
