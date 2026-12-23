@@ -20,8 +20,8 @@ use super::{
     Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job,
     KeptRow, KeyRow, ListedRow, LiveClock, Looked, MembershipRow, NewPackFile, NewVersion,
     ObjectError, ObjectPlace, Objects, PART_ROWS, PackFileRow, Packed, PageQuery, Part, Registry,
-    RegistryTx, SessionRow, TenantRow, TenantSpace, Under, UnpackedRow, UsageChange, UserRow,
-    VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
+    RegistryTx, SessionRow, Stamp, TenantRow, TenantSpace, Under, UnpackedRow, UsageChange,
+    UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
 };
 use crate::audit::{self, Action, Actor, AuditError, Entry, Log};
 use crate::catalog::{self, Cached};
@@ -3282,6 +3282,19 @@ impl TenantSpace for LocalTenantSpace {
                 )
             }
         }
+    }
+
+    fn stamp(&self, id: TenantId) -> Option<Stamp> {
+        use std::os::unix::fs::MetadataExt as _;
+        let look = |name: &str| match std::fs::metadata(self.dir(id).join(name)) {
+            Ok(m) => Some(Some((m.ino(), m.len(), m.mtime(), m.mtime_nsec()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        };
+        Some(Stamp([
+            look("catalog.sqlite")?,
+            look("catalog.sqlite-wal")?,
+        ]))
     }
 
     /// A name that is not a tenant id is not ours and is left out. With

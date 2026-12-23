@@ -576,3 +576,136 @@ fn a_data_directory_under_the_master_key_is_refused_on_a_backend() {
         "no root was made beside the data"
     );
 }
+
+/// A backup under each service is whole: it opens with the service's key
+/// alone, once the data directory it was made of is gone, and no file was
+/// forgotten. Without registry.key, as 0.6.2 to 0.6.4 made it, `check`
+/// names the file, and the file put back repairs the copy.
+#[test]
+fn a_backup_under_each_service_restores_without_the_original() {
+    use crate::store::testing::vcon;
+    use crate::tenants::backup::copies;
+    use std::os::unix::fs::PermissionsExt as _;
+    const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
+    for service in BOTH {
+        let mut d = Deployment::new(service);
+        let id = d.create("acme");
+        d.run(to(service.kind().name())).expect("moved");
+        d.on_backend(service.kind());
+        // The tenant's key-encryption key is under a newer version of the
+        // service's key than the root.
+        let status = admin(service, &format!("transit/keys/{}/rotate", d.key), "{}");
+        assert!(matches!(status, 200 | 204), "rotated: {status}");
+        d.run(Command::RekeyTenant { id: id.clone() })
+            .expect("the tenant's key rotated");
+        let caller = crate::store::Caller {
+            key: crate::ids::KeyId([7; 8]),
+        };
+        let opened = |d: &Deployment| {
+            let table = d.config.key_wrap.transit(service.kind()).expect("table");
+            Tenants::open(
+                d.data(),
+                Root::Transit(Box::new(transit(table))),
+                Arc::new(OsFs),
+                Arc::new(SystemClock),
+            )
+            .expect("opens")
+        };
+        let id = TenantId::parse(&id).expect("an id");
+        let (found, body) = vcon(UUID, "kept");
+        opened(&d)
+            .store(id)
+            .expect("its store")
+            .create(&caller, &found, &body)
+            .expect("stored");
+        let to = d.dir.path().join("backup");
+        let out = d.run(Command::Backup { to: to.clone() }).expect("backs up");
+        assert_eq!(
+            out[0],
+            serde_json::json!({
+                "tenants": 1, "versions": 1, "tries": 1, "not_copied": [],
+                "backend": service.kind().name(),
+                "key": format!("{}:transit/{}", service.kind(), d.key),
+                "key_versions": [1, 2],
+            }),
+            "{service:?}: the output names the key and each version the backup needs"
+        );
+        assert_eq!(
+            copies::forgotten(d.data(), &to),
+            Vec::<PathBuf>::new(),
+            "{service:?}: no file is forgotten"
+        );
+        let root = std::fs::read(d.data().join(tenants::ROOT_FILE)).expect("registry.key");
+        // The original is lost.
+        std::fs::remove_dir_all(d.data()).expect("removed");
+        d.config.data_dir = to.clone();
+        let checked = d.run(Command::Check).expect("the backup is whole");
+        assert_eq!(
+            checked.last().expect("a summary")["problems"],
+            0,
+            "{service:?}: check finds no problem"
+        );
+        assert_eq!(
+            opened(&d)
+                .store(id)
+                .expect("its store")
+                .get(&caller, UUID.parse().expect("uuid"))
+                .expect("reads back")
+                .body,
+            body,
+            "{service:?}: the vCon reads back from the backup"
+        );
+        let file = to.join(tenants::ROOT_FILE);
+        let mode = std::fs::metadata(&file)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o600, "{service:?}: the account's alone");
+        // As 0.6.2 to 0.6.4 left it, and repaired.
+        std::fs::remove_file(&file).expect("removed");
+        let error = d.run(Command::Check).expect_err("refused");
+        assert!(
+            error.to_string().contains("registry.key is missing"),
+            "{service:?}: names the file: {error}"
+        );
+        crate::backend::local::write_root(&to, &root).expect("put back");
+        d.run(Command::Check).expect("the repaired backup is whole");
+    }
+}
+
+/// A backup beside the leftovers of a move stopped before it replaced
+/// server.sqlite is under the root the registry is still under.
+#[test]
+fn a_backup_after_a_stopped_move_opens_under_the_root_in_use() {
+    let service = Service::OpenBao;
+    let mut d = Deployment::new(service);
+    d.on_backend(service.kind());
+    d.create("acme");
+    let table = d
+        .config
+        .key_wrap
+        .transit(service.kind())
+        .expect("table")
+        .clone();
+    let root = std::fs::read(d.data().join(tenants::ROOT_FILE)).expect("registry.key");
+    let from = BackendWrap::open(transit(&table), &root).expect("the root opens");
+    let (target, blob) = BackendWrap::create(transit(&table)).expect("another root");
+    tenants::rekey_root_stopping(
+        d.data(),
+        &from,
+        &target,
+        Some(&blob),
+        crate::clock::Clock::now(&SystemClock),
+        Some(MasterStep::Rewrapped),
+    )
+    .expect_err("stopped");
+    let to = d.dir.path().join("backup");
+    d.run(Command::Backup { to: to.clone() }).expect("backs up");
+    assert_eq!(
+        std::fs::read(to.join(tenants::ROOT_FILE)).expect("registry.key"),
+        root,
+        "the root in use, not the next one"
+    );
+    d.config.data_dir = to;
+    d.run(Command::Check).expect("the backup is whole");
+}

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use time::macros::datetime;
 
-use super::{OpenStep, ROOT_FILE, RegistryError, Tenants};
+use super::{BackupError, OpenStep, OpensWith, ROOT_FILE, RegistryError, Tenants};
 use crate::audit::Actor;
 use crate::backend::{Catalogs, ObjectPlace};
 use crate::catalog;
@@ -20,7 +20,7 @@ use crate::clock::ManualClock;
 use crate::envelope::{self, Key};
 use crate::fs::CrashFs;
 use crate::ids::TenantId;
-use crate::key_wrap::blob::BackendKind;
+use crate::key_wrap::blob::{BackendKind, WrapRef};
 use crate::key_wrap::testing::{Call, Fail, Scripted};
 use crate::key_wrap::{BackendWrap, KeyWrap, WrapContext};
 use crate::store::Caller;
@@ -44,6 +44,13 @@ fn master_file(dir: &Path) -> PathBuf {
     path
 }
 
+/// Writes `bytes` to `path`, mode 0600, as the server writes registry.key.
+fn write_private(path: &Path, bytes: &[u8]) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(path, bytes).expect("written");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+}
+
 struct World {
     data: tempfile::TempDir,
     _keys: tempfile::TempDir,
@@ -62,7 +69,7 @@ impl World {
         let master = master_file(keys.path());
         let backend = Scripted::new(BackendKind::Pkcs11, "vcon-1");
         let (_, root) = BackendWrap::create(backend.clone()).expect("a root");
-        std::fs::write(data.path().join(ROOT_FILE), &root).expect("write registry.key");
+        write_private(&data.path().join(ROOT_FILE), &root);
         World {
             fs: Arc::new(CrashFs::new(data.path())),
             clock: Arc::new(ManualClock::at(datetime!(2026-11-25 12:00 UTC))),
@@ -130,7 +137,7 @@ impl World {
     }
 
     fn write_root(&self, bytes: &[u8]) {
-        std::fs::write(self.data.path().join(ROOT_FILE), bytes).expect("write registry.key");
+        write_private(&self.data.path().join(ROOT_FILE), bytes);
     }
 }
 
@@ -452,4 +459,191 @@ fn a_backend_that_fails_once_at_open_leaves_the_tenant_closed_until_it_succeeds(
     w.backend.fail_unwraps(&[Some(Fail::Memory)]);
     assert!(tenants.store(id).is_err(), "the memory error refuses");
     assert_eq!(read_one(&tenants, id), vcon(UUID, "kept").1, "then reads");
+}
+
+// Backup.
+
+/// The registry in `dir` opened over the backend as a process started
+/// there opens it: the root is read from that directory's registry.key.
+fn opened_at(w: &World, dir: &Path) -> Tenants {
+    let root = std::fs::read(dir.join(ROOT_FILE)).expect("its registry.key");
+    let wrap = BackendWrap::open(w.backend.restarted(), &root).expect("the root opens");
+    Tenants::opened(
+        dir,
+        Box::new(wrap),
+        w.fs.clone(),
+        w.clock.clone(),
+        true,
+        ObjectPlace::Local,
+        &Catalogs::Local,
+    )
+    .expect("the registry opens")
+}
+
+/// The one file that holds the wrapped root goes with server.sqlite: a
+/// backup without it can never be opened, whoever has the service's key.
+#[test]
+fn a_backup_holds_the_root_and_opens_with_the_backend_alone() {
+    let w = World::new();
+    let tenants = w.open();
+    let id = tenants.create(Actor::Cli, "acme", None).expect("made");
+    store_one(&tenants, id);
+    let to = w.data.path().join("backup");
+    let done = tenants.backup(Actor::Cli, &to).expect("backs up");
+    assert_eq!(
+        done.key,
+        OpensWith::Backend {
+            key: WrapRef::new(BackendKind::Pkcs11, "vcon-1").expect("a reference"),
+            versions: Vec::new(),
+        },
+        "the backup names the key it needs"
+    );
+    assert_eq!(
+        std::fs::read(to.join(ROOT_FILE)).ok(),
+        Some(w.root.clone()),
+        "registry.key is in the backup, byte for byte"
+    );
+    let copy = opened_at(&w, &to);
+    assert_eq!(
+        read_one(&copy, id),
+        vcon(UUID, "kept").1,
+        "the vCon reads back from the backup"
+    );
+}
+
+#[test]
+fn a_backups_root_file_is_the_accounts_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let w = World::new();
+    let to = w.data.path().join("backup");
+    w.open().backup(Actor::Cli, &to).expect("backs up");
+    let mode = std::fs::metadata(to.join(ROOT_FILE))
+        .expect("registry.key")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o7777, 0o600, "as the one in the data directory");
+}
+
+/// The root in the copy is the one server.sqlite was read under, whatever
+/// the file in the data directory has become since.
+#[test]
+fn a_backup_holds_the_root_its_registry_was_opened_with() {
+    let w = World::new();
+    let tenants = w.open();
+    tenants.create(Actor::Cli, "acme", None).expect("made");
+    let (_, other) = BackendWrap::create(w.backend.clone()).expect("another root");
+    w.write_root(&other);
+    let to = w.data.path().join("backup");
+    tenants.backup(Actor::Cli, &to).expect("backs up");
+    assert_eq!(
+        opened_at(&w, &to).ids().expect("lists").len(),
+        1,
+        "the copy opens"
+    );
+}
+
+/// `backup` over a backend that fails its next unwraps as `fails` says is
+/// refused with `says`, leaves nothing, and is recorded as failed.
+fn refused_backup(fails: &[Option<Fail>], says: &str) {
+    let w = World::new();
+    let tenants = w.open();
+    let id = tenants.create(Actor::Cli, "acme", None).expect("made");
+    // Its Store is open, so the copy's check asks the backend first.
+    store_one(&tenants, id);
+    let to = w.data.path().join("backup");
+    w.backend.fail_unwraps(fails);
+    let refused = tenants.backup(Actor::Cli, &to);
+    assert!(
+        matches!(&refused, Err(BackupError::DoesNotOpen(why)) if why.starts_with(says)),
+        "{says}: {refused:?}"
+    );
+    assert!(
+        crate::fs::Fs::list(&*w.fs, &to).is_err(),
+        "no backup is left"
+    );
+    let recorded = tenants.admin_records();
+    let last = recorded.last().expect("a record");
+    assert_eq!(
+        (&last["action"], &last["status"]),
+        (&serde_json::json!("backup"), &serde_json::json!(500)),
+        "the failure is recorded"
+    );
+}
+
+#[test]
+fn a_backup_whose_root_does_not_open_is_refused() {
+    refused_backup(&[Some(Fail::Damaged)], "registry.key: ");
+}
+
+#[test]
+fn a_backup_with_a_tenant_that_does_not_open_is_refused() {
+    refused_backup(&[None, Some(Fail::Damaged)], "the catalog of tenant ");
+}
+
+/// What a backup under a key backend shows to whoever holds it alone: no
+/// root key, no tenant key and no catalog key, in no file.
+#[test]
+fn a_backup_holds_no_key_in_clear() {
+    let w = World::new();
+    let tenants = Tenants::opened(
+        w.data.path(),
+        Box::new(BackendWrap::open(w.backend.clone(), &w.root).expect("the root opens")),
+        // Every file on disk, to be read as whoever holds the copy reads it.
+        Arc::new(crate::fs::OsFs),
+        w.clock.clone(),
+        false,
+        ObjectPlace::Local,
+        &Catalogs::Local,
+    )
+    .expect("opens");
+    let id = tenants.create(Actor::Cli, "acme", None).expect("made");
+    store_one(&tenants, id);
+    let to = w.data.path().join("backup");
+    tenants.backup(Actor::Cli, &to).expect("backs up");
+    let row = w.row(&tenants, id);
+    let tenant = tenants
+        .wrap
+        .unwrap(id, &row.wrapped, row.kek.as_ref())
+        .expect("the tenant key");
+    let root = tenants.wrap.root();
+    for (what, key) in [
+        ("the root key", root),
+        ("the tenant key", &tenant),
+        (
+            "the registry's catalog key",
+            &envelope::catalog_key(root).expect("key"),
+        ),
+        (
+            "the tenant's catalog key",
+            &envelope::catalog_key(&tenant).expect("key"),
+        ),
+    ] {
+        assert_eq!(
+            super::backup::copies::holding(&to, key),
+            Vec::<PathBuf>::new(),
+            "{what} is in no file of the backup"
+        );
+    }
+    std::fs::write(to.join("planted"), root.sqlcipher_raw().as_bytes()).expect("planted");
+    assert_eq!(
+        super::backup::copies::holding(&to, root),
+        [PathBuf::from("planted")],
+        "a key in clear would be found"
+    );
+}
+
+#[test]
+fn a_registry_key_other_users_may_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let w = World::new();
+    let path = w.data.path().join(ROOT_FILE);
+    for mode in [0o644, 0o660] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        let refused = super::read_root(w.data.path(), ROOT_FILE).expect_err("refused");
+        let said = super::with_causes(&refused);
+        assert!(
+            said.contains(&format!("(mode {mode:04o})")) && said.contains("chmod 600"),
+            "the mode and the way out are named: {said}"
+        );
+    }
 }

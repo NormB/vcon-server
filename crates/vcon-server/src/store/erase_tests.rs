@@ -15,7 +15,6 @@ use super::tests::{Fixture, fixture};
 use super::{Created, StoreError, VersionId};
 use crate::clock::{Clock, nanos};
 use crate::fs::Fs;
-use crate::limits::Quota;
 use crate::retention::Retention;
 
 const UUID: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -76,15 +75,8 @@ fn erase(
     party: usize,
     shared: bool,
 ) -> Result<super::erase::Erasure, EraseError> {
-    f.store.erase_party(
-        &f.caller,
-        uuid,
-        if_match,
-        party,
-        shared,
-        Quota::default(),
-        LIMIT,
-    )
+    f.store
+        .erase_party(&f.caller, uuid, if_match, party, shared, LIMIT)
 }
 
 fn current_body(f: &Fixture, uuid: Uuid) -> Value {
@@ -554,31 +546,6 @@ fn an_erasure_keeps_the_counter_right() {
 }
 
 #[test]
-fn a_tenant_that_is_full_can_still_erase() {
-    let f = fixture();
-    let (uuid, first) = stored(&f, "first", false);
-    let second = replaced(&f, first, "second", false);
-    let used = f.store.recount().expect("usage").bytes;
-
-    // The quota is what is used now: a replace would be refused, an
-    // erasure frees two bodies and adds one.
-    let done = f.store.erase_party(
-        &f.caller,
-        uuid,
-        second,
-        0,
-        false,
-        Quota {
-            bytes: Some(used),
-            vcons: None,
-        },
-        LIMIT,
-    );
-
-    assert!(done.is_ok(), "{done:?}");
-}
-
-#[test]
 fn an_erasure_cut_off_before_its_commit_leaves_every_version_whole() {
     let mut f = fixture();
     let (uuid, first) = stored(&f, "first", false);
@@ -698,15 +665,8 @@ fn reapply(
     shared: bool,
     fingerprint: Option<&str>,
 ) -> Result<super::erase::Erasure, EraseError> {
-    f.store.reapply_erasure(
-        uuid,
-        if_match,
-        party,
-        shared,
-        fingerprint,
-        Quota::default(),
-        LIMIT,
-    )
+    f.store
+        .reapply_erasure(uuid, if_match, party, shared, fingerprint, LIMIT)
 }
 
 #[test]

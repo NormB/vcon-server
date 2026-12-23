@@ -729,3 +729,125 @@ impl CacheBounds {
         self
     }
 }
+
+// Background jobs.
+
+/// One tick of the checkpoint job, as `serve` runs it each minute.
+fn tick(tenants: &Tenants) -> super::checkpoint::TickReport {
+    tenants.checkpoint_tick(Duration::from_secs(60), None, &|| false)
+}
+
+#[test]
+fn the_checkpoint_job_does_not_keep_an_idle_tenant_open() {
+    let f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    drop(f.tenants.store(id).expect("a request"));
+    f.tenants.set_cache_bounds(idle(900));
+    let mut closed = 0;
+    for minute in 1..=15 {
+        later(&f, minute * 60);
+        assert_eq!(tick(&f.tenants).failed, 0, "the tick at minute {minute}");
+        closed += f.tenants.close_idle().closed;
+    }
+    assert_eq!(closed, 1, "closed 900 s after its last request");
+    assert_eq!(open_count(&f.tenants), 0, "its keys are out of memory");
+}
+
+#[test]
+fn the_checkpoint_job_leaves_a_closed_tenant_at_rest_closed() {
+    let f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    drop(f.tenants.store(id).expect("a request"));
+    f.tenants.set_cache_bounds(idle(1));
+    // The log is covered, the Store closes, and one more visit finds
+    // nothing to do.
+    for minute in 1..=3 {
+        later(&f, minute * 60);
+        tick(&f.tenants);
+        f.tenants.close_idle();
+    }
+    let opens = f.tenants.opens_for_test();
+    for minute in 4..=9 {
+        later(&f, minute * 60);
+        assert_eq!(tick(&f.tenants).failed, 0, "the tick at minute {minute}");
+        f.tenants.close_idle();
+    }
+    assert_eq!(
+        f.tenants.opens_for_test(),
+        opens,
+        "no tick opened the tenant again"
+    );
+}
+
+#[test]
+fn a_record_another_process_wrote_to_a_closed_tenant_is_covered() {
+    let f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    drop(f.tenants.store(id).expect("a request"));
+    f.tenants.set_cache_bounds(idle(1));
+    for minute in 1..=5 {
+        later(&f, minute * 60);
+        tick(&f.tenants);
+        f.tenants.close_idle();
+    }
+    let newest = |tenants: &Tenants| {
+        tenants
+            .store(id)
+            .expect("opens")
+            .newest_checkpoint()
+            .expect("reads")
+            .map_or(0, |(n, _)| n)
+    };
+    // A command beside the server, in a process of its own.
+    let beside = Tenants::open_beside(f.dir.path(), f.master_key(), f.fs.clone(), f.clock.clone())
+        .expect("opens beside");
+    let before = newest(&beside);
+    let (found, body) = vcon(UUID, "beside");
+    beside
+        .store(id)
+        .expect("its store")
+        .create(&caller(), &found, &body)
+        .expect("stored");
+    later(&f, 360);
+    assert_eq!(
+        tick(&f.tenants).made,
+        1,
+        "the log changed, so it is visited"
+    );
+    assert!(newest(&beside) > before, "and the new record is covered");
+}
+
+#[test]
+fn a_store_a_job_opened_closes_as_the_job_leaves_it() {
+    let f = fixture();
+    let ids = made(&f.tenants, 3);
+    f.tenants.set_cache_bounds(cap(1));
+    drop(f.tenants.store(ids[0]).expect("a request"));
+    f.tenants
+        .rotation_backlog()
+        .expect("a job over every tenant");
+    assert!(
+        f.tenants.is_open(ids[0]),
+        "the tenant requests use keeps its place"
+    );
+    assert_eq!(open_count(&f.tenants), 1, "the others were closed again");
+}
+
+#[test]
+fn a_store_a_request_takes_from_a_job_stays_open() {
+    let f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    f.tenants.set_cache_bounds(idle(900));
+    f.tenants
+        .for_job(id, |_| drop(f.tenants.store(id).expect("a request")))
+        .expect("the job");
+    assert!(f.tenants.is_open(id), "used by a request meanwhile");
+}
+
+#[test]
+fn without_a_bound_a_job_leaves_its_store_open() {
+    let f = fixture();
+    let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+    f.tenants.for_job(id, |_| ()).expect("the job");
+    assert!(f.tenants.is_open(id), "as before bounds existed");
+}

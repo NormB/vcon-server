@@ -1473,10 +1473,8 @@ fn an_erasure_keeps_one_version_and_destroys_the_rest(h: &dyn Harness) {
         .replace(&who, first, &again, &second_body)
         .expect("replaces");
     let id = found.uuid;
-    let erase = |tag: VersionId, party: usize| {
-        f.store
-            .erase_party(&who, id, tag, party, false, Quota::default(), 1 << 20)
-    };
+    let erase =
+        |tag: VersionId, party: usize| f.store.erase_party(&who, id, tag, party, false, 1 << 20);
 
     assert_eq!(
         erase(first, 0),

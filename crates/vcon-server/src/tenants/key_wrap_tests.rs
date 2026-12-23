@@ -99,6 +99,14 @@ impl KeyWrap for Shared {
         self.0.root.as_ref().unwrap_or_else(|| self.0.inner.root())
     }
 
+    fn root_blob(&self) -> Option<&[u8]> {
+        self.0.inner.root_blob()
+    }
+
+    fn check_root_blob(&self, blob: &[u8]) -> Result<(), WrapError> {
+        self.0.inner.check_root_blob(blob)
+    }
+
     fn wrap(&self, tenant: TenantId, key: &Key) -> Result<Wrapped, WrapError> {
         self.0.calls.lock().expect("calls").push(Call::Wrap(tenant));
         match self.0.wraps.lock().expect("wraps").pop_front().flatten() {

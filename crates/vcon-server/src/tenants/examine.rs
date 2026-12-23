@@ -212,7 +212,9 @@ impl Tenants {
         let mut backlog = RotationBacklog::default();
         for row in rows {
             let key_since = from_nanos(row.key_since).ok_or(TenantError::Io)?;
-            let (purges, oldest) = self.store(row.id)?.purges_since(key_since).map_err(io)?;
+            let (purges, oldest) = self
+                .for_job(row.id, |store| store.purges_since(key_since))?
+                .map_err(io)?;
             if purges > 0 {
                 backlog.tenants_with_purges += 1;
                 backlog.purges += purges;
@@ -236,10 +238,13 @@ impl Tenants {
         let mut purges = crate::metrics::Purges::default();
         for row in rows {
             let key_since = from_nanos(row.key_since).ok_or(TenantError::Io)?;
-            let counted = self.store(row.id).ok().and_then(|store| {
-                let (recorded, awaiting_rotation) = store.purge_counts(key_since).ok()?;
-                Some((recorded, awaiting_rotation, store.wraps_counted().ok()?))
-            });
+            let counted = self
+                .for_job(row.id, |store| {
+                    let (recorded, awaiting_rotation) = store.purge_counts(key_since).ok()?;
+                    Some((recorded, awaiting_rotation, store.wraps_counted().ok()?))
+                })
+                .ok()
+                .flatten();
             match counted {
                 Some((recorded, awaiting_rotation, key_wraps)) => {
                     purges.tenants.push(crate::metrics::TenantPurges {

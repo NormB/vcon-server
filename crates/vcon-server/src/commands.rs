@@ -27,8 +27,8 @@ use crate::retention::Retention;
 use crate::roles::{Role, Roles};
 use crate::store::ExamineError;
 use crate::tenants::{
-    self, BackupError, Identity, KeyLife, OpenFailure, RegistryError, Removal, TenantError,
-    TenantExamination, Tenants, Unexamined, UserError,
+    self, BackupError, Identity, KeyLife, OpenFailure, OpensWith, RegistryError, Removal,
+    TenantError, TenantExamination, Tenants, Unexamined, UserError,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -441,6 +441,10 @@ impl fmt::Display for CommandError {
                 write!(f, "the vCon file {} cannot be read: {why}", path.display())
             }
             CommandError::Convert(e) => write!(f, "the vCon is not converted: {e}"),
+            CommandError::Backup(BackupError::DoesNotOpen(why)) => write!(
+                f,
+                "the backup was made but does not open, so it was removed: {why}"
+            ),
             CommandError::Backup(e) => f.write_str(match e {
                 BackupError::Exists => {
                     "the backup's path already exists; a backup is written to a new directory"
@@ -451,6 +455,7 @@ impl fmt::Display for CommandError {
                 BackupError::Io => "the backup could not be written, or the data could not be read",
                 BackupError::AuditFailed => "the audit record could not be written",
                 BackupError::NoFileBackup => tenants::NO_FILE_BACKUP,
+                BackupError::DoesNotOpen(_) => "the backup does not open",
             }),
             CommandError::Tenant(TenantError::UnknownSchema(version)) => write!(
                 f,
@@ -952,14 +957,28 @@ fn run_on(
         Command::StorageMoveObjects => Err(not_a_bucket()),
         Command::Backup { to } => {
             let done = tenants.backup(who, to).map_err(CommandError::Backup)?;
-            line(
-                out,
-                &serde_json::json!({
-                    "tenants": done.tenants,
-                    "versions": done.versions,
-                    "tries": done.tries,
-                }),
-            )
+            let not_copied = tenants::not_copied(&config.data_dir, to)
+                .map_err(|_| CommandError::Backup(BackupError::Io))?;
+            let mut report = serde_json::json!({
+                "tenants": done.tenants,
+                "versions": done.versions,
+                "tries": done.tries,
+                "not_copied": not_copied,
+            });
+            // The key to keep for as long as the copy, named as `rekey
+            // master` names it.
+            match done.key {
+                OpensWith::MasterKey(id) => {
+                    report["backend"] = "file".into();
+                    report["master_key_id"] = id.to_string().into();
+                }
+                OpensWith::Backend { key, versions } => {
+                    report["backend"] = key.kind().name().into();
+                    report["key"] = key.to_string().into();
+                    report["key_versions"] = versions.into();
+                }
+            }
+            line(out, &report)
         }
         Command::AuditExport { log, since } => {
             let exported = match log {
@@ -1313,14 +1332,16 @@ fn rekey_to_transit(
     let target = Transit::new(settings, config.tls_profile).map_err(CommandError::KeyBackend)?;
     let dir = &config.data_dir;
     let backend_error = |e: crate::key_wrap::WrapError| CommandError::KeyBackend(e.to_string());
-    let root_file = read_root_file(dir, tenants::ROOT_FILE)?;
+    let root_file = tenants::read_root(dir, tenants::ROOT_FILE).map_err(CommandError::Open)?;
     let from: Box<dyn KeyWrap> = match root {
         Root::File(master) => {
             // The master key file was the source, and registry.key is
             // there: a move made before, when its root opens under the
             // target's key; another key backend's root is refused.
             if let Some(blob) = &root_file
-                && read_root_file(dir, crate::backend::local::NEXT_ROOT_FILE)?.is_none()
+                && tenants::read_root(dir, crate::backend::local::NEXT_ROOT_FILE)
+                    .map_err(CommandError::Open)?
+                    .is_none()
             {
                 let reference = target.reference().to_string();
                 BackendWrap::open(target, blob).map_err(backend_error)?;
@@ -1347,7 +1368,9 @@ fn rekey_to_transit(
     let reference = target.reference().to_string();
     // A move stopped part way left its root in registry.key.next: it is
     // finished with that root, which must be under the target's key.
-    let (to, blob) = match read_root_file(dir, crate::backend::local::NEXT_ROOT_FILE)? {
+    let (to, blob) = match tenants::read_root(dir, crate::backend::local::NEXT_ROOT_FILE)
+        .map_err(CommandError::Open)?
+    {
         Some(blob) => (
             BackendWrap::open(target, &blob).map_err(backend_error)?,
             blob,
@@ -1376,7 +1399,7 @@ fn rekey_from_transit(
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
     let dir = &config.data_dir;
-    let moved = match read_root_file(dir, tenants::ROOT_FILE)? {
+    let moved = match tenants::read_root(dir, tenants::ROOT_FILE).map_err(CommandError::Open)? {
         Some(blob) => {
             let from = BackendWrap::open(source, &blob)
                 .map_err(|e| CommandError::KeyBackend(e.to_string()))?;
@@ -1403,21 +1426,6 @@ fn rekey_from_transit(
     });
     said_moved(&mut report, moved);
     line(out, &report)
-}
-
-/// The bytes of the root file `name` in the data directory `dir`, or None
-/// when there is none.
-fn read_root_file(dir: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, CommandError> {
-    let path = dir.join(name);
-    match std::fs::read(&path) {
-        Ok(blob) => Ok(Some(blob)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(CommandError::Open(RegistryError::failed(
-            tenants::OpenStep::RootKey,
-            path,
-            e,
-        ))),
-    }
 }
 
 /// Examines every tenant, prints a line for each and a summary, and fails
@@ -3541,7 +3549,9 @@ mod tests {
             let blob = crate::key_wrap::blob::Blob::new(reference, vec![1])
                 .expect("a blob")
                 .encode();
-            std::fs::write(s.config.data_dir.join(tenants::ROOT_FILE), blob).expect("write");
+            let root_file = s.config.data_dir.join(tenants::ROOT_FILE);
+            std::fs::write(&root_file, blob).expect("write");
+            chmod(&root_file, 0o600);
             let before = std::fs::read(s.config.data_dir.join("server.sqlite")).expect("read");
             let error = s
                 .run(Command::RekeyMaster {
@@ -3659,7 +3669,14 @@ mod tests {
         let out = s.run(Command::Backup { to: to.clone() }).expect("backs up");
         assert_eq!(
             out,
-            [serde_json::json!({ "tenants": 2, "versions": 0, "tries": 1 })]
+            [serde_json::json!({
+                "tenants": 2,
+                "versions": 0,
+                "tries": 1,
+                "backend": "file",
+                "master_key_id": Key::load_master(s.master()).expect("master").id().to_string(),
+                "not_copied": [],
+            })]
         );
         let copy = Setup {
             _dir: tempfile::tempdir().expect("temp dir"),
@@ -3677,6 +3694,74 @@ mod tests {
             .map(|t| t["name"].clone())
             .collect();
         assert_eq!(names, ["acme", "globex"]);
+    }
+
+    /// Every file of the data directory is in the backup, or named as left
+    /// out on purpose; and the master key, which is all that opens the
+    /// backup, is not in it.
+    #[test]
+    fn a_backup_forgets_no_file_and_never_holds_the_master_key() {
+        use crate::tenants::backup::copies;
+        let s = setup();
+        std::fs::write(s.master(), [0x5a, 0xc3].repeat(16)).expect("a key to look for");
+        let id = s.create("acme");
+        store_one(&s, &id);
+        let data = &s.config.data_dir;
+        #[cfg(feature = "fleet")]
+        crate::inventory::instance_id(data).expect("the instance's id");
+        // As a move of the root stopped part way leaves it.
+        std::fs::write(data.join("registry.key.next"), b"next").expect("a file");
+        let to = s._dir.path().join("backup");
+        let out = s.run(Command::Backup { to: to.clone() }).expect("backs up");
+        assert_eq!(
+            out[0]["not_copied"],
+            serde_json::json!([]),
+            "the command knows every file"
+        );
+        assert_eq!(
+            copies::forgotten(data, &to),
+            Vec::<std::path::PathBuf>::new(),
+            "a file the server makes is copied, or named in LEFT_OUT"
+        );
+        let master = Key::load_master(s.master()).expect("the master key");
+        assert_eq!(
+            copies::holding(&to, &master),
+            Vec::<std::path::PathBuf>::new(),
+            "the master key is in no file of the backup"
+        );
+        assert!(
+            !to.join(tenants::ROOT_FILE).exists(),
+            "and there is no registry.key under a master key file"
+        );
+    }
+
+    /// A copy made by 0.6.2 to 0.6.4 with the root in a key backend: `check`
+    /// says which file is missing and where it is. Nothing is asked of the
+    /// service, which is not there.
+    #[test]
+    fn check_of_a_copy_without_its_root_says_how_to_repair_it() {
+        let mut s = setup();
+        s.create("acme");
+        with_transit(&mut s, "http://127.0.0.1:1");
+        s.config.key_wrap.backend = Some(BackendKind::OpenbaoTransit);
+        s.config.master_key = None;
+        let error = s.run(Command::Check).expect_err("refused");
+        assert!(
+            matches!(error, CommandError::Open(RegistryError::NoRoot)),
+            "{error:?}"
+        );
+        let said = error.to_string();
+        for part in [
+            "registry.key is missing",
+            "releases 0.6.2 to 0.6.4 left the file out",
+            "copy registry.key into it from the data directory it was made of",
+        ] {
+            assert!(said.contains(part), "{part:?} is in {said:?}");
+        }
+        assert!(
+            !said.contains("server.sqlite is under the master key file"),
+            "it does not say what it cannot know: {said}"
+        );
     }
 
     #[test]
@@ -3754,6 +3839,7 @@ mod tests {
                 BackupError::Io => "could not be written",
                 BackupError::AuditFailed => "audit record",
                 BackupError::NoFileBackup => "back up the catalog database with pg_dump",
+                BackupError::DoesNotOpen(_) => "does not open, so it was removed: registry.key",
             },
             CommandError::Tenant(e) => match e {
                 TenantError::NotFound => "no tenant",
@@ -4510,6 +4596,7 @@ mod tests {
             BackupError::Io,
             BackupError::AuditFailed,
             BackupError::NoFileBackup,
+            BackupError::DoesNotOpen("registry.key: No such file or directory".to_owned()),
         ]
         .map(CommandError::Backup);
         let rest = [

@@ -337,6 +337,19 @@ struct Data<'a> {
     plaintext: Option<Cow<'a, str>>,
 }
 
+/// The version of the engine's key that made `ciphertext`, which the engine
+/// writes in clear at its start (`vault:v1:`, of OpenBao too); None for the
+/// ciphertext of another backend.
+pub(crate) fn key_version(ciphertext: &[u8]) -> Option<u64> {
+    std::str::from_utf8(ciphertext)
+        .ok()?
+        .strip_prefix("vault:v")?
+        .split_once(':')?
+        .0
+        .parse()
+        .ok()
+}
+
 impl Backend for Transit {
     fn reference(&self) -> WrapRef {
         self.reference.clone()

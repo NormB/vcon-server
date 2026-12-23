@@ -33,6 +33,15 @@ downgrade as the job measured it.
 
 ## From 0.6.4 to 0.6.5
 
+**If OpenBao or Vault holds the root key, repair your backups first.**
+`vcon-server backup` of 0.6.2, 0.6.3 and 0.6.4 left `registry.key` out of
+the copy and exited 0. Such a backup cannot be opened, and if the original
+data directory is lost, its data is lost. Copy `registry.key` from the data
+directory into each of them, before the next `rekey master`, as in
+[repair a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4),
+and take a new backup after the upgrade. A server with a master key file is
+not affected, and neither is a copy made with `tar`, as below.
+
 The upgrade is the binary alone: the catalogs stay at schema version 17, a
 PostgreSQL database at schema version 22, and no format version changes.
 Copy the data directory first, as in
@@ -64,6 +73,24 @@ What is different in 0.6.5:
 - **`check` names the OpenSSL compiled into the server**, in the member
   `openssl` of its summary line (see
   [checking](@/docs/command-line.md#checking)).
+- **`backup` copies `registry.key`**, and opens every copy it makes before
+  it exits 0. Its output also names the key the copy needs and the files
+  it did not copy (see [the command line](@/docs/command-line.md#backup)).
+  After a downgrade, `backup` leaves the file out again: copy it by hand.
+- **A `registry.key` that other users may read or change is refused.** The
+  server makes it with mode 0600; run `chmod 600` on one that was copied in
+  another way.
+- **A backup with `registry.key` opens for whoever may decrypt with the
+  service's key.** Keep the two with different people (see
+  [who may open a backup](@/docs/openbao-transit.md#who-may-open-a-backup)).
+
+- **No storage quota refuses the erasure of a party.** 0.6.4 refuses it with
+  507 for a full tenant's vCon that has one version.
+- **`key_wrap.idle_close_after` closes a tenant no request uses.** Up to
+  0.6.4 a value above `audit.checkpoint_interval` never did (see
+  [bound the open tenants](@/docs/bound-open-tenants.md)).
+- **A refused MCP `legal_release` is recorded in the audit log as `release`**,
+  no longer as `hold`.
 
 ## From 0.6.3 to 0.6.4
 

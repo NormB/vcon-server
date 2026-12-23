@@ -19,7 +19,6 @@ use super::{Created, Store, StoreError};
 use crate::clock::Clock as _;
 use crate::fs::Fs as _;
 use crate::ids::VersionId;
-use crate::limits::Quota;
 use crate::retention::Retention;
 
 const A: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
@@ -204,15 +203,7 @@ fn an_erasure_reads_and_removes_an_object_of_an_older_release() {
     };
     flat(&f, &old.to_string());
     f.store
-        .erase_party(
-            &f.caller,
-            found.uuid,
-            old,
-            0,
-            false,
-            Quota::default(),
-            1 << 20,
-        )
+        .erase_party(&f.caller, found.uuid, old, 0, false, 1 << 20)
         .expect("erased");
     assert_eq!(is_in(&f, old), [false, false], "the old version is gone");
     let left = String::from_utf8(body(&f.store, &f, A).expect("reads")).expect("UTF-8");

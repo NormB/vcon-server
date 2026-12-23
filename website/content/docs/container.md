@@ -270,7 +270,8 @@ server, with `--resolve vcon.example.com:8443:127.0.0.1` added to each
 
 ```sh
 BACKUP=/backup/data-$(date -u +%Y%m%dT%H%M%SZ)
-docker exec vcon-server vcon-server backup "$BACKUP" --config /etc/vcon-server/vcon-server.toml
+docker exec vcon-server vcon-server backup "$BACKUP" --config /etc/vcon-server/vcon-server.toml \
+  | jq -c '{tenants, tries, versions}'
 ```
 
 ```text

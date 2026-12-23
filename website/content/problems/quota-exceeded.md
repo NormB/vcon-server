@@ -14,7 +14,7 @@ A store (`POST /vcons`) or a replace (`PUT /vcons/{uuid}`) would take the tenant
 - `used`: the tenant's usage of that quota before the write.
 - `quota`: the quota.
 
-A tenant's bytes are the bodies of every version it keeps, as they were sent: a replace adds its whole body, since the version it replaces is kept, and a deleted vCon counts until it is purged. Reads, lists, deletes, restores and legal holds still work at the quota. A store of the bytes a vCon already holds answers 200, as it always does, since it writes nothing.
+A tenant's bytes are the bodies of every version it keeps, as they were sent: a replace adds its whole body, since the version it replaces is kept, and a deleted vCon counts until it is purged. Reads, lists, deletes, restores, legal holds and, since 0.6.5, the [erasure of a party](@/docs/erase-party.md) still work at the quota. A store of the bytes a vCon already holds answers 200, as it always does, since it writes nothing.
 
 ## What to do
 

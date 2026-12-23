@@ -11,7 +11,11 @@ recording_law = true
 A backup is two things, kept in different places: the data directory, which
 changes with every request, and the master key file, which changes only at
 a [key rotation](@/docs/rotate-keys.md). Data without its master key is
-unreadable. This how-to backs up both while the server runs, then restores
+unreadable. With the [root key in OpenBao or Vault](@/docs/openbao-transit.md)
+there is no master key file: the data directory's copy then opens only with
+the service's key, and holds `registry.key`, which it does not open without.
+A copy that `vcon-server backup` of 0.6.2, 0.6.3 or 0.6.4 made there lacks
+that file: [repair it](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4). This how-to backs up both while the server runs, then restores
 the data directory and shows what the restore brings back.
 [Operations](@/docs/operations.md#back-up-and-restore) describes how
 `backup` copies, the other ways to copy the data directory, and what a key
@@ -23,6 +27,13 @@ runs them again on a server whose objects are in an S3 bucket: in MinIO,
 after [keep vCons in an S3 bucket](@/docs/s3-storage.md), and packed in
 Parquet files in RustFS, after
 [keep vCons as Parquet files in a bucket](@/docs/parquet-storage.md).
+
+Whoever holds a backup and the key that opens it reads everything in it. So
+keep the backups and the master key file with different people, or, with
+OpenBao or Vault, the backups and
+[the right to decrypt](@/docs/openbao-transit.md#who-may-open-a-backup). A
+backup also keeps what is purged or erased after it was made, until it is
+destroyed or its key is.
 
 ## Before you start
 
@@ -96,7 +107,8 @@ sudo sha256sum "/srv/key-copies/vcon-server-master-$MASTER_ID.key" | cut -c1-16
 ```
 
 The two ids match. Keep a list of every copy, so that each one can be found
-and destroyed at the next rotation.
+and destroyed after a rotation, once the last data backup that needs it has
+expired ([what each choice costs](@/docs/rotate-keys.md#what-becomes-of-the-old-master-key)).
 
 ## Back up the data directory
 
@@ -112,11 +124,19 @@ sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG
 ```
 
 ```text
-{"tenants":<tenants>,"tries":1,"versions":<versions>}
+{"backend":"file","master_key_id":"<master key id>","not_copied":<other files>,"tenants":<tenants>,"tries":1,"versions":<versions>}
 ```
 
 It copies each catalog as one commit left it, then every file the copy names.
-Requests and the purge sweep go on meanwhile. The copy is mode `0700`, holds
+Requests and the purge sweep go on meanwhile. Since 0.6.5 it then opens the
+copy, as a server started on it would, and fails if it does not open.
+`master_key_id` is the id of the master key the copy opens with: keep that
+key for as long as the copy. With the root key in OpenBao or Vault, `key` and
+`key_versions` name the service's key and its versions instead.
+`not_copied` lists files in the data directory that the server did not make
+and the copy does not hold. It is `[]` unless another program wrote there,
+such as DuckDB run as `vcon`, whose home the data directory is and which
+keeps a `.duckdb` in it. The copy is mode `0700`, holds
 nothing readable without the master key, and does not hold the master key:
 
 ```sh
@@ -444,6 +464,14 @@ runs.
   the service account cannot write the directory that is to hold the
   backup, or cannot read the data directory. Name a directory inside one
   that `vcon` can write, and run the command as `vcon`.
+- **`the backup was made but does not open, so it was removed: <file>: <cause>`:**
+  the copy was opened to check it, and `<file>` did not open. Nothing is
+  left of it. With the root key in OpenBao or Vault, a service that stopped
+  answering is one cause: run `backup` again once it answers. For any other
+  cause, run `check` with the server stopped.
+- **`the registry cannot be opened: registry.key is missing: ...`, on a
+  restored copy:** `vcon-server backup` of 0.6.2 to 0.6.4 left the file
+  out. [Repair the backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 - **`the master key is not the one server.sqlite was made under`, from
   `check` on the restored directory:** the configuration names a master key
   other than the one that was current when the backup was taken. Point

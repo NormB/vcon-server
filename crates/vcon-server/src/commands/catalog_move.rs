@@ -606,6 +606,9 @@ mod to_local {
         let held: Vec<&str> = [
             "server.sqlite",
             "tenants",
+            // A root key left by a registry under a key backend: the copy,
+            // under the master key file, would not open beside it.
+            crate::tenants::ROOT_FILE,
             claim::FILE,
             "storage.claim.moved",
         ]

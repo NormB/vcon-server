@@ -1105,6 +1105,12 @@ pub trait TenantSpace: Send + Sync {
         recover: Option<crate::store::pending::Writers>,
         clock: Arc<dyn Clock>,
     ) -> Result<Store, OpenError>;
+    /// What the tenant's catalog looks like from outside, without opening
+    /// it: equal stamps mean that no one wrote to it between them. None
+    /// when that cannot be told.
+    fn stamp(&self, _id: TenantId) -> Option<Stamp> {
+        None
+    }
     /// Every tenant that has a catalog or objects here, by id.
     fn present(&self) -> Result<Vec<TenantId>, TenantError>;
     /// Removes a tenant's catalog and objects.
@@ -1115,6 +1121,11 @@ pub trait TenantSpace: Send + Sync {
     /// Moves the tenant's catalog from the catalog key `old` to `new`.
     fn reseal(&self, id: TenantId, old: &Key, new: &Key) -> Result<(), TenantError>;
 }
+
+/// A catalog file and its WAL as [`TenantSpace::stamp`] sees them: each
+/// one's inode, length and times of change, None for one that is not there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp(pub(crate) [Option<(u64, u64, i64, i64)>; 2]);
 
 /// The key a tenant catalog is under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

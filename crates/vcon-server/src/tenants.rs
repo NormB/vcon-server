@@ -31,7 +31,7 @@ use crate::store::{OpenError, Store};
 
 #[cfg(test)]
 mod backend_wrap_tests;
-mod backup;
+pub(crate) mod backup;
 mod cache;
 #[cfg(test)]
 mod cache_tests;
@@ -66,7 +66,7 @@ pub(crate) mod trace;
 mod trace_tests;
 mod users;
 
-pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
+pub use backup::{Backup, BackupError, LEFT_OUT, NO_FILE_BACKUP, OpensWith, not_copied};
 pub use cache::CacheBounds;
 pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExamination, Unexamined};
 pub use key_life::{DEFAULT_EXPIRY_WARNING_DAYS, KeyLife, MAX_EXPIRY_WARNING_DAYS};
@@ -178,8 +178,10 @@ pub enum RegistryError {
     /// The registry's root key, kept where the second names, could not be
     /// unwrapped by the key backend, or a new one wrapped.
     KeyBackend(&'static str, WrapError),
-    /// A key backend holds the root, but server.sqlite is there with no
-    /// registry.key: the registry is still under the master key file.
+    /// A key backend is to hold the root, but server.sqlite is there with
+    /// no registry.key: this is a copy made without that file, or the
+    /// registry is still under the master key file. Without the root
+    /// nothing can tell which.
     NoRoot,
 }
 
@@ -259,8 +261,11 @@ impl std::fmt::Display for RegistryError {
             }
             RegistryError::NoRoot => write!(
                 f,
-                "server.sqlite is under the master key file and there is no {ROOT_FILE}: \
-                 move it to the key backend with vcon-server rekey master --to-backend, run \
+                "{ROOT_FILE} is missing: it holds the root key as the key backend wrapped it, \
+                 and server.sqlite does not open without it. If this directory is a copy (the \
+                 backup command of releases 0.6.2 to 0.6.4 left the file out), copy {ROOT_FILE} \
+                 into it from the data directory it was made of. If its root key was never \
+                 moved to the key backend, move it: run vcon-server rekey master --to-backend \
                  with key_wrap.backend = \"file\" and master_key, then set key_wrap.backend"
             ),
         }
@@ -340,6 +345,32 @@ pub(crate) fn refuse_wrapped_root(dir: &Path, catalogs: &Catalogs) -> Result<(),
     }
 }
 
+/// The bytes of the root file `name` in the data directory `dir`
+/// (registry.key, or the one a move writes before it), None when there is
+/// none. A file that other users may read or change is refused, as every
+/// file the server's keys depend on is (secret_file.rs): what it holds is
+/// wrapped, but it is one of the two things that open the data.
+pub(crate) fn read_root(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, RegistryError> {
+    use crate::secret_file::{self, Problem};
+    let path = dir.join(name);
+    let read = secret_file::check_open(&path)
+        .map_err(|problem| match problem {
+            Problem::Io(e) => e,
+            Problem::Refused(refusal) => {
+                std::io::Error::other(secret_file::describe(name, &path, refusal))
+            }
+        })
+        .and_then(|mut file| {
+            let mut blob = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut blob).map(|_| blob)
+        });
+    match read {
+        Ok(blob) => Ok(Some(blob)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(RegistryError::failed(OpenStep::RootKey, path, e)),
+    }
+}
+
 /// The registry root's `key-wrap` blob and where it is kept, when a key
 /// backend wraps the root: registry.key in `dir` for a local registry,
 /// the row of `vcon.registry_key` in the database. A file that is there is
@@ -349,14 +380,7 @@ fn stored_root(
     catalogs: &Catalogs,
 ) -> Result<Option<(Vec<u8>, &'static str)>, RegistryError> {
     match catalogs {
-        Catalogs::Local => {
-            let path = dir.join(ROOT_FILE);
-            match std::fs::read(&path) {
-                Ok(blob) => Ok(Some((blob, ROOT_FILE))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(RegistryError::failed(OpenStep::RootKey, path, e)),
-            }
-        }
+        Catalogs::Local => Ok(read_root(dir, ROOT_FILE)?.map(|blob| (blob, ROOT_FILE))),
         #[cfg(feature = "postgres")]
         Catalogs::Postgres(database) => Ok(crate::backend::postgres::wrapped_root(database)?
             .map(|blob| (blob, "vcon.registry_key"))),
@@ -523,11 +547,21 @@ enum Slot {
         store: Arc<Store>,
         /// When the Store was opened, so its tenant key unwrapped.
         unwrapped_at: OffsetDateTime,
-        /// When a request last took the Store.
-        last_used: OffsetDateTime,
+        /// When a request last took the Store; None while only background
+        /// jobs have, which is no use ([`Tenants::for_job`]).
+        last_used: Option<OffsetDateTime>,
     },
     /// Being removed: no new handle is handed out.
     Closing,
+}
+
+/// Who takes a tenant's Store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taker {
+    /// A request, or a command: a use of the tenant.
+    Request,
+    /// A background job: none.
+    Job,
 }
 
 /// A tenant marked closing ([`Tenants::begin_removal`]) and its Store, if a
@@ -565,6 +599,19 @@ impl Draining {
     }
 }
 
+/// Logs a catalog at a schema version this build does not know, for the
+/// callers of `store` and `for_job`, who see only the TenantError. The
+/// version only, as the other open failures log no tenant: `check` names
+/// the tenant.
+fn note_unknown_schema(error: Option<&TenantError>) {
+    if let Some(TenantError::UnknownSchema(version)) = error {
+        tracing::warn!(
+            schema_version = version,
+            "a tenant's catalog is at a schema version this build does not know; vcon-server check names the tenant"
+        );
+    }
+}
+
 /// The admin record of a removal of `id` by `who`, with its status.
 fn removal_entry(who: Actor, id: TenantId) -> impl Fn(u16) -> Entry {
     move |status| Entry {
@@ -592,7 +639,7 @@ pub struct Tenants {
     space: Box<dyn TenantSpace>,
     /// What holds the root server.sqlite's key is derived from, and wraps
     /// and unwraps each tenant key.
-    wrap: Box<dyn KeyWrap>,
+    wrap: Arc<dyn KeyWrap>,
     registry: Box<dyn Registry>,
     /// Each tenant's Store, once a request has opened it.
     stores: Mutex<HashMap<TenantId, Slot>>,
@@ -616,6 +663,9 @@ pub struct Tenants {
     /// How many tenant keys `key_order` unwraps at once
     /// (`key_wrap.start_parallel`).
     start_parallel: std::sync::atomic::AtomicUsize,
+    /// The closed tenants whose log needs no checkpoint until their
+    /// catalog changes ([`Tenants::checkpoint_tick`]).
+    settled: Mutex<HashMap<TenantId, checkpoint::Settled>>,
     /// How long a Store may stay open unused and how many may be open
     /// (`key_wrap.idle_close_after`, `key_wrap.max_open_tenants`).
     bounds: Mutex<CacheBounds>,
@@ -730,7 +780,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened_as(
             dir,
-            root_wrap(dir, root.into(), catalogs)?,
+            root_wrap(dir, root.into(), catalogs)?.into(),
             fs,
             clock,
             true,
@@ -754,7 +804,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened_as(
             dir,
-            wrap,
+            wrap.into(),
             fs,
             clock,
             beside,
@@ -772,7 +822,7 @@ impl Tenants {
     )]
     fn opened_as(
         dir: &Path,
-        wrap: Box<dyn KeyWrap>,
+        wrap: Arc<dyn KeyWrap>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         beside: bool,
@@ -810,7 +860,7 @@ impl Tenants {
     pub(crate) fn with_backends(
         registry: Box<dyn Registry>,
         space: Box<dyn TenantSpace>,
-        wrap: Box<dyn KeyWrap>,
+        wrap: Arc<dyn KeyWrap>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         recovery: Option<Writers>,
@@ -821,6 +871,7 @@ impl Tenants {
             registry,
             stores: Mutex::new(HashMap::new()),
             refused: Mutex::new(HashMap::new()),
+            settled: Mutex::new(HashMap::new()),
             recovery,
             fs,
             clock,
@@ -868,11 +919,8 @@ impl Tenants {
         self.recover(Writers::Maybe)?;
         let mut failed = 0;
         for id in self.ids()? {
-            let recovered = self
-                .store(id)
-                .map_err(|_| ())
-                .and_then(|store| store.recover(Writers::Maybe).map_err(|_| ()));
-            if recovered.is_err() {
+            let recovered = self.for_job(id, |store| store.recover(Writers::Maybe));
+            if !matches!(recovered, Ok(Ok(_))) {
                 failed += 1;
             }
         }
@@ -1294,19 +1342,17 @@ impl Tenants {
         let store = self
             .audit_refusal(id)
             .and_then(|()| self.store_or_why(id).map_err(TenantError::from));
-        if let Err(TenantError::UnknownSchema(version)) = store {
-            // The version only, as the other open failures log no tenant:
-            // `check` names the tenant.
-            tracing::warn!(
-                schema_version = version,
-                "a tenant's catalog is at a schema version this build does not know; vcon-server check names the tenant"
-            );
-        }
+        note_unknown_schema(store.as_ref().err());
         store
     }
 
     /// `store`, saying why a Store that did not open did not.
     pub fn store_or_why(&self, id: TenantId) -> Result<Arc<Store>, OpenFailure> {
+        self.taken(id, Taker::Request)
+    }
+
+    /// The tenant's Store for `taker`, opened if it is not open.
+    fn taken(&self, id: TenantId, taker: Taker) -> Result<Arc<Store>, OpenFailure> {
         // Even a Store open already: a thread that opens one inside a
         // registry transaction waits on itself when the Store is not.
         crate::lock_rank::forbid(crate::lock_rank::Rank::Registry, "opening a Store");
@@ -1317,7 +1363,9 @@ impl Tenants {
             Some(Slot::Open {
                 store, last_used, ..
             }) => {
-                *last_used = self.clock.now();
+                if taker == Taker::Request {
+                    *last_used = Some(self.clock.now());
+                }
                 return Ok(store.clone());
             }
             Some(Slot::Closing) => return Err(TenantError::Closing.into()),
@@ -1330,11 +1378,13 @@ impl Tenants {
             Slot::Open {
                 store: store.clone(),
                 unwrapped_at: now,
-                last_used: now,
+                last_used: (taker == Taker::Request).then_some(now),
             },
         );
-        // `store` is held here, so the trim never closes the Store it opened.
-        if self.cache_bounds().max_open_tenants.is_some() {
+        // `store` is held here, so the trim never closes the Store it
+        // opened. A job's Store closes as the job leaves it, and takes no
+        // other Store's place meanwhile.
+        if taker == Taker::Request && self.cache_bounds().max_open_tenants.is_some() {
             self.close_in(&mut stores);
         }
         Ok(store)
@@ -1356,7 +1406,8 @@ impl Tenants {
                     store, last_used, ..
                 } => Some(cache::Open {
                     id: *id,
-                    last_used: *last_used,
+                    // Used by jobs alone: the first to close.
+                    last_used: last_used.unwrap_or(OffsetDateTime::UNIX_EPOCH),
                     in_use: Arc::strong_count(store) > 1,
                 }),
                 Slot::Closing => None,
@@ -1365,41 +1416,102 @@ impl Tenants {
         let now = self.clock.now();
         let mut done = Closed::default();
         for id in cache::to_close(&open, now, self.cache_bounds()) {
-            let Some(Slot::Open {
-                store,
-                unwrapped_at,
-                ..
-            }) = stores.remove(&id)
-            else {
-                continue;
-            };
-            done.closed += 1;
-            let closed = store.close();
-            #[cfg(test)]
-            let closed = {
-                let mut results = self.hooks.close_results.lock().expect("hook");
-                if results.is_empty() {
-                    closed
-                } else {
-                    results.remove(0)
-                }
-            };
-            if let Err(error) = closed {
-                done.failed += 1;
-                tracing::error!(
-                    tenant = %id,
-                    error = ?error,
-                    "a tenant's catalog did not sync all its commits as its Store closed"
-                );
-            }
-            drop(store);
-            tracing::debug!(
-                tenant = %id,
-                open_for_s = (now - unwrapped_at).whole_seconds(),
-                "a tenant's Store closed, its keys dropped"
-            );
+            self.close_one(stores, id, now, &mut done);
         }
         done
+    }
+
+    /// Closes the Store of `id`, which only the map holds, and counts it in
+    /// `done`, as [`Tenants::close_in`] says.
+    fn close_one(
+        &self,
+        stores: &mut HashMap<TenantId, Slot>,
+        id: TenantId,
+        now: OffsetDateTime,
+        done: &mut Closed,
+    ) {
+        let Some(Slot::Open {
+            store,
+            unwrapped_at,
+            ..
+        }) = stores.remove(&id)
+        else {
+            return;
+        };
+        done.closed += 1;
+        let closed = store.close();
+        #[cfg(test)]
+        let closed = {
+            let mut results = self.hooks.close_results.lock().expect("hook");
+            if results.is_empty() {
+                closed
+            } else {
+                results.remove(0)
+            }
+        };
+        if let Err(error) = closed {
+            done.failed += 1;
+            tracing::error!(
+                tenant = %id,
+                error = ?error,
+                "a tenant's catalog did not sync all its commits as its Store closed"
+            );
+        }
+        drop(store);
+        tracing::debug!(
+            tenant = %id,
+            open_for_s = (now - unwrapped_at).whole_seconds(),
+            "a tenant's Store closed, its keys dropped"
+        );
+    }
+
+    /// Runs `work` on the tenant's Store for a background job, or for a
+    /// report over every tenant. It is no use of the tenant: the Store
+    /// closes as long after its last request as if the job had not been
+    /// there, and with a bound set, one the job opened closes as the job
+    /// leaves it, unless a request took it meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tenants::store`].
+    pub(crate) fn for_job<T>(
+        &self,
+        id: TenantId,
+        work: impl FnOnce(&Store) -> T,
+    ) -> Result<T, TenantError> {
+        self.audit_refusal(id)?;
+        let done = self.for_job_or_why(id, work).map_err(TenantError::from);
+        note_unknown_schema(done.as_ref().err());
+        done
+    }
+
+    /// [`Tenants::for_job`], saying why a Store that did not open did not,
+    /// for a tenant the start refused too.
+    pub(crate) fn for_job_or_why<T>(
+        &self,
+        id: TenantId,
+        work: impl FnOnce(&Store) -> T,
+    ) -> Result<T, OpenFailure> {
+        let store = self.taken(id, Taker::Job)?;
+        let done = work(&store);
+        drop(store);
+        if self.cache_bounds() != CacheBounds::default() {
+            let mut stores = self.stores();
+            let unused = matches!(
+                stores.get(&id),
+                Some(Slot::Open { store, last_used: None, .. }) if Arc::strong_count(store) == 1
+            );
+            if unused {
+                let now = self.clock.now();
+                self.close_one(&mut stores, id, now, &mut Closed::default());
+            }
+        }
+        Ok(done)
+    }
+
+    /// Whether the tenant's Store is open now.
+    fn is_open(&self, id: TenantId) -> bool {
+        matches!(self.stores().get(&id), Some(Slot::Open { .. }))
     }
 
     /// Bounds how long a Store may stay open unused and how many may be

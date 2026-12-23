@@ -6,6 +6,58 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`backup` left out `registry.key`, so backups under OpenBao or Vault
+  cannot be opened.**
+  - Was: Since 0.6.2 it exited 0 all the same. With the original data
+    directory lost, all data in such a backup is lost.
+  - Do: Copy `registry.key` from the data directory into every backup 0.6.2
+    to 0.6.4 made, before the next `rekey master`.
+  - Effect: `backup` copies the file.
+  - Limit: Only a root key in OpenBao or Vault; a master key file is not
+    affected.
+  - Docs: [Repair a backup](https://vcon-server.com/docs/openbao-transit/)
+- **`backup` opens the copy before it reports success.**
+  - Effect: A copy that does not open is removed, with exit 1. The output
+    names the key the copy needs and any file not copied.
+  - Docs: [Backup](https://vcon-server.com/docs/command-line/)
+- **A missing `registry.key` is named as missing, with how to repair it.**
+  - Was: `check` and the server said that the data was under the master key
+    file, and to move it.
+  - Docs: [When a step fails](https://vcon-server.com/docs/openbao-transit/)
+- **A tenant that is full can erase a party.**
+  - Was: An erasure of a vCon with one version was refused 507
+    `quota-exceeded`.
+  - Effect: No storage quota refuses an erasure.
+  - Docs: [Erase one party's data](https://vcon-server.com/docs/erase-party/)
+- **`key_wrap.idle_close_after` closes the tenants no request uses.**
+  - Was: The audit checkpoint job counted as a use each minute, so a value
+    above 60 never closed a tenant, and its keys stayed in memory.
+  - Effect: Background jobs are no use, and leave closed tenants closed.
+  - Limit: With PostgreSQL catalogs the checkpoint job still opens each
+    tenant in turn.
+  - Docs: [Open tenants](https://vcon-server.com/docs/bound-open-tenants/)
+- **A refused MCP `legal_release` is recorded as `release`.**
+  - Was: It was recorded as `hold`.
+  - Docs: [Audit records](https://vcon-server.com/docs/audit-log-records/)
+- **`catalog move --to local` refuses a directory with a `registry.key`.**
+  - Was: It copied everything, and then could not open the copy.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
+
+### Security
+
+- **A `registry.key` that other users may read or change is refused.**
+  - Effect: The server and the commands hold it to the rule for the master
+    key file, in the data directory and in a copy.
+  - Do: If a start names the file, run `chmod 600` on it.
+  - Docs: [registry.key](https://vcon-server.com/docs/security/)
+- **The pages say who can open a backup under OpenBao or Vault.**
+  - Effect: Whoever may decrypt with the service's key opens it, also after
+    `rekey master`.
+  - Do: Keep the backups and the right to decrypt with different people.
+  - Docs: [Who may open a backup](https://vcon-server.com/docs/openbao-transit/)
+
 ### Added
 
 - **`check` names the OpenSSL compiled into the server.**

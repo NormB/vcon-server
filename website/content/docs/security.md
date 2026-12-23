@@ -60,7 +60,9 @@ master key (32-byte file, never stored by the server)
   kept in `registry.key`, and each tenant key is wrapped under a random key
   of its own that the service wraps, bound to the tenant (the engine's
   associated data, `vcon-server/v1 tenant <id>`) as well as by the local
-  AES-256-GCM wrap. The transit key never leaves the service. The keys'
+  AES-256-GCM wrap. The transit key never leaves the service. What
+  `registry.key` shows and what it opens is
+  [below](#registry-key-and-a-backup-that-holds-it). The keys'
   base64, sent and received, is built in buffers the server zeroes and an
   unwrapped key goes straight to its locked page; the copies the HTTP and
   TLS libraries make on the way are freed without being zeroed, and kept
@@ -68,6 +70,35 @@ master key (32-byte file, never stored by the server)
   the service's; a FIPS-validated module there covers that wrap only. A
   KMS or HSM backend over PKCS#11 or a cloud KMS is planned (see
   [the 1.0 checklist](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
+
+### registry.key, and a backup that holds it
+
+With the root key in OpenBao or Vault, `registry.key` holds the root key as
+the service encrypted it, never in clear: 32 random bytes under the
+service's key, bound to the associated data `vcon-server/v1 registry`. The
+file is as strong as the service's key. With the type `aes256-gcm96` that
+[the how-to](@/docs/openbao-transit.md#make-the-key-and-the-token) makes,
+that is AES-256-GCM; the server does not check the type, so a key of a
+weaker type wraps the root more weakly.
+
+- **What it shows without the service:** the kind of the service, the mount
+  and name of its key, and the key version, as in `vault:v1:`. Not its
+  address, no tenant and no vCon. Name the key so that the name tells
+  nothing.
+- **What it opens with the service:** everything in the same copy. Since
+  0.6.5 `vcon-server backup` copies it, since the copy cannot be opened
+  without it. A copy made with `tar` or a snapshot always held it.
+- **So a backup and the right to decrypt belong in different hands**, as a
+  data backup and the master key file do. See
+  [who may open a backup](@/docs/openbao-transit.md#who-may-open-a-backup).
+- **Its mode is 0600** in the data directory and in the backup. Since 0.6.5
+  a `registry.key` that other users may read or change, or that another
+  account owns, is refused, by the rule for
+  [every file that holds a secret](@/docs/configuration.md).
+
+Tests hold a backup to this: no root key, tenant key or catalog key is in
+any of its files in clear, and with a master key file, the master key is
+not in it.
 
 ## In memory
 
@@ -120,10 +151,12 @@ could sign new checkpoints. See
 | Stolen | Gives |
 |---|---|
 | The data directory alone | nothing readable: sealed files and encrypted catalogs |
-| A backup of the data directory | the same, until someone also has the master key of that time |
+| A backup of the data directory | the same, until someone also has the master key of that time. `vcon-server backup` never copies the master key file |
 | The master key alone | nothing without the data |
 | Both | everything they cover, as of when they were taken |
-| The data directory, or a backup made after a move to a transit key (since 0.6.2), with no access to the service | nothing readable: `registry.key` and each tenant's wrapped key open only through the service's key, which never leaves it |
+| The data directory, or a backup made after a move to a transit key (since 0.6.2), with no access to the service | nothing readable: `registry.key`, which `vcon-server backup` copies since 0.6.5, and each tenant's wrapped key open only through the service's key, which never leaves it. `registry.key` names the service's kind, mount, key and key version in clear |
+| Such a backup, and any token that may decrypt with the transit key | everything in the backup, as of when it was made: the holder asks the service for the root. It needs no access to the server's host. Each request is in the service's audit log, if it keeps one |
+| The right to decrypt with the transit key, or the service itself, alone | nothing: the service holds no wrapped key and no data. With the data directory or any backup, everything in it |
 | The token file of `key_wrap.openbao-transit` or `vault-transit` | with the data, while the token is valid and its policy allows it, the root and each tenant key, one request each, each in the service's audit log if it keeps one; revoking the token ends it, and data copied before then stays sealed |
 | A tenant's API key (bearer token) | its scopes, for its tenant, until revoked or until it expires (90 days after it is made unless its maker chose otherwise). Not the tenant key of the diagram above, which no API key holds |
 | An operator's API key | tenant and key management over HTTP, until revoked or until it expires; never any vCon, and never a new operator key. On a server with an [operator listener](@/docs/operator-listener.md), only at that listener's address: the address tenants use refuses it |

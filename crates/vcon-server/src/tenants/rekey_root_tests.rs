@@ -180,7 +180,7 @@ fn under_file() -> (Dir, Vec<(TenantId, Uuid)>, TenantId) {
 fn under_backend(backend: &Scripted) -> (Dir, Vec<(TenantId, Uuid)>, TenantId) {
     let d = Dir::new();
     let (wrap, root) = BackendWrap::create(backend.clone()).expect("a root");
-    std::fs::write(d.data().join(ROOT_FILE), &root).expect("registry.key");
+    crate::backend::local::write_root(&d.data(), &root).expect("registry.key");
     let tenants = d.open_wrap(Box::new(wrap));
     let (made, pending) = fill(&tenants);
     drop(tenants);
