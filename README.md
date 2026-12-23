@@ -322,8 +322,9 @@ every part.
   for the catalogs takes no provider of the host.
 - **A backup under OpenBao or Vault opens:** it holds `registry.key`, and
   `backup` opens each copy before it reports success.
-- **Object files in 256 directories:** a tenant can hold far more of them
-  than one ext4 directory takes.
+- **Object files spread over 256 directories:** a tenant can hold far more of
+  them than one ext4 directory takes.
+- **`check` names the OpenSSL compiled into the server:** in its summary line.
 
 ## Install
 
