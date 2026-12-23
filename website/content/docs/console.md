@@ -69,8 +69,8 @@ not shown; the API would refuse its request anyway.
 |---|---|---|
 | **vCons** | `read`, `write` or `delete` | lists, reads, stores and deletes vCons, as below |
 | **Legal** | `legal` | reads a vCon as a legal key sees it and its versions; holds, releases and restores it |
-| **Audit log** | `audit`, or an operator key | the tenant's audit log, or for an operator key the admin log |
-| **Tenants** | an operator key | tenants and their keys |
+| **Audit log** | `audit`, or an operator key with `admin` | the tenant's audit log, or for an operator key the admin log |
+| **Tenants** | an operator key with `admin` | tenants and their keys |
 
 ## Work with vCons
 
@@ -166,12 +166,15 @@ console the whole vCon, and the console masks it in the browser.
    string, such as `__REDACTED_REF_1 is [redacted FIN_ID_NUM]`, up to 20 of
    them. The text below is the vCon as stored, with its references as they
    are and its `redacted_strings`: this reveal and **Download** are the
-   only places that show an entry's `orig`. Both read the vCon with
+   only places that show an entry's `orig`. The reveal reads the vCon with
    `GET /vcons/{uuid}?reveal=all`, which needs the `read` scope and is
-   recorded as `reveal_all`; in the Legal view they need the `legal` scope
-   and are recorded as `legal_reveal_all`. A tenant that
-   [requires consent](@/docs/http-api.md#reading-under-consent) refuses
-   them without a purpose and a record, as it refuses any read. The server
+   recorded as `reveal_all`; Download reads it with `GET /vcons/{uuid}` and
+   is recorded as `read`. In the Legal view both need the `legal` scope and
+   are recorded as `legal_reveal_all` and `legal_read`. **To find who saw a
+   whole vCon, look for both actions.** A tenant that
+   [requires consent](@/docs/http-api.md#reading-under-consent) refuses both
+   without a purpose and a record, as it refuses any read, but not in the
+   Legal view: a legal read is not asked for consent. The server
    has no scope for `orig` alone: a key that reads a vCon reads the `orig`
    its producer left in it.
 6. To keep a copy, choose **Download**. The console reads the vCon again
@@ -420,7 +423,8 @@ next 50. Each page read is itself recorded, as `audit_read`. See
 
 ## Manage tenants and keys
 
-Sign in with an operator key and choose **Tenants**.
+Sign in with an operator key that holds `admin` and choose **Tenants**. A key
+with `metrics` or `inventory` signs in and is shown no view.
 
 - **Create a tenant:** type its **Name** and, if it should not use the
   server default, a **Retention** period such as `7y`, `18m` or `90d`, then
@@ -448,8 +452,10 @@ Each of these leaves the same audit record as the same request made with
   not one the browser trusts. Use the address the certificate names, or
   give the server a certificate from an authority the browser trusts; see
   [getting started](@/docs/getting-started.md).
-- *`The key was not accepted.`:* the key is mistyped, revoked, or of
-  another server. The console says no more than this, as the API does.
+- *`The key was not accepted.`:* the key is mistyped, revoked, past its
+  expiry (90 days after it was made, unless its maker chose otherwise), or of
+  another server. The console says no more than this; the API answers
+  an expired key with a problem type of its own, `key-expired`.
 - *`This listener does not serve this kind of key (403).`:* the server has
   an [operator listener](@/docs/operator-listener.md), and the key is of
   the kind the other address serves. Both addresses serve this console:
@@ -487,7 +493,8 @@ axe-core on every view, in light and dark, at 320 and 1280 pixels wide.
 - The first Tab stop is **Skip to the content**.
 - Every control has a label and shows a focus ring when the keyboard
   reaches it. Choosing a view moves focus to its heading, and a reveal
-  moves focus to the revealed text.
+  moves focus to the revealed text, but for **Reveal links**, which leaves it
+  on the button.
 - A Play button says that it opens a new tab. The player has one heading,
   a line that names the recording, the browser's own audio controls, which
   take focus when the recording arrives, and a button that closes it and
@@ -608,7 +615,8 @@ one with status 429 is that many refused for the listener's number. The
 server does not keep what was blocked: open the browser's developer
 console on the page to read the violation itself.
 
-The server sets no cookie and sends no cross-origin (CORS) headers, so a page
+The server sets no cookie for the console (an answer of `/session` can clear
+that of [a session](@/docs/session-origin.md)) and sends no cross-origin (CORS) headers, so a page
 on another site cannot send your key or read an answer. The console cannot
 protect a key from code that already runs inside your browser, such as a
 hostile extension.

@@ -198,8 +198,9 @@ The limits, plainly:
   change of the setting is in force at once on the server that took it and
   within about 10 seconds on another server that shares the registry.
 - A signed vCon is checked on the vCon inside its innermost signature, which
-  is read and not verified. An encrypted vCon cannot be read without its key,
-  so it cannot be checked: it is refused with
+  is read and not verified. An encrypted vCon is checked when the tenant has its key in
+  [`[decryption]`](@/docs/storing-vcons.md#encrypted-vcons). Without the key it
+  cannot be read, so it cannot be checked: it is refused with
   [`encrypted-refused`](@/problems/encrypted-refused.md), unless the
   tenant's `encrypted_vcons` is `accept`, which stores it unchecked (see
   [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons)).

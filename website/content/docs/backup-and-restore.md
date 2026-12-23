@@ -21,8 +21,11 @@ the data directory and shows what the restore brings back.
 `backup` copies, the other ways to copy the data directory, and what a key
 rotation does to old backups.
 
-CI runs every command on this page against a live server, after
-[getting started](@/docs/getting-started.md), and checks each answer. It
+CI runs the commands on this page against a live server, after
+[getting started](@/docs/getting-started.md), and checks each answer, but
+for the one that runs [undone erasures](#erasures-a-restore-undid) again,
+which a test of the command covers, and the copy with the server stopped,
+which the upgrade page runs. It
 runs them again on a server whose objects are in an S3 bucket: in MinIO,
 after [keep vCons in an S3 bucket](@/docs/s3-storage.md), and packed in
 Parquet files in RustFS, after

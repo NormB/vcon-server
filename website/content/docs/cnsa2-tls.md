@@ -48,7 +48,12 @@ versions in Debian 13 (trixie).
 
 Use `cnsa2` when a policy requires CNSA 2.0 algorithms on every connection,
 and every peer can meet them: every client of the API, the MCP proxy and
-the TUI, and every load generator. A client with `cnsa2` of its own, such
+the TUI, every load generator, and, where you use them, the OpenBao or Vault
+server that holds the root key and each file host of `[url_fetch]`. Those
+must speak TLS 1.3 with ML-KEM-1024 and have an ML-DSA-87 certificate, or no
+connection is made; with the root key in the service, the server then does
+not start. No version of OpenBao or Vault was tested with this profile, so
+try yours on a copy of the data first. A client with `cnsa2` of its own, such
 as `vcon-server mcp` or `tui` with `tls_profile = "cnsa2"`, or a vcon-scale
 run with `--tls-profile cnsa2`, meets it; so do OpenSSL 3.5 and wolfSSL
 5.9.4, configured as [check it](#check-it) shows.
@@ -96,9 +101,12 @@ without stapling), and the server neither staples OCSP nor checks a peer
 certificate's revocation.
 
 The server's TLS log lines count only the connections its listeners
-accept, not those it makes. Under `cnsa2` it makes none: its only outbound
-TLS connections are to S3 and to PostgreSQL, and it refuses to start with
-either.
+accept, not those it makes. Under `cnsa2` it refuses to start with S3 or a
+catalog in PostgreSQL. It makes two others where you configure them, and
+holds both to the profile: to
+[OpenBao or Vault](@/docs/openbao-transit.md) with `key_wrap.backend`, and
+to the hosts of [`[url_fetch]`](@/docs/configuration.md). `fleet inventory`
+takes the profile of its hosts file.
 
 ## Before you start
 

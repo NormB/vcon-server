@@ -30,8 +30,10 @@ names itself `vcon-server` with its version.
   to end.
 - A body over `limits.body`: 413 [too-large](@/problems/too-large.md).
 
-Every request to `/mcp` is counted in the key's audit log under the action
-`mcp`, with its status; an operator key's requests are counted in the admin
+Every `POST` to `/mcp` is counted in the key's audit log under the action
+`mcp`, with its status, or, past the key's request rate, under
+`rate_limited`; a `GET` or `DELETE` is answered `405` before a key is read,
+and not counted; an operator key's requests are counted in the admin
 log. See [audit logs](@/docs/audit-logs.md).
 
 ## Connect over stdio
@@ -62,7 +64,7 @@ this order:
 | More than `mcp.concurrent` calls running on the server (default 100) | [at-capacity](@/problems/at-capacity.md) | 503 | -32000 |
 | A tool the server does not have | [unknown-tool](@/problems/unknown-tool.md) | 404 | -32602 |
 | A tool the key's scopes do not allow | [forbidden](@/problems/forbidden.md) | 403 | -32001 |
-| An argument of the wrong type, or one the tool does not take | [invalid-arguments](@/problems/invalid-arguments.md) | 422 | -32602 |
+| An argument of the wrong type, or one the tool does not take (`vcon_search` answers a tool result with `isError` and [bad-query](@/problems/bad-query.md), 400) | [invalid-arguments](@/problems/invalid-arguments.md) | 422 | -32602 |
 
 - **A refusal** is a JSON-RPC error whose `data` is the
   [problem document](@/problems/_index.md) the HTTP API answers with, its
@@ -93,9 +95,11 @@ The limits are set in the [configuration](@/docs/configuration.md).
   HTTP API uses. Every tool call is recorded in the audit log under the
   action of the HTTP route whose work it does.
 - **Pages.** A result holds at most `max_bytes` bytes of JSON, or
-  `mcp.response_bytes` (1 MiB) when that is smaller or not given. A longer
+  `mcp.response_bytes` (1 MiB) when that is smaller or not given, but always
+  at least one row, or one character of a text. A longer
   result says `truncated: true` and gives `next_cursor`; call again with
-  `cursor` set to it for the rest. A list is cut between rows; a vCon's text
+  `cursor` set to it for the rest (`audit_read` and `admin_audit_read` take
+  it as a number, in `after`). A list is cut between rows; a vCon's text
   is cut between characters, and each page says which version it is.
 - **Fenced text.** Text written by a vCon's producer or by an administrator
   (a vCon, a tenant's name, a key's label) is returned between

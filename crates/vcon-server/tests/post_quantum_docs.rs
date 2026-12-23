@@ -41,10 +41,12 @@ const PAGE: &str = "website/content/docs/post-quantum-tls.md";
 const TABLE_HEADING: &str = "What each connection uses";
 /// The calls that give a connection the provider of its TLS profile, which
 /// is the hybrid-first `tls::provider()` under the default profile.
-const PROVIDER_CALLS: [&str; 3] = [
+const PROVIDER_CALLS: [&str; 5] = [
     "tls::provider()",
     "tls::install_default(",
     ".server_config(",
+    ".client_builder()",
+    "https_client_builder(",
 ];
 /// What a row's last cell says for a connection built on the provider.
 const PROVIDER_MARK: &str = "`tls::provider()`";

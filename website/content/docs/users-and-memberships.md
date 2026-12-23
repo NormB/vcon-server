@@ -159,7 +159,9 @@ Each line also holds the user's `id` and `created_at`, and each membership
 its `tenant` (`null` for the operator membership), `scopes` (see
 [roles and scopes](@/docs/roles-and-scopes.md)) and `granted_at`. The
 labels, issuers and subjects are in `server.sqlite`, which is encrypted
-under the master key, and in this command's output; they are in no audit
+under the master key (with the
+[catalogs in PostgreSQL](@/docs/postgres-catalog.md), in sealed columns of
+the database), and in this command's output; they are in no audit
 record.
 
 ## Take roles away

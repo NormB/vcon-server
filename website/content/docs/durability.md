@@ -14,6 +14,11 @@ that, what a crash keeps, and how to test it. The
 [PostgreSQL catalog](@/docs/postgres-catalog.md) leaves the sync to
 PostgreSQL's own commit.
 
+One record is not on disk first: a request refused 429 by
+[`[limits.rate]`](@/docs/tenant-limits.md), which is off unless you set it,
+is counted in memory and recorded when its minute ends. A kill in that
+minute loses the count, and no stored data.
+
 ## How a commit is synced
 
 Each tenant has a catalog file, `catalog.sqlite`, in write-ahead log
@@ -80,8 +85,11 @@ pages: the commits it covered may or may not be on disk. Then:
   [`internal`](@/problems/internal.md), as a commit whose outcome is not
   known is;
 - every later request to that tenant's data is answered `internal` too,
-  until the server is restarted;
-- at the restart SQLite's recovery reads the WAL as the disk holds it,
+  until the tenant's catalog is opened again: at a restart, or, with
+  [`key_wrap.idle_close_after` or `key_wrap.max_open_tenants`](@/docs/bound-open-tenants.md)
+  set, when the server has closed the idle tenant and a request opens it.
+  The close logs an error that names the tenant;
+- at that open SQLite's recovery reads the WAL as the disk holds it,
   and keeps every commit whose pages are whole on disk.
 
 The WAL file is opened once, when the tenant's catalog is opened, and
@@ -96,7 +104,8 @@ that refuses requests.
 **A killed process** (SIGKILL, a crash, an out-of-memory kill) keeps
 everything it had written to the kernel, synced or not: the kernel's page
 cache survives the process. Every answered request is there after the
-restart, and so is its audit record. The crash test below, run by hand,
+restart, and so is its audit record, but for the counts of requests
+refused 429 that are named above. The crash test below, run by hand,
 checks this; no CI workflow runs it.
 On 2026-11-24, on the development host (an NVIDIA Jetson AGX Thor, NVMe
 disk), one run by hand of 200 kills, with 2 writers and 2 readers, took 306 s

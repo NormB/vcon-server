@@ -16,11 +16,12 @@ key:
 | Address | Serves | Refuses |
 |---|---|---|
 | `listen` (the tenant listener) | tenant keys: vCons, legal, audit, MCP | operator keys |
-| `operator.listen` (the operator listener) | operator keys: tenants, keys, the admin log, MCP | tenant keys |
+| `operator.listen` (the operator listener) | operator keys: tenants, keys, the admin log, MCP, `GET /metrics` and `GET /admin/inventory` | tenant keys |
 
 A valid key that comes to the other listener is refused with `403` and the
 problem type [`wrong-listener`](@/problems/wrong-listener.md), before any
-route sees the request. So a leaked operator key is of no use to someone
+route sees the request. (`GET /admin/inventory` is no route of the tenant
+listener: there it answers `404` to any key.) So a leaked operator key is of no use to someone
 who can reach only the address tenants use, and the operator listener can
 sit on an address the internet does not reach: the loopback address, behind
 an SSH tunnel, or a management network.
@@ -61,7 +62,9 @@ CI runs every command on this page against a live server, after
   - a monitor that asks `/health` with an operator key, such as the
     `metrics` key `monitor` that getting started makes. Point it at the
     operator listener, or give it a key with one scope on a tenant that
-    holds nothing.
+    holds nothing;
+  - a scraper of `GET /metrics`, and `vcon-server fleet inventory`. Point
+    each at the operator listener: no tenant key may read either.
 - **Changes on other systems:**
   - A reverse proxy in front of the server no longer needs to pass
     `/admin/` on the public name. Take that rule out, and do not add the

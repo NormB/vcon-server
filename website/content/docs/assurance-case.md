@@ -47,7 +47,7 @@ each stolen part gives.
 |---|---|---|
 | Network to server | every HTTP request | TLS only (rustls; under the default `tls.profile = "hybrid"`, TLS 1.2 and 1.3 and the key-exchange groups X25519MLKEM768, X25519, secp256r1 and secp384r1 in that order, see [post-quantum TLS](@/docs/post-quantum-tls.md); under `"cnsa2"`, TLS 1.3 with TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)); a bearer key (or, from a browser, a session) on every API request, checked against its scopes and its expiry; the console's own files and its policy-report route take none |
 | Tenant to tenant | nothing | each key belongs to one tenant; each tenant has its own tenant key and catalog |
-| Operator key to vCons | nothing | an operator key holds `admin` or `metrics`, one of them, and can never reach a vCon |
+| Operator key to vCons | nothing | an operator key holds `admin`, `metrics` or `inventory`, one of them, and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
 | Server to a backup | what is on the disk: sealed bodies, wrapped keys, catalogs, and with a transit key `registry.key`, the root key as the service wrapped it | the same sealing; directories of mode 0700 and files of mode 0600; never the master key file. A backup with the right to decrypt opens, so the two are kept in [different hands](@/docs/openbao-transit.md#who-may-open-a-backup) |
 | Server to the transit engine of OpenBao or Vault (since 0.6.2) | the root key and each tenant's key-encryption key, to be wrapped or unwrapped; no vCon, no uuid and no tenant key | TLS, with the certificate checked against `ca_file` or the system's authorities; a token whose policy allows encryption and decryption with one key |
@@ -83,7 +83,8 @@ each stolen part gives.
   and refuses writes once a wrapping key nears the NIST nonce limit, until
   the key is rotated.
 - **Accountability:** every request made with a key or a session, and
-  every failed authentication, is recorded in the audit log (health
+  every failed authentication, is recorded in the audit log, but for the
+  [few that are not](@/docs/audit-logs.md#what-is-not-recorded) (health
   checks, failed authentications and MCP requests as counts per minute,
   reports of a broken console policy as counts); requests for the
   console's own files and for paths no route has are not recorded
@@ -104,7 +105,7 @@ each stolen part gives.
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
 | SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the user id and the host name) and SQLite's (its page cache at start and SQLCipher's key calls); the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
 | Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
@@ -124,8 +125,9 @@ each stolen part gives.
   is read by, each checked to fail on a planted fault
   ([Development](@/docs/development.md#proofs) says what each covers and
   what it does not).
-- Twelve fuzz targets, over the vCon reader, the request and query parsers,
-  the configuration, tokens, ids, retention and the sealed format, in CI and in
+- Thirteen fuzz targets, over the vCon reader, the request and query parsers,
+  the configuration, tokens, ids, retention, the sealed format and a fleet's
+  inventory, in CI and in
   ClusterFuzzLite
   ([`fuzz/fuzz_targets`](https://github.com/NormB/vcon-server/tree/main/fuzz/fuzz_targets)).
 - CodeQL's security queries and clippy with warnings as errors, on every

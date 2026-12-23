@@ -168,7 +168,8 @@ every part.
 - **`check`:** every stored version opened and every problem reported.
 - **Start-up refusals:** for keys, rotations and catalogs that do not hold
   together.
-- **The operator guide:** how-to guides that CI runs on each change.
+- **The operator guide:** how-to guides that CI runs, some on each change and
+  all on each push to `main`.
 - **Fuzzing:** every parser of outside input.
 - **Releases:** Linux binaries, an SBOM, checksums with a Sigstore
   signature, and signed build provenance for each archive, the SBOM and
@@ -181,12 +182,12 @@ every part.
   holds the root key and wraps tenant keys, with the master key file
   backend the server uses.
 - **The `Backend` trait:** a key backend at the root of the key hierarchy,
-  which wraps each tenant key under a key of its own; no key backend ships
-  yet.
+  which wraps each tenant key under a key of its own.
 - **`rekey master --to-backend file`:** moves the registry root, and every
   tenant key, to a new master key file.
-- **The `[key_wrap]` table:** the root key's backend, `file` only, and how
-  many tenant keys a start unwraps at once.
+- **The `[key_wrap]` table:** the root key's backend (a file, or the transit
+  engine of OpenBao or HashiCorp Vault), and how many tenant keys a start
+  unwraps at once.
 - **The `key-wrap` format:** the on-disk record of a key a key backend
   wrapped.
 - **Catalog schema version 11:** room in `server.sqlite` for a key a key

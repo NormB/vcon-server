@@ -86,7 +86,9 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem "$URL/admin/tenants/$TENAN
 {"label":"rotate-old","revoked":true}
 ```
 
-Only the operator key may revoke. A tenant key gets `403`:
+Only an operator key may revoke at this address. A tenant key gets `403`
+(one with `tenant_admin` revokes its own tenant's keys at
+[`DELETE /tenant/keys/{id}`](@/docs/tenant-administration.md#list-and-revoke-the-tenant-s-keys)):
 
 ```sh
 SPARE=$(sudo -u vcon vcon-server key create --tenant "$TENANT" --scope read --label rotate-spare --config $CONFIG | jq -r .token)
@@ -413,8 +415,9 @@ The test suite plays the procedure on PostgreSQL too, in the same file.
 
 ## Move the registry root to a master key file
 
-The registry root is the key at the top of the key hierarchy: every tenant
-key is wrapped under it. `rekey master --to-backend <backend>` moves the root,
+The registry root is the key at the top of the key hierarchy. In a master
+key file, it wraps every tenant key; with OpenBao or Vault, the service
+wraps a key of each tenant's own that wraps the tenant key. `rekey master --to-backend <backend>` moves the root,
 and every tenant key under it, a pending one too, to the backend it names.
 
 This section moves the root to a master key file, `--to-backend file`. Since

@@ -20,8 +20,8 @@ tenant, for example `its catalog cannot be opened: schema version 17 is not
 one this build knows`; 0.4.19 and earlier print `Io` there. So the way back
 from an upgrade is the copy of the data directory taken just before it.
 
-CI runs every command on this page against the server built from each
-change. On each push to `main`, each night and on each release pull
+CI runs the commands on this page against the server built from each
+change, but for those of [a container](#in-a-container). On each push to `main`, each night and on each release pull
 request it also installs the previous release, sets it up as
 [getting started](@/docs/getting-started.md) does, upgrades it to the
 server built from the commit, and goes back again.
@@ -838,8 +838,8 @@ Two other things are different in 0.4.20:
 
 - **`mcp` and `tui` take their client file with `--client`.** `--config`
   names the server configuration file on every command, before or after
-  it. On `mcp` and `tui`, `--config` still names the client file in this
-  release and prints a warning; a later release refuses it. See
+  it. On `mcp` and `tui`, `--config` still names the client file and prints
+  a warning, up to this release; a later one may refuse it. See
   [move mcp and tui to --client](@/docs/command-line.md#move-mcp-and-tui-to-client).
 - **New settings are off until configured.** Request rates
   (`[limits.rate]`), a storage quota (`[limits.quota]`), text search

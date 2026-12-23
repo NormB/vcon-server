@@ -174,7 +174,7 @@ in a bucket. As with S3, the tests fail, never skip, when the servers are
 not there. With the RustFS above still running:
 
 ```sh
-image=postgres@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36 # 16.15-alpine
+image=postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
 scripts/pg-test-server.sh start "$image" "$PWD/target/pg-test"
 set -a; . target/pg-test/env; set +a
 scripts/nextest.sh run -p vcon-server --features postgres,backend-tests --lib backend::postgres::
@@ -346,7 +346,9 @@ Miri cannot run the rest. Each was tried on the pinned nightly, on
 | `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
 | `faccessat` | `catalog.rs` | Miri does not know the call. |
 | `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
-| `gethostname` | `backend/postgres/lease.rs` | Miri runs the call, but the file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C. |
+| `gethostname` | `backend/postgres/lease.rs`, `inventory.rs` | Miri runs the call, but the first file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C; the second is called as a server with the inventory on starts, which opens SQLCipher catalogs. |
+| `statvfs` | `fs.rs` | Miri does not know the call. |
+| `OPENSSL_init_crypto` | `catalog.rs` | OpenSSL is C. |
 
 AddressSanitizer covers what Miri cannot: the crate's tests, the
 library's and the binary's, run against a standard library built with the
@@ -631,7 +633,8 @@ make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change
 that alters no answer (a bound no input reaches): leave it, or leave it
-out by an `exclude_re` line in `.cargo/mutants.toml` that says why. Or
+out by an `exclude_re` line that says why in `.cargo/mutants.toml`, a file
+you make with the first such line. Or
 the tests that would catch it are not the ones that judged it, which is
 the first limit below.
 
@@ -965,8 +968,8 @@ since: one run of every scenario it could run took about 25 minutes: `foreground
 57 s, `systemd` 67 s, `s3` 97 s, `s3-minio` 75 s, `postgres` 84 s,
 `parquet` 32 s, `lets-encrypt-http` 296 s, `lets-encrypt-dns` 507 s and
 `container` 91 s, after the builds. A change to the server's source needs
-all of those but `container`, the `sipnab` scenario added since, and
-`upgrade` when `GH_TOKEN` is set.
+all of those but `container`, the `sipnab` and `openbao` scenarios added
+since, and `upgrade` when `GH_TOKEN` is set.
 
 **pre-push** also refuses the push to `main` whose live PostgreSQL tests
 have not passed on its tip. Those tests need the servers that the

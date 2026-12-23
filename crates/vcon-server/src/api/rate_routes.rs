@@ -349,3 +349,20 @@ async fn a_429_lists_in_the_description_of_every_route_it_reaches() {
         );
     }
 }
+
+/// Every operation that asks for a key can be refused for its rate, and the
+/// description says so: `rated` stands before the routes, not in each.
+#[test]
+fn the_description_lists_429_for_every_operation_that_takes_a_key() {
+    let api: serde_json::Value = serde_json::from_str(super::OPENAPI).expect("JSON");
+    let mut without = Vec::new();
+    for (path, item) in api["paths"].as_object().expect("paths") {
+        for (method, operation) in item.as_object().expect("a path's operations") {
+            let responses = &operation["responses"];
+            if responses["401"].is_object() && !responses["429"].is_object() {
+                without.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(without.is_empty(), "no 429 listed: {without:?}");
+}

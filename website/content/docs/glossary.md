@@ -32,8 +32,8 @@ rest.
     meaning in [security](@/docs/security.md#keys) and
     [revoke and rotate keys](@/docs/rotate-keys.md).
 - **Operator key.** An API key that belongs to no tenant and holds `admin`
-  (tenants, their keys, the admin audit log) or `metrics` (`GET /metrics`
-  only). It never reaches a tenant's vCons, and it is made only on the
+  (tenants, their keys, the admin audit log), `metrics` (`GET /metrics`
+  only) or `inventory` (`GET /admin/inventory` only). It never reaches a tenant's vCons, and it is made only on the
   server's host. See
   [tenants and keys](@/docs/tenants-and-keys.md#keys-and-scopes).
 - **Operator.** The person who runs the server and holds its operator keys
@@ -60,6 +60,10 @@ rest.
   the data directory can read every vCon. See
   [security](@/docs/security.md#keys) and
   [revoke and rotate keys](@/docs/rotate-keys.md).
+- **Root key.** The key at the top of the key hierarchy: the master key, or,
+  since 0.6.2, a random key that the transit engine of OpenBao or HashiCorp
+  Vault wraps and `registry.key` in the data directory holds. See
+  [keep the root key in OpenBao or Vault](@/docs/openbao-transit.md).
 - **Data key.** The key that seals one stored version's body, wrapped by
   the tenant's encryption key. See [security](@/docs/security.md#keys).
 

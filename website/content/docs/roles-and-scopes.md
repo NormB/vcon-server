@@ -51,7 +51,7 @@ ACME=$(sudo -u vcon vcon-server tenant list --config $CONFIG | jq -r 'select(.na
 | `legal` | `legal` | the `/legal/` routes |
 | `auditor` | `audit` | `GET /audit`, `GET /audit/checkpoints` and `GET /audit/checkpoint-keys` |
 | `tenant-admin` | `tenant_admin` | the `/tenant/` routes |
-| `operator` | `admin` | the `/admin/` routes |
+| `operator` | `admin` | the `/admin/` routes, but for `GET /admin/inventory` |
 
 The first six are the roles of a membership in a tenant; `operator` is the
 one role of an operator membership. The role is spelled `tenant-admin` and
@@ -59,7 +59,9 @@ its scope `tenant_admin`. A tenant key may hold `tenant_admin` too
 (`key create --scope tenant_admin`), and such a key reaches the `/tenant/`
 routes: see [administer a tenant with a key](@/docs/tenant-administration.md).
 No role gives `metrics`, the scope of an operator key that a metrics
-scraper holds alone: see [metrics](@/docs/http-api.md#metrics).
+scraper holds alone (see [metrics](@/docs/http-api.md#metrics)), nor
+`inventory`, the scope of one that reads `GET /admin/inventory` alone (see
+[read several servers as a fleet](@/docs/fleet.md)).
 
 ## Read a membership's scopes
 

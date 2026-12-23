@@ -333,12 +333,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' --cacert $CA "$URL/session" -H "Cookie
 - **`` vcon-server: configuration: operator.public_origin: … has the host of
   `public_origin` ``:** the two listeners' origins name one host. Give the
   operator listener a host name of its own.
-- **`` unknown field `public_origin` ``:** release 0.4.3 and earlier do not
-  have the key. Take the line out, or [upgrade](@/docs/upgrading.md) to
+- **`` unknown field `public_origin`, expected one of ... ``:** the line is
+  under a `[table]`, whose keys the message lists. Move it above the first
+  table, or, for the operator listener's, into `[operator]`. Release 0.4.3
+  and earlier do not have the key at all: [upgrade](@/docs/upgrading.md) to
   0.4.4 or later.
-- **`duplicate key` or the key seems to be ignored:** the line is under a
-  `[table]`. Move it above the first table, or, for the operator
-  listener's, into `[operator]`.
+- **The key seems to be ignored:** the line is under `[operator]`, where it
+  is the operator listener's origin. Move it above the first table.
+- **`duplicate key`:** the line is there twice. Take one out.
 
 ## Clean up
 

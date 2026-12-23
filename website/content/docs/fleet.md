@@ -190,7 +190,7 @@ servers. Then a line for each finding:
 | Finding | Severity | When |
 |---|---|---|
 | `unreachable` | critical | the server did not answer with its inventory: the line says why, such as a refused connection, a refused key, a timeout or an address refused |
-| `incompatible` | warning | the server answered an inventory of another `schema_version` |
+| `incompatible` | warning | the server answered an inventory of another `schema_version`, or something that is not an inventory, such as a proxy's own page |
 | `version_split_group` | critical | the servers of one archive run different releases: they must run one |
 | `version_split` | info | the servers of one group (`fleet.group`), or those in no group, run more than one release |
 | `schema_pending` | warning | a tenant's catalog is not at its server's schema: run `vcon-server check` there |

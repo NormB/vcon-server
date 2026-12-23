@@ -218,6 +218,11 @@ impl From<catalog::CatalogError> for OpenError {
 /// A catalog transaction.
 type Tx<'a> = Box<dyn CatalogTx + 'a>;
 
+/// What a create finds of a uuid that is taken: the current version, which
+/// holds the bytes it was given, or its refusal: the status and version to
+/// record, and the error.
+type Taken = Result<VersionId, (u16, Option<VersionId>, StoreError)>;
+
 /// A log's newest checkpoint (n and the SHA-256 of its payload), and the
 /// hash of its checkpoint at a given n, if it has one.
 pub type NewestAndAt = (
@@ -589,7 +594,8 @@ impl Store {
     /// Stores a new vCon. The uuid's state is checked before anything is
     /// sealed, the body is written in the order below, and the
     /// commit checks the state again, so of two racing writers one wins
-    /// and the other's object is removed.
+    /// and the other's object is removed. The other is answered as if it
+    /// had come after: Same for the bytes now current, else a conflict.
     pub fn create(
         &self,
         who: &Caller,
@@ -637,29 +643,39 @@ impl Store {
             version,
             status,
         };
+        // What a uuid that is taken answers: its current version when it
+        // holds these bytes, else the refusal. None when it is free. Asked
+        // before the write and again at its commit.
+        let taken = |tx: &mut Tx| -> Result<Option<Taken>, StoreError> {
+            Ok(match state(tx, uuid)? {
+                State::Absent => None,
+                State::Gone => Some(Err((410, None, StoreError::Gone))),
+                State::Live(current) => Some(match self.read_version(tx, uuid, current) {
+                    Ok(stored) if stored == body => Ok(current),
+                    Ok(_) => Err((409, None, StoreError::Conflict)),
+                    Err(StoreError::Damaged) => Err((500, Some(current), StoreError::Damaged)),
+                    Err(e) => return Err(e),
+                }),
+            })
+        };
         let key_id = self.tenant_key.id();
         let version = VersionId::generate();
         {
             let mut tx = self.catalog.immediate()?;
-            let next = match state(&mut tx, uuid)? {
-                State::Gone => Err((410, None, StoreError::Gone)),
-                State::Live(current) => match self.read_version(&mut tx, uuid, current) {
-                    Ok(stored) if stored == body => {
-                        self.record_with(&mut tx, &entry(200, Some(current)), signed(signer))?;
-                        commit(tx)?;
-                        return Ok(Created::Same(current));
-                    }
-                    Ok(_) => Err((409, None, StoreError::Conflict)),
-                    Err(StoreError::Damaged) => Err((500, Some(current), StoreError::Damaged)),
-                    Err(e) => return Err(e),
-                },
+            let next = match taken(&mut tx)? {
+                Some(Ok(current)) => {
+                    self.record_with(&mut tx, &entry(200, Some(current)), signed(signer))?;
+                    commit(tx)?;
+                    return Ok(Created::Same(current));
+                }
+                Some(Err(refused)) => Err(refused),
                 // The wrap is counted before it is made, so every wrap is
                 // counted once whether this write wins or loses. The
                 // pending row marks the object as a write under way until
                 // its row is added (store/pending.rs).
                 // The quota is checked first, so a write it refuses takes
                 // no wrap.
-                State::Absent => match over_quota(&mut tx, quota, size, 1)? {
+                None => match over_quota(&mut tx, quota, size, 1)? {
                     Some(over) => Err((507, None, StoreError::OverQuota(over))),
                     None => match self.wrap(&mut tx, key_id)? {
                         None => Err((503, None, StoreError::LimitReached)),
@@ -689,14 +705,17 @@ impl Store {
         let committed = (|| {
             let mut tx = self.catalog.immediate()?;
             let mine = tx.drop_pending(version)?;
-            match state(&mut tx, uuid)? {
-                State::Absent => {}
-                lost => {
-                    let (status, error) = match lost {
-                        State::Gone => (410, StoreError::Gone),
-                        _ => (409, StoreError::Conflict),
-                    };
-                    self.record(&mut tx, &entry(status, None))?;
+            // Another create of the uuid committed since the first look: its
+            // bytes are compared as that look does.
+            match taken(&mut tx)? {
+                None => {}
+                Some(Ok(current)) => {
+                    self.record_with(&mut tx, &entry(200, Some(current)), signed(signer))?;
+                    commit(tx)?;
+                    return Ok(Created::Same(current));
+                }
+                Some(Err((status, version, error))) => {
+                    self.record(&mut tx, &entry(status, version))?;
                     commit(tx)?;
                     return Err(error);
                 }
@@ -736,9 +755,10 @@ impl Store {
             kept(tx.commit(), &unknown)?;
             Ok(Created::New(version))
         })();
-        self.drop_unless_kept(committed.is_err(), unknown.get(), version);
+        let stored = matches!(committed, Ok(Created::New(_)));
+        self.drop_unless_kept(!stored, unknown.get(), version);
         #[cfg(test)]
-        if committed.is_ok() {
+        if stored {
             self.forced_pack();
         }
         committed
@@ -2587,42 +2607,77 @@ pub(crate) mod tests {
         assert_eq!(audit_log(&f.store)[1]["status"], 500);
     }
 
-    #[test]
-    fn a_racing_create_that_loses_gets_a_conflict_and_leaves_no_file() {
+    /// A create of "first" while another create of the uuid, of `other`,
+    /// commits between its two looks at the uuid: what it answers, with
+    /// the winner's version and the statuses and versions of the log. One
+    /// version and one object are left, and both wraps are counted.
+    fn overtaken(
+        other: &'static str,
+    ) -> (Result<Created, StoreError>, VersionId, Vec<(Value, Value)>) {
         let f = Arc::new(fixture());
         let (found, body) = vcon(UUID, "first");
-        let winner = f.clone();
+        let won = Arc::new(std::sync::Mutex::new(None));
+        let (winner, kept) = (f.clone(), won.clone());
         *f.store.hooks.between.lock().expect("hook") = Some(Box::new(move || {
-            let (found, other) = vcon(UUID, "second");
-            assert!(matches!(
-                winner.store.create(&winner.caller, &found, &other),
-                Ok(Created::New(_))
-            ));
+            let (found, other) = vcon(UUID, other);
+            let Ok(Created::New(version)) = winner.store.create(&winner.caller, &found, &other)
+            else {
+                panic!("the winner stores a new vCon")
+            };
+            *kept.lock().expect("won") = Some(version);
         }));
-        assert_eq!(
-            f.store.create(&f.caller, &found, &body),
-            Err(StoreError::Conflict)
-        );
+        let answer = f.store.create(&f.caller, &found, &body);
         assert_eq!(
             count(&f.store, "SELECT count(*) FROM version"),
             1,
-            "only the winner"
+            "{other}: only the winner"
         );
         assert_eq!(
             f.store.objects.list().expect("list").len(),
             1,
-            "the loser's file is gone"
+            "{other}: the loser's file is gone"
         );
         assert_eq!(
             wraps(&f.store),
             WRAP_RESERVE as i64,
-            "both wraps are counted, in one reserved block"
+            "{other}: both wraps are counted, in one reserved block"
         );
-        let statuses: Vec<_> = audit_log(&f.store)
+        let log = audit_log(&f.store)
             .iter()
-            .map(|r| r["status"].clone())
+            .map(|r| (r["status"].clone(), r["version"].clone()))
             .collect();
-        assert_eq!(statuses, [201, 409]);
+        let won = won.lock().expect("won").expect("the winner ran");
+        (answer, won, log)
+    }
+
+    #[test]
+    fn a_racing_create_of_other_bytes_that_loses_gets_a_conflict_and_leaves_no_file() {
+        let (answer, won, log) = overtaken("second");
+        assert_eq!(answer, Err(StoreError::Conflict), "other bytes: refused");
+        assert_eq!(
+            log,
+            [
+                (serde_json::json!(201), serde_json::json!(won.to_string())),
+                (serde_json::json!(409), Value::Null)
+            ],
+            "the winner's store, then the refusal"
+        );
+    }
+
+    /// A client that sends one vCon twice at once is told twice that it is
+    /// stored: as when the second comes after the first.
+    #[test]
+    fn a_racing_create_of_the_same_bytes_that_loses_answers_the_stored_version() {
+        let (answer, won, log) = overtaken("first");
+        assert_eq!(answer, Ok(Created::Same(won)), "the version that is there");
+        assert_eq!(
+            log,
+            [
+                (serde_json::json!(201), serde_json::json!(won.to_string())),
+                (serde_json::json!(200), serde_json::json!(won.to_string()))
+            ],
+            "both are recorded with the one version"
+        );
     }
 
     #[test]

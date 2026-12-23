@@ -61,11 +61,18 @@ recording_law = true
   `pointer`, a JSON Pointer to the place in the vCon; and `detail`, what
   the rule requires (see
   [storing vCons](@/docs/storing-vcons.md#the-rules-of-the-vcon-s-draft)).
+  A refusal with a type of its own, such as `missing-uuid`,
+  `missing-created-at`, `bad-critical` or `unsupported-extension`, has none
+  of the four.
   A later
   release may add types: handle a type you do not know by the status code
   ([stability](@/docs/stability.md#problem-types-and-open-lists)).
-- **Every request is recorded** in an [audit log](@/docs/audit-logs.md),
-  refused ones included.
+- **Requests are recorded** in an [audit log](@/docs/audit-logs.md), refused
+  ones included, but for
+  [a few](@/docs/audit-logs.md#what-is-not-recorded).
+- **The console's own pages** (`/console` and below, and
+  `POST /console/csp-report`) are served at the same address with no key:
+  see [the console](@/docs/console.md).
 - **An OpenAPI 3.1 description** of every route, status and problem type is
   at <https://vcon-server.com/openapi.json>, and each server answers its own
   release's file at `GET /openapi.json` to any valid key. The site's file
@@ -116,8 +123,11 @@ store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422), or,
 for one the tenant's key in `[decryption]` does not open,
 [`undecryptable`](@/problems/undecryptable.md) (422).
 
-An encrypted (JWE) vCon is filed by its `unprotected.uuid` and stored
-without being read. The server does not check its content, its lawful
+An encrypted (JWE) vCon is filed by its `unprotected.uuid`. For a tenant
+with a key in [`[decryption]`](@/docs/storing-vcons.md#encrypted-vcons), the
+server opens it, checks its content and signature as it checks any vCon, and
+stores it as it was sent; the rest of this paragraph is about a tenant with
+none. It is then stored without being read. The server does not check its content, its lawful
 basis or any consent recorded inside it: the sender answers for them, and
 whoever decrypts the vCon must check them. It is refused while the
 tenant's `analysis_sources`, `voice_metadata` or `url_fetch` is
@@ -204,9 +214,11 @@ its uuid before the vCon is looked up, so for a tenant that requires
 consent a uuid with no vCon is `consent-required`, not `not-found`. A
 refusal is recorded like any other refusal, under the action of the read
 (`read`, `read_masked` or `reveal_<part>`) with the status it was answered
-with. A read that names a purpose is recorded with it, allowed or refused,
+with. A read that names a purpose is recorded with it, allowed or refused
+for the purpose or the consent,
 as the member `purpose` of its record (a purpose that is not one token is
-refused and recorded with none); a read that names none carries none. See
+refused and recorded with none, and so is a read the key's scopes do not
+allow and a refused MCP `vcon_get`); a read that names none carries none. See
 [audit log records](@/docs/audit-log-records.md#what-a-record-states-about-a-read-and-a-store).
 
 ```sh
@@ -298,11 +310,16 @@ The refusals, each recorded as `erase_party`:
 [`immutable`](@/problems/immutable.md) (409) for a signed or encrypted
 vCon, [`under-hold`](@/problems/under-hold.md) (409) for a legal hold,
 [`party-shared`](@/problems/party-shared.md) (409) when a dialog, session,
-analysis or attachment the erasure would touch is shared with another party,
+event, analysis or attachment the erasure would touch is shared with another party,
 with the indices in the problem's `shared` member,
+[`not-found`](@/problems/not-found.md) (404) for a uuid never stored,
 [`party-not-found`](@/problems/party-not-found.md) (404),
 [`erasure-unsupported`](@/problems/erasure-unsupported.md) (422) for a vCon
-with an `amended` or `amended_from` member, [`precondition-required`](@/problems/precondition-required.md)
+with an `amended` or `amended_from` member, one with a member name twice
+where the erasure reads, or a body that is not one JSON object,
+[`limit-reached`](@/problems/limit-reached.md) (503) while the tenant key
+must be rotated, [`directory-full`](@/problems/directory-full.md) (507),
+[`precondition-required`](@/problems/precondition-required.md)
 (428) and [`precondition-failed`](@/problems/precondition-failed.md) (412),
 [`invalid-body`](@/problems/invalid-body.md) (422), and
 [`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
@@ -399,6 +416,8 @@ many text fields of each part matched, never the text:
   the answer is sent.
 - Refusals: [`bad-query`](@/problems/bad-query.md) (400),
   [`forbidden`](@/problems/forbidden.md) (403, also for an operator key),
+  [`unsupported-media-type`](@/problems/unsupported-media-type.md) (415, for a
+  `POST` whose `Content-Type` is not `application/json`),
   [`search-limited`](@/problems/search-limited.md) (429, with
   `Retry-After`), [`search-busy`](@/problems/search-busy.md) (503).
 

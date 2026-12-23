@@ -10,7 +10,8 @@ group = "concepts"
 ## Two kinds of log
 
 - **Each tenant's log** lives in that tenant's catalog and records every
-  request made with that tenant's keys, refused ones included, the purges of
+  request made with that tenant's keys, refused ones included (but for
+  [the few that are not recorded](#what-is-not-recorded)), the purges of
   its versions, and each [`export parquet`](@/docs/export-parquet.md) run
   (action `export`, actor `cli`, status 200 or 500).
 - **The admin log** lives in `server.sqlite` and records administration:
@@ -84,11 +85,25 @@ them and names the first record that breaks it (see
 
 ## Every action
 
-Every route, every command that changes something and the purge sweep
-write a record under an action of their own, such as `create`, `read`,
-`purge` or `key_revoke`.
+The routes, the commands that change something and the purge sweep write a
+record under an action of their own, such as `create`, `read`, `purge` or
+`key_revoke`.
 [Audit log records](@/docs/audit-log-records.md#every-action) lists every
 action, what it records and which log holds it.
+
+### What is not recorded
+
+- **A read of the signed checkpoints or their keys** (`GET /audit/checkpoints`,
+  `GET /audit/checkpoint-keys` and the two under `/admin/audit/`) that is
+  answered: it shows no vCon, and a record of it would call for a new
+  checkpoint each time. A refused one is recorded.
+- **A request that no route takes** (`404` with the problem type `no-route`)
+  or whose method the route does not take (`405`), `GET /mcp` and
+  `DELETE /mcp` among them, and the console's own files: they are answered
+  before a key is read.
+- **`vcon-server tenant recount` and `storage move-objects`**, which change
+  no vCon, key or setting: the first counts a tenant's rows again, the second
+  moves sealed files to the bucket.
 
 ## Reveals
 
@@ -162,8 +177,9 @@ connections and takes no more until one ends, is counted in the admin log
 as action `listener_full`, with an empty actor and the listener's
 configuration key (`listen` or `operator.listen`) as the target: one
 record for each listener and minute. The record describes a state of the
-listener and answers no request, so its `status` is `null`, where every
-other record has a number. Its `count` is the times the listener became
+listener and answers no request, so its `status` is `null`, as is that of
+the records the server writes about the log itself (`audit_chain_start`,
+`count_closed`, `checkpoint_key`). Its `count` is the times the listener became
 full, not the connections that waited: the listener cannot see how many
 wait in the system's queue. No caller is recorded, since the connections
 that wait have not been taken. The listener goes on whether or not the

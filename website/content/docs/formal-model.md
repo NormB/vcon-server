@@ -166,7 +166,8 @@ defines `migrate`, a function from a 0.4.0 unsigned vCon to a 0.5.0 one
 that follows Appendix A.1 of -05 item by item.
 [`vcon-server convert`](@/docs/command-line.md#convert-a-0-4-0-vcon) and
 the `vcon` library's `vcon::migrate::to_0_5_0` do what this function
-states, and refuse a vCon outside its domain.
+states, and refuse a vCon outside its domain. The command then sets
+`updated_at` to the time it runs, which the function and the model do not.
 
 Appendix A.1 leaves choices open. The model takes these:
 
@@ -204,7 +205,8 @@ the second set.
 
 From 0.5.0, `lake exe oracle migrate` prints
 [`formal/lean/vectors/migrate.jsonl`](https://github.com/NormB/vcon-server/blob/main/formal/lean/vectors/migrate.jsonl):
-six valid 0.4.0 vCons and every vCon one edit away from one of them, each
+six valid 0.4.0 vCons and every vCon one edit away from one of them, and a
+blind transfer and an abandoned transfer as they are, each
 with what `migrate` makes of it. A test gives each to
 `vcon::migrate::to_0_5_0`:
 
