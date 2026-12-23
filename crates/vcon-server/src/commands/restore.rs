@@ -20,7 +20,6 @@ use crate::audit::verify::{self, Input, Witness};
 use crate::audit::{Action, Actor, AuditError, Entry, Log};
 use crate::config::Config;
 use crate::ids::KeyId;
-use crate::limits::Quota;
 use crate::store::{EraseError, Look, PartyAt, Store, StoreError};
 use crate::tenants::{TenantError, Tenants};
 
@@ -442,15 +441,7 @@ fn erasure(
                         Err(why)
                     }
                     Ok(expect) => store
-                        .reapply_erasure(
-                            uuid,
-                            version,
-                            index,
-                            request.erase_shared,
-                            expect,
-                            Quota::default(),
-                            limit,
-                        )
+                        .reapply_erasure(uuid, version, index, request.erase_shared, expect, limit)
                         .map(|done| done.version)
                         .map_err(|e| refusal(&e)),
                 }
@@ -492,7 +483,6 @@ fn refusal(error: &EraseError) -> String {
         EraseError::Store(StoreError::PreconditionFailed) => {
             "the vCon changed while the command ran; run it again".to_owned()
         }
-        EraseError::Store(StoreError::OverQuota(_)) => "the tenant is over its quota".to_owned(),
         EraseError::Store(StoreError::LimitReached) => {
             "the tenant key has wrapped all the data keys it may; run rekey tenant".to_owned()
         }

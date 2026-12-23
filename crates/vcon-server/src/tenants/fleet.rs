@@ -154,8 +154,14 @@ impl Tenants {
         for row in rows {
             let key_since = time(row.key_since)?;
             reading.oldest_tenant_key = earliest(reading.oldest_tenant_key, Some(key_since));
-            let store = match self.store_or_why(row.id) {
-                Ok(store) => store,
+            let read = self.for_job_or_why(row.id, |store| {
+                let (purges, oldest) = store.purges_since(key_since)?;
+                let wraps = store.wraps_counted()?;
+                let usage = store.counted_usage()?;
+                Ok::<_, crate::store::StoreError>((purges, oldest, wraps, usage))
+            });
+            let read = match read {
+                Ok(read) => read,
                 Err(why) => {
                     reading.unread += 1;
                     match why {
@@ -172,12 +178,6 @@ impl Tenants {
                     continue;
                 }
             };
-            let read = (|| {
-                let (purges, oldest) = store.purges_since(key_since)?;
-                let wraps = store.wraps_counted()?;
-                let usage = store.counted_usage()?;
-                Ok::<_, crate::store::StoreError>((purges, oldest, wraps, usage))
-            })();
             let Ok((purges, oldest, wraps, usage)) = read else {
                 reading.unread += 1;
                 continue;

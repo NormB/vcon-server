@@ -1392,20 +1392,31 @@ impl Store {
     /// log at a time so the tenant's requests go on: the first look after a
     /// start goes through the whole log, a later one through what is new.
     fn look_for_open_counts(&self) -> Result<u64, StoreError> {
+        self.first_open_count().map(|(from, _)| from)
+    }
+
+    /// Whether every counted record of the log is closed.
+    pub(crate) fn counts_closed(&self) -> Result<bool, StoreError> {
+        self.first_open_count().map(|(_, open)| !open)
+    }
+
+    /// [`Store::look_for_open_counts`], and whether a record there is open.
+    fn first_open_count(&self) -> Result<(u64, bool), StoreError> {
         let mut from = self.open_counts_from.load(Ordering::Relaxed);
         loop {
             let looked = self.read(|tx| {
                 tx.look_for_open_count(from)
                     .map_err(|_| StoreError::AuditFailed)
             })?;
-            let (next, done) = match looked {
-                Looked::Open(n) | Looked::End(n) => (n, true),
-                Looked::More(n) => (n, false),
+            let (next, found) = match looked {
+                Looked::Open(n) => (n, Some(true)),
+                Looked::End(n) => (n, Some(false)),
+                Looked::More(n) => (n, None),
             };
             from = next;
             self.open_counts_from.fetch_max(from, Ordering::Relaxed);
-            if done {
-                return Ok(from);
+            if let Some(open) = found {
+                return Ok((from, open));
             }
         }
     }

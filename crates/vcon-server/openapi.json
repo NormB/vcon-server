@@ -1843,7 +1843,7 @@
             }
           },
           "507": {
-            "description": "The write would pass the tenant's storage quota (limits.quota); nothing was kept. The problem's limit member is bytes or vcons, with used and quota. Or the tenant's directory takes no more files (since 0.6.3): directory-full; nothing was kept",
+            "description": "The tenant's directory takes no more files (since 0.6.3): directory-full; nothing was kept. No storage quota refuses an erasure (since 0.6.5)",
             "content": {
               "application/problem+json": {
                 "schema": {

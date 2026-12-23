@@ -90,9 +90,11 @@ Where the code differs from the design or settles what it left open:
 - **Duplicate member names** in the vCon, in the top-level object or in a
   dialog, an analysis or an attachment, make the rewrite refuse with
   `erasure-unsupported`: the server cannot tell which one is meant.
-- **The quota is checked on the net bytes**, the new body less the bodies
-  of every version destroyed, at both transactions, so a full tenant can
-  erase.
+- **No storage quota refuses an erasure.** Since 0.6.5 none is asked: the
+  one version left takes the place of every other, and a tenant that is full
+  must be able to erase. Releases 0.4.24 to 0.6.4 did not count the version
+  replaced as freed, and refused a full tenant's vCon of one version with
+  507 `quota-exceeded`.
 - **The masked view is unchanged.** An erased party is `{}`, which the masked
   view shows as "no number, address or name", the line it shows for any party
   that holds none of those. A party a producer stored as `{}` cannot be told
@@ -405,10 +407,10 @@ a new version under `If-Match`, and the purge, which destroys keys.
    and rewrite the text of numbers, and then "the rest of the vCon is
    untouched" would hold only in meaning. The new body is gzipped if the
    version it replaces was.
-3. **First transaction**, as a replace does it: a check of the tenant's
-   quota (on the bytes the new version adds less the bytes it frees, since
-   an erasure must not be refused for a tenant that is full), a count of
-   the wrap of the tenant key, and a row that names the write in progress.
+3. **First transaction**, as a replace does it, but with no check of the
+   tenant's quota, since an erasure must not be refused for a tenant that is
+   full: a count of the wrap of the tenant key, and a row that names the
+   write in progress.
 4. **Write the new object** under a new data key, wrapped under the tenant
    key, as a replace does.
 5. **Second transaction**, which is the whole effect:
@@ -1007,8 +1009,8 @@ the tests must fail for each.
   against the local catalog, the local catalog with Parquet storage, S3 and
   the PostgreSQL catalog. The erasure's checks go in that suite, so they run
   on each: the hold, `If-Match`, the kept `stored_at`, the old versions and
-  their keys gone, the records, idempotence, a packed old version, a quota,
-  and the wrap limit.
+  their keys gone, the records, idempotence, a packed old version and the
+  wrap limit.
 - **The route**, in the style of the renew route's tests: each scope, the
   missing key, a bad uuid, an unknown and a deleted uuid, each problem, the
   recording of a refusal, and that no answer repeats content.

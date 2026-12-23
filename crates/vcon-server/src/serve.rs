@@ -781,10 +781,7 @@ fn pack_while(
                 }
                 #[cfg(test)]
                 tenants.job_steps_for_test("pack run");
-                match tenants
-                    .store(id)
-                    .map(|store| store.pack_until(&plan, stopping))
-                {
+                match tenants.for_job(id, |store| store.pack_until(&plan, stopping)) {
                     Ok(Ok(done)) => {
                         report.files += done.files;
                         report.versions += done.versions;
@@ -981,26 +978,30 @@ pub fn sweep_while(
                 // tenant's retention has passed. The setting is read afresh
                 // here and before each vCon: a change while the step runs
                 // ends it, and the next sweep applies the new one.
-                let expired = tenants.live_retention(id).and_then(|live| match live {
-                    None => Ok(Ok(ExpireReport::default())),
-                    Some(live) => {
-                        let store = tenants.store(id)?;
-                        let changed = || tenants.live_retention(id).ok() != Some(Some(live));
-                        Ok(store.expire_due_until(live, &|| stopping() || changed()))
+                let step = tenants.for_job(id, |store| {
+                    let expired = tenants.live_retention(id).map(|live| match live {
+                        None => Ok(ExpireReport::default()),
+                        Some(live) => {
+                            let changed = || tenants.live_retention(id).ok() != Some(Some(live));
+                            store.expire_due_until(live, &|| stopping() || changed())
+                        }
+                    });
+                    let purged = tenants.retention(id).map(|own| {
+                        store.purge_due_until(crate::tenants::kept_for(own, default), stopping)
+                    });
+                    (expired, purged)
+                });
+                let mut swept = false;
+                if let Ok((expired, purged)) = step {
+                    swept = true;
+                    match expired {
+                        Ok(Ok(done)) => report.expired += done.expired,
+                        _ => swept = false,
                     }
-                });
-                let purged = tenants.retention(id).and_then(|own| {
-                    let store = tenants.store(id)?;
-                    Ok(store.purge_due_until(crate::tenants::kept_for(own, default), stopping))
-                });
-                let mut swept = true;
-                match expired {
-                    Ok(Ok(done)) => report.expired += done.expired,
-                    _ => swept = false,
-                }
-                match purged {
-                    Ok(Ok(done)) => report.purged += done.purged,
-                    _ => swept = false,
+                    match purged {
+                        Ok(Ok(done)) => report.purged += done.purged,
+                        _ => swept = false,
+                    }
                 }
                 if !swept {
                     report.failed += 1;

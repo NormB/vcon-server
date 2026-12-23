@@ -84,6 +84,14 @@ What is different in 0.6.5:
   service's key.** Keep the two with different people (see
   [who may open a backup](@/docs/openbao-transit.md#who-may-open-a-backup)).
 
+- **No storage quota refuses the erasure of a party.** 0.6.4 refuses it with
+  507 for a full tenant's vCon that has one version.
+- **`key_wrap.idle_close_after` closes a tenant no request uses.** Up to
+  0.6.4 a value above `audit.checkpoint_interval` never did (see
+  [bound the open tenants](@/docs/bound-open-tenants.md)).
+- **A refused MCP `legal_release` is recorded in the audit log as `release`**,
+  no longer as `hold`.
+
 ## From 0.6.3 to 0.6.4
 
 A security release: upgrade soon. The upgrade is the binary alone: the

@@ -26,6 +26,24 @@ All notable changes to this project are recorded here. The format follows
   - Was: `check` and the server said that the data was under the master key
     file, and to move it.
   - Docs: [When a step fails](https://vcon-server.com/docs/openbao-transit/)
+- **A tenant that is full can erase a party.**
+  - Was: An erasure of a vCon with one version was refused 507
+    `quota-exceeded`.
+  - Effect: No storage quota refuses an erasure.
+  - Docs: [Erase one party's data](https://vcon-server.com/docs/erase-party/)
+- **`key_wrap.idle_close_after` closes the tenants no request uses.**
+  - Was: The audit checkpoint job counted as a use each minute, so a value
+    above 60 never closed a tenant, and its keys stayed in memory.
+  - Effect: Background jobs are no use, and leave closed tenants closed.
+  - Limit: With PostgreSQL catalogs the checkpoint job still opens each
+    tenant in turn.
+  - Docs: [Open tenants](https://vcon-server.com/docs/bound-open-tenants/)
+- **A refused MCP `legal_release` is recorded as `release`.**
+  - Was: It was recorded as `hold`.
+  - Docs: [Audit records](https://vcon-server.com/docs/audit-log-records/)
+- **`catalog move --to local` refuses a directory with a `registry.key`.**
+  - Was: It copied everything, and then could not open the copy.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
 
 ### Security
 

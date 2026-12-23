@@ -547,11 +547,21 @@ enum Slot {
         store: Arc<Store>,
         /// When the Store was opened, so its tenant key unwrapped.
         unwrapped_at: OffsetDateTime,
-        /// When a request last took the Store.
-        last_used: OffsetDateTime,
+        /// When a request last took the Store; None while only background
+        /// jobs have, which is no use ([`Tenants::for_job`]).
+        last_used: Option<OffsetDateTime>,
     },
     /// Being removed: no new handle is handed out.
     Closing,
+}
+
+/// Who takes a tenant's Store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taker {
+    /// A request, or a command: a use of the tenant.
+    Request,
+    /// A background job: none.
+    Job,
 }
 
 /// A tenant marked closing ([`Tenants::begin_removal`]) and its Store, if a
@@ -586,6 +596,19 @@ impl Draining {
                 }
             }
         }
+    }
+}
+
+/// Logs a catalog at a schema version this build does not know, for the
+/// callers of `store` and `for_job`, who see only the TenantError. The
+/// version only, as the other open failures log no tenant: `check` names
+/// the tenant.
+fn note_unknown_schema(error: Option<&TenantError>) {
+    if let Some(TenantError::UnknownSchema(version)) = error {
+        tracing::warn!(
+            schema_version = version,
+            "a tenant's catalog is at a schema version this build does not know; vcon-server check names the tenant"
+        );
     }
 }
 
@@ -640,6 +663,9 @@ pub struct Tenants {
     /// How many tenant keys `key_order` unwraps at once
     /// (`key_wrap.start_parallel`).
     start_parallel: std::sync::atomic::AtomicUsize,
+    /// The closed tenants whose log needs no checkpoint until their
+    /// catalog changes ([`Tenants::checkpoint_tick`]).
+    settled: Mutex<HashMap<TenantId, checkpoint::Settled>>,
     /// How long a Store may stay open unused and how many may be open
     /// (`key_wrap.idle_close_after`, `key_wrap.max_open_tenants`).
     bounds: Mutex<CacheBounds>,
@@ -845,6 +871,7 @@ impl Tenants {
             registry,
             stores: Mutex::new(HashMap::new()),
             refused: Mutex::new(HashMap::new()),
+            settled: Mutex::new(HashMap::new()),
             recovery,
             fs,
             clock,
@@ -892,11 +919,8 @@ impl Tenants {
         self.recover(Writers::Maybe)?;
         let mut failed = 0;
         for id in self.ids()? {
-            let recovered = self
-                .store(id)
-                .map_err(|_| ())
-                .and_then(|store| store.recover(Writers::Maybe).map_err(|_| ()));
-            if recovered.is_err() {
+            let recovered = self.for_job(id, |store| store.recover(Writers::Maybe));
+            if !matches!(recovered, Ok(Ok(_))) {
                 failed += 1;
             }
         }
@@ -1318,19 +1342,17 @@ impl Tenants {
         let store = self
             .audit_refusal(id)
             .and_then(|()| self.store_or_why(id).map_err(TenantError::from));
-        if let Err(TenantError::UnknownSchema(version)) = store {
-            // The version only, as the other open failures log no tenant:
-            // `check` names the tenant.
-            tracing::warn!(
-                schema_version = version,
-                "a tenant's catalog is at a schema version this build does not know; vcon-server check names the tenant"
-            );
-        }
+        note_unknown_schema(store.as_ref().err());
         store
     }
 
     /// `store`, saying why a Store that did not open did not.
     pub fn store_or_why(&self, id: TenantId) -> Result<Arc<Store>, OpenFailure> {
+        self.taken(id, Taker::Request)
+    }
+
+    /// The tenant's Store for `taker`, opened if it is not open.
+    fn taken(&self, id: TenantId, taker: Taker) -> Result<Arc<Store>, OpenFailure> {
         // Even a Store open already: a thread that opens one inside a
         // registry transaction waits on itself when the Store is not.
         crate::lock_rank::forbid(crate::lock_rank::Rank::Registry, "opening a Store");
@@ -1341,7 +1363,9 @@ impl Tenants {
             Some(Slot::Open {
                 store, last_used, ..
             }) => {
-                *last_used = self.clock.now();
+                if taker == Taker::Request {
+                    *last_used = Some(self.clock.now());
+                }
                 return Ok(store.clone());
             }
             Some(Slot::Closing) => return Err(TenantError::Closing.into()),
@@ -1354,11 +1378,13 @@ impl Tenants {
             Slot::Open {
                 store: store.clone(),
                 unwrapped_at: now,
-                last_used: now,
+                last_used: (taker == Taker::Request).then_some(now),
             },
         );
-        // `store` is held here, so the trim never closes the Store it opened.
-        if self.cache_bounds().max_open_tenants.is_some() {
+        // `store` is held here, so the trim never closes the Store it
+        // opened. A job's Store closes as the job leaves it, and takes no
+        // other Store's place meanwhile.
+        if taker == Taker::Request && self.cache_bounds().max_open_tenants.is_some() {
             self.close_in(&mut stores);
         }
         Ok(store)
@@ -1380,7 +1406,8 @@ impl Tenants {
                     store, last_used, ..
                 } => Some(cache::Open {
                     id: *id,
-                    last_used: *last_used,
+                    // Used by jobs alone: the first to close.
+                    last_used: last_used.unwrap_or(OffsetDateTime::UNIX_EPOCH),
                     in_use: Arc::strong_count(store) > 1,
                 }),
                 Slot::Closing => None,
@@ -1389,41 +1416,102 @@ impl Tenants {
         let now = self.clock.now();
         let mut done = Closed::default();
         for id in cache::to_close(&open, now, self.cache_bounds()) {
-            let Some(Slot::Open {
-                store,
-                unwrapped_at,
-                ..
-            }) = stores.remove(&id)
-            else {
-                continue;
-            };
-            done.closed += 1;
-            let closed = store.close();
-            #[cfg(test)]
-            let closed = {
-                let mut results = self.hooks.close_results.lock().expect("hook");
-                if results.is_empty() {
-                    closed
-                } else {
-                    results.remove(0)
-                }
-            };
-            if let Err(error) = closed {
-                done.failed += 1;
-                tracing::error!(
-                    tenant = %id,
-                    error = ?error,
-                    "a tenant's catalog did not sync all its commits as its Store closed"
-                );
-            }
-            drop(store);
-            tracing::debug!(
-                tenant = %id,
-                open_for_s = (now - unwrapped_at).whole_seconds(),
-                "a tenant's Store closed, its keys dropped"
-            );
+            self.close_one(stores, id, now, &mut done);
         }
         done
+    }
+
+    /// Closes the Store of `id`, which only the map holds, and counts it in
+    /// `done`, as [`Tenants::close_in`] says.
+    fn close_one(
+        &self,
+        stores: &mut HashMap<TenantId, Slot>,
+        id: TenantId,
+        now: OffsetDateTime,
+        done: &mut Closed,
+    ) {
+        let Some(Slot::Open {
+            store,
+            unwrapped_at,
+            ..
+        }) = stores.remove(&id)
+        else {
+            return;
+        };
+        done.closed += 1;
+        let closed = store.close();
+        #[cfg(test)]
+        let closed = {
+            let mut results = self.hooks.close_results.lock().expect("hook");
+            if results.is_empty() {
+                closed
+            } else {
+                results.remove(0)
+            }
+        };
+        if let Err(error) = closed {
+            done.failed += 1;
+            tracing::error!(
+                tenant = %id,
+                error = ?error,
+                "a tenant's catalog did not sync all its commits as its Store closed"
+            );
+        }
+        drop(store);
+        tracing::debug!(
+            tenant = %id,
+            open_for_s = (now - unwrapped_at).whole_seconds(),
+            "a tenant's Store closed, its keys dropped"
+        );
+    }
+
+    /// Runs `work` on the tenant's Store for a background job, or for a
+    /// report over every tenant. It is no use of the tenant: the Store
+    /// closes as long after its last request as if the job had not been
+    /// there, and with a bound set, one the job opened closes as the job
+    /// leaves it, unless a request took it meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tenants::store`].
+    pub(crate) fn for_job<T>(
+        &self,
+        id: TenantId,
+        work: impl FnOnce(&Store) -> T,
+    ) -> Result<T, TenantError> {
+        self.audit_refusal(id)?;
+        let done = self.for_job_or_why(id, work).map_err(TenantError::from);
+        note_unknown_schema(done.as_ref().err());
+        done
+    }
+
+    /// [`Tenants::for_job`], saying why a Store that did not open did not,
+    /// for a tenant the start refused too.
+    pub(crate) fn for_job_or_why<T>(
+        &self,
+        id: TenantId,
+        work: impl FnOnce(&Store) -> T,
+    ) -> Result<T, OpenFailure> {
+        let store = self.taken(id, Taker::Job)?;
+        let done = work(&store);
+        drop(store);
+        if self.cache_bounds() != CacheBounds::default() {
+            let mut stores = self.stores();
+            let unused = matches!(
+                stores.get(&id),
+                Some(Slot::Open { store, last_used: None, .. }) if Arc::strong_count(store) == 1
+            );
+            if unused {
+                let now = self.clock.now();
+                self.close_one(&mut stores, id, now, &mut Closed::default());
+            }
+        }
+        Ok(done)
+    }
+
+    /// Whether the tenant's Store is open now.
+    fn is_open(&self, id: TenantId) -> bool {
+        matches!(self.stores().get(&id), Some(Slot::Open { .. }))
     }
 
     /// Bounds how long a Store may stay open unused and how many may be

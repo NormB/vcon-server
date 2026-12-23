@@ -528,8 +528,8 @@ every tenant's key stays in memory. `key_wrap.idle_close_after` closes a
 Store no request has used for a while, and `key_wrap.max_open_tenants`
 keeps at most that many open; a closed Store's keys are zeroed, and the
 next request opens it again. The purge sweep, the rotation warning and the
-pack run go through every tenant on each pass, so under a cap far below
-the number of tenants each pass opens most Stores again. The steps, the
+pack run go through every tenant on each pass. Since 0.6.5 that is no use of
+the tenant: a Store such a job opened closes as the job leaves it. The steps, the
 memory-lock limit and the measured costs are on
 [bound the open tenants](@/docs/bound-open-tenants.md).
 

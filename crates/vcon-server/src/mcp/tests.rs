@@ -2500,7 +2500,7 @@ mod write {
             ("vcon_delete", "delete"),
             ("legal_restore", "restore"),
             ("legal_hold", "hold"),
-            ("legal_release", "hold"),
+            ("legal_release", "release"),
         ] {
             let refused = |s: &Server| {
                 s.tenant_log(action)

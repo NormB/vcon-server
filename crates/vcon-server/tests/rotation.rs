@@ -16,7 +16,6 @@ use vcon_server::clock::SystemClock;
 use vcon_server::envelope::{self, Context, Key};
 use vcon_server::fs::OsFs;
 use vcon_server::ids::{KeyId, TenantId, VersionId};
-use vcon_server::limits::Quota;
 use vcon_server::retention::Retention;
 use vcon_server::store::{Caller, Created, StoreError};
 use vcon_server::tenants::Tenants;
@@ -413,7 +412,7 @@ fn the_versions_an_erasure_destroyed_await_the_rotation_and_cannot_be_recovered_
         let tenants = open_tenants(&s, "old.key");
         let store = tenants.store(tenant).expect("store");
         let done = store
-            .erase_party(&caller, uuid, second, 0, false, Quota::default(), 1 << 20)
+            .erase_party(&caller, uuid, second, 0, false, 1 << 20)
             .expect("erased");
         assert_eq!(done.versions_purged, 2, "both older versions are destroyed");
         assert_eq!(done.dialog, vec![0], "Alice's text is erased");

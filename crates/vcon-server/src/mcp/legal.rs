@@ -83,9 +83,7 @@ pub(super) fn specs() -> Vec<Spec> {
                     ..Hints::NONE
                 },
             ),
-            // A refusal is recorded as DELETE /legal/vcons/{uuid}/hold records
-            // it; Store records the release itself as release.
-            action: Action::Hold,
+            action: Action::Release,
             run: release,
         },
     ]

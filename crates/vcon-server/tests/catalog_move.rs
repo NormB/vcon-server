@@ -775,6 +775,15 @@ mod postgres {
             "the data directory's old catalogs are refused, by name: {said}"
         );
         empty_data_directory(&w);
+        // The root key of a registry that was under OpenBao or Vault.
+        let root = w.dir.path().join("data/registry.key");
+        std::fs::write(&root, b"left behind").expect("a file");
+        let said = w.refused(&["catalog", "move", "--to", "local"], "vcon-server.toml");
+        assert!(
+            said.contains("(registry.key)") && said.contains("Nothing was written"),
+            "the copy would not open beside it, so it is refused first: {said}"
+        );
+        std::fs::remove_file(&root).expect("removed");
         let dry = moved(&back(&["--dry-run"]));
         assert_eq!(dry["dry_run"], true, "a dry run says so: {dry}");
         assert!(

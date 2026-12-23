@@ -21,7 +21,8 @@ use crate::ids::TenantId;
 /// is no bound.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CacheBounds {
-    /// A Store no request has used for this long is closed.
+    /// A Store no request has used for this long is closed. A background
+    /// job's visit is no use (`Tenants::for_job`).
     pub idle_close_after: Option<std::time::Duration>,
     /// Past this many open Stores, the least recently used idle ones are
     /// closed.
@@ -32,7 +33,7 @@ pub struct CacheBounds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Open {
     pub(super) id: TenantId,
-    /// When a request last took the Store.
+    /// When a request last took the Store; the epoch when none has.
     pub(super) last_used: OffsetDateTime,
     /// A request, export, backup or scan holds the Store now: it is never
     /// closed under it.

@@ -12,9 +12,19 @@ use std::time::Duration;
 use super::{TenantError, Tenants};
 use crate::audit::chain::Log;
 use crate::audit::server::{self, Covered, LogKey, ServerPayload, Standing};
-use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome, PublicKey, Stored};
+use crate::audit::tree::{CLOSE_LIMIT, Job, Newest, Outcome, PublicKey, Stored};
 use crate::audit::{self, AuditError};
+use crate::backend::Stamp;
 use crate::ids::TenantId;
+
+/// A closed tenant whose log had nothing to cover and nothing to close.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Settled {
+    /// Its catalog's files as the tick that found it so left them.
+    stamp: Stamp,
+    /// The newest checkpoint of its log.
+    newest: Option<Newest>,
+}
 
 /// What one tick did, in counts only: no tenant is named.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -80,10 +90,7 @@ impl Tenants {
                 return report;
             }
             let log = Log::Tenant(id);
-            let outcome = self
-                .store(id)
-                .map_err(|_| ())
-                .and_then(|store| store.checkpoint(&job).map_err(|_| ()));
+            let outcome = self.checkpoint_tenant(id, &job);
             #[cfg(test)]
             let made = matches!(outcome, Ok(Outcome::Made(_)));
             note(&mut report, &mut covered, log, outcome, held(log.into()));
@@ -155,6 +162,49 @@ impl Tenants {
             .map_err(audit_failed)?;
         super::commit(tx)?;
         Ok(id)
+    }
+
+    /// The checkpoint of tenant `id`'s log. It is no use of the tenant
+    /// ([`Tenants::for_job`]), and a closed tenant is opened only when it
+    /// may have something to cover: one that had nothing, and whose
+    /// catalog's files no one has written since, is answered as it was.
+    /// A catalog that gives no stamp (PostgreSQL) is opened each time.
+    fn checkpoint_tenant(&self, id: TenantId, job: &Job) -> Result<Outcome, ()> {
+        // Before the Store opens: what another process writes from here on
+        // shows as a change.
+        let before = self.space.stamp(id);
+        let held = {
+            let mut settled = self.settled.lock().map_err(|_| ())?;
+            settled.remove(&id)
+        };
+        if let Some(held) = held
+            && before == Some(held.stamp)
+            && !self.is_open(id)
+        {
+            self.settled.lock().map_err(|_| ())?.insert(id, held);
+            return Ok(Outcome::Idle(held.newest));
+        }
+        let (outcome, at_rest) = self
+            .for_job(id, |store| {
+                let outcome = store.checkpoint(job)?;
+                // A counted record still open is closed by a later tick.
+                let at_rest = matches!(outcome, Outcome::Idle(_)) && store.counts_closed()?;
+                Ok::<_, crate::store::StoreError>((outcome, at_rest))
+            })
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+        if let Outcome::Idle(newest) = outcome
+            && at_rest
+            && let Some(stamp) = before
+            && !self.is_open(id)
+            && self.space.stamp(id) == Some(stamp)
+        {
+            self.settled
+                .lock()
+                .map_err(|_| ())?
+                .insert(id, Settled { stamp, newest });
+        }
+        Ok(outcome)
     }
 
     /// The admin log's checkpoint, in a transaction of its own.

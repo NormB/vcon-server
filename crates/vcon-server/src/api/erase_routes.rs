@@ -155,11 +155,7 @@ async fn erase(
     let Some((party, allow_shared)) = parse(&admitted.body) else {
         return refuse(Problem::InvalidBody).await;
     };
-    let (store, quota, limit) = (
-        admitted.store.clone(),
-        app.quotas.of(&admitted.limits),
-        app.limits.inflated,
-    );
+    let (store, limit) = (admitted.store.clone(), app.limits.inflated);
     // Store records its own outcomes.
     let erased = blocking(move || {
         store.erase_party(
@@ -168,7 +164,6 @@ async fn erase(
             current,
             party,
             allow_shared,
-            quota,
             limit,
         )
     })
@@ -264,6 +259,45 @@ mod tests {
     async fn current(s: &Server, reader: &str) -> Value {
         let read = get(s, &format!("/vcons/{ERASE}"), reader).await;
         serde_json::from_slice(&read.bytes().await.expect("body")).expect("json")
+    }
+
+    /// A tenant with no byte left erases a party of a vCon that has one
+    /// version: a full tenant must be able to do what it is asked by law.
+    #[tokio::test]
+    async fn a_tenant_over_its_quota_still_erases() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        s.app.quotas.set_default(crate::limits::Quota {
+            bytes: Some(1),
+            vcons: Some(1),
+        });
+        let refused = s
+            .client()
+            .put(s.url(&format!("/vcons/{ERASE}")))
+            .bearer_auth(s.key(&[Scope::Write]))
+            .header("content-type", "application/vcon")
+            .header("if-match", &tag)
+            .body(body(true))
+            .send()
+            .await
+            .expect("an answer");
+        assert_eq!(refused.status(), 507, "the tenant is full: no replace");
+
+        let answer = post(
+            &s,
+            ERASE,
+            &s.key(&[Scope::Delete]),
+            &tag,
+            &json!({"party": 0}),
+        )
+        .await;
+
+        assert_eq!(answer.status(), 200, "and the erasure goes through");
+        assert_eq!(
+            current(&s, &s.key(&[Scope::Read])).await["parties"][0],
+            json!({}),
+            "the party is erased"
+        );
     }
 
     #[tokio::test]

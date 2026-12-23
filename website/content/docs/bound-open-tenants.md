@@ -14,7 +14,8 @@ its keys. With many tenants, that memory grows with every tenant, and every
 tenant's key stays in memory while the server runs. Two keys bound it:
 
 - `key_wrap.idle_close_after` closes a Store that no request has used for
-  that many seconds;
+  that many seconds. The server's own background jobs are no use: since
+  0.6.5 they do not put the close off;
 - `key_wrap.max_open_tenants` keeps at most that many Stores open, closing
   the least recently used one that no request holds.
 
@@ -60,8 +61,19 @@ A start opens every tenant's Store once to check its keys, closing the
 least recently used past the cap as it goes. Three background jobs also go
 through every tenant on each pass: the purge sweep (at start and each
 `purge_interval`), the rotation warning (at start and once a day) and,
-with Parquet storage, the pack run. Under a cap far below the number of
-tenants, each pass opens most Stores again.
+with Parquet storage, the pack run. So does a scrape of `GET /metrics` with
+a `metrics` key, and `GET /admin/inventory`. A pass opens each closed Store
+in turn, and since 0.6.5 closes it again as it leaves it: it neither keeps a
+tenant's keys in memory nor takes the place of a Store that requests use.
+
+The audit checkpoint job runs most often, each `audit.checkpoint_interval`
+(60 seconds). Since 0.6.5 it opens a closed Store only when the tenant's
+catalog has changed since the job last found nothing to do in it. With the
+catalogs in PostgreSQL it opens each closed Store at every run.
+
+**Up to 0.6.4 the checkpoint job kept every Store open:** each run counted as
+a use, so with an `idle_close_after` above the checkpoint interval no Store
+ever closed. Upgrade, or set `idle_close_after` below that interval.
 
 ## How much memory the server locks
 

@@ -22,7 +22,6 @@ use crate::config::Config;
 use crate::envelope::Key;
 use crate::fs::OsFs;
 use crate::ids::{KeyId, TenantId, VersionId};
-use crate::limits::Quota;
 use crate::retention::Retention;
 use crate::store::{Caller, Created, Store};
 use crate::tenants::Tenants;
@@ -199,15 +198,7 @@ fn uuid(text: &str) -> Uuid {
 
 fn erase(store: &Store, uuid: Uuid, version: VersionId, party: usize) -> VersionId {
     store
-        .erase_party(
-            &caller(),
-            uuid,
-            version,
-            party,
-            false,
-            Quota::default(),
-            LIMIT,
-        )
+        .erase_party(&caller(), uuid, version, party, false, LIMIT)
         .expect("erased")
         .version
 }
@@ -449,15 +440,7 @@ fn a_refused_erasure_after_the_backup_is_not_run_again() {
     let version = stored(&store, SECOND, &alice_and_bob(), true);
     let restored = s.backup();
     store
-        .erase_party(
-            &caller(),
-            uuid(SECOND),
-            version,
-            1,
-            false,
-            Quota::default(),
-            LIMIT,
-        )
+        .erase_party(&caller(), uuid(SECOND), version, 1, false, LIMIT)
         .expect_err("Bob shares a dialog with Alice");
     let mut request = s.request(&s.export());
     request.apply = true;
@@ -646,15 +629,7 @@ fn apply_keeps_the_refusals_of_an_erasure() {
     let first = stored(&store, FIRST, &alice_and_bob(), true);
     let restored = s.backup();
     store
-        .erase_party(
-            &caller(),
-            uuid(FIRST),
-            first,
-            0,
-            true,
-            Quota::default(),
-            LIMIT,
-        )
+        .erase_party(&caller(), uuid(FIRST), first, 0, true, LIMIT)
         .expect("erased, shared parts too");
     let mut request = s.request(&s.export());
     request.apply = true;

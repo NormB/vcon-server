@@ -11,15 +11,14 @@ use uuid::Uuid;
 
 use super::between::{self, Between};
 use super::{
-    Caller, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io, kept,
-    over_quota, state, version_row,
+    Caller, State, Store, StoreError, Tx, VersionId, added, commit, form_name, io, kept, state,
+    version_row,
 };
 use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::{NewVersion, ObjectError, UsageChange};
 use crate::clock::nanos;
 use crate::erasure::{self, Refusal, Request};
-use crate::limits::Quota;
 use crate::{envelope, holds};
 
 /// The parts of a vCon that a request would erase and that are shared
@@ -118,8 +117,9 @@ impl Store {
     /// version's store time, and every other version of the uuid is
     /// deleted with its wrapped data key in the same commit. The audit log
     /// gets one `purge` for each version destroyed, then one
-    /// `erase_party`; a refusal is recorded too. `quota` is checked on the
-    /// bytes the erasure adds less those it frees, and `limit` bounds the
+    /// `erase_party`; a refusal is recorded too. No storage quota refuses
+    /// it: the one version left takes the place of every other, and a
+    /// tenant that is full must be able to erase. `limit` bounds the
     /// inflated size of a gzipped body.
     ///
     /// An erasure with nothing left to erase writes nothing and answers
@@ -144,19 +144,10 @@ impl Store {
         if_match: VersionId,
         party: usize,
         shared: bool,
-        quota: Quota,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
         let request = Request { party, shared };
-        self.erase(
-            Actor::Key(who.key),
-            uuid,
-            if_match,
-            request,
-            None,
-            quota,
-            limit,
-        )
+        self.erase(Actor::Key(who.key), uuid, if_match, request, None, limit)
     }
 
     /// Runs again, as the actor `restore`, an erasure that a restore from
@@ -181,19 +172,10 @@ impl Store {
         party: usize,
         shared: bool,
         fingerprint: Option<&str>,
-        quota: Quota,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
         let request = Request { party, shared };
-        self.erase(
-            Actor::Restore,
-            uuid,
-            if_match,
-            request,
-            fingerprint,
-            quota,
-            limit,
-        )
+        self.erase(Actor::Restore, uuid, if_match, request, fingerprint, limit)
     }
 
     /// Whether `uuid` is live, and at which version, read and recorded
@@ -273,7 +255,6 @@ impl Store {
         if_match: VersionId,
         request: Request,
         expect: Option<&str>,
-        quota: Quota,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
         let party = request.party;
@@ -313,15 +294,13 @@ impl Store {
             }
             let row = version_row(tx, if_match)?;
             let stored_at = tx.live_clock(uuid)?.ok_or(StoreError::Damaged)?.stored_at;
-            let others = other_sizes(tx, uuid, if_match)?;
             Ok(Ok((
                 self.open_version(uuid, if_match, &row)?,
                 row.gzip,
                 stored_at,
-                others,
             )))
         })?;
-        let (sealed, gzip, stored_at, freed) = match read {
+        let (sealed, gzip, stored_at) = match read {
             Ok(read) => read,
             Err((status, error)) => return Err(self.refused(&entry(status, None), error)),
         };
@@ -412,17 +391,13 @@ impl Store {
             erased.body.clone()
         };
         let size = u64::try_from(body.len()).map_err(io)?;
-        let net = size.saturating_sub(freed);
 
         {
             let mut tx = self.catalog.immediate()?;
             let next = match refusal(&mut tx)? {
-                None => match over_quota(&mut tx, quota, net, 0)? {
-                    Some(over) => Err((507, StoreError::OverQuota(over).into())),
-                    None => self
-                        .wrap(&mut tx, key_id)?
-                        .ok_or((503, StoreError::LimitReached.into())),
-                },
+                None => self
+                    .wrap(&mut tx, key_id)?
+                    .ok_or((503, StoreError::LimitReached.into())),
                 Some(refused) => Err(refused),
             };
             let wrap = match next {
@@ -455,13 +430,6 @@ impl Store {
                 self.record(&mut tx, &entry(500, None))?;
                 commit(tx)?;
                 return Err(StoreError::Io.into());
-            }
-            // The quota is checked again, on what is freed now.
-            let freed_now = other_sizes(&mut tx, uuid, version)?;
-            if let Some(over) = over_quota(&mut tx, quota, size.saturating_sub(freed_now), 0)? {
-                self.record(&mut tx, &entry(507, None))?;
-                commit(tx)?;
-                return Err(StoreError::OverQuota(over).into());
             }
             tx.insert_counted_version(
                 &NewVersion {
@@ -554,17 +522,6 @@ impl Store {
             Err(failure) => failure.into(),
         }
     }
-}
-
-/// The sizes, summed, of every version of `uuid` but `keep`.
-fn other_sizes(tx: &mut Tx, uuid: Uuid, keep: VersionId) -> Result<u64, StoreError> {
-    let mut sum = 0u64;
-    for old in tx.kept(uuid)? {
-        if old.version != keep {
-            sum = sum.saturating_add(tx.version_size(old.version)?.unwrap_or(0));
-        }
-    }
-    Ok(sum)
 }
 
 /// `sealed` inflated, at most `limit` bytes.

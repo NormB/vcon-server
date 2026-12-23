@@ -1326,7 +1326,9 @@ server stopped, and copies the registry and every tenant's catalog from
 the database into the configuration's data directory, compares them as
 the move into PostgreSQL does, and gives the data directory the bucket
 prefix. The data directory must hold no catalogs and no claim file
-(`server.sqlite`, `tenants/`, `storage.claim`, `storage.claim.moved`):
+(`server.sqlite`, `tenants/`, `storage.claim`, `storage.claim.moved`), and
+since 0.6.5 no `registry.key`, the root key of a registry that was under
+OpenBao or Vault:
 remove the ones an earlier move left once a backup holds them. The claim
 moves in three steps: the data directory keeps a new claim in
 `storage.claim.moving`, the bucket's claim object is written over with

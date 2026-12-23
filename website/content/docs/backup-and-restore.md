@@ -124,7 +124,7 @@ sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG
 ```
 
 ```text
-{"backend":"file","master_key_id":"<master key id>","not_copied":[],"tenants":<tenants>,"tries":1,"versions":<versions>}
+{"backend":"file","master_key_id":"<master key id>","not_copied":<other files>,"tenants":<tenants>,"tries":1,"versions":<versions>}
 ```
 
 It copies each catalog as one commit left it, then every file the copy names.
@@ -134,7 +134,9 @@ copy, as a server started on it would, and fails if it does not open.
 key for as long as the copy. With the root key in OpenBao or Vault, `key` and
 `key_versions` name the service's key and its versions instead.
 `not_copied` lists files in the data directory that the server did not make
-and the copy does not hold. The copy is mode `0700`, holds
+and the copy does not hold. It is `[]` unless another program wrote there,
+such as DuckDB run as `vcon`, whose home the data directory is and which
+keeps a `.duckdb` in it. The copy is mode `0700`, holds
 nothing readable without the master key, and does not hold the master key:
 
 ```sh
