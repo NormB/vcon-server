@@ -232,6 +232,8 @@ isolated python3 -I scripts/test_check_test_names.py
 isolated python3 -I scripts/test_check_package.py
 # The rule that holds release binaries to the glibc floor.
 isolated python3 -I scripts/test_check_glibc.py
+# The rule that a release binary names no directory of its build.
+isolated python3 -I scripts/test_check_build_paths.py
 python3 -I scripts/check_package.py
 
 # Every check passed: a later run on this tree skips them. A stamp that

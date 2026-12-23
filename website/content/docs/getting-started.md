@@ -315,7 +315,10 @@ the server to lock its memory; [locked memory](@/docs/operations.md#locked-memor
 gives the sum for a finite limit. `TimeoutStopSec=10min` gives a stop time to
 let a purge sweep or pack run finish the item it is on, such as a pack
 file's upload to a slow bucket, in place of systemd's 90 seconds; see
-[stopping](@/docs/operations.md#stopping):
+[stopping](@/docs/operations.md#stopping). The last three settings of
+`[Service]` keep the server apart from the rest of the host: a `/tmp` of its
+own, no way to gain privileges, and `/usr`, `/boot` and `/etc` read-only. A
+unit you made from an earlier version of this page can take them as they are:
 
 <!-- docs-test: only systemd; file /etc/systemd/system/vcon-server.service -->
 ```ini
@@ -330,6 +333,9 @@ ExecStart=/usr/local/bin/vcon-server serve --config /etc/vcon-server/vcon-server
 LimitMEMLOCK=infinity
 TimeoutStopSec=10min
 Restart=on-failure
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target

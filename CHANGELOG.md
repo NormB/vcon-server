@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **The bundled OpenSSL moves from 3.6.3 to 4.0.4.**
+  - Was: OpenSSL ended its support for 3.6 on 2026-11-01.
+  - Effect: SQLCipher encrypts the catalogs with a supported OpenSSL; the
+    file format does not change.
+  - Limit: The bundled OpenSSL no longer reads the host's `openssl.cnf` or
+    `OPENSSL_CONF`.
+  - Docs: [Keys](https://vcon-server.com/docs/security/#keys)
+- **The documented systemd unit keeps the server apart from the host.**
+  - Effect: It has a `/tmp` of its own, cannot gain privileges, and sees
+    `/usr`, `/boot` and `/etc` read-only.
+  - Do: Add `PrivateTmp=yes`, `NoNewPrivileges=yes` and
+    `ProtectSystem=full` to the unit you run, and restart it.
+  - Docs: [Start it with systemd](https://vcon-server.com/docs/getting-started/)
+
 ## [0.6.3] - 2026-12-22
 
 ### Added
