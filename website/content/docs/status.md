@@ -7,7 +7,7 @@ weight = 75
 group = "project"
 +++
 
-vcon-server 0.6.3 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.4 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -688,6 +688,9 @@ directory under `clients/` needs a row.
   later one can write the second and still go back to 0.6.3. A directory
   that takes no more files is answered 507 `directory-full`. See
   [directory full](@/docs/troubleshooting.md#directory-full).
+- **The host's OpenSSL configuration is not read** (since 0.6.4): the
+  OpenSSL compiled in for SQLCipher, 4.0.4, takes no `openssl.cnf` and no
+  provider of the host. See [keys](@/docs/security.md#keys).
 
 ## The PostgreSQL catalog preview
 
