@@ -11,8 +11,6 @@
 
 use std::fmt;
 
-use aws_lc_rs::digest::{Context, SHA256, digest};
-
 use crate::ids::TenantId;
 
 /// A SHA-256 hash.
@@ -327,12 +325,7 @@ pub fn empty_root() -> Hash {
     sha256(b"")
 }
 
-/// SHA-256 of `bytes`.
-pub(crate) fn sha256(bytes: &[u8]) -> Hash {
-    let mut out = [0; 32];
-    out.copy_from_slice(digest(&SHA256, bytes).as_ref());
-    out
-}
+pub(crate) use crate::crypto::sha256;
 
 /// The roots of the perfect subtrees that the first n leaves make, the
 /// largest first: what a root at n and every root after it are folded
@@ -452,7 +445,7 @@ pub fn legacy_digest(log: Log, records: &[Record<'_>]) -> Hash {
 pub struct LegacyDigest {
     log: Log,
     n: u64,
-    context: Context,
+    context: crate::crypto::Sha256,
 }
 
 impl fmt::Debug for LegacyDigest {
@@ -467,7 +460,7 @@ impl fmt::Debug for LegacyDigest {
 impl LegacyDigest {
     /// The digest of no record yet, of `log`.
     pub fn new(log: Log) -> Self {
-        let mut context = Context::new(&SHA256);
+        let mut context = crate::crypto::Sha256::new();
         context.update(LEGACY_FORM);
         LegacyDigest { log, n: 0, context }
     }
@@ -485,9 +478,7 @@ impl LegacyDigest {
 
     /// The digest of the records added.
     pub fn finish(self) -> Hash {
-        let mut out = [0; 32];
-        out.copy_from_slice(self.context.finish().as_ref());
-        out
+        self.context.finish()
     }
 }
 

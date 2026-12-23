@@ -27,6 +27,13 @@ All notable changes to this project are recorded here. The format follows
   - Limit: The S3 client keeps the AWS SDK's own list.
   - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
 
+### Changed
+
+- **The cryptographic library makes the nonce of every sealed value.**
+  - Effect: Nothing to see. The format does not change, and each release
+    reads what the other sealed.
+  - Docs: [Security](https://vcon-server.com/docs/security/)
+
 ### Fixed
 
 - **Two overlapping stores of the same bytes both succeed.**
@@ -38,6 +45,17 @@ All notable changes to this project are recorded here. The format follows
   - Was: They answered it past a request rate, and the description did not
     say so.
   - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+
+### Security
+
+- **A trusted Ed25519 key of small order is refused at the start.**
+  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
+    that such a key accepts.
+  - Do: Nothing, unless a start names a key. No key that a program generated
+    is one.
+  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
+    it never verified anything.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
 
 ## [0.6.5] - 2026-12-23
 

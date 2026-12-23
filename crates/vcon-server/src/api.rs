@@ -243,10 +243,7 @@ async fn log_request(matched: Option<MatchedPath>, request: Request, next: Next)
             "openapi.json does not list {status} for {method} {route}"
         );
     }
-    let mut id = [0; 8];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut id).expect("AWS-LC aborts instead of failing");
+    let mut id = crate::crypto::random_bytes::<8>();
     crate::perf_inputs::fix_if_built(crate::perf_inputs::Stream::Request, &mut id);
     tracing::info!(
         request_id = %u64::from_be_bytes(id),

@@ -43,11 +43,11 @@ master key (32-byte file, never stored by the server)
   [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
   rows of the database instead, whose sensitive columns are sealed or kept
   as an HMAC.
-- The server's own encryption, key derivation, HMACs, token hashes and
+- The server's own encryption, key derivation, HMACs, hashes and
   checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
-  rustls with AWS-LC as its provider. Other code computes the rest:
-  SQLCipher (above); the SHA-512, SHA-384 and SHA-256 `content_hash`
-  digests of the files a vCon refers to (the `vcon` crate); the PostgreSQL
+  rustls with AWS-LC as its provider. AWS-LC also makes the random nonce of
+  each sealed value, inside the call that encrypts. Other code computes the
+  rest: SQLCipher (above); the PostgreSQL
   client's SCRAM-SHA-256 login and TLS channel binding
   (`postgres-protocol`, `tokio-postgres-rustls`); and the S3 client's
   request signatures and checksums (`aws-sigv4`, `aws-smithy-checksums`).

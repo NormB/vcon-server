@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aws_lc_rs::digest::{Context, SHA256, digest};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde_json::{Value, json};
@@ -33,6 +32,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::access::Plane;
 use crate::audit::chain::hex;
+use crate::crypto;
 use crate::limits::Quota;
 use crate::tenants::fleet::Reading;
 use crate::tenants::{TenantError, Tenants};
@@ -379,7 +379,7 @@ pub fn document(facts: &Facts, live: &Live, read_at: OffsetDateTime, reading: &R
             "n": c.n,
             "at": c.at,
             "key_id": hex(&c.key_id),
-            "payload_sha256": hex(digest(&SHA256, &c.payload).as_ref()),
+            "payload_sha256": hex(&crypto::sha256(&c.payload)),
             "signature": hex(&c.signature),
         })
     });
@@ -530,7 +530,7 @@ fn schema_version(backend: &str) -> i64 {
 /// The file cannot be read.
 pub fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
-    let mut hash = Context::new(&SHA256);
+    let mut hash = crypto::Sha256::new();
     let mut buffer = vec![0; 1 << 16];
     loop {
         let n = file.read(&mut buffer)?;
@@ -539,7 +539,7 @@ pub fn file_sha256(path: &Path) -> std::io::Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(hex(hash.finish().as_ref()))
+    Ok(hex(&hash.finish()))
 }
 
 /// The host's name, as the system gives it.
@@ -572,10 +572,7 @@ pub fn instance_id(dir: &Path) -> std::io::Result<String> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let path = dir.join(INSTANCE_FILE);
-    let mut id = [0u8; 16];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut id).expect("AWS-LC aborts instead of failing");
+    let id = crypto::random_bytes::<16>();
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -740,7 +737,7 @@ pub fn certificate(der: &[u8]) -> Option<Certificate> {
     };
     Some(Certificate {
         not_after: der_time(tag, not_after)?,
-        subject_sha256: hex(digest(&SHA256, subject).as_ref()),
+        subject_sha256: hex(&crypto::sha256(subject)),
         key_algorithm: key_algorithm(&dotted(oid)?, parameter.as_deref()),
     })
 }

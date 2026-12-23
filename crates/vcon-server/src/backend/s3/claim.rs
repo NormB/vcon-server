@@ -23,8 +23,7 @@ pub(crate) const OBJECT: &str = "vcon-server.claim";
 
 /// A new claim id: 128 random bits as 32 lowercase hex digits.
 pub(crate) fn new_id() -> String {
-    let mut bytes = [0; 16];
-    aws_lc_rs::rand::fill(&mut bytes).expect("AWS-LC aborts instead of failing");
+    let bytes = crate::crypto::random_bytes::<16>();
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

@@ -80,8 +80,7 @@ pub(crate) fn host_text(host: &[u8]) -> String {
 /// name and this process's id.
 #[must_use]
 pub(crate) fn new_holder() -> String {
-    let mut random = [0; 16];
-    aws_lc_rs::rand::fill(&mut random).expect("AWS-LC aborts instead of failing");
+    let random = crate::crypto::random_bytes();
     holder(random, &host_text(&host_name()), std::process::id())
 }
 

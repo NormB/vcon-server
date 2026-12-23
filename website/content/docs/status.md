@@ -32,7 +32,7 @@ directory under `clients/` needs a row.
 | Feature | Status | Code |
 |---|---|---|
 | Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
-| The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/aws_lc.rs` |
+| The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/algorithms.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |

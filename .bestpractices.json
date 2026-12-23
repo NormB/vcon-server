@@ -102,7 +102,7 @@
   "crypto_password_storage_status": "N/A",
   "crypto_password_storage_justification": "vcon-server stores no passwords. API tokens hold a 256-bit random secret made by the server, and only the token's SHA-256 is kept.",
   "crypto_random_status": "Met",
-  "crypto_random_justification": "Every key, nonce and token secret comes from AWS-LC's CSPRNG through aws_lc_rs::rand (fill, and generate with SystemRandom): https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/envelope.rs",
+  "crypto_random_justification": "Every key, nonce and token secret comes from AWS-LC's CSPRNG, called in one place: https://github.com/NormB/vcon-server/blob/main/crates/vcon-server/src/crypto/aws_lc.rs",
   "delivery_mitm_status": "Met",
   "delivery_mitm_justification": "The source is fetched from GitHub over HTTPS or SSH. Release files come with SHA256SUMS.txt and Sigstore build provenance, checked with gh attestation verify (https://vcon-server.com/docs/getting-started/).",
   "delivery_unsigned_status": "Met",

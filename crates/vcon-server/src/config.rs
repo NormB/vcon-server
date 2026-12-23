@@ -689,9 +689,9 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         crate::cli_files::wrong_kind(path, &text, crate::cli_files::Kind::Server)
             .map_or(e, ConfigError)
     })?;
-    config.source_sha256 = Some(crate::audit::chain::hex(
-        aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes()).as_ref(),
-    ));
+    config.source_sha256 = Some(crate::audit::chain::hex(&crate::crypto::sha256(
+        text.as_bytes(),
+    )));
     Ok(config)
 }
 
