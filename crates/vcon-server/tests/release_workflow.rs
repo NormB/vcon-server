@@ -58,10 +58,10 @@ fn the_crates_io_job_authenticates_by_trusted_publishing_only() {
 
 #[test]
 fn the_crates_io_job_matches_the_trusted_publisher_on_crates_io() {
-    // crates.io's trusted publisher for both crates names release.yml and no
-    // environment; a job with an environment would be refused.
+    // crates.io's trusted publisher for both crates names release.yml and the
+    // environment crates-io; a job without it would be refused.
     let job = job(&release_yml(), "crates-io");
-    assert!(!code(&job).contains("environment:"));
+    assert!(code(&job).contains("\n    environment: crates-io\n"));
 }
 
 #[test]
