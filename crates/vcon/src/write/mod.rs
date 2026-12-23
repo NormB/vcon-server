@@ -74,20 +74,20 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flate2::write::GzEncoder;
 use serde_json::Value;
-use sha2::{Digest, Sha256, Sha384, Sha512};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 #[cfg(feature = "aws-lc")]
-pub(crate) mod aws_lc;
+pub(crate) mod algorithms;
 mod emit;
 mod jose;
 // The reader resolves references with what this module reads them with.
 pub(crate) mod redaction;
 
+use crate::crypto::{Hash, hash};
 #[cfg(feature = "aws-lc")]
-pub use aws_lc::{A256CbcHs512, Rs256, RsaOaep};
+pub use algorithms::{A256CbcHs512, Rs256, RsaOaep};
 use emit::{Node, Obj};
 pub use jose::{
     Chain, Compression, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing,
@@ -391,7 +391,7 @@ impl ContentHash {
     pub fn sha512(content: &[u8]) -> ContentHash {
         ContentHash(format!(
             "sha512-{}",
-            URL_SAFE_NO_PAD.encode(Sha512::digest(content))
+            URL_SAFE_NO_PAD.encode(hash(Hash::Sha512, content))
         ))
     }
 
@@ -548,12 +548,13 @@ pub enum Integrity {
 /// this crate computes: SHA-512, which core-05 2.4.2 says "MUST be
 /// supported", SHA-384 and SHA-256.
 pub(crate) fn digest(algorithm: &str, content: &[u8]) -> Option<Vec<u8>> {
-    Some(match algorithm {
-        "sha512" => Sha512::digest(content).to_vec(),
-        "sha384" => Sha384::digest(content).to_vec(),
-        "sha256" => Sha256::digest(content).to_vec(),
+    let algorithm = match algorithm {
+        "sha512" => Hash::Sha512,
+        "sha384" => Hash::Sha384,
+        "sha256" => Hash::Sha256,
         _ => return None,
-    })
+    };
+    Some(hash(algorithm, content))
 }
 
 /// A hash algorithm name: lower-case letters and digits, no hyphen

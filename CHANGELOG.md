@@ -33,21 +33,6 @@ All notable changes to this project are recorded here. The format follows
     server, the client file and `vcon-scale`.
   - Limit: The S3 client keeps the AWS SDK's own list.
   - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
-
-### Fixed
-
-- **Two overlapping stores of the same bytes both succeed.**
-  - Was: One of them was refused 409 `conflict`, though its vCon was stored.
-  - Effect: It is answered 200 with the stored version, as when it comes
-    second.
-  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
-- **The OpenAPI description lists 429 for the four checkpoint reads.**
-  - Was: They answered it past a request rate, and the description did not
-    say so.
-  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
-
-### Added
-
 - **`vcon-client` stores, reads, lists, checks and compares vCons from
   another machine.**
   - Effect: One program and a Rust library, with no server installed; a
@@ -62,6 +47,36 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `Rejection::slug` and `Rejection::title` give the problem type and
     the title that vcon-server answers with.
   - Docs: [The vcon library](https://vcon-server.com/docs/library/)
+
+### Changed
+
+- **The cryptographic library makes the nonce of every sealed value.**
+  - Effect: Nothing to see. The format does not change, and each release
+    reads what the other sealed.
+  - Docs: [Security](https://vcon-server.com/docs/security/)
+
+### Fixed
+
+- **Two overlapping stores of the same bytes both succeed.**
+  - Was: One of them was refused 409 `conflict`, though its vCon was stored.
+  - Effect: It is answered 200 with the stored version, as when it comes
+    second.
+  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
+- **The OpenAPI description lists 429 for the four checkpoint reads.**
+  - Was: They answered it past a request rate, and the description did not
+    say so.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+
+### Security
+
+- **A trusted Ed25519 key of small order is refused at the start.**
+  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
+    that such a key accepts.
+  - Do: Nothing, unless a start names a key. No key that a program generated
+    is one.
+  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
+    it never verified anything.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
 
 ## [0.6.5] - 2026-12-23
 

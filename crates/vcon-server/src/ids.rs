@@ -116,10 +116,7 @@ impl FileId {
 /// kind's fixed sequence (crate::perf_inputs); the draw is made first in
 /// every build, so the measured work is production's.
 fn random<const N: usize>(stream: Stream) -> [u8; N] {
-    let mut bytes = [0; N];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut bytes).expect("AWS-LC aborts instead of failing");
+    let mut bytes = crate::crypto::random_bytes();
     crate::perf_inputs::fix_if_built(stream, &mut bytes);
     bytes
 }

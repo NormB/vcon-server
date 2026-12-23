@@ -19,15 +19,12 @@
 use std::fmt;
 use std::io::Read;
 
-use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, RSA_PKCS1_2048_8192_SHA256,
-    RsaPublicKeyComponents, UnparsedPublicKey, VerificationAlgorithm,
-};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
 use crate::audit::chain::{Check, Signer};
+use crate::crypto::{self, PublicKey};
 
 /// Why no signature of a signed vCon verified, from the least to the most
 /// telling: the first reason found for each signature is kept, and the
@@ -102,22 +99,15 @@ impl Trusted {
     /// Whether `proof` is this key's signature of `input`, with the key's
     /// own algorithm.
     fn signed(&self, input: &[u8], proof: &[u8]) -> bool {
-        let curve: Option<&dyn VerificationAlgorithm> = match self.alg {
-            Alg::Rs256 => None,
-            Alg::Es256 => Some(&ECDSA_P256_SHA256_FIXED),
-            Alg::Es384 => Some(&ECDSA_P384_SHA384_FIXED),
-            Alg::EdDsa => Some(&ED25519),
-        };
-        match (&self.public, curve) {
-            (Public::Rsa { n, e }, None) => RsaPublicKeyComponents { n, e }
-                .verify(&RSA_PKCS1_2048_8192_SHA256, input, proof)
-                .is_ok(),
-            (Public::Curve(key), Some(verifier)) => UnparsedPublicKey::new(verifier, key)
-                .verify(input, proof)
-                .is_ok(),
+        let key = match (&self.public, self.alg) {
+            (Public::Rsa { n, e }, Alg::Rs256) => PublicKey::Rs256 { n, e },
+            (Public::Curve(key), Alg::Es256) => PublicKey::Es256(key),
+            (Public::Curve(key), Alg::Es384) => PublicKey::Es384(key),
+            (Public::Curve(key), Alg::EdDsa) => PublicKey::Ed25519(key),
             // `trusted` pairs each algorithm with its own kind of key.
-            _ => false,
-        }
+            _ => return false,
+        };
+        crypto::verify(key, input, proof)
     }
 }
 
@@ -416,7 +406,14 @@ fn trusted(jwk: &Value) -> Result<Trusted, String> {
         (Some("EC"), Some("P-256")) => (Alg::Es256, point(&octets, 32)?),
         (Some("EC"), Some("P-384")) => (Alg::Es384, point(&octets, 48)?),
         (Some("OKP"), Some("Ed25519")) => {
-            (Alg::EdDsa, Public::Curve(coordinate(&octets, "x", 32)?))
+            let key = coordinate(&octets, "x", 32)?;
+            if !is_strong_ed25519(&key) {
+                return Err(
+                    "has an `x` of small order, or not in its one form, that no Ed25519 key has"
+                        .to_owned(),
+                );
+            }
+            (Alg::EdDsa, Public::Curve(key))
         }
         _ => {
             return Err(
@@ -454,6 +451,52 @@ fn coordinate(
     }
 }
 
+/// The prime 2^255 - 19, the lowest byte first.
+const P_25519: [u8; 32] = {
+    let mut p = [0xff; 32];
+    p[0] = 0xed;
+    p[31] = 0x7f;
+    p
+};
+
+/// The y coordinates, without the sign bit, of the Ed25519 points of small
+/// order: 0, 1, p - 1 and the two of order 8. Under such a key anybody can
+/// make a signature for every message.
+const SMALL_ORDER: [[u8; 32]; 5] = [
+    [0; 32],
+    {
+        let mut one = [0; 32];
+        one[0] = 1;
+        one
+    },
+    {
+        let mut y = P_25519;
+        y[0] -= 1;
+        y
+    },
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+];
+
+/// False for an Ed25519 key of small order, and for one whose y coordinate
+/// is not below the prime. Cryptographic libraries differ on these, so it is
+/// decided here.
+fn is_strong_ed25519(key: &[u8]) -> bool {
+    let Ok(mut y) = <[u8; 32]>::try_from(key) else {
+        return false;
+    };
+    y[31] &= 0x7f;
+    y.iter().rev().lt(P_25519.iter().rev()) && !SMALL_ORDER.contains(&y)
+}
+
 /// The uncompressed point of an `EC` JWK whose coordinates are `half`
 /// bytes each.
 fn point(octets: &dyn Fn(&str) -> Result<Vec<u8>, String>, half: usize) -> Result<Public, String> {
@@ -486,6 +529,11 @@ fn rsa(n: Vec<u8>, e: Vec<u8>) -> Result<Public, String> {
     let odd = |bytes: &[u8]| bytes.last().is_some_and(|last| last & 1 == 1);
     if !odd(&n) || !odd(&e) || e == [1] {
         return Err("has an `n` or an `e` that no RSA key has".to_owned());
+    }
+    // AWS-LC verifies with no longer exponent and OpenSSL does; the rule
+    // makes them agree.
+    if e.len() > 5 || (e.len() == 5 && e[0] > 1) {
+        return Err("has an `e` of more than 33 bits".to_owned());
     }
     Ok(Public::Rsa { n, e })
 }
@@ -1045,6 +1093,16 @@ mod tests {
                 "has an `n` or an `e` that no RSA key has",
             ),
             (
+                "e of 34 bits",
+                e(&[2, 0, 0, 0, 1]),
+                "has an `e` of more than 33 bits",
+            ),
+            (
+                "e of six octets",
+                e(&[1, 0, 0, 0, 0, 1]),
+                "has an `e` of more than 33 bits",
+            ),
+            (
                 "e with a zero octet",
                 e(&[0, 1, 0, 1]),
                 "has an `e` that is empty or starts with a zero octet",
@@ -1065,6 +1123,38 @@ mod tests {
         for bits in [2048, 8192] {
             assert!(with(n(odd(bits))).is_ok(), "{bits} bits is allowed");
         }
+        assert!(
+            with(e(&[1, 0xff, 0xff, 0xff, 0xff])).is_ok(),
+            "e of 33 bits is allowed"
+        );
+    }
+
+    /// Under a key of small order a signature of zeros is good for some
+    /// message or for every one, and libraries differ on whether to take the
+    /// key. Every such key is refused, with either sign bit, and so is one
+    /// whose coordinate is not below the prime.
+    #[test]
+    fn an_ed25519_key_of_small_order_is_no_trusted_key() {
+        let with = |x: &[u8]| {
+            let jwk = json!({"kty": "OKP", "crv": "Ed25519", "x": b64(x)});
+            TrustedKeys::from_jwks(&json!({"keys": [jwk]}).to_string()).map(|k| k.len())
+        };
+        let refused = Err(KeyError(
+            "key 1: has an `x` of small order, or not in its one form, that no Ed25519 key has"
+                .to_owned(),
+        ));
+        for mut y in SMALL_ORDER {
+            assert_eq!(with(&y), refused, "{y:02x?}");
+            y[31] |= 0x80;
+            assert_eq!(with(&y), refused, "{y:02x?}, the other sign");
+        }
+        assert_eq!(with(&P_25519), refused, "the prime itself: 0 again");
+        let mut above = P_25519;
+        above[0] = 0xff;
+        assert_eq!(with(&above), refused, "the prime and 18");
+        assert_eq!(with(&[0xff; 32]), refused, "all ones");
+        let real = Ed25519KeyPair::generate().expect("generate");
+        assert_eq!(with(real.public_key().as_ref()), Ok(1), "a real key");
     }
 
     #[test]

@@ -55,10 +55,11 @@
 
 use std::sync::Arc;
 
-use rustls::crypto::aws_lc_rs::{self, cipher_suite, kx_group};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, SignatureVerificationAlgorithm};
 use rustls::{ClientConfig, NamedGroup, ServerConfig, SignatureScheme, SupportedProtocolVersion};
+
+use crate::crypto::tls::{cipher_suite, default_provider, kx_group};
 
 pub(crate) mod unapproved;
 
@@ -138,7 +139,7 @@ impl Profile {
                     kx_group::SECP256R1,
                     kx_group::SECP384R1,
                 ],
-                ..aws_lc_rs::default_provider()
+                ..default_provider()
             }),
             // Written out, so that a suite or group a later AWS-LC adds is
             // not taken before someone has looked for its standard.
@@ -156,7 +157,7 @@ impl Profile {
                     kx_group::SECP256R1,
                     kx_group::SECP384R1,
                 ],
-                ..aws_lc_rs::default_provider()
+                ..default_provider()
             }),
             // Each list holds one item, so there is nothing to fall back
             // to: a peer without it has no handshake.
@@ -165,7 +166,7 @@ impl Profile {
                 kx_groups: vec![kx_group::MLKEM1024],
                 signature_verification_algorithms: verifying_only(SignatureScheme::ML_DSA_87),
                 key_provider: &MlDsa87Keys,
-                ..aws_lc_rs::default_provider()
+                ..default_provider()
             }),
         }
     }
@@ -231,7 +232,9 @@ impl Profile {
                 ));
             }
         }
-        let loaded = aws_lc_rs::sign::any_supported_type(key)
+        let loaded = default_provider()
+            .key_provider
+            .load_private_key(key.clone_key())
             .map_err(|e| format!("{NEEDS_SIGNATURE}; the private key cannot be read: {e}"))?;
         key_is_ml_dsa_87(loaded.as_ref())
     }
@@ -588,7 +591,7 @@ fn key_is_ml_dsa_87(key: &dyn rustls::sign::SigningKey) -> Result<(), String> {
     }
 }
 
-/// The `cnsa2` profile's keys: AWS-LC's, and of those ML-DSA-87 only, so
+/// The `cnsa2` profile's keys: the library's, and of those ML-DSA-87 only, so
 /// this end signs its handshakes with ML-DSA-87 alone. Any other key, the
 /// listeners' or a client certificate's, is refused with the requirement.
 #[derive(Debug)]
@@ -599,22 +602,20 @@ impl rustls::crypto::KeyProvider for MlDsa87Keys {
         &self,
         key_der: PrivateKeyDer<'static>,
     ) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
-        let key = aws_lc_rs::sign::any_supported_type(&key_der)?;
+        let key = default_provider().key_provider.load_private_key(key_der)?;
         key_is_ml_dsa_87(key.as_ref()).map_err(rustls::Error::General)?;
         Ok(key)
     }
 }
 
-/// AWS-LC's verification of the one signature scheme `scheme`, for the
+/// The library's verification of the one signature scheme `scheme`, for the
 /// certificates a peer presents and the handshake signature it makes; none
-/// at all, so that every signature is refused, if AWS-LC has none for it.
+/// at all, so that every signature is refused, if it has none for it.
 pub(crate) fn verifying_only(scheme: SignatureScheme) -> WebPkiSupportedAlgorithms {
     let mapping: &'static [(
         SignatureScheme,
         &'static [&'static dyn SignatureVerificationAlgorithm],
-    )] = aws_lc_rs::default_provider()
-        .signature_verification_algorithms
-        .mapping;
+    )] = default_provider().signature_verification_algorithms.mapping;
     match mapping.iter().find(|(s, _)| *s == scheme) {
         Some(entry) => WebPkiSupportedAlgorithms {
             all: entry.1,

@@ -4,8 +4,6 @@
 
 use std::fmt;
 
-use aws_lc_rs::constant_time;
-use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -177,20 +175,14 @@ impl std::fmt::Display for Scopes {
 /// and a random 256-bit secret.
 pub(crate) fn new_token() -> (KeyId, String) {
     let id = KeyId::generate();
-    let mut secret = [0; SECRET_LEN];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut secret).expect("AWS-LC aborts instead of failing");
+    let secret: [u8; SECRET_LEN] = crate::crypto::random_bytes();
     let token = format!("{PREFIX}{id}_{}", URL_SAFE_NO_PAD.encode(secret));
     (id, token)
 }
 
 /// The SHA-256 of a whole token, as the key table stores it.
 pub(crate) fn token_hash(token: &str) -> [u8; 32] {
-    digest(&SHA256, token.as_bytes())
-        .as_ref()
-        .try_into()
-        .expect("SHA-256 is 32 bytes")
+    crate::crypto::sha256(token.as_bytes())
 }
 
 /// Who a request comes from: a tenant's key, or with no tenant the
@@ -328,8 +320,9 @@ fn check(
     let known = |error| (error, Some((id, key.tenant)));
     // The secret is checked before revocation, so a wrong secret learns
     // nothing about the key.
-    constant_time::verify_slices_are_equal(&token_hash(token), &key.hash)
-        .map_err(|_| known(AuthError::Unknown))?;
+    if !crate::crypto::same(&token_hash(token), &key.hash) {
+        return Err(known(AuthError::Unknown));
+    }
     // Revocation is told before expiry: a key that is both stays revoked.
     if key.revoked {
         return Err(known(AuthError::Revoked));

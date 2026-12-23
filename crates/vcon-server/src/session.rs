@@ -12,8 +12,6 @@
 
 use std::fmt;
 
-use aws_lc_rs::constant_time;
-use aws_lc_rs::digest::{SHA256, digest};
 use axum::http::header::{COOKIE as COOKIE_HEADER, ORIGIN};
 use axum::http::{HeaderMap, HeaderValue};
 use base64::Engine;
@@ -121,10 +119,7 @@ impl fmt::Display for Origin {
 
 /// A new session id: 256 random bits in base64url.
 pub(crate) fn new_secret() -> String {
-    let mut secret = [0; SECRET_LEN];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut secret).expect("AWS-LC aborts instead of failing");
+    let secret: [u8; SECRET_LEN] = crate::crypto::random_bytes();
     URL_SAFE_NO_PAD.encode(secret)
 }
 
@@ -139,24 +134,17 @@ pub(crate) fn well_formed(secret: &str) -> bool {
 
 /// The SHA-256 of a session id or a CSRF token, as the registry keeps it.
 pub(crate) fn hash(text: &str) -> [u8; 32] {
-    digest(&SHA256, text.as_bytes())
-        .as_ref()
-        .try_into()
-        .expect("SHA-256 is 32 bytes")
+    crate::crypto::sha256(text.as_bytes())
 }
 
 /// The CSRF token of the session with this id: a SHA-256 over a fixed
 /// start and the id, in base64url. Whoever holds the id can make it; the
 /// token gives no way back to the id.
 pub(crate) fn csrf_token(id: &str) -> String {
-    let made = digest(&SHA256, &[CSRF_DOMAIN, id.as_bytes()].concat());
-    URL_SAFE_NO_PAD.encode(made.as_ref())
-}
-
-/// Whether two byte strings are equal, in time that does not depend on
-/// where they differ.
-pub(crate) fn same(one: &[u8], other: &[u8]) -> bool {
-    constant_time::verify_slices_are_equal(one, other).is_ok()
+    let mut hash = crate::crypto::Sha256::new();
+    hash.update(CSRF_DOMAIN);
+    hash.update(id.as_bytes());
+    URL_SAFE_NO_PAD.encode(hash.finish())
 }
 
 /// The session cookie of a request.

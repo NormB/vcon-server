@@ -4,11 +4,13 @@
 //! the limits. The vectors were computed independently with Python's hmac,
 //! hashlib and the cryptography package's AESGCM.
 
+use super::super::FORMAT;
 use super::{
-    ColumnContext, ColumnKeys, FORMAT, Key, KeyError, LockedPage, NONCE_LEN, REGISTRY,
-    SEALED_COLUMN_OVERHEAD, associated_data, gcm_open, gcm_seal, hmac_sha256, mac, open_column,
-    seal_column, seal_column_with_nonce, subkey, subkey_info,
+    ColumnContext, ColumnKeys, Key, KeyError, LockedPage, NONCE_LEN, REGISTRY,
+    SEALED_COLUMN_OVERHEAD, associated_data, gcm_open, hmac_sha256, mac, open_column, seal_column,
+    subkey, subkey_info,
 };
+use crate::crypto::tests::{opened_as_0_6_5, sealed_as_0_6_5};
 use crate::ids::TenantId;
 
 fn hex(text: &str) -> Vec<u8> {
@@ -108,19 +110,34 @@ fn the_associated_data_is_written_out_field_by_field() {
 
 #[test]
 fn a_sealed_value_matches_the_vector_computed_independently() {
-    let nonce: [u8; 12] = hex("555555555555555555555555")
-        .try_into()
-        .expect("12 bytes");
-    let blob =
-        seal_column_with_nonce(&keys(), &CTX, nonce, b"application/vcon+json").expect("seals");
+    let blob = hex(concat!(
+        "01555555555555555555555555",
+        "9d7bd4ff7cb6d39387149ff9b4d610cbf4f388c0d0",
+        "0a1380da97637ec519f9f041adb330e9"
+    ));
     assert_eq!(
-        blob,
-        hex(concat!(
-            "01555555555555555555555555",
-            "9d7bd4ff7cb6d39387149ff9b4d610cbf4f388c0d0",
-            "0a1380da97637ec519f9f041adb330e9"
-        )),
+        open_column(&keys(), &CTX, &blob).expect("opens"),
+        b"application/vcon+json",
         "format byte, nonce, ciphertext and tag as Python's AESGCM gives them"
+    );
+}
+
+/// A column value of this build is, byte for byte, one that the releases up
+/// to 0.6.5 could have written under its nonce, and they open it.
+#[test]
+fn a_sealed_value_is_the_one_0_6_5_writes_and_reads() {
+    let blob = seal_column(&keys(), &CTX, b"value").expect("seals");
+    let nonce: [u8; NONCE_LEN] = blob[1..13].try_into().expect("12 bytes");
+    let key = subkey(&keys(), &CTX).expect("derives");
+    let ad = associated_data(&CTX, FORMAT);
+    let mut expected = vec![FORMAT];
+    expected.extend(nonce);
+    expected.extend(sealed_as_0_6_5(key.bytes(), nonce, &ad, b"value"));
+    assert_eq!(blob, expected, "the layout");
+    assert_eq!(
+        opened_as_0_6_5(key.bytes(), nonce, &ad, &blob[13..]).as_deref(),
+        Some(&b"value"[..]),
+        "0.6.5 reads it"
     );
 }
 
@@ -405,9 +422,7 @@ fn assert_ad_binds(other: &ColumnContext<'_>) {
     let random = aws_lc_rs::rand::SystemRandom::new();
     let key: [u8; 32] = aws_lc_rs::rand::generate(&random).expect("random").expose();
     let nonce: [u8; 12] = aws_lc_rs::rand::generate(&random).expect("random").expose();
-    let mut text = b"value".to_vec();
-    let tag = gcm_seal(&key, nonce, &associated_data(&CTX, FORMAT), &mut text);
-    text.extend(tag);
+    let text = sealed_as_0_6_5(&key, nonce, &associated_data(&CTX, FORMAT), b"value");
     let mut sealed = text.clone();
     assert!(
         gcm_open(&key, nonce, &associated_data(&CTX, FORMAT), &mut sealed).is_ok(),

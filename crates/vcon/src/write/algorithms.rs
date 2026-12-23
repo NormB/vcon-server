@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The algorithms core-05 recommends for the signed and encrypted forms,
-//! made with AWS-LC (the `aws-lc-rs` crate) behind the `aws-lc` feature:
+//! made with a cryptographic library behind the `aws-lc` feature:
 //! [`Rs256`] signs (6.2.2: `alg` SHOULD be `RS256`), [`RsaOaep`] wraps the
 //! content key (6.3.3: `alg` SHOULD be `RSA-OAEP`) and [`A256CbcHs512`]
 //! encrypts the plaintext (6.3.1: `enc` SHOULD be `A256CBC-HS512`). Each
@@ -10,26 +10,13 @@
 //! algorithms can still bring them instead.
 //!
 //! Unlike the rest of `vcon::write`, these draw random numbers, from the
-//! operating system through AWS-LC: the content key, the initialization
-//! vector and RSA-OAEP's seed.
+//! operating system through that library: the content key, the
+//! initialization vector and RSA-OAEP's seed.
 
 use std::fmt;
 
-use aws_lc_rs::cipher::{
-    AES_256, DecryptionContext, EncryptionContext, PaddedBlockDecryptingKey,
-    PaddedBlockEncryptingKey, UnboundCipherKey,
-};
-use aws_lc_rs::constant_time::verify_slices_are_equal;
-use aws_lc_rs::hmac;
-use aws_lc_rs::iv::FixedLength;
-use aws_lc_rs::rand::{SystemRandom, fill};
-use aws_lc_rs::rsa::{
-    OAEP_SHA1_MGF1SHA1, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, OaepPublicEncryptingKey,
-    PrivateDecryptingKey, PublicEncryptingKey,
-};
-use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
-
 use super::jose::{Chain, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing};
+use crate::crypto::{self, Failed, Oaep, RsaPrivate, RsaPublic, RsaSigner};
 use crate::decrypt::{ContentDecrypter, KeyDecrypter};
 
 /// The bytes of an A256CBC-HS512 content key: a 32-byte HMAC key, then a
@@ -53,7 +40,7 @@ const IV_LEN: usize = 16;
 /// assert!(Rs256::from_pkcs8(&[0x30, 0x00], chain).is_err(), "no key");
 /// ```
 pub struct Rs256 {
-    key: RsaKeyPair,
+    key: RsaSigner,
     chain: Chain,
 }
 
@@ -77,7 +64,7 @@ impl Rs256 {
     /// assert!(refused.to_string().starts_with("RS256"), "names the algorithm");
     /// ```
     pub fn from_pkcs8(pkcs8: &[u8], chain: Chain) -> Result<Rs256, CryptoError> {
-        let key = RsaKeyPair::from_pkcs8(pkcs8)
+        let key = RsaSigner::from_pkcs8(pkcs8)
             .map_err(|e| CryptoError::new(format!("RS256: the private key is refused: {e}")))?;
         Ok(Rs256 { key, chain })
     }
@@ -86,7 +73,7 @@ impl Rs256 {
 impl fmt::Debug for Rs256 {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.debug_struct("Rs256")
-            .field("modulus_bytes", &self.key.public_modulus_len())
+            .field("modulus_bytes", &self.key.modulus_len())
             .field("chain", &self.chain)
             .finish_non_exhaustive()
     }
@@ -102,16 +89,9 @@ impl Signer for Rs256 {
     }
 
     fn sign(&self, input: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let mut signature = vec![0; self.key.public_modulus_len()];
         self.key
-            .sign(
-                &RSA_PKCS1_SHA256,
-                &SystemRandom::new(),
-                input,
-                &mut signature,
-            )
-            .map_err(|_| CryptoError::new("RS256: the signature could not be made"))?;
-        Ok(signature)
+            .sign(input)
+            .map_err(|Failed| CryptoError::new("RS256: the signature could not be made"))
     }
 }
 
@@ -128,7 +108,7 @@ impl Signer for Rs256 {
 /// assert!(RsaOaep::from_spki(&[0x30, 0x00]).is_err(), "no key");
 /// ```
 pub struct RsaOaep {
-    key: OaepPublicEncryptingKey,
+    key: RsaPublic,
 }
 
 impl RsaOaep {
@@ -147,11 +127,8 @@ impl RsaOaep {
     /// assert!(refused.to_string().starts_with("RSA-OAEP"), "names the algorithm");
     /// ```
     pub fn from_spki(spki: &[u8]) -> Result<RsaOaep, CryptoError> {
-        let refused = |e: &dyn fmt::Display| {
-            CryptoError::new(format!("RSA-OAEP: the public key is refused: {e}"))
-        };
-        let public = PublicEncryptingKey::from_der(spki).map_err(|e| refused(&e))?;
-        let key = OaepPublicEncryptingKey::new(public).map_err(|e| refused(&e))?;
+        let key = RsaPublic::from_spki(spki)
+            .map_err(|e| CryptoError::new(format!("RSA-OAEP: the public key is refused: {e}")))?;
         Ok(RsaOaep { key })
     }
 }
@@ -159,7 +136,7 @@ impl RsaOaep {
 impl fmt::Debug for RsaOaep {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.debug_struct("RsaOaep")
-            .field("modulus_bits", &self.key.key_size_bits())
+            .field("modulus_bits", &self.key.bits())
             .finish()
     }
 }
@@ -170,14 +147,9 @@ impl KeyEncrypter for RsaOaep {
     }
 
     fn encrypt_key(&self, cek: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let mut wrapped = vec![0; self.key.ciphertext_size()];
-        let written = self
-            .key
-            .encrypt(&OAEP_SHA1_MGF1SHA1, cek, &mut wrapped, None)
-            .map_err(|_| CryptoError::new("RSA-OAEP: the content key could not be wrapped"))?
-            .len();
-        wrapped.truncate(written);
-        Ok(wrapped)
+        self.key
+            .wrap(cek)
+            .map_err(|Failed| CryptoError::new("RSA-OAEP: the content key could not be wrapped"))
     }
 }
 
@@ -195,7 +167,7 @@ impl KeyEncrypter for RsaOaep {
 /// assert!(RsaOaepKey::from_pkcs8(&[0x30, 0x00]).is_err(), "no key");
 /// ```
 pub struct RsaOaepKey {
-    key: OaepPrivateDecryptingKey,
+    key: RsaPrivate,
 }
 
 impl RsaOaepKey {
@@ -208,11 +180,8 @@ impl RsaOaepKey {
     /// modulus is under 2048 bits or over 8192. It names nothing of the
     /// key.
     pub fn from_pkcs8(pkcs8: &[u8]) -> Result<RsaOaepKey, CryptoError> {
-        let refused = |e: &dyn fmt::Display| {
-            CryptoError::new(format!("RSA-OAEP: the private key is refused: {e}"))
-        };
-        let private = PrivateDecryptingKey::from_pkcs8(pkcs8).map_err(|e| refused(&e))?;
-        let key = OaepPrivateDecryptingKey::new(private).map_err(|e| refused(&e))?;
+        let key = RsaPrivate::from_pkcs8(pkcs8)
+            .map_err(|e| CryptoError::new(format!("RSA-OAEP: the private key is refused: {e}")))?;
         Ok(RsaOaepKey { key })
     }
 }
@@ -220,7 +189,7 @@ impl RsaOaepKey {
 impl fmt::Debug for RsaOaepKey {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.debug_struct("RsaOaepKey")
-            .field("modulus_bits", &self.key.key_size_bits())
+            .field("modulus_bits", &self.key.bits())
             .finish()
     }
 }
@@ -231,19 +200,14 @@ impl KeyDecrypter for RsaOaepKey {
     }
 
     fn decrypt_key(&self, alg: &str, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-        let algorithm = match alg {
-            "RSA-OAEP" => &OAEP_SHA1_MGF1SHA1,
-            "RSA-OAEP-256" => &OAEP_SHA256_MGF1SHA256,
+        let oaep = match alg {
+            "RSA-OAEP" => Oaep::Sha1,
+            "RSA-OAEP-256" => Oaep::Sha256,
             _ => return Err(CryptoError::new("RSA-OAEP: not an alg this key takes")),
         };
-        let mut cek = Zeroizing::new(vec![0; self.key.min_output_size()]);
-        let written = self
-            .key
-            .decrypt(algorithm, wrapped, &mut cek, None)
-            .map_err(|_| CryptoError::new("RSA-OAEP: the content key could not be unwrapped"))?
-            .len();
-        cek.truncate(written);
-        Ok(cek)
+        self.key
+            .unwrap(oaep, wrapped)
+            .map_err(|Failed| CryptoError::new("RSA-OAEP: the content key could not be unwrapped"))
     }
 }
 
@@ -290,15 +254,14 @@ impl ContentEncrypter for A256CbcHs512 {
 
     fn new_key(&self) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         let mut cek = Zeroizing::new(vec![0; CEK_LEN]);
-        fill(&mut cek).map_err(|_| no_random())?;
+        crypto::random(&mut cek).map_err(|Failed| no_random())?;
         Ok(cek)
     }
 
     fn seal(&self, cek: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Sealed, CryptoError> {
-        // AWS-LC draws the vector itself, so no buffer of zeros stands in
-        // for it first.
-        let iv = FixedLength::<IV_LEN>::new().map_err(|_| no_random())?;
-        seal_with_iv(cek, *iv.as_ref(), plaintext, aad)
+        let mut iv = [0; IV_LEN];
+        crypto::random(&mut iv).map_err(|Failed| no_random())?;
+        seal_with_iv(cek, iv, plaintext, aad)
     }
 }
 
@@ -325,19 +288,11 @@ impl ContentDecrypter for A256CbcHs512 {
         // unauthenticated is decrypted (RFC 7518, section 5.2.2, the
         // decryption steps).
         let expected = mac_of(mac_key, &iv, ciphertext, aad)?;
-        verify_slices_are_equal(&expected, tag).map_err(|_| not_authentic())?;
-        let cipher = UnboundCipherKey::new(&AES_256, enc_key)
-            .and_then(PaddedBlockDecryptingKey::cbc_pkcs7)
-            .map_err(|_| not_authentic())?;
+        if !crypto::same(&expected, tag) {
+            return Err(not_authentic());
+        }
         let mut plaintext = Zeroizing::new(ciphertext.to_vec());
-        let written = cipher
-            .decrypt(
-                &mut plaintext,
-                DecryptionContext::Iv128(FixedLength::from(iv)),
-            )
-            .map_err(|_| not_authentic())?
-            .len();
-        plaintext.truncate(written);
+        crypto::cbc_decrypt(enc_key, &iv, &mut plaintext).map_err(|Failed| not_authentic())?;
         Ok(plaintext)
     }
 }
@@ -358,17 +313,8 @@ fn seal_with_iv(
         return Err(wrong_key_len());
     }
     let (mac_key, enc_key) = cek.split_at(HALF);
-    let failed = |_| CryptoError::new("A256CBC-HS512: AES-256-CBC failed");
-    let cipher = UnboundCipherKey::new(&AES_256, enc_key)
-        .and_then(PaddedBlockEncryptingKey::cbc_pkcs7)
-        .map_err(failed)?;
-    let mut ciphertext = plaintext.to_vec();
-    cipher
-        .less_safe_encrypt(
-            &mut ciphertext,
-            EncryptionContext::Iv128(FixedLength::from(iv)),
-        )
-        .map_err(failed)?;
+    let ciphertext = crypto::cbc_encrypt(enc_key, &iv, plaintext)
+        .map_err(|Failed| CryptoError::new("A256CBC-HS512: AES-256-CBC failed"))?;
     let tag = mac_of(mac_key, &iv, &ciphertext, aad)?;
     Ok(Sealed::new(iv.to_vec(), ciphertext, tag))
 }
@@ -388,11 +334,8 @@ fn mac_of(
         .and_then(|bytes| bytes.checked_mul(8))
         .ok_or_else(|| CryptoError::new("A256CBC-HS512: the AAD is too long"))?
         .to_be_bytes();
-    let mut mac = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA512, mac_key));
-    for part in [aad, &iv[..], ciphertext, &al[..]] {
-        mac.update(part);
-    }
-    Ok(mac.sign().as_ref()[..HALF].to_vec())
+    let mac = crypto::hmac_sha512(mac_key, &[aad, iv, ciphertext, &al]);
+    Ok(mac[..HALF].to_vec())
 }
 
 fn wrong_key_len() -> CryptoError {

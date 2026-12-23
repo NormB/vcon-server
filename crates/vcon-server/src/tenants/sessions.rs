@@ -22,9 +22,10 @@ use crate::access::Scopes;
 use crate::audit::{Action, Actor, Entry};
 use crate::backend::SessionRow;
 use crate::clock::from_nanos;
+use crate::crypto::same;
 use crate::ids::{TenantId, UserId};
 use crate::roles::Roles;
-use crate::session::{amr_text, csrf_token, hash, new_secret, same, well_formed};
+use crate::session::{amr_text, csrf_token, hash, new_secret, well_formed};
 use crate::settings::{Name, Settings, Value};
 
 const NANOS_PER_SECOND: i64 = 1_000_000_000;

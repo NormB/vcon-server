@@ -7,12 +7,12 @@
 //! (scripts/kani.sh); the development page says what each proves, its
 //! bound, and what none of them covers.
 //!
-//! The cipher itself is AWS-LC's, C code Kani does not read. The proofs
+//! The cipher itself is the library's, C code Kani does not read. The proofs
 //! put a model in its place ([`cipher_opens`]) that records what it was
 //! handed and answers as AES-256-GCM answers by length: nothing here says
 //! the cipher is right.
 //!
-//! Sealing (`seal_with_nonce`) has no proof. It builds its blob on the
+//! Sealing (`sealed_blob`) has no proof. It builds its blob on the
 //! heap, and Kani did not end in six minutes on it for plaintexts of 0 to
 //! 64 bytes, tried at any length and then at each length in turn.
 
