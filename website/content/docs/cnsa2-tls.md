@@ -84,9 +84,9 @@ Keep `hybrid` when:
   "hybrids that combine schemes based on different mathematical
   foundations": `cnsa2` gives up the X25519 hedge that `hybrid` keeps.
 - **The objects are in S3, you export to S3, or the catalog is in
-  PostgreSQL.** The S3 client runs on the AWS SDK's own TLS settings, which
-  cannot be held to the profile, and so do the AWS SDK's credential requests
-  over HTTPS (STS), which are made only for
+  PostgreSQL.** No S3 service is known that meets the profile, so the S3
+  client has not been tested with one, and neither have the AWS SDK's
+  credential requests over HTTPS (STS), which are made only for
   S3. The server refuses to start with `tls.profile = "cnsa2"` and a
   `[storage.s3]` or `[export.s3]` table, or with
   `catalog.backend = "postgres"`, since a catalog in PostgreSQL needs its
@@ -594,9 +594,9 @@ four when the server only ends the handshake.
 |---|---|---|
 | The server does not start: `the TLS certificate or key (tls.cert, tls.key) cannot be used with tls.profile: CNSA 2.0 requires ML-DSA-87 (0x0906) for every certificate, key and handshake signature; certificate 1 of the chain (the leaf) is signed with ECDSA with SHA-256` | `tls.cert` is still the ECDSA certificate, or one certificate of the chain is not ML-DSA-87. The number counts from the leaf | Install an ML-DSA-87 chain, as in [make ML-DSA-87 certificates](#make-ml-dsa-87-certificates-with-openssl) |
 | The server does not start: `… the private key is ECDSA P-256` | `tls.key` is not the certificate's ML-DSA-87 key | Point `tls.key` at the ML-DSA-87 key |
-| The server does not start: `tls.profile = "cnsa2" cannot be used with [storage.s3]` (or `[export.s3]`) | The S3 client, and the AWS SDK's credential requests made for it, cannot be held to the profile | Keep the objects in the data directory (for `[export.s3]`, export to a directory), or stay on `hybrid` |
+| The server does not start: `tls.profile = "cnsa2" cannot be used with [storage.s3]` (or `[export.s3]`) | The S3 client, and the AWS SDK's credential requests made for it, have not been tested with a service that meets the profile | Keep the objects in the data directory (for `[export.s3]`, export to a directory), or stay on `hybrid` |
 | The server does not start: `tls.profile = "cnsa2" cannot be used with catalog.backend = "postgres"` | A catalog in PostgreSQL needs its objects in S3 | Keep the catalog in the data directory (`catalog.backend = "local"`), or stay on `hybrid` |
-| The server does not start: `tls.profile: "…" is not "hybrid" or "cnsa2"` | A misspelled profile | Write `"hybrid"` or `"cnsa2"` |
+| The server does not start: `tls.profile: "…" is not "hybrid", "approved" or "cnsa2"` | A misspelled profile | Write `"hybrid"` or `"cnsa2"` |
 | `curl: (35) TLS connect error: … alert handshake failure` | The client offers no ML-KEM-1024, no TLS_AES_256_GCM_SHA384, or no ML-DSA-87 signature. curl with OpenSSL 3.5 offers X25519MLKEM768 and not ML-KEM-1024 by default | `--curves MLKEM1024` with a curl built with OpenSSL 3.5 or later |
 | `curl: (35) TLS connect error: … alert protocol version` | The client asks for TLS 1.2 | Allow TLS 1.3 |
 | `curl: (60) SSL certificate problem` | curl does not trust the ML-DSA-87 CA | `--cacert /usr/local/share/vcon-server/cnsa2-ca.pem` |

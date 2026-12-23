@@ -410,6 +410,10 @@ three, made with AWS-LC:
 vcon = { version = "0.6", features = ["aws-lc"] }
 ```
 
+From release 0.6.7, the feature `openssl` in its place makes the same three
+with the system's OpenSSL, 3.5 or later. A build has one of the two: with
+both it stops.
+
 - `vcon::write::Rs256::from_pkcs8(key, chain)` signs with an RSA private
   key in PKCS #8 DER, named in each signature's header by its certificate
   chain (`x5c` or an https `x5u`).

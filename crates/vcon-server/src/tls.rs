@@ -37,18 +37,15 @@
 //!   refused ([`Profile::refuse_postgres_catalog`]);
 //! - the reqwest clients (the MCP stdio proxy, the TUI, `vcon-scale`),
 //!   through the process default that [`install_default`] sets: reqwest 0.13
-//!   takes its provider from there.
+//!   takes its provider from there;
+//! - the S3 client and aws-config's HTTPS credential requests (STS; this
+//!   build has no SSO provider), which the AWS SDK sends through our own
+//!   HTTPS client (`backend::s3::http`), through [`Profile::client_builder`].
 //!
-//! The S3 client cannot take one: the AWS SDK's `CryptoMode::Custom` needs
-//! the `aws_sdk_unstable` cfg. It keeps `CryptoMode::AwsLc`, whose provider
-//! is rustls's AWS-LC default; a test holds that it prefers the hybrid group.
-//! Under `approved` it still offers plain X25519 and ChaCha20-Poly1305.
-//! aws-config's HTTPS credential requests (STS; this build has no SSO
-//! provider), made only for the S3
-//! client, run on that provider too. So the `cnsa2` profile refuses a
-//! configuration that reaches S3 ([`Profile::refuse_s3`]), and a catalog in
-//! PostgreSQL, which needs S3 ([`Profile::refuse_postgres_catalog`]),
-//! rather than let those clients agree on less.
+//! The `cnsa2` profile refuses a configuration that reaches S3
+//! ([`Profile::refuse_s3`]), and a catalog in PostgreSQL, which needs S3
+//! ([`Profile::refuse_postgres_catalog`]): no S3 service is known that meets
+//! it, so a start says so and not each request.
 //!
 //! A new TLS client or listener (a KMS backend, an ACME client, a webhook)
 //! takes [`Profile::provider`] and gets a negotiated-group test of its own.
@@ -245,7 +242,8 @@ impl Profile {
     /// # Errors
     ///
     /// Under `cnsa2`, the refusal: the S3 client, and the AWS SDK's
-    /// credential requests made for it, cannot be held to it.
+    /// credential requests made for it, have not been tested with a service
+    /// that meets it.
     pub fn refuse_s3(self, table: &str) -> Result<(), String> {
         let instead = if table == "export.s3" {
             "export to a directory instead"
@@ -256,10 +254,9 @@ impl Profile {
             Profile::Hybrid | Profile::Approved => Ok(()),
             Profile::Cnsa2 => Err(format!(
                 "tls.profile = \"cnsa2\" cannot be used with [{table}]: the S3 client, and the \
-                 AWS SDK's HTTPS credential requests (STS) \
-                 made for it, run on the AWS SDK's own TLS settings, which cannot be held to \
-                 TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87; {instead}, or \
-                 use tls.profile = \"hybrid\""
+                 AWS SDK's HTTPS credential requests (STS) made for it, have not been tested \
+                 with a service that has TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and \
+                 ML-DSA-87; {instead}, or use tls.profile = \"hybrid\""
             )),
         }
     }
@@ -278,9 +275,9 @@ impl Profile {
             Profile::Cnsa2 => Err(
                 "tls.profile = \"cnsa2\" cannot be used with catalog.backend = \"postgres\": a \
                  catalog in PostgreSQL needs its objects in S3 (storage.objects = \"s3\"), and \
-                 the S3 client cannot be held to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 \
-                 and ML-DSA-87; keep the catalog in the data directory (catalog.backend = \
-                 \"local\"), or use tls.profile = \"hybrid\""
+                 the S3 client has not been tested with a service that has TLS 1.3, \
+                 TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87; keep the catalog in the \
+                 data directory (catalog.backend = \"local\"), or use tls.profile = \"hybrid\""
                     .to_owned(),
             ),
         }

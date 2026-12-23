@@ -481,6 +481,9 @@ pub struct ExportS3 {
     pub ca_file: Option<PathBuf>,
     /// How long one request may take.
     pub timeout: Duration,
+    /// The algorithms its TLS connections may use: the server's
+    /// `tls.profile`.
+    pub tls_profile: crate::tls::Profile,
 }
 
 impl ExportS3 {
@@ -499,6 +502,7 @@ impl ExportS3 {
             ca_file: self.ca_file.clone(),
             allow_versioning: false,
             timeout: self.timeout,
+            tls_profile: self.tls_profile,
         }
     }
 }
@@ -515,6 +519,7 @@ impl From<&S3Settings> for ExportS3 {
             allow_http: s.allow_http,
             ca_file: s.ca_file.clone(),
             timeout: s.timeout,
+            tls_profile: s.tls_profile,
         }
     }
 }
@@ -604,6 +609,9 @@ pub struct S3Settings {
     pub allow_versioning: bool,
     /// How long one request may take.
     pub timeout: Duration,
+    /// The algorithms its TLS connections may use: the server's
+    /// `tls.profile`.
+    pub tls_profile: crate::tls::Profile,
 }
 
 /// Time between purge sweeps unless configured: a version is purged
@@ -714,8 +722,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if raw.catalog.backend.as_deref() == Some("postgres") {
         tls_profile.refuse_postgres_catalog().map_err(ConfigError)?;
     }
-    let storage = storage(raw.storage)?;
-    // The S3 client cannot be held to every profile (crate::tls).
+    let storage = storage(raw.storage, tls_profile)?;
+    // Not every profile allows S3 (crate::tls).
     if matches!(storage.objects, ObjectStore::S3(_)) {
         tls_profile.refuse_s3("storage.s3").map_err(ConfigError)?;
     }
@@ -790,7 +798,11 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         reports: report_limits(&raw.limits)?,
         storage,
         export: Export {
-            s3: raw.export.s3.map(export_s3).transpose()?,
+            s3: raw
+                .export
+                .s3
+                .map(|raw| export_s3(raw, tls_profile))
+                .transpose()?,
         },
         catalog,
         operator: operator(raw.operator, raw.listen, &tls, public_origin.as_ref())?,
@@ -1304,7 +1316,7 @@ pub const S3_TIMEOUT: Duration = Duration::from_secs(30);
 /// The `[storage]` table checked: an S3 table only with `objects = "s3"`,
 /// an `http://` endpoint only when allowed, and an access key id only with
 /// the file of its secret.
-fn storage(raw: RawStorage) -> Result<Storage, ConfigError> {
+fn storage(raw: RawStorage, tls_profile: crate::tls::Profile) -> Result<Storage, ConfigError> {
     let objects = match (raw.objects.as_deref(), raw.s3) {
         (None | Some("local"), None) => ObjectStore::Local,
         (None | Some("local"), Some(_)) => {
@@ -1317,7 +1329,7 @@ fn storage(raw: RawStorage) -> Result<Storage, ConfigError> {
                 "storage.objects is \"s3\" but there is no storage.s3 table".to_owned(),
             ));
         }
-        (Some("s3"), Some(s3)) => ObjectStore::S3(s3_settings(s3)?),
+        (Some("s3"), Some(s3)) => ObjectStore::S3(s3_settings(s3, tls_profile)?),
         (Some(other), _) => {
             return Err(ConfigError(format!(
                 "storage.objects: {other:?} is not \"local\" or \"s3\""
@@ -1575,7 +1587,7 @@ fn check_host(host: &str) -> Result<(), String> {
 }
 
 /// `[export.s3]` checked as `[storage.s3]` is, but for its bucket.
-fn export_s3(raw: RawExportS3) -> Result<ExportS3, ConfigError> {
+fn export_s3(raw: RawExportS3, tls_profile: crate::tls::Profile) -> Result<ExportS3, ConfigError> {
     check_service(
         "export.s3",
         raw.endpoint.as_deref(),
@@ -1593,6 +1605,7 @@ fn export_s3(raw: RawExportS3) -> Result<ExportS3, ConfigError> {
         allow_http: raw.allow_http,
         ca_file: raw.ca_file,
         timeout: seconds("export.s3.timeout", raw.timeout, S3_TIMEOUT)?,
+        tls_profile,
     })
 }
 
@@ -1639,7 +1652,7 @@ fn check_service(
     }
 }
 
-fn s3_settings(raw: RawS3) -> Result<S3Settings, ConfigError> {
+fn s3_settings(raw: RawS3, tls_profile: crate::tls::Profile) -> Result<S3Settings, ConfigError> {
     if raw.bucket.is_empty() {
         return Err(ConfigError("storage.s3.bucket is empty".to_owned()));
     }
@@ -1670,6 +1683,7 @@ fn s3_settings(raw: RawS3) -> Result<S3Settings, ConfigError> {
         ca_file: raw.ca_file,
         allow_versioning: raw.allow_versioning,
         timeout: seconds("storage.s3.timeout", raw.timeout, S3_TIMEOUT)?,
+        tls_profile,
     })
 }
 
@@ -2470,6 +2484,7 @@ lock_timeout = 20
                         ca_file: Some("/etc/vcon-server/s3-ca.pem".into()),
                         allow_versioning: true,
                         timeout: Duration::from_secs(60),
+                        tls_profile: crate::tls::Profile::Hybrid,
                     }),
                     parquet: Some(ParquetSettings {
                         pack_interval: Duration::from_secs(600),
@@ -2487,6 +2502,7 @@ lock_timeout = 20
                         allow_http: true,
                         ca_file: Some("/etc/vcon-server/export-ca.pem".into()),
                         timeout: Duration::from_secs(120),
+                        tls_profile: crate::tls::Profile::Hybrid,
                     }),
                 },
                 catalog: CatalogStore::Postgres(Box::new(PostgresSettings {
@@ -5049,6 +5065,7 @@ key = "/etc/vcon-server/key.pem"
                 ca_file: None,
                 allow_versioning: false,
                 timeout: Duration::from_secs(30),
+                tls_profile: crate::tls::Profile::Hybrid,
             },
             "only region and bucket are required"
         );
@@ -5076,6 +5093,7 @@ key = "/etc/vcon-server/key.pem"
                 allow_http: false,
                 ca_file: None,
                 timeout: S3_TIMEOUT,
+                tls_profile: crate::tls::Profile::Hybrid,
             }),
             "only region is required"
         );

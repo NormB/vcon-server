@@ -72,7 +72,9 @@ each stolen part gives.
 - **Separation:** each tenant's data is sealed under its own keys, and a
   sealed body moved to another tenant, uuid or version does not open.
 - **Economy of mechanism:** one cryptographic library (AWS-LC, through
-  `aws-lc-rs`) for the server's own cryptography and for TLS, and one
+  `aws-lc-rs`; in a build with the cargo feature `openssl`, the system's
+  OpenSSL) for the server's own cryptography and for TLS, called from one
+  place in the source, and one
   construction for every encryption the server does itself (AES-256-GCM
   with a random nonce and the context bound in). The exceptions are
   SQLCipher, which encrypts the catalogs with the OpenSSL the build

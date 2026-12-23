@@ -77,6 +77,7 @@ below open each page's source in the repository.
 
 - [Security policy](../SECURITY.md): reporting a vulnerability, the response, supported versions, scope, the post-quantum key exchange, verifying a release, and disclosure.
 - [Security](../website/content/docs/security.md): The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal.
+- [Cryptography](../website/content/docs/cryptography.md): Every use of cryptography in vcon-server: the algorithm, the standard that approves it, and the library that runs it. How to build the server on the system's OpenSSL in place of AWS-LC, how to see which library a binary has, and what may be said about FIPS.
 - [Use keys and scopes](../website/content/docs/keys-and-scopes.md): Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown.
 - [Assurance case](../website/content/docs/assurance-case.md): Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered.
 - [Security reviews](../website/content/docs/security-review.md): The security reviews made of vcon-server, each with its date, what was reviewed, how it was tested, what it found and the pull requests that fixed it, and the checks that review every change.

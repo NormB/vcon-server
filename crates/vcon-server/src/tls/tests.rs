@@ -128,17 +128,22 @@ fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
 
 /// The lines of `crates/` that name another provider, outside the `tls`
 /// module (`src/tls.rs` and `src/tls/`), which is the one source, and the
-/// profiles of `vcon-client`, which does not depend on this crate: a
+/// cryptographic libraries' own files (`src/crypto/`), which it is made of,
+/// and the profiles of `vcon-client`, which does not depend on this crate: a
 /// test there holds them equal to these.
 fn other_providers(crates: &std::path::Path) -> Vec<String> {
     let tls = crates.join("vcon-server/src/tls");
+    let libraries = crates.join("vcon-server/src/crypto");
     let tls_rs = crates.join("vcon-server/src/tls.rs");
     let client = crates.join("vcon-client/src/tls.rs");
     let mut files = Vec::new();
     rust_files(crates, &mut files);
     let mut found = Vec::new();
     for file in files {
-        if file == tls_rs || file == client || file.starts_with(&tls) {
+        if [&tls_rs, &client].contains(&&file)
+            || file.starts_with(&tls)
+            || file.starts_with(&libraries)
+        {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&file) else {

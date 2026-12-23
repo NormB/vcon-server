@@ -365,8 +365,8 @@ doc tests, so `cargo test --doc` runs those.
 [Parquet storage](https://vcon-server.com/docs/parquet-storage/), which packs
 those objects into Parquet files in the same bucket, are in the release
 binaries and in `cargo install`. Both need the `s3` cargo feature, which is
-on by default; `cargo build --release -p vcon-server --no-default-features`
-leaves it out.
+on by default; `cargo build --release -p vcon-server --no-default-features
+--features aws-lc` leaves it out.
 
 The [terminal UI](https://vcon-server.com/docs/tui/) is in the release
 binaries and in `cargo install` too: the `tui` cargo feature is on by

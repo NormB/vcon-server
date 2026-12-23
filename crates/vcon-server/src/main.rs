@@ -593,6 +593,9 @@ fn parse() -> (Command, Option<Chosen>) {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let mut root = Cli::command();
+    if args.iter().any(|arg| arg == "--version") {
+        root = root.long_version(vcon_server::crypto::version_text());
+    }
     let matches = match root.try_get_matches_from_mut(std::env::args_os()) {
         Ok(matches) => matches,
         Err(e) => {
@@ -661,6 +664,9 @@ fn parse() -> (Command, Option<Chosen>) {
 fn run() -> ExitCode {
     // Parsing touches no secret, and `--help` must work anywhere.
     let (command, file) = parse();
+    if let Err(why) = vcon_server::crypto::initialize() {
+        return fail(why);
+    }
     // `audit verify --log` reads files that hold no key, token or vCon
     // content, so an auditor runs it anywhere, with no memory lock allowed.
     let Some(file) = file else {

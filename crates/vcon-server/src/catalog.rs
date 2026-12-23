@@ -439,25 +439,9 @@ pub const PAGE_CACHE_SLOTS: usize = 256;
 /// The catalogs' page: SQLCipher's default page size, which they keep.
 const CATALOG_PAGE: usize = 4096;
 
-// libcrypto, which SQLCipher links; openssl-sys binds neither of these.
-unsafe extern "C" {
-    fn OPENSSL_init_crypto(opts: u64, settings: *const std::ffi::c_void) -> c_int;
-}
-const OPENSSL_INIT_NO_LOAD_CONFIG: u64 = 0x80;
-
-/// Keeps the host's OpenSSL configuration out of this process: OpenSSL
-/// otherwise reads `openssl.cnf`, or the file `OPENSSL_CONF` names, at its
-/// first use, and loads the providers it lists. Before every use of
-/// SQLCipher, since OpenSSL decides this once; after the first it only
-/// reads a flag. Whether it worked.
-fn ignore_openssl_config() -> bool {
-    // SAFETY: OpenSSL takes a null `settings`, and the call from any thread.
-    unsafe { OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, std::ptr::null()) == 1 }
-}
-
 /// Opens a connection to the SQLite file at `path`.
 fn connect(path: &Path) -> Result<Connection, CatalogError> {
-    if !ignore_openssl_config() {
+    if !crate::crypto::ignore_openssl_config() {
         return Err(CatalogError::Io(std::io::Error::other(
             "OpenSSL could not be set up",
         )));
@@ -488,7 +472,7 @@ fn connect(path: &Path) -> Result<Connection, CatalogError> {
 pub fn initialize() -> Result<(), i32> {
     static DONE: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
     *DONE.get_or_init(|| {
-        if !ignore_openssl_config() {
+        if !crate::crypto::ignore_openssl_config() {
             return Err(rusqlite::ffi::SQLITE_ERROR);
         }
         let mut header: std::ffi::c_int = 0;
@@ -536,12 +520,14 @@ pub fn initialize() -> Result<(), i32> {
 }
 
 /// The OpenSSL this build encrypts catalogs with, as the library names
-/// itself: `OpenSSL <version> <date>`.
+/// itself: `OpenSSL <version> <date>`. With the cargo feature `aws-lc` it is
+/// compiled in; with `openssl` it is the system's, which everything else
+/// uses too.
 ///
 /// # Errors
 ///
 /// SQLite's error, or [`CatalogError::Io`] when no key can be made.
-pub(crate) fn openssl() -> Result<String, CatalogError> {
+pub fn openssl() -> Result<String, CatalogError> {
     let conn = connect(Path::new(":memory:"))?;
     conn.pragma_update(None, "cipher_log_level", "NONE")?;
     // SQLCipher names its provider only on a database that has a key.
@@ -1290,6 +1276,18 @@ pub(crate) mod tests {
             }
         }
 
+        /// SQLCipher uses the library that everything else uses.
+        #[cfg(feature = "openssl")]
+        #[test]
+        fn the_linked_openssl_is_the_system_s() {
+            assert_eq!(
+                super::super::openssl().expect("the provider names itself"),
+                crate::crypto::library(),
+                "one library in the process"
+            );
+        }
+
+        #[cfg(feature = "aws-lc")]
         #[test]
         fn the_linked_openssl_is_the_one_the_lockfile_names() {
             // scripts/check_bundled_openssl.py judges the lockfile, so a

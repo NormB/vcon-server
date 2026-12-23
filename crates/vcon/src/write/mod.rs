@@ -78,7 +78,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
-#[cfg(feature = "aws-lc")]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 pub(crate) mod algorithms;
 mod emit;
 mod jose;
@@ -86,7 +86,7 @@ mod jose;
 pub(crate) mod redaction;
 
 use crate::crypto::{Hash, hash};
-#[cfg(feature = "aws-lc")]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 pub use algorithms::{A256CbcHs512, Rs256, RsaOaep};
 use emit::{Node, Obj};
 pub use jose::{

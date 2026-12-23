@@ -1629,6 +1629,45 @@ jobs:
       - name: Check the conformance vectors' signatures and encryption with jwcrypto
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
 
+  openssl:
+    # The server on the system's OpenSSL in place of AWS-LC (the cargo
+    # feature openssl), on Debian 13, whose OpenSSL is 3.5: its lint, every
+    # test but the ones that need a service, and data written by each of the
+    # two builds and read by the other. Tier 2: a build of its own of every
+    # dependency, for a feature no release binary carries.
+    name: server on OpenSSL (Debian 13)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    container:
+      # Debian 13 with its OpenSSL, the headers and rustup: 3.5.10 in the
+      # image of 2026-12-22.
+      image: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+      # As the runner's own user, whose the checkout is: git reads it, and
+      # tests that a file's mode refuses hold. The server locks all its
+      # memory before it reads a key.
+      options: --user 1001 --ulimit memlock=-1:-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-nextest
+        uses: ./.github/actions/nextest
+      - name: Lint, the libraries in the build, and data read across both builds
+        timeout-minutes: 45
+        run: bash scripts/check-openssl.sh
+      - name: Tests of the server
+        timeout-minutes: 45
+        run: >-
+          scripts/nextest.sh run -p vcon-server --locked --no-default-features
+          --features openssl,s3,tui,postgres,fleet --no-fail-fast
+      - name: Tests of the library
+        timeout-minutes: 15
+        run: scripts/nextest.sh run -p vcon --locked --features openssl --no-fail-fast
+
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every tier-1 job above, so the how-to scenarios, whose check
   # names change with their matrix and which start only after docs-binary,
@@ -1658,7 +1697,7 @@ jobs:
   ci-extended-success:
     name: CI extended success
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks]
+    needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks, openssl]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

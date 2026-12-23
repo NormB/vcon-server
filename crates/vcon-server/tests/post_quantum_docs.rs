@@ -10,11 +10,8 @@
 //!   that exists and the way that file gets its key exchange. A row that says
 //!   `tls::provider()` names a file whose code outside its test module calls
 //!   `tls::provider()`, `tls::install_default(` (with a TLS profile) or a
-//!   profile's `.server_config(` or `.client_builder(`; a row that says the AWS
-//!   SDK names the manifest that turns on the SDK's AWS-LC client; a row that
-//!   says aws-config's default HTTPS client names the manifest whose
-//!   aws-config line turns that client on, and names SSO only when that line
-//!   also turns on aws-config's `sso` feature;
+//!   profile's `.server_config(` or `.client_builder(`; no
+//!   connection gets its key exchange another way;
 //! - every source file outside `src/tls` whose code outside its test module
 //!   makes one of those calls is named by a `tls::provider()` row, so a new
 //!   connection cannot be left off the page, and a row cannot claim the
@@ -50,20 +47,6 @@ const PROVIDER_CALLS: [&str; 5] = [
 ];
 /// What a row's last cell says for a connection built on the provider.
 const PROVIDER_MARK: &str = "`tls::provider()`";
-/// What a row's last cell says for the S3 client, and what its manifest
-/// must hold for that to be true.
-const SDK_MARK: &str = "AWS SDK";
-const SDK_FEATURE: &str = "features = [\"rustls-aws-lc\"]";
-/// What a row's last cell says for the AWS credential chain's own HTTPS
-/// client, and what the manifest's `aws-config` line must hold for that to
-/// be true: aws-config's default HTTPS client is AWS-LC through rustls.
-const CREDENTIALS_MARK: &str = "aws-config's default HTTPS client";
-const CREDENTIALS_FEATURE: &str = "\"default-https-client\"";
-
-/// The aws-config feature that builds its SSO credential provider. Without
-/// it a profile that uses SSO fails, so the credentials row cannot name SSO.
-const SSO_FEATURE: &str = "\"sso\"";
-
 /// The text under the `## {heading}` line, up to the next `## ` heading.
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let start_line = format!("## {heading}\n");
@@ -312,34 +295,9 @@ fn table_findings(
                     row.connection, row.file
                 ));
             }
-        } else if row.key_exchange.contains(CREDENTIALS_MARK) {
-            let aws_config = text
-                .lines()
-                .find(|line| line.trim_start().starts_with("aws-config "));
-            if !aws_config.is_some_and(|line| line.contains(CREDENTIALS_FEATURE)) {
-                found.push(format!(
-                    "{}: {} has no aws-config line with {CREDENTIALS_FEATURE}",
-                    row.connection, row.file
-                ));
-            }
-            if row.connection.contains("SSO")
-                && !aws_config.is_some_and(|line| line.contains(SSO_FEATURE))
-            {
-                found.push(format!(
-                    "{}: {} has no aws-config line with {SSO_FEATURE}, so the row cannot name SSO",
-                    row.connection, row.file
-                ));
-            }
-        } else if row.key_exchange.contains(SDK_MARK) {
-            if !text.contains(SDK_FEATURE) {
-                found.push(format!(
-                    "{}: {} does not turn on the SDK's AWS-LC client ({SDK_FEATURE})",
-                    row.connection, row.file
-                ));
-            }
         } else {
             found.push(format!(
-                "{}: the row says neither {PROVIDER_MARK} nor {SDK_MARK}",
+                "{}: the row does not say {PROVIDER_MARK}",
                 row.connection
             ));
         }
@@ -601,11 +559,6 @@ fn files(path: &str) -> Option<String> {
     match path {
         "a.rs" => Some(USES.to_owned()),
         "t.rs" => Some(TEST_ONLY.to_owned()),
-        "Cargo.toml" => Some(format!(
-            "x = {{ {SDK_FEATURE} }}\naws-config = {{ features = [{CREDENTIALS_FEATURE}] }}\n"
-        )),
-        "Other.toml" => Some(format!("x = {{ features = [{CREDENTIALS_FEATURE}] }}\n")),
-        "Plain.toml" => Some("x = 1\n".to_owned()),
         _ => None,
     }
 }
@@ -616,10 +569,7 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn a_table_that_matches_the_code_passes() {
-    let text = page(&[
-        "| Listener | server | `a.rs` | `tls::provider()`: X25519MLKEM768 first |",
-        "| S3 | client | `Cargo.toml` | the AWS SDK's AWS-LC client |",
-    ]);
+    let text = page(&["| Listener | server | `a.rs` | `tls::provider()`: X25519MLKEM768 first |"]);
     assert_eq!(
         table_findings(&text, &files, &set(&["a.rs"])),
         Vec::<String>::new(),
@@ -660,65 +610,11 @@ fn a_row_naming_a_missing_file_is_named() {
 }
 
 #[test]
-fn an_sdk_row_needs_the_sdk_feature() {
-    let text = page(&["| S3 | client | `Plain.toml` | the AWS SDK's AWS-LC client |"]);
-    assert_eq!(
-        table_findings(&text, &files, &set(&[])),
-        [
-            "S3: Plain.toml does not turn on the SDK's AWS-LC client (features = [\"rustls-aws-lc\"])"
-        ],
-        "the manifest lacks the feature"
-    );
-}
-
-#[test]
-fn a_credentials_row_passes_when_aws_config_has_the_default_client() {
-    let text = page(&[
-        "| Credentials | client | `Cargo.toml` | aws-config's default HTTPS client: X25519MLKEM768 first |",
-    ]);
-    assert_eq!(
-        table_findings(&text, &files, &set(&[])),
-        Vec::<String>::new(),
-        "the aws-config line turns the default client on"
-    );
-}
-
-#[test]
-fn a_credentials_row_needs_the_feature_on_the_aws_config_line() {
-    for manifest in ["Plain.toml", "Other.toml"] {
-        let text = page(&[&format!(
-            "| Credentials | client | `{manifest}` | aws-config's default HTTPS client |"
-        )]);
-        assert_eq!(
-            table_findings(&text, &files, &set(&[])),
-            [format!(
-                "Credentials: {manifest} has no aws-config line with \"default-https-client\""
-            )],
-            "{manifest}: the feature on another crate's line does not count"
-        );
-    }
-}
-
-#[test]
-fn a_credentials_row_naming_sso_needs_the_sso_feature() {
-    let text = page(&[
-        "| Credentials (STS, SSO) | client | `Cargo.toml` | aws-config's default HTTPS client |",
-    ]);
-    assert_eq!(
-        table_findings(&text, &files, &set(&[])),
-        [
-            "Credentials (STS, SSO): Cargo.toml has no aws-config line with \"sso\", so the row cannot name SSO"
-        ],
-        "aws-config without its sso feature has no SSO provider"
-    );
-}
-
-#[test]
-fn a_row_with_neither_mark_is_named() {
+fn a_row_without_the_mark_is_named() {
     let text = page(&["| Other | client | `a.rs` | classical only |"]);
     assert_eq!(
         table_findings(&text, &files, &set(&[])),
-        ["Other: the row says neither `tls::provider()` nor AWS SDK"],
+        ["Other: the row does not say `tls::provider()`"],
         "a row must say how it gets its key exchange"
     );
 }

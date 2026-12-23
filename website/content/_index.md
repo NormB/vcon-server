@@ -55,7 +55,7 @@ howto_intro = "Each guide gives every command and what it prints, and CI runs ea
 [[extra.start]]
 title = "Install"
 body = "Download a signed release for Linux on x86_64 or aarch64 and check it, or build it with cargo."
-code = "vcon-server --version"
+code = "vcon-server -V"
 link = "@/docs/install.md"
 link_text = "Install"
 
@@ -208,7 +208,7 @@ note = "The archive holds vcon-server, its README and the two license files."
 title = "Install it"
 code = """
 sudo install -m 0755 "${ARCHIVE%.tar.gz}/vcon-server" /usr/local/bin/vcon-server
-vcon-server --version"""
+vcon-server -V"""
 note = "It prints vcon-server and its version. The install page also checks the archive's build provenance with gh attestation verify."
 
 [[extra.install]]

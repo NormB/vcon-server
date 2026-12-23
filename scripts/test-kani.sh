@@ -122,7 +122,7 @@ if FAKE_COUNT=1 fake bash "$here/kani.sh" prove vcon > /dev/null 2> "$work/err";
 else bad "prove passes when Kani verified every proof of the package"; fi
 fresh
 if FAKE_COUNT=2 fake bash "$here/kani.sh" prove vcon-server > /dev/null 2> "$work/err"; then
-  grep -qx -- "kani -p vcon-server --no-default-features -Z stubbing -Z unstable-options --harness-timeout 10m --output-format terse" "$work/args" \
+  grep -qx -- "kani -p vcon-server --no-default-features --features aws-lc -Z stubbing -Z unstable-options --harness-timeout 10m --output-format terse" "$work/args" \
     && ok || { cp "$work/args" "$work/err"; bad "prove vcon-server leaves out the default features and allows stubbing"; }
 else bad "prove passes for vcon-server's two proofs"; fi
 fresh

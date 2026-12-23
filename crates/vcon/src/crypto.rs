@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 
 //! The one place of the crate that calls a cryptographic library. With the
-//! feature `aws-lc` everything here is AWS-LC's; without it there are the
-//! hashes alone, from the crate `sha2`. SHA-1, which names a vCon's uuid
-//! and protects nothing, is not here (`write/mod.rs`).
+//! feature `aws-lc` everything here is AWS-LC's, and with `openssl` the
+//! system's OpenSSL's; without either there are the hashes alone, from the
+//! crate `sha2`. SHA-1, which names a vCon's uuid and protects nothing, is
+//! not here (`write/mod.rs`).
 //!
 //! The backend of a library is a module with these items:
 //!
@@ -34,16 +35,23 @@
 //! CBC is with PKCS #7 padding and a key of 32 bytes. `wrap` is RSAES-OAEP
 //! with SHA-1, the JWE `alg` `RSA-OAEP`.
 
+#[cfg(all(feature = "aws-lc", feature = "openssl"))]
+compile_error!("vcon uses one cryptographic library: the features aws-lc and openssl are both on");
+
 #[cfg(feature = "aws-lc")]
 #[path = "crypto/aws_lc.rs"]
 mod backend;
 
-#[cfg(not(feature = "aws-lc"))]
+#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+#[path = "crypto/openssl.rs"]
+mod backend;
+
+#[cfg(not(any(feature = "aws-lc", feature = "openssl")))]
 #[path = "crypto/hashes.rs"]
 mod backend;
 
 pub(crate) use backend::hash;
-#[cfg(feature = "aws-lc")]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 pub(crate) use backend::{
     RsaPrivate, RsaPublic, RsaSigner, cbc_decrypt, cbc_encrypt, hmac_sha512, random, same,
 };
@@ -57,7 +65,7 @@ pub(crate) enum Hash {
 }
 
 /// The hash of RSAES-OAEP, also in its MGF1.
-#[cfg(feature = "aws-lc")]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Oaep {
     Sha1,
@@ -65,6 +73,6 @@ pub(crate) enum Oaep {
 }
 
 /// The library failed or refused, and does not say why.
-#[cfg(feature = "aws-lc")]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Failed;

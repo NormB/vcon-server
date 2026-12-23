@@ -61,6 +61,10 @@ const COMMIT: Option<&str> = option_env!("VCON_SERVER_COMMIT");
 /// the inventory can act on.
 fn features() -> Vec<&'static str> {
     let mut on = Vec::new();
+    // The cryptographic library, when it is not the default one.
+    if cfg!(feature = "openssl") {
+        on.push("openssl");
+    }
     if cfg!(feature = "s3") {
         on.push("s3");
     }

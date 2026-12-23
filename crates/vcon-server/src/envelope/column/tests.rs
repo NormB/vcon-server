@@ -531,9 +531,11 @@ fn an_empty_row_key_is_a_place_of_its_own() {
     assert_damaged(open_column(&keys(), &CTX, &blob), "another row key");
 }
 
+/// Row keys are ids and MACs of 32 bytes at most. The key derivation takes
+/// far longer ones; OpenSSL's takes 32 KiB of info, and AWS-LC's any length.
 #[test]
-fn a_row_key_of_a_megabyte_seals_and_opens() {
-    let row = vec![0x5a; 1 << 20];
+fn a_row_key_of_16_kib_seals_and_opens() {
+    let row = vec![0x5a; 16 << 10];
     let ctx = ColumnContext { row: &row, ..CTX };
     let blob = seal_column(&keys(), &ctx, b"v").expect("seals");
     assert_eq!(

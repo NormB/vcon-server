@@ -874,8 +874,10 @@ fn refuses_a_short_ml_kem_1024_share() {
     assert_eq!(refused.who, "server", "{}", refused.text);
     // The group is the profile's: the refusal is of the share itself.
     let error = refused.error.expect("a TLS error");
+    // The provider on OpenSSL passes on OpenSSL's own words.
     assert!(
-        matches!(error, rustls::Error::PeerMisbehaved(_)),
+        matches!(error, rustls::Error::PeerMisbehaved(_))
+            || (cfg!(feature = "openssl") && matches!(error, rustls::Error::General(_))),
         "a malformed share, not a group the listener lacks: {error:?}"
     );
 }
@@ -1117,26 +1119,6 @@ fn refuses_an_s3_export_and_points_at_a_directory() {
     assert!(
         why.contains("keep the objects in the data directory"),
         "the storage's way out: {why}"
-    );
-}
-
-/// What the S3 client and aws-config's default HTTPS client are built on
-/// (aws-smithy-runtime's `default_https_client` and aws-smithy-http-client's
-/// `CryptoMode::AwsLc` both take rustls's AWS-LC default) cannot meet the
-/// profile: it has no ML-KEM-1024. That is why both are refused, not held.
-#[test]
-fn edge_the_aws_sdk_provider_cannot_meet_cnsa2() {
-    let sdk = aws_lc_rs::default_provider();
-    assert!(
-        !sdk.kx_groups
-            .iter()
-            .any(|g| g.name() == NamedGroup::MLKEM1024),
-        "the AWS SDK's provider offers no ML-KEM-1024"
-    );
-    assert_ne!(
-        Profile::of(&sdk),
-        Some(Profile::Cnsa2),
-        "the AWS SDK's provider is not the cnsa2 provider"
     );
 }
 

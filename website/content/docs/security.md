@@ -43,7 +43,10 @@ master key (32-byte file, never stored by the server)
   [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
   rows of the database instead, whose sensitive columns are sealed or kept
   as an HMAC.
-- The server's own encryption, key derivation, HMACs, hashes and
+- [Cryptography](@/docs/cryptography.md) lists each use with its standard,
+  and how to build the server on the system's OpenSSL instead. In the
+  release binaries, the server's own encryption, key derivation, HMACs,
+  hashes and
   checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
   rustls with AWS-LC as its provider. AWS-LC also makes the random nonce of
   each sealed value, inside the call that encrypts. Other code computes the

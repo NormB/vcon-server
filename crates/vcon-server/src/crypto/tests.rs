@@ -114,6 +114,26 @@ fn sealing_makes_a_new_nonce_and_opening_needs_it() {
     }
 }
 
+/// What does not open leaves no plaintext in the caller's buffer.
+#[test]
+fn a_refused_text_is_not_left_in_the_buffer() {
+    let key = [7; 32];
+    let plain = [0x5a; 4096];
+    let mut sealed = plain.to_vec();
+    let (nonce, mut tag) = super::seal(&key, b"ad", &mut sealed);
+    tag[0] ^= 1;
+    sealed.extend(tag);
+    assert_eq!(
+        super::open(&key, &nonce, b"ad", &mut sealed),
+        Err(Refused),
+        "the tag is changed"
+    );
+    assert!(
+        !sealed.windows(16).any(|w| w == &plain[..16]),
+        "a run of the plaintext is in the buffer"
+    );
+}
+
 /// RFC 8032, section 7.1, test 2.
 #[test]
 fn ed25519_matches_rfc_8032() {
