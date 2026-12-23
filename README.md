@@ -52,15 +52,17 @@ the work planned before release 1.0.
 
 - The PostgreSQL catalog is a preview: read
   [its limits](https://vcon-server.com/docs/postgres-catalog/#the-limits-of-the-preview).
-- No KMS or HSM: the master key is a file on the server's host
-  ([keys in a KMS or an HSM](https://vcon-server.com/docs/production-checklist/#keys-kept-in-a-kms-or-an-hsm)).
+- No HSM and no cloud KMS: the root key is held by a file on the server's
+  host or, with the catalogs in the data directory, by
+  [the transit engine of OpenBao or HashiCorp Vault](https://vcon-server.com/docs/openbao-transit/)
+  ([what is left](https://vcon-server.com/docs/production-checklist/#keys-kept-in-a-kms-or-an-hsm)).
 - No sign-in: [users, memberships and sessions](https://vcon-server.com/docs/session-origin/)
   are set up, but no request is allowed by one yet; a request is allowed
   only by an API key.
 - One server per data directory; several servers only on the PostgreSQL
   preview ([several servers](https://vcon-server.com/docs/production-checklist/#several-servers-on-one-postgresql-database)).
-- Scale is published to 100,000 vCons on one 4-CPU machine, the server
-  and the harness together
+- Scale is published to 100,000 vCons on a GitHub-hosted runner with 4
+  virtual CPUs, the server and the harness together
   ([scale numbers](https://vcon-server.com/docs/scale/)).
 
 The documentation is at [vcon-server.com](https://vcon-server.com/docs/).
@@ -409,8 +411,8 @@ that CI's scan job runs (`scripts/check_hook_steps.py`,
 `scripts/check_runner_images.py`, `scripts/check_changelog.py`,
 `scripts/check_test_runner.py`, `scripts/ci_success.py check`,
 `scripts/clippy_features.py check`, `scripts/check_dependabot.py --walk`,
-`scripts/check_test_names.py --walk`, `scripts/check_glibc.py --docs .` and
-`scripts/release_list.py check`) and the
+`scripts/check_test_names.py --walk`, `scripts/check_bundled_openssl.py`,
+`scripts/check_glibc.py --docs .` and `scripts/release_list.py check`) and the
 how-to runner's own tests, which read the how-to pages
 (`scripts/test_docs_test.py`), and runs `scripts/rustfmt.sh --check`,
 `scripts/check_style.py --walk`, the rules of the how-to pages

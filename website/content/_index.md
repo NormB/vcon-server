@@ -281,15 +281,17 @@ summary = "Every how-to guide, with the install and getting-started pages."
 >
 > - The PostgreSQL catalog is a preview: read
 >   [its limits](@/docs/postgres-catalog.md#the-limits-of-the-preview).
-> - No KMS or HSM: the master key is a file on the server's host
->   ([keys in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
+> - No HSM and no cloud KMS: the root key is held by a file on the server's
+>   host or, with the catalogs in the data directory, by
+>   [the transit engine of OpenBao or HashiCorp Vault](@/docs/openbao-transit.md)
+>   ([what is left](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm)).
 > - No sign-in: [users, memberships and sessions](@/docs/session-origin.md)
 >   are set up, but no request is allowed by one yet; a request is allowed
 >   only by an API key.
 > - One server per data directory; several servers only on the PostgreSQL
 >   preview ([several servers](@/docs/production-checklist.md#several-servers-on-one-postgresql-database)).
-> - Scale is published to 100,000 vCons on one 4-CPU machine, the server
->   and the harness together
+> - Scale is published to 100,000 vCons on a GitHub-hosted runner with 4
+>   virtual CPUs, the server and the harness together
 >   ([scale numbers](@/docs/scale.md)).
 
 ## What it is for

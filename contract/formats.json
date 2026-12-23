@@ -326,6 +326,15 @@
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
       "postgres": "22"
+    },
+    "0.6.4": {
+      "catalog": "17",
+      "envelope": "1",
+      "export-columns": "1",
+      "export-manifest": "1",
+      "key-wrap": "1",
+      "parquet-storage": "vcon-server.parquet-storage/1",
+      "postgres": "22"
     }
   }
 }

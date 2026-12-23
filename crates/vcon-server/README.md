@@ -52,8 +52,9 @@ signed build provenance, are on the
 
 ## Run it
 
-The server needs a master key (a file of 32 random bytes), a TLS certificate
-and its key, and one TOML configuration file:
+The server needs a master key (a file of 32 random bytes, or a key in
+[the transit engine of OpenBao or HashiCorp Vault](https://vcon-server.com/docs/openbao-transit/)),
+a TLS certificate and its key, and one TOML configuration file:
 
 ```toml
 listen = "0.0.0.0:8443"

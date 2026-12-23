@@ -47,9 +47,10 @@ release 1.0, the first stable release.
     key rotation drill. CI tests the first five against a local service,
     and Google Cloud KMS, which has no local service, against recorded
     responses.
-  - Status: the interface for wrapping keys is built, with the key file as
-    its one backend, and the library can put a key backend at the root;
-    no key backend ships yet. [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
+  - Status: the interface for wrapping keys is built, and since 0.6.2 the
+    root key can be held by the transit engine of OpenBao or HashiCorp Vault
+    ([how to](@/docs/openbao-transit.md)), which CI tests against a local
+    service. The other backends are not built. [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
     an item of the 1.0 checklist, tracks the rest.
 - **April 2027: a conformance suite for the vCon core draft.**
   - Work: a test for each MUST and SHOULD of the core draft, published for

@@ -1803,6 +1803,17 @@ impl LocalObjects {
         Some(self.dir.join(&name[..2]))
     }
 
+    /// The file `name`'s object is written as. One allocation: every read
+    /// makes this path.
+    fn file(&self, name: &str) -> PathBuf {
+        let dir = self.dir.as_os_str().len();
+        let mut file = PathBuf::with_capacity(dir + name.len() + "/ab/".len());
+        file.push(&self.dir);
+        file.push(&name[..2]);
+        file.push(name);
+        file
+    }
+
     /// Notes that `below` changed, for the next `sync`.
     fn note(&self, below: PathBuf) {
         self.changed
@@ -1917,7 +1928,7 @@ impl Objects for LocalObjects {
 
     fn get(&self, version: VersionId) -> Result<Vec<u8>, ObjectError> {
         let name = version.to_string();
-        match self.fs.read(&self.dir.join(&name[..2]).join(&name)) {
+        match self.fs.read(&self.file(&name)) {
             Err(e) if absent(&e) => self.fs.read(&self.dir.join(&name)).map_err(object_error),
             read => read.map_err(object_error),
         }

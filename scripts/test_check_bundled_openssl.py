@@ -94,6 +94,12 @@ class TheCheck(unittest.TestCase):
     def test_a_release_without_the_branch_s_fixes_is_refused(self):
         self.refused("OpenSSL 4.1.0 is older than 4.1.1", "400.1.0+4.1.0", "400.1.0+4.1.0")
 
+    def test_each_branch_of_the_tracked_table_is_read(self):
+        text = (check.REPO / check.TABLE).read_text(encoding="utf-8")
+        named = [line for line in text.splitlines() if line.startswith("[branches.")]
+        self.assertEqual(len(check.ROW.findall(text)), len(named), f"a branch is written otherwise: {named}")
+        self.assertTrue(named, "the table has branches")
+
     def test_patch_releases_compare_as_numbers(self):
         status, out = self.run_on("400.0.9+4.0.10", "400.0.9+4.0.10")
         self.assertEqual(status, 0, f"4.0.10 is newer than 4.0.4: {out}")

@@ -24,6 +24,9 @@ OpenSSL and of no other; release.yml checks each release binary so.
 
 What to do when it fails: website/content/docs/development.md, "The bundled
 OpenSSL". Tested by scripts/test_check_bundled_openssl.py.
+
+release.yml runs it in the image of the glibc floor, whose Python has no
+tomllib, so it reads both kinds of file by their lines.
 """
 
 import argparse
@@ -31,13 +34,18 @@ import datetime as dt
 import pathlib
 import re
 import sys
-import tomllib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TABLE = "scripts/openssl-branches.toml"
 LOCKFILES = ("Cargo.lock", "fuzz/Cargo.lock")
 WARN_DAYS = 60
 
+# A lockfile's entry, as cargo writes it.
+LOCKED = re.compile(r'^name = "openssl-src"\nversion = "([^"]+)"$', re.MULTILINE)
+# A branch of the table. One written otherwise is not read, so it is refused.
+ROW = re.compile(
+    r'^\[branches\."(\d+\.\d+)"\]\noldest = "(\d+\.\d+\.\d+)"\nsupported_until = (\d{4}-\d\d-\d\d)$', re.MULTILINE
+)
 # openssl-src's version: its own, then the OpenSSL release it holds.
 CRATE_VERSION = re.compile(r"^\d+\.\d+\.\d+\+(\d+\.\d+\.\d+)$")
 # What OpenSSL_version() returns, as the library holds it.
@@ -57,9 +65,8 @@ def locked(texts):
     lockfile's text by its path."""
     found = {}
     for path, text in texts.items():
-        for package in tomllib.loads(text).get("package", []):
-            if package["name"] == "openssl-src":
-                found.setdefault(package["version"], []).append(path)
+        for version in LOCKED.findall(text):
+            found.setdefault(version, []).append(path)
     if not found:
         raise Refused(f"no openssl-src in {' or '.join(texts)}: the bundled OpenSSL cannot be named")
     if len(found) > 1:
@@ -77,14 +84,16 @@ def bundled(crate):
 
 
 def judge(version, table, today):
-    """The line that names `version` and its branch's support."""
+    """The line that names `version` and its branch's support; `table` is
+    the table's text."""
     branch = version.rpartition(".")[0]
-    row = table["branches"].get(branch)
-    if row is None:
+    rows = {name: (oldest, until) for name, oldest, until in ROW.findall(table)}
+    if branch not in rows:
         raise Refused(f"OpenSSL {version}: branch {branch} is not in {TABLE}")
-    if as_tuple(version) < as_tuple(row["oldest"]):
-        raise Refused(f"OpenSSL {version} is older than {row['oldest']}, the oldest release of {branch} that {TABLE} allows")
-    until = row["supported_until"]
+    oldest, until = rows[branch]
+    if as_tuple(version) < as_tuple(oldest):
+        raise Refused(f"OpenSSL {version} is older than {oldest}, the oldest release of {branch} that {TABLE} allows")
+    until = dt.date.fromisoformat(until)
     left = (until - today).days
     if left <= WARN_DAYS:
         state = f"ended on {until}" if left < 0 else f"ends on {until}, {left} days from now"
@@ -110,7 +119,7 @@ def main(argv=None, today=None):
     try:
         crate = locked({name: (args.root / name).read_text(encoding="utf-8") for name in LOCKFILES})
         version = bundled(crate)
-        table = tomllib.loads((args.root / TABLE).read_text(encoding="utf-8"))
+        table = (args.root / TABLE).read_text(encoding="utf-8")
         line = judge(version, table, today)
         if args.binary and (problem := binary_problem(args.binary.read_bytes(), version)):
             raise Refused(f"{args.binary} {problem}")

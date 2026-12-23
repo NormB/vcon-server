@@ -10,6 +10,7 @@
 # oldest is the first release of the branch with every fix that has been
 # released for it (https://openssl-library.org/news/vulnerabilities/). Both
 # were read there on the date `read`; bring all three up to date together.
+# The script reads a branch by its three lines, in this order.
 read = 2026-12-22
 
 [branches."3.5"]

@@ -18,7 +18,7 @@
     "create.fsyncs": {
       "slack": 0.006,
       "tolerance": 0.0,
-      "value": 3.052
+      "value": 3.104
     },
     "create.instructions": {
       "tolerance": 0.011,
@@ -67,7 +67,7 @@
     },
     "read.allocations": {
       "tolerance": 0.005,
-      "value": 167.546
+      "value": 166.51
     },
     "read.fsyncs": {
       "slack": 0.006,
