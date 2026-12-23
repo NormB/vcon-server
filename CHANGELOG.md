@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-23
+
 ### Fixed
 
 - **`backup` left out `registry.key`, so backups under OpenBao or Vault
@@ -2857,7 +2859,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.5...HEAD
+[0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5
 [0.6.4]: https://github.com/NormB/vcon-server/releases/tag/v0.6.4
 [0.6.3]: https://github.com/NormB/vcon-server/releases/tag/v0.6.3
 [0.6.2]: https://github.com/NormB/vcon-server/releases/tag/v0.6.2
