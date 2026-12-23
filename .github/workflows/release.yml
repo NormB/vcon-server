@@ -22,6 +22,7 @@ on:
       - 'crates/*/Cargo.toml'
       - 'rust-toolchain.toml'
       - 'scripts/reproducible-build.sh'
+      - 'scripts/libvcon.sh'
       - 'scripts/release-build-env.sh'
       - '.github/images/release-build.Dockerfile'
       - '.github/images/smoke-*.Dockerfile'
@@ -156,6 +157,19 @@ jobs:
           cp "$BIN" LICENSE-MIT LICENSE-APACHE README.md "$stage/"
           "$stage/vcon-server" --version
           tar czf "dist/${stage}.tar.gz" "$stage"
+      # The C library, at its own version, in the same container: its
+      # archive goes the way of the server's.
+      - name: Build and package libvcon
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bash scripts/libvcon.sh tools
+          archive="$(bash scripts/libvcon.sh archive "$TARGET" dist | tail -1)"
+          tar xzf "$archive" -C "$RUNNER_TEMP"
+          lib="$RUNNER_TEMP/$(basename "$archive" .tar.gz)/lib/libvcon.so"
+          python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$lib"
+          python3 -I scripts/check_build_paths.py "$lib"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.target }}
@@ -197,10 +211,14 @@ jobs:
           mkdir -p second
           cp "$bin" second/vcon-server
           sha256sum second/vcon-server
+          git clone --quiet . "$RUNNER_TEMP/libvcon"
+          export CARGO_HOME="$RUNNER_TEMP/libvcon-cargo-home"
+          bash "$RUNNER_TEMP/libvcon/scripts/libvcon.sh" tools
+          bash "$RUNNER_TEMP/libvcon/scripts/libvcon.sh" archive "$TARGET" second
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rebuild-${{ matrix.target }}
-          path: second/vcon-server
+          path: second/
           if-no-files-found: error
           retention-days: 7
 
@@ -237,6 +255,9 @@ jobs:
             echo "== ${target}: archive $(sha256sum "first/${stage}.tar.gz" | cut -d' ' -f1)"
             bash scripts/reproducible-build.sh compare \
               "first/${stage}/vcon-server" "second/rebuild-${target}/vcon-server"
+            library="$(basename first/libvcon-*-"${target}".tar.gz)"
+            bash scripts/reproducible-build.sh compare \
+              "first/${library}" "second/rebuild-${target}/${library}"
           done
 
   # Each binary as a user runs it, on each distribution at or above the
@@ -323,23 +344,38 @@ jobs:
           tar xJf cyclonedx.tar.xz --strip-components=1 cargo-cyclonedx-x86_64-unknown-linux-gnu/cargo-cyclonedx
           ./cargo-cyclonedx cyclonedx --format json --spec-version 1.5 --override-filename sbom
           mv crates/vcon-server/sbom.json "dist/vcon-server-${VERSION}.cdx.json"
+          mv crates/vcon-capi/sbom.json dist/libvcon.cdx.json
           rm -f cargo-cyclonedx cyclonedx.tar.xz crates/*/sbom.json
+      - name: Make libvcon's Debian packages of its archives
+        run: |
+          set -euo pipefail
+          for archive in dist/libvcon-*.tar.gz; do
+            bash scripts/libvcon.sh deb "$archive" dist
+          done
       - name: Write the checksums
         working-directory: dist
-        run: sha256sum -- *.tar.gz *.cdx.json > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: sha256sum -- *.tar.gz *.deb *.cdx.json > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Attest build provenance
         id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/*.deb
             dist/*.cdx.json
             dist/SHA256SUMS.txt
       - name: Attest the SBOM to each archive
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: dist/vcon-server-*.tar.gz
           sbom-path: dist/vcon-server-${{ env.VERSION }}.cdx.json
+      - name: Attest libvcon's SBOM to its archives and packages
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/libvcon-*.tar.gz
+            dist/*.deb
+          sbom-path: dist/libvcon.cdx.json
       # The attestations are checked here, against a real archive, the way a
       # user checks them; and a changed copy of it must not verify.
       - name: Verify what was attested

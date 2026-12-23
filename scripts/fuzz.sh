@@ -39,7 +39,7 @@ for b in bins:
 
 extra_corpora() {
   case "$1" in
-    inspect | inspect_gzip) echo "$root/crates/vcon/tests/fixtures/ietf" ;;
+    inspect | inspect_gzip | capi_check) echo "$root/crates/vcon/tests/fixtures/ietf" ;;
   esac
 }
 

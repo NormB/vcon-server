@@ -1,0 +1,26 @@
+# How cbindgen makes assets/vcon.h of src/lib.rs (scripts/libvcon.sh header).
+language = "C"
+header = """/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* SPDX-FileCopyrightText: The vcon-server contributors */
+/*
+ * libvcon: check a vCon, and build one from a finished call.
+ * https://vcon-server.com/docs/libvcon/
+ *
+ * Made by cbindgen from crates/vcon-capi/src/lib.rs: change it there. */"""
+include_guard = "VCON_H"
+no_includes = true
+sys_includes = ["stddef.h", "stdint.h"]
+cpp_compat = true
+usize_is_size_t = true
+style = "type"
+documentation_style = "doxy"
+line_length = 80
+
+[export]
+item_types = ["constants", "structs", "functions"]
+
+[fn]
+sort_by = "None"
+
+[const]
+sort_by = "None"

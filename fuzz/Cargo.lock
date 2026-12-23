@@ -2404,6 +2404,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vcon-capi"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "time",
+ "vcon",
+]
+
+[[package]]
 name = "vcon-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -2419,6 +2428,7 @@ dependencies = [
  "tower",
  "uuid",
  "vcon",
+ "vcon-capi",
  "vcon-server",
 ]
 

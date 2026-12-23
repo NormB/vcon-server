@@ -58,7 +58,7 @@ These are facts about the project as it stands, not plans.
 
   | Place | Release job | What is there |
   |---|---|---|
-  | [GitHub Releases](https://github.com/NormB/vcon-server/releases) | `publish` | The archives, the checksums, their signature and the build provenance |
+  | [GitHub Releases](https://github.com/NormB/vcon-server/releases) | `publish` | The archives, the Debian packages of `libvcon`, the checksums, their signature and the build provenance |
   | [crates.io](https://crates.io/crates/vcon-server) | `crates-io` | The crates `vcon` and `vcon-server`, and `vcon-client` from its first release |
   | [vcon-server.com](https://vcon-server.com/) | `site` | The documentation, deployed to GitHub Pages |
 

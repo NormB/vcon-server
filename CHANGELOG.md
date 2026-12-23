@@ -22,6 +22,13 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `Rejection::slug` and `Rejection::title` give the problem type and
     the title that vcon-server answers with.
   - Docs: [The vcon library](https://vcon-server.com/docs/library/)
+- **`libvcon` checks and builds vCons from a C program.**
+  - Effect: A C library for programs such as a SIP proxy. It refuses in the
+    server's words, and a program that forks can use it.
+  - Do: Build and install it as its page says.
+  - Limit: Its own version is 0.1.0, and its interface may change. It sends
+    nothing, verifies no signature and does not write the SIP `Call-ID`.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
 
 ## [0.6.5] - 2026-12-23
 

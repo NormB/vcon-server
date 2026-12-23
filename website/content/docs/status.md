@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 75
+weight = 76
 
 [extra]
 group = "project"
@@ -36,6 +36,7 @@ directory under `clients/` needs a row.
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The client program and library, `vcon-client` | supported | `cli`, `crates/vcon-client` |
+| The C library, `libvcon` | supported | `capi`, `crates/vcon-capi` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |
@@ -818,6 +819,8 @@ release holds yet. Release 0.6.5 does not have these:
 - **The words of a refusal in the `vcon` library:** `Rejection::slug` and
   `Rejection::title` give the problem type and the title vcon-server answers
   with.
+- **The C library:** `libvcon` checks a vCon and builds one from a finished
+  call, for a program in C. See [libvcon for C](@/docs/libvcon.md).
 
 ## Being built
 

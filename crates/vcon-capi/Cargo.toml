@@ -1,0 +1,52 @@
+[package]
+name = "vcon-capi"
+description = "libvcon: a C library that checks a vCon by vcon-server's rules and builds one from a finished call."
+# The library's own version, not the workspace's: it sets the soname
+# (0.1.z gives libvcon.so.0.1), and a release of the server does not break
+# the ABI. In 0.y, y rises for a change that breaks the ABI, z for the rest.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+publish = false
+
+# The crate is a plain Rust library to cargo, so its tests and the fuzz
+# target link it. cargo-c makes libvcon.so and libvcon.a of it
+# (scripts/libvcon.sh), with the soname and vcon.pc.
+[features]
+# cargo-c builds the packages that have a feature of this name, with it on.
+capi = []
+
+[package.metadata.capi]
+min_version = "0.10.28"
+
+[package.metadata.capi.header]
+name = "vcon"
+subdirectory = false
+# The committed assets/vcon.h is installed. scripts/libvcon.sh header
+# compares it with the one cbindgen makes of src/lib.rs.
+generation = false
+
+[package.metadata.capi.pkg_config]
+name = "vcon"
+filename = "vcon"
+description = "Checks a vCon and builds one from a finished call"
+
+# No rustflags here: the library must keep panic = "unwind", or a bug in it
+# ends the program that called it.
+[package.metadata.capi.library]
+name = "vcon"
+
+[dependencies]
+serde_json = "1.0.154"
+time = "0.3.55"
+vcon = { path = "../vcon" }
+
+[dev-dependencies]
+proptest = "1.12.0"
+
+[lints]
+workspace = true

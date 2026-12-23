@@ -47,6 +47,7 @@ tokio = { version = "1.54.1", features = ["rt"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 uuid = "1.29.0"
 vcon = { path = "../crates/vcon" }
+vcon-capi = { path = "../crates/vcon-capi" }
 # The fuzz targets read no bucket, so the S3 client is left out; fleet
 # holds the reader of a server's inventory (fleet_inventory).
 vcon-server = { path = "../crates/vcon-server", default-features = false, features = ["fleet"] }
@@ -75,6 +76,13 @@ bench = false
 [[bin]]
 name = "inspect_encrypted"
 path = "fuzz_targets/inspect_encrypted.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capi_check"
+path = "fuzz_targets/capi_check.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,8 @@
+# What abidiff leaves out of a comparison of two releases of libvcon
+# (scripts/libvcon.sh abi). These structures begin with their size, so a
+# member added at the end breaks no caller; every other change of them does.
+[suppress_type]
+  name_regexp = ^(vcon_capi::)?vcon_(check_opts|call|error)$
+  type_kind = struct
+  has_size_change = yes
+  has_data_member_inserted_at = end

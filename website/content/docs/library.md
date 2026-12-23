@@ -11,7 +11,8 @@ group = "reference"
 It reads and checks a vCon: which of the three forms it is in (unsigned,
 signed or encrypted), whether it is gzipped, its uuid, and whether it needs
 extensions the caller does not support. Reading does no I/O and returns no
-bytes. The API may change in any release before 1.0.
+bytes. The API may change in any release before 1.0. A program in C uses it
+through [`libvcon`](@/docs/libvcon.md).
 
 This page describes vcon 0.6.5. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,

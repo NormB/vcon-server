@@ -1,0 +1,40 @@
+name: Install the pinned tools of libvcon
+description: >-
+  Puts the cargo-c and the cbindgen that scripts/libvcon.sh pins in
+  target/libvcon/bin, each through .github/actions/pinned-download (from the
+  actions cache when main has saved it, else from its release, its sha256
+  checked either way).
+
+# The versions and the hashes are in scripts/libvcon.sh and nowhere else:
+# `libvcon.sh pin` prints them for this CPU, and `libvcon.sh tools` checks
+# each file again with scripts/fetch-pinned.sh before it is used.
+runs:
+  using: composite
+  steps:
+    - name: Read cargo-c's pin
+      id: cargo-c
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/libvcon.sh" pin cargo-c >> "$GITHUB_OUTPUT"
+    - name: Get the pinned cargo-c
+      uses: ./.github/actions/pinned-download
+      with:
+        name: ${{ steps.cargo-c.outputs.name }}
+        version: ${{ steps.cargo-c.outputs.version }}
+        sha256: ${{ steps.cargo-c.outputs.sha256 }}
+        url: ${{ steps.cargo-c.outputs.url }}
+        file: ${{ steps.cargo-c.outputs.file }}
+    - name: Read cbindgen's pin
+      id: cbindgen
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/libvcon.sh" pin cbindgen >> "$GITHUB_OUTPUT"
+    - name: Get the pinned cbindgen
+      uses: ./.github/actions/pinned-download
+      with:
+        name: ${{ steps.cbindgen.outputs.name }}
+        version: ${{ steps.cbindgen.outputs.version }}
+        sha256: ${{ steps.cbindgen.outputs.sha256 }}
+        url: ${{ steps.cbindgen.outputs.url }}
+        file: ${{ steps.cbindgen.outputs.file }}
+    - name: Install both
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/libvcon.sh" tools "$RUNNER_TEMP/vcon-pinned"
