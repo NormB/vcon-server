@@ -38,8 +38,8 @@ master key (32-byte file, never stored by the server)
 - Catalogs are SQLCipher 4 databases keyed with HKDF-SHA256 of their parent
   key (no salt, info `vcon-server/v1 catalog`), with `secure_delete` on.
   SQLCipher encrypts each page with AES-256-CBC and an HMAC-SHA512, through
-  the OpenSSL that the build compiles in. That OpenSSL reads no
-  `openssl.cnf` and no provider of the host, from 0.6.4. With the
+  the OpenSSL that the build compiles in. Since 0.6.4 that
+  OpenSSL reads no `openssl.cnf` and no provider of the host. With the
   [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
   rows of the database instead, whose sensitive columns are sealed or kept
   as an HMAC.

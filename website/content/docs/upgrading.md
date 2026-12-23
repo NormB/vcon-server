@@ -31,6 +31,31 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.3 to 0.6.4
+
+A security release: upgrade soon. The upgrade is the binary alone: the
+catalogs stay at schema version 17, a PostgreSQL database at schema version
+22, and no format changes. Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.4 and start it.
+
+A downgrade is possible: install 0.6.3 again and start it on the same
+data directory; it opens the data 0.6.4 wrote.
+
+What is different in 0.6.4:
+
+- **The server and its commands read no OpenSSL configuration of the
+  host.** An `openssl.cnf` no longer changes what code they run. This fixes
+  a vulnerability rated high. The advisory
+  [GHSA-jxgg-3956-vcp9](https://github.com/NormB/vcon-server/security/advisories/GHSA-jxgg-3956-vcp9),
+  published with this release, has the affected versions, the conditions
+  and a workaround.
+- **SQLCipher uses OpenSSL 4.0.4**, where 0.6.3 has 3.6.3, whose support
+  ended on 2026-11-01. The catalogs' file format is the same.
+- **The systemd unit of [getting started](@/docs/getting-started.md#start-it-with-systemd)
+  has three more settings.** Add them to the unit you run:
+  `PrivateTmp=yes`, `NoNewPrivileges=yes` and `ProtectSystem=full`.
+
 ## From 0.6.2 to 0.6.3
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a
@@ -1471,7 +1496,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.3
+NEW_VERSION=0.6.4
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

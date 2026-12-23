@@ -6,14 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-22
+
 ### Security
 
+- **The server reads no OpenSSL configuration of the host
+  (GHSA-jxgg-3956-vcp9).**
+  - Effect: This fixes a vulnerability rated high (CVSS 7.0): an
+    `openssl.cnf` on the host no longer changes what code the server runs.
+  - Do: Upgrade. The advisory, published with this release, has the affected
+    versions, the conditions and a workaround.
+  - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
 - **The bundled OpenSSL moves from 3.6.3 to 4.0.4.**
   - Was: OpenSSL ended its support for 3.6 on 2026-11-01.
   - Effect: SQLCipher encrypts the catalogs with a supported OpenSSL; the
     file format does not change.
-  - Limit: The bundled OpenSSL no longer reads the host's `openssl.cnf` or
-    `OPENSSL_CONF`.
   - Docs: [Keys](https://vcon-server.com/docs/security/#keys)
 - **The documented systemd unit keeps the server apart from the host.**
   - Effect: It has a `/tmp` of its own, cannot gain privileges, and sees
@@ -2781,7 +2788,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/NormB/vcon-server/releases/tag/v0.6.4
 [0.6.3]: https://github.com/NormB/vcon-server/releases/tag/v0.6.3
 [0.6.2]: https://github.com/NormB/vcon-server/releases/tag/v0.6.2
 [0.6.1]: https://github.com/NormB/vcon-server/releases/tag/v0.6.1

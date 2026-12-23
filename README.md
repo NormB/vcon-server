@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.3 released.** The `vcon` and
+**Status: 0.6.4 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -316,6 +316,8 @@ every part.
   answered 503 with `Retry-After`, and nothing is stored.
 - **Objects read from either place:** in a tenant's object directory, or in
   the directory below it named by the id's first two digits.
+- **The host's OpenSSL configuration is not read:** the OpenSSL compiled in
+  for the catalogs takes no provider of the host.
 
 ## Install
 

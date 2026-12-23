@@ -61,5 +61,5 @@
     "vcon_purges_total",
     "vcon_tenant_key_wraps"
   ],
-  "version": "0.6.3"
+  "version": "0.6.4"
 }
