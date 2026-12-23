@@ -1262,6 +1262,22 @@ fn edge_a_phase_of_no_time_has_a_null_rate() {
 }
 
 #[test]
+fn success_a_github_runner_is_named_as_a_virtual_machine() {
+    let mut j = report::to_json(&run());
+    j["label"] = json!("release-1.2.3-100k-github-ubuntu-24.04");
+    j["hardware"]["machine"] = json!("AMD EPYC 7763 64-Core Processor");
+    j["hardware"]["arch"] = json!("x86_64");
+    j["hardware"]["cpus"] = json!(4);
+    let row = report::table_row(&j).expect("a row");
+    assert!(
+        row.contains(
+            "| GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 7763 64-Core Processor, "
+        ),
+        "not a server with 64 cores: {row}"
+    );
+}
+
+#[test]
 fn success_the_page_table_is_the_header_then_a_row_per_result() {
     let one = report::to_json(&run());
     let table = report::page_table(&[one.clone(), one.clone()]).expect("two results");

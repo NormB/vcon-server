@@ -44,7 +44,9 @@ Each tenant has a catalog file, `catalog.sqlite`, in write-ahead log
   is synced, or after a read of that commit has waited for its sync.
 - **Object files.** A vCon's object is written to a temporary file,
   synced, renamed and its directory synced before the commit that records
-  it, as before.
+  it, as before. From 0.6.5 that directory is one of 256 below `objects/`:
+  the first write into each since the server opened the tenant makes it, if
+  it is not there, and syncs `objects/` before the file is written.
 
 The server catalog, `server.sqlite`, syncs inside each COMMIT
 (SQLite's `synchronous = FULL`): its writes (tenants, keys, users) are

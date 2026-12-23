@@ -19,9 +19,17 @@ names what is left: 10 million and 100 million vCons.
 
 Each synthetic vCon is one a draft -05 producer writes: `"vcon":"0.5.0"`,
 a version 8 uuid, two parties, one text dialog and the session that lists
-it, so a store draws no warning. The runs below were made before the
-harness did so: their vCons said 0.4.0, with a version 4 uuid and no
-session.
+it, so a store draws no warning. The two pilot runs and the run of 0.6.0
+were made before the harness did so: their vCons said 0.4.0, with a version 4
+uuid and no session.
+
+The numbers of a release come from CI's `scale` job, on a GitHub-hosted
+runner: a virtual machine with 4 virtual CPUs, which the harness and the
+server share. The processor in the row is the one of the machine below it,
+so "AMD EPYC 7763 64-Core Processor" is not a server with 64 cores. GitHub
+gives each run a machine of its choice: 0.6.0 to 0.6.4 ran on three
+different processors, so a difference between two releases may be the
+processor's.
 
 ## Results
 
@@ -29,10 +37,25 @@ session.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | pilot-10k-jetson-agx-thor-tcp-nodelay | NVIDIA Jetson AGX Thor Developer Kit, aarch64, 14 CPUs, 123 GiB, CT4000T710SSD8 nvme | 10,000 | 8 | 1,026 | 2.9 ms | 4.9 ms | 7.9 ms | 0 | 20,280 | 106 MiB | `ee35aeb` |
 | pilot-10k-jetson-agx-thor | NVIDIA Jetson AGX Thor Developer Kit, aarch64, 14 CPUs, 123 GiB, CT4000T710SSD8 nvme | 10,000 | 8 | 383 | 4.0 ms | 50.4 ms | 53.2 ms | 0 | 20,281 | 131 MiB | `42faa9d` |
-| release-0.6.0-100k-github-ubuntu-24.04 | AMD EPYC 7763 64-Core Processor, x86_64, 4 CPUs, 16 GiB, Virtual Disk | 100,000 | 8 | 1,349 | 2.1 ms | 8.7 ms | 15.5 ms | 0 | 19,406 | 112 MiB | `f4fa422` |
+| release-0.6.0-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 7763 64-Core Processor, 16 GiB, Virtual Disk | 100,000 | 8 | 1,349 | 2.1 ms | 8.7 ms | 15.5 ms | 0 | 19,406 | 112 MiB | `f4fa422` |
+| release-0.6.1-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of AMD EPYC 7763 64-Core Processor, 16 GiB, Virtual Disk | 100,000 | 8 | 1,550 | 2.1 ms | 6.2 ms | 8.5 ms | 0 | 19,346 | 110 MiB | `ab77997` |
+| release-0.6.2-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of INTEL(R) XEON(R) PLATINUM 8573C, 16 GiB, Virtual Disk | 100,000 | 8 | 1,514 | 2.0 ms | 4.8 ms | 8.9 ms | 0 | 19,346 | 112 MiB | `7eadf20` |
+| release-0.6.3-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of Intel(R) Xeon(R) 6975P-C, 15 GiB, unknown disk | 100,000 | 8 | 1,772 | 1.3 ms | 3.4 ms | 4.1 ms | 0 | 19,345 | 99 MiB | `8866b28` |
+| release-0.6.4-100k-github-ubuntu-24.04 | GitHub-hosted runner, x86_64, 4 virtual CPUs of Intel(R) Xeon(R) 6975P-C, 15 GiB, unknown disk | 100,000 | 8 | 1,756 | 1.3 ms | 3.9 ms | 4.9 ms | 0 | 19,345 | 95 MiB | `23dfcba` |
 
 The result files:
 
+- [release-0.6.1-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.1-100k-github-ubuntu-24.04.json)
+  (2026-12-18, run 50399959561, commit `ab77997`),
+  [release-0.6.2-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.2-100k-github-ubuntu-24.04.json)
+  (2026-12-22, run 50963018373, commit `7eadf20`),
+  [release-0.6.3-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.3-100k-github-ubuntu-24.04.json)
+  (2026-12-22, run 51127893591, commit `8866b28`) and
+  [release-0.6.4-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.4-100k-github-ubuntu-24.04.json)
+  (2026-12-23, run 51218862282, commit `23dfcba`): the `scale-t0` artifacts
+  of CI's runs on the commits of releases 0.6.1 to 0.6.4, each with its label
+  alone changed, as the next one; 10,000 reads, 1-minute loads 3.8, 3.7, 3.5
+  and 3.8 at the start.
 - [release-0.6.0-100k-github-ubuntu-24.04.json](https://vcon-server.com/scale/release-0.6.0-100k-github-ubuntu-24.04.json):
   release 0.6.0, which added the warnings: on every store, the check of
   what the draft asks with SHOULD. It is the `scale-t0`
@@ -349,30 +372,47 @@ machine, by hand:
 | Stores a second | 1,154 | 1,252 |
 
 Each column is one run, at 1-minute loads near 30, so the last two rows are
-within what the machine varies by: a third run, with no sweep but its
-first, stored 800 a second while that load reached 60. In every run the
-rate followed the time an object file took to write and sync, 2.1 to 17.9
-ms. The catalog's own time for a store did not grow: 0.30 ms at 1,000,000
-rows and 0.29 ms at 10,000,000, and a larger SQLite page cache changed it by
-less than a tenth.
+within what the machine varies by.
+
+- **The rate fell with the disk, not with the tenant.** The catalog's own
+  time for a store did not grow: 0.30 ms at 1,000,000 rows and 0.29 ms at
+  10,000,000, and a larger SQLite page cache changed it by less than a tenth.
+  Nor did an object file's write grow with its directory: 2.8 ms at 1,000
+  files and 2.9 ms at 8,000,000. But this machine's disk syncs slower once
+  it has been written to without a pause. Object files written as the server
+  writes them, with no server, went from 1,700 to 3,000 a second in the first
+  7 minutes to 550 to 610 a second in minutes 12 to 19, past 24 GB; a file's
+  sync went from 0.9 to 4.9 ms, while the machine's load fell. After 7
+  minutes of rest the disk was as fast as before.
+- **The server shows the same.** A run of 1,000,000 vCons of 44 GB in all,
+  with the scans fixed, stored 1,809 a second in its first minute and 244 to
+  798 in minutes 11 to 26. An object's write went from 2.1 ms to between 5
+  and 16 ms and took nearly all of a store's time. The machine's load rose in
+  that run, from 18 to 50, so its other work had a part in it.
+
+Three syncs bound a store: its object file, that file's directory and the
+catalog's WAL. So measure a disk by its syncs after an hour of writing, not
+by its first minutes.
 
 ### The directory limit of ext4
 
-With the objects in the data directory, each stored version is one file in
-its tenant's `objects/` directory, under a name of 32 characters. An ext4
-file system made without the `large_dir` feature, which `mke2fs` leaves out
-unless asked, refuses new names in a directory once its index is full,
-however much space is left. The run above reached that limit in its last
-minutes, near ten million files, and a benchmark that only made files
-reached it before ten million; both on ext4 with 4 KiB blocks, the only file
-system measured. The kernel logs `Directory index full`, and what is stored stays readable.
+With the objects in the data directory, each stored version is one file,
+under a name of 32 characters. An ext4 file system made without the
+`large_dir` feature, which `mke2fs` leaves out unless asked, refuses new
+names in a directory once its index is full, however much space is left.
+Releases up to 0.6.4 keep all of a tenant's files in one directory. The run
+above, on such a release, reached the limit in its last minutes, near ten
+million files, and a benchmark that only made files reached it before ten
+million; both on ext4 with 4 KiB blocks, the only file system measured. The
+kernel logs `Directory index full`, and what is stored stays readable.
 Stores are refused: with 500 [`internal`](@/problems/internal.md) up to
 0.6.2, and since 0.6.3 with 507
 [`directory-full`](@/problems/directory-full.md), with the reason in the
-server's log. For a tenant that will grow so large, keep the data directory on an ext4 made
-with `large_dir`, or the objects in [an S3 bucket](@/docs/s3-storage.md).
-That `large_dir` lifts the limit is what ext4's documentation says; it was
-not measured here.
+server's log.
+
+From 0.6.5 new files are spread over 256 directories below `objects/`, so
+each holds about one in 256 of them. No run has reached the limit of such a
+directory. Files that a release up to 0.6.4 wrote stay in `objects/` itself.
 
 ## Check the result
 

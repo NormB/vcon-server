@@ -507,7 +507,7 @@ mod legal_tests {
         f.store
             .delete(&f.caller, uuid(), Retention::Years(7))
             .expect("deleted");
-        let file = f.store.objects_dir.join(version.to_string());
+        let file = f.store.object_file(version);
         let mut blob = f.fs.read(&file).expect("file");
         let last_byte = blob.len() - 1;
         blob[last_byte] ^= 1;

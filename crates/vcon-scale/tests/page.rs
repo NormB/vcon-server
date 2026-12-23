@@ -85,6 +85,42 @@ fn each_result_file_is_named_for_its_label() {
     }
 }
 
+/// The releases from 0.6.0 on whose data directory is kept, which is every
+/// release once its assets are pinned.
+fn releases() -> Vec<String> {
+    let dir = root().join("crates/vcon-server/tests/data/formats");
+    std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .map(|entry| {
+            let name = entry.expect("a directory entry").file_name();
+            name.to_string_lossy().into_owned()
+        })
+        .filter(|name| {
+            let mut parts = name.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+            (parts.next(), parts.next()) >= (Some(0), Some(6))
+        })
+        .collect()
+}
+
+#[test]
+fn each_release_from_0_6_0_has_the_run_of_its_commit() {
+    let labels: Vec<String> = results()
+        .iter()
+        .filter(|(_, json)| json["count"] == 100_000)
+        .map(|(_, json)| json["label"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let releases = releases();
+    assert!(!releases.is_empty(), "the releases are read");
+    for release in releases {
+        let label = format!("release-{release}-100k-github-ubuntu-24.04");
+        assert!(
+            labels.contains(&label),
+            "website/static/scale has no {label}.json: development.md, \"Publish a \
+             release's scale run\", says how to add it"
+        );
+    }
+}
+
 /// The part of `text` under the level 2 heading `heading`, up to the next.
 fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let start = text

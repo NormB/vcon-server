@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The vcon-server contributors
+#
+# The OpenSSL release branches a build may bundle, read by
+# scripts/check_bundled_openssl.py. SQLCipher encrypts the catalogs with the
+# OpenSSL that the crate openssl-src compiles in, so the branch is chosen by
+# openssl-src's version in Cargo.lock and fuzz/Cargo.lock.
+#
+# supported_until is the date on https://openssl-library.org/roadmap/, and
+# oldest is the first release of the branch with every fix that has been
+# released for it (https://openssl-library.org/news/vulnerabilities/). Both
+# were read there on the date `read`; bring all three up to date together.
+# The script reads a branch by its three lines, in this order.
+read = 2026-12-22
+
+[branches."3.5"]
+oldest = "3.5.10"
+supported_until = 2030-04-08
+
+[branches."4.0"]
+oldest = "4.0.4"
+supported_until = 2027-05-14
+
+[branches."4.1"]
+oldest = "4.1.1"
+supported_until = 2027-11-23

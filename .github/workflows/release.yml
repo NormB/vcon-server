@@ -27,6 +27,8 @@ on:
       - '.github/images/smoke-*.Dockerfile'
       - 'scripts/check_glibc.py'
       - 'scripts/check_build_paths.py'
+      - 'scripts/check_bundled_openssl.py'
+      - 'scripts/openssl-branches.toml'
       - 'scripts/run-clients.sh'
       - '.github/workflows/release.yml'
   workflow_dispatch:
@@ -141,6 +143,8 @@ jobs:
         run: python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$BIN"
       - name: Names no directory of the build
         run: python3 -I scripts/check_build_paths.py "$BIN"
+      - name: Holds the OpenSSL the lockfile names
+        run: python3 -I scripts/check_bundled_openssl.py --binary "$BIN"
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}

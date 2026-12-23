@@ -118,6 +118,7 @@ isolated python3 -I scripts/test_check_site_links.py
 isolated python3 -I scripts/test_stage_site.py
 isolated python3 -I scripts/test_check_dependabot.py
 isolated python3 -I scripts/test_deny_config.py
+isolated python3 -I scripts/test_check_bundled_openssl.py
 isolated python3 -I scripts/test_ci_success.py
 isolated python3 -I scripts/test_ci_full_gate.py
 isolated scripts/test-nextest.sh
@@ -177,6 +178,9 @@ python3 -I scripts/clippy_features.py check
 # a checkout read every file here (--walk, scripts/tree_files.py).
 python3 -I scripts/check_dependabot.py --walk
 python3 -I scripts/check_test_names.py --walk
+# The OpenSSL the lockfiles bundle is one scripts/openssl-branches.toml
+# allows, with more than 60 days of support left.
+python3 -I scripts/check_bundled_openssl.py
 python3 -I scripts/check_glibc.py --docs .
 # Always a directory of its own: a test binary records the directory it was
 # built from, so sharing the caller's target directory would leave binaries

@@ -10,7 +10,8 @@ use std::path::Path;
 
 use super::Store;
 use super::packed::Unread;
-use crate::backend::{ObjectError, Packed};
+use crate::backend::local::LocalObjects;
+use crate::backend::{ObjectError, Objects as _, Packed};
 use crate::ids::VersionId;
 
 /// How many times the catalog is copied while versions in each copy are
@@ -50,9 +51,13 @@ impl Store {
     /// copy has no row for are removed. Every file and directory written is
     /// synced, so the backup is whole once this returns.
     pub fn backup_to(&self, dir: &Path) -> Result<Copied, BackupError> {
-        let fail = |_| BackupError::Io;
+        fn fail<E>(_: E) -> BackupError {
+            BackupError::Io
+        }
         let objects = dir.join("objects");
         self.fs.create_dir_all(&objects).map_err(fail)?;
+        // The copy's object files lie as a tenant's own do.
+        let copy = LocalObjects::new(objects, self.fs.clone());
         let catalog = dir.join("catalog.sqlite");
         for tries in 1..=TRIES {
             for file in ["catalog.sqlite", "catalog.sqlite-wal", "catalog.sqlite-shm"] {
@@ -70,13 +75,7 @@ impl Store {
             if let Some(hook) = self.hooks.copied.lock().expect("hook").as_mut() {
                 hook(self);
             }
-            let present: BTreeSet<String> = self
-                .fs
-                .list(&objects)
-                .map_err(fail)?
-                .into_iter()
-                .filter_map(|n| n.into_string().ok())
-                .collect();
+            let present: BTreeSet<String> = copy.list().map_err(fail)?.into_iter().collect();
             let mut missing = false;
             for name in &versions {
                 if present.contains(name) {
@@ -89,21 +88,11 @@ impl Store {
                 // as an object file, as any other version's is.
                 let place = places.get(name).and_then(Option::as_ref);
                 match self.sealed_blob(version, place) {
-                    Ok(bytes) => {
-                        let tmp = objects.join(format!("{name}.tmp"));
-                        if present.contains(&format!("{name}.tmp")) {
-                            self.fs.remove(&tmp).map_err(fail)?;
-                        }
-                        self.fs.write_new(&tmp, &bytes).map_err(fail)?;
-                        self.fs.sync_file(&tmp).map_err(fail)?;
-                        self.fs.rename(&tmp, &objects.join(name)).map_err(fail)?;
-                    }
+                    Ok(bytes) => copy.copy_in(version, &bytes).map_err(fail)?,
                     // Purged since the copy, or its file rewritten since:
                     // the next try copies the catalog again.
                     Err(Unread::Object(ObjectError::Missing)) => missing = true,
-                    Err(Unread::Object(ObjectError::Io(e) | ObjectError::DirectoryFull(e))) => {
-                        return Err(fail(e));
-                    }
+                    Err(Unread::Object(e)) => return Err(fail(e)),
                     Err(Unread::Damaged) => return Err(BackupError::Io),
                 }
             }
@@ -115,13 +104,12 @@ impl Store {
             self.catalog
                 .unpack_copy(&catalog)
                 .map_err(|_| BackupError::Io)?;
-            for name in self.fs.list(&objects).map_err(fail)? {
-                let name = name.into_string().unwrap_or_default();
+            for name in copy.list().map_err(fail)? {
                 if !versions.contains(&name) {
-                    self.fs.remove(&objects.join(&name)).map_err(fail)?;
+                    copy.remove_name(&name).map_err(fail)?;
                 }
             }
-            self.fs.sync_dir(&objects).map_err(fail)?;
+            copy.sync().map_err(fail)?;
             self.fs.sync_dir(dir).map_err(fail)?;
             // A new directory survives a crash once the one holding it is
             // synced too.
@@ -158,6 +146,12 @@ mod tests {
 
     const A: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
     const B: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc47";
+
+    /// The file of `version`'s object in the backup `dir`.
+    fn below(dir: &Path, version: VersionId) -> std::path::PathBuf {
+        let name = version.to_string();
+        dir.join("objects").join(&name[..2]).join(name)
+    }
 
     /// Stores A (then replaces it, so one version is hidden) and B.
     fn stored(f: &Fixture) -> VersionId {
@@ -232,7 +226,7 @@ mod tests {
         for (name, bytes) in &sealed {
             assert_eq!(
                 &f.fs
-                    .read(&dir.join("objects").join(name))
+                    .read(&dir.join("objects").join(&name[..2]).join(name))
                     .expect("an object file"),
                 bytes,
                 "the sealed bytes, byte for byte"
@@ -318,10 +312,7 @@ mod tests {
         assert!(found.damaged.is_empty(), "{:?}", found.damaged);
         assert!(found.leftovers.is_empty(), "{:?}", found.leftovers);
         assert!(
-            !dir.join("objects").join(first.to_string()).exists()
-                && f.fs
-                    .read(&dir.join("objects").join(first.to_string()))
-                    .is_err(),
+            !below(&dir, first).exists() && f.fs.read(&below(&dir, first)).is_err(),
             "the purged version's file is not in the backup"
         );
     }
@@ -375,8 +366,10 @@ mod tests {
         assert_eq!(found.versions, 3);
         assert!(found.damaged.is_empty(), "{:?}", found.damaged);
         assert!(found.leftovers.is_empty(), "{:?}", found.leftovers);
-        let names = f.fs.list(&objects).expect("list");
-        assert_eq!(names.len(), 3, "{names:?}");
+        let names = LocalObjects::new(objects, f.fs.clone())
+            .list()
+            .expect("list");
+        assert_eq!(names.len(), 3, "each kept version once: {names:?}");
     }
 
     #[test]

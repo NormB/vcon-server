@@ -25,7 +25,9 @@ release 1.0, the first stable release.
   - Status: the scale harness and the PostgreSQL catalog preview are
     [frozen](@/docs/status.md#feature-status), so this milestone waits
     until a user asks for it, and the month moves with it. CI runs the
-    harness at 100,000 vCons today. The
+    harness at 100,000 vCons today. A run by hand at 10 million vCons
+    reached the number of files one ext4 directory takes; from 0.6.5 a
+    tenant's new object files are spread over 256 directories. The
     [scale numbers](@/docs/scale.md#results) page shows each measured run,
     and the [1.0 checklist](@/docs/production-checklist.md#published-scale-numbers)
     tracks the rest.
@@ -45,9 +47,10 @@ release 1.0, the first stable release.
     key rotation drill. CI tests the first five against a local service,
     and Google Cloud KMS, which has no local service, against recorded
     responses.
-  - Status: the interface for wrapping keys is built, with the key file as
-    its one backend, and the library can put a key backend at the root;
-    no key backend ships yet. [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
+  - Status: the interface for wrapping keys is built, and since 0.6.2 the
+    root key can be held by the transit engine of OpenBao or HashiCorp Vault
+    ([how to](@/docs/openbao-transit.md)), which CI tests against a local
+    service. The other backends are not built. [Keys kept in a KMS or an HSM](@/docs/production-checklist.md#keys-kept-in-a-kms-or-an-hsm),
     an item of the 1.0 checklist, tracks the rest.
 - **April 2027: a conformance suite for the vCon core draft.**
   - Work: a test for each MUST and SHOULD of the core draft, published for
@@ -74,11 +77,13 @@ release 1.0, the first stable release.
     that holds the `metrics` scope alone. No events, traces or dashboard
     yet.
 - **June 2027: the companion drafts.**
-  - Work, in this order: a SCITT transparency receipt at ingest, redaction
-    and purge; a lawful basis stored with each vCon and checked at each
-    read; the Contact Center extension's fields indexed; the World
-    Transcription Format and the SIP Signaling and STIR/SHAKEN extensions
-    checked and stored.
+  - Work, in this order: a proof that one audit record is in a signed
+    checkpoint, then a SCITT receipt for each signed audit checkpoint, off
+    by default, and not one per vCon, since a permanent entry for a vCon
+    would outlive its erasure; a lawful basis stored with each vCon and
+    checked at each read; the Contact Center extension's fields indexed; the
+    World Transcription Format and the SIP Signaling and STIR/SHAKEN
+    extensions checked and stored.
   - Status: [Standards](@/standards.md) gains a row for each draft as it
     ships.
 - **June 2027: answers for compliance.**

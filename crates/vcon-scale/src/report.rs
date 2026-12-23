@@ -247,6 +247,23 @@ pub fn page_table(results: &[Value]) -> Result<String, String> {
     Ok(table)
 }
 
+/// The machine as the table names it. A run labelled `github` was on a
+/// GitHub-hosted runner, a virtual machine: `lscpu` names the host's whole
+/// processor there, of which the runner has a few virtual CPUs.
+fn machine(result: &Value) -> Result<String, String> {
+    let model = text(result, &["hardware", "machine"])?;
+    let arch = text(result, &["hardware", "arch"])?;
+    let cpus = number(result, &["hardware", "cpus"])?;
+    let hosted = text(result, &["label"])?
+        .split('-')
+        .any(|part| part == "github");
+    Ok(if hosted {
+        format!("GitHub-hosted runner, {arch}, {cpus} virtual CPUs of {model}")
+    } else {
+        format!("{model}, {arch}, {cpus} CPUs")
+    })
+}
+
 /// The scale page's table row for a result file's JSON.
 ///
 /// # Errors
@@ -266,11 +283,9 @@ pub fn table_row(result: &Value) -> Result<String, String> {
     let read = |p: &str| number(result, &["phases", "reads", "latency_us", p]).map(millis);
     let commit = text(result, &["commit"])?;
     Ok(format!(
-        "| {} | {}, {}, {} CPUs, {} GiB, {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | `{}` |",
+        "| {} | {}, {} GiB, {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | `{}` |",
         text(result, &["label"])?,
-        text(result, &["hardware", "machine"])?,
-        text(result, &["hardware", "arch"])?,
-        number(result, &["hardware", "cpus"])?,
+        machine(result)?,
         rounded(number(result, &["hardware", "memory_kib"])?, 1 << 20),
         text(result, &["hardware", "disk"])?,
         grouped(number(result, &["count"])?),

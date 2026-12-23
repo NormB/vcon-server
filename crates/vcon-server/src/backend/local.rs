@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -1768,17 +1769,21 @@ impl LocalTx<'_> {
     }
 }
 
-/// A tenant's object files. This build writes each into the tenant's
-/// `objects/` itself, and reads and removes one there or in the directory
-/// below it named by the first two digits of its version id
-/// (`objects/ab/ab…`), where a later release writes it: a directory of ext4
-/// takes a bounded number of names. So a data directory that release wrote
-/// can go back to this one.
+/// A tenant's object files. Each is written into the directory below the
+/// tenant's `objects/` named by the first two digits of its version id
+/// (`objects/ab/ab…`), made when its first file is written: a directory of
+/// ext4 takes a bounded number of names. Releases up to 0.6.4 wrote every
+/// file into `objects/` itself, where it is still read and removed.
 pub struct LocalObjects {
     dir: PathBuf,
     fs: Arc<dyn Fs>,
-    /// The directories below `dir` that removals changed since `sync`.
+    /// The directories below `dir` that changed since `sync`.
     changed: Mutex<BTreeSet<PathBuf>>,
+    /// Which of the 256 directories this value has made sure outlive a
+    /// crash, by the first byte of the ids in them. One that is there may
+    /// not: a process that died, or another write, may have made it and not
+    /// synced `dir` yet.
+    durable: [AtomicBool; 256],
 }
 
 impl LocalObjects {
@@ -1787,38 +1792,105 @@ impl LocalObjects {
             dir,
             fs,
             changed: Mutex::new(BTreeSet::new()),
+            durable: [const { AtomicBool::new(false) }; 256],
         }
     }
 
     /// The directory below `dir` that `name`, a version id with or without
-    /// `.tmp`, may be in.
+    /// `.tmp`, belongs in.
     fn below(&self, name: &str) -> Option<PathBuf> {
         VersionId::parse(name.strip_suffix(".tmp").unwrap_or(name))?;
         Some(self.dir.join(&name[..2]))
+    }
+
+    /// The file `name`'s object is written as. One allocation: every read
+    /// makes this path.
+    fn file(&self, name: &str) -> PathBuf {
+        let dir = self.dir.as_os_str().len();
+        let mut file = PathBuf::with_capacity(dir + name.len() + "/ab/".len());
+        file.push(&self.dir);
+        file.push(&name[..2]);
+        file.push(name);
+        file
+    }
+
+    /// Notes that `below` changed, for the next `sync`.
+    fn note(&self, below: PathBuf) {
+        self.changed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(below);
+    }
+
+    /// Writes an object in order: a temporary file, synced, renamed to its
+    /// version id. The first write into a directory makes it, if it is not
+    /// there, and syncs the one that holds it. The object is durable once
+    /// its directory, which this answers, is synced.
+    fn write(&self, version: VersionId, blob: &[u8]) -> Result<PathBuf, ObjectError> {
+        let name = version.to_string();
+        let below = self.dir.join(&name[..2]);
+        let (tmp, file) = (below.join(format!("{name}.tmp")), below.join(&name));
+        let durable = &self.durable[usize::from(version.0[0])];
+        let made = if durable.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            self.fs
+                .create_dir_all(&below)
+                .and_then(|()| self.fs.sync_dir(&self.dir))
+                .map(|()| durable.store(true, Ordering::Release))
+        };
+        let written = made
+            .and_then(|()| self.fs.write_new(&tmp, blob))
+            .and_then(|()| self.fs.sync_file(&tmp))
+            .and_then(|()| self.fs.rename(&tmp, &file));
+        match written {
+            Ok(()) => Ok(below),
+            Err(e) => Err(self.not_written(&below, &name, blob, e)),
+        }
+    }
+
+    /// Removes what a write that failed with `e` left, and says why it
+    /// failed.
+    fn not_written(&self, below: &Path, name: &str, blob: &[u8], e: std::io::Error) -> ObjectError {
+        // Best effort: start-up recovery removes any file left over.
+        let _ = self.fs.remove(&below.join(format!("{name}.tmp")));
+        let _ = self.fs.remove(&below.join(name));
+        let bytes = u64::try_from(blob.len()).unwrap_or(u64::MAX);
+        if e.raw_os_error() == Some(libc::ENOSPC)
+            && self.fs.has_room(&self.dir, bytes).unwrap_or(false)
+        {
+            ObjectError::DirectoryFull(e)
+        } else {
+            ObjectError::Io(e)
+        }
+    }
+
+    /// Writes an object of a copy, which `sync` makes durable with every
+    /// other: a temporary file an earlier try left is replaced.
+    pub(crate) fn copy_in(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+        match self.remove_file(&format!("{version}.tmp")) {
+            Err(e) if !absent(&e) => return Err(ObjectError::Io(e)),
+            _ => {}
+        }
+        let below = self.write(version, blob)?;
+        self.note(below);
+        Ok(())
     }
 
     /// Removes `name` from the place it is in; `NotFound` when it is in
     /// neither. A second copy, which only a restore over newer files can
     /// leave, is then named by no row, and the next recovery removes it.
     fn remove_file(&self, name: &str) -> std::io::Result<()> {
-        let here = self.fs.remove(&self.dir.join(name));
-        if !here.as_ref().is_err_and(absent) {
-            return here;
-        }
-        let Some(below) = self.below(name) else {
-            return here;
-        };
-        match self.fs.remove(&below.join(name)) {
-            Ok(()) => {
-                self.changed
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(below);
-                Ok(())
+        if let Some(below) = self.below(name) {
+            match self.fs.remove(&below.join(name)) {
+                Err(e) if absent(&e) => {}
+                removed => {
+                    self.note(below);
+                    return removed;
+                }
             }
-            Err(e) if absent(&e) => here,
-            Err(e) => Err(e),
         }
+        self.fs.remove(&self.dir.join(name))
     }
 }
 
@@ -1844,41 +1916,20 @@ fn object_error(e: std::io::Error) -> ObjectError {
 }
 
 impl Objects for LocalObjects {
-    /// Writes in order: a temporary file, synced, renamed to its version
-    /// id, and the directory synced.
+    /// Written as `write` does, and its directory synced.
     fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
-        let tmp = self.dir.join(format!("{version}.tmp"));
-        let file = self.dir.join(version.to_string());
-        let written = HOLDS.step(Class::ObjectWrite, || {
+        HOLDS.step(Class::ObjectWrite, || {
+            let below = self.write(version, blob)?;
             self.fs
-                .write_new(&tmp, blob)
-                .and_then(|()| self.fs.sync_file(&tmp))
-                .and_then(|()| self.fs.rename(&tmp, &file))
-                .and_then(|()| self.fs.sync_dir(&self.dir))
-        });
-        if let Err(e) = written {
-            // Best effort: start-up recovery removes any file left over.
-            let _ = self.fs.remove(&tmp);
-            let _ = self.fs.remove(&file);
-            let bytes = u64::try_from(blob.len()).unwrap_or(u64::MAX);
-            let full = e.raw_os_error() == Some(libc::ENOSPC)
-                && self.fs.has_room(&self.dir, bytes).unwrap_or(false);
-            return Err(if full {
-                ObjectError::DirectoryFull(e)
-            } else {
-                ObjectError::Io(e)
-            });
-        }
-        Ok(())
+                .sync_dir(&below)
+                .map_err(|e| self.not_written(&below, &version.to_string(), blob, e))
+        })
     }
 
     fn get(&self, version: VersionId) -> Result<Vec<u8>, ObjectError> {
         let name = version.to_string();
-        match self.fs.read(&self.dir.join(&name)) {
-            Err(e) if absent(&e) => match self.fs.read(&self.dir.join(&name[..2]).join(&name)) {
-                Err(e) if absent(&e) => Err(ObjectError::Missing),
-                read => read.map_err(object_error),
-            },
+        match self.fs.read(&self.file(&name)) {
+            Err(e) if absent(&e) => self.fs.read(&self.dir.join(&name)).map_err(object_error),
             read => read.map_err(object_error),
         }
     }
@@ -3918,7 +3969,8 @@ mod tests {
         let objects = LocalObjects::new(dir.path().to_owned(), Arc::new(OsFs));
         let version = VersionId::generate();
         objects.put(version, b"sealed bytes").expect("put");
-        let file = dir.path().join(version.to_string());
+        let name = version.to_string();
+        let file = dir.path().join(&name[..2]).join(&name);
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("chmod");
         let read = objects.get(version);
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");

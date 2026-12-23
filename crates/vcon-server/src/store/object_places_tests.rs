@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! A tenant's object file is read and removed in `objects/` itself or in
-//! the directory below it named by its id's first two digits, whatever asks
-//! for it, and written in `objects/`. And a directory that takes no more
-//! names refuses a store by that reason, and leaves nothing of it.
+//! A tenant's object file is written in the directory below `objects/` named
+//! by its id's first two digits, and read and removed there or in `objects/`
+//! itself, where releases up to 0.6.4 wrote it, whatever asks for it. And a
+//! directory that takes no more names refuses a store by that reason, and
+//! leaves nothing of it.
 
 use std::path::PathBuf;
 
@@ -31,13 +32,12 @@ fn places(f: &Fixture, name: &str) -> [PathBuf; 2] {
     [objects.join(name), objects.join(&name[..2]).join(name)]
 }
 
-/// Moves `name` below its two digits, as a later release writes it.
-fn below(f: &Fixture, name: &str) {
+/// Moves `name` into `objects/` itself, as releases up to 0.6.4 wrote it.
+fn flat(f: &Fixture, name: &str) {
     let [flat, below] = places(f, name);
-    let dir = below.parent().expect("a directory");
-    f.fs.create_dir_all(dir).expect("made");
-    f.fs.rename(&flat, &below).expect("moved");
-    f.fs.sync_dir(dir).expect("synced");
+    f.fs.rename(&below, &flat).expect("moved");
+    f.fs.sync_dir(below.parent().expect("a directory"))
+        .expect("synced");
     f.fs.sync_dir(&f.store.objects_dir).expect("synced");
 }
 
@@ -54,13 +54,14 @@ fn store(f: &Fixture, uuid: &str, subject: &str) -> VersionId {
     }
 }
 
-/// A and B stored, B's object moved below its two digits.
+/// A and B stored, A's object moved to where an older release wrote it.
 fn mixed() -> (Fixture, VersionId, VersionId) {
     let f = fixture();
     let (a, b) = (store(&f, A, "flat"), store(&f, B, "below"));
-    below(&f, &b.to_string());
-    assert_eq!(is_in(&f, a), [true, false], "written in objects/ itself");
-    assert_eq!(is_in(&f, b), [false, true], "moved below it");
+    assert_eq!(is_in(&f, a), [false, true], "written below objects/");
+    flat(&f, &a.to_string());
+    assert_eq!(is_in(&f, a), [true, false], "moved into it");
+    assert_eq!(is_in(&f, b), [false, true], "written below it");
     (f, a, b)
 }
 
@@ -162,7 +163,7 @@ fn a_replace_and_a_purge_remove_an_object_in_either_place() {
         .store
         .replace(&f.caller, b, &found, &newer)
         .expect("replaced");
-    assert_eq!(is_in(&f, current), [true, false], "a new object is flat");
+    assert_eq!(is_in(&f, current), [false, true], "a new object is below");
     for uuid in [A, B] {
         f.store
             .delete(&f.caller, uuid.parse().expect("uuid"), Retention::Days(0))
@@ -187,7 +188,7 @@ fn a_pack_run_reads_and_removes_an_object_in_either_place() {
 }
 
 #[test]
-fn an_erasure_reads_and_removes_an_object_below() {
+fn an_erasure_reads_and_removes_an_object_of_an_older_release() {
     let f = fixture();
     let bytes = serde_json::to_vec(&json!({
         "vcon": "0.4.0", "uuid": A, "created_at": "2026-10-23T12:00:00Z",
@@ -201,7 +202,7 @@ fn an_erasure_reads_and_removes_an_object_below() {
     let Ok(Created::New(old)) = f.store.create(&f.caller, &found, &bytes) else {
         panic!("a new vCon")
     };
-    below(&f, &old.to_string());
+    flat(&f, &old.to_string());
     f.store
         .erase_party(
             &f.caller,
@@ -221,30 +222,28 @@ fn an_erasure_reads_and_removes_an_object_below() {
 #[test]
 fn recovery_keeps_a_named_object_and_removes_a_leftover_in_either_place() {
     let (f, a, b) = mixed();
-    let left = VersionId::generate();
-    let half = VersionId::generate();
-    f.store.objects.put(left, b"left").expect("put");
-    below(&f, &left.to_string());
-    let tmp = format!("{half}.tmp");
-    f.fs.write_new(&f.store.objects_dir.join(&tmp), b"half")
+    let left = [VersionId::generate(), VersionId::generate()];
+    for version in left {
+        f.store.objects.put(version, b"left").expect("put");
+    }
+    flat(&f, &left[0].to_string());
+    // Half-written: one in each place, in a directory that is there.
+    let half = left.map(|version| format!("{version}.tmp"));
+    f.fs.write_new(&places(&f, &half[0])[0], b"half")
         .expect("written");
-    below(&f, &tmp);
-    let [_, wrong] = places(&f, &left.to_string());
-    let wrong = wrong.with_file_name("0".repeat(32));
-    let ours = left.to_string().starts_with("00");
-    f.fs.write_new(&wrong, b"not ours").expect("written");
+    f.fs.write_new(&places(&f, &half[1])[1], b"half")
+        .expect("written");
     f.store.recover(Writers::None).expect("recovers");
     assert_eq!(is_in(&f, a), [true, false], "a named object stays");
     assert_eq!(is_in(&f, b), [false, true], "and one below");
-    assert_eq!(is_in(&f, left), [false, false], "a leftover goes");
+    for version in left {
+        assert_eq!(is_in(&f, version), [false, false], "a leftover goes");
+    }
     assert!(
-        places(&f, &tmp).iter().all(|p| f.fs.read(p).is_err()),
+        half.iter()
+            .flat_map(|name| places(&f, name))
+            .all(|path| f.fs.read(&path).is_err()),
         "and a half-written one"
-    );
-    assert_eq!(
-        f.fs.read(&wrong).is_ok(),
-        !ours,
-        "a name in the wrong directory is not ours"
     );
 }
 
@@ -254,10 +253,43 @@ fn a_leftover_removed_below_stays_removed_after_a_crash() {
     let f = fixture();
     let left = VersionId::generate();
     f.store.objects.put(left, b"left").expect("put");
-    below(&f, &left.to_string());
     f.store.recover(Writers::None).expect("recovers");
     f.fs.crash();
     assert_eq!(is_in(&f, left), [false, false], "the directory was synced");
+}
+
+/// A directory made but not synced, by a process that died there or by
+/// another write under way, does not take a stored vCon with it.
+#[test]
+fn a_store_into_a_directory_made_and_not_synced_outlives_a_crash() {
+    let f = fixture();
+    for n in 0..=u8::MAX {
+        f.fs.create_dir_all(&f.store.objects_dir.join(format!("{n:02x}")))
+            .expect("made");
+    }
+    let version = store(&f, A, "stored");
+    f.fs.crash();
+    assert_eq!(is_in(&f, version), [false, true], "its file is there");
+    assert_eq!(f.store.check(), Ok(vec![]), "and nothing is damaged");
+}
+
+/// The objects lie in at most 256 directories, two digits each.
+#[test]
+fn objects_are_spread_over_directories_of_two_digits() {
+    let f = fixture();
+    for _ in 0..40 {
+        f.store
+            .objects
+            .put(VersionId::generate(), b"sealed")
+            .expect("put");
+    }
+    let names = f.fs.list(&f.store.objects_dir).expect("listed");
+    assert!(names.len() > 1, "more than one directory: {names:?}");
+    assert!(
+        names.iter().all(|name| name.len() == 2),
+        "and nothing else in objects/: {names:?}"
+    );
+    assert_eq!(f.store.object_list().len(), 40, "each is listed once");
 }
 
 // A directory that takes no more names.

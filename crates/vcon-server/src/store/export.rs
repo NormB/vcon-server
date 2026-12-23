@@ -292,7 +292,7 @@ mod tests {
             Ok(None),
             "C1 was purged since the listing"
         );
-        f.fs.remove(&f.store.objects_dir.join(b1.to_string()))
+        f.fs.remove(&f.store.object_file(b1))
             .expect("removes B1's object");
         assert_eq!(
             f.store.sealed_of(of(b1)),

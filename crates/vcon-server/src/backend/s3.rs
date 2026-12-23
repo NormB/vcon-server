@@ -2863,6 +2863,7 @@ pub(crate) mod remote {
             .join("tenants")
             .join(id.to_string())
             .join("objects")
+            .join(&version[0][..2])
             .join(&version[0]);
         assert_eq!(
             std::fs::read(&copied).expect("the object is a file in the backup"),

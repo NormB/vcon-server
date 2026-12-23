@@ -128,8 +128,7 @@ fn purged_count(f: &Fixture, kept: &[Kept]) -> usize {
 }
 
 fn object_exists(f: &Fixture, k: &Kept) -> bool {
-    f.fs.read(&f.store.objects_dir.join(k.version.to_string()))
-        .is_ok()
+    f.fs.read(&f.store.object_file(k.version)).is_ok()
 }
 
 fn tombstoned(f: &Fixture, k: &Kept) -> bool {
@@ -1034,7 +1033,7 @@ fn a_purge_of_one_version_never_asks() {
 fn a_version_whose_object_is_already_gone_is_still_an_item() {
     let f = fixture();
     let kept = deleted(&f, 3);
-    f.fs.remove(&f.store.objects_dir.join(kept[1].version.to_string()))
+    f.fs.remove(&f.store.object_file(kept[1].version))
         .expect("removes an object");
     let stop = Stop::after(1);
     assert_eq!(

@@ -473,7 +473,7 @@ a MinIO bucket, and in Parquet files in a RustFS bucket.
 
 - **`backup` copies the objects out of the bucket.** It writes the same
   layout as for local objects: each object a copied catalog names is read
-  from the bucket and written as a file in the backup's `objects/`
+  from the bucket and written as a file below the backup's `objects/`
   directories, one request for each version. The bucket must be reachable
   from the host where `backup` runs, and its key must be able to get
   objects; any other error from the bucket stops `backup` with exit 1. A
@@ -481,7 +481,7 @@ a MinIO bucket, and in Parquet files in a RustFS bucket.
   tenant again, as a purge during the copy does.
 - **A packed version is copied as an object file.** With
   [Parquet storage](@/docs/parquet-storage.md), `backup` reads each packed
-  version's row from its Parquet file and writes it as a file in
+  version's row from its Parquet file and writes it as a file below
   `objects/`. The backup's catalogs name no Parquet file.
 - **The backup holds no `storage.claim`.** A server started from a restored
   backup with the same `[storage]` table refuses the prefix, with

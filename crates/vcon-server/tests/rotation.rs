@@ -187,7 +187,12 @@ fn read_copy_with(
         version,
     };
     let data_key = envelope::unwrap(&tenant_key, &ctx, &wrapped_data_key).expect("the data key");
-    let sealed = std::fs::read(dir.join("objects").join(version.to_string())).expect("sealed");
+    let sealed = std::fs::read(
+        dir.join("objects")
+            .join(&version.to_string()[..2])
+            .join(version.to_string()),
+    )
+    .expect("sealed");
     let body = envelope::open(&data_key, &ctx, &sealed).expect("the body opens");
     assert!(
         String::from_utf8_lossy(&body).contains(holds),
@@ -339,6 +344,7 @@ fn a_vcon_purged_before_a_rotation_cannot_be_recovered_from_an_old_copy() {
             .join("tenants")
             .join(tenant.to_string())
             .join("objects")
+            .join(&version.to_string()[..2])
             .join(version.to_string())
             .exists(),
         "the purge removed the version's object file"
@@ -589,7 +595,11 @@ fn the_versions_an_erasure_destroyed_await_the_rotation_and_cannot_be_recovered_
             .expect("a count");
         assert_eq!(rows, 0, "the live catalog holds no row of {version}");
         assert!(
-            !live_dir.join("objects").join(version.to_string()).exists(),
+            !live_dir
+                .join("objects")
+                .join(&version.to_string()[..2])
+                .join(version.to_string())
+                .exists(),
             "the erasure removed the object of {version}"
         );
         let ctx = Context::Version {

@@ -318,8 +318,9 @@ master key was last rotated, and since when; `master_key_wraps`, the wraps
 counted against the master key, and `master_key_problem`, the problem of a
 master key with 2^31 or more of them (`null` below); `catalog_problem` (since 0.6.1),
 with the catalogs in PostgreSQL on a release before 18, such as
-`PostgreSQL 16 is not supported; 18 is` (`null` otherwise); and the total
-`problems`. A problem is damage, a catalog that does not open (under its
+`PostgreSQL 16 is not supported; 18 is` (`null` otherwise); `openssl` (from
+0.6.5), the OpenSSL compiled into this build, as the library names itself;
+and the total `problems`. A problem is damage, a catalog that does not open (under its
 tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,
 packed versions with no `[storage.parquet]` in the configuration (`serve`

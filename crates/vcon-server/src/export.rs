@@ -1015,7 +1015,7 @@ pub(crate) mod tests {
             }
             out
         };
-        let objects = |f: &Fixture| f.fs.list(&f.store_objects_dir()).expect("lists");
+        let objects = |f: &Fixture| f.store.object_list();
         let (before, listed) = (rows(&f), objects(&f));
         let records = f.store.records().len();
         let out = tempfile::tempdir().expect("temp dir");

@@ -6466,6 +6466,7 @@ pub(crate) mod tests {
                 .join("tenants")
                 .join(s.tenant.to_string())
                 .join("objects")
+                .join(&tag.trim_matches('"')[..2])
                 .join(tag.trim_matches('"'));
             std::fs::remove_file(&object).expect("remove the object file");
             let answer = get(&s, &token, UUID).await;

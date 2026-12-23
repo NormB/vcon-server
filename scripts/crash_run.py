@@ -234,7 +234,7 @@ class Writer(threading.Thread):
             data = self.cw.body(uuid, self.rng.randrange(1 << 30))
             self.ledger.sent(uuid, digest(data))
             try:
-                status, tag = self.send(method, path, data, headers)
+                status, tag, _ = self.send(method, path, data, headers)
             except (OSError, http.client.HTTPException):
                 return
             version = version_of(tag)
@@ -491,6 +491,8 @@ def main(argv):
         else:
             records = [json.loads(line) for line in out.splitlines() if line.strip()]
             problems.extend(judge_audit(ledger, records))
+        if totals["writes"] == 0:
+            problems.append("no write was answered: the run tested nothing")
     except (RuntimeError, subprocess.SubprocessError, OSError) as e:
         print(f"crash_run: {e}", file=sys.stderr)
         return 2

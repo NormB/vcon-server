@@ -81,7 +81,8 @@ rmcp = { version = "3.12.0", default-features = false, features = [
 # 0.42.0 is the first whose bundled SQLCipher (4.20.0) holds SQLite 3.54.1:
 # SQLite before 3.54.0 has CVE-2026-119375 (RUSTSEC-2026-0459).
 # 0.44.0 bundles SQLCipher 4.21.0, which holds SQLite 3.54.1 too.
-# The OpenSSL it is built with is the one openssl-src holds (Cargo.lock).
+# The OpenSSL it is built with is the one openssl-src holds, chosen in
+# Cargo.lock; scripts/check_bundled_openssl.py says how long it is supported.
 rusqlite = { version = "0.44.0", features = ["backup", "bundled-sqlcipher-vendored-openssl"] }
 rustls = "0.23.46"
 # The system's certificate authorities for the files a vCon refers to by

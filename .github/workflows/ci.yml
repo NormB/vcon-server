@@ -952,6 +952,14 @@ jobs:
           python3 -I scripts/check_dependabot.py
       - name: deny.toml refuses yanked versions and GPL licenses
         run: python3 -I scripts/test_deny_config.py
+      # Names the OpenSSL that SQLCipher is built with and fails 60 days
+      # before its branch's support ends (scripts/openssl-branches.toml).
+      # ci-full.yml runs it each night, so the day comes with no push.
+      - name: The bundled OpenSSL is a supported release
+        run: |
+          set -euo pipefail
+          python3 -I scripts/test_check_bundled_openssl.py
+          python3 -I scripts/check_bundled_openssl.py
       - name: Every test run has the per-test deadline
         run: |
           set -euo pipefail
