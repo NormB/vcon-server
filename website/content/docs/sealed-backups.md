@@ -300,7 +300,7 @@ a failure (from 0.7.0).
 
 <!-- docs-test: skip it needs the PostgreSQL catalog -->
 ```sh
-sudo -u vcon vcon-server backup seal /backup/sealed --name dump.sql --config $CONFIG -- pg_dump --dbname vcon
+sudo -u vcon vcon-server backup seal /backup/sealed --name dump.sql --config $CONFIG -- pg_dump vcon
 ```
 
 ## Keys over time
