@@ -771,7 +771,10 @@ What is true, then:
   that, and the rotation's own test, `crates/vcon-server/tests/rotation.rs`,
   plays it with a copy of the data directory. The erasure's `purge` records
   count in the report `vcon-server check` gives of purges awaiting
-  rotation, so the operator is told.
+  rotation, so the operator is told. With the root key in OpenBao or Vault
+  the second choice is not a rotation: the backups open until the service's
+  key of their time is deleted
+  ([what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup)).
 - **A restore from a backup taken before an erasure brings the data back.**
   The restore brings back everything as of the backup, and the audit
   records of an erasure made after it are gone. The design cannot prevent

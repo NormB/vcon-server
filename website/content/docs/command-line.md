@@ -356,7 +356,7 @@ found a problem.
 
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
-| `backup <dir>` | `{"tenants", "tries", "versions"}` | yes |
+| `backup <dir>` | `{"tenants", "tries", "versions", "backend", "not_copied"}` with `"master_key_id"`, or `"key"` and `"key_versions"` | yes |
 
 `backup` writes a consistent copy of the data directory to `<dir>`, which
 must not exist yet, while the server runs. Since 0.6.1 `<dir>` may be a
@@ -365,6 +365,15 @@ Release 0.6.0's `backup` and `export parquet` refuse a bare name after
 writing part of it: give them `./backup-1` or an absolute path. See
 [back up and restore](@/docs/operations.md#back-up-and-restore) for what it
 copies, how to restore the copy, and what to keep apart from it.
+
+Since 0.6.5 it opens the copy before it exits 0, and exits 1 and removes it
+if it does not open. It names the key without which the copy never opens
+again: `backend` is `file`, with the master key's id in `master_key_id`, or
+`openbao-transit` or `vault-transit`, with the service's key in `key` and
+each version of it that the copy needs in `key_versions`. `not_copied` lists the files in the data directory that
+the server did not make, which the copy does not hold. Releases 0.6.2 to
+0.6.4 leave `registry.key` out of the copy:
+[repair such a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 
 ## Export
 

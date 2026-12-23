@@ -274,7 +274,7 @@ docker exec vcon-server vcon-server backup "$BACKUP" --config /etc/vcon-server/v
 ```
 
 ```text
-{"tenants":1,"tries":1,"versions":0}
+{"backend":"file","master_key_id":"<master key id>","not_copied":[],"tenants":1,"tries":1,"versions":0}
 ```
 
 Copy the backup volume off the host, and the master key apart from it.

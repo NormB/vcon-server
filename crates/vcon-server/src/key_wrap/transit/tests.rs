@@ -516,3 +516,21 @@ fn debug_shows_the_key_and_address_only() {
         "{shown}"
     );
 }
+
+#[test]
+fn a_ciphertext_names_the_version_of_the_key_that_made_it() {
+    for (ciphertext, version) in [
+        (&b"vault:v1:abc"[..], Some(1)),
+        (b"vault:v12:abc", Some(12)),
+        (b"vault:v:abc", None),
+        (b"vault:v1", None),
+        (&[0xff, 1, 2], None),
+    ] {
+        assert_eq!(
+            super::key_version(ciphertext),
+            version,
+            "{}",
+            String::from_utf8_lossy(ciphertext)
+        );
+    }
+}

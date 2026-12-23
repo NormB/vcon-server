@@ -31,7 +31,7 @@ use crate::store::{OpenError, Store};
 
 #[cfg(test)]
 mod backend_wrap_tests;
-mod backup;
+pub(crate) mod backup;
 mod cache;
 #[cfg(test)]
 mod cache_tests;
@@ -66,7 +66,7 @@ pub(crate) mod trace;
 mod trace_tests;
 mod users;
 
-pub use backup::{Backup, BackupError, NO_FILE_BACKUP};
+pub use backup::{Backup, BackupError, LEFT_OUT, NO_FILE_BACKUP, OpensWith, not_copied};
 pub use cache::CacheBounds;
 pub use examine::{KeyOrder, RegistryExamination, RotationBacklog, TenantExamination, Unexamined};
 pub use key_life::{DEFAULT_EXPIRY_WARNING_DAYS, KeyLife, MAX_EXPIRY_WARNING_DAYS};
@@ -178,8 +178,10 @@ pub enum RegistryError {
     /// The registry's root key, kept where the second names, could not be
     /// unwrapped by the key backend, or a new one wrapped.
     KeyBackend(&'static str, WrapError),
-    /// A key backend holds the root, but server.sqlite is there with no
-    /// registry.key: the registry is still under the master key file.
+    /// A key backend is to hold the root, but server.sqlite is there with
+    /// no registry.key: this is a copy made without that file, or the
+    /// registry is still under the master key file. Without the root
+    /// nothing can tell which.
     NoRoot,
 }
 
@@ -259,8 +261,11 @@ impl std::fmt::Display for RegistryError {
             }
             RegistryError::NoRoot => write!(
                 f,
-                "server.sqlite is under the master key file and there is no {ROOT_FILE}: \
-                 move it to the key backend with vcon-server rekey master --to-backend, run \
+                "{ROOT_FILE} is missing: it holds the root key as the key backend wrapped it, \
+                 and server.sqlite does not open without it. If this directory is a copy (the \
+                 backup command of releases 0.6.2 to 0.6.4 left the file out), copy {ROOT_FILE} \
+                 into it from the data directory it was made of. If its root key was never \
+                 moved to the key backend, move it: run vcon-server rekey master --to-backend \
                  with key_wrap.backend = \"file\" and master_key, then set key_wrap.backend"
             ),
         }
@@ -340,6 +345,32 @@ pub(crate) fn refuse_wrapped_root(dir: &Path, catalogs: &Catalogs) -> Result<(),
     }
 }
 
+/// The bytes of the root file `name` in the data directory `dir`
+/// (registry.key, or the one a move writes before it), None when there is
+/// none. A file that other users may read or change is refused, as every
+/// file the server's keys depend on is (secret_file.rs): what it holds is
+/// wrapped, but it is one of the two things that open the data.
+pub(crate) fn read_root(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, RegistryError> {
+    use crate::secret_file::{self, Problem};
+    let path = dir.join(name);
+    let read = secret_file::check_open(&path)
+        .map_err(|problem| match problem {
+            Problem::Io(e) => e,
+            Problem::Refused(refusal) => {
+                std::io::Error::other(secret_file::describe(name, &path, refusal))
+            }
+        })
+        .and_then(|mut file| {
+            let mut blob = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut blob).map(|_| blob)
+        });
+    match read {
+        Ok(blob) => Ok(Some(blob)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(RegistryError::failed(OpenStep::RootKey, path, e)),
+    }
+}
+
 /// The registry root's `key-wrap` blob and where it is kept, when a key
 /// backend wraps the root: registry.key in `dir` for a local registry,
 /// the row of `vcon.registry_key` in the database. A file that is there is
@@ -349,14 +380,7 @@ fn stored_root(
     catalogs: &Catalogs,
 ) -> Result<Option<(Vec<u8>, &'static str)>, RegistryError> {
     match catalogs {
-        Catalogs::Local => {
-            let path = dir.join(ROOT_FILE);
-            match std::fs::read(&path) {
-                Ok(blob) => Ok(Some((blob, ROOT_FILE))),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(RegistryError::failed(OpenStep::RootKey, path, e)),
-            }
-        }
+        Catalogs::Local => Ok(read_root(dir, ROOT_FILE)?.map(|blob| (blob, ROOT_FILE))),
         #[cfg(feature = "postgres")]
         Catalogs::Postgres(database) => Ok(crate::backend::postgres::wrapped_root(database)?
             .map(|blob| (blob, "vcon.registry_key"))),
@@ -592,7 +616,7 @@ pub struct Tenants {
     space: Box<dyn TenantSpace>,
     /// What holds the root server.sqlite's key is derived from, and wraps
     /// and unwraps each tenant key.
-    wrap: Box<dyn KeyWrap>,
+    wrap: Arc<dyn KeyWrap>,
     registry: Box<dyn Registry>,
     /// Each tenant's Store, once a request has opened it.
     stores: Mutex<HashMap<TenantId, Slot>>,
@@ -730,7 +754,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened_as(
             dir,
-            root_wrap(dir, root.into(), catalogs)?,
+            root_wrap(dir, root.into(), catalogs)?.into(),
             fs,
             clock,
             true,
@@ -754,7 +778,7 @@ impl Tenants {
     ) -> Result<Tenants, RegistryError> {
         Tenants::opened_as(
             dir,
-            wrap,
+            wrap.into(),
             fs,
             clock,
             beside,
@@ -772,7 +796,7 @@ impl Tenants {
     )]
     fn opened_as(
         dir: &Path,
-        wrap: Box<dyn KeyWrap>,
+        wrap: Arc<dyn KeyWrap>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         beside: bool,
@@ -810,7 +834,7 @@ impl Tenants {
     pub(crate) fn with_backends(
         registry: Box<dyn Registry>,
         space: Box<dyn TenantSpace>,
-        wrap: Box<dyn KeyWrap>,
+        wrap: Arc<dyn KeyWrap>,
         fs: Arc<dyn Fs>,
         clock: Arc<dyn Clock>,
         recovery: Option<Writers>,

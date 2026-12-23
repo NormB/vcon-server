@@ -210,6 +210,21 @@ pub trait KeyWrap: Send + Sync + fmt::Debug {
     /// from ([`envelope::catalog_key`]).
     fn root(&self) -> &Key;
 
+    /// The `key-wrap` blob the root was read from, which a data directory
+    /// keeps as registry.key: a copy of the registry opens only with it
+    /// beside. None when the root is the master key file's key, which is
+    /// never in the data directory.
+    fn root_blob(&self) -> Option<&[u8]>;
+
+    /// Opens `blob`, read back from a copy of the registry, as a server
+    /// started on that copy would, and checks that it holds this root.
+    ///
+    /// # Errors
+    ///
+    /// A [`WrapError`] when the blob does not open, or opens to another
+    /// root ([`WrapError::Damaged`]).
+    fn check_root_blob(&self, blob: &[u8]) -> Result<(), WrapError>;
+
     /// Wraps `key`, the tenant key of `tenant`, bound to that tenant.
     ///
     /// # Errors
@@ -268,6 +283,19 @@ impl<K: Borrow<Key> + Send + Sync + fmt::Debug> KeyWrap for FileWrap<K> {
 
     fn root(&self) -> &Key {
         self.master.borrow()
+    }
+
+    fn root_blob(&self) -> Option<&[u8]> {
+        None
+    }
+
+    /// The master key file opens no blob: a registry with one is under the
+    /// key backend's key the blob names.
+    fn check_root_blob(&self, blob: &[u8]) -> Result<(), WrapError> {
+        let blob = Blob::decode(blob).map_err(WrapError::Blob)?;
+        Err(WrapError::Elsewhere {
+            wrap_ref: Some(blob.reference().to_string()),
+        })
     }
 
     fn wrap(&self, tenant: TenantId, key: &Key) -> Result<Wrapped, WrapError> {
@@ -339,6 +367,8 @@ pub struct BackendWrap<B> {
     backend: B,
     reference: WrapRef,
     root: Key,
+    /// The root's `key-wrap` blob, as the registry keeps it.
+    root_blob: Vec<u8>,
 }
 
 impl<B: Backend> BackendWrap<B> {
@@ -354,14 +384,17 @@ impl<B: Backend> BackendWrap<B> {
         let root = Key::generate().map_err(from_key_error)?;
         let reference = backend.reference();
         let ciphertext = backend.wrap(WrapContext::Registry, &root)?;
-        let blob = Blob::new(reference.clone(), ciphertext).map_err(WrapError::Blob)?;
+        let blob = Blob::new(reference.clone(), ciphertext)
+            .map_err(WrapError::Blob)?
+            .encode();
         Ok((
             BackendWrap {
                 backend,
                 reference,
                 root,
+                root_blob: blob.clone(),
             },
-            blob.encode(),
+            blob,
         ))
     }
 
@@ -382,6 +415,7 @@ impl<B: Backend> BackendWrap<B> {
             backend,
             reference,
             root,
+            root_blob: root_blob.to_vec(),
         })
     }
 }
@@ -408,6 +442,20 @@ impl<B: Backend> KeyWrap for BackendWrap<B> {
 
     fn root(&self) -> &Key {
         &self.root
+    }
+
+    fn root_blob(&self) -> Option<&[u8]> {
+        Some(&self.root_blob)
+    }
+
+    fn check_root_blob(&self, blob: &[u8]) -> Result<(), WrapError> {
+        let blob = under(&self.reference, blob)?;
+        let root = self.backend.unwrap(WrapContext::Registry, &blob)?;
+        if root.id() == self.root.id() {
+            Ok(())
+        } else {
+            Err(WrapError::Damaged)
+        }
     }
 
     fn wrap(&self, tenant: TenantId, key: &Key) -> Result<Wrapped, WrapError> {

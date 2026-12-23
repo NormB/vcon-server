@@ -347,8 +347,26 @@ cmp rotated.vcon rotate.vcon && echo "the same bytes"
 the same bytes
 ```
 
-Destroy the old master key, only if the configuration names the new key,
-`check` found every tenant open under it, and the vCon read back the same.
+### What becomes of the old master key
+
+Every backup made before the rotation opens only under the old master key.
+Decide what those backups are worth before the next step:
+
+| Choice | The backups made before the rotation | What was purged before the rotation |
+|---|---|---|
+| Destroy every copy of the old key now | never open again, for anyone | unreadable in every copy |
+| Keep one copy until the last of them has expired | open, for a restore | readable for whoever holds that key and a backup |
+
+If you may need to restore one of them, keep one copy of the old key, away
+from the server and from the backups, until the last backup that needs it
+has expired and is destroyed. Then destroy that copy too. Since 0.6.5
+`backup` prints `master_key_id`, the id of the key its copy needs. If the
+rotation is there to make purged data unreadable, make a new backup first,
+prove it by a [restore](@/docs/backup-and-restore.md#restore-the-data-directory)
+and `check`, then destroy every copy of the old key now.
+
+Destroy the old master key on this host, only if the configuration names the
+new key, `check` found every tenant open under it, and the vCon read back the same.
 Otherwise the step destroys nothing and says so; find the step that failed
 in [when a step fails](#when-a-step-fails):
 
@@ -371,10 +389,17 @@ key.pem
 vcon-server.toml
 ```
 
-Then destroy every other copy of the old master key, backups included.
+Then destroy the other copies of the old master key, now or when the last
+data backup that needs one has expired, as decided above. Once none is left,
+data purged before the rotation cannot be read from any copy taken before
+it.
 
-From this step on, data purged before the rotation cannot be read from any
-copy taken before it. A rotation step that stops part way is finished by
+With the root key in OpenBao or Vault this step does not exist: `rekey
+master` does not close the older backups, which open with the service's key
+version of their time. What closes them is on
+[what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup).
+
+A rotation step that stops part way is finished by
 running it again. The test suite also plays this procedure end to end with
 the binary (`crates/vcon-server/tests/rotation.rs`).
 
@@ -533,7 +558,9 @@ fi
 the master key before the move is destroyed
 ```
 
-Destroy every other copy of it, backups included.
+Destroy every other copy of it, now or once the last data backup that needs
+it has expired:
+[what becomes of the old master key](#what-becomes-of-the-old-master-key).
 
 The test suite plays the move with the binary
 (`crates/vcon-server/tests/commands.rs`) and on PostgreSQL

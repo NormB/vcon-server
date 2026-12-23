@@ -2,28 +2,106 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! A copy of the whole data directory, made while a server may be running:
 //! server.sqlite with SQLite's online backup API, then each tenant it lists,
-//! as `Store::backup_to` copies one.
+//! as `Store::backup_to` copies one, and registry.key when a key backend
+//! wraps the root. The copy is opened before the backup is reported.
 
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use super::{TenantError, Tenants};
+use super::{ROOT_FILE, RegistryError, TenantError, Tenants, read_root, with_causes};
 use crate::audit::{Action, Actor, Entry};
-use crate::ids::TenantId;
+use crate::backend::{Catalogs, ObjectPlace};
+use crate::catalog::Upgrade;
+use crate::ids::{KeyId, TenantId};
+use crate::key_wrap::blob::{Blob, WrapRef};
+use crate::key_wrap::transit;
 use crate::store::{self, TRIES};
 
 /// What `backup` copied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backup {
     pub tenants: u64,
     pub versions: u64,
     /// How many times server.sqlite was copied.
     pub tries: usize,
+    /// The key without which the copy does not open.
+    pub key: OpensWith,
+}
+
+/// The key a backup needs, which is never in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OpensWith {
+    /// The master key file with this id.
+    MasterKey(KeyId),
+    /// The key backend's key that wrapped the root in the copy's
+    /// registry.key and each tenant's key-encryption key.
+    Backend {
+        /// The backend and its key.
+        key: WrapRef,
+        /// The versions of that key the copy's wraps are under, where the
+        /// backend numbers them: the copy opens while each still decrypts.
+        versions: Vec<u64>,
+    },
+}
+
+/// The files of a data directory that a backup leaves out on purpose. A
+/// file the server makes there is copied or named here.
+pub const LEFT_OUT: &[&str] = &[
+    // The locks: a process holds them, not the data.
+    "lock",
+    "lock.commands",
+    // What they hold is in the copy of server.sqlite.
+    "server.sqlite-wal",
+    "server.sqlite-shm",
+    // A move of the root key stopped part way: the copy opens under the
+    // root the registry is under now.
+    "registry.key.next",
+    "server.sqlite.rekey",
+    "server.sqlite.rekey-wal",
+    "server.sqlite.rekey-shm",
+    // The claim on the bucket: the copy's objects are files, and a second
+    // server with the claim would remove objects it does not know.
+    "storage.claim",
+    "storage.claim.tmp",
+    "storage.claim.moving",
+    "storage.claim.moving.tmp",
+    "storage.claim.moved",
+    // The id of the running server, which its next start makes again.
+    "instance.id",
+];
+
+/// The names in the data directory `data` that are neither in its backup
+/// `to` nor in [`LEFT_OUT`], sorted: files the server did not make, such
+/// as a token kept there, which the backup does not hold.
+///
+/// # Errors
+///
+/// Either directory cannot be read.
+pub fn not_copied(data: &Path, to: &Path) -> io::Result<Vec<String>> {
+    let copied = std::fs::read_dir(to)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<io::Result<BTreeSet<_>>>()?;
+    let itself = to.canonicalize()?;
+    let mut left = Vec::new();
+    for entry in std::fs::read_dir(data)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let known = copied.contains(&name)
+            || LEFT_OUT.iter().any(|n| name == *n)
+            // A backup written inside the data directory is not data.
+            || entry.path().canonicalize().is_ok_and(|path| path == itself);
+        if !known {
+            left.push(name.to_string_lossy().into_owned());
+        }
+    }
+    left.sort();
+    Ok(left)
 }
 
 /// Why a backup was refused or failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupError {
     /// Something is already at the backup's path.
     Exists,
@@ -37,6 +115,8 @@ pub enum BackupError {
     /// The catalogs are in PostgreSQL, which this command does not copy
     /// into a directory: the database's own backup tools do.
     NoFileBackup,
+    /// The copy was made and does not open, and why; it was removed.
+    DoesNotOpen(String),
 }
 
 /// What a refused backup of a PostgreSQL catalog says to do.
@@ -56,13 +136,16 @@ impl Tenants {
     /// server.sqlite again. Tenant directories the final copy does not
     /// list are removed. Tenants are copied one after another, each as it
     /// was at its own copy.
+    ///
+    /// Before it returns, the copy is opened as a server started on it
+    /// would open it: its root, its registry and every tenant's catalog.
     pub fn backup(&self, who: Actor, to: &Path) -> Result<Backup, BackupError> {
         let done = self.copy_all(to);
-        let status = match done {
+        let status = match &done {
             Ok(_) => 200,
             Err(BackupError::Exists) => 409,
             Err(BackupError::KeptChanging) => 503,
-            Err(BackupError::Io | BackupError::AuditFailed) => 500,
+            Err(BackupError::Io | BackupError::AuditFailed | BackupError::DoesNotOpen(_)) => 500,
             Err(BackupError::NoFileBackup) => 501,
         };
         self.record_alone(&Entry {
@@ -105,16 +188,8 @@ impl Tenants {
             std::fs::set_permissions(to, std::fs::Permissions::from_mode(crate::fs::DIR_MODE))
                 .map_err(fail)?;
         }
-        let registry = to.join("server.sqlite");
         'tries: for tries in 1..=TRIES {
-            for file in ["server.sqlite", "server.sqlite-wal", "server.sqlite-shm"] {
-                remove_if_there(&to.join(file)).map_err(fail)?;
-            }
-            let listed = match self.registry.backup_into(&registry) {
-                Ok(listed) => listed,
-                Err(TenantError::NoFileBackup) => return Err(BackupError::NoFileBackup),
-                Err(_) => return Err(BackupError::Io),
-            };
+            let listed = self.copy_registry(to)?;
             #[cfg(test)]
             if let Some(hook) = self.hooks.registry_copied.lock().expect("hook").as_mut() {
                 hook(self);
@@ -145,6 +220,7 @@ impl Tenants {
                     self.fs.remove_dir_all(&tenants.join(&name)).map_err(fail)?;
                 }
             }
+            let key = self.opens(to, &listed)?;
             self.fs.sync_dir(&tenants).map_err(fail)?;
             self.fs.sync_dir(to).map_err(fail)?;
             if let Some(parent) = to.parent() {
@@ -154,9 +230,111 @@ impl Tenants {
                 tenants: listed.len() as u64,
                 versions,
                 tries,
+                key,
             });
         }
         Err(BackupError::KeptChanging)
+    }
+
+    /// Copies the registry into `to`, over what an earlier try left there,
+    /// and answers the tenants the copy lists: server.sqlite and, when a
+    /// key backend wraps the root, registry.key, synced. The two go
+    /// together. The root is the blob this registry was opened with, not
+    /// the file as it is now: the root server.sqlite was read under is the
+    /// one the copy is under, whatever has become of the file.
+    fn copy_registry(&self, to: &Path) -> Result<Vec<TenantId>, BackupError> {
+        for file in ["server.sqlite", "server.sqlite-wal", "server.sqlite-shm"] {
+            remove_if_there(&to.join(file)).map_err(|_| BackupError::Io)?;
+        }
+        let listed = self
+            .registry
+            .backup_into(&to.join("server.sqlite"))
+            .map_err(|e| match e {
+                TenantError::NoFileBackup => BackupError::NoFileBackup,
+                _ => BackupError::Io,
+            })?;
+        if let Some(blob) = self.wrap.root_blob() {
+            crate::backend::local::write_root(to, blob).map_err(|_| BackupError::Io)?;
+        }
+        Ok(listed)
+    }
+
+    /// Opens the copy `to` as a server started on it would: the root from
+    /// the copy's own registry.key, asked of the key backend again, then
+    /// the registry under it, which must list `listed`, and each tenant's
+    /// catalog under the key its row in the copy holds. One tenant is open
+    /// at a time, so the keys in memory stay few. Answers the key that
+    /// opened it.
+    fn opens(&self, to: &Path, listed: &[TenantId]) -> Result<OpensWith, BackupError> {
+        let fails = |what: &str, why: &dyn std::error::Error| {
+            BackupError::DoesNotOpen(format!("{what}: {}", with_causes(why)))
+        };
+        // Read as a start reads it, its mode and owner included.
+        let blob = read_root(to, ROOT_FILE).map_err(|e| fails(ROOT_FILE, &e))?;
+        match (self.wrap.root_blob(), blob) {
+            (Some(_), Some(blob)) => self
+                .wrap
+                .check_root_blob(&blob)
+                .map_err(|e| fails(ROOT_FILE, &e))?,
+            (Some(_), None) => {
+                return Err(BackupError::DoesNotOpen(format!("{ROOT_FILE}: not there")));
+            }
+            (None, None) => {}
+            (None, Some(_)) => {
+                return Err(BackupError::DoesNotOpen(format!(
+                    "{ROOT_FILE}: there, though the master key file holds the root key"
+                )));
+            }
+        }
+        let copy = Tenants::opened_as(
+            to,
+            self.wrap.clone(),
+            self.fs.clone(),
+            self.clock.clone(),
+            true,
+            ObjectPlace::Local,
+            &Catalogs::Local,
+            Upgrade::Refuse,
+        )
+        .map_err(|e: RegistryError| fails("server.sqlite", &e))?;
+        let ids = copy.ids().map_err(|_| BackupError::Io)?;
+        if ids.len() != listed.len() || !listed.iter().all(|id| ids.contains(id)) {
+            return Err(BackupError::DoesNotOpen(
+                "server.sqlite does not list the tenants that were copied".to_owned(),
+            ));
+        }
+        for id in ids {
+            copy.open_store(id).map_err(|e| {
+                let why = e.cause().unwrap_or_else(|| format!("{e:?}"));
+                BackupError::DoesNotOpen(format!("the catalog of tenant {id}: {why}"))
+            })?;
+        }
+        copy.opens_with()
+    }
+
+    /// The key the registry and its tenants' keys are under.
+    fn opens_with(&self) -> Result<OpensWith, BackupError> {
+        let Some(root) = self.wrap.root_blob() else {
+            return Ok(OpensWith::MasterKey(self.wrap.key_id()));
+        };
+        let decoded = |blob: &[u8]| Blob::decode(blob).map_err(|_| BackupError::Io);
+        let root = decoded(root)?;
+        let mut versions = BTreeSet::new();
+        versions.extend(transit::key_version(root.ciphertext()));
+        let rows = self
+            .registry
+            .snapshot()
+            .and_then(|mut tx| tx.tenants())
+            .map_err(|_| BackupError::Io)?;
+        for row in rows {
+            for kek in [row.kek, row.pending_kek].into_iter().flatten() {
+                versions.extend(transit::key_version(decoded(&kek.blob)?.ciphertext()));
+            }
+        }
+        Ok(OpensWith::Backend {
+            key: root.reference().clone(),
+            versions: versions.into_iter().collect(),
+        })
     }
 
     /// Whether server.sqlite, as it is now, lists the tenant.
@@ -170,6 +348,77 @@ fn remove_if_there(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// What the tests of `backup` ask of a copy, with any backend.
+#[cfg(test)]
+pub(crate) mod copies {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    use super::LEFT_OUT;
+    use crate::envelope::Key;
+
+    /// Every file under `dir`, by its path there.
+    fn files(dir: &Path) -> Vec<PathBuf> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("reads the directory") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    walk(base, &path, out);
+                } else {
+                    out.push(path.strip_prefix(base).expect("under it").to_owned());
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    /// The files of the data directory `data` that its backup `to` does
+    /// not hold and [`LEFT_OUT`] does not name, by their paths. A
+    /// catalog's `-wal` and `-shm` are in the copied catalog.
+    pub(crate) fn forgotten(data: &Path, to: &Path) -> Vec<PathBuf> {
+        let copied: BTreeSet<PathBuf> = files(to).into_iter().collect();
+        files(data)
+            .into_iter()
+            .filter(|path| {
+                let name = path.to_string_lossy();
+                !copied.contains(path)
+                    && !LEFT_OUT.contains(&&*name)
+                    && !name.ends_with("/catalog.sqlite-wal")
+                    && !name.ends_with("/catalog.sqlite-shm")
+            })
+            .collect()
+    }
+
+    /// The files under `dir` that hold `key` in clear: its bytes, or its
+    /// hexadecimal or base64 text.
+    pub(crate) fn holding(dir: &Path, key: &Key) -> Vec<PathBuf> {
+        let literal = key.sqlcipher_raw();
+        let hex = literal.trim_start_matches("x'").trim_end_matches('\'');
+        let raw: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+            .collect();
+        assert_eq!(raw.len(), 32, "a whole key is looked for");
+        let shapes = [
+            raw,
+            hex.as_bytes().to_vec(),
+            hex.to_uppercase().into_bytes(),
+            key.to_base64().trim_end_matches('=').as_bytes().to_vec(),
+        ];
+        files(dir)
+            .into_iter()
+            .filter(|path| {
+                let bytes = std::fs::read(dir.join(path)).expect("reads the file");
+                shapes
+                    .iter()
+                    .any(|shape| bytes.windows(shape.len()).any(|w| w == shape.as_slice()))
+            })
+            .collect()
     }
 }
 
@@ -302,7 +551,8 @@ mod tests {
             Backup {
                 tenants: 2,
                 versions: 2,
-                tries: 1
+                tries: 1,
+                key: OpensWith::MasterKey(f.tenants.wrap.key_id()),
             }
         );
         let backup = opened(&f, &to);
@@ -380,7 +630,8 @@ mod tests {
             Backup {
                 tenants: 1,
                 versions: 1,
-                tries: 2
+                tries: 2,
+                key: OpensWith::MasterKey(f.tenants.wrap.key_id()),
             }
         );
         assert_whole(&opened(&f, &to), 1, f.clock.now());
@@ -420,7 +671,8 @@ mod tests {
             Backup {
                 tenants: 1,
                 versions: 1,
-                tries: 2
+                tries: 2,
+                key: OpensWith::MasterKey(f.tenants.wrap.key_id()),
             },
             "the second try copies the one tenant left and its one version"
         );
@@ -461,5 +713,30 @@ mod tests {
         );
         assert_eq!(calls.load(Ordering::SeqCst), crate::store::TRIES);
         assert_eq!(records(&f, "backup")[0]["status"], 503);
+    }
+
+    /// A file nobody told `backup` about is named, not passed over.
+    #[test]
+    fn a_file_the_backup_does_not_know_is_named() {
+        let data = tempfile::tempdir().expect("dir");
+        let to = data.path().join("backup");
+        std::fs::create_dir(&to).expect("the copy");
+        for name in ["server.sqlite", "lock", "instance.id", "new.file"] {
+            std::fs::write(data.path().join(name), b"x").expect("a file");
+        }
+        std::fs::write(to.join("server.sqlite"), b"x").expect("copied");
+        assert_eq!(
+            not_copied(data.path(), &to).expect("reads"),
+            ["new.file"],
+            "the copied file, the ones left out on purpose and the backup itself are not named"
+        );
+        let elsewhere = tempfile::tempdir().expect("dir");
+        let moved = elsewhere.path().join("backup");
+        std::fs::rename(&to, &moved).expect("the copy, moved out");
+        assert_eq!(
+            copies::forgotten(data.path(), &moved),
+            [std::path::PathBuf::from("new.file")],
+            "and the walk the other tests use sees it"
+        );
     }
 }

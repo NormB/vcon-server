@@ -28,14 +28,16 @@ Who the server defends against:
 - an operator with an operator key, who manages tenants and keys but has no
   reason to read a vCon;
 - someone who obtains the data directory, a backup of it, or the request log,
-  without the master key;
+  without the master key or, with the root key in OpenBao or Vault, without
+  the right to decrypt with the service's key;
 - with [S3 storage](@/docs/s3-storage.md), someone who reads the bucket or
   holds the server's S3 key;
 - crafted input: a malformed vCon, an oversized or deeply nested body, or a
   hostile request.
 
 Out of scope: an attacker who holds both the data and the master key at the
-same time, or who controls the host while the server runs. The table in
+same time, or a copy of the data and the right to decrypt with the transit
+key that wraps its root, or who controls the host while the server runs. The table in
 [What each theft gives](@/docs/security.md#what-each-theft-gives) says what
 each stolen part gives.
 
@@ -47,6 +49,8 @@ each stolen part gives.
 | Tenant to tenant | nothing | each key belongs to one tenant; each tenant has its own tenant key and catalog |
 | Operator key to vCons | nothing | an operator key holds `admin` or `metrics`, one of them, and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
+| Server to a backup | what is on the disk: sealed bodies, wrapped keys, catalogs, and with a transit key `registry.key`, the root key as the service wrapped it | the same sealing; directories of mode 0700 and files of mode 0600; never the master key file. A backup with the right to decrypt opens, so the two are kept in [different hands](@/docs/openbao-transit.md#who-may-open-a-backup) |
+| Server to the transit engine of OpenBao or Vault (since 0.6.2) | the root key and each tenant's key-encryption key, to be wrapped or unwrapped; no vCon, no uuid and no tenant key | TLS, with the certificate checked against `ca_file` or the system's authorities; a token whose policy allows encryption and decryption with one key |
 | Server to an S3 bucket | sealed bodies only, named by random ids; no key and no uuid | TLS, with the certificate checked against the system's authorities or `storage.s3.ca_file`; the same AES-256-GCM sealing; a claim that keeps each bucket prefix to one data directory |
 | Server to a [PostgreSQL catalog](@/docs/postgres-catalog.md) (preview) | catalog rows: sealed columns and HMACs of uuids; times, holds, counts and random ids in the clear, and each audit record's time, actor, action, version and status | TLS, with the certificate checked against `catalog.postgres.ca_file` or the system's authorities; with a password, SCRAM-SHA-256 with channel binding only; row-level security that gives a transaction only the rows of the tenant it names in `vcon.tenant` |
 | Server to swap and core dumps | nothing | all memory locked (`mlockall`), core dumps off, each key in its own locked page |

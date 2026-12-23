@@ -16,6 +16,9 @@ data_dir/
 │                         nothing)
 ├── lock.commands         shared by commands that run beside the server
 ├── server.sqlite         tenants, keys, wrapped tenant keys, the admin log
+├── registry.key          since 0.6.2, with the root key in OpenBao or Vault:
+│                         the root key as the service wrapped it; without it,
+│                         server.sqlite does not open
 ├── instance.id           since 0.6.2, with fleet.inventory = true: this
 │                         server's random id, which its inventory reports
 └── tenants/
@@ -437,11 +440,17 @@ stop the server; rotate the key of each tenant that `check` lists with
 purges since its key was last rotated; make a new master key file and
 rotate the master key to it; point `master_key` in the configuration at the
 new file and check that everything opens under it; back up the new master
-key and the data directory; start the server; and, only once each step
-before has succeeded, destroy every copy of the old master key, backups
-included. A step that failed and was not noticed must never lead to the
-destroy step: until `rekey master` succeeds, the old key is the only one
-that opens the data.
+key and the data directory, and prove that new backup by a restore and
+`check`; start the server; and, only once each step before has succeeded,
+retire the old master key. **Destroying it ends every backup made before
+the rotation.** Keep it, in a storage of its own, until the last backup made
+under it has expired and is destroyed, then destroy every copy of it.
+Destroy it earlier only on purpose, to make those backups, and the data
+purged before the rotation, unreadable
+([what each choice costs](@/docs/rotate-keys.md#what-becomes-of-the-old-master-key)).
+A step that failed and was not noticed must never lead to the destroy step:
+until `rekey master` succeeds, the old key is the only one that opens the
+data.
 
 Once every copy of the old master key is destroyed, the data purged before
 the rotation cannot be read from any copy taken before it. A step that
@@ -526,7 +535,9 @@ memory-lock limit and the measured costs are on
 
 ## Back up and restore
 
-A backup is two things, kept in different places:
+A backup is two things, kept in different places. With the
+[root key in OpenBao or Vault](@/docs/openbao-transit.md) the second is the
+service's key, which the service's own backup holds:
 
 | What | Where | Changes |
 |---|---|---|
@@ -543,7 +554,8 @@ opens everything it holds until it is destroyed.
 Back it up when it is made and after each rotation. Copy the file to storage
 that does not hold the data backups, and label the copy with the key's id,
 the first 16 hexadecimal digits of its SHA-256. Keep a list of every copy,
-so that each one can be found and destroyed at the next rotation.
+so that each one can be found and destroyed after a rotation, once no data
+backup needs it.
 [Back up and restore](@/docs/backup-and-restore.md#back-up-the-master-key)
 has the commands.
 
@@ -551,7 +563,8 @@ has the commands.
 
 `backup` writes a copy of the data directory to a new directory while the
 server runs, as the service account, and prints one line with the numbers
-of tenants, tries and versions.
+of tenants, tries and versions, the key the copy needs and the files it did
+not copy (`not_copied`).
 [Back up and restore](@/docs/backup-and-restore.md#back-up-the-data-directory)
 has the commands and what they print.
 
@@ -566,16 +579,34 @@ directory it writes is mode `0700` and every file `0600`, whatever the
 umask it runs under, and every file is synced before it exits 0. The admin log records each run as
 `backup`, with its outcome. The copy holds nothing readable without the
 master key, and it does not hold the master key: store it away from the
-master key's copies. A copy whose last try ended with exit 1 is not whole;
-remove it.
+master key's copies.
+
+With the root key in OpenBao or Vault, the copy holds `registry.key`, the
+root as `server.sqlite` in the same copy is under. Releases 0.6.2 to 0.6.4
+leave it out: [repair a backup they made](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
+
+Since 0.6.5, `backup` opens the copy before it exits 0: the root key, asked
+of the service again when it holds the root, the registry, and every
+tenant's catalog. A copy that does not open is removed, and `backup` exits
+1 and names what did not open.
+
+It leaves out on purpose: `lock` and `lock.commands`, which the server and
+the commands make; `storage.claim`, so that a restored copy never takes the
+bucket from the running server; `instance.id`, which a server makes again;
+the `-wal` and `-shm` files, whose content is in the copied catalogs; and
+the files of a `rekey master` or `catalog move` that stopped part way
+(`registry.key.next`, `server.sqlite.rekey`, `storage.claim.moving`,
+`storage.claim.moved`). Any other file in the data directory is named in
+`not_copied`.
 
 ### Or copy it with the server stopped
 
 With the server stopped, the data directory can be copied with `tar`, while
 `flock` holds its two lock files so that no server or command starts during
 the copy. A server that stopped cleanly leaves no `-wal` file; the archive
-holds `server.sqlite`, `lock`, `lock.commands` and `tenants/`, and nothing
-in it is readable without the master key.
+holds `server.sqlite`, `lock`, `lock.commands`, `tenants/` and, with the
+root key in OpenBao or Vault, `registry.key`; nothing in it is readable
+without the master key, or the service's.
 [Back up and restore](@/docs/backup-and-restore.md#copy-it-with-the-server-stopped)
 has the commands.
 
@@ -621,8 +652,25 @@ at start.
 A data backup opens only under the master key that was current when it was
 taken. Once every copy of that key is destroyed (the last step of a
 [key rotation](#key-rotation)), the backup can no longer be read or
-restored, and that includes every vCon purged before the rotation. So:
+restored, and that includes every vCon purged before the rotation. When you
+destroy the old key decides what the old backups are worth:
+
+- **At once:** no backup made before the rotation can be restored, and what
+  was purged is unreadable in every copy.
+- **Once the last backup that needs it has expired:** those backups can be
+  restored until then, and what was purged stays readable for whoever holds
+  both. Keep the key apart from the backups meanwhile.
+
+Since 0.6.5 `backup` prints the id of the key its copy needs. In both cases:
 
 - take a new data backup, and back up the new master key, right after a
   rotation;
-- a backup taken before the rotation cannot be restored after it.
+- a backup taken before the rotation cannot be restored once no copy of the
+  old key is left.
+
+With the root key in OpenBao or Vault, no rotation has that effect: a backup
+holds its own `registry.key` and opens for as long as the service decrypts
+with the key version of its time, after a `rekey master` too. A purge or an
+erasure is then complete only once the backups made before it are
+destroyed, or the service's key that opens them is deleted. See
+[what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup).
