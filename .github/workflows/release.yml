@@ -456,10 +456,9 @@ jobs:
     timeout-minutes: 40
     runs-on: ubuntu-24.04
     # crates.io's trusted publisher for both crates names this workflow,
-    # release.yml, and no environment, so this job names none. Once the
-    # trusted publishers on crates.io name the environment crates-io, this
-    # job takes `environment: crates-io` too; that GitHub environment exists
-    # and allows only v* tags and main.
+    # release.yml, and this environment, so only a run that may use it gets
+    # a token. GitHub allows it to v* tags and main alone.
+    environment: crates-io
     permissions:
       contents: read
       id-token: write
