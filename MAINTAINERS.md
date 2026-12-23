@@ -10,7 +10,8 @@ contributor each do, and how the project decides.
 | [@NormB](https://github.com/NormB) | All of the repository |
 
 `.github/CODEOWNERS` names the same accounts, so GitHub asks them to review
-every pull request. The `main` branch has no rule that requires a review.
+every pull request. The `main` branch has no rule that requires a review, and
+a maintainer does not read every change ([AI_POLICY.md](AI_POLICY.md)).
 
 To reach a maintainer, open an issue or a
 [Discussion](https://github.com/NormB/vcon-server/discussions). A security

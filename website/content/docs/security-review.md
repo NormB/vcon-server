@@ -16,10 +16,14 @@ requirements are met; this page records the work that checked it.
 The reviews of 2026-12-13 were made under the maintainer's direction by AI
 coding agents other than the ones that wrote the changes.
 [AI_POLICY.md](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md)
-says how AI coding agents take part in the work. Each finding was fixed in a pull request of its own. The
-maintainer reviews every change before it reaches `main`; CONTRIBUTING.md's
+says how AI coding agents take part in the work. Each finding was fixed in
+a pull request of its own.
+
+These are reviews of chosen changes, not of all of them. The maintainer does
+not read every change before it reaches `main`: a change merges when it has
+passed every gate. CONTRIBUTING.md's
 [code review](https://github.com/NormB/vcon-server/blob/main/CONTRIBUTING.md#code-review)
-says what that review checks.
+says which points a tool enforces and which only a review checks.
 
 ## How a change is reviewed
 

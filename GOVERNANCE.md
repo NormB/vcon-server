@@ -4,8 +4,8 @@
 
 | Role | Who | What they do |
 |---|---|---|
-| Maintainer | The people listed in [MAINTAINERS.md](MAINTAINERS.md): today the repository owner, NormB on GitHub | Reviews and merges pull requests, publishes releases, sets the [roadmap](https://vcon-server.com/docs/roadmap/), handles security reports as [SECURITY.md](SECURITY.md) describes, and enforces the [Code of Conduct](CODE_OF_CONDUCT.md) |
-| Committer | No one besides the maintainer today | Merges reviewed pull requests to `main` |
+| Maintainer | The people listed in [MAINTAINERS.md](MAINTAINERS.md): today the repository owner, NormB on GitHub | Sets the project's rules and quality standards, decides what is built and what merges, publishes releases, sets the [roadmap](https://vcon-server.com/docs/roadmap/), handles security reports as [SECURITY.md](SECURITY.md) describes, and enforces the [Code of Conduct](CODE_OF_CONDUCT.md) |
+| Committer | No one besides the maintainer today | Merges pull requests to `main` once they have passed every gate |
 | Contributor | Anyone whose pull request merges | Follows [CONTRIBUTING.md](CONTRIBUTING.md): the test written first, the hooks turned on, reserved test data only; signs off each commit with a DCO sign-off ([Signing off commits](CONTRIBUTING.md#signing-off-commits)); follows the [Code of Conduct](CODE_OF_CONDUCT.md) |
 
 Anyone may open an issue, a pull request or a
@@ -13,7 +13,7 @@ Anyone may open an issue, a pull request or a
 
 ## Becoming a committer
 
-A contributor with several merged, reviewed pull requests can ask for commit
+A contributor with several merged pull requests can ask for commit
 access in an issue or a Discussion. The maintainer decides. Access follows
 the rules in [MAINTAINERS.md](MAINTAINERS.md#getting-commit-access): the
 GitHub account has two-factor authentication turned on, and every commit
@@ -32,6 +32,8 @@ committers and the maintainer decide together.
 - The [roadmap](https://vcon-server.com/docs/roadmap/) lists what comes next.
 - While the project has one maintainer, the maintainer decides, in the open
   on the issue or the pull request.
+- A change merges when it has passed every gate; the maintainer does not read
+  every one first. [AI_POLICY.md](AI_POLICY.md) says how the work is done.
 - Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## If the maintainer is unavailable

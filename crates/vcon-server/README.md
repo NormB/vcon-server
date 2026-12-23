@@ -101,6 +101,8 @@ tenant's vCons as Parquet files; see
 - [Source](https://github.com/NormB/vcon-server)
 - [The vcon library](https://crates.io/crates/vcon), which checks every vCon
   the server receives
+- [AI policy](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md): how AI
+  coding agents take part in the project
 
 ## License
 

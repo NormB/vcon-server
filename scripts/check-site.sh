@@ -105,6 +105,7 @@ cla_built="$site/cla/index.html"
 [ -s "$cla_built" ] || fail "the build has no CLA page"
 grep -qF '<strong>Retired on ' "$cla_built" || fail "the built CLA page does not show that the agreement is retired"
 grep -qF '>Retired contributor agreement</a>' "$home" || fail "the home page's footer does not link the retired agreement"
+grep -qF '/blob/main/AI_POLICY.md">AI policy</a>' "$home" || fail "the home page's footer does not link the AI policy"
 
 # Search works only if the page loads js/search.js and names the two files
 # that script fetches when the search box is first used, and loads neither

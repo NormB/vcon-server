@@ -436,6 +436,9 @@ fn stub(body: Vec<u8>, pause: Duration) -> Stub {
             }
         }
         std::thread::sleep(pause);
+        // Counted off before the answer: the client may open the next
+        // connection as soon as it has read this one.
+        held.fetch_sub(1, Ordering::SeqCst);
         let head = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             body.len()
@@ -443,7 +446,6 @@ fn stub(body: Vec<u8>, pause: Duration) -> Stub {
         let _ = tls.write_all(head.as_bytes());
         let _ = tls.write_all(&body);
         let _ = tls.flush();
-        held.fetch_sub(1, Ordering::SeqCst);
     });
     Stub {
         server,
