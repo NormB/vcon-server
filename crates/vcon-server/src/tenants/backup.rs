@@ -11,8 +11,7 @@ use std::path::Path;
 
 use super::{ROOT_FILE, RegistryError, TenantError, Tenants, read_root, with_causes};
 use crate::audit::{Action, Actor, Entry};
-use crate::backend::{Catalogs, ObjectPlace};
-use crate::catalog::Upgrade;
+use crate::backend::{Catalogs, ObjectPlace, Upgrade};
 use crate::ids::{KeyId, TenantId};
 use crate::key_wrap::blob::{Blob, WrapRef};
 use crate::key_wrap::transit;

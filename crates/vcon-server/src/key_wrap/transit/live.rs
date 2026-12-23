@@ -603,7 +603,7 @@ fn a_backup_under_each_service_restores_without_the_original() {
         };
         let opened = |d: &Deployment| {
             let table = d.config.key_wrap.transit(service.kind()).expect("table");
-            Tenants::open_beside(
+            Tenants::open(
                 d.data(),
                 Root::Transit(Box::new(transit(table))),
                 Arc::new(OsFs),
