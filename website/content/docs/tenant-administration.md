@@ -451,6 +451,7 @@ key_list 200
 key_list 200
 key_create 422
 membership_list 200
+usage_read 200
 ```
 
 ```sh
