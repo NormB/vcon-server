@@ -7,6 +7,8 @@
 # licence fails the check until someone reads that licence and adds it
 # here with a reason.
 
+# All features, so both cryptographic libraries are judged, though a build
+# has only one of them.
 [graph]
 all-features = true
 

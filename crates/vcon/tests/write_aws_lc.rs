@@ -4,7 +4,7 @@
 //! RSA-OAEP and A256CBC-HS512 (RFC 7518), checked against RFC 7515's
 //! example and by opening what they make. scripts/jose_interop.py checks
 //! the same output with jwcrypto, a JOSE library this crate does not use.
-#![cfg(feature = "aws-lc")]
+#![cfg(any(feature = "aws-lc", feature = "openssl"))]
 
 use std::collections::BTreeSet;
 

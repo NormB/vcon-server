@@ -1519,7 +1519,7 @@ Before you install 0.4.0, keep:
 - Know the version you run:
 
   ```sh
-  vcon-server --version
+  vcon-server -V
   ```
 
   ```text
@@ -1576,7 +1576,7 @@ instead:
 
 ```sh
 NEW=${NEW_ARCHIVE%.tar.gz}/vcon-server
-"$NEW" --version
+"$NEW" -V
 ```
 
 ```text
@@ -1647,7 +1647,7 @@ sudo cp -p /usr/local/bin/vcon-server /usr/local/bin/vcon-server.previous
 
 ```sh
 sudo install -m 0755 "$NEW" /usr/local/bin/vcon-server
-vcon-server --version
+vcon-server -V
 ```
 
 ```text

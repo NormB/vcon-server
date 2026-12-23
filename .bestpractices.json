@@ -88,7 +88,7 @@
   "crypto_published_status": "Met",
   "crypto_published_justification": "Only published, reviewed algorithms: AES-256-GCM, HKDF-SHA256, SHA-256, TLS 1.2 and 1.3, SQLCipher 4: https://vcon-server.com/docs/security/",
   "crypto_call_status": "Met",
-  "crypto_call_justification": "All cryptography is called from AWS-LC (through aws-lc-rs), rustls and SQLCipher; vcon-server implements none itself.",
+  "crypto_call_justification": "All cryptography is called from AWS-LC (through aws-lc-rs) or, in a build with the cargo feature openssl, from the system's OpenSSL, and from rustls, SQLCipher and the sha2 and hmac crates; vcon-server implements none itself: https://vcon-server.com/docs/cryptography/",
   "crypto_floss_status": "Met",
   "crypto_floss_justification": "AWS-LC, aws-lc-rs, rustls, SQLCipher community edition and OpenSSL are all FLOSS.",
   "crypto_keylength_status": "Met",

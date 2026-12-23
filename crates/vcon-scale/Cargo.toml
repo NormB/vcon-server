@@ -13,7 +13,7 @@ serde_json = "1.0.154"
 time = { version = "0.3.55", features = ["formatting"] }
 # Its stderr module: the one writer the stderr rule allows (a write that
 # fails is dropped, never a panic).
-vcon-server = { path = "../vcon-server", default-features = false }
+vcon-server = { path = "../vcon-server", default-features = false, features = ["aws-lc"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

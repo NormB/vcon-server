@@ -20,10 +20,10 @@ use aws_sdk_s3::config::{
 use aws_sdk_s3::error::SdkError;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{BucketVersioningStatus, Delete, ObjectIdentifier};
-use aws_smithy_http_client::tls;
 use zeroize::Zeroizing;
 
 pub(crate) mod claim;
+mod http;
 
 use super::{ObjectError, Objects, Packs};
 use crate::config::{S3Settings, StorageError};
@@ -216,8 +216,31 @@ fn shared_config(
     settings: &S3Settings,
 ) -> Result<aws_config::SdkConfig, ObjectError> {
     let loader = aws_config::defaults(BehaviorVersion::latest())
-        .region(Region::new(settings.region.clone()));
+        .region(Region::new(settings.region.clone()))
+        .http_client(credentials_https(settings)?);
     run_on(runtime, loader.load())
+}
+
+/// The HTTPS client of the credential chain. It trusts the system's
+/// authorities whatever `ca_file` says of the bucket's. A host without any
+/// starts all the same: most credentials come over plain HTTP.
+fn credentials_https(settings: &S3Settings) -> Result<http::Https, ObjectError> {
+    http::Https::new(settings.tls_profile, http::Trust::SystemIfAny).map_err(failed)
+}
+
+/// The HTTPS client of `settings`, which trusts `ca` alone, or the system's
+/// authorities.
+fn https(settings: &S3Settings, ca: Option<&[u8]>) -> Result<http::Https, ObjectError> {
+    let plain = settings
+        .endpoint
+        .as_deref()
+        .is_some_and(|endpoint| endpoint.starts_with("http://"));
+    let trust = match ca {
+        Some(pem) => http::Trust::Only(pem),
+        None if plain => http::Trust::SystemIfAny,
+        None => http::Trust::System,
+    };
+    http::Https::new(settings.tls_profile, trust).map_err(failed)
 }
 
 /// How many objects one DeleteObjects call removes, S3's own limit.
@@ -282,23 +305,7 @@ impl S3 {
         if let Some(endpoint) = &settings.endpoint {
             builder = builder.endpoint_url(endpoint);
         }
-        if let Some(pem) = ca {
-            // Only these authorities, not the system's as well, as with
-            // curl's --cacert.
-            let trust = tls::TrustStore::empty().with_pem_certificate(pem.to_vec());
-            let context = tls::TlsContext::builder()
-                .with_trust_store(trust)
-                .build()
-                .map_err(failed)?;
-            builder = builder.http_client(
-                aws_smithy_http_client::Builder::new()
-                    .tls_provider(tls::Provider::Rustls(
-                        tls::rustls_provider::CryptoMode::AwsLc,
-                    ))
-                    .tls_context(context)
-                    .build_https(),
-            );
-        }
+        builder = builder.http_client(https(settings, ca)?);
         match (&settings.access_key_id, secret) {
             (Some(id), Some(secret)) => {
                 builder = builder.credentials_provider(Credentials::new(
@@ -917,6 +924,7 @@ mod tests {
             ca_file: None,
             allow_versioning: false,
             timeout: Duration::from_secs(1),
+            tls_profile: crate::tls::Profile::default(),
         }
     }
 
@@ -1378,9 +1386,60 @@ mod tests {
         }
     }
 
-    /// The S3 client with `storage.s3.ca_file` (the SDK's
-    /// `CryptoMode::AwsLc`, which takes no provider of ours) agrees on
-    /// X25519MLKEM768.
+    /// The S3 client keeps to `tls.profile`: with `cnsa2`, whose one group
+    /// the service does not have, no handshake is made. (A configuration
+    /// with both is refused before it comes to that.)
+    #[test]
+    fn the_client_keeps_to_the_tls_profile() {
+        let made = pki();
+        let (service, answered, groups) = https_service(&made);
+        let settings = S3Settings {
+            tls_profile: crate::tls::Profile::Cnsa2,
+            ..tls_settings(&service)
+        };
+        let client = S3::connect(&settings, Some("test-secret"), Some(made.ca.as_bytes()))
+            .expect("a client");
+        let refused = client.versioning().expect_err("no group in common");
+        drop(service);
+        assert_eq!(
+            answered.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no request was sent: {refused}"
+        );
+        let seen = groups.lock().expect("the groups").clone();
+        assert!(
+            !seen.is_empty() && seen.iter().all(Option::is_none),
+            "handshakes tried, none agreed: {seen:?}"
+        );
+    }
+
+    /// The SDK signs an object's name as it is. One that the HTTPS client
+    /// would write in another way is refused by name, and is not sent for
+    /// the service to call the signature wrong.
+    #[test]
+    fn a_name_that_cannot_be_sent_as_signed_is_refused_by_name() {
+        let made = pki();
+        let (service, answered, _groups) = https_service(&made);
+        let settings = S3Settings {
+            prefix: "a/../b/".to_owned(),
+            ..tls_settings(&service)
+        };
+        let client = S3::connect(&settings, Some("test-secret"), Some(made.ca.as_bytes()))
+            .expect("a client");
+        let refused = client.read_claim().expect_err("the name has dots");
+        assert!(
+            refused.to_string().contains("cannot be sent as it is"),
+            "it says why: {refused}"
+        );
+        drop(service);
+        assert_eq!(
+            answered.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing was sent"
+        );
+    }
+
+    /// The S3 client with `storage.s3.ca_file` agrees on X25519MLKEM768.
     #[test]
     fn the_client_with_a_ca_file_agrees_on_the_hybrid_group() {
         let made = pki();
@@ -1404,7 +1463,7 @@ mod tests {
         );
     }
 
-    /// The S3 client with the default trust (the SDK's own HTTPS client)
+    /// The S3 client with the default trust
     /// offers X25519MLKEM768 first too. The service's private CA is not
     /// trusted, so the handshake fails after the server chose the group.
     #[test]
@@ -1432,12 +1491,11 @@ mod tests {
         );
     }
 
-    /// The credential chain's own HTTPS client (aws-config's
-    /// `default-https-client`, which the chain uses for STS) is not the S3
-    /// client above: no provider of ours reaches it. By default the chain
-    /// reaches the instance metadata service and the ECS credential endpoint
-    /// over plain HTTP, and this build has no SSO provider. The metadata
-    /// client is used here only as a way to drive that HTTPS client: with
+    /// The credential chain (STS) sends its HTTPS requests through the same
+    /// client, given to it with the shared configuration. By default the
+    /// chain reaches the instance metadata service and the ECS credential
+    /// endpoint over plain HTTP, and this build has no SSO provider. The
+    /// metadata client is used here only as a way to drive it: with
     /// its endpoint moved to the stub service over HTTPS, it offers
     /// X25519MLKEM768 first.
     #[test]
@@ -1445,7 +1503,10 @@ mod tests {
         let made = pki();
         let (service, _answered, groups) = https_service(&made);
         let runtime = client_runtime().expect("a runtime");
+        let shared = aws_config::provider_config::ProviderConfig::without_region()
+            .with_http_client(credentials_https(&tls_settings(&service)).expect("a client"));
         let metadata = aws_config::imds::client::Client::builder()
+            .configure(&shared)
             .endpoint(format!("https://{}", service.address()))
             .expect("an endpoint")
             .build();
@@ -1575,6 +1636,7 @@ mod tests {
             ca_file: None,
             allow_versioning: false,
             timeout: deadline,
+            tls_profile: crate::tls::Profile::default(),
         }
     }
 

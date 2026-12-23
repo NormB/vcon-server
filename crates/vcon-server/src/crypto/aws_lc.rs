@@ -20,6 +20,17 @@ pub(crate) mod tls {
     pub(crate) use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
 }
 
+/// The library's name. It is compiled in, at the version `Cargo.lock` and
+/// the release's list of components give.
+pub(crate) fn library() -> String {
+    "AWS-LC".to_owned()
+}
+
+/// It is compiled in, so it is the one the build was made for.
+pub(crate) fn check() -> Result<(), String> {
+    Ok(())
+}
+
 pub(crate) struct Sha256(Context);
 
 impl Sha256 {

@@ -20,6 +20,9 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 # The algorithms core-05 recommends for the signed and encrypted forms
 # (RS256, RSA-OAEP, A256CBC-HS512) in vcon::write, made with AWS-LC.
 aws-lc = ["dep:aws-lc-rs"]
+# The same made with OpenSSL 3.5 or later, the system's. A build has one of
+# the two at most.
+openssl = ["dep:openssl"]
 
 [package.metadata.docs.rs]
 features = ["aws-lc"]
@@ -28,6 +31,7 @@ features = ["aws-lc"]
 aws-lc-rs = { version = "1.19.0", optional = true }
 base64 = "0.23.1"
 flate2 = "1.1.10"
+openssl = { version = "0.10.83", optional = true }
 serde = "1.0.229"
 serde_json = "1.0.154"
 sha1_smol = "1.0.1"
@@ -37,6 +41,7 @@ uuid = "1.29.0"
 zeroize = "1.9.1"
 
 [dev-dependencies]
+aws-lc-rs = "1.19.0"
 proptest = "1.12.0"
 
 # The workspace's style lints ([workspace.lints] in ../../Cargo.toml),

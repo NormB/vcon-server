@@ -322,7 +322,9 @@ counted against the master key, and `master_key_problem`, the problem of a
 master key with 2^31 or more of them (`null` below); `catalog_problem` (since 0.6.1),
 with the catalogs in PostgreSQL on a release before 18, such as
 `PostgreSQL 16 is not supported; 18 is` (`null` otherwise); `openssl` (from
-0.6.5), the OpenSSL compiled into this build, as the library names itself;
+0.6.5), the OpenSSL that encrypts the catalogs, as the library names itself;
+`crypto` (from release 0.6.7), the library that does the rest, `AWS-LC` or the
+same OpenSSL ([cryptography](@/docs/cryptography.md#which-library-runs-it));
 and the total `problems`. A problem is damage, a catalog that does not open (under its
 tenant key, or at all, with the path and the system's error, such as
 `Permission denied (os error 13)`), objects that the storage did not read,

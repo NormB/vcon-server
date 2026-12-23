@@ -189,11 +189,11 @@ Two options are recorded and not approved to build:
 | OpenBao or Vault, when it holds the root key (`key_wrap.backend`, since 0.6.2) | client | `crates/vcon-server/src/key_wrap/transit.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first; the service picks the group |
 | The file at a `url` (`[url_fetch]`, since 0.6.0) | client | `crates/vcon-server/src/fetch.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first; the host picks the group |
 | `vcon-scale` | client | `crates/vcon-scale/src/main.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with `--tls-profile`: offers X25519MLKEM768 first |
-| An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/Cargo.toml` | The AWS SDK's own AWS-LC client, which takes no provider of ours; its tests in `src/backend/s3.rs` find that it agrees on X25519MLKEM768 with a server that has it |
-| AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/Cargo.toml` | aws-config's default HTTPS client, AWS-LC through rustls, which takes no provider of ours; a test in `src/backend/s3.rs` finds that it offers X25519MLKEM768 first. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
+| An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/src/backend/s3/http.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first. Releases up to 0.6.6 used the AWS SDK's own client and its own list |
+| AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/src/backend/s3/http.rs` | the same client as for the bucket, with `tls::provider()`, but with the system's authorities whatever `ca_file` says. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
 
-Under `tls.profile = "approved"` (from release 0.6.7) every row but the two
-of S3 takes [that profile's provider](#the-coming-default).
+Under `tls.profile = "approved"` (from release 0.6.7) every row takes
+[that profile's provider](#the-coming-default).
 
 Under `tls.profile = "cnsa2"` (the client file's `tls_profile = "cnsa2"`,
 `vcon-scale --tls-profile cnsa2`) the listeners and those clients take
@@ -254,14 +254,13 @@ vcon_tls_unapproved_last_use_timestamp_seconds{direction="inbound",algorithm="X2
 ```
 
 - `inbound` is a client of a listener. `outbound` is a server this one
-  connects to: PostgreSQL, OpenBao or Vault, or a host of `[url_fetch]`.
+  connects to: PostgreSQL, S3, OpenBao or Vault, or a host of `[url_fetch]`.
 - The log names the first 100 pairs of peer and algorithm. Every other peer
   is `other`.
 - A named peer used one of the two. It may have others too, and then it
   changes over by itself.
-- Not seen: an outbound connection over TLS 1.2, ChaCha20 with an outbound
-  server that sends no session ticket, and S3. The test below finds
-  the first two.
+- Not seen: an outbound connection over TLS 1.2, and ChaCha20 with an
+  outbound server that sends no session ticket. The test below finds both.
 
 **Try it.** Set `profile = "approved"` in `[tls]`, restart, and watch the
 log for a day. A handshake refused for it is logged once for each reason,
@@ -269,9 +268,6 @@ as `the first TLS handshake since the start that tls.profile = "approved"
 refused for this requirement`. To go back, set `profile = "hybrid"`. That
 value keeps its meaning after the default changes, so a server that needs
 the two algorithms can set it today and is not touched by the change.
-
-**S3.** The AWS SDK's client keeps its own list, which has both algorithms,
-under either profile.
 
 ## Before you start
 

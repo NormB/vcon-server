@@ -121,6 +121,10 @@ def runs_workspace_and_doc_tests(where, text):
 # Features whose tests need live services (backend/s3.rs, backend/postgres.rs):
 # without the services the suite fails, so CI runs them beside the services.
 SERVICE_FEATURES = {"backend-tests"}
+# The server's cryptographic libraries: a build has exactly one, the first
+# unless it leaves the default features out (crates/vcon-server/src/crypto.rs).
+# The tests of a build on the second run in ci.yml's job openssl.
+LIBRARY_FEATURES = ("aws-lc", "openssl")
 MANIFEST = "crates/vcon-server/Cargo.toml"
 # ci.yml's job "fmt, clippy, tests", which CI success needs.
 RUST_JOB = "rust"
@@ -133,10 +137,19 @@ RUN_OPTIONS = {"--status-level", "--final-status-level", "-p", "--package", "--f
 def extra_features(cargo_text):
     """The server's cargo features that are not on by default and need no
     live service, sorted: the commit hook's workspace run does not compile
-    the tests they add. Raises tomllib.TOMLDecodeError."""
+    the tests they add. A second cryptographic library is left out, since it
+    cannot be added to the default features. Raises tomllib.TOMLDecodeError."""
     features = tomllib.loads(cargo_text).get("features") or {}
     default = set(features.get("default") or [])
-    return sorted(f for f in features if f != "default" and f not in default and f not in SERVICE_FEATURES)
+    return sorted(f for f in features if f != "default" and f not in default and f not in SERVICE_FEATURES and f not in LIBRARY_FEATURES)
+
+
+def default_library(cargo_text):
+    """The cryptographic library that a build without the default features
+    has to name, or None when the server has no such feature. Raises
+    tomllib.TOMLDecodeError."""
+    default = (tomllib.loads(cargo_text).get("features") or {}).get("default") or []
+    return next((f for f in LIBRARY_FEATURES if f in default), None)
 
 
 def package_name(cargo_text):

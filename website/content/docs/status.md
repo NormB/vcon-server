@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 75
+weight = 76
 
 [extra]
 group = "project"
@@ -33,6 +33,7 @@ directory under `clients/` needs a row.
 |---|---|---|
 | Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
 | The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/algorithms.rs` |
+| The server and the library on the system's OpenSSL | supported | `openssl`, `crates/vcon-server/src/crypto/openssl.rs`, `crates/vcon/src/crypto/openssl.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
@@ -817,6 +818,13 @@ once, for every entry here:
 The site is built from the `main` branch, so a page can describe what no
 release holds yet. Release 0.6.5 does not have this; it is from 0.6.7:
 
+- **A build on the system's OpenSSL** (from 0.6.7): the cargo feature
+  `openssl`, in place of the default `aws-lc`
+  (`--no-default-features --features openssl,s3,tui`), builds the server on
+  OpenSSL
+  3.5 or later for TLS, data at rest and the catalogs. The release binaries
+  stay on AWS-LC. `vcon-server --version` and `check` name the library. See
+  [cryptography](@/docs/cryptography.md).
 - **The TLS profile `approved`** (from 0.6.7): `tls.profile = "approved"`
   is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
   algorithms no NIST standard approves. It becomes the default in a later

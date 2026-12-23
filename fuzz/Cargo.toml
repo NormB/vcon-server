@@ -49,7 +49,7 @@ uuid = "1.29.0"
 vcon = { path = "../crates/vcon" }
 # The fuzz targets read no bucket, so the S3 client is left out; fleet
 # holds the reader of a server's inventory (fleet_inventory).
-vcon-server = { path = "../crates/vcon-server", default-features = false, features = ["fleet"] }
+vcon-server = { path = "../crates/vcon-server", default-features = false, features = ["aws-lc", "fleet"] }
 
 [[bin]]
 name = "inspect"

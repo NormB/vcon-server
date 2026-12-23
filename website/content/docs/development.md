@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 77
+weight = 78
 
 [extra]
 group = "project"
@@ -1411,7 +1411,7 @@ Each job of `ci.yml` is in one tier, by its job-level condition
 | Tier | Runs | Verdict | Jobs |
 |---|---|---|---|
 | 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
-| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on aarch64; coverage, RustFS, the PostgreSQL catalog (18), and the key backends (OpenBao and Vault transit) |
+| 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on aarch64; coverage, RustFS, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), and the server on the system's OpenSSL (Debian 13) |
 | 3 | `ci-full.yml`: every push to `main`, each night at 02:07 UTC, by hand, and a release pull request (head branch `release/...` or `release-...`) | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
 
 Which job went where follows what each caught in the 20 pull requests
@@ -1906,7 +1906,8 @@ other jobs name.
 
 ### The bundled OpenSSL
 
-SQLCipher encrypts the catalogs with the OpenSSL that the crate
+In a build on AWS-LC, the default, SQLCipher encrypts the catalogs with the
+OpenSSL that the crate
 `openssl-src` compiles in, and nothing else in the server calls it. The
 version is the part of `openssl-src`'s version after the `+` in `Cargo.lock`
 and `fuzz/Cargo.lock`: `400.0.3+4.0.4` holds OpenSSL 4.0.4. No advisory

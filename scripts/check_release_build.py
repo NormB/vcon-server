@@ -16,7 +16,7 @@ of the server have no test target.
 The commands, each `cargo check --locked --lib --bins`:
 
   --workspace                    every crate, default features
-  -p <server> --no-default-features
+  -p <server> --no-default-features --features <the cryptographic library>
   -p <server> --features <f>     for each feature of the server that is off
                                  by default and needs no live service (the
                                  rule of scripts/check_test_runner.py, read
@@ -79,11 +79,13 @@ def commands(manifest_text):
     try:
         name = RULES.package_name(manifest_text)
         extra = RULES.extra_features(manifest_text)
+        library = RULES.default_library(manifest_text)
     except RULES.tomllib.TOMLDecodeError as error:
         raise ValueError(f"{MANIFEST} is not TOML: {error}") from error
     if name is None:
         raise ValueError(f"{MANIFEST} names no [package]")
-    found = [BASE + ["--workspace"], BASE + ["-p", name, "--no-default-features"]]
+    alone = ["--features", library] if library else []
+    found = [BASE + ["--workspace"], BASE + ["-p", name, "--no-default-features", *alone]]
     found += [BASE + ["-p", name, "--features", feature] for feature in extra]
     return found
 

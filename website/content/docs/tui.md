@@ -198,7 +198,7 @@ terminal.
    empty, with a mode that keeps other users out:
 
    ```sh
-   vcon-server --version
+   vcon-server -V
    install -d -m 0700 ~/.config/vcon-server
    touch ~/.config/vcon-server/tui.token
    chmod 600 ~/.config/vcon-server/tui.token

@@ -24,11 +24,35 @@ All notable changes to this project are recorded here. The format follows
   standard approves.**
   - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, in the
     server, the client file and `vcon-scale`.
-  - Limit: The S3 client keeps the AWS SDK's own list.
   - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+- **The server can be built on the system's OpenSSL in place of AWS-LC.**
+  - Effect: `--no-default-features --features openssl,s3,tui` uses OpenSSL 3.5
+    or later for TLS, data at rest and the catalogs.
+  - Limit: S3 request signatures and the PostgreSQL password login use other
+    code. The release binaries stay on AWS-LC.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
+- **`vcon-server --version` and `check` name the cryptographic library.**
+  - Effect: `--version` prints a second line; `check`'s summary has a member
+    `crypto`.
+  - Do: In a script that reads the version, use `vcon-server -V`, which prints
+    one line.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
 
 ### Changed
 
+- **A build without the default features must name its cryptographic
+  library.**
+  - Do: Add `aws-lc` to the features, as in `--no-default-features --features
+    aws-lc`.
+  - Effect: Without it the build stops and says so. The release binaries and a
+    plain `cargo install` are not affected.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
+- **The S3 client keeps to `tls.profile`.**
+  - Effect: The server sends the AWS SDK's requests with its own HTTPS client,
+    on the same algorithms as every other connection.
+  - Limit: A `storage.s3.prefix` with `.` or `..` between slashes is refused,
+    since it cannot be sent as it is signed.
+  - Docs: [Connections](https://vcon-server.com/docs/post-quantum-tls/)
 - **The cryptographic library makes the nonce of every sealed value.**
   - Effect: Nothing to see. The format does not change, and each release
     reads what the other sealed.
