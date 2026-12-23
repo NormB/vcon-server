@@ -116,7 +116,10 @@ TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
 connection the server makes offers the hybrid key exchange X25519MLKEM768
 first, and its listeners agree on it with a client that offers it; a
 peer without it gets a classical group: see
-[post-quantum TLS](@/docs/post-quantum-tls.md). With `tls.profile =
+[post-quantum TLS](@/docs/post-quantum-tls.md). From release 0.6.7,
+`tls.profile = "approved"` leaves out the two algorithms no NIST standard
+approves, X25519 alone and ChaCha20-Poly1305
+([the coming default](@/docs/post-quantum-tls.md#the-coming-default)). With `tls.profile =
 "cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
 ML-KEM-1024 and ML-DSA-87 only, and S3 and a catalog in PostgreSQL are
 refused

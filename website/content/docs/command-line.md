@@ -553,8 +553,10 @@ ca = "/home/agent/.config/vcon-server/ca.pem"
   never on the command line or in the environment.
 - `ca`: optional. PEM certificates to trust for the server, such as a private
   CA's; without it, the system's trusted roots are used.
-- `tls_profile`: optional. `"hybrid"` (the default) or `"cnsa2"`, the
-  algorithms the connection may use, as the server's `tls.profile`; see
+- `tls_profile`: optional. `"hybrid"` (the default), `"approved"` (from
+  release 0.6.7) or `"cnsa2"`, the algorithms the connection may use, as the
+  server's `tls.profile`; see
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default) and
   [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
 
 The command connects directly, through no proxy. It exits with code 1 when the

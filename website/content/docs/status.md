@@ -824,6 +824,12 @@ release holds yet. Release 0.6.5 does not have these:
 - **The words of a refusal in the `vcon` library:** `Rejection::slug` and
   `Rejection::title` give the problem type and the title vcon-server answers
   with.
+- **The TLS profile `approved`** (from 0.6.7): `tls.profile = "approved"`
+  is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
+  algorithms no NIST standard approves. It becomes the default in a later
+  release; until then the log names each peer that used one of the two, and
+  `GET /metrics` says when one was last used. See
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
 
 ## Being built
 

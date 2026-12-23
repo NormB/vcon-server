@@ -10,7 +10,7 @@
 //!   that exists and the way that file gets its key exchange. A row that says
 //!   `tls::provider()` names a file whose code outside its test module calls
 //!   `tls::provider()`, `tls::install_default(` (with a TLS profile) or a
-//!   profile's `.server_config(`; a row that says the AWS
+//!   profile's `.server_config(` or `.client_builder(`; a row that says the AWS
 //!   SDK names the manifest that turns on the SDK's AWS-LC client; a row that
 //!   says aws-config's default HTTPS client names the manifest whose
 //!   aws-config line turns that client on, and names SSO only when that line

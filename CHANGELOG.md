@@ -13,6 +13,27 @@ All notable changes to this project are recorded here. The format follows
   - Effect: It shows the newest release, linked to its notes, and links the
     changelog, the AI policy, the license and three related projects.
 
+### Deprecated
+
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
+  later release.**
+  - Effect: Nothing changes yet. The log names each peer that used one of
+    the two, and `GET /metrics` says when one was last used.
+  - Do: Try `tls.profile = "approved"`, which leaves both out, or set
+    `"hybrid"` to keep them after the change.
+  - Limit: Only a peer that has neither secp256r1, secp384r1 nor
+    X25519MLKEM768, or that has no AES-GCM, loses its connection.
+  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+
+### Added
+
+- **`tls.profile = "approved"` offers only TLS algorithms that a NIST
+  standard approves.**
+  - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, in the
+    server, the client file and `vcon-scale`.
+  - Limit: The S3 client keeps the AWS SDK's own list.
+  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+
 ### Fixed
 
 - **Two overlapping stores of the same bytes both succeed.**

@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use super::schema;
 use super::secrets::Secrets;
 use crate::config::{PostgresSettings, StorageError};
+use crate::tls::Profile;
 
 /// The `application_name` every connection gives, so the server's
 /// `pg_stat_activity` names the program. It holds no address or name.
@@ -168,17 +169,19 @@ pub(crate) fn session_options(statement_timeout: Duration, lock_timeout: Duratio
     )
 }
 
-/// The TLS settings every connection uses: the shared provider
-/// ([`crate::tls::provider`], X25519MLKEM768 first), its safe protocol
-/// versions, `secrets.roots` as the only trust anchors, and the client
+/// The TLS settings every connection uses: `profile`'s (X25519MLKEM768
+/// first), `secrets.roots` as the only trust anchors, and the client
 /// certificate when there is one.
-pub(crate) fn tls_config(secrets: &Secrets) -> Result<ClientConfig, StorageError> {
-    let builder = ClientConfig::builder_with_provider(crate::tls::provider())
-        .with_safe_default_protocol_versions()
+pub(crate) fn tls_config(
+    secrets: &Secrets,
+    profile: Profile,
+) -> Result<ClientConfig, StorageError> {
+    let builder = profile
+        .client_builder()
         .map_err(|e| StorageError(format!("catalog.postgres: TLS cannot be set up: {e}")))?
         .with_root_certificates(secrets.roots.clone());
-    match &secrets.client {
-        None => Ok(builder.with_no_client_auth()),
+    let mut config = match &secrets.client {
+        None => builder.with_no_client_auth(),
         Some((chain, key)) => builder
             .with_client_auth_cert(chain.clone(), key.clone_key())
             .map_err(|e| {
@@ -186,8 +189,10 @@ pub(crate) fn tls_config(secrets: &Secrets) -> Result<ClientConfig, StorageError
                     "catalog.postgres.client_key_file: the key cannot be used with \
                      catalog.postgres.client_cert_file: {e}"
                 ))
-            }),
-    }
+            })?,
+    };
+    crate::tls::unapproved::watch(&mut config);
+    Ok(config)
 }
 
 impl Connector {
@@ -216,7 +221,7 @@ impl Connector {
         secrets: Secrets,
         purpose: Purpose,
     ) -> Result<Connector, StorageError> {
-        let tls = MakeRustlsConnect::new(tls_config(&secrets)?);
+        let tls = MakeRustlsConnect::new(tls_config(&secrets, settings.tls_profile)?);
         Ok(Connector {
             targets,
             dbname: settings.dbname.clone(),
@@ -484,7 +489,7 @@ mod key_exchange_tests {
     use rustls::crypto::aws_lc_rs::kx_group;
     use rustls::{HandshakeKind, NamedGroup, ProtocolVersion};
 
-    use super::{Secrets, tls_config};
+    use super::{Profile, Secrets, tls_config};
     use crate::tls::testing::{
         BOTH, HYBRID, Pki, SHORT_HYBRID, TLS12_ONLY, UNKNOWN, handshake, peer_server,
     };
@@ -502,7 +507,7 @@ mod key_exchange_tests {
             roots: pki.roots(),
             client: None,
         };
-        let client = tls_config(&secrets).map_err(|e| e.0)?;
+        let client = tls_config(&secrets, Profile::Hybrid).map_err(|e| e.0)?;
         handshake(peer_server(server, groups, versions), Arc::new(client))
     }
 
@@ -520,6 +525,31 @@ mod key_exchange_tests {
         if let Some(kind) = kind {
             assert_eq!(agreed.kind, Some(kind), "the handshake's kind: {agreed:?}");
         }
+    }
+
+    /// The catalog client keeps to `tls.profile = "approved"`: a server with
+    /// X25519 alone, as PostgreSQL 18 with `ssl_groups = 'X25519'`, is not
+    /// spoken to, and PostgreSQL 18's default groups are met on secp256r1,
+    /// with no retry: the first ClientHello carries a share for it.
+    #[test]
+    fn the_catalog_client_keeps_to_the_approved_profile() {
+        let pki = Pki::new();
+        let with = |groups: &[&'static dyn rustls::crypto::SupportedKxGroup]| {
+            let secrets = Secrets {
+                password: None,
+                roots: pki.roots(),
+                client: None,
+            };
+            let client = tls_config(&secrets, Profile::Approved).map_err(|e| e.0)?;
+            handshake(peer_server(&pki, groups, BOTH), Arc::new(client))
+        };
+        let refused = with(&[kx_group::X25519]);
+        assert!(refused.is_err(), "X25519 alone is refused: {refused:?}");
+        assert_agreed(
+            &with(&[kx_group::X25519, kx_group::SECP256R1]),
+            NamedGroup::secp256r1,
+            Some(HandshakeKind::Full),
+        );
     }
 
     #[test]
