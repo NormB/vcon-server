@@ -20,11 +20,17 @@
 #   isolated <cmd...>   run <cmd>, keep its status, and refuse (exit 1)
 #                       when the decoy changed under it
 #   decoy_print         the decoy's fingerprint: every file under it
+#   decoy_pool <n>      from here on `isolated` starts <cmd> and returns: at
+#                       most <n> run at once, each with a decoy of its own
+#   decoy_wait          wait for them all; print what each that failed
+#                       printed, by name, and return 1 when one failed
 #
 # Tests: scripts/test-hook-decoy.sh.
 
 DECOY=
 DECOY_PRINT=
+DECOY_POOL=0
+DECOY_NAMES=()
 
 decoy_print() {
   (cd "$DECOY" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
@@ -51,6 +57,10 @@ isolated() {
     echo "hook-decoy: isolated before decoy_start" >&2
     exit 1
   fi
+  if [ "$DECOY_POOL" -gt 0 ]; then
+    decoy_queue "$@"
+    return
+  fi
   "$@"
   rc=$?
   now=$(decoy_print)
@@ -59,4 +69,41 @@ isolated() {
     exit 1
   fi
   return "$rc"
+}
+
+decoy_pool() {
+  DECOY_POOL=$1
+}
+
+# Starts one test of the pool. Its status goes to a file, so a job `wait -n`
+# has collected is still known to decoy_wait.
+decoy_queue() {
+  local own="$DECOY.${#DECOY_NAMES[@]}"
+  while [ "$(jobs -rp | wc -l)" -ge "$DECOY_POOL" ]; do
+    wait -n || true
+  done
+  DECOY_NAMES+=("$*")
+  rm -rf "$own"
+  cp -R "$DECOY" "$own"
+  (
+    DECOY=$own DECOY_POOL=0
+    export GIT_DIR="$own/.git" GIT_INDEX_FILE="$own/.git/index"
+    rc=0
+    (isolated "$@") || rc=$?
+    echo "$rc" > "$own.rc"
+  ) > "$own.out" 2>&1 < /dev/null &
+}
+
+decoy_wait() {
+  local i rc bad=0
+  wait
+  for i in "${!DECOY_NAMES[@]}"; do
+    rc=$(cat "$DECOY.$i.rc" 2>/dev/null) || rc="none"
+    [ "$rc" = 0 ] && continue
+    cat "$DECOY.$i.out" >&2 || true
+    echo "pre-commit: failed (status $rc): ${DECOY_NAMES[$i]}" >&2
+    bad=1
+  done
+  DECOY_NAMES=()
+  return "$bad"
 }

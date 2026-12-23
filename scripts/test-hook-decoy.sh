@@ -137,6 +137,17 @@ rc=$(in_hook "$c" eval 'isolated "$c/a.sh"; isolated "$c/b.sh"; echo after')
 check F "an offender after a clean test is refused, and named" '[ "$rc" != 0 ] && grep -qF "$c/b.sh" "$c/out" && ! grep -qF "$c/a.sh changed" "$c/out"'
 check F "the hook stops at the refusal" '! grep -qx after "$c/out"'
 
+c=$(new_case pool); cat_clean "$c/a.sh"; printf '#!/bin/sh\necho lost words\nexit 3\n' > "$c/b.sh"; cat_offender "$c/c.sh"; chmod +x "$c/b.sh"
+rc=$(in_hook "$c" eval 'decoy_pool 2; isolated "$c/a.sh"; isolated "$c/b.sh"; isolated "$c/c.sh"; decoy_wait')
+check F "a pool with failing tests is refused" '[ "$rc" = 1 ]'
+check F "each that failed is named, with its status and words" 'grep -qF "failed (status 3): $c/b.sh" "$c/out" && grep -qx "lost words" "$c/out"'
+check F "the offender of a pool is named, and only it" 'grep -qF "$c/c.sh changed a repository" "$c/out" && ! grep -qF "a.sh" "$c/out"'
+check F "the real repository is untouched by a pool" 'untouched "$c"'
+
+c=$(new_case poolclean); cat_clean "$c/a.sh"
+rc=$(in_hook "$c" eval 'decoy_pool 2; for i in 1 2 3 4 5; do isolated "$c/a.sh"; done; decoy_wait && decoy_wait && isolated "$c/a.sh" && decoy_wait')
+check S "a pool of more clean tests than places passes, an empty one, and a second" '[ "$rc" = 0 ]'
+
 c=$(new_case branchmove); printf '#!/bin/sh\ngit update-ref HEAD "$(git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit-tree -m moved -p HEAD "$(git write-tree)")"\n' > "$c/t.sh"; chmod +x "$c/t.sh"
 rc=$(in_hook "$c" isolated "$c/t.sh")
 check F "a test that commits on the decoy's branch is refused" '[ "$rc" != 0 ] && untouched "$c"'

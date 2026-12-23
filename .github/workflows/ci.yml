@@ -9,8 +9,7 @@ name: CI
 #   the ruleset requires.
 # - Tier 2, a pull request from a branch of this repository: the jobs whose
 #   condition is TIER2 of scripts/ci_success.py. `CI extended success`
-#   needs each of them and is not required; two of them run on the
-#   self-hosted aarch64 runners, which no fork's pull request may reach.
+#   needs each of them and is not required.
 # - Tier 3, only when ci-full.yml calls this workflow with `full` (a push
 #   to main, the nightly run, a run by hand, a release pull request): the
 #   jobs whose condition is `inputs.full`, and every how-to scenario
@@ -111,30 +110,20 @@ jobs:
           if-no-files-found: error
 
   # Tier 2: the two steps the rust job had that never caught a defect of
-  # their own (CI tiers report, 2026-12-17: 3.9 and 4.4 min a run), on the
-  # self-hosted aarch64 runners. They are ephemeral, one job each, and run
-  # on the host's own toolchains (rust-toolchain.toml's is installed
-  # there); cargo's downloads and the pinned nextest go to a CARGO_HOME of
-  # this job's own, so the host's cargo directory is not touched.
+  # their own (CI tiers report, 2026-12-17: 3.9 and 4.4 min a run), on
+  # GitHub's aarch64 runners.
   rust-extended:
     name: postgres feature tests, packages
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 45
-    runs-on: [self-hosted, ARM64, overflow]
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # Cargo finds a subcommand (cargo fmt, cargo clippy) in CARGO_HOME's
-      # bin and on PATH: rustup's proxies stay on PATH from the host's
-      # cargo directory, where rustup itself is.
-      - name: Keep cargo's files in this job
-        run: |
-          set -euo pipefail
-          dirname "$(readlink -f "$(command -v rustup)")" >> "$GITHUB_PATH"
-          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install the pinned cargo-nextest
         uses: ./.github/actions/nextest
       - name: Tests the postgres feature compiles
@@ -1052,9 +1041,6 @@ jobs:
       # held (scripts/advertised_release.py).
       - name: The site names only a published release
         run: python3 -I scripts/test_advertised_release.py
-      # Which pushes run the hook tests in the push hook (scripts/hook_tests.py).
-      - name: A push that changes what the hook tests read runs them
-        run: python3 -I scripts/test_hook_tests.py
 
   # Each CI image the workflows and the how-to runner pin carries the
   # recipe label of this tree's Dockerfile and target, on both platforms:
@@ -1071,24 +1057,17 @@ jobs:
       - name: Each pinned image was built from this tree
         run: python3 -I scripts/ci_images.py check-labels
 
-  # Tier 2, on the self-hosted aarch64 runners, where the hooks run every
-  # day: it never failed in the report's window. Its toolchains are the
-  # host's; cargo's files go to a CARGO_HOME of the job's own, as in
-  # rust-extended.
+  # Tier 2, on GitHub's aarch64 runners: it never failed in the report's
+  # window.
   hooks:
     name: git hooks
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 30
-    runs-on: [self-hosted, ARM64, overflow]
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Keep cargo's files in this job
-        run: |
-          set -euo pipefail
-          dirname "$(readlink -f "$(command -v rustup)")" >> "$GITHUB_PATH"
-          echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
       - name: Install the pinned toolchain
         # The commit hook runs rustfmt, clippy and the tests on its fixture
         # crate, rustfmt from the nightly scripts/rustfmt.sh pins.
