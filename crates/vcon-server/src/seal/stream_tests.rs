@@ -461,7 +461,7 @@ fn what_is_not_this_format_is_named() {
         );
     }
     assert!(
-        matches!(refused(b"").0, OpenError::NotABackup),
+        matches!(refused(&whole[..0]).0, OpenError::NotABackup),
         "an empty file"
     );
 }

@@ -195,6 +195,10 @@ fn code_spans(line: &str) -> Vec<&str> {
     spans
 }
 
+/// The commands of sealed backups that a custodian runs, which read no
+/// configuration.
+const CUSTODIANS: &[&[&str]] = &[&["backup", "keygen"], &["backup", "verify"], &["restore"]];
+
 /// What is wrong with one documented command, if anything.
 fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option<String> {
     let mut path: Vec<String> = Vec::new();
@@ -217,7 +221,10 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
                 path.push((*w).clone());
                 words.next();
             }
-            Some(w) if !h.subcommands.is_empty() && !w.starts_with("--") => {
+            // A command with subcommands may take an argument of its own.
+            Some(w)
+                if !h.subcommands.is_empty() && h.arguments.is_empty() && !w.starts_with("--") =>
+            {
                 return Some(format!(
                     "`vcon-server {}` has no subcommand `{w}`",
                     path.join(" ")
@@ -254,6 +261,18 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
     {
         return shown.iter().any(|f| f == "--config").then(|| {
             "`vcon-server audit verify --log` is shown with `--config`, which it refuses".to_owned()
+        });
+    }
+    // A custodian's machine has no configuration: these refuse `--config`.
+    if CUSTODIANS
+        .iter()
+        .any(|words| path.iter().map(String::as_str).eq(words.iter().copied()))
+    {
+        return shown.iter().any(|f| f == "--config").then(|| {
+            format!(
+                "`vcon-server {}` is shown with `--config`, which it refuses",
+                command.words.join(" ")
+            )
         });
     }
     // `fleet inventory` reads neither file: its hosts file names the
@@ -622,7 +641,7 @@ fn a_command_or_flag_left_off_the_page_is_found() {
         words: words.split_whitespace().map(str::to_owned).collect(),
         pasted: false,
     };
-    let missing = undocumented(&[row("check --config c.toml")], &[], &mut cache);
+    let missing = undocumented(&[row("migrate --config c.toml")], &[], &mut cache);
     assert!(
         missing
             .iter()
@@ -630,7 +649,9 @@ fn a_command_or_flag_left_off_the_page_is_found() {
         "a command left out is named: {missing:?}"
     );
     assert!(
-        !missing.iter().any(|m| m.starts_with("`vcon-server check`")),
+        !missing
+            .iter()
+            .any(|m| m.starts_with("`vcon-server migrate`")),
         "a command shown with its one flag is complete: {missing:?}"
     );
     let missing = undocumented(&[row("tenant remove <id>")], &[], &mut cache);

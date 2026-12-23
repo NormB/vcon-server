@@ -1,7 +1,7 @@
 +++
 title = "Post-quantum TLS"
 description = "Which key exchange each TLS connection of the server uses: by default the hybrid X25519MLKEM768 first, a classical group for a peer without it. What that protects and what stays classical, how to check the group a connection agreed, and what to do when it is classical."
-weight = 20
+weight = 19
 
 [extra]
 group = "how-to"

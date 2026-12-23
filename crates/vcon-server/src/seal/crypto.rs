@@ -105,9 +105,9 @@ impl fmt::Debug for Secret {
 /// Never: AWS-LC aborts the process rather than fail to give random bytes.
 #[must_use]
 pub fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    aws_lc_rs::rand::fill(&mut bytes).expect("AWS-LC aborts instead of failing");
-    bytes
+    aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("AWS-LC aborts instead of failing")
+        .expose()
 }
 
 /// A random symmetric key.

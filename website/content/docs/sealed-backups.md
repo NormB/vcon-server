@@ -1,7 +1,7 @@
 +++
 title = "Seal backups to a custodian"
 description = "Make backups that the server cannot open: a custodian's key on another machine, sealed backups, checking one without a private key, a restore, and the rehearsal that shows the key works."
-weight = 83
+weight = 24
 
 [extra]
 group = "how-to"
@@ -48,22 +48,23 @@ lost key, not against a dishonest custodian: each can open the seal alone.
 
 ```sh
 CONFIG=/etc/vcon-server/vcon-server.toml
-sudo install -d -m 0700 -o "$USER" /srv/custodian-a /srv/custodian-b
+sudo install -d -m 0700 -o "$(id -un)" /srv/custodian-a /srv/custodian-b
 sudo install -d -m 0700 -o vcon -g vcon /backup /backup/sealed
 ```
 
 ## Make a key for each custodian
 
-Each custodian runs this on their own machine. At a terminal, `keygen` makes
-a passphrase of 24 characters and shows it once: write it down, and keep it
-apart from the file.
+Each custodian runs this, from 0.7.0, on their own machine. At a terminal,
+`keygen` makes a passphrase of 24 characters and shows it once: write it
+down, and keep it apart from the file.
 
 <!-- docs-test: skip it asks for a terminal, and the next block runs the same command with a passphrase file -->
 ```sh
 vcon-server backup keygen --out /srv/custodian-a/seal.key
 ```
 
-Without a terminal, name a file that holds the passphrase, on one line:
+Without a terminal, name a file that holds the passphrase, on one line
+(from 0.7.0):
 
 ```sh
 for who in a b; do
@@ -87,7 +88,8 @@ place.
 
 The signature shows which server made a backup, and that nothing was
 changed since. Keep the key outside the data directory, in a directory the
-service account can write: the server keeps its journal of backups there.
+service account can write: the server keeps its journal of backups there
+(from 0.7.0).
 
 ```sh
 sudo install -d -m 0700 -o vcon -g vcon /var/lib/vcon-server-backup
@@ -102,7 +104,7 @@ Give `signing.key.pub` to each custodian, and to whoever checks the backups:
 
 ```sh
 for who in a b; do
-  sudo install -m 0644 -o "$USER" /var/lib/vcon-server-backup/signing.key.pub /srv/custodian-$who/server.pub
+  sudo install -m 0644 -o "$(id -un)" /var/lib/vcon-server-backup/signing.key.pub /srv/custodian-$who/server.pub
 done
 ```
 
@@ -169,8 +171,8 @@ sudo -u vcon vcon-server backup - --config $CONFIG 2>last.json | aws s3 cp - s3:
 
 ## Check a backup without a private key
 
-Anyone with the server's public key can run this, on any machine, after
-each backup and before an old one is deleted:
+Anyone with the server's public key can run this, from 0.7.0, on any
+machine, after each backup and before an old one is deleted:
 
 ```sh
 sudo cat "$SEALED" | vcon-server backup verify - --signer /srv/custodian-a/server.pub \
@@ -179,20 +181,20 @@ sudo cat "$SEALED" | vcon-server backup verify - --signer /srv/custodian-a/serve
 
 ```text
 {
-  "signed_by_the_signer": "proven",
-  "whole_and_unchanged": "proven",
-  "sealed_to_the_recipients_given": "proven",
   "not_older_than_the_receipt": "proven",
+  "opens_under_the_root_key": "not checked",
   "opens_with_a_private_key": "not checked",
-  "opens_under_the_root_key": "not checked"
+  "sealed_to_the_recipients_given": "proven",
+  "signed_by_the_signer": "proven",
+  "whole_and_unchanged": "proven"
 }
 ```
 
-The last two are what it cannot show. `needs_root`, in the same report,
+The two `not checked` are what it cannot show. `needs_root`, in the same report,
 names the master key or the transit key that the backup needs. Keep that
 key for as long as the backup.
 
-A changed byte is found:
+A missing byte is found (from 0.7.0), and so is a changed one:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -209,12 +211,12 @@ Do this before the first backup is relied on, then every three months, and
 after any change of a key. It takes two people, so that no machine ever has
 both keys.
 
-**1. Each custodian** opens a copy of the backup on their own machine.
-Nothing is written:
+**1. Each custodian** opens a copy of the backup on their own machine, with
+`vcon-server` from 0.7.0. Nothing is written:
 
 ```sh
-sudo install -m 0600 -o "$USER" "$SEALED" /srv/custodian-a/backup.sealed
-sudo install -m 0600 -o "$USER" "$SEALED" /srv/custodian-b/backup.sealed
+sudo install -m 0600 -o "$(id -un)" "$SEALED" /srv/custodian-a/backup.sealed
+sudo install -m 0600 -o "$(id -un)" "$SEALED" /srv/custodian-b/backup.sealed
 for who in a b; do
   vcon-server restore /srv/custodian-$who/backup.sealed --rehearse --key /srv/custodian-$who/seal.key \
     --passphrase-file /srv/custodian-$who/passphrase --signer /srv/custodian-$who/server.pub \
@@ -229,7 +231,7 @@ done
 
 **2. One custodian** restores it to a new directory. It needs no
 configuration and no master key, and what it writes is still encrypted
-under the master key:
+under the master key (from 0.7.0):
 
 ```sh
 vcon-server restore /srv/custodian-a/backup.sealed /srv/custodian-a/restored --key /srv/custodian-a/seal.key \
@@ -279,7 +281,7 @@ backup goes on with the numbers, and says `"history":"log-behind"`.
 
 What this page promises holds only for backups that exist sealed and
 nowhere else. Once a sealed backup is made and rehearsed, seal the old
-plain ones or destroy them:
+plain ones (from 0.7.0) or destroy them:
 
 ```sh
 sudo -u vcon mkdir -p /backup/old-plain && echo example | sudo -u vcon tee /backup/old-plain/file >/dev/null
@@ -294,7 +296,7 @@ sudo rm -rf /backup/old-plain
 `backup seal` does not look into the files. For a
 [catalog in PostgreSQL](@/docs/postgres-catalog.md), give it the program
 that dumps the database: it seals the dump only if the program ends without
-a failure.
+a failure (from 0.7.0).
 
 <!-- docs-test: skip it needs the PostgreSQL catalog -->
 ```sh

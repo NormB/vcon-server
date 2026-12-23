@@ -1,7 +1,7 @@
 +++
 title = "Stability"
 description = "What a release keeps compatible with the release before it: the surfaces of the contract, which changes break a client and which do not, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request."
-weight = 71
+weight = 72
 
 [extra]
 group = "reference"
@@ -248,6 +248,12 @@ takes (such as `local` and `s3` for `storage.objects`) and the rules
 between keys: contract/config.json holds each key's TOML type only. The
 [configuration page](@/docs/configuration.md) states those, and the server
 names the key it refuses.
+
+## Changes announced for 1.0
+
+| Change | Until 1.0 | From 1.0 on | Do now |
+|---|---|---|---|
+| `backup` refuses to write a plain copy | since 0.7.0 it writes one and warns | it writes one only where the configuration says `backup.require_sealed = false`; without the key, it is refused | [seal your backups](@/docs/sealed-backups.md), or write `require_sealed = false` in the `[backup]` table, which 0.7.0 and later accept |
 
 ## Before you compare two releases
 

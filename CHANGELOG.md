@@ -39,8 +39,9 @@ All notable changes to this project are recorded here. The format follows
 - **`backup` warns when it writes a plain copy.**
   - Effect: One line on standard error; the copy is as before. With
     `backup.require_sealed = true`, a plain one is refused.
-  - Do: Seal the backup.
-  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
+  - Do: Seal the backup, or write `require_sealed = false`: from 1.0 on, a
+    plain one is refused without it.
+  - Docs: [Announced for 1.0](https://vcon-server.com/docs/stability/)
 - **`rekey master` lists the sealed backups that need the old root key.**
   - Effect: It stops there, and changes nothing.
   - Do: Keep the old key until they are gone, or run it again with

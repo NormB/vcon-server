@@ -8,8 +8,8 @@ use aws_lc_rs::hmac;
 use super::{
     Cipher, DecapsulationKey, Failed, KEM_LEN, KEM_PRIVATE_LEN, KEM_PUBLIC_AT, ML_KEM_1024,
     SEAL_PRIVATE_LEN, SHARED_LEN, SealPublic, Secret, Signer, decapsulate, derived_check,
-    derived_key, encapsulate, key_from_passphrase, key_from_shared, random_key, seal_private,
-    signing_private, verify,
+    derived_key, encapsulate, key_from_passphrase, key_from_shared, random, random_key,
+    seal_private, signing_private, verify,
 };
 
 fn secret(bytes: &[u8]) -> Secret {
@@ -150,7 +150,7 @@ fn what_is_encrypted_opens_only_unchanged() {
         "unchanged"
     );
     assert_eq!(open(nonce, b"there", sent.clone()), Err(Failed), "moved");
-    assert_eq!(open([0; 12], b"where", sent.clone()), Err(Failed), "nonce");
+    assert_eq!(open(random(), b"where", sent.clone()), Err(Failed), "nonce");
     for at in 0..sent.len() {
         let mut changed = sent.clone();
         changed[at] ^= 1;
@@ -194,7 +194,8 @@ fn a_signature_is_one_keys_over_one_message() {
 #[test]
 fn a_passphrase_gives_the_key_pbkdf2_defines() {
     let key = hmac::Key::new(hmac::HMAC_SHA512, b"correct horse");
-    let mut salted = vec![9; 32];
+    let salt: [u8; 32] = random();
+    let mut salted = salt.to_vec();
     salted.extend_from_slice(&1u32.to_be_bytes());
     let mut u = hmac::sign(&key, &salted);
     let mut block = u.as_ref().to_vec();
@@ -203,14 +204,14 @@ fn a_passphrase_gives_the_key_pbkdf2_defines() {
         block.iter_mut().zip(u.as_ref()).for_each(|(b, u)| *b ^= u);
     }
     assert!(
-        key_from_passphrase(b"correct horse", &[9; 32], 5)
+        key_from_passphrase(b"correct horse", &salt, 5)
             .expect("derives")
             .bytes()
             == &block[..32],
         "five rounds"
     );
     assert!(
-        key_from_passphrase(b"correct horse", &[9; 32], 0).is_err(),
+        key_from_passphrase(b"correct horse", &salt, 0).is_err(),
         "no rounds"
     );
 }

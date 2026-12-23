@@ -132,12 +132,13 @@ impl OpenError {
     }
 }
 
+const CHUNK_LABEL: &[u8] = label!("chunk");
+
 /// The associated data of chunk `number`.
-fn chunk_aad(number: u64, last: u8, len: u32) -> [u8; label!("chunk").len() + 13] {
-    const LABEL: &[u8] = label!("chunk");
-    let mut aad = [0; LABEL.len() + 13];
-    let (label, rest) = aad.split_at_mut(LABEL.len());
-    label.copy_from_slice(LABEL);
+fn chunk_aad(number: u64, last: u8, len: u32) -> [u8; CHUNK_LABEL.len() + 13] {
+    let mut aad = [0; CHUNK_LABEL.len() + 13];
+    let (label, rest) = aad.split_at_mut(CHUNK_LABEL.len());
+    label.copy_from_slice(CHUNK_LABEL);
     rest[..8].copy_from_slice(&number.to_be_bytes());
     rest[8] = last;
     rest[9..].copy_from_slice(&len.to_be_bytes());
@@ -191,6 +192,22 @@ impl<T: Write> Counted<T> {
 }
 
 impl<T: Read> Counted<T> {
+    /// Reads the next `n` bytes into `to`, in place of what it held.
+    fn take_next(
+        &mut self,
+        n: usize,
+        to: &mut Vec<u8>,
+        part: &'static str,
+    ) -> Result<(), OpenError> {
+        to.clear();
+        let read = (&mut self.inner).take(n as u64).read_to_end(to);
+        if read.map_err(OpenError::Read)? < n {
+            return Err(OpenError::Cut(part));
+        }
+        self.pass(to);
+        Ok(())
+    }
+
     fn take(&mut self, to: &mut [u8], part: &'static str) -> Result<(), OpenError> {
         OpenError::fill(&mut self.inner, to, part)?;
         self.pass(to);
@@ -393,9 +410,11 @@ impl<R: Read> Chunks<R> {
         if self.ended {
             return Ok(None);
         }
-        let mut frame = [0; FRAME_LEN];
-        self.from.take(&mut frame, "chunks")?;
-        let [last, a, b, c, d, nonce @ ..] = frame;
+        self.from.take_next(FRAME_LEN, to, "chunks")?;
+        let Some(&[last, a, b, c, d, ref nonce @ ..]) = to.first_chunk::<FRAME_LEN>() else {
+            return Err(OpenError::Cut("chunks"));
+        };
+        let nonce = *nonce;
         let len = u32::from_be_bytes([a, b, c, d]);
         let fits = match last {
             0 => len as usize == CHUNK_LEN,
@@ -405,8 +424,7 @@ impl<R: Read> Chunks<R> {
         if !fits || self.number == CHUNKS_MOST {
             return Err(OpenError::Malformed("chunks"));
         }
-        to.resize(len as usize + TAG_LEN, 0);
-        self.from.take(to, "chunks")?;
+        self.from.take_next(len as usize + TAG_LEN, to, "chunks")?;
         let frame = Frame {
             number: self.number,
             last,

@@ -91,7 +91,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `backup.recipients` | The public keys every backup is sealed to, 16 at most, each as `{ file = "<absolute path>", id = "<96 hex digits>" }`: only the holder of one of their private keys can open a backup. The id is the one `backup keygen` printed, and a file with another key is refused. Needs `backup.signing_key` | none |
 | `backup.single_recipient` | Whether one recipient is enough. With one, a lost private key loses every backup | `false` |
 | `backup.signing_key` | The file of the private key that signs sealed backups, outside `data_dir`. An absolute path; a path inside `data_dir` is refused | none |
-| `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed | `false` |
+| `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed. From 1.0 on, a plain copy is refused unless `false` is written here ([announced](@/docs/stability.md#changes-announced-for-1-0)) | `false` |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
 | `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |

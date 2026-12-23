@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 75
+weight = 76
 
 [extra]
 group = "project"
@@ -14,6 +14,19 @@ crates.io, and the server for Linux on x86_64 and aarch64 is on
 before release 1.0. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
+
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.5 does not have these; they are from 0.7.0:
+
+- **Sealed backups** (from 0.7.0): `backup` seals a backup to custodians
+  whose private keys the server never has. `backup verify` checks one
+  without a private key, `restore` opens one, and `check --restored <dir>`
+  checks a restored directory with nothing but the root key. See
+  [seal backups to a custodian](@/docs/sealed-backups.md).
+- **The on-disk format `sealed-backup`** (from 0.7.0), version 1. See
+  [the sealed backup format](@/docs/sealed-backup-format.md).
 
 ## Feature status
 

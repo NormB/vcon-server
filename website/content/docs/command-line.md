@@ -7,8 +7,9 @@ weight = 66
 group = "reference"
 +++
 
-Every command but `mcp`, `tui`, `fleet inventory` and `audit verify --log`
-takes `--config <file>`, the server configuration file `serve` reads, before or after the subcommand
+Every command but `mcp`, `tui`, `fleet inventory`, `audit verify --log` and
+the three a custodian of [sealed backups](#sealed-backups) runs takes
+`--config <file>`, the server configuration file `serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
 are the same command), and acts on the data directory it names. `mcp` and
 `tui` read a client file instead, named with `--client <file>` (see
@@ -243,7 +244,7 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `rekey tenant <id>` | nothing | no |
-| `rekey master --new-master <file>` | `{"master_key_id", "next"}` | no |
+| `rekey master --new-master <file> [--acknowledge-backups]` | `{"master_key_id", "next"}` | no |
 | `rekey master --to-backend file --new-master <file>` | `{"backend", "master_key_id", "moved", "tenants", "next"}` | no |
 | `rekey master --to-backend openbao-transit` or `vault-transit` (since 0.6.2) | `{"backend", "key", "moved", "tenants", "next"}` | no |
 
@@ -385,12 +386,12 @@ Since 0.7.0. The how-to is [seal backups to a custodian](@/docs/sealed-backups.m
 
 | Command | Prints | Reads the configuration |
 |---|---|---|
-| `backup <target>`, with `backup.recipients` or `--seal-to` | `{"made", "to", "backup", "series", "number", "history", "sealed_to", "needs_root", "sealed_bytes", "receipt", "contents"}` | yes; runs beside `serve` |
-| `backup seal <target> <file or directory>...` | the same | yes; runs beside `serve` |
+| `backup <target> [--seal-to <file>]... [--single-recipient] [--signing-key <file>] [--receipt <file>] [--plain]` | `{"made", "to", "backup", "series", "number", "history", "sealed_to", "needs_root", "sealed_bytes", "receipt", "contents"}` | yes; runs beside `serve` |
+| `backup seal <target> <file or directory>... [--seal-to <file>]... [--single-recipient] [--signing-key <file>] [--receipt <file>]` | the same | yes; runs beside `serve` |
 | `backup seal <target> --name <name> -- <program> [<argument>...]` | the same | yes; runs beside `serve` |
-| `backup keygen --out <file> [--signing]` | `{"id", "kind", "private", "public"}` | no |
+| `backup keygen --out <file> [--signing] [--passphrase-file <file>] [--no-passphrase]` | `{"id", "kind", "private", "public"}` | no |
 | `backup verify <backup> --signer <file> [--newest <receipt>] [--recipient <id>]` | the statement, and `checks` | no |
-| `restore <backup> <dir> --key <file> --signer <file>` | the statement, `contents`, `to` and `checks` | no |
+| `restore <backup> <dir> --key <file> --signer <file> [--newest <receipt>] [--passphrase-file <file>] [--unknown-signer] [--salvage]` | the statement, `contents`, `to` and `checks` | no |
 | `restore <backup> --rehearse --key <file> --signer <file>` | the same, with `"to": null` | no |
 | `check --restored <dir>` | as `check` | yes, for the root key only |
 

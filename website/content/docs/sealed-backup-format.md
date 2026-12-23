@@ -1,7 +1,7 @@
 +++
 title = "The sealed backup format"
 description = "Every byte of a sealed backup, version 1, for another program that reads or writes one: the header, the encrypted chunks, the records, the signed statement, the checks a reader makes, and test vectors."
-weight = 82
+weight = 71
 
 [extra]
 group = "reference"
@@ -19,7 +19,7 @@ P-384), SP 800-56C and SP 800-108 (key derivation), SP 800-38D
 validation is claimed. A change to anything on this page is a new version,
 and a reader refuses a version it does not know.
 
-Integers are unsigned and big-endian. A reader checks every length against its bound before it takes memory, and uses the bytes it read, never JSON written out again, as input of a signature, a hash or associated data. `‖` joins bytes. `L("x")` is the ASCII text `vcon-server sealed-backup/1 x` followed by one zero byte. H is SHA-384, HMAC is HMAC-SHA-384.
+Integers are unsigned and big-endian. A reader checks every length against its bound before it takes memory, and uses the bytes it read, never JSON written out again, as input of a signature, a hash or associated data. `‖` joins bytes. `L("x")` is the ASCII text `"vcon-server sealed-backup/1 x"`, without the quotes, followed by one zero byte. H is SHA-384, HMAC is HMAC-SHA-384.
 
 ## Stream
 
@@ -37,10 +37,12 @@ The footer's two lengths equal the lengths read, and the header length equals 4,
 
 ## Keys
 
+A text in quotes stands for its ASCII bytes, without the quotes.
+
 | Value | Definition |
 |---|---|
-| recipient id | H(`vcon-server seal-public-key/1` ‖ 0 ‖ ek 1568 ‖ p 97); p is the uncompressed P-384 point |
-| signer id | H(`vcon-server signing-public-key/1` ‖ 0 ‖ ML-DSA-87 public key 2592) |
+| recipient id | H(`"vcon-server seal-public-key/1"` ‖ 0 ‖ ek 1568 ‖ p 97); p is the uncompressed P-384 point |
+| signer id | H(`"vcon-server signing-public-key/1"` ‖ 0 ‖ ML-DSA-87 public key 2592) |
 | K1 (32), c1 | ML-KEM-1024.Encaps(ek) |
 | K2 (48) | x-coordinate of ECDH(ephemeral, p), always 48 bytes, leading zeros kept; c2 = ephemeral public point, uncompressed. p and c2 are 97 bytes and begin with 0x04: other encodings are refused before the library sees them |
 | FixedInfo | L("key wrap, AES-256-GCM") ‖ version u16 ‖ suite u16 ‖ backup id ‖ c1 ‖ c2 ‖ ek ‖ p ‖ 256 as u32 |
@@ -92,7 +94,7 @@ The statement and the manifest are each one JSON object in UTF-8. A reader reads
 | text | 1 to 1,024 bytes, printable ASCII |
 | none | `null`; the member is always there |
 
-| `place` | Type | |
+| `place` | Type | Rule |
 |---|---|---|
 | `backup`, `series` | 32 hex | As in the core |
 | `number` | integer from 1 | As in the core |
@@ -100,7 +102,7 @@ The statement and the manifest are each one JSON object in UTF-8. A reader reads
 | `previous` | null or {`number`: integer, `statement`: 96 hex} | The finished backup before it: a lower number, and H of that statement's bytes |
 | `claimed_at` | time | When the backup began, by the server's clock. No check relies on it |
 
-| Statement | Type | |
+| Statement | Type | Rule |
 |---|---|---|
 | `format` | `vcon-server.backup-statement/1` | |
 | `place` | see above | |
@@ -110,14 +112,14 @@ The statement and the manifest are each one JSON object in UTF-8. A reader reads
 | `chunks` | integer from 1 | m |
 | `sealed_bytes`, `sealed_sha384` | integer, 96 hex | Length and H of header, chunks and the header's second copy |
 
-| `root` | Type | |
+| `root` | Type | Rule |
 |---|---|---|
 | `backend` | `file`, `openbao-transit` or `vault-transit` | |
 | `key` | text | `file`: 16 hex digits, the first 8 bytes of the SHA-256 of the master key. Transit: the key's name |
 | `mount` | null (`file`) or text | The engine's mount |
 | `versions` | list of integers from 1, ascending, distinct | Every version that wrapped a key in the backup; empty for `file`, else not empty |
 
-| Manifest | Type | |
+| Manifest | Type | Rule |
 |---|---|---|
 | `format` | `vcon-server.backup-manifest/1` | |
 | `place` | see above | Every member equal to the statement's |

@@ -606,7 +606,9 @@ use the transit key. Since 0.7.0 `backup` can seal it to one or more
 custodians, whose private keys are never on the server, and sign it, so that
 a change, a missing part or an older backup in place of a newer one is
 found: [seal backups to a custodian](@/docs/sealed-backups.md). A plain
-backup prints a warning; `backup.require_sealed = true` refuses it.
+backup prints a warning; `backup.require_sealed = true` refuses it. From 1.0
+on, a plain backup is refused unless `require_sealed = false` is written
+([announced](@/docs/stability.md#changes-announced-for-1-0)).
 
 ### Or copy it with the server stopped
 

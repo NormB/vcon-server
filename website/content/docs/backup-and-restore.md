@@ -1,7 +1,7 @@
 +++
 title = "Back up and restore"
 description = "Back up the master key and the data directory while the server runs, restore the data directory, check it, find what the restore undid, and see what a restore brings back, revoked keys and erasures included."
-weight = 24
+weight = 23
 
 [extra]
 group = "how-to"

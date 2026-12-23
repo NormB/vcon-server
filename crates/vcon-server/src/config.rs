@@ -783,6 +783,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "keys",
     "key_wrap",
     "audit",
+    "backup",
     "signatures",
     "url_fetch",
     "decryption",

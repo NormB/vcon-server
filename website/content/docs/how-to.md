@@ -1,7 +1,7 @@
 +++
 title = "How-to guides"
 description = "Step-by-step guides for installing and running vcon-server. Each shows every command and its output, and CI runs each against a live server."
-weight = 19
+weight = 18
 
 [extra]
 group = "how-to"

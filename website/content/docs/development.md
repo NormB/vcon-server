@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 77
+weight = 78
 
 [extra]
 group = "project"
@@ -61,6 +61,7 @@ crates/
         ├── key_wrap.rs    the backend that holds the root key and wraps tenant keys
         ├── catalog.rs     SQLCipher catalogs
         ├── formats.rs     every on-disk format and its version
+        ├── seal.rs        sealed backups: the stream, its records, the keys, the journal
         ├── audit.rs       the audit log
         ├── retention.rs   calendar retention periods
         ├── search.rs      what a text search matches, its bounds and its gate

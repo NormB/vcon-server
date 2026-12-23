@@ -215,7 +215,8 @@ pub fn plain(config: &Config) -> Result<&'static str, NotSealed> {
     }
     Ok(
         "warning: this backup is not sealed: whoever has it and the master key, or the right to \
-         use the transit key, can read all of it, and nothing proves later that it is whole. See \
+         use the transit key, can read all of it, and nothing proves later that it is whole. From \
+         1.0 on it is refused unless backup.require_sealed = false is written. See \
          https://vcon-server.com/docs/sealed-backups/",
     )
 }

@@ -1,7 +1,7 @@
 +++
 title = "Troubleshooting"
 description = "Where to look when something fails: the server that does not start, the request that is refused, the problem type in the answer, the log, and each page's own list of what goes wrong and what to do."
-weight = 74
+weight = 75
 
 [extra]
 group = "reference"

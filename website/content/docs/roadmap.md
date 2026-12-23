@@ -1,7 +1,7 @@
 +++
 title = "Roadmap"
 description = "What vcon-server plans to do through December 2027, by target month, and what it does not plan to do."
-weight = 76
+weight = 77
 
 [extra]
 group = "project"
@@ -116,9 +116,12 @@ release 1.0, the first stable release.
     and the walkthrough are not built.
 - **September 2027: an outside review of the cryptography, then release 1.0.**
   - Work: a review, from outside the project, of the envelope format, the
-    key hierarchy, key rotation and purge, published with each finding
-    fixed or tracked. Release 1.0 follows when every item of the 1.0
-    checklist is done.
+    key hierarchy, key rotation, purge and the
+    [sealed backups](@/docs/sealed-backup-format.md), published with each
+    finding fixed or tracked. Release 1.0 follows when every item of the 1.0
+    checklist is done. From it on, `backup` refuses a plain copy unless the
+    configuration says `backup.require_sealed = false`
+    ([announced](@/docs/stability.md#changes-announced-for-1-0)).
   - Status: [An outside review of the cryptography](@/docs/production-checklist.md#an-outside-review-of-the-cryptography)
     and the other items of the [1.0 checklist](@/docs/production-checklist.md).
 
