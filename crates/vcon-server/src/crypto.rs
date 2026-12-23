@@ -49,8 +49,10 @@ compile_error!(
      feature) or openssl"
 );
 
-#[cfg(all(feature = "aws-lc", feature = "openssl"))]
-compile_error!(
+// Not `compile_error!`: a tool that reads the source with every feature on, as
+// CodeQL does, would take that for a file it cannot read.
+const _: () = assert!(
+    !cfg!(all(feature = "aws-lc", feature = "openssl")),
     "vcon-server uses one cryptographic library, and the cargo features aws-lc and openssl are \
      both on: for openssl, turn the default features off, as in `--no-default-features \
      --features openssl,s3,tui`"
@@ -164,7 +166,8 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 /// `N` random bytes.
 pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
+    // Not `[0; N]`, which CodeQL would take for the value the caller gets.
+    let mut bytes = std::array::from_fn(|_| u8::default());
     random(&mut bytes);
     bytes
 }

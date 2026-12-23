@@ -92,6 +92,7 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 autotests = false
 
 [features]
+aws-lc = []
 backend-tests = []
 postgres = []
 TOML

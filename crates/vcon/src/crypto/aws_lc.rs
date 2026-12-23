@@ -20,7 +20,7 @@ use aws_lc_rs::rsa::{
 use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use zeroize::Zeroizing;
 
-use super::{Failed, Hash, Oaep};
+use super::{Failed, Hash, Oaep, is_one_item};
 
 fn failed(_: Unspecified) -> Failed {
     Failed
@@ -80,10 +80,20 @@ pub(crate) fn cbc_decrypt(key: &[u8], iv: &[u8; 16], in_out: &mut Vec<u8>) -> Re
     Ok(())
 }
 
+/// Refuses a key with bytes after it, or cut short.
+fn one_item(der: &[u8]) -> Result<(), String> {
+    if is_one_item(der) {
+        Ok(())
+    } else {
+        Err("it is not one DER item".to_owned())
+    }
+}
+
 pub(crate) struct RsaSigner(RsaKeyPair);
 
 impl RsaSigner {
     pub(crate) fn from_pkcs8(der: &[u8]) -> Result<Self, String> {
+        one_item(der)?;
         RsaKeyPair::from_pkcs8(der)
             .map(Self)
             .map_err(|e| e.to_string())
@@ -111,6 +121,7 @@ pub(crate) struct RsaPublic(OaepPublicEncryptingKey);
 
 impl RsaPublic {
     pub(crate) fn from_spki(der: &[u8]) -> Result<Self, String> {
+        one_item(der)?;
         let key = PublicEncryptingKey::from_der(der).map_err(|e| e.to_string())?;
         OaepPublicEncryptingKey::new(key)
             .map(Self)
@@ -137,6 +148,7 @@ pub(crate) struct RsaPrivate(OaepPrivateDecryptingKey);
 
 impl RsaPrivate {
     pub(crate) fn from_pkcs8(der: &[u8]) -> Result<Self, String> {
+        one_item(der)?;
         let key = PrivateDecryptingKey::from_pkcs8(der).map_err(|e| e.to_string())?;
         OaepPrivateDecryptingKey::new(key)
             .map(Self)

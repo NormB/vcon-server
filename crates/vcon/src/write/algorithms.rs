@@ -260,8 +260,7 @@ impl ContentEncrypter for A256CbcHs512 {
     }
 
     fn seal(&self, cek: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Sealed, CryptoError> {
-        let mut iv = [0; IV_LEN];
-        crypto::random(&mut iv).map_err(|Failed| no_random())?;
+        let iv: [u8; IV_LEN] = crypto::random_bytes().map_err(|Failed| no_random())?;
         seal_with_iv(cek, iv, plaintext, aad)
     }
 }

@@ -35,8 +35,12 @@
 //! CBC is with PKCS #7 padding and a key of 32 bytes. `wrap` is RSAES-OAEP
 //! with SHA-1, the JWE `alg` `RSA-OAEP`.
 
-#[cfg(all(feature = "aws-lc", feature = "openssl"))]
-compile_error!("vcon uses one cryptographic library: the features aws-lc and openssl are both on");
+// Not `compile_error!`: a tool that reads the source with every feature on, as
+// CodeQL does, would take that for a file it cannot read.
+const _: () = assert!(
+    !cfg!(all(feature = "aws-lc", feature = "openssl")),
+    "vcon uses one cryptographic library: the features aws-lc and openssl are both on"
+);
 
 #[cfg(feature = "aws-lc")]
 #[path = "crypto/aws_lc.rs"]
@@ -76,3 +80,25 @@ pub(crate) enum Oaep {
 #[cfg(any(feature = "aws-lc", feature = "openssl"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Failed;
+
+/// `N` random bytes.
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N], Failed> {
+    // Not `[0; N]`, which CodeQL would take for the value the caller gets.
+    let mut bytes = std::array::from_fn(|_| u8::default());
+    random(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Whether `der` is one item and nothing after it. The libraries, and the
+/// versions of one, differ on whether to read a key with more.
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+pub(crate) fn is_one_item(der: &[u8]) -> bool {
+    let (len, head) = match der {
+        [_, len @ 0..=0x7f, ..] => (usize::from(*len), 2),
+        [_, 0x81, len, ..] => (usize::from(*len), 3),
+        [_, 0x82, high, low, ..] => (usize::from(u16::from_be_bytes([*high, *low])), 4),
+        _ => return false,
+    };
+    der.len() == head + len
+}

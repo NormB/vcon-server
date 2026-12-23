@@ -17,7 +17,7 @@ use openssl::sign::Signer;
 use openssl::symm::{Cipher, Crypter, Mode};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{Failed, Hash, Oaep};
+use super::{Failed, Hash, Oaep, is_one_item};
 
 /// The bits an RSA key may have, as with AWS-LC.
 const RSA_BITS: std::ops::RangeInclusive<u32> = 2048..=8192;
@@ -87,17 +87,6 @@ pub(crate) fn cbc_decrypt(key: &[u8], iv: &[u8; 16], in_out: &mut Vec<u8>) -> Re
     in_out.zeroize();
     std::mem::swap(in_out, &mut *out);
     Ok(())
-}
-
-/// Whether `der` is one item and nothing after it.
-fn is_one_item(der: &[u8]) -> bool {
-    let (len, head) = match der {
-        [_, len @ 0..=0x7f, ..] => (usize::from(*len), 2),
-        [_, 0x81, len, ..] => (usize::from(*len), 3),
-        [_, 0x82, high, low, ..] => (usize::from(u16::from_be_bytes([*high, *low])), 4),
-        _ => return false,
-    };
-    der.len() == head + len
 }
 
 /// The rule for every RSA key here.
