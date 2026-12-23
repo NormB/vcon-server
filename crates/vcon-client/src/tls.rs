@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
+//! The TLS profiles: the two of vcon-server, with the same algorithms in the
+//! same order. A test below holds them to the server's.
+
+use std::sync::Arc;
+
+use rustls::SignatureScheme;
+use rustls::crypto::aws_lc_rs::{self, kx_group};
+use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+
+use crate::Error;
+
+/// Which algorithms a connection may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Profile {
+    /// X25519MLKEM768 first, then the classical groups; TLS 1.3 and 1.2.
+    #[default]
+    Hybrid,
+    /// CNSA 2.0: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87
+    /// only, with no fallback.
+    Cnsa2,
+}
+
+impl Profile {
+    /// The profile's name, as a client file writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Profile::Hybrid => "hybrid",
+            Profile::Cnsa2 => "cnsa2",
+        }
+    }
+
+    /// The profile named `text`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Settings`], which names the profiles there are.
+    pub fn parse(text: &str) -> Result<Profile, Error> {
+        [Profile::Hybrid, Profile::Cnsa2]
+            .into_iter()
+            .find(|profile| profile.name() == text)
+            .ok_or_else(|| {
+                Error::Settings(format!(
+                    "tls_profile: {text:?} is not \"hybrid\" or \"cnsa2\""
+                ))
+            })
+    }
+
+    /// The algorithms of the profile, for rustls. The protocol versions
+    /// follow from the cipher suites: `cnsa2` has one, of TLS 1.3.
+    pub(crate) fn provider(self) -> Arc<CryptoProvider> {
+        match self {
+            Profile::Hybrid => Arc::new(CryptoProvider {
+                kx_groups: vec![
+                    kx_group::X25519MLKEM768,
+                    kx_group::X25519,
+                    kx_group::SECP256R1,
+                    kx_group::SECP384R1,
+                ],
+                ..aws_lc_rs::default_provider()
+            }),
+            Profile::Cnsa2 => Arc::new(CryptoProvider {
+                cipher_suites: vec![aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384],
+                kx_groups: vec![kx_group::MLKEM1024],
+                signature_verification_algorithms: ml_dsa_87(),
+                ..aws_lc_rs::default_provider()
+            }),
+        }
+    }
+}
+
+/// Verification of ML-DSA-87 alone; of nothing, so that every signature is
+/// refused, if the library has none for it.
+fn ml_dsa_87() -> WebPkiSupportedAlgorithms {
+    let mapping = aws_lc_rs::default_provider()
+        .signature_verification_algorithms
+        .mapping;
+    match mapping
+        .iter()
+        .find(|(scheme, _)| *scheme == SignatureScheme::ML_DSA_87)
+    {
+        Some(entry) => WebPkiSupportedAlgorithms {
+            all: entry.1,
+            mapping: std::slice::from_ref(entry),
+        },
+        None => WebPkiSupportedAlgorithms {
+            all: &[],
+            mapping: &[],
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_profile_is_the_servers_profile_of_that_name() {
+        for profile in [Profile::Hybrid, Profile::Cnsa2] {
+            let theirs = vcon_server::tls::Profile::of(&profile.provider());
+            assert_eq!(
+                theirs.map(vcon_server::tls::Profile::name),
+                Some(profile.name()),
+                "the same groups, suites and signatures in the same order"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hybrid_key_exchange_comes_first() {
+        assert_eq!(
+            Profile::Hybrid.provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768,
+            "X25519MLKEM768 is the first group"
+        );
+    }
+}

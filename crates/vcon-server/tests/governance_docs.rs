@@ -46,7 +46,7 @@ const HEADINGS: [&str; 6] = [
 const ROLES: [&str; 3] = ["Maintainer", "Committer", "Contributor"];
 
 /// The release.yml jobs that put a release somewhere: the GitHub release,
-/// the two crates on crates.io, and the site.
+/// the crates on crates.io, and the site.
 const RELEASE_JOBS: [&str; 3] = ["publish", "crates-io", "site"];
 
 /// The issue form for a starter task, and the fields it requires.

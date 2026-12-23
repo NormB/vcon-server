@@ -442,6 +442,72 @@ pub enum Rejection {
     Rule(Violation),
 }
 
+impl Rejection {
+    /// The refusal's name in lower case with hyphens, such as `no-form`:
+    /// the last part of the problem type vcon-server answers with.
+    ///
+    /// ```
+    /// assert_eq!(vcon::read::Rejection::NoForm.slug(), "no-form", "the problem type's name");
+    /// ```
+    #[must_use]
+    pub const fn slug(&self) -> &'static str {
+        match self {
+            Rejection::TooLarge => "too-large",
+            Rejection::TooDeep => "too-deep",
+            Rejection::BadGzip => "bad-gzip",
+            Rejection::NotJson => "not-json",
+            Rejection::DuplicateKey => "duplicate-member",
+            Rejection::AmbiguousForm => "ambiguous-form",
+            Rejection::NoForm => "no-form",
+            Rejection::MissingUuid => Kind::MissingUuid.slug(),
+            Rejection::BadUuid => Kind::BadUuid.slug(),
+            Rejection::MissingCreatedAt => Kind::MissingCreatedAt.slug(),
+            Rejection::BadPayload => "bad-payload",
+            Rejection::UuidMismatch => "uuid-mismatch",
+            Rejection::BadCritical => Kind::BadCritical.slug(),
+            Rejection::UnsupportedCritical(_) => Kind::UnsupportedExtension.slug(),
+            Rejection::BadJws => "bad-jws",
+            Rejection::BadJwe => "bad-jwe",
+            Rejection::MissingAlgorithm => "missing-algorithm",
+            Rejection::AlgNone => "alg-none",
+            Rejection::RepeatedHeaderParameter => "repeated-header-parameter",
+            Rejection::MissingChain => "missing-chain",
+            Rejection::BadChain => "bad-chain",
+            Rejection::Rule(broken) => broken.kind.slug(),
+        }
+    }
+
+    /// One line that says what is wrong, for a person: the title of the
+    /// problem vcon-server answers with. It repeats nothing of the body.
+    #[must_use]
+    pub const fn title(&self) -> &'static str {
+        match self {
+            Rejection::TooLarge => "The body is over the size limit",
+            Rejection::TooDeep => "The body nests too deeply",
+            Rejection::BadGzip => "The body is marked gzip but is not",
+            Rejection::NotJson => "The body is not one JSON object",
+            Rejection::DuplicateKey => "An object repeats a member",
+            Rejection::AmbiguousForm => "The body is in more than one vCon form",
+            Rejection::NoForm => "The body is in no vCon form",
+            Rejection::MissingUuid => Kind::MissingUuid.title(),
+            Rejection::BadUuid => Kind::BadUuid.title(),
+            Rejection::MissingCreatedAt => Kind::MissingCreatedAt.title(),
+            Rejection::BadPayload => "The signed payload cannot be read",
+            Rejection::UuidMismatch => "A signature names another uuid",
+            Rejection::BadCritical => Kind::BadCritical.title(),
+            Rejection::UnsupportedCritical(_) => Kind::UnsupportedExtension.title(),
+            Rejection::BadJws => "A signature lacks a member or has a malformed one",
+            Rejection::BadJwe => "The encrypted vCon lacks a member or has a malformed one",
+            Rejection::MissingAlgorithm => "No header names alg or enc",
+            Rejection::AlgNone => "A signature's alg is none",
+            Rejection::RepeatedHeaderParameter => "A header parameter is in two headers",
+            Rejection::MissingChain => "A signature has no x5c or x5u",
+            Rejection::BadChain => "An x5c or x5u is malformed",
+            Rejection::Rule(broken) => broken.kind.title(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;

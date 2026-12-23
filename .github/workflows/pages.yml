@@ -113,6 +113,9 @@ jobs:
         with:
           ref: ${{ needs.decide.outputs.sha }}
           persist-credentials: false
+      # No page may send its reader to a crate that is not this project's.
+      - name: Every crate the pages name is ours on crates.io
+        run: scripts/retry.sh python3 -I scripts/check_install_commands.py
       - name: Install Zola
         # This workflow runs on workflow_run, in main's context with main's
         # cache scope, so it uses no actions cache: code it checks out must

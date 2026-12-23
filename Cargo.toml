@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vcon", "crates/vcon-server", "crates/vcon-scale", "clients/rust"]
+members = ["crates/vcon", "crates/vcon-client", "crates/vcon-server", "crates/vcon-scale", "clients/rust"]
 
 [workspace.package]
 version = "0.6.5"
@@ -48,7 +48,7 @@ allow_attributes_without_reason = "deny"
 # The crates published on crates.io; scripts/check_package.py checks what
 # each would publish and refuses if one is missing or says publish = false.
 [workspace.metadata]
-published = ["vcon", "vcon-server"]
+published = ["vcon", "vcon-client", "vcon-server"]
 
 # The builds cargo-mutants makes (scripts/mutants.sh): the test profile
 # without debugging information, which no mutant's verdict reads and which

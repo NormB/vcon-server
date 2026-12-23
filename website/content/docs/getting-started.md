@@ -549,6 +549,9 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8
   automatically, so clients need no CA file.
 - [Store your first vCon](@/docs/first-vcon.md): store, read, list and
   delete a vCon, with a key for each scope.
+- [Use a server from another machine](@/docs/vcon-client.md): a small
+  program that stores, reads, lists, checks and compares vCons, without the
+  server installed there.
 - [The how-to guides](@/docs/how-to.md): keys and scopes, a second tenant,
   key rotation, backups, containers and upgrades.
 - [Operations](@/docs/operations.md): the data directory, logs, health

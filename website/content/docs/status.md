@@ -35,6 +35,7 @@ directory under `clients/` needs a row.
 | The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/aws_lc.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
+| The client program and library, `vcon-client` | supported | `cli`, `crates/vcon-client` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |
@@ -263,7 +264,7 @@ directory under `clients/` needs a row.
   aarch64, built to run on glibc 2.34 or later, a CycloneDX SBOM and
   checksums, every file with a signed build provenance attestation; from
   0.3.0 also a Sigstore signature over the checksums and the provenance as a
-  file. The release workflow also publishes both crates to crates.io.
+  file. The release workflow also publishes the crates to crates.io.
 - **The stability page and its script**, from 0.4.11:
   [Stability](@/docs/stability.md) says which changes break a client, and
   `scripts/contract_diff.py` compares two releases. The openapi.json of
@@ -805,6 +806,18 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
+
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.5 does not have these:
+
+- **The client program:** `vcon-client` stores, reads, lists, checks and
+  compares vCons on a server from another machine, and is a Rust library too.
+  See [use a server from another machine](@/docs/vcon-client.md).
+- **The words of a refusal in the `vcon` library:** `Rejection::slug` and
+  `Rejection::title` give the problem type and the title vcon-server answers
+  with.
 
 ## Being built
 

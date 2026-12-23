@@ -1525,11 +1525,27 @@ def page_group(text: str) -> str:
     return found.group(1) if found else ""
 
 
+# The guides whose commands a Rust test runs against a real server, with that
+# test. Each needs a program these scenarios do not have. The test must name
+# the page, or the page counts as not run.
+RUN_BY_A_RUST_TEST = {"vcon-client.md": "crates/vcon-client/tests/page.rs"}
+
+
+def run_by_a_rust_test(page: str) -> bool:
+    """Whether a Rust test that is there and names `page` runs its commands."""
+    test = os.path.join(ROOT, RUN_BY_A_RUST_TEST.get(page, "."))
+    if not os.path.isfile(test):
+        return False
+    with open(test, encoding="utf-8") as f:
+        return f"website/content/docs/{page}" in f.read()
+
+
 def guides_not_run(texts: dict[str, str], scenarios: list) -> list[str]:
-    """The guides no scenario runs. A guide is a page in the group `start`
-    or `how-to`, but for the page that lists them. The how-to index says CI
-    runs each guide's commands; this holds it to that."""
+    """The guides neither a scenario nor a Rust test runs. A guide is a page
+    in the group `start` or `how-to`, but for the page that lists them. The
+    how-to index says CI runs each guide's commands; this holds it to that."""
     run_pages = {page for s in scenarios for page in s.pages}
+    run_pages |= {page for page in RUN_BY_A_RUST_TEST if run_by_a_rust_test(page)}
     return sorted(
         name
         for name, text in texts.items()

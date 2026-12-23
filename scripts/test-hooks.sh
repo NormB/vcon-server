@@ -62,7 +62,7 @@ cp "$src/SECURITY.md" .
 cat > Cargo.toml <<'TOML'
 [workspace]
 resolver = "3"
-members = ["crates/vcon-server", "crates/vcon"]
+members = ["crates/vcon-server", "crates/vcon-client", "crates/vcon"]
 
 # The version release.yml and scripts/advertised_release.py read, as the
 # real manifest holds it.
@@ -108,6 +108,24 @@ publish = false
 aws-lc = []
 TOML
 printf '//! The library the hook tests lint with its features.\n' > crates/vcon/src/lib.rs
+# The row that lints vcon-client's library without the program names a
+# package of that name, and scripts/docs_test.py reads whether the test of its
+# how-to page is there and names the page.
+mkdir -p crates/vcon-client/src crates/vcon-client/tests
+cat > crates/vcon-client/Cargo.toml <<'TOML'
+[package]
+name = "vcon-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[features]
+default = ["cli"]
+cli = []
+TOML
+printf '//! The library the hook tests lint without its default feature.\n' > crates/vcon-client/src/lib.rs
+printf '//! A stand-in for the test of website/content/docs/vcon-client.md.\n' > crates/vcon-client/tests/page.rs
 # The hook lints each feature set of .github/clippy-feature-sets.txt. The
 # fixture keeps the list's rows, for its own package, which has each feature
 # the rows name; a feature added to the list is added above.

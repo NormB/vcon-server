@@ -72,7 +72,9 @@ named in that function. Under the default profile, `tls.profile =
 
 That covers every listener (the API listener and the operator listener) and
 every client (the PostgreSQL catalog client, the MCP stdio proxy, the TUI
-and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
+and `vcon-scale`). `vcon-client`, which does not contain the server, has the
+same two profiles in `crates/vcon-client/src/tls.rs`, and a test holds them equal
+to the server's. A test refuses any other provider in `crates/`. The S3
 client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
 setting, which lists the same groups with X25519MLKEM768 first and
 secp384r1 second, before X25519 and secp256r1. So does the AWS

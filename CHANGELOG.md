@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`vcon-client` stores, reads, lists, checks and compares vCons from
+  another machine.**
+  - Effect: One program and a Rust library, with no server installed; a
+    stopped folder goes on, and nothing is stored twice.
+  - Do: Get it as its page says, and give it the client file that
+    `vcon-server tui` reads.
+  - Limit: It is for this vcon-server, not for the Conserver of vcon-dev, and
+    has no command that administers, replaces or deletes.
+  - Docs: [Use a server from another
+    machine](https://vcon-server.com/docs/vcon-client/)
+- **The `vcon` library names each refusal as the server does.**
+  - Effect: `Rejection::slug` and `Rejection::title` give the problem type and
+    the title that vcon-server answers with.
+  - Docs: [The vcon library](https://vcon-server.com/docs/library/)
+
 ## [0.6.5] - 2026-12-23
 
 ### Fixed

@@ -24,6 +24,7 @@ below open each page's source in the repository.
 - [Store your first vCon](../website/content/docs/first-vcon.md): A first vCon end to end: store it, store it again, see a conflict refused, read it back byte for byte, list it, and delete it, each with a key that holds only the scope it needs, and every answer shown.
 - [Storing vCons](../website/content/docs/storing-vcons.md): What vcon-server accepts, what it checks, how versions, deletes and replaces work, and what it never does to a vCon.
 - [Producers](../website/content/docs/producers.md): Sending vCons to vcon-server from a recorder, a conserver or any other producer: keys, retries, and what each answer means.
+- [Use a server from another machine](../website/content/docs/vcon-client.md): Store, read, list, check and compare vCons on a vcon-server from another machine with the program vcon-client: its settings, each command, how a stopped run goes on, what verify proves, and the exit codes.
 - [Client examples](../website/content/docs/clients.md): Programs in curl, Python, TypeScript, Go and Rust that work through the HTTP API and MCP: store, gzip, list with a cursor, replace, legal hold, audit, admin and MCP calls, and delete.
 - [HTTP API](../website/content/docs/http-api.md): Every route: the scope it needs, what it takes, and what it answers.
 - [Console](../website/content/docs/console.md): Open the web console the server serves, sign in with an API key, and what the console does and does not keep.
