@@ -456,8 +456,9 @@ Test data uses reserved values only: `example.com` addresses, 555-01xx
 numbers, and RFC 5737 and RFC 3849 IP addresses. The one exception is the IETF
 draft's own examples in `crates/vcon/tests/fixtures/ietf/`, kept unchanged.
 `scripts/test-hooks.sh` and `scripts/test-pre-push.sh` test the hooks
-themselves; `.githooks/pre-push` runs them when `scripts/hook_tests.py`
-finds that a push changes a file they read. The commit hook runs its tests
+themselves, in CI. The commit hook checks a copy of the staged files that it
+keeps between commits (`scripts/hook_copy.py`), so cargo builds only what
+changed. It runs its tests
 with git's `GIT_*` variables pointed at a decoy repository
 (`scripts/hook-decoy.sh`), and refuses a test that changes it, so no test
 can act on this repository through them; `scripts/test-hook-decoy.sh` tests
