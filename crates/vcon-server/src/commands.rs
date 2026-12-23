@@ -1538,6 +1538,7 @@ pub(crate) fn check(
             }),
         )?;
     }
+    let openssl = crate::catalog::openssl().map_err(tenants::io)?;
     let master_problem = wrap_problem("the master key", "rekey master", found.master_key_wraps);
     total += usize::from(master_problem.is_some());
     total += usize::from(catalog_problem.is_some());
@@ -1550,6 +1551,7 @@ pub(crate) fn check(
             "master_key_wraps": found.master_key_wraps,
             "master_key_problem": master_problem,
             "catalog_problem": catalog_problem,
+            "openssl": openssl,
             "problems": total,
         }),
     )?;
@@ -3013,7 +3015,8 @@ mod tests {
                 v
             };
             let objects = s.config.data_dir.join("tenants").join(&id).join("objects");
-            std::fs::remove_file(objects.join(version.to_string())).expect("remove");
+            let name = version.to_string();
+            std::fs::remove_file(objects.join(&name[..2]).join(&name)).expect("remove");
             std::fs::write(objects.join(format!("{version}.tmp")), b"x").expect("leftover");
             let mut printed = Vec::new();
             let found = run(&s.config, &Command::Check, &mut printed);
@@ -3802,7 +3805,14 @@ mod tests {
         store_one(&s, &id);
         let tenant = TenantId::parse(&id).expect("an id");
         let local = s.config.data_dir.join("tenants").join(&id).join("objects");
-        let files = || std::fs::read_dir(&local).expect("listed").count();
+        let files = || {
+            crate::backend::local::LocalObjects::new(local.clone(), Arc::new(OsFs))
+                .list()
+                .expect("listed")
+                .into_iter()
+                .filter(|name| crate::ids::VersionId::parse(name).is_some())
+                .count()
+        };
         assert_eq!(files(), 1, "one object file");
         let (bucket, mut settings) = crate::backend::s3::remote::bucket(false);
         let secret = crate::backend::s3::remote::secret_file();

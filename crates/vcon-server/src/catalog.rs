@@ -535,6 +535,21 @@ pub fn initialize() -> Result<(), i32> {
     })
 }
 
+/// The OpenSSL this build encrypts catalogs with, as the library names
+/// itself: `OpenSSL <version> <date>`.
+///
+/// # Errors
+///
+/// SQLite's error, or [`CatalogError::Io`] when no key can be made.
+pub(crate) fn openssl() -> Result<String, CatalogError> {
+    let conn = connect(Path::new(":memory:"))?;
+    conn.pragma_update(None, "cipher_log_level", "NONE")?;
+    // SQLCipher names its provider only on a database that has a key.
+    let key = Key::generate().map_err(|e| CatalogError::Io(std::io::Error::other(e)))?;
+    set_key(&conn, &key)?;
+    Ok(conn.pragma_query_value(None, "cipher_provider_version", |r| r.get(0))?)
+}
+
 /// Opens the catalog at `path` under `key`, making it with `schema` if it
 /// is new, and migrating it if it is older ([`Upgrade::Migrate`]).
 pub fn open(path: &Path, key: &Key, schema: &str) -> Result<Connection, CatalogError> {
@@ -1273,6 +1288,26 @@ pub(crate) mod tests {
                     .collect();
                 assert_eq!(git, [] as [&str; 0], "{lockfile}");
             }
+        }
+
+        #[test]
+        fn the_linked_openssl_is_the_one_the_lockfile_names() {
+            // scripts/check_bundled_openssl.py judges the lockfile, so a
+            // build that took OpenSSL from anywhere else would pass it.
+            let lock = table(&read("../../Cargo.lock"));
+            let locked = lock["package"]
+                .as_array()
+                .expect("packages")
+                .iter()
+                .find(|p| p["name"].as_str() == Some("openssl-src"))
+                .and_then(|p| p["version"].as_str()?.split_once('+'))
+                .map(|(_, openssl)| format!("OpenSSL {openssl} "))
+                .expect("openssl-src names the OpenSSL release it holds");
+            let linked = super::super::openssl().expect("the provider names itself");
+            assert!(
+                linked.starts_with(&locked),
+                "linked {linked:?}, locked {locked:?}"
+            );
         }
 
         #[test]

@@ -100,8 +100,7 @@ fn count(f: &Fixture, sql: &str, uuid: Uuid) -> i64 {
 }
 
 fn object_exists(f: &Fixture, version: VersionId) -> bool {
-    f.fs.read(&f.store.objects_dir.join(version.to_string()))
-        .is_ok()
+    f.fs.read(&f.store.object_file(version)).is_ok()
 }
 
 fn records(f: &Fixture, action: &str) -> Vec<Value> {

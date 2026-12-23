@@ -184,6 +184,10 @@ python3 -I scripts/release_list.py write --root .
 # cargo-deny's rules and the OSV ignores, which scripts/test_deny_config.py
 # reads.
 cp "$src/deny.toml" "$src/osv-scanner.toml" .
+# The lockfile scripts/check_bundled_openssl.py names the bundled OpenSSL
+# from: the fixture's own Cargo.lock has none.
+mkdir -p fuzz
+cp "$src/fuzz/Cargo.lock" fuzz/
 cat > crates/vcon-server/src/lib.rs <<'RS'
 /// Adds one.
 pub fn add_one(x: u32) -> u32 {
@@ -499,6 +503,7 @@ why='test_a is defined again' expect refuse "Python test module that defines a t
 
 def test_a():
     pass'
+why='OpenSSL 3.6.3: branch 3.6 is not in' expect refuse "lockfile with an OpenSSL out of support" fuzz/Cargo.lock "$(sed '/^name = "openssl-src"$/{n;s/".*"/"300.6.1+3.6.3"/}' "$src/fuzz/Cargo.lock")"
 why='tools/package-lock.json: no npm entry for' expect refuse "lockfile Dependabot does not watch" tools/package-lock.json '{}'
 extra_workflow='name: Extra
 on: push

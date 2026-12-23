@@ -651,7 +651,9 @@ other gets the answer it would have had after it.
 ## On disk
 
 Each version is a file under the tenant's `objects/` directory, named by its
-version id and sealed with AES-256-GCM under its own data key. The catalog
+version id and sealed with AES-256-GCM under its own data key. From 0.6.5 a
+new file goes into the directory there named by the first two digits of the
+id; up to 0.6.4 it goes into `objects/` itself. The catalog
 row holds that key, wrapped by the tenant key. A write goes to a temporary
 file, is synced, renamed and the directory synced, before the catalog row
 commits; a crash at any point leaves either the whole version or nothing that

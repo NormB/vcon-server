@@ -129,7 +129,7 @@ fn deleted(f: &Fixture) -> std::path::PathBuf {
     f.store
         .delete(&f.caller, found.uuid, Retention::Years(7))
         .expect("deleted");
-    f.store.objects_dir.join(version.to_string())
+    f.store.object_file(version)
 }
 
 /// The object a purge removes stays until the purge's commit is durable:
@@ -226,8 +226,8 @@ fn to_replace(f: &Fixture, uuid: &str) -> (Inspection, VersionId, Vec<u8>) {
 }
 
 /// The object files in the store's objects directory.
-fn objects(f: &Fixture) -> Vec<std::ffi::OsString> {
-    f.fs.list(&f.store.objects_dir).expect("list the objects")
+fn objects(f: &Fixture) -> Vec<String> {
+    f.store.objects.list().expect("list the objects")
 }
 
 /// A create waits for one sync of the WAL: the sync of its version's

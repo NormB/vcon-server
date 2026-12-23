@@ -31,6 +31,40 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.4 to 0.6.5
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.5 and start it.
+
+A downgrade is possible, to 0.6.4 or to 0.6.3 and no further: install that
+release again and start it on the same data directory; it reads every object
+file 0.6.5 wrote. **Do not go back to 0.6.2 or earlier on a data directory
+in which 0.6.5 has stored a vCon.** Such a release looks for each object
+file in `objects/` alone. It starts and serves the vCons stored before the
+upgrade, but answers [`damaged`](@/problems/damaged.md) for each one 0.6.5
+stored, and its `check` counts each as damaged. It does not remove the
+files: 0.6.3 or later on the same directory reads them again. To go back
+further than 0.6.3, use the copy taken before the upgrade. An upgrade may
+skip 0.6.3 and 0.6.4; the way back still ends at 0.6.3. Prefer 0.6.4: 0.6.3
+has the vulnerability that [0.6.4 fixes](#from-0-6-3-to-0-6-4).
+
+What is different in 0.6.5:
+
+- **A new object file goes into one of 256 directories**,
+  `objects/<first two digits>/<version id>`, and no longer into `objects/`
+  itself, so a tenant can hold far more files than one ext4 directory takes
+  (see
+  [the directory limit of ext4](@/docs/scale.md#the-directory-limit-of-ext4)).
+  Files stored before stay where they are, and are read there. `backup`
+  writes its copy the same way, so restore such a backup with 0.6.3 or
+  later. With the objects in an S3 bucket the bucket's names do not change.
+- **`check` names the OpenSSL compiled into the server**, in the member
+  `openssl` of its summary line (see
+  [checking](@/docs/command-line.md#checking)).
+
 ## From 0.6.3 to 0.6.4
 
 A security release: upgrade soon. The upgrade is the binary alone: the

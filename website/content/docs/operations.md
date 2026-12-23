@@ -22,7 +22,8 @@ data_dir/
     └── <tenant id>/
         ├── catalog.sqlite    versions, wrapped data keys, the tenant's audit log
         └── objects/
-            └── <version id>  one sealed file per stored version
+            └── <2 digits>/   the first two of the version id
+                └── <version id>  one sealed file per stored version
 ```
 
 The catalogs are SQLCipher databases in WAL mode, so `-wal` and `-shm` files
@@ -31,9 +32,8 @@ without the master key. Do not edit or move files by hand: start-up recovery
 treats an object file with no catalog row as a crash's leftover and removes
 it.
 
-Since 0.6.3 an object file is read, checked, backed up and removed at
-`objects/<first two digits>/<version id>` as well, where a later release may
-write it. This release writes each one in `objects/` itself.
+Releases up to 0.6.4 wrote every object file in `objects/` itself. Such a
+file stays where it is, and is read, checked, backed up and removed there.
 
 ## Objects in an S3 bucket
 

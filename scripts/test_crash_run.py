@@ -254,7 +254,8 @@ class Clients(unittest.TestCase):
                 raise answer
             if not answers:
                 stop.set()
-            return answer
+            # What contend_writes.connect's send answers: the Retry-After too.
+            return (*answer, None)
 
         serial = iter(range(100))
         w = crash_run.Writer(self.FakeWriters, send, "t", ledger, random.Random(1), stop, {},

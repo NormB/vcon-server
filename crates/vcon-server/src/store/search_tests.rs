@@ -200,7 +200,7 @@ fn a_vcon_whose_object_does_not_open_is_named_unreadable() {
     let f = fixture();
     for (n, minute) in [(1, 1), (2, 2)] {
         let version = store(&f, n, minute, "refund", "x");
-        let file = f.store_objects_dir().join(version.to_string());
+        let file = f.store.object_file(version);
         let mut blob = f.fs.read(&file).expect("the object");
         let last = blob.len() - 1;
         blob[last] ^= 1;
@@ -621,7 +621,7 @@ fn a_hit_deleted_before_the_last_step_is_dropped_and_not_recorded() {
 fn an_unreadable_vcon_deleted_before_the_last_step_is_not_named() {
     let f = fixture();
     let version = store(&f, 1, 1, "refund", "x");
-    let file = f.store_objects_dir().join(version.to_string());
+    let file = f.store.object_file(version);
     let mut blob = f.fs.read(&file).expect("the object");
     let last = blob.len() - 1;
     blob[last] ^= 1;
@@ -850,7 +850,7 @@ fn unreadable_vcons_count_toward_the_answers_budget() {
     let f = fixture();
     for (n, minute) in [(1, 1), (2, 2), (3, 3)] {
         let version = store(&f, n, minute, "refund", "x");
-        let file = f.store_objects_dir().join(version.to_string());
+        let file = f.store.object_file(version);
         let mut blob = f.fs.read(&file).expect("the object");
         let last = blob.len() - 1;
         blob[last] ^= 1;

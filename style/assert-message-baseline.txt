@@ -9,7 +9,7 @@
 12	crates/vcon-server/src/mcp/stdio.rs
 50	crates/vcon-server/src/mcp/tests.rs
 13	crates/vcon-server/src/serve.rs
-112	crates/vcon-server/src/store.rs
+110	crates/vcon-server/src/store.rs
 11	crates/vcon-server/src/store/backup.rs
 13	crates/vcon-server/src/store/examine.rs
 48	crates/vcon-server/src/store/legal.rs

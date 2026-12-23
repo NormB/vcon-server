@@ -722,7 +722,9 @@ git config core.hooksPath .githooks
   per-test deadline (`scripts/check_test_runner.py`), the "CI success" job
   needs every job of the workflow (`scripts/ci_success.py check`), a CI job
   lints every feature set (`scripts/clippy_features.py check`), Dependabot
-  watches every dependency file (`scripts/check_dependabot.py --walk`), no
+  watches every dependency file (`scripts/check_dependabot.py --walk`), the
+  bundled OpenSSL is a supported one (`scripts/check_bundled_openssl.py`, see
+  [The bundled OpenSSL](#the-bundled-openssl)), no
   Python test module defines a name twice
   (`scripts/check_test_names.py --walk`), and the
   pages state the glibc floor the release is built for
@@ -1907,6 +1909,60 @@ A finding has the form ``<file>: jobs.<job>.runs-on: `ubuntu-latest` is
 a floating runner image``: replace the label with the fixed image the
 other jobs name.
 
+### The bundled OpenSSL
+
+SQLCipher encrypts the catalogs with the OpenSSL that the crate
+`openssl-src` compiles in, and nothing else in the server calls it. The
+version is the part of `openssl-src`'s version after the `+` in `Cargo.lock`
+and `fuzz/Cargo.lock`: `400.0.3+4.0.4` holds OpenSSL 4.0.4. No advisory
+database lists the OpenSSL inside the crate, so OSV-Scanner and cargo-deny
+do not say when it is out of support.
+
+`scripts/openssl-branches.toml` lists the OpenSSL branches a build may
+bundle, each with the end of its support and the oldest release allowed.
+`scripts/check_bundled_openssl.py` names the bundled OpenSSL and fails when
+it is not in that table, and from 60 days before its branch's support ends.
+It runs in the commit hook, in CI's scan job on every pull request, and each
+night with CI full. `release.yml` runs it with `--binary` on each binary it
+builds, which must hold that OpenSSL's version text and no other.
+
+`openssl-src` releases only from its newest branch. In 2026 a patch release
+of OpenSSL reached it between the same day and three weeks later. A new
+OpenSSL branch can reach it before that branch's fixes do: 400.1.0 holds
+4.1.0, without the fixes of 4.1.1, so the table refuses it and the build
+stays on 4.0 until a later one is out.
+
+To move to another OpenSSL:
+
+1. Read the [releases of openssl-src](https://crates.io/crates/openssl-src/versions),
+   OpenSSL's [roadmap](https://openssl-library.org/roadmap/) and its
+   [vulnerabilities](https://openssl-library.org/news/vulnerabilities/).
+2. Update the table, `read` included.
+3. Take the version in both lockfiles, here 400.0.3:
+
+   ```sh
+   cargo update -p openssl-src --precise 400.0.3+4.0.4
+   (cd fuzz && cargo update -p openssl-src --precise 400.0.3+4.0.4)
+   ```
+
+4. Run `ci-full.yml`, `kani.yml` and `upgrade-matrix.yml` on the branch: the
+   matrix opens the data of every kept release with the new build, and each
+   release its own data after it.
+
+Verify with:
+
+```sh
+python3 -I scripts/test_check_bundled_openssl.py
+python3 -I scripts/check_bundled_openssl.py
+```
+
+| Finding | Fix |
+| --- | --- |
+| `support for branch <branch> ends on <date>, <n> days from now` | Move to a newer branch, with the steps above. |
+| `branch <branch> is not in scripts/openssl-branches.toml` | Add the branch if OpenSSL supports it; otherwise take another version. |
+| `OpenSSL <version> is older than <oldest>` | Take the allowed release or a later one. |
+| `the lockfiles hold different versions of openssl-src` | Run step 3 in both directories. |
+
 ### Scripts only CI runs
 
 A check that only CI runs reports a failure after the push, on a commit the
@@ -2242,6 +2298,21 @@ archives' against the release's `SHA256SUMS.txt`:
 
 ```sh
 gh release download v<version> --repo NormB/vcon-server -p SHA256SUMS.txt -O -
+```
+
+Publish a release's scale run in the same pull request: the artifact goes
+after 90 days, and a test (crates/vcon-scale/tests/page.rs) asks for the
+run of each release from 0.6.0 on. Take the `scale-t0` artifact of the
+"CI full" run on the release's commit, change its label and nothing else,
+and add the row the test prints and the file's entry to
+[scale numbers](@/docs/scale.md#results):
+
+```sh
+COMMIT=$(git rev-parse "v<version>^{commit}")
+RUN=$(gh run list --workflow ci-full.yml --event push --commit "$COMMIT" --json databaseId --jq '.[0].databaseId')
+gh run download "$RUN" -n scale-t0
+sed 's/"t0-github-ubuntu-24.04"/"release-<version>-100k-github-ubuntu-24.04"/' scale-t0.json \
+  > website/static/scale/release-<version>-100k-github-ubuntu-24.04.json
 ```
 
 A run for a release with no pins stops before its first page and names the

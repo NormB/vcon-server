@@ -15,6 +15,7 @@ mod on_a_server {
     use super::super::super::catalog::{Database, PgCatalog};
     use super::super::catalog_tests::on_a_server::database;
     use super::super::schema_tests::live::{Db, in_scope};
+    use crate::backend::Objects as _;
     use crate::backend::conformance::{START, TestClock, vcon};
     use crate::backend::local::LocalObjects;
     use crate::envelope::{self, Key, MAX_WRAPS};
@@ -109,11 +110,10 @@ mod on_a_server {
 
     /// The wraps the server made: one object each.
     fn made(s: &Server) -> i64 {
-        let n = std::fs::read_dir(s.objects.path())
-            .expect("the objects directory")
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .count();
+        let n = LocalObjects::new(s.objects.path().to_owned(), Arc::new(OsFs))
+            .list()
+            .expect("the objects")
+            .len();
         i64::try_from(n).expect("a count")
     }
 

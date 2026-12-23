@@ -793,6 +793,21 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.4 does not have these; they are from 0.6.5:
+
+- **Object files spread over 256 directories** (from 0.6.5): a new object
+  file is written in the directory below its tenant's `objects/` named by
+  its id's first two digits. A file that a release up to 0.6.4 wrote stays in
+  `objects/` itself, and is read and removed there. A downgrade reaches back
+  to 0.6.3 only. See
+  [upgrade from 0.6.4](@/docs/upgrading.md#from-0-6-4-to-0-6-5).
+- **`check` names the OpenSSL compiled into the server** (from 0.6.5), in
+  the member `openssl` of its summary line. See
+  [checking](@/docs/command-line.md#checking).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

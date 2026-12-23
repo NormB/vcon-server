@@ -42,14 +42,21 @@ fails. This page gathers them, and says where to look first.
 `directory-full` in an answer (507), or in the server's log since 0.6.3
 `the tenant's objects directory takes no more files, though the disk has
 room`: the file system refuses another name in one tenant's
-`tenants/<tenant id>/objects/`, while `df` shows free space. On ext4 the
-kernel says so too: `journalctl -k` shows `Directory (ino: …) index full`.
+`tenants/<tenant id>/objects/` or a directory in it, while `df` shows free
+space. On ext4 the kernel says so too: `journalctl -k` shows
+`Directory (ino: …) index full`.
 Nothing of a refused store is kept, and what is stored is still read. Up to
 0.6.2 the answer is 500 `internal`, with no line that names the cause.
 
 1. Check that it is the directory and not the disk: `df -h` and `df -i` of
    the data directory both show room.
-2. With the server stopped, move the objects to
+2. Up to 0.6.4 all of a tenant's files are in one directory. From 0.6.5 new
+   ones are spread over 256 directories, so
+   [upgrade](@/docs/upgrading.md) to store again. In an ext4 directory
+   that had reached its limit, made with 1 KiB blocks for a test, all 256
+   could still be made.
+3. If the server is at 0.6.5 or later already: with it stopped, move the
+   objects to
    [an S3 bucket](@/docs/s3-storage.md#move-objects-stored-in-the-data-directory);
    or copy the data directory to an ext4 file system made with
    `mke2fs -t ext4 -O large_dir`, and serve it from there.

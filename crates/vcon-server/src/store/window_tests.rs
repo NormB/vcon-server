@@ -21,8 +21,8 @@ use vcon::read::Inspection;
 
 use super::testing::vcon;
 use super::tests::{
-    Fixture, REPLACE_STEPS, UUID, assert_whole, count, cut_with_its_pending_row_lost, object_names,
-    restart, stored, wal,
+    Fixture, REPLACE_STEPS, UUID, assert_whole, count, cut_with_its_pending_row_lost,
+    every_directory, object_names, restart, stored, wal,
 };
 use super::{Created, StoreError, WRAP_RESERVE};
 use crate::backend::CommitError;
@@ -64,6 +64,7 @@ fn without_primer(f: &Fixture) -> Vec<String> {
 /// The filesystem steps of one uncut write from a fresh fixture.
 fn steps(write: impl Fn(&Fixture)) -> Vec<Op> {
     let f = fixture();
+    every_directory(&f);
     let before = f.fs.log().len();
     write(&f);
     f.fs.log()[before..].to_vec()
@@ -80,6 +81,7 @@ fn replace_steps() -> Vec<Op> {
     let f = fixture();
     let (found, old) = stored(&f, "first");
     let (_, body) = vcon(UUID, "second");
+    every_directory(&f);
     let before = f.fs.log().len();
     f.store
         .replace(&f.caller, old, &found, &body)
@@ -107,6 +109,7 @@ fn wraps(f: &Fixture) -> i64 {
 fn create_cut_at(step: usize) -> (Fixture, Result<Created, StoreError>, Inspection, Vec<u8>) {
     let mut f = fixture();
     let (found, body) = vcon(UUID, "first");
+    every_directory(&f);
     f.fs.fail_from(f.fs.log().len() + step);
     let result = f.store.create(&f.caller, &found, &body);
     cut_with_its_pending_row_lost(&mut f);
@@ -133,6 +136,7 @@ fn replace_cut_at(step: usize) -> ReplaceCut {
         panic!("stored")
     };
     let (_, new_body) = vcon(UUID, "second");
+    every_directory(&f);
     f.fs.fail_from(f.fs.log().len() + step);
     let result = f.store.replace(&f.caller, old, &found, &new_body);
     cut_with_its_pending_row_lost(&mut f);

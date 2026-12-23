@@ -286,12 +286,9 @@ mod examine_tests {
         let (_, missing) = stored(&f, 0);
         let (_, altered) = stored(&f, 1);
         stored(&f, 2);
-        let objects = f.store.objects_dir.clone();
-        f.fs.remove(&objects.join(missing.to_string()))
-            .expect("remove");
-        f.fs.remove(&objects.join(altered.to_string()))
-            .expect("remove");
-        f.fs.write_new(&objects.join(altered.to_string()), b"not a sealed body")
+        f.fs.remove(&f.store.object_file(missing)).expect("remove");
+        f.fs.remove(&f.store.object_file(altered)).expect("remove");
+        f.fs.write_new(&f.store.object_file(altered), b"not a sealed body")
             .expect("write");
         let mut expected = vec![missing, altered];
         expected.sort_by_key(|v| v.0);

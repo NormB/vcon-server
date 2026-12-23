@@ -2421,6 +2421,32 @@ fn an_object_the_storage_cannot_read_is_a_failure(h: &dyn Harness) {
 /// The local backend on a temporary directory.
 #[cfg(test)]
 mod local {
+    /// Writes the object file `name` over the one there, or into `dir`
+    /// itself, where recovery and reads look too.
+    pub(super) fn plant_file(dir: &std::path::Path, name: &str, bytes: &[u8]) {
+        let below = dir.join(name.get(..2).unwrap_or(name)).join(name);
+        let file = if below.is_file() {
+            below
+        } else {
+            dir.join(name)
+        };
+        std::fs::write(file, bytes).expect("plants an object file");
+    }
+
+    /// Gives each file in `dir` and the directories in it the mode `mode`.
+    fn chmod_files(dir: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in std::fs::read_dir(dir).expect("objects") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                chmod_files(&path, mode);
+            } else {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+                    .expect("chmod");
+            }
+        }
+    }
+
     use super::*;
     use crate::backend::local::LocalObjects;
     use crate::envelope;
@@ -2454,7 +2480,7 @@ mod local {
             let store = open();
             let plant_dir = objects_dir.clone();
             let plant: SharedPlant = Arc::new(move |name, bytes| {
-                std::fs::write(plant_dir.join(name), bytes).expect("plants an object file");
+                plant_file(&plant_dir, name, bytes);
             });
             let (held, lose, alter) = blobs(
                 Arc::new(LocalObjects::new(objects_dir.clone(), Arc::new(OsFs))),
@@ -2468,23 +2494,13 @@ mod local {
                 store,
                 reopen: Box::new(move || {
                     // Readable again, if `unreadable` made them not.
-                    use std::os::unix::fs::PermissionsExt;
-                    for entry in std::fs::read_dir(&readable_dir).expect("objects") {
-                        let path = entry.expect("an entry").path();
-                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                            .expect("chmod");
-                    }
+                    chmod_files(&readable_dir, 0o600);
                     reopen()
                 }),
                 unreadable: Box::new(move || {
                     // Each object file mode 000 until the next open.
-                    use std::os::unix::fs::PermissionsExt;
                     let store = open();
-                    for entry in std::fs::read_dir(&unreadable_dir).expect("objects") {
-                        let path = entry.expect("an entry").path();
-                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
-                            .expect("chmod");
-                    }
+                    chmod_files(&unreadable_dir, 0o000);
                     store
                 }),
                 held,
@@ -2577,7 +2593,7 @@ mod packed_local {
             };
             let plant_dir = objects_dir.clone();
             let plant: SharedPlant = Arc::new(move |name, bytes| {
-                std::fs::write(plant_dir.join(name), bytes).expect("plants an object file");
+                super::local::plant_file(&plant_dir, name, bytes);
             });
             let (held, lose, alter) = blobs(objects, Some(packs.clone()), plant.clone());
             let (reopen, unreadable) = (open.clone(), open.clone());

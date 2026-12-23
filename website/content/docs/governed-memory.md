@@ -54,8 +54,9 @@ table below to the audit actions and pages it names.
   was proved: the masked view shows the first signature's claim only, with
   no `verified` label, because a label needs a trusted-key lookup and a
   signature check on every read. The audit log records the claim and, where
-  checking is on, the outcome, at storing only. A SCITT receipt at ingest is
-  on the roadmap; today nothing issues one.
+  checking is on, the outcome, at storing only. A SCITT receipt for each
+  signed audit checkpoint, off by default and not one per vCon, is on the
+  roadmap; today nothing issues one.
 - **Expiry by default (9.1).** The paper asks that a vCon expire unless it is
   renewed. The server expires a live vCon only for a tenant that sets
   `live_retention`, which is off while unset, so a tenant that sets nothing

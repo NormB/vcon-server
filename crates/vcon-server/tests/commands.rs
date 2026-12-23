@@ -575,7 +575,12 @@ fn check_exits_0_when_sound_and_1_with_its_report_when_not() {
             other => panic!("{other:?}"),
         }
     };
-    std::fs::remove_file(objects.join(version.to_string())).expect("remove");
+    std::fs::remove_file(
+        objects
+            .join(&version.to_string()[..2])
+            .join(version.to_string()),
+    )
+    .expect("remove");
     let out = s.run(&["check"]);
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(
@@ -621,6 +626,7 @@ fn a_tenant_whose_objects_cannot_be_read_is_named_as_that_by_check() {
         .join("tenants")
         .join(&tenant)
         .join("objects")
+        .join(&version.to_string()[..2])
         .join(version.to_string());
     let mode =
         |m| std::fs::set_permissions(&object, std::fs::Permissions::from_mode(m)).expect("chmod");
@@ -664,6 +670,7 @@ fn a_backup_that_fails_leaves_no_directory_behind() {
         .join("tenants")
         .join(&tenant)
         .join("objects")
+        .join(&version.to_string()[..2])
         .join(version.to_string());
     let mode =
         |m| std::fs::set_permissions(&object, std::fs::Permissions::from_mode(m)).expect("chmod");

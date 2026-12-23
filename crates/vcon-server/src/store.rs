@@ -1563,6 +1563,19 @@ impl Store {
         *self.hooks.copied.lock().expect("hook") = Some(hook);
     }
 
+    /// The names of the store's objects, for tests.
+    #[cfg(test)]
+    pub(crate) fn object_list(&self) -> Vec<String> {
+        self.objects.list().expect("the objects listed")
+    }
+
+    /// The file this build writes `version`'s object as, for tests.
+    #[cfg(test)]
+    pub(crate) fn object_file(&self, version: VersionId) -> PathBuf {
+        let name = version.to_string();
+        self.objects_dir.join(&name[..2]).join(name)
+    }
+
     #[cfg(test)]
     pub(crate) fn conn_for_test(&self) -> MutexGuard<'_, LocalConn> {
         self.conn()
@@ -2124,11 +2137,6 @@ pub(crate) mod tests {
             TENANT
         }
 
-        /// The directory of the Store's object files.
-        pub(crate) fn store_objects_dir(&self) -> PathBuf {
-            self.store.objects_dir.clone()
-        }
-
         /// A second Store on the same catalog and objects, opened as a
         /// command beside a server opens one: for a test that must hand a
         /// Store to another thread.
@@ -2216,9 +2224,7 @@ pub(crate) mod tests {
             version,
         };
         let data_key = envelope::unwrap(&f.store.tenant_key, &ctx, &wrapped).expect("unwraps");
-        let blob =
-            f.fs.read(&f.store.objects_dir.join(version.to_string()))
-                .expect("file");
+        let blob = f.fs.read(&f.store.object_file(version)).expect("file");
         envelope::open(&data_key, &ctx, &blob).expect("opens")
     }
 
@@ -2317,10 +2323,9 @@ pub(crate) mod tests {
         let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
             panic!("a new vCon")
         };
-        let (tmp, done) = (
-            f.store.objects_dir.join(format!("{version}.tmp")),
-            f.store.objects_dir.join(version.to_string()),
-        );
+        let done = f.store.object_file(version);
+        let tmp = done.with_extension("tmp");
+        let below = done.parent().expect("a directory").to_owned();
         assert_eq!(
             f.fs.log()[ops..],
             [
@@ -2328,10 +2333,14 @@ pub(crate) mod tests {
                 // that commit is synced before the object, so no wrap is
                 // made that a crash could leave uncounted (WRAP_RESERVE).
                 Op::SyncData(wal(&f)),
+                // The first file of its directory: made, and durable before
+                // anything is in it.
+                Op::CreateDir(below.clone()),
+                Op::SyncDir(f.store.objects_dir.clone()),
                 Op::Write(tmp.clone()),
                 Op::SyncFile(tmp.clone()),
                 Op::Rename(tmp, done),
-                Op::SyncDir(f.store.objects_dir.clone()),
+                Op::SyncDir(below),
                 // The version's row and its record: synced before the answer.
                 Op::SyncData(wal(&f)),
             ],
@@ -2377,6 +2386,7 @@ pub(crate) mod tests {
     #[test]
     fn a_replace_is_written_in_order_and_synced() {
         let f = fixture();
+        every_directory(&f);
         let (found, old) = stored(&f, "first");
         let (_, newer) = vcon(UUID, "second");
         let ops = f.fs.log().len();
@@ -2384,17 +2394,16 @@ pub(crate) mod tests {
             .store
             .replace(&f.caller, old, &found, &newer)
             .expect("replaced");
-        let (tmp, done) = (
-            f.store.objects_dir.join(format!("{version}.tmp")),
-            f.store.objects_dir.join(version.to_string()),
-        );
+        let done = f.store.object_file(version);
+        let tmp = done.with_extension("tmp");
+        let below = done.parent().expect("a directory").to_owned();
         assert_eq!(
             f.fs.log()[ops..],
             [
                 Op::Write(tmp.clone()),
                 Op::SyncFile(tmp.clone()),
                 Op::Rename(tmp, done),
-                Op::SyncDir(f.store.objects_dir.clone()),
+                Op::SyncDir(below),
                 Op::SyncData(wal(&f)),
             ],
             "every change and sync of a replace, in order"
@@ -2559,8 +2568,7 @@ pub(crate) mod tests {
         let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
             panic!("a new vCon")
         };
-        f.fs.remove(&f.store.objects_dir.join(version.to_string()))
-            .expect("remove");
+        f.fs.remove(&f.store.object_file(version)).expect("remove");
         assert_eq!(
             f.store.create(&f.caller, &found, &body),
             Err(StoreError::Damaged)
@@ -2590,7 +2598,7 @@ pub(crate) mod tests {
             "only the winner"
         );
         assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list").len(),
+            f.store.objects.list().expect("list").len(),
             1,
             "the loser's file is gone"
         );
@@ -2624,10 +2632,7 @@ pub(crate) mod tests {
         );
         assert_eq!(count(&f.store, "SELECT count(*) FROM version"), 0);
         assert_eq!(count(&f.store, "SELECT count(*) FROM vcon"), 0);
-        assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list"),
-            Vec::<std::ffi::OsString>::new()
-        );
+        assert_eq!(f.store.objects.list().expect("list"), Vec::<String>::new());
     }
 
     #[test]
@@ -2701,9 +2706,9 @@ pub(crate) mod tests {
             "a_create_whose_commit_rolls_back_leaves_no_object: count(&f.store, \"SELECT count(*) FROM version\")"
         );
         assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list"),
-            Vec::<std::ffi::OsString>::new(),
-            "a_create_whose_commit_rolls_back_leaves_no_object: f.fs.list(&f.store.objects_dir).expect(\"list\")"
+            f.store.objects.list().expect("list"),
+            Vec::<String>::new(),
+            "a_create_whose_commit_rolls_back_leaves_no_object: f.store.objects.list().expect(\"list\")"
         );
     }
 
@@ -2778,7 +2783,7 @@ pub(crate) mod tests {
         let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
             panic!("a new vCon")
         };
-        let file = f.store.objects_dir.join(version.to_string());
+        let file = f.store.object_file(version);
         let blob = f.fs.read(&file).expect("file");
         f.fs.remove(&file).expect("remove");
         assert_eq!(
@@ -3261,8 +3266,7 @@ pub(crate) mod tests {
             "the old version is hidden at the replace's time"
         );
         assert!(
-            f.fs.read(&f.store.objects_dir.join(old.to_string()))
-                .is_ok(),
+            f.fs.read(&f.store.object_file(old)).is_ok(),
             "its file is kept"
         );
         let record = audit_log(&f.store)
@@ -3466,7 +3470,7 @@ pub(crate) mod tests {
             Err(StoreError::PreconditionFailed)
         );
         assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list").len(),
+            f.store.objects.list().expect("list").len(),
             2,
             "first and winner only"
         );
@@ -3532,7 +3536,7 @@ pub(crate) mod tests {
             old
         );
         assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list").len(),
+            f.store.objects.list().expect("list").len(),
             1,
             "only the first file"
         );
@@ -3593,7 +3597,7 @@ pub(crate) mod tests {
         );
         assert_eq!(hidden_versions(&f), 2, "both versions hidden");
         assert_eq!(
-            f.fs.list(&f.store.objects_dir).expect("list").len(),
+            f.store.objects.list().expect("list").len(),
             2,
             "files kept for legal reads"
         );
@@ -3805,13 +3809,11 @@ pub(crate) mod tests {
             f.fs.write_new(&objects.join(name), b"x").expect("write");
         }
         f.reopen();
-        let names: Vec<String> =
-            f.fs.list(&objects)
-                .expect("list")
-                .into_iter()
-                .map(|n| n.to_string_lossy().into_owned())
-                .collect();
-        assert_eq!(names, [version.to_string(), "notes.txt".to_owned()]);
+        assert_eq!(
+            object_names(&f),
+            [version.to_string(), "notes.txt".to_owned()],
+            "the version's object and the file that is not ours"
+        );
         assert_eq!(
             f.store
                 .get(&f.caller, found.uuid)
@@ -3850,14 +3852,7 @@ pub(crate) mod tests {
         written.sort();
         let ops = f.fs.log().len();
         let beside = f.open_beside().expect("opens beside");
-        let mut names: Vec<String> =
-            f.fs.list(&objects)
-                .expect("list")
-                .into_iter()
-                .map(|n| n.to_string_lossy().into_owned())
-                .collect();
-        names.sort();
-        assert_eq!(names, written);
+        assert_eq!(object_names(&f), written, "every file is still there");
         assert!(
             !f.fs.log()[ops..]
                 .iter()
@@ -3888,8 +3883,7 @@ pub(crate) mod tests {
         let f = fixture();
         let (_, version) = stored(&f, "first");
         assert_eq!(f.store.check(), Ok(vec![]));
-        f.fs.remove(&f.store.objects_dir.join(version.to_string()))
-            .expect("remove");
+        f.fs.remove(&f.store.object_file(version)).expect("remove");
         assert_eq!(f.store.check(), Ok(vec![version]));
     }
 
@@ -3913,9 +3907,10 @@ pub(crate) mod tests {
 
     /// The filesystem steps a fresh store's first create makes when nothing
     /// fails (pinned by a_new_vcon_is_written_in_order_and_recorded): the
-    /// wrap reservation's sync, write, sync, rename, sync the directory, the
-    /// final commit's sync.
-    pub(super) const WRITE_STEPS: usize = 6;
+    /// wrap reservation's sync, make the object's directory, sync the one
+    /// that holds it, write, sync, rename, sync the directory, the final
+    /// commit's sync.
+    pub(super) const WRITE_STEPS: usize = 8;
 
     /// The steps of a replace after a create, whose wrap comes from the
     /// reserve (pinned by a_replace_is_written_in_order_and_synced): write,
@@ -3930,8 +3925,7 @@ pub(crate) mod tests {
             Ok(vec![]),
             "a row without its file at step {step}"
         );
-        for name in f.fs.list(&f.store.objects_dir).expect("list") {
-            let name = name.to_string_lossy().into_owned();
+        for name in f.store.objects.list().expect("list") {
             let version = VersionId::parse(&name)
                 .unwrap_or_else(|| panic!("{name} left over at step {step}"));
             let rows = count(
@@ -4068,16 +4062,21 @@ pub(crate) mod tests {
         f.reopen();
     }
 
-    /// The objects in the store's objects directory, by name.
+    /// The store's objects, by name.
     pub(super) fn object_names(f: &Fixture) -> Vec<String> {
-        let mut names: Vec<String> =
-            f.fs.list(&f.store.objects_dir)
-                .expect("list")
-                .into_iter()
-                .map(|n| n.to_string_lossy().into_owned())
-                .collect();
-        names.sort();
-        names
+        f.store.objects.list().expect("list")
+    }
+
+    /// Writes an object into each of the 256 directories and removes it, so
+    /// a later write makes no directory and syncs none above its own,
+    /// whatever its random id.
+    pub(super) fn every_directory(f: &Fixture) {
+        for n in 0..=u8::MAX {
+            let version = VersionId([n; 16]);
+            f.store.objects.put(version, b"any").expect("written");
+            f.store.objects.remove(version).expect("removed");
+        }
+        f.store.objects.sync().expect("synced");
     }
 
     #[test]
@@ -4148,6 +4147,7 @@ pub(crate) mod tests {
             let Ok(Created::New(old)) = f.store.create(&f.caller, &found, &old_body) else {
                 panic!("stored")
             };
+            every_directory(&f);
             let ops = f.fs.log().len();
             f.store
                 .replace(&f.caller, old, &found, &new_body)
@@ -4168,6 +4168,7 @@ pub(crate) mod tests {
             let Ok(Created::New(old)) = f.store.create(&f.caller, &found, &old_body) else {
                 panic!("stored")
             };
+            every_directory(&f);
             f.fs.fail_from(f.fs.log().len() + step);
             let result = f.store.replace(&f.caller, old, &found, &new_body);
             assert_eq!(
@@ -4336,8 +4337,7 @@ pub(crate) mod tests {
         let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
             panic!("a new vCon")
         };
-        f.fs.remove(&f.store.objects_dir.join(version.to_string()))
-            .expect("remove");
+        f.fs.remove(&f.store.object_file(version)).expect("remove");
         assert_eq!(
             f.store.reveal(&f.caller, found.uuid, Part::All),
             Err(StoreError::Damaged),

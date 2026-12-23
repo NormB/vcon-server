@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`check` names the OpenSSL compiled into the server.**
+  - Effect: The summary line has a member `openssl`, such as
+    `OpenSSL 4.0.4 1 Dec 2026`.
+  - Docs: [Checking](https://vcon-server.com/docs/command-line/#checking)
+
+### Changed
+
+- **New object files are spread over 256 directories.**
+  - Effect: Each goes to `objects/ab/<version id>`, so one tenant can hold
+    far more than one ext4 directory takes; a backup is laid out the same.
+  - Limit: A downgrade reaches back to 0.6.3 and no further: 0.6.2 finds
+    none of the new files.
+  - Do: Nothing; files already stored stay where they are and are read there.
+  - Docs: [Upgrade](https://vcon-server.com/docs/upgrading/)
+
 ## [0.6.4] - 2026-12-22
 
 ### Security

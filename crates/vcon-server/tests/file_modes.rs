@@ -283,7 +283,7 @@ async fn every_writer_under(umask: &'static str) {
     );
     let objects = modes(&backup)
         .into_iter()
-        .filter(|(path, dir, _)| !dir && path.parent().is_some_and(|p| p.ends_with("objects")))
+        .filter(|(path, dir, _)| !dir && path.iter().any(|part| part == "objects"))
         .count();
     assert_eq!(objects, 1, "the backup holds the stored vCon's object");
 }

@@ -46,6 +46,25 @@ The rule covers 0.4.0 and later. Release 0.3.0 and earlier are not tested.
 The server reads back the first five. The two export formats are written
 for other programs, such as DuckDB, and the server never reads them.
 
+### Where an object file is
+
+With the objects in the data directory, a version's sealed blob is one file
+below `tenants/<tenant id>/objects/`. Its place is no format with a version:
+
+| Release | Writes | Reads and removes |
+|---|---|---|
+| up to 0.6.2 | `objects/<version id>` | that place only |
+| 0.6.3 and 0.6.4 | `objects/<version id>` | both places |
+| from 0.6.5 | `objects/<first two digits>/<version id>` | both places |
+
+The two digits are the first of the version id, so there are at most 256
+such directories. Each is made when its first file is written. No file is
+moved from one place to the other. So 0.6.2 or earlier opens a data
+directory that 0.6.5 wrote, its catalogs being of a version it knows, but
+reports each vCon 0.6.5 stored as damaged: see
+[upgrade from 0.6.4](@/docs/upgrading.md#from-0-6-4-to-0-6-5). A backup's
+object files are in the place the release that wrote it uses.
+
 The key of each catalog is HKDF-SHA256 of its parent key, with no salt and
 the info `vcon-server/v1 catalog`: the master key's for `server.sqlite`, the
 tenant key's for a tenant's catalog. [Security](@/docs/security.md)
