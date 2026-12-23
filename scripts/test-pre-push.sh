@@ -30,18 +30,8 @@ repo="$work/repo"
 mkdir -p "$repo/hooks"
 cp "$src/.githooks/pre-push" "$repo/hooks/"
 mkdir -p "$repo/scripts"
-cp "$src/scripts/scan-commit-messages.sh" "$src/scripts/scan_forbidden.py" "$src/scripts/hook_tests.py" \
+cp "$src/scripts/scan-commit-messages.sh" "$src/scripts/scan_forbidden.py" \
   "$src/scripts/check_changelog_released.py" "$repo/scripts/"
-# Stand-ins for the two hook tests the hook runs (scripts/hook_tests.py):
-# each records its name in $work/calls and passes, or fails when
-# HOOK_TESTS_FAIL is set. Each names the paths watched and watched-dir in
-# the form the rule reads, so a push that changes one must run them. (The
-# form is written with %s, so this file itself names no such path.)
-for name in test-hooks test-pre-push; do
-  printf '#!/bin/sh\n: "%s/watched" "%s/watched-dir"\necho %s >> "%s"\n[ -z "${HOOK_TESTS_FAIL:-}" ]\n' \
-    '$src' '$src' "$name" "$work/calls" > "$repo/scripts/$name.sh"
-  chmod +x "$repo/scripts/$name.sh"
-done
 # A stand-in for the runner whose `push` the hook runs (the how-to
 # scenarios a push needs): it records docs-test in $work/calls, the commits
 # and the changed paths it was given in $work/docs-args, and fails when
@@ -51,7 +41,7 @@ printf 'import os, sys\nwith open(%s, "a") as f:\n    f.write("docs-test\\n")\nw
 # A stand-in for the live PostgreSQL suites' check (scripts/live_pg.py):
 # it records its arguments and the refs it was given in $work/live-args,
 # and fails when LIVE_PG_FAIL is set. It writes no line to $work/calls, so
-# the hook-test and scenario expectations above stay as they were.
+# the scenario expectations below stay as they are.
 printf 'import os, sys\nwith open(%s, "a") as f:\n    f.write(" ".join(sys.argv[1:]) + "|" + ",".join(sys.stdin.read().split()) + "\\n")\nsys.exit(1 if os.environ.get("LIVE_PG_FAIL") else 0)\n' \
   "'$work/live-args'" > "$repo/scripts/live_pg.py"
 : > "$work/live-args"
@@ -217,32 +207,19 @@ else
 fi
 git reset -q --hard origin/main
 
-# The hook tests: run once a push changes a file they read, never otherwise.
+# The how-to scenarios' check: run once for a push with commits.
 # called <names...>: the stand-ins that ran since the last check, in order.
 called() {
   n=$((n + 1))
   local got
   got="$(tr '\n' ' ' < "$work/calls" | sed 's/ $//')"
-  if [ "$got" = "$*" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL (hook tests run: '$got', expected '$*'): $what_called"; fi
+  if [ "$got" = "$*" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL (ran: '$got', expected '$*'): $what_called"; fi
   : > "$work/calls"
 }
 : > "$work/calls"
 commit -S
-what_called="a change no hook test reads" expect accept "push of a change no hook test reads" origin main
-what_called="a change no hook test reads" called docs-test
-
-echo 1 > watched; git add watched; git commit -q -S -m "Watched"
-expect accept "push of a change a hook test reads" origin main
-what_called="a change a hook test reads" called test-hooks test-pre-push docs-test
-
-mkdir -p watched-dir; echo 1 > watched-dir/x; git add watched-dir; git commit -q -S -m "Under a watched directory"
-expect accept "push of a change under a directory a hook test reads" origin main
-what_called="a file under a directory they read" called test-hooks test-pre-push docs-test
-
-echo 2 > watched; git add watched; git commit -q -S -m "Watched again"
-HOOK_TESTS_FAIL=1 why='the hook tests failed' expect refuse "push whose hook tests fail" origin main
-what_called="a failing hook test" called test-hooks
-git reset -q --hard origin/main
+expect accept "push of a signed change" origin main
+what_called="a push with a commit" called docs-test
 
 # The how-to scenarios: the runner's check gets the remote and each pushed
 # ref as git gave it to the hook (it reads the range, the stamps and CI
@@ -322,22 +299,15 @@ expect accept "deletion of a branch" origin --delete gone
 what_called="a deletion" called
 git branch -q -D gone
 
-echo 3 > watched; git add watched; git commit -q --no-gpg-sign -m "Watched, unsigned"
-why='has no good signature from an allowed signer' expect refuse "unsigned push of a change a hook test reads" origin main
+echo 3 > plain; git add plain; git commit -q --no-gpg-sign -m "Unsigned"
+why='has no good signature from an allowed signer' expect refuse "unsigned push" origin main
 what_called="a push already refused" called
 git reset -q --hard origin/main
 
-echo 4 > watched; git add watched; git commit -q -S -m "Watched, rule unreadable"
-mv scripts/test-pre-push.sh "$work/aside.sh"
-why='cannot tell whether the hook tests are needed' expect refuse "push when the rule cannot be read" origin main
-mv "$work/aside.sh" scripts/test-pre-push.sh
-what_called="an unreadable rule" called
-git reset -q --hard origin/main
-
-git checkout -q -b watched-topic
-echo 5 > watched; git add watched; git commit -q -S -m "Watched on a new branch"
-expect accept "new branch with a change a hook test reads" origin watched-topic
-what_called="a new branch" called test-hooks test-pre-push docs-test
+git checkout -q -b new-topic
+echo 5 > plain; git add plain; git commit -q -S -m "On a new branch"
+expect accept "new branch with a commit" origin new-topic
+what_called="a new branch" called docs-test
 git checkout -q main
 
 echo "test-pre-push: $pass of $n passed"
