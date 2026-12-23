@@ -1626,6 +1626,15 @@ jobs:
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/jose_interop.py run target/debug/examples/jose_interop'
       - name: Check the conformance vectors' signatures and encryption with jwcrypto
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
+      # The sample of the sealed backup's format page, opened by a reader that
+      # shares no code with the server: every check, and the values on the way.
+      - name: Open the sample sealed backup with the second reader
+        run: |
+          set -euo pipefail
+          sample=crates/vcon-server/tests/data/sealed-backup
+          "$RUNNER_TEMP/jose/bin/python" -I scripts/read_sealed_backup.py "$sample/backup.sealed" \
+            --key "$sample/custodian.key" --signer "$sample/server.key.pub" --vectors "$RUNNER_TEMP/vectors.json"
+          cmp "$sample/vectors.json" "$RUNNER_TEMP/vectors.json"
 
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every tier-1 job above, so the how-to scenarios, whose check

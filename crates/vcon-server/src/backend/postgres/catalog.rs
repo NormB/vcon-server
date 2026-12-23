@@ -1285,7 +1285,17 @@ impl Catalog for PgCatalog {
         PgCatalog::moved_rows(self)
     }
 
-    fn backup_into(&self, _to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
+    fn backup_into(&self, _to: &Path) -> Result<(), StoreError> {
+        Err(StoreError::Io)
+    }
+
+    /// Not for a PostgreSQL catalog, as [`Catalog::backup_into`].
+    fn copied_versions(
+        &self,
+        _copy: &Path,
+        _after: Option<VersionId>,
+        _most: usize,
+    ) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
         Err(StoreError::Io)
     }
 

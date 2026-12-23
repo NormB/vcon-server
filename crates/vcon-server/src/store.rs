@@ -71,6 +71,7 @@ mod purge;
 mod read_race_tests;
 mod rekey;
 mod rewrite;
+mod sealing;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -98,6 +99,7 @@ pub use legal::{Legal, VersionInfo};
 pub(crate) use list::time_bound;
 pub use list::{Cursor, ListQuery, Listed, Listing};
 pub use purge::{Kept, PurgeReport, due};
+pub(crate) use sealing::SendError;
 pub use search::{Found, Hit, Stopped};
 pub(crate) use search::{frame_most, hit_most, hits_within};
 

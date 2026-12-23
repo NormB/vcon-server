@@ -14,3 +14,4 @@ sealed	crates/vcon-server/src/envelope.rs	gcm_open(key, *nonce, &ctx.associated_
 http_request	crates/vcon-server/src/api.rs	Err(Problem::TooLarge)
 query	crates/vcon-server/src/query.rs	if read.insert(name.into_owned(), value.into_owned()).is_some() {
 fleet_inventory	crates/vcon-server/src/fleet.rs	let certificates = value
+sealed_backup	crates/vcon-server/src/seal/records.rs	if stated != (size, hash.finish()) {

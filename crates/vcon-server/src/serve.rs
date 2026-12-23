@@ -1699,6 +1699,7 @@ mod tests {
             keys_expiry_warning_days: 45,
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
+            backup: crate::config::BackupSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
             url_fetch: crate::fetch::Settings::default(),
             decryption_key_dir: None,

@@ -599,6 +599,15 @@ the files of a `rekey master` or `catalog move` that stopped part way
 `storage.claim.moved`). Any other file in the data directory is named in
 `not_copied`.
 
+### Seal a backup
+
+A plain backup opens for whoever has it and the master key, or the right to
+use the transit key. Since 0.7.0 `backup` can seal it to one or more
+custodians, whose private keys are never on the server, and sign it, so that
+a change, a missing part or an older backup in place of a newer one is
+found: [seal backups to a custodian](@/docs/sealed-backups.md). A plain
+backup prints a warning; `backup.require_sealed = true` refuses it.
+
 ### Or copy it with the server stopped
 
 With the server stopped, the data directory can be copied with `tar`, while

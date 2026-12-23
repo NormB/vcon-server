@@ -777,6 +777,11 @@ What is true, then:
   the second choice is not a rotation: the backups open until the service's
   key of their time is deleted
   ([what opens an old backup](@/docs/openbao-transit.md#what-opens-an-old-backup)).
+  A backup [sealed to a custodian](@/docs/sealed-backups.md) (since 0.7.0)
+  is no different: the erased data is in it, for a custodian and an operator
+  together, until it is destroyed. Destroying every copy of the private seal
+  keys it was sealed to makes it unreadable, with every other backup sealed
+  to them.
 - **A restore from a backup taken before an erasure brings the data back.**
   The restore brings back everything as of the backup, and the audit
   records of an erasure made after it are gone. The design cannot prevent

@@ -115,6 +115,7 @@ sudo -u vcon vcon-server backup "$BEFORE" --config $CONFIG | jq -c '{tries}'
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"tries":1}
 ```
 

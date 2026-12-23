@@ -38,6 +38,11 @@ OpenBao or Vault, the backups and
 backup also keeps what is purged or erased after it was made, until it is
 destroyed or its key is.
 
+A plain backup, as this page makes it, opens for whoever has both the copy
+and the master key. Since 0.7.0 a backup can also be
+[sealed to a custodian](@/docs/sealed-backups.md), and `backup` warns when
+it is not.
+
 ## Before you start
 
 - A running server, set up as in [getting started](@/docs/getting-started.md),
@@ -127,8 +132,12 @@ sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"backend":"file","master_key_id":"<master key id>","not_copied":<other files>,"tenants":<tenants>,"tries":1,"versions":<versions>}
 ```
+
+The warning says that this copy is a plain one: see
+[seal backups to a custodian](@/docs/sealed-backups.md).
 
 It copies each catalog as one commit left it, then every file the copy names.
 Requests and the purge sweep go on meanwhile. Since 0.6.5 it then opens the
@@ -162,6 +171,7 @@ sudo -u vcon vcon-server backup /root/data-copy --config $CONFIG
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 vcon-server: the backup could not be written, or the data could not be read
 ```
 

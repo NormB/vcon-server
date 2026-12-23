@@ -141,3 +141,10 @@ path = "fuzz_targets/fleet_inventory.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sealed_backup"
+path = "fuzz_targets/sealed_backup.rs"
+test = false
+doc = false
+bench = false

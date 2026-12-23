@@ -381,30 +381,42 @@ impl Catalog for LocalCatalog {
         crate::backend::moving::local_tenant(&conn).map_err(io)
     }
 
-    fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
-        {
-            let conn = self.conn(Class::Copy)?;
-            if self.durability == Durability::Group {
-                self.durable.wait(self.durable.seen()).map_err(io)?;
-            }
-            catalog::backup(&conn, to, &self.catalog_key).map_err(io)?;
-            if self.durability == Durability::Beside {
-                self.durable.sync_seen(data_version(&conn)).map_err(io)?;
-            }
+    fn backup_into(&self, to: &Path) -> Result<(), StoreError> {
+        let conn = self.conn(Class::Copy)?;
+        if self.durability == Durability::Group {
+            self.durable.wait(self.durable.seen()).map_err(io)?;
         }
-        let copy = catalog::open(to, &self.catalog_key, "").map_err(io)?;
+        catalog::backup(&conn, to, &self.catalog_key).map_err(io)?;
+        if self.durability == Durability::Beside {
+            self.durable.sync_seen(data_version(&conn)).map_err(io)?;
+        }
+        Ok(())
+    }
+
+    fn copied_versions(
+        &self,
+        copy: &Path,
+        after: Option<VersionId>,
+        most: usize,
+    ) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError> {
+        let copy = catalog::open(copy, &self.catalog_key, "").map_err(io)?;
         let mut rows = copy
             .prepare_cached(&format!(
-                "SELECT v.version, {PLACE} FROM version v {PLACE_JOIN}"
+                "SELECT v.version, {PLACE} FROM version v {PLACE_JOIN}
+                 WHERE v.version > CAST(?1 AS BLOB) ORDER BY v.version LIMIT ?2"
             ))
             .map_err(io)?;
-        rows.query_map([], |r| Ok((VersionId(r.get(0)?), raw_place(r, 1)?)))
-            .map_err(io)?
-            .map(|row| {
-                let (version, place) = row.map_err(io)?;
-                Ok((version, packed(place)?))
-            })
-            .collect()
+        // Every id is after the empty one.
+        let after = after.map_or(Vec::new(), |version| version.0.to_vec());
+        rows.query_map(params![after, most as i64], |r| {
+            Ok((VersionId(r.get(0)?), raw_place(r, 1)?))
+        })
+        .map_err(io)?
+        .map(|row| {
+            let (version, place) = row.map_err(io)?;
+            Ok((version, packed(place)?))
+        })
+        .collect()
     }
 
     fn unpack_copy(&self, copy: &Path) -> Result<(), StoreError> {
@@ -3072,6 +3084,21 @@ impl RegistryTx for LocalRegistryTx<'_> {
             .map_err(tenant_io)?
             .map(|row| row.map_err(tenant_io))
             .collect()
+    }
+
+    fn newest_with_target(
+        &mut self,
+        action: Action,
+        status: u16,
+    ) -> Result<Option<i64>, TenantError> {
+        self.conn
+            .cached_row(
+                "SELECT max(seq) FROM audit
+                 WHERE action = ?1 AND status = ?2 AND target IS NOT NULL",
+                params![action.as_str(), status],
+                |r| r.get(0),
+            )
+            .map_err(tenant_io)
     }
 
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {

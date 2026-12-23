@@ -82,6 +82,9 @@ command prints something other than the guide shows. `scripts/docs_test.py` runs
   replace one without a gap, and rotate the tenant key and the master key.
 - [Back up and restore](@/docs/backup-and-restore.md): the master key and
   the data directory, a restore, and what it brings back.
+- [Seal backups to a custodian](@/docs/sealed-backups.md): keys the server
+  never has, a sealed backup, a check without a private key, and the
+  rehearsal of a restore by two people.
 - [Read the audit logs](@/docs/read-audit-logs.md): a tenant's log and the
   admin log, with a command on the host and over HTTPS a page at a time,
   and who revealed which part of a vCon.

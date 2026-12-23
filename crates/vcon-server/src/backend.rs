@@ -316,9 +316,17 @@ pub trait Catalog: Send + Sync {
         Ok(())
     }
     /// Copies the catalog, as it is in one transaction, into a local
-    /// catalog file at `to` under the same catalog key, and returns the
-    /// version ids that copy holds, each with its place in that copy.
-    fn backup_into(&self, to: &Path) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError>;
+    /// catalog file at `to` under the same catalog key.
+    fn backup_into(&self, to: &Path) -> Result<(), StoreError>;
+    /// The next `most` versions after `after`, in the order of their ids,
+    /// of the copy `backup_into` wrote at `copy`, each with its place in
+    /// that copy.
+    fn copied_versions(
+        &self,
+        copy: &Path,
+        after: Option<VersionId>,
+        most: usize,
+    ) -> Result<Vec<(VersionId, Option<Packed>)>, StoreError>;
     /// Every row of the catalog, its audit log included, for
     /// `catalog move`.
     #[cfg(feature = "postgres")]
@@ -1035,6 +1043,13 @@ pub trait RegistryTx {
     /// The times of the admin records of `action` with `status`, as
     /// stored.
     fn record_times(&mut self, action: Action, status: u16) -> Result<Vec<String>, TenantError>;
+    /// The seq of the newest admin record of `action` with `status` that
+    /// has a target.
+    fn newest_with_target(
+        &mut self,
+        action: Action,
+        status: u16,
+    ) -> Result<Option<i64>, TenantError>;
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError>;
     fn count(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError>;
     /// Adds `times` to a counted audit record in the minute of `now`.

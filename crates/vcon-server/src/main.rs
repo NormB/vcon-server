@@ -65,7 +65,14 @@ enum Command {
     /// Opens every stored version and reports damage, leftover files,
     /// versions past due and work waiting for key rotation; exits 1 when
     /// anything needs attention. Runs only while no server does.
-    Check,
+    Check {
+        /// Check this restored data directory in place of the
+        /// configuration's: the root key comes from the configuration, and
+        /// everything else from the directory, objects included, so no
+        /// live bucket or database stands in for the backup.
+        #[arg(long, value_name = "DIR")]
+        restored: Option<PathBuf>,
+    },
     /// Reads every stored vCon again under this release's rules: reports
     /// each one that breaks the rules of its version, and each 0.4.0 one
     /// that `convert` would rewrite. Exits 1 when any is found. Runs only
@@ -80,14 +87,16 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
-    /// Writes a consistent copy of the data directory to a new directory
-    /// while the server runs: each catalog with SQLite's online backup, and
-    /// every object file a copied catalog names. Restore it as a data
-    /// directory, under the same master key.
-    Backup {
-        /// The directory to write; it must not exist.
-        dir: PathBuf,
-    },
+    /// Backs up the data directory while the server runs: sealed to its
+    /// recipients in one file or stream when backup.recipients or --seal-to
+    /// names them, else as a plain copy in a new directory.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Backup(BackupArgs),
+    /// Opens a sealed backup with a private seal key, checks all of it, and
+    /// writes the data directory to a new directory only when every check
+    /// passed. Reads no configuration and needs no server and no master
+    /// key.
+    Restore(RestoreArgs),
     /// Writes a copy of a tenant's data in another format, beside a running
     /// server.
     #[command(subcommand)]
@@ -209,6 +218,145 @@ enum ExportCommand {
     },
 }
 
+/// How a backup is sealed.
+#[derive(Args)]
+struct SealingArgs {
+    /// A custodian's public seal key; repeat it for each. In place of
+    /// backup.recipients.
+    #[arg(long, value_name = "FILE")]
+    seal_to: Vec<PathBuf>,
+    /// Seal to one recipient only: if its private key is lost, so is the
+    /// backup.
+    #[arg(long)]
+    single_recipient: bool,
+    /// The server's private signing key, in place of backup.signing_key.
+    #[arg(long, value_name = "FILE")]
+    signing_key: Option<PathBuf>,
+    /// Write the receipt here: keep it away from the server and the
+    /// backups, to tell an older backup from the newest.
+    #[arg(long, value_name = "FILE")]
+    receipt: Option<PathBuf>,
+}
+
+impl From<SealingArgs> for commands::sealing::Sealing {
+    fn from(args: SealingArgs) -> commands::sealing::Sealing {
+        commands::sealing::Sealing {
+            seal_to: args.seal_to,
+            single_recipient: args.single_recipient,
+            signing_key: args.signing_key,
+            receipt: args.receipt,
+        }
+    }
+}
+
+#[derive(Args)]
+struct BackupArgs {
+    /// Sealed: a new file, a directory that gets one, or `-` for standard
+    /// output. Plain: the new directory to write.
+    #[arg(required = true)]
+    target: Option<PathBuf>,
+    #[command(flatten)]
+    sealing: SealingArgs,
+    /// Write a plain copy although recipients are configured. Refused with
+    /// backup.require_sealed.
+    #[arg(long, conflicts_with_all = ["seal_to", "receipt"])]
+    plain: bool,
+    #[command(subcommand)]
+    command: Option<BackupCommand>,
+}
+
+#[derive(Subcommand)]
+enum BackupCommand {
+    /// Makes a key pair for sealed backups in two new files, on a machine of
+    /// the custodian's own: the private key, and `<out>.pub`. Reads no
+    /// configuration. Losing the private key loses every backup sealed to
+    /// it alone.
+    Keygen {
+        /// The private key's file; it must not exist.
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Make the server's signing key, not a custodian's seal key.
+        #[arg(long, conflicts_with_all = ["passphrase_file", "no_passphrase"])]
+        signing: bool,
+        /// Protect the key with the passphrase in this file, not with one
+        /// made and shown once at the terminal.
+        #[arg(long, value_name = "FILE")]
+        passphrase_file: Option<PathBuf>,
+        /// Protect the key with no passphrase.
+        #[arg(long, conflicts_with = "passphrase_file")]
+        no_passphrase: bool,
+    },
+    /// Checks a sealed backup without a private key: signed by a known
+    /// server, whole and unchanged. Reads no configuration.
+    Verify {
+        /// The backup, or `-` for standard input.
+        backup: PathBuf,
+        /// A public signing key to trust; repeat it for each.
+        #[arg(long, value_name = "FILE", required = true)]
+        signer: Vec<PathBuf>,
+        /// Refuse a backup that is not shown to be as new as this receipt's.
+        #[arg(long, value_name = "RECEIPT")]
+        newest: Option<PathBuf>,
+        /// Refuse a backup that is not sealed to exactly the keys with
+        /// these ids; repeat it for each.
+        #[arg(long, value_name = "ID")]
+        recipient: Vec<String>,
+    },
+    /// Seals files that other programs made, such as a dump of the catalog
+    /// database, without looking into them.
+    Seal {
+        /// A new file, a directory that gets one, or `-` for standard
+        /// output.
+        target: PathBuf,
+        /// Files and directories to seal, or `-` for standard input.
+        #[arg(required_unless_present = "program", conflicts_with = "program")]
+        source: Vec<PathBuf>,
+        /// The name of what standard input or the program gives.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        #[command(flatten)]
+        sealing: SealingArgs,
+        /// Seal what this program writes, once it has ended without a
+        /// failure.
+        #[arg(last = true, requires = "name")]
+        program: Vec<String>,
+    },
+}
+
+#[derive(Args)]
+struct RestoreArgs {
+    /// The backup, or `-` for standard input.
+    backup: PathBuf,
+    /// The new directory; it must not exist.
+    #[arg(required_unless_present = "rehearse", conflicts_with = "rehearse")]
+    dir: Option<PathBuf>,
+    /// The private seal key.
+    #[arg(long, value_name = "FILE")]
+    key: PathBuf,
+    /// The file that holds the key's passphrase; without it, a passphrase
+    /// is asked for at the terminal.
+    #[arg(long, value_name = "FILE")]
+    passphrase_file: Option<PathBuf>,
+    /// A public signing key to trust; repeat it for each.
+    #[arg(long, value_name = "FILE", required_unless_present = "unknown_signer")]
+    signer: Vec<PathBuf>,
+    /// Refuse a backup that is not shown to be as new as this receipt's.
+    #[arg(long, value_name = "RECEIPT", conflicts_with = "unknown_signer")]
+    newest: Option<PathBuf>,
+    /// Open and check all of it, and write nothing.
+    #[arg(long)]
+    rehearse: bool,
+    /// Take a backup without checking who signed it, when the signer's
+    /// public key is lost. Its origin is then not proven, and the command
+    /// exits 1 after writing the directory.
+    #[arg(long, conflicts_with = "signer")]
+    unknown_signer: bool,
+    /// Write what can be read of a damaged backup. The directory is not
+    /// whole, and the command exits 1.
+    #[arg(long, conflicts_with_all = ["rehearse", "newest"])]
+    salvage: bool,
+}
+
 #[derive(Subcommand)]
 enum RekeyCommand {
     /// Rotates a tenant's key: every data key is rewrapped and the tenant's
@@ -230,6 +378,10 @@ enum RekeyCommand {
         /// `openbao-transit`, with the backend's table in the configuration.
         #[arg(long, value_name = "BACKEND")]
         to_backend: Option<String>,
+        /// Go on although sealed backups open only with the old root key:
+        /// they are listed first.
+        #[arg(long)]
+        acknowledge_backups: bool,
     },
 }
 
@@ -628,6 +780,20 @@ fn parse() -> (Command, Option<Chosen>) {
         }
         return (cli.command, None);
     }
+    if is_custodians(&cli.command) {
+        if cli.config.is_some() {
+            usage_error(
+                &mut root,
+                &path,
+                ErrorKind::ArgumentConflict,
+                format!(
+                    "`vcon-server {}` reads no configuration: drop --config",
+                    path.join(" ")
+                ),
+            );
+        }
+        return (cli.command, None);
+    }
     // `fleet inventory` reads the hosts file its --hosts names, and neither
     // the server configuration nor a client file.
     if let Command::Fleet(FleetCommand::Inventory { hosts, .. }) = &cli.command {
@@ -664,6 +830,9 @@ fn run() -> ExitCode {
     // `audit verify --log` reads files that hold no key, token or vCon
     // content, so an auditor runs it anywhere, with no memory lock allowed.
     let Some(file) = file else {
+        if is_custodians(&command) {
+            return custodians(command);
+        }
         return verify_files(command);
     };
     // Before any thread starts, so no thread has made an arena of its own:
@@ -689,6 +858,8 @@ fn run() -> ExitCode {
         vcon_server::stderr::line(&format!("vcon-server: warning: {warning}"));
     }
     let config = file.file;
+    let mut restored = None;
+    let mut plain = false;
     let command = match command {
         Command::Serve => return serve(&config),
         Command::Stop => return stop(&config),
@@ -711,11 +882,16 @@ fn run() -> ExitCode {
         Command::Rekey(RekeyCommand::Master {
             new_master,
             to_backend,
+            acknowledge_backups,
         }) => commands::Command::RekeyMaster {
             new_master,
             to_backend,
+            acknowledge_backups,
         },
-        Command::Check => commands::Command::Check,
+        Command::Check { restored: dir } => {
+            restored = dir;
+            commands::Command::Check
+        }
         Command::Recheck { tenant, apply } => {
             commands::Command::Recheck(commands::recheck::Request { tenant, apply })
         }
@@ -723,7 +899,14 @@ fn run() -> ExitCode {
         Command::Catalog(CatalogCommand::Move { to, dry_run }) => {
             commands::Command::CatalogMove { to, dry_run }
         }
-        Command::Backup { dir } => commands::Command::Backup { to: dir },
+        Command::Backup(args) => match backup(args) {
+            Ok((command, is_plain)) => {
+                plain = is_plain;
+                command
+            }
+            Err(why) => return fail(why),
+        },
+        Command::Restore(_) => unreachable!("it reads no configuration"),
         Command::Export(ExportCommand::Parquet {
             tenant,
             to,
@@ -766,9 +949,171 @@ fn run() -> ExitCode {
         Ok(config) => config,
         Err(e) => return fail(format!("configuration: {e}")),
     };
+    let config = match restored {
+        Some(dir) => config.for_restored(dir),
+        None => config,
+    };
+    // Whether a backup is sealed is known once the configuration is read.
+    let command = match command {
+        commands::Command::SealBackup { to, how }
+            if !commands::sealing::seals(&config, &how, plain) =>
+        {
+            commands::Command::Backup { to }
+        }
+        command => command,
+    };
     match commands::run(&config, &command, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
+    }
+}
+
+/// The backup `args` ask for, and whether a plain one is.
+fn backup(args: BackupArgs) -> Result<(commands::Command, bool), String> {
+    use commands::sealing::Source;
+    match args.command {
+        None => {
+            let to = args.target.ok_or("backup needs a target")?;
+            let how = args.sealing.into();
+            Ok((commands::Command::SealBackup { to, how }, args.plain))
+        }
+        Some(BackupCommand::Seal {
+            target,
+            source,
+            name,
+            sealing,
+            program,
+        }) => {
+            let source = match (name, program.is_empty(), source.as_slice()) {
+                (Some(name), false, _) => Source::Program(name, program),
+                (Some(name), true, [one]) if one.as_os_str() == "-" => Source::Input(name),
+                (None, true, files) if files.iter().all(|f| f.as_os_str() != "-") => {
+                    Source::Files(source)
+                }
+                _ => {
+                    return Err(
+                        "--name goes with standard input, `-` alone, or with a program after \
+                         `--`, and each of the two needs it"
+                            .to_owned(),
+                    );
+                }
+            };
+            let how = sealing.into();
+            Ok((
+                commands::Command::SealFiles {
+                    to: target,
+                    how,
+                    source,
+                },
+                false,
+            ))
+        }
+        Some(BackupCommand::Keygen { .. } | BackupCommand::Verify { .. }) => {
+            unreachable!("they read no configuration")
+        }
+    }
+}
+
+/// Whether `command` reads no configuration: the custodian's commands, run
+/// on a machine that has none.
+fn is_custodians(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Restore(_)
+            | Command::Backup(BackupArgs {
+                command: Some(BackupCommand::Keygen { .. } | BackupCommand::Verify { .. }),
+                ..
+            })
+    )
+}
+
+/// Runs a custodian's command. Its machine may allow little locked memory:
+/// the keys are in locked pages of their own whatever it allows, and a
+/// warning says that the rest is not.
+fn custodians(command: Command) -> ExitCode {
+    use commands::sealed::{self, Keygen, PassphraseFrom, Restore, Verify};
+    if let Err(e) = envelope::disable_core_dumps() {
+        return fail(format!("core dumps cannot be turned off: {e}"));
+    }
+    let out = &mut std::io::stdout().lock();
+    let done = match command {
+        Command::Backup(BackupArgs {
+            command:
+                Some(BackupCommand::Verify {
+                    backup,
+                    signer,
+                    newest,
+                    recipient,
+                }),
+            ..
+        }) => sealed::verify(
+            &Verify {
+                backup,
+                signers: signer,
+                newest,
+                recipients: recipient,
+            },
+            out,
+        ),
+        Command::Backup(BackupArgs {
+            command:
+                Some(BackupCommand::Keygen {
+                    out: to,
+                    signing,
+                    passphrase_file,
+                    no_passphrase,
+                }),
+            ..
+        }) => {
+            lock_what_can_be();
+            let passphrase = match passphrase_file {
+                Some(file) => PassphraseFrom::File(file),
+                None if no_passphrase || signing => PassphraseFrom::None,
+                None => PassphraseFrom::Terminal,
+            };
+            sealed::keygen(
+                &Keygen {
+                    out: to,
+                    signing,
+                    passphrase,
+                },
+                out,
+            )
+        }
+        Command::Restore(args) => {
+            lock_what_can_be();
+            sealed::restore(
+                &Restore {
+                    backup: args.backup,
+                    to: args.dir,
+                    key: args.key,
+                    passphrase: args
+                        .passphrase_file
+                        .map_or(PassphraseFrom::Terminal, PassphraseFrom::File),
+                    signers: args.signer,
+                    unknown_signer: args.unknown_signer,
+                    salvage: args.salvage,
+                    newest: args.newest,
+                },
+                out,
+            )
+        }
+        _ => unreachable!("only a custodian's command comes here"),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// Locks this process's memory, or says that it could not.
+fn lock_what_can_be() {
+    if let Err(e) = envelope::lock_all_memory() {
+        vcon_server::stderr::line(&format!(
+            "vcon-server: warning: only the pages that hold keys are locked in memory, not all \
+             of it ({e}): parts of the data may reach swap. Raise the limit (ulimit -l), or run \
+             this on a machine without swap"
+        ));
     }
 }
 

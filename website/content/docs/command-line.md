@@ -379,6 +379,45 @@ the server did not make, which the copy does not hold. Releases 0.6.2 to
 0.6.4 leave `registry.key` out of the copy:
 [repair such a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
 
+### Sealed backups
+
+Since 0.7.0. The how-to is [seal backups to a custodian](@/docs/sealed-backups.md).
+
+| Command | Prints | Reads the configuration |
+|---|---|---|
+| `backup <target>`, with `backup.recipients` or `--seal-to` | `{"made", "to", "backup", "series", "number", "history", "sealed_to", "needs_root", "sealed_bytes", "receipt", "contents"}` | yes; runs beside `serve` |
+| `backup seal <target> <file or directory>...` | the same | yes; runs beside `serve` |
+| `backup seal <target> --name <name> -- <program> [<argument>...]` | the same | yes; runs beside `serve` |
+| `backup keygen --out <file> [--signing]` | `{"id", "kind", "private", "public"}` | no |
+| `backup verify <backup> --signer <file> [--newest <receipt>] [--recipient <id>]` | the statement, and `checks` | no |
+| `restore <backup> <dir> --key <file> --signer <file>` | the statement, `contents`, `to` and `checks` | no |
+| `restore <backup> --rehearse --key <file> --signer <file>` | the same, with `"to": null` | no |
+| `check --restored <dir>` | as `check` | yes, for the root key only |
+
+- `<target>` is a new file, a directory that gets one, or `-` for standard
+  output, with the report on standard error. `<backup>` may be `-` for
+  standard input.
+- `backup` is plain, with a warning, when nothing names a recipient. A
+  subcommand's name is not a target: write `./verify` for a directory of
+  that name.
+- `--seal-to <file>`, repeated, names public seal keys in place of
+  `backup.recipients`; `--signing-key <file>` replaces `backup.signing_key`;
+  `--single-recipient` accepts one recipient; `--receipt <file>` also writes
+  the receipt there; `--plain` asks for a plain copy although recipients
+  are configured, and is refused with `backup.require_sealed`.
+- `keygen` shows a new passphrase at the terminal; `--passphrase-file`
+  takes one from a file, and `--no-passphrase` uses none. `restore` asks for
+  it at the terminal, or takes `--passphrase-file`.
+- Each check in `checks` is `proven`, `not proven` or `not checked`.
+- `restore` writes to `<dir>.partial` and renames it to `<dir>` once every
+  check passed. `--unknown-signer` opens a backup whose signer's public key
+  is lost: neither signature is checked, and it exits 1 after writing.
+  `--salvage` writes the undamaged files of a damaged backup with
+  `SALVAGED.json` beside them, and exits 1.
+- `rekey master` lists the sealed backups that open only with the old root
+  key, as far as the journal beside `backup.signing_key` goes back, and
+  stops unless `--acknowledge-backups` is given.
+
 ## Export
 
 | Command | Prints | Runs beside `serve` |

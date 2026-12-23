@@ -59,7 +59,14 @@ impl Setup {
     fn ok(&self, args: &[&str]) -> Vec<Value> {
         let out = self.run(args);
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
-        assert_eq!(stderr(&out), "", "{args:?} wrote to stderr");
+        // A plain backup says that it is one.
+        let said = stderr(&out);
+        let said = said
+            .strip_prefix("vcon-server: warning: this backup is not sealed: ")
+            .filter(|_| args[0] == "backup")
+            .and_then(|rest| rest.split_once('\n'))
+            .map_or(&*said, |(_, rest)| rest);
+        assert_eq!(said, "", "{args:?} wrote to stderr");
         String::from_utf8(out.stdout)
             .expect("text")
             .lines()

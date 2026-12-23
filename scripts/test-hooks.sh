@@ -133,6 +133,9 @@ cp "$src/LICENSE-MIT" "$src/LICENSE-APACHE" crates/vcon-server/
 # breaking changes (contract/accepted.json), which
 # scripts/test_contract_diff.py reads.
 cp "$src/crates/vcon-server/openapi.json" crates/vcon-server/
+# The sample sealed backup, which scripts/test_read_sealed_backup.py opens.
+mkdir -p crates/vcon-server/tests/data
+cp -R "$src/crates/vcon-server/tests/data/sealed-backup" crates/vcon-server/tests/data/
 # The search's settings, whose CEILING scripts/test_api_fuzz.py reads for
 # the fuzz server's search rates. No module of the fixture's lib.rs names
 # it, so it is not built.

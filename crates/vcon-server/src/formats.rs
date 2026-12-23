@@ -75,6 +75,10 @@ pub const FORMATS: &[Format] = &[
         version: crate::store::manifest::FORMAT,
     },
     Format {
+        id: "sealed-backup",
+        version: digits(crate::seal::header::VERSION as i64),
+    },
+    Format {
         id: "export-manifest",
         version: digits(crate::export::MANIFEST_FORMAT as i64),
     },
@@ -114,6 +118,11 @@ mod tests {
             "parquet"
         );
         assert_eq!(
+            version("sealed-backup"),
+            crate::seal::header::VERSION.to_string(),
+            "sealed backup"
+        );
+        assert_eq!(
             version("export-manifest"),
             crate::export::MANIFEST_FORMAT.to_string(),
             "export manifest"
@@ -142,10 +151,11 @@ mod tests {
                 "envelope",
                 "key-wrap",
                 "parquet-storage",
+                "sealed-backup",
                 "export-manifest",
                 "export-columns"
             ],
-            "the page's order: the five read back, then the two exports"
+            "the page's order: the six read back, then the two exports"
         );
     }
 

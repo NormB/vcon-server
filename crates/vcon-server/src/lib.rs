@@ -93,6 +93,7 @@ pub mod retention;
 pub mod reveal;
 pub mod roles;
 pub mod runtime;
+pub mod seal;
 pub mod search;
 pub(crate) mod secret_file;
 #[expect(

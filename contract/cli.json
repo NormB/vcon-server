@@ -245,7 +245,7 @@
       "arguments": [
         {
           "default": null,
-          "name": "DIR",
+          "name": "TARGET",
           "repeated": false,
           "required": true,
           "values": null
@@ -266,6 +266,235 @@
           "required": false,
           "short": "-h",
           "value": null,
+          "values": null
+        },
+        "--plain": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--receipt": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--seal-to": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--signing-key": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--single-recipient": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server backup keygen": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--no-passphrase": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--out": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--passphrase-file": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--signing": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server backup seal": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "TARGET",
+          "repeated": false,
+          "required": true,
+          "values": null
+        },
+        {
+          "default": null,
+          "name": "SOURCE",
+          "repeated": true,
+          "required": false,
+          "values": null
+        },
+        {
+          "default": null,
+          "name": "PROGRAM",
+          "repeated": true,
+          "required": false,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--name": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        },
+        "--receipt": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--seal-to": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--signing-key": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--single-recipient": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server backup verify": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "BACKUP",
+          "repeated": false,
+          "required": true,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--newest": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RECEIPT>",
+          "values": null
+        },
+        "--recipient": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ID>",
+          "values": null
+        },
+        "--signer": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<FILE>",
           "values": null
         }
       }
@@ -345,6 +574,14 @@
           "required": false,
           "short": "-h",
           "value": null,
+          "values": null
+        },
+        "--restored": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
           "values": null
         }
       }
@@ -920,6 +1157,14 @@
     "vcon-server rekey master": {
       "arguments": [],
       "flags": {
+        "--acknowledge-backups": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--config": {
           "default": null,
           "repeated": false,
@@ -978,6 +1223,98 @@
           "repeated": false,
           "required": false,
           "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server restore": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "BACKUP",
+          "repeated": false,
+          "required": true,
+          "values": null
+        },
+        {
+          "default": null,
+          "name": "DIR",
+          "repeated": false,
+          "required": false,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--key": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--newest": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RECEIPT>",
+          "values": null
+        },
+        "--passphrase-file": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--rehearse": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--salvage": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--signer": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--unknown-signer": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
           "value": null,
           "values": null
         }

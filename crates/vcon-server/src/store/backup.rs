@@ -66,6 +66,10 @@ impl Store {
             let places: BTreeMap<String, Option<Packed>> = self
                 .catalog
                 .backup_into(&catalog)
+                .and_then(|()| {
+                    self.catalog
+                        .copied_versions(&catalog, None, usize::MAX >> 1)
+                })
                 .map_err(|_| BackupError::Io)?
                 .into_iter()
                 .map(|(v, place)| (v.to_string(), place))
@@ -125,7 +129,7 @@ impl Store {
     }
 }
 
-fn remove_if_there(path: &Path) -> io::Result<()> {
+pub(super) fn remove_if_there(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
