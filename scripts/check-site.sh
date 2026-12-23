@@ -31,6 +31,8 @@ fail() {
 python3 -I "$root/scripts/stage_site.py" "$root/website"
 zola --root "$root/website" build --output-dir "$out/public" >/dev/null
 site="$out/public"
+version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)"
+[ -n "$version" ] || fail "Cargo.toml has no version"
 # The site publishes the description the server serves, byte for byte.
 cmp -s "$site/openapi.json" "$root/crates/vcon-server/openapi.json" \
   || fail "the built openapi.json is not crates/vcon-server/openapi.json"
@@ -156,6 +158,8 @@ while IFS= read -r -d '' html; do
     || fail "$rel's strip does not link the page on recording law"
   grep -qF 'href="https://vcon-server.com/docs/recording-law/">Recording law</a>' "$html" \
     || fail "$rel's top navigation does not link the page on recording law"
+  grep -qF "href=\"https://github.com/NormB/vcon-server/releases/tag/v$version\">v$version</a>" "$html" \
+    || fail "$rel's footer does not name v$version, the version of Cargo.toml, with a link to its release notes"
 done < <(find "$site" -name '*.html' -print0)
 
 # The home page's numbers come only from website/data/metrics.toml, which

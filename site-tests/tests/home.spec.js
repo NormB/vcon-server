@@ -154,13 +154,22 @@ test.describe("what the home page shows", () => {
 
   test("the footer groups its links", async ({ page }) => {
     const foot = page.getByRole("contentinfo");
-    for (const name of ["Docs", "Issues", "Releases", "Security policy", "GitHub Sponsors"]) {
+    for (const name of ["Docs", "Issues", "Releases", "Security policy", "AI policy", "License", "Sponsor", "Changelog", "sipnab", "scitt-server"]) {
       await expect(
         foot.getByRole("link", { name, exact: true }),
         `the footer has one link named ${name}`,
       ).toHaveCount(1);
     }
-    await expect(foot.locator("nav"), "the footer has three groups of links").toHaveCount(3);
+    await expect(foot.locator("nav h2"), "the groups sipnab.com and scitt-server.com have too").toHaveText([
+      "Project",
+      "Source",
+      "Related projects",
+    ]);
+    const release = foot.getByRole("link", { name: /^v\d+\.\d+\.\d+$/ });
+    await expect(release, "the release beside the name links its notes").toHaveAttribute(
+      "href",
+      `https://github.com/NormB/vcon-server/releases/tag/${await release.textContent()}`,
+    );
     await expect(
       foot.locator('a[href*="patreon" i]'),
       "the footer has no link to Patreon",
