@@ -1473,10 +1473,11 @@ sudo stat -c '%a %U' $SECRET_FILES
 
 ```text
 400 vcon
-400 vcon
+<mode> vcon
 ```
 
-Add each `secret_access_key_file`, `password_file` and `client_key_file`
+The TLS key's mode is `600` when `cert create` made it, and `400` when it
+was installed as getting started shows. Add each `secret_access_key_file`, `password_file` and `client_key_file`
 the configuration sets. Each file passes when its group cannot write it
 and other users have no access (for example mode `600`, `400`, `640` or
 `440`), and its owner is the server's account or root. For one that does not,

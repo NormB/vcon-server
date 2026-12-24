@@ -71,6 +71,7 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | | secp256r1, secp384r1 | [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
 | | X25519 alone, under `hybrid` | none | **N** | the build's library |
 | | ML-KEM-1024, under `cnsa2` | FIPS 203 | A | the build's library |
+| The certificate and keys `cert create` makes (from 0.6.6) | ECDSA on P-256 with SHA-256 | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) | A | the build's library |
 | TLS certificates | ECDSA, RSA from 2048 bits, Ed25519 | FIPS 186-5 | A | the build's library |
 | | ML-DSA-44, ML-DSA-65, ML-DSA-87 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
 | The local catalogs | AES-256-CBC, HMAC with SHA-512 | SP 800-38A, FIPS 198-1 | A | SQLCipher, on OpenSSL |

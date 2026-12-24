@@ -838,6 +838,14 @@ release holds yet. Release 0.6.5 does not have these:
   release; until then the log names each peer that used one of the two, and
   `GET /metrics` says when one was last used. See
   [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
+- **A certificate with one command:** `cert create`, from 0.6.6, makes a
+  certificate, its key and the authority that clients trust, for a first try
+  or a private network. See
+  [the command line](@/docs/command-line.md#certificates).
+- **A warning for plain HTTP:** each start names every service the server
+  reaches over plain HTTP, and says when an S3 table without
+  `storage.s3.access_key_id` may do so. See
+  [on the wire](@/docs/security.md#on-the-wire).
 
 ## Being built
 

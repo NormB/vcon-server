@@ -18,8 +18,8 @@ use vcon_server::{config, envelope, runtime, serve};
 #[command(name = "vcon-server", version)]
 struct Cli {
     /// The server configuration file, before or after the subcommand. Every
-    /// command but mcp, tui and audit verify --log reads it; mcp and tui read
-    /// a client file, named with --client.
+    /// command but mcp, tui, cert create and audit verify --log reads it; mcp
+    /// and tui read a client file, named with --client.
     #[arg(long, global = true, value_name = "FILE")]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -36,6 +36,10 @@ enum Command {
     /// minutes. Another vcon-server on the host, with another data directory
     /// or in a container, is never signalled.
     Stop,
+    /// Makes the certificate the server needs, for a first try or a private
+    /// network.
+    #[command(subcommand)]
+    Cert(CertCommand),
     /// Makes, lists, changes and removes tenants.
     #[command(subcommand)]
     Tenant(TenantCommand),
@@ -125,6 +129,33 @@ struct ClientArg {
     /// The client file: the server's URL, the key file and the CA.
     #[arg(long, value_name = "FILE")]
     client: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum CertCommand {
+    /// Makes a certificate, cert.pem, its key, key.pem (mode 0600), and the
+    /// certificate authority that signed it, ca.pem, and prints when they
+    /// expire. The server takes the first two (tls.cert, tls.key), and a
+    /// client the third (ca in a client file, curl --cacert). The
+    /// authority's key is written nowhere. A file that is there already is
+    /// never overwritten. Reads no configuration file.
+    Create {
+        /// A DNS name or an IP address clients reach the server by, with no
+        /// scheme and no port. Repeat it for each.
+        #[arg(long = "name", value_name = "NAME", required = true)]
+        names: Vec<String>,
+        /// The directory to write the three files in. It must exist.
+        #[arg(long, value_name = "DIR")]
+        dir: PathBuf,
+        /// The days until the certificate expires, from 1 to 825.
+        #[arg(
+            long,
+            value_name = "DAYS",
+            default_value_t = commands::cert::DAYS,
+            value_parser = clap::value_parser!(u16).range(1..=i64::from(commands::cert::DAYS_MAX))
+        )]
+        days: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -584,7 +615,7 @@ fn usage_error(root: &mut clap::Command, path: &[&str], kind: ErrorKind, message
 }
 
 /// The command line, and the file its command reads, None for `audit
-/// verify --log`, which reads only the files it names; or, for a command
+/// verify --log` and `cert create`, which read no such file; or, for a command
 /// line that does not parse, the exit after clap's message or the one
 /// [`cli_files`] gives.
 fn parse() -> (Command, Option<Chosen>) {
@@ -631,6 +662,17 @@ fn parse() -> (Command, Option<Chosen>) {
         }
         return (cli.command, None);
     }
+    if let Command::Cert(CertCommand::Create { .. }) = &cli.command {
+        if cli.config.is_some() {
+            usage_error(
+                &mut root,
+                &path,
+                ErrorKind::ArgumentConflict,
+                "`vcon-server cert create` reads no configuration file: drop --config".to_owned(),
+            );
+        }
+        return (cli.command, None);
+    }
     // `fleet inventory` reads the hosts file its --hosts names, and neither
     // the server configuration nor a client file.
     if let Command::Fleet(FleetCommand::Inventory { hosts, .. }) = &cli.command {
@@ -670,7 +712,12 @@ fn run() -> ExitCode {
     // `audit verify --log` reads files that hold no key, token or vCon
     // content, so an auditor runs it anywhere, with no memory lock allowed.
     let Some(file) = file else {
-        return verify_files(command);
+        return match command {
+            Command::Cert(CertCommand::Create { names, dir, days }) => {
+                cert_create(names, dir, days)
+            }
+            other => verify_files(other),
+        };
     };
     // Before any thread starts, so no thread has made an arena of its own:
     // each arena reserves 64 MiB that the memory lock below counts.
@@ -697,6 +744,7 @@ fn run() -> ExitCode {
     let config = file.file;
     let command = match command {
         Command::Serve => return serve(&config),
+        Command::Cert(_) => unreachable!("cert create reads no configuration"),
         Command::Stop => return stop(&config),
         Command::Migrate => return migrate(&config),
         Command::Convert { file } => return convert(&config, &file),
@@ -772,6 +820,13 @@ fn run() -> ExitCode {
         Ok(config) => config,
         Err(e) => return fail(format!("configuration: {e}")),
     };
+    if let commands::Command::ExportParquet { to, .. } = &command
+        && to.starts_with("s3://")
+    {
+        for warning in vcon_server::plain_http::export_warnings(&config) {
+            vcon_server::stderr::line(&format!("vcon-server: warning: {warning}"));
+        }
+    }
     match commands::run(&config, &command, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
@@ -798,6 +853,22 @@ fn verify_request(args: VerifyArgs) -> commands::audit_verify::Request {
         }),
         witnesses: witness,
         trusted: trusted_key,
+    }
+}
+
+/// `vcon-server cert create`, with no configuration, data directory or
+/// server key. The key it makes goes to a file in clear, so there is no
+/// memory to lock for it, and it runs before the host is set up to allow
+/// that; core dumps are off all the same.
+fn cert_create(names: Vec<String>, dir: PathBuf, days: u16) -> ExitCode {
+    if let Err(e) = envelope::disable_core_dumps() {
+        return fail(format!("core dumps cannot be turned off: {e}"));
+    }
+    let request = commands::cert::Request { names, dir, days };
+    let now = vcon_server::clock::Clock::now(&vcon_server::clock::SystemClock);
+    match commands::cert::create(&request, now, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
     }
 }
 

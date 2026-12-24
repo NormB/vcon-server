@@ -69,6 +69,9 @@ parquet = { version = "=60.2.0", default-features = false }
 # The terminal UI (cargo feature tui, on by default): the widgets, and
 # through them crossterm for the terminal itself.
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"], optional = true }
+# The certificate `cert create` makes: the encoding only, since the build's own
+# library makes the keys and signs (src/crypto.rs).
+rcgen = { version = "0.14.10", default-features = false, features = ["pem"] }
 regex-lite = "0.1.9"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 # 3.9.0 is the first whose Streamable HTTP client stops reading an answer

@@ -7,15 +7,17 @@ weight = 66
 group = "reference"
 +++
 
-Every command but `mcp`, `tui`, `fleet inventory` and `audit verify --log`
-takes `--config <file>`, the server configuration file `serve` reads, before or after the subcommand
+Every command but `mcp`, `tui`, `fleet inventory`, `cert create` and
+`audit verify --log` takes `--config <file>`, the server configuration file
+`serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
 are the same command), and acts on the data directory it names. `mcp` and
 `tui` read a client file instead, named with `--client <file>` (see
 [which file a command reads](#which-file-a-command-reads)), and
-`fleet inventory` a hosts file, named with `--hosts <file>`. `audit verify
---log` reads only the files it names and no key, so it takes no `--config`
-and runs without locked memory. Every other command, like `serve`, turns core dumps off and
+`fleet inventory` a hosts file, named with `--hosts <file>`.
+[`cert create`](#certificates) reads no file, and `audit verify
+--log` reads only the files it names and no key, so neither takes `--config`
+or needs locked memory. Every other command, like `serve`, turns core dumps off and
 locks its memory before it reads a key, so it needs the same memory-lock
 allowance (see [getting started](@/docs/getting-started.md#allow-it-to-lock-its-memory)).
 Run each as the service account that owns the data directory, never as root.
@@ -94,6 +96,46 @@ runs. Under systemd, use `systemctl stop vcon-server`.
 
 The exit codes, the commands and their flags are surfaces of the
 [stability contract](@/docs/stability.md#the-command-line).
+
+## Certificates
+
+From 0.6.6. The server speaks HTTPS only, so it needs a certificate. For a
+first try or a private network, this command makes one:
+
+| Command (from 0.6.6) | Prints | Runs beside `serve` |
+|---|---|---|
+| `cert create --name <name> [--name <name>...] --dir <dir> [--days <n>]` | `{"cert", "key", "ca", "names", "expires_at"}` | yes |
+
+From 0.6.6, for a server that clients reach by a name and by an address, good
+for a year:
+
+```sh
+sudo -u vcon vcon-server cert create --name vcon.example.com --name 192.0.2.10 \
+  --days 365 --dir /etc/vcon-server
+# {"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"…","key":"/etc/vcon-server/key.pem","names":["vcon.example.com","192.0.2.10"]}
+```
+
+- **What it makes.** Three files, in a directory that exists: a
+  certificate, `cert.pem` (mode 0644), its private key, `key.pem` (mode
+  0600), and the certificate authority that signed it, `ca.pem` (mode 0644).
+  The keys are ECDSA on P-256, the signatures use SHA-256. The certificate
+  names what `--name` gives and nothing else.
+- **Who trusts it.** A client that is given a copy of `ca.pem`: `ca` in a
+  [client file](#mcp-for-an-ai-agent), `--cacert` for curl. Send `key.pem`
+  to no one. The authority is made for this one certificate, and its own
+  key is written nowhere, so no one can sign another with it.
+- **When it ends.** After 90 days, or the `--days` given, from 1 to 825; the
+  line printed says when. Before then, move the three files away, run the
+  command again, restart the server, and give the clients the new `ca.pem`.
+- **What it leaves alone.** A file of these names that is there already: the
+  command exits 1 and changes nothing.
+
+It reads no configuration, and refuses `--config`. It needs no memory-lock
+allowance, since the key goes to a file as it is. A server the internet
+reaches is better served by a certificate that every client trusts:
+[get a Let's Encrypt certificate](@/docs/lets-encrypt.md). For
+`tls.profile = "cnsa2"`, make an ML-DSA-87 certificate
+[with OpenSSL](@/docs/cnsa2-tls.md).
 
 ## Tenants
 
@@ -615,7 +657,7 @@ There are two files, and each has one flag:
 
 - `--config <file>`: the server configuration file, with `listen`, `tls`,
   `data_dir` and `master_key`. Every command but `mcp`, `tui`,
-  `fleet inventory` and `audit verify --log` reads it.
+  `fleet inventory`, `cert create` and `audit verify --log` reads it.
   It goes before or after the subcommand.
 - `--client <file>`: the client file, with `url`, `key_file`, `ca` and
   `tls_profile`. Only

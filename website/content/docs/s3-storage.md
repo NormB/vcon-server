@@ -823,6 +823,17 @@ After a vCon is stored, the bucket holds one object under
 aws s3api list-objects-v2 --bucket amzn-s3-demo-vcon-objects --query 'Contents[].Key'
 ```
 
+### The warning at each start
+
+From 0.6.6, a start without `access_key_id` logs a warning. The credentials
+of the instance's or the task's role come over plain HTTP from a link-local
+address, because AWS offers no HTTPS there. This is the one connection the
+server makes without HTTPS that no option turned on:
+
+```text
+<time>  WARN vcon_server::plain_http: storage.s3.access_key_id is not set: the AWS credential chain may read the credentials of the instance's or task's role over plain HTTP from a link-local address, as AWS offers no HTTPS there; set storage.s3.access_key_id to use a key of your own instead
+```
+
 ### When it does not start on AWS S3
 
 - **No credentials.** With no `access_key_id` and nothing in the credential

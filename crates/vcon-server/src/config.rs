@@ -703,6 +703,13 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
+/// What a refusal says to a server with no certificate: there is no plain
+/// HTTP listener, and the two ways to a certificate, one a command to run.
+pub(crate) const NEEDS_CERTIFICATE: &str = "the server speaks HTTPS only and has no plain HTTP \
+    mode: set tls.cert and tls.key to a certificate you have, or make one for a first try or a \
+    private network with `vcon-server cert create --name vcon.example.com --dir /etc/vcon-server`, \
+    the name being the one clients use";
+
 /// Reads a configuration from its TOML text.
 ///
 /// # Errors
@@ -712,7 +719,10 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 /// not more than zero.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
-    let tls_profile = match raw.tls.profile.as_deref() {
+    let raw_tls = raw
+        .tls
+        .ok_or_else(|| ConfigError(format!("missing field `tls`: {NEEDS_CERTIFICATE}")))?;
+    let tls_profile = match raw_tls.profile.as_deref() {
         None => crate::tls::Profile::default(),
         Some(text) => crate::tls::Profile::parse(text)
             .map_err(|why| ConfigError(format!("tls.profile: {why}")))?,
@@ -739,7 +749,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             ))
         })?,
     };
-    let tls = (raw.tls.cert, raw.tls.key);
+    let tls = (raw_tls.cert, raw_tls.key);
     let public_origin = origin("public_origin", raw.public_origin)?;
     let body_limit = match raw.limits.body {
         None => BODY_LIMIT,
@@ -1845,7 +1855,7 @@ fn seconds(key: &str, value: Option<u64>, default: Duration) -> Result<Duration,
 #[serde(deny_unknown_fields)]
 struct Raw {
     listen: SocketAddr,
-    tls: RawTls,
+    tls: Option<RawTls>,
     data_dir: PathBuf,
     master_key: Option<PathBuf>,
     retention_default: Option<String>,

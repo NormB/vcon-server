@@ -22,6 +22,7 @@ const key = process.env.VCON_KEY ?? "";
 const legalKey = process.env.VCON_LEGAL_KEY ?? "";
 const auditKey = process.env.VCON_AUDIT_KEY ?? "";
 const operatorKey = process.env.VCON_OPERATOR_KEY ?? "";
+if (!url.startsWith("https://")) throw new Error("VCON_URL must start with https://");
 
 interface Listing {
   vcons: { uuid: string; version: string; stored_at: string; updated_at: string }[];
@@ -46,7 +47,8 @@ interface Options {
 // of 400 or more is a problem document, thrown with its type.
 async function call(method: string, path: string, options: Options = {}): Promise<Response> {
   const headers = { Authorization: `Bearer ${options.as ?? key}`, ...options.headers };
-  const answer = await fetch(url + path, { method, headers, body: options.body });
+  // The keys go to VCON_URL only, never where an answer points.
+  const answer = await fetch(url + path, { method, headers, body: options.body, redirect: "error" });
   if (answer.status >= 400) {
     const problem = (await answer.json()) as { type: string };
     throw new Error(`${method} ${path}: ${answer.status} ${problem.type}`);

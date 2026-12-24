@@ -30,6 +30,11 @@
 //! Ed25519Key::from_seed(seed: &[u8; 32]) -> Ed25519Key;
 //! Ed25519Key::public(&self) -> [u8; 32];
 //! Ed25519Key::sign(&self, message: &[u8]) -> [u8; 64];
+//! struct P256Key;                // Of `cert create`
+//! P256Key::generate() -> P256Key;
+//! P256Key::public(&self) -> &[u8];              // The uncompressed point
+//! P256Key::sign(&self, message: &[u8]) -> Vec<u8>;  // ECDSA with SHA-256, DER
+//! P256Key::pkcs8(&self) -> Zeroizing<Vec<u8>>;
 //! fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool;
 //! mod tls;                       // cipher_suite, kx_group, default_provider
 //! ```
@@ -68,7 +73,8 @@ mod backend;
 mod backend;
 
 pub(crate) use backend::{
-    Ed25519Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls, verify,
+    Ed25519Key, P256Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls,
+    verify,
 };
 
 // libcrypto, which SQLCipher links in every build; openssl-sys binds neither

@@ -167,6 +167,12 @@ impl fmt::Display for ServeError {
                 "the TLS certificate or key (tls.cert, tls.key) cannot be used with \
                  tls.profile: {why}"
             ),
+            ServeError::Tls(crate::api::TlsError::Certificate) => write!(
+                f,
+                "the TLS certificate cannot be used: the file tls.cert names cannot be read or \
+                 holds no certificate; {}",
+                crate::config::NEEDS_CERTIFICATE
+            ),
             ServeError::Tls(e) => write!(f, "the TLS certificate or key cannot be used: {e:?}"),
             ServeError::Listen(e) => write!(f, "the listening address cannot be bound: {e}"),
             ServeError::OperatorTls(crate::api::TlsError::KeyFile(why)) => write!(
@@ -230,6 +236,9 @@ fn refused_warning(count: usize) -> String {
 /// refused after the catalogs were reached, gives its locks on the
 /// database up before it ends.
 pub async fn run(config: &Config, shutdown: impl Future<Output = ()>) -> Result<(), ServeError> {
+    // Before any secret is sent: opening reaches the key backend and the
+    // object storage.
+    crate::plain_http::warn_at_start(config);
     let opening = config.clone();
     let opened = blocking(move || open(&opening)).await?;
     run_opened(config, opened, shutdown).await

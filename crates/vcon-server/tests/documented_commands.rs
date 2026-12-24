@@ -257,6 +257,15 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             "`vcon-server audit verify --log` is shown with `--config`, which it refuses".to_owned()
         });
     }
+    // `cert create` reads no file, and refuses `--config`.
+    if command
+        .words
+        .starts_with(&["cert".to_owned(), "create".to_owned()])
+    {
+        return shown.iter().any(|f| f == "--config").then(|| {
+            "`vcon-server cert create` is shown with `--config`, which it refuses".to_owned()
+        });
+    }
     // `fleet inventory` reads neither file: its hosts file names the
     // servers it asks.
     let reads_hosts = leaf.options.iter().any(|o| o.key == "--hosts");

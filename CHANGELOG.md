@@ -6,24 +6,33 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
-- **The website's footer has the same groups as sipnab.com and
-  scitt-server.com.**
-  - Effect: It shows the newest release, linked to its notes, and links the
-    changelog, the AI policy, the license and three related projects.
+- **Two overlapping stores of the same bytes both succeed.**
+  - Was: One of them was refused 409 `conflict`, though its vCon was stored.
+  - Effect: It is answered 200 with the stored version, as when it comes
+    second.
+  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
+- **The OpenAPI description lists 429 for the four checkpoint reads.**
+  - Was: They answered it past a request rate, and the description did not
+    say so.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
 
-### Deprecated
+### Security
 
-- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
-  later release.**
-  - Effect: Nothing changes yet. The log names each peer that used one of
-    the two, and `GET /metrics` says when one was last used.
-  - Do: Try `tls.profile = "approved"`, which leaves both out, or set
-    `"hybrid"` to keep them after the change.
-  - Limit: Only a peer that has neither secp256r1, secp384r1 nor
-    X25519MLKEM768, or that has no AES-GCM, loses its connection.
-  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+- **A trusted Ed25519 key of small order is refused at the start.**
+  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
+    that such a key accepts.
+  - Do: Nothing, unless a start names a key. No key that a program generated
+    is one.
+  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
+    it never verified anything.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **`mcp`, `tui` and `fleet inventory` follow no redirect to plain HTTP.**
+  - Was: `mcp` and `tui` followed one without the key, but with the rest of
+    the request.
+  - Do: Nothing; `url` had to be `https://` already.
+  - Docs: [On the wire](https://vcon-server.com/docs/security/#on-the-wire)
 
 ### Added
 
@@ -58,6 +67,17 @@ All notable changes to this project are recorded here. The format follows
   - Effect: `Rejection::slug` and `Rejection::title` give the problem type and
     the title that vcon-server answers with.
   - Docs: [The vcon library](https://vcon-server.com/docs/library/)
+- **`cert create` makes a certificate for a first try or a private network.**
+  - Effect: One command writes `cert.pem`, `key.pem` (0600) and `ca.pem` for
+    the names given, says when they expire, and overwrites nothing.
+  - Limit: No client trusts it by itself: give each a copy of `ca.pem`.
+  - Docs: [Certificates](https://vcon-server.com/docs/command-line/#certificates)
+- **Each start warns of every service the server reaches over plain HTTP.**
+  - Effect: One line for each table with an `http://` address, and one when
+    AWS role credentials may come over HTTP.
+  - Do: Use `https://` addresses; set `storage.s3.access_key_id` to avoid the
+    role.
+  - Docs: [Logs](https://vcon-server.com/docs/operations/#logs)
 
 ### Changed
 
@@ -78,29 +98,29 @@ All notable changes to this project are recorded here. The format follows
   - Effect: Nothing to see. The format does not change, and each release
     reads what the other sealed.
   - Docs: [Security](https://vcon-server.com/docs/security/)
+- **A start without a certificate says how to get one.**
+  - Effect: The refusal names `tls.cert` and `tls.key`, and the `cert create`
+    command to run. There is still no plain HTTP mode.
+  - Docs: [On the wire](https://vcon-server.com/docs/security/#on-the-wire)
+- **The example clients refuse an address that is not `https://`.**
+  - Effect: They follow no redirect to plain HTTP either.
+  - Docs: [Client examples](https://vcon-server.com/docs/clients/)
+- **The website's footer has the same groups as sipnab.com and
+  scitt-server.com.**
+  - Effect: It shows the newest release, linked to its notes, and links the
+    changelog, the AI policy, the license and three related projects.
 
-### Fixed
+### Deprecated
 
-- **Two overlapping stores of the same bytes both succeed.**
-  - Was: One of them was refused 409 `conflict`, though its vCon was stored.
-  - Effect: It is answered 200 with the stored version, as when it comes
-    second.
-  - Docs: [Storing vCons](https://vcon-server.com/docs/storing-vcons/)
-- **The OpenAPI description lists 429 for the four checkpoint reads.**
-  - Was: They answered it past a request rate, and the description did not
-    say so.
-  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
-
-### Security
-
-- **A trusted Ed25519 key of small order is refused at the start.**
-  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
-    that such a key accepts.
-  - Do: Nothing, unless a start names a key. No key that a program generated
-    is one.
-  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
-    it never verified anything.
-  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
+  later release.**
+  - Effect: Nothing changes yet. The log names each peer that used one of
+    the two, and `GET /metrics` says when one was last used.
+  - Do: Try `tls.profile = "approved"`, which leaves both out, or set
+    `"hybrid"` to keep them after the change.
+  - Limit: Only a peer that has neither secp256r1, secp384r1 nor
+    X25519MLKEM768, or that has no AES-GCM, loses its connection.
+  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
 
 ## [0.6.5] - 2026-12-23
 

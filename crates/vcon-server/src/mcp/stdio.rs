@@ -172,7 +172,10 @@ pub(crate) fn https_client_builder(
             profile.name()
         )));
     }
-    let mut builder = reqwest::Client::builder().no_proxy();
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        // A redirect to http:// is an error, so no request leaves TLS.
+        .https_only(true);
     if let Some(ca) = ca {
         let pem =
             std::fs::read(ca).map_err(|e| StdioError::Tls(format!("{}: {e}", ca.display())))?;
@@ -349,6 +352,22 @@ mod tests {
         ] {
             let error = parse_client(text).expect_err(text);
             assert!(error.0.contains(named), "{text}: {}", error.0);
+        }
+    }
+
+    /// The clients have no option for plain HTTP, on this machine either:
+    /// any program can take the server's port while it is down.
+    #[test]
+    fn plain_http_is_refused_to_this_machine_too() {
+        use crate::plain_http::hosts;
+        for host in hosts::own().into_iter().chain(hosts::others()) {
+            let text = format!("url = \"http://{host}\"\nkey_file = \"k\"\n");
+            let refused = parse_client(&text).expect_err(&host);
+            assert_eq!(
+                refused.0,
+                format!("url: \"http://{host}\" is not an https:// URL"),
+                "{host}"
+            );
         }
     }
 

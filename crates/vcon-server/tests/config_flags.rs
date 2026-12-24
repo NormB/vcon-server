@@ -211,14 +211,23 @@ server_command!(storage_move_objects: ["storage", "move-objects"] []);
 server_command!(catalog_move: ["catalog", "move"] ["--to", "postgres", "--dry-run"]);
 
 /// The list above, and so the macro calls beside it, holds every command
-/// of the binary but the two that read a client file and `fleet
-/// inventory`, which reads a hosts file.
+/// of the binary but the two that read a client file, `fleet inventory`,
+/// which reads a hosts file, and `cert create`, which reads none.
 #[test]
 fn every_command_that_reads_the_server_file_is_tested() {
     let mut cache = HashMap::new();
     let mut leaves: Vec<Vec<String>> = cli_help::leaves(Vec::new(), &mut cache)
         .into_iter()
-        .filter(|leaf| leaf != &["mcp"] && leaf != &["tui"] && leaf != &["fleet", "inventory"])
+        .filter(|leaf| {
+            ![
+                &["mcp"][..],
+                &["tui"],
+                &["fleet", "inventory"],
+                &["cert", "create"],
+            ]
+            .iter()
+            .any(|words| leaf == words)
+        })
         .collect();
     leaves.sort();
     let mut tested: Vec<Vec<String>> = SERVER_COMMANDS

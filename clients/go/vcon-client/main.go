@@ -193,9 +193,16 @@ func run() error {
 		}
 	}
 	c := client{
-		url:  os.Getenv("VCON_URL"),
-		key:  os.Getenv("VCON_KEY"),
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}},
+		url: os.Getenv("VCON_URL"),
+		key: os.Getenv("VCON_KEY"),
+		http: &http.Client{
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}},
+			// The keys go to VCON_URL only, never where an answer points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	if !strings.HasPrefix(c.url, "https://") {
+		return fmt.Errorf("VCON_URL must start with https://")
 	}
 	id := newUUID()
 	vcon, err := encode(id, "client example")

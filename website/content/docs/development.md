@@ -74,6 +74,7 @@ crates/
         ├── serve.rs       the server and its purge sweep
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
+        ├── plain_http.rs  the warnings of a start that reaches a service over plain HTTP
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route
@@ -1252,6 +1253,7 @@ An HTML comment on the line before a block changes how it runs:
 |---|---|
 | `<!-- docs-test: only apt release -->` | runs only in scenarios that have every tag named |
 | `<!-- docs-test: skip <reason> -->` | never runs; the reason is required, and may not name a release |
+| `<!-- docs-test: only !release -->` | runs only in scenarios without the tag after the `!` |
 | `<!-- docs-test: since 0.3.0 -->` | runs only when the page's `VERSION` is that release or a later one; the text before the block must name the release |
 | `<!-- docs-test: exit 1 -->` | the block must exit 1 |
 | `<!-- docs-test: background serving -->` | runs in the background; the run waits until it prints `serving` |

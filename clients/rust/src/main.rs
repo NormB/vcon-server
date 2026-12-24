@@ -192,7 +192,8 @@ fn etag(answer: &Response) -> String {
     reason = "one example, read from top to bottom, step by step"
 )]
 fn run() -> Result<(), Failure> {
-    let mut http = Client::builder();
+    // The keys go over HTTPS only, whatever VCON_URL or a redirect says.
+    let mut http = Client::builder().https_only(true);
     if let Ok(path) = std::env::var("VCON_CA") {
         http = http.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(path)?)?);
     }
