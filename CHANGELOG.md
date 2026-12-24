@@ -15,6 +15,14 @@ All notable changes to this project are recorded here. The format follows
   - Do: Give a service on another machine a certificate, then set its
     `https://` address and `ca_file`.
   - Docs: [Plain HTTP](https://vcon-server.com/docs/configuration/)
+- **The catalogs move to schema version 18, a PostgreSQL database to schema
+  version 23.**
+  - Effect: `vcon-server migrate`, or the first start, makes the tables of the
+    audit checkpoints again with room for ML-DSA signatures. No checkpoint
+    or key changes.
+  - Do: Back up first, and on PostgreSQL run `vcon-server migrate`: release
+    0.6.6 and earlier refuse the data afterwards.
+  - Docs: [On-disk format](https://vcon-server.com/docs/on-disk-format/)
 - **`backup` warns when it writes a plain copy.**
   - Effect: One line on standard error; the copy is as before. With
     `backup.require_sealed = true`, a plain one is refused.
@@ -56,6 +64,32 @@ All notable changes to this project are recorded here. The format follows
     a second reader in Python.
   - Docs: [The sealed backup
     format](https://vcon-server.com/docs/sealed-backup-format/)
+- **Signed vCons may be signed with ML-DSA, the post-quantum signature of
+  FIPS 204.**
+  - Effect: `signatures.trusted_keys` takes `AKP` keys (RFC 9964) and a
+    signature with `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` verifies with them.
+  - Do: To accept nothing else, set `signatures.algorithms` and
+    `signatures.require`.
+  - Limit: The vCon draft recommends `RS256`, so such a vCon gets a warning.
+    Encryption of vCons stays classical: JOSE has no standard for ML-KEM.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **`signatures.algorithms` names the signature algorithms that count.**
+  - Effect: A signature by any other algorithm does not verify, and the
+    refusal says that its algorithm is not allowed.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **The answer to a store of a signed vCon names the signature's algorithm.**
+  - Effect: The header `Vcon-Signature`, the member `signature` of the MCP
+    tools' results, and one line in the log.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+- **`audit.signature_algorithm` signs the audit checkpoints with ML-DSA.**
+  - Effect: Each log gets a new key with its next checkpoint; what the old
+    key signed still verifies. The default stays `ed25519`.
+  - Limit: A checkpoint signed with `ML-DSA-65` takes about 3 KB more.
+  - Docs: [Audit logs](https://vcon-server.com/docs/audit-logs/)
+- **The `vcon` library signs with ML-DSA and verifies signed vCons.**
+  - Effect: `vcon::write::MlDsa` and the module `vcon::verify`, with the
+    feature `aws-lc` or `openssl`.
+  - Docs: [Library](https://vcon-server.com/docs/library/)
 
 ## [0.6.6] - 2026-12-24
 

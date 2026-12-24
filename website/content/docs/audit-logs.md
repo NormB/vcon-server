@@ -54,7 +54,7 @@ of its own:
 [the leaf of a record](@/docs/audit-log-records.md#the-leaf-of-a-record)), and
 the tree is built as RFC 9162 builds one. Every
 `audit.checkpoint_interval` (60 seconds unless configured) the server
-signs a checkpoint, with Ed25519, of each log that
+signs a [checkpoint](#the-signature-of-a-checkpoint) of each log that
 has new records: the root of the tree over its first `n` records. It then
 signs a server checkpoint over the newest checkpoint of every log, and
 appends it to `audit.anchor.file` when that is set, a file outside the data
@@ -82,6 +82,26 @@ gives the routes that serve the checkpoints and the public keys. Since
 0.6.2, `vcon-server audit verify` checks a log, live or exported, against
 them and names the first record that breaks it (see
 [verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)).
+
+
+### The signature of a checkpoint
+
+A checkpoint is signed with Ed25519 unless `audit.signature_algorithm` says
+otherwise. From release 0.7.0 it may name `ML-DSA-44`, `ML-DSA-65` or
+`ML-DSA-87`, the signatures of
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) that are made to
+resist a quantum computer. Someone who had one could otherwise forge a
+checkpoint of an old log and rewrite the log under it. A copy of the
+checkpoints kept outside the server shows that with either signature.
+
+- After a change of the setting and a restart, each log gets a new signing
+  key with its next checkpoint, and a `checkpoint_key` record names it. A log
+  with no new record makes no checkpoint, so it keeps the old key until then.
+- The old keys stay published at `GET /audit/checkpoint-keys`, and what they
+  signed still verifies. `vcon-server audit verify` checks each checkpoint by
+  the algorithm of its own key. To verify an export, use 0.7.0 or later.
+- An ML-DSA-65 signature has 3309 bytes in place of 64. A log with a new
+  record in every minute grows by up to 5 MB more a day.
 
 ## Every action
 

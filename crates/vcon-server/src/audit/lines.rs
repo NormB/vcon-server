@@ -14,7 +14,7 @@ use std::fmt;
 use serde_json::Value;
 
 use super::chain::{Check, Detail, Hash, Record, Signer};
-use super::checkpoint::Payload;
+use super::checkpoint::{Payload, SignatureScheme};
 use super::verify::{Entry, Key, Signed};
 
 /// One record, as its line holds it.
@@ -167,9 +167,10 @@ pub fn key(number: usize, text: &str) -> Result<Key, LineError> {
         key_id: sized("key_id")?
             .try_into()
             .map_err(|_| wrong(Wrong::Member("key_id")))?,
-        public: sized("public")?
-            .try_into()
-            .map_err(|_| wrong(Wrong::Member("public")))?,
+        public: sized("public")
+            .ok()
+            .filter(|public| SignatureScheme::of_public(public).is_some())
+            .ok_or(wrong(Wrong::Member("public")))?,
     })
 }
 
@@ -277,7 +278,7 @@ pub fn unhex(digits: &str) -> Option<Hash> {
 }
 
 /// Bytes from their lowercase hex digits, two to a byte.
-fn unhex_bytes(digits: &str) -> Option<Vec<u8>> {
+pub fn unhex_bytes(digits: &str) -> Option<Vec<u8>> {
     let (pairs, odd) = digits.as_bytes().as_chunks::<2>();
     if !odd.is_empty() {
         return None;

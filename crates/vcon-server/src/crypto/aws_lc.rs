@@ -10,14 +10,14 @@ use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use aws_lc_rs::hmac;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519,
-    EcdsaKeyPair, Ed25519KeyPair, KeyPair, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents,
+    ECDSA_P256_SHA256_ASN1_SIGNING, ED25519, EcdsaKeyPair, Ed25519KeyPair, KeyPair, ML_DSA_44,
+    ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair,
     UnparsedPublicKey,
 };
 
 use zeroize::Zeroizing;
 
-use super::{NONCE_LEN, PublicKey, Refused, TAG_LEN};
+use super::{NONCE_LEN, Refused, SignatureScheme, TAG_LEN};
 
 pub(crate) mod tls {
     //! rustls's own provider on AWS-LC.
@@ -162,42 +162,64 @@ impl P256Key {
     }
 }
 
-pub(crate) struct Ed25519Key(Ed25519KeyPair);
+pub(crate) enum SigningKey {
+    Ed25519(Ed25519KeyPair),
+    MlDsa(PqdsaKeyPair),
+}
 
-impl Ed25519Key {
-    pub(crate) fn from_seed(seed: &[u8; 32]) -> Self {
-        Self(Ed25519KeyPair::from_seed_unchecked(seed).expect("any 32 bytes are a seed"))
+impl SigningKey {
+    pub(crate) fn from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> Self {
+        let set = match scheme {
+            SignatureScheme::Ed25519 => {
+                let pair = Ed25519KeyPair::from_seed_unchecked(seed);
+                return Self::Ed25519(pair.expect("any 32 bytes are a seed"));
+            }
+            SignatureScheme::MlDsa44 => &ML_DSA_44_SIGNING,
+            SignatureScheme::MlDsa65 => &ML_DSA_65_SIGNING,
+            SignatureScheme::MlDsa87 => &ML_DSA_87_SIGNING,
+        };
+        Self::MlDsa(PqdsaKeyPair::from_seed(set, seed).expect("any 32 bytes are a seed"))
     }
 
-    pub(crate) fn public(&self) -> [u8; 32] {
-        self.0
-            .public_key()
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 key is 32 bytes")
+    pub(crate) fn public(&self) -> &[u8] {
+        match self {
+            Self::Ed25519(pair) => pair.public_key().as_ref(),
+            Self::MlDsa(pair) => pair.public_key().as_ref(),
+        }
     }
 
-    pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
-        self.0
-            .sign(message)
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 signature is 64 bytes")
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Ed25519(pair) => pair.sign(message).as_ref().to_vec(),
+            Self::MlDsa(pair) => {
+                let mut signature = vec![0; pair.algorithm().signature_len()];
+                let len = pair.sign(message, &mut signature);
+                signature.truncate(len.expect("ML-DSA signs any message"));
+                signature
+            }
+        }
     }
 }
 
-pub(crate) fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool {
-    match key {
-        PublicKey::Rs256 { n, e } => {
-            RsaPublicKeyComponents { n, e }.verify(&RSA_PKCS1_2048_8192_SHA256, message, signature)
+pub(crate) fn verify(
+    scheme: SignatureScheme,
+    public: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    match scheme {
+        SignatureScheme::Ed25519 => {
+            UnparsedPublicKey::new(&ED25519, public).verify(message, signature)
         }
-        PublicKey::Es256(point) => {
-            UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(message, signature)
+        SignatureScheme::MlDsa44 => {
+            UnparsedPublicKey::new(&ML_DSA_44, public).verify(message, signature)
         }
-        PublicKey::Es384(point) => {
-            UnparsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, point).verify(message, signature)
+        SignatureScheme::MlDsa65 => {
+            UnparsedPublicKey::new(&ML_DSA_65, public).verify(message, signature)
         }
-        PublicKey::Ed25519(key) => UnparsedPublicKey::new(&ED25519, key).verify(message, signature),
+        SignatureScheme::MlDsa87 => {
+            UnparsedPublicKey::new(&ML_DSA_87, public).verify(message, signature)
+        }
     }
     .is_ok()
 }

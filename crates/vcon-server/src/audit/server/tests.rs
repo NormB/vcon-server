@@ -10,7 +10,7 @@ use super::{
     standing, verify_inclusion,
 };
 use crate::audit::chain::{self, Frontier, Hash, Log, sha256};
-use crate::audit::checkpoint::{PayloadError, Signer, verify_signature};
+use crate::audit::checkpoint::{PayloadError, SignatureScheme, Signer, verify_signature};
 use crate::audit::tree::{PublicKey, Stored};
 use crate::ids::TenantId;
 
@@ -30,7 +30,7 @@ fn covered(log: LogKey, n: u64, byte: u8) -> Covered {
 }
 
 fn signer() -> Signer {
-    Signer::from_seed(&[0x51; 32])
+    Signer::from_seed(SignatureScheme::Ed25519, &[0x51; 32])
 }
 
 fn three() -> Vec<Covered> {
@@ -165,7 +165,7 @@ fn the_logs_are_covered_in_log_order() {
 fn the_signature_verifies_with_the_signers_key() {
     let stored = first();
     assert!(
-        verify_signature(&signer().public_key(), &stored.payload, &stored.signature),
+        verify_signature(1, signer().public_key(), &stored.payload, &stored.signature),
         "verifies"
     );
     assert_eq!(stored.key_id, signer().key_id(), "names the key");
@@ -398,7 +398,7 @@ fn a_changed_payload_does_not_verify() {
     let last = bytes.len() - 1;
     bytes[last] ^= 1;
     assert!(
-        !verify_signature(&signer().public_key(), &bytes, &stored.signature),
+        !verify_signature(1, signer().public_key(), &bytes, &stored.signature),
         "the signature is of the payload"
     );
 }
@@ -940,7 +940,7 @@ fn a_key_line_names_the_public_key_and_its_algorithm() {
     let line = json(&key_line(&PublicKey {
         ordinal: 1,
         key_id: [0x4b; 16],
-        public: [0x9a; 32],
+        public: vec![0x9a; 32],
     }));
     assert_eq!(
         line,

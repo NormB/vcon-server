@@ -8,24 +8,20 @@
 //! does not. What OpenSSL has to give and cannot is a broken installation,
 //! and the call panics: to go on without it would be wrong.
 
-use std::borrow::Cow;
 use std::ffi::c_int;
 use std::sync::LazyLock;
 
 use foreign_types::ForeignTypeRef;
-use openssl::bn::BigNum;
 use openssl::cipher::Cipher;
 use openssl::cipher_ctx::{CipherCtx, CipherCtxRef};
-use openssl::ecdsa::EcdsaSig;
 use openssl::error::ErrorStack;
 use openssl::kdf::HkdfMode;
 use openssl::md::{Md, MdRef};
 use openssl::md_ctx::MdCtx;
-use openssl::pkey::{Id, PKey, Private, Public};
-use openssl::rsa::{Padding, Rsa};
+use openssl::pkey::{Id, KeyType, PKey, Private};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{NONCE_LEN, PublicKey, Refused, TAG_LEN};
+use super::{NONCE_LEN, Refused, SignatureScheme, TAG_LEN};
 
 #[path = "openssl_tls.rs"]
 pub(crate) mod tls;
@@ -92,14 +88,6 @@ fn sha256_md() -> &'static MdRef {
         sound("SHA-256", Md::fetch(None, "SHA2-256", None))
     });
     &SHA256
-}
-
-fn sha384() -> &'static MdRef {
-    static SHA384: LazyLock<Md> = LazyLock::new(|| {
-        set_up();
-        sound("SHA-384", Md::fetch(None, "SHA2-384", None))
-    });
-    &SHA384
 }
 
 pub(crate) struct Sha256(MdCtx);
@@ -252,6 +240,11 @@ pub(crate) fn open(
     Ok(len)
 }
 
+/// The DER encoding of a P-256 key's `SubjectPublicKeyInfo` up to the point.
+/// Every length in it is fixed, so it has one form.
+const P256_SPKI: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
+    \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
+
 /// A new ECDSA key on P-256 and its public point.
 pub(crate) struct P256Key {
     key: PKey<Private>,
@@ -290,109 +283,64 @@ impl P256Key {
     }
 }
 
-pub(crate) struct Ed25519Key {
+pub(crate) struct SigningKey {
     key: PKey<Private>,
-    public: [u8; 32],
+    public: Vec<u8>,
 }
 
-impl Ed25519Key {
-    pub(crate) fn from_seed(seed: &[u8; 32]) -> Self {
+/// How OpenSSL names a scheme.
+const fn key_type(scheme: SignatureScheme) -> KeyType {
+    match scheme {
+        SignatureScheme::Ed25519 => KeyType::ED25519,
+        SignatureScheme::MlDsa44 => KeyType::ML_DSA_44,
+        SignatureScheme::MlDsa65 => KeyType::ML_DSA_65,
+        SignatureScheme::MlDsa87 => KeyType::ML_DSA_87,
+    }
+}
+
+impl SigningKey {
+    pub(crate) fn from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> Self {
         set_up();
-        let key = sound(
-            "Ed25519",
-            PKey::private_key_from_raw_bytes(seed, Id::ED25519),
-        );
-        let public = sound("Ed25519", key.raw_public_key())
-            .try_into()
-            .expect("an Ed25519 key is 32 bytes");
+        let key = match scheme {
+            // Its raw private key is the seed; that of ML-DSA is not.
+            SignatureScheme::Ed25519 => PKey::private_key_from_raw_bytes(seed, Id::ED25519),
+            _ => PKey::private_key_from_seed(None, key_type(scheme), None, seed),
+        };
+        let key = sound("a signing key", key);
+        let public = sound("a signing key", key.raw_public_key());
         Self { key, public }
     }
 
-    pub(crate) fn public(&self) -> [u8; 32] {
-        self.public
+    pub(crate) fn public(&self) -> &[u8] {
+        &self.public
     }
 
-    pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
         let sign = || {
             let mut context = MdCtx::new()?;
             context.digest_sign_init(None, &self.key)?;
-            let mut out = [0; 64];
-            context.digest_sign(message, Some(&mut out))?;
-            Ok(out)
+            let mut signature = Vec::new();
+            context.digest_sign_to_vec(message, &mut signature)?;
+            Ok(signature)
         };
-        sound("Ed25519", sign())
+        sound("a signature", sign())
     }
 }
 
-/// The DER encoding of a `SubjectPublicKeyInfo` up to the raw key. Every
-/// length in it is fixed, so it has one form.
-const P256_SPKI: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
-    \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
-const P384_SPKI: &[u8] = b"\x30\x76\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
-    \x06\x05\x2b\x81\x04\x00\x22\x03\x62\x00";
-const ED25519_SPKI: &[u8] = b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00";
-
-/// The key whose raw form of `len` bytes is `raw`. OpenSSL reads one that is
-/// longer than its header says, so the length is checked here.
-fn from_raw(spki: &[u8], raw: &[u8], len: usize) -> Option<PKey<Public>> {
-    (raw.len() == len)
-        .then(|| PKey::public_key_from_der(&[spki, raw].concat()).ok())
-        .flatten()
-}
-
-/// The uncompressed point `raw` as a key.
-fn point(spki: &[u8], raw: &[u8], len: usize) -> Option<PKey<Public>> {
-    (raw.first() == Some(&4))
-        .then(|| from_raw(spki, raw, len))
-        .flatten()
-}
-
-/// r and s, each of `half` bytes, in the form OpenSSL reads.
-fn ecdsa_der(signature: &[u8], half: usize) -> Option<Vec<u8>> {
-    if signature.len() != 2 * half {
-        return None;
-    }
-    let (r, s) = signature.split_at(half);
-    let number = |half: &[u8]| BigNum::from_slice(half).ok();
-    EcdsaSig::from_private_components(number(r)?, number(s)?)
-        .and_then(|signature| signature.to_der())
-        .ok()
-}
-
-pub(crate) fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool {
+pub(crate) fn verify(
+    scheme: SignatureScheme,
+    public: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
     set_up();
-    // The key, the hash of the scheme, and the signature as OpenSSL reads it.
-    let found = match key {
-        PublicKey::Rs256 { n, e } => {
-            let key = || {
-                let (n, e) = (BigNum::from_slice(n)?, BigNum::from_slice(e)?);
-                PKey::from_rsa(Rsa::from_public_components(n, e)?)
-            };
-            let key = key().map_err(|_: ErrorStack| ()).ok();
-            key.map(|key| (key, Some(sha256_md()), Cow::Borrowed(signature)))
-        }
-        PublicKey::Es256(raw) => point(P256_SPKI, raw, 65)
-            .zip(ecdsa_der(signature, 32))
-            .map(|(key, der)| (key, Some(sha256_md()), Cow::Owned(der))),
-        PublicKey::Es384(raw) => point(P384_SPKI, raw, 97)
-            .zip(ecdsa_der(signature, 48))
-            .map(|(key, der)| (key, Some(sha384()), Cow::Owned(der))),
-        PublicKey::Ed25519(raw) => {
-            from_raw(ED25519_SPKI, raw, 32).map(|key| (key, None, Cow::Borrowed(signature)))
-        }
-    };
-    let Some((public, digest, signature)) = found else {
-        return false;
-    };
     let check = || -> Result<bool, ErrorStack> {
+        let key = PKey::public_key_from_raw_bytes_ex(None, key_type(scheme), None, public)?;
         let mut context = MdCtx::new()?;
-        let options = context.digest_verify_init(digest, &public)?;
-        if matches!(key, PublicKey::Rs256 { .. }) {
-            options.set_rsa_padding(Padding::PKCS1)?;
-        }
-        context.digest_verify(message, &signature)
+        context.digest_verify_init(None, &key)?;
+        context.digest_verify(message, signature)
     };
-    // An error is a signature that OpenSSL cannot even read.
+    // An error is a key or a signature that OpenSSL cannot even read.
     check().unwrap_or(false)
 }
 

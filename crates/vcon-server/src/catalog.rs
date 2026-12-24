@@ -32,9 +32,18 @@ use crate::envelope::Key;
 /// ([`AUDIT_DETAIL_VERSION`]) added to every audit log the purpose and the
 /// signer a record may hold; version 17 ([`AUDIT_FINGERPRINT_VERSION`])
 /// added to every audit log the fingerprint of the party an erasure
-/// erased. A build refuses every version it does not know, so a catalog
-/// this build has opened is refused by release 0.4.25 and earlier.
-pub const SCHEMA_VERSION: i64 = AUDIT_FINGERPRINT_VERSION;
+/// erased; version 18 ([`AUDIT_SIGNATURES_VERSION`]) let every audit log
+/// hold checkpoints and keys of ML-DSA. A build refuses every version it
+/// does not know, so a catalog this build has opened is refused by release
+/// 0.6.5 and earlier.
+pub const SCHEMA_VERSION: i64 = AUDIT_SIGNATURES_VERSION;
+
+/// The schema version that let the signatures and the public keys of the
+/// audit checkpoints be longer than those of Ed25519 (`SIGNATURES` of the
+/// audit module, `SERVER_SIGNATURES` of its server part). One constant, so
+/// the version can be renumbered in one place when another change takes
+/// this number first.
+pub const AUDIT_SIGNATURES_VERSION: i64 = 18;
 
 /// The schema version that added the fingerprint of the party an erasure
 /// erased, to every audit log: one column, NULL for every record there is
@@ -689,6 +698,13 @@ pub fn open_as(
             if (5..AUDIT_FINGERPRINT_VERSION).contains(&from) && has("audit")? {
                 tx.execute_batch(crate::audit::FINGERPRINT_COLUMN)?;
             }
+            let has_tree = (AUDIT_TREE_VERSION..AUDIT_SIGNATURES_VERSION).contains(&from);
+            if has_tree && has("audit_checkpoint")? {
+                tx.execute_batch(crate::audit::SIGNATURES)?;
+            }
+            if has_tree && has("server_checkpoint")? {
+                tx.execute_batch(crate::audit::server::SERVER_SIGNATURES)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -939,6 +955,9 @@ mod v16_tests;
 
 #[cfg(test)]
 mod v17_tests;
+
+#[cfg(test)]
+mod v18_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

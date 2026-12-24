@@ -2018,6 +2018,38 @@ mod write {
             replaced["warnings"], made["warnings"],
             "vcon_replace names the same warning: {replaced}"
         );
+        assert!(
+            replaced.get("signature").is_none(),
+            "an unsigned vCon names no signature: {replaced}"
+        );
+    }
+
+    /// `signature` says what the HTTP answer's header `Vcon-Signature` says.
+    #[tokio::test]
+    async fn the_write_tools_name_the_algorithm_of_a_signed_vcon() {
+        let chain = vcon::write::Chain::X5u("https://example.com/chain.pem".to_owned());
+        let signer = vcon::write::MlDsa::from_seed("ML-DSA-87", &[7; 32], chain).expect("a key");
+        let uuid = vcon::write::uuid_v8(1_793_059_200_000, 0x0a1, "vcon.example.com");
+        let created = "2026-10-27T00:00:00Z".parse().expect("a date");
+        let mut v = vcon::write::Vcon::new(uuid, created);
+        v.add_party(vcon::write::Party::new().name("Alice"));
+        let plain = String::from_utf8(v.to_json().expect("valid")).expect("JSON text");
+        let at = "2026-10-27T01:00:00Z".parse().expect("a date");
+        let signed = vcon::write::sign(&v, at, vcon::write::Compression::None, &[&signer]);
+        let signed = String::from_utf8(signed.expect("signed")).expect("JSON text");
+        // No check, since the server makes none.
+        let named = json!({"alg": "ML-DSA-87"});
+        let s = server().await;
+        let all = s.key(&[Scope::Read, Scope::Write]);
+        let (made, error) = tool(&s, &all, "vcon_store", json!({"vcon": plain})).await;
+        assert!(!error, "{made}");
+        let next = json!({"uuid": uuid.to_string(), "version": made["version"], "vcon": signed});
+        let (replaced, error) = tool(&s, &all, "vcon_replace", next).await;
+        assert!(!error, "{replaced}");
+        assert_eq!(replaced["signature"], named, "{replaced}");
+        let (again, error) = tool(&s, &all, "vcon_store", json!({"vcon": signed})).await;
+        assert!(!error, "{again}");
+        assert_eq!(again["signature"], named, "the same bytes again: {again}");
     }
 
     #[tokio::test]

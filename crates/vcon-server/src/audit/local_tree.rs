@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::AuditError;
 use super::chain::{self, Frontier, Hash, Log};
-use super::checkpoint::Signer;
+use super::checkpoint::{SignatureScheme, Signer};
 use super::lines::Line;
 use super::server::{StoredServer, covered_bytes, covered_from};
 use super::tree::{Job, Open, Outcome, Plan, PublicKey, Stored, StoredKey, TreeTx};
@@ -95,7 +95,7 @@ pub fn keys(log: &Connection) -> Result<Vec<PublicKey>, AuditError> {
         out.push(PublicKey {
             ordinal: row.get(0)?,
             key_id: fixed(row.get(1)?)?,
-            public: fixed(row.get(2)?)?,
+            public: row.get(2)?,
         });
     }
     Ok(out)
@@ -129,14 +129,20 @@ pub fn hash_at(log: &Connection, n: u64) -> Result<Option<Hash>, AuditError> {
 }
 
 /// The signer of `log`, the log `tx` holds: its newest key, or a new one
-/// stored with its `checkpoint_key` record at `now`.
-pub fn signer(tx: &Connection, log: Log, now: OffsetDateTime) -> Result<Signer, AuditError> {
+/// stored with its `checkpoint_key` record at `now`, of `scheme`.
+pub fn signer(
+    tx: &Connection,
+    log: Log,
+    scheme: SignatureScheme,
+    now: OffsetDateTime,
+) -> Result<Signer, AuditError> {
     let key = super::tree::key_or_new(
         &mut Local { conn: tx, log },
+        scheme,
         &super::rfc3339(now),
         &mut super::tree::random_seed,
     )?;
-    Ok(Signer::from_seed(&key.seed))
+    Ok(Signer::from_seed(scheme, &key.seed))
 }
 
 /// The installation's id, if it has one yet (server.sqlite).
@@ -408,7 +414,7 @@ impl TreeTx for Local<'_> {
             Ok(StoredKey {
                 ordinal,
                 key_id: fixed(key_id)?,
-                public: fixed(public)?,
+                public,
                 seed: fixed(seed)?,
             })
         })

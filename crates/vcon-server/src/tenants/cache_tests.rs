@@ -734,7 +734,12 @@ impl CacheBounds {
 
 /// One tick of the checkpoint job, as `serve` runs it each minute.
 fn tick(tenants: &Tenants) -> super::checkpoint::TickReport {
-    tenants.checkpoint_tick(Duration::from_secs(60), None, &|| false)
+    tenants.checkpoint_tick(
+        Duration::from_secs(60),
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| false,
+    )
 }
 
 #[test]

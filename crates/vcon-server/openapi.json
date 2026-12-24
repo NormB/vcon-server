@@ -50,6 +50,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Vcon-Signature": {
+                "description": "Only for a signed vCon: the algorithm its signature names, by its JOSE name, such as ML-DSA-65, or other for one the server does not check; and, when the server checks signatures, check=verified or check=unverified. An item of RFC 9651, for example ML-DSA-65;check=verified",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -65,6 +71,12 @@
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vcon-Signature": {
+                "description": "Only for a signed vCon: the algorithm its signature names, by its JOSE name, such as ML-DSA-65, or other for one the server does not check; and, when the server checks signatures, check=verified or check=unverified. An item of RFC 9651, for example ML-DSA-65;check=verified",
                 "schema": {
                   "type": "string"
                 }
@@ -730,6 +742,12 @@
             "headers": {
               "ETag": {
                 "description": "The version id as a strong entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vcon-Signature": {
+                "description": "Only for a signed vCon: the algorithm its signature names, by its JOSE name, such as ML-DSA-65, or other for one the server does not check; and, when the server checks signatures, check=verified or check=unverified. An item of RFC 9651, for example ML-DSA-65;check=verified",
                 "schema": {
                   "type": "string"
                 }
@@ -9832,7 +9850,7 @@
                   },
                   "signature": {
                     "type": "string",
-                    "description": "Its Ed25519 signature, in hex"
+                    "description": "Its signature, in hex, by the algorithm of its key"
                   }
                 }
               },

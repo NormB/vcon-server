@@ -1099,9 +1099,10 @@ pub trait RegistryTx {
         stored: &crate::audit::server::StoredServer,
     ) -> Result<(), AuditError>;
     /// The admin log's signer, made (with its `checkpoint_key` record at
-    /// `now`) when the admin log has no key yet.
+    /// `now`) when the admin log's newest key is not one of `scheme`.
     fn server_signer(
         &mut self,
+        scheme: crate::audit::checkpoint::SignatureScheme,
         now: OffsetDateTime,
     ) -> Result<crate::audit::checkpoint::Signer, AuditError>;
     fn commit(self: Box<Self>) -> Result<(), CommitError>;

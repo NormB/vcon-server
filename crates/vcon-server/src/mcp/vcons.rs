@@ -67,7 +67,9 @@ pub(super) fn specs() -> Vec<Spec> {
                  its uuid, version id and created: true; the same bytes already current give \
                  created: false and the current version. warnings, present only when there \
                  are any, lists what the vCon's draft asks with SHOULD that it does not do, \
-                 and the relaxed rules it breaks.",
+                 and the relaxed rules it breaks. signature, present only for a signed vCon, \
+                 names its algorithm (alg) and, when the server checks signatures, what the \
+                 check found (check: verified or unverified).",
                 Hints {
                     idempotent: true,
                     ..Hints::NONE
@@ -81,8 +83,8 @@ pub(super) fn specs() -> Vec<Spec> {
                 "vcon_replace",
                 "Replaces the current version of the vCon with this uuid in the key's \
                  tenant, which version must name, with the JSON text given, and returns the \
-                 uuid, the new version id and any warnings, as vcon_store gives them. The \
-                 replaced version is kept for legal reads.",
+                 uuid, the new version id and any warnings and signature, as vcon_store gives \
+                 them. The replaced version is kept for legal reads.",
                 Hints::NONE,
             ),
             action: Action::Replace,
@@ -197,11 +199,11 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
         found.warnings.extend(warnings);
         // Store records its own outcome; the inspection comes back for the
         // result.
-        let (made, found) = api::blocking(move || {
+        let (made, found, signer) = api::blocking(move || {
             let made = at
                 .store
                 .create_signed(&at.who, &found, signer.as_ref(), &body, at.quota);
-            (made, found)
+            (made, found, signer)
         })
         .await;
         let made = made.map_err(|e| Outcome::Answered(Problem::Store(e)))?;
@@ -211,14 +213,16 @@ fn store<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a
         };
         if created {
             api::stored_unchecked(&server.app, tenant, limits, &found);
+            api::stored_signed(tenant, signer.as_ref());
         }
-        Ok(warned(
+        Ok(described(
             json!({
                 "uuid": found.uuid.to_string(),
                 "version": version.to_string(),
                 "created": created,
             }),
             &found,
+            signer.as_ref(),
         ))
     })
 }
@@ -270,29 +274,40 @@ fn replace<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<
             .await
             .map_err(Outcome::Refused)?;
         found.warnings.extend(warnings);
-        let (replaced, found) = api::blocking(move || {
+        let (replaced, found, signer) = api::blocking(move || {
             let replaced =
                 at.store
                     .replace_signed(&at.who, current, &found, signer.as_ref(), &body, at.quota);
-            (replaced, found)
+            (replaced, found, signer)
         })
         .await;
         let version = replaced.map_err(|e| Outcome::Answered(Problem::Store(e)))?;
         api::stored_unchecked(&server.app, tenant, limits, &found);
-        Ok(warned(
+        api::stored_signed(tenant, signer.as_ref());
+        Ok(described(
             json!({"uuid": uuid.to_string(), "version": version.to_string()}),
             &found,
+            signer.as_ref(),
         ))
     })
 }
 
 /// A store's or replace's `result`, with `warnings` added when the vCon has
-/// any, as the HTTP answer has a body only then.
-fn warned(mut result: Value, found: &vcon::read::Inspection) -> Value {
-    if !found.warnings.is_empty()
-        && let Some(members) = result.as_object_mut()
-    {
-        members.insert("warnings".to_owned(), api::warnings_json(found));
+/// any, as the HTTP answer has a body only then, and `signature` when it is
+/// signed: what the HTTP answer's header `Vcon-Signature` says.
+fn described(
+    mut result: Value,
+    found: &vcon::read::Inspection,
+    signer: Option<&crate::audit::chain::Signer>,
+) -> Value {
+    if !found.warnings.is_empty() {
+        result["warnings"] = api::warnings_json(found);
+    }
+    if let Some(signer) = signer {
+        result["signature"] = json!({"alg": api::claimed_algorithm(signer)});
+        if let Some(check) = signer.check {
+            result["signature"]["check"] = check.as_str().into();
+        }
     }
     result
 }

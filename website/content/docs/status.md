@@ -27,6 +27,14 @@ release holds yet. Release 0.6.6 does not have these; they are from 0.7.0:
   [seal backups to a custodian](@/docs/sealed-backups.md).
 - **The on-disk format `sealed-backup`** (from 0.7.0), version 1. See
   [the sealed backup format](@/docs/sealed-backup-format.md).
+- **Post-quantum signatures** (from 0.7.0): signed vCons with ML-DSA
+  (FIPS 204, RFC 9964) verify, `signatures.algorithms` says which
+  algorithms count, the header `Vcon-Signature` names the algorithm of a
+  stored one, and `audit.signature_algorithm` signs the audit
+  checkpoints with ML-DSA. The catalogs move to schema version 18,
+  PostgreSQL to 23, and an earlier release refuses a data directory this one
+  has opened. The library signs and verifies them too. See
+  [post-quantum or classical](@/docs/cryptography.md#post-quantum-or-classical).
 
 ## Feature status
 
@@ -767,13 +775,13 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 22 of the PostgreSQL preview.** `vcon-server migrate`
-  of releases from 0.4.26 leaves the database at version 22; releases
-  0.4.23 to
+- **Schema version 23 of the PostgreSQL preview.** `vcon-server migrate`
+  of `main` leaves the database at version 23; releases
+  0.4.26 to 0.6.5 leave it at 22, releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
-  release 0.4.5 at 6, and their servers refuse a database at 22. Version 7
+  release 0.4.5 at 6, and their servers refuse a database at 23. Version 7
   adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
@@ -810,7 +818,8 @@ once, for every entry here:
   `signer_kid`, `signer_alg` and `signer_check` to `audit` and
   `admin_audit`, NULL for every record there is. Version 22 adds the
   column `fingerprint` to `audit` and `admin_audit`, NULL for every record
-  there is. See
+  there is. Version 23, on `main`, lets a checkpoint and its key be of
+  ML-DSA. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the

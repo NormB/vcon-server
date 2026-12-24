@@ -32,7 +32,12 @@ fn logged(tenants: &Tenants) -> TenantId {
     for _ in 0..6 {
         store.log(&retention()).expect("recorded");
     }
-    let report = tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+    let report = tenants.checkpoint_tick(
+        Duration::from_secs(120),
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| false,
+    );
     assert_eq!(report.failed, 0, "every log checkpointed: {report:?}");
     for _ in 0..2 {
         store.log(&retention()).expect("recorded");

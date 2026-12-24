@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::chain::{Frontier, Hash, LegacyDigest, Log, Record, leaf_hash};
-use super::checkpoint::{ED25519_ALG, Payload, verify_signature};
+use super::checkpoint::{Payload, verify_signature};
 
 /// A record of the chain with its place, seq and stored leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +39,11 @@ pub struct Witness {
 }
 
 /// A public key the log published, by its id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub key_id: [u8; 16],
-    pub public: [u8; 32],
+    /// Its length says its scheme.
+    pub public: Vec<u8>,
 }
 
 /// Where a check that does not start at the first record starts: after a
@@ -149,7 +150,7 @@ pub struct Setup<'a> {
     pub checkpoints: &'a [Signed],
     pub keys: &'a [Key],
     /// When given, only these public keys may sign.
-    pub trusted: Option<&'a [[u8; 32]]>,
+    pub trusted: Option<&'a [Vec<u8>]>,
     pub witnesses: &'a [Witness],
     pub from: Option<&'a Start>,
 }
@@ -163,7 +164,7 @@ pub struct Input<'a> {
     pub checkpoints: &'a [Signed],
     pub keys: &'a [Key],
     /// When given, only these public keys may sign.
-    pub trusted: Option<&'a [[u8; 32]]>,
+    pub trusted: Option<&'a [Vec<u8>]>,
     pub witnesses: &'a [Witness],
     /// The records before the chain, in seq order.
     pub legacy: &'a [Record<'a>],
@@ -464,8 +465,7 @@ impl<'a> Verifier<'a> {
         {
             return Some(BreakKind::UntrustedKey);
         }
-        if p.alg != ED25519_ALG || !verify_signature(&key.public, &p.to_bytes(), &signed.signature)
-        {
+        if !verify_signature(p.alg, &key.public, &p.to_bytes(), &signed.signature) {
             return Some(BreakKind::Signature);
         }
         None

@@ -15,6 +15,11 @@
       "required": "no",
       "type": "integer"
     },
+    "audit.signature_algorithm": {
+      "default": "`ed25519`",
+      "required": "no",
+      "type": "string"
+    },
     "backup.recipients": {
       "default": "none",
       "required": "no",
@@ -474,6 +479,11 @@
       "default": "`30`",
       "required": "no",
       "type": "integer"
+    },
+    "signatures.algorithms": {
+      "default": "all of them",
+      "required": "no",
+      "type": "array of string"
     },
     "signatures.require": {
       "default": "`false`",

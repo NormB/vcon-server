@@ -7,7 +7,7 @@
 
 use aws_lc_rs::digest::{SHA256, digest};
 
-use super::{ED25519_ALG, Payload, PayloadError, Signer, key_id, verify_signature};
+use super::{Payload, PayloadError, SignatureScheme, Signer, key_id, verify_signature};
 use crate::audit::chain::{Hash, Log};
 use crate::ids::TenantId;
 
@@ -42,7 +42,7 @@ fn payload() -> Payload {
         root: sha256(b"root"),
         at: "2026-10-23T12:35:00Z".to_owned(),
         prev: sha256(b"prev"),
-        alg: ED25519_ALG,
+        alg: SignatureScheme::Ed25519.byte(),
         key_id: [0x33; 16],
         legacy_max_seq: 41,
         legacy_count: 20,
@@ -106,7 +106,9 @@ fn a_payload_read_from_its_bytes_is_the_same_payload() {
 #[test]
 fn the_rfc_8032_seed_gives_its_public_key() {
     assert_eq!(
-        Signer::from_seed(&seed()).public_key().to_vec(),
+        Signer::from_seed(SignatureScheme::Ed25519, &seed())
+            .public_key()
+            .to_vec(),
         unhex(RFC_PUBLIC),
         "RFC 8032 test 1 public key"
     );
@@ -114,32 +116,32 @@ fn the_rfc_8032_seed_gives_its_public_key() {
 
 #[test]
 fn the_rfc_8032_signature_verifies() {
-    let public: [u8; 32] = unhex(RFC_PUBLIC).try_into().expect("32 bytes");
+    let public = unhex(RFC_PUBLIC);
     assert!(
-        verify_signature(&public, b"", &unhex(RFC_SIGNATURE)),
+        verify_signature(1, &public, b"", &unhex(RFC_SIGNATURE)),
         "RFC 8032 test 1: the signature of the empty message"
     );
 }
 
 #[test]
 fn a_signed_payload_verifies_with_the_public_key() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let p = payload();
     let signature = signer.sign(&p);
     assert!(
-        verify_signature(&signer.public_key(), &p.to_bytes(), &signature),
+        verify_signature(1, signer.public_key(), &p.to_bytes(), &signature),
         "a payload's signature verifies with its signer's public key"
     );
 }
 
 #[test]
 fn a_key_id_is_the_start_of_a_sha_256_over_the_public_key() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let mut bytes = b"vcon-server/audit-key/1\0".to_vec();
-    bytes.extend_from_slice(&signer.public_key());
+    bytes.extend_from_slice(signer.public_key());
     let expected: [u8; 16] = sha256(&bytes)[..16].try_into().expect("16 bytes");
     assert_eq!(
-        key_id(&signer.public_key()),
+        key_id(signer.public_key()),
         expected,
         "key_id of a public key"
     );
@@ -242,14 +244,14 @@ fn a_time_that_is_not_utf_8_is_refused() {
 
 #[test]
 fn a_signature_of_a_changed_payload_does_not_verify() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let p = payload();
     let signature = signer.sign(&p);
     let mut bytes = p.to_bytes();
     for i in [0, bytes.len() / 2, bytes.len() - 1] {
         bytes[i] ^= 1;
         assert!(
-            !verify_signature(&signer.public_key(), &bytes, &signature),
+            !verify_signature(1, signer.public_key(), &bytes, &signature),
             "one bit flipped at byte {i}"
         );
         bytes[i] ^= 1;
@@ -259,10 +261,11 @@ fn a_signature_of_a_changed_payload_does_not_verify() {
 #[test]
 fn a_signature_by_another_key_does_not_verify() {
     let p = payload();
-    let signature = Signer::from_seed(&[7; 32]).sign(&p);
+    let signature = Signer::from_seed(SignatureScheme::Ed25519, &[7; 32]).sign(&p);
     assert!(
         !verify_signature(
-            &Signer::from_seed(&seed()).public_key(),
+            1,
+            Signer::from_seed(SignatureScheme::Ed25519, &seed()).public_key(),
             &p.to_bytes(),
             &signature
         ),
@@ -272,12 +275,12 @@ fn a_signature_by_another_key_does_not_verify() {
 
 #[test]
 fn a_changed_signature_does_not_verify() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let p = payload();
     let mut signature = signer.sign(&p);
     signature[10] ^= 0x80;
     assert!(
-        !verify_signature(&signer.public_key(), &p.to_bytes(), &signature),
+        !verify_signature(1, signer.public_key(), &p.to_bytes(), &signature),
         "one bit of the signature flipped"
     );
 }
@@ -373,14 +376,14 @@ fn a_change_of_any_field_changes_the_hash() {
 
 #[test]
 fn a_signature_of_the_wrong_length_does_not_verify() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let p = payload();
     let signature = signer.sign(&p);
     for len in [0, 63, 65] {
         let mut wrong = signature.to_vec();
         wrong.resize(len, 0);
         assert!(
-            !verify_signature(&signer.public_key(), &p.to_bytes(), &wrong),
+            !verify_signature(1, signer.public_key(), &p.to_bytes(), &wrong),
             "a signature of {len} bytes"
         );
     }
@@ -388,15 +391,15 @@ fn a_signature_of_the_wrong_length_does_not_verify() {
 
 #[test]
 fn the_same_payload_signs_to_the_same_signature() {
-    let signer = Signer::from_seed(&seed());
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &seed());
     let p = payload();
     let first = signer.sign(&p);
     assert_eq!(
-        signer.sign(&p).to_vec(),
-        first.to_vec(),
+        signer.sign(&p),
+        first,
         "Ed25519 signatures are deterministic"
     );
-    assert_ne!(first.to_vec(), vec![0; 64], "and not empty");
+    assert_ne!(first, vec![0; 64], "and not empty");
 }
 
 #[test]
@@ -416,7 +419,7 @@ fn the_largest_values_and_an_empty_time_read_back() {
 
 #[test]
 fn a_signer_shows_its_key_id_and_not_its_seed() {
-    let shown = format!("{:?}", Signer::from_seed(&seed()));
+    let shown = format!("{:?}", Signer::from_seed(SignatureScheme::Ed25519, &seed()));
     assert!(
         !shown.contains(RFC_SEED),
         "the seed is not in the Debug text: {shown}"
@@ -439,4 +442,41 @@ fn a_time_of_another_byte_length_moves_the_fields_after_it() {
         read.legacy_digest, short.legacy_digest,
         "and the last field too"
     );
+}
+
+/// ML-DSA signs the same payload form; a key verifies under its own `alg`
+/// byte alone, and the bytes are what the log holds for good.
+#[test]
+fn each_scheme_has_its_own_byte_and_name_and_signs_a_payload() {
+    let pinned = [
+        (SignatureScheme::Ed25519, 1, "ed25519"),
+        (SignatureScheme::MlDsa44, 2, "ML-DSA-44"),
+        (SignatureScheme::MlDsa65, 3, "ML-DSA-65"),
+        (SignatureScheme::MlDsa87, 4, "ML-DSA-87"),
+    ];
+    assert_eq!(pinned.map(|p| p.0), SignatureScheme::ALL, "every scheme");
+    for (scheme, byte, name) in pinned {
+        assert_eq!((scheme.byte(), scheme.name()), (byte, name), "{scheme:?}");
+        assert_eq!(SignatureScheme::named(name), Some(scheme), "{name}");
+        let signer = Signer::from_seed(scheme, &seed());
+        let p = Payload {
+            alg: byte,
+            key_id: signer.key_id(),
+            ..payload()
+        };
+        let signature = signer.sign(&p);
+        for alg in 0..=5 {
+            assert_eq!(
+                verify_signature(alg, signer.public_key(), &p.to_bytes(), &signature),
+                alg == byte,
+                "{name} under alg {alg}"
+            );
+        }
+        assert_eq!(
+            SignatureScheme::of_public(signer.public_key()),
+            Some(scheme),
+            "the key's length says it"
+        );
+    }
+    assert_eq!(SignatureScheme::of_public(&[0; 33]), None, "no key");
 }

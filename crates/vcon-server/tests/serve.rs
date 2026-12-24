@@ -2206,7 +2206,12 @@ fn put_the_catalog_back(s: &Setup) {
                 status: NO_ANSWER,
             })
             .expect("recorded");
-        let tick = tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+        let tick = tenants.checkpoint_tick(
+            Duration::from_secs(120),
+            vcon_server::audit::checkpoint::SignatureScheme::Ed25519,
+            None,
+            &|| false,
+        );
         assert!(tick.line.is_some(), "a server checkpoint is made");
     };
     let dir = s.data.join("tenants").join(s.tenant.to_string());

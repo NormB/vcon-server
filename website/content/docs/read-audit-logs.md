@@ -347,7 +347,7 @@ exit 1
 `seq` that record's `seq` when the log holds one there. A `clock-back`
 warning names a record whose time is more than five minutes before the one
 before it, as two servers' clocks can be; it does not break the log.
-`--trusted-key <hex>`, the `public` of a key line, may be given more than
+`--trusted-key <hex>`, the `public` of a key line, of Ed25519 or ML-DSA, may be given more than
 once: then a checkpoint signed by any other key breaks the log.
 
 ## When a step fails

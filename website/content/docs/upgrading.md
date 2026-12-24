@@ -16,7 +16,7 @@ nothing: on data of an older schema it names the version and `migrate`,
 and changes no file. An older binary refuses a catalog with
 a newer schema version than its own. From 0.4.20, a tenant catalog's
 version is named in `check`, in the refused start and in a command on the
-tenant, for example `its catalog cannot be opened: schema version 17 is not
+tenant, for example `its catalog cannot be opened: schema version 18 is not
 one this build knows`; 0.4.19 and earlier print `Io` there. So the way back
 from an upgrade is the copy of the data directory taken just before it.
 
@@ -1854,7 +1854,7 @@ CI runs this page with the objects in the data directory only.
   a secret file that other users may read, that its group may change, or
   that another user owns stops the server; see
   [from 0.4.0 to 0.4.1](#from-0-4-0-to-0-4-1-the-secret-file-rule).
-- **The old binary stops with `schema version 17 is not one this build knows`,
+- **The old binary stops with `schema version 18 is not one this build knows`,
   or the same with a lower number:** a newer binary has opened the data
   directory, and the number is the schema version it wrote. The old one
   reads only the copy taken before the upgrade; see

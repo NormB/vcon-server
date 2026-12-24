@@ -35,8 +35,8 @@ The rule covers 0.4.0 and later. Release 0.3.0 and earlier are not tested.
 
 | Format | What it is | Version | Where |
 |---|---|---|---|
-| `catalog` | The SQLite catalogs, encrypted with SQLCipher: `server.sqlite` (tenants, their limits, keys, users, sessions and its audit log) and each tenant's `catalog.sqlite` (its vCons, versions, tombstones, storage counter, consent records, renewal times and audit log). The version is SQLite's `user_version`. | 17 | the data directory |
-| `postgres` | The schema of the [PostgreSQL catalog](@/docs/postgres-catalog.md), a preview, in place of the catalogs above. | 22 | the database |
+| `catalog` | The SQLite catalogs, encrypted with SQLCipher: `server.sqlite` (tenants, their limits, keys, users, sessions and its audit log) and each tenant's `catalog.sqlite` (its vCons, versions, tombstones, storage counter, consent records, renewal times and audit log). The version is SQLite's `user_version`. | 18 | the data directory |
+| `postgres` | The schema of the [PostgreSQL catalog](@/docs/postgres-catalog.md), a preview, in place of the catalogs above. | 23 | the database |
 | `envelope` | The first byte of every sealed blob (an object, a wrapped key, and in PostgreSQL a sealed column): AES-256-GCM with a 12-byte nonce and a 16-byte tag. | 1 | objects and catalogs |
 | `key-wrap` | The first byte of a key that a key backend other than the master key file wrapped: the backend's kind, the reference of its key, and the backend's ciphertext. Written since 0.6.2, when the root key moves to OpenBao or Vault: the root key's in `registry.key`, and each tenant's key-encryption key's in `server.sqlite`. The kind and the reference (the mount and the key's name) are in clear; see [security](@/docs/security.md#registry-key-and-a-backup-that-holds-it). | 1 | `registry.key` and `server.sqlite` in the data directory |
 | `parquet-storage` | The `format` of each manifest of [Parquet storage](@/docs/parquet-storage.md) in a bucket. | vcon-server.parquet-storage/1 | the bucket |

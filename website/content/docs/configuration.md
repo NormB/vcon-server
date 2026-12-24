@@ -87,12 +87,14 @@ allowed a group to write them. To check a host before an upgrade, see
 | `key_wrap.vault-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
+| `audit.signature_algorithm` | What the audit checkpoints are signed with, from 0.7.0: `ed25519`, or the post-quantum `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`; see [the signature of a checkpoint](@/docs/audit-logs.md#the-signature-of-a-checkpoint) | `ed25519` |
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
 | `backup.recipients` | The public keys every backup is sealed to, 16 at most, each as `{ file = "<absolute path>", id = "<96 hex digits>" }`: only the holder of one of their private keys can open a backup. The id is the one `backup keygen` printed, and a file with another key is refused. Needs `backup.signing_key` | none |
 | `backup.single_recipient` | Whether one recipient is enough. With one, a lost private key loses every backup | `false` |
 | `backup.signing_key` | The file of the private key that signs sealed backups, outside `data_dir`. An absolute path; a path inside `data_dir` is refused | none |
 | `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed. From 1.0 on, a plain copy is refused unless `false` is written here ([announced](@/docs/stability.md#changes-announced)) | `false` |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
+| `signatures.algorithms` | The signature algorithms that count, from 0.7.0: any of `RS256`, `ES256`, `ES384`, `EdDSA`, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`. A trusted key for another one refuses the start. Needs `signatures.trusted_keys` | all of them |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
 | `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |
 | `url_fetch.max_bytes` | The largest file fetched; a larger one is not read past that size | `67108864` (64 MiB) |
@@ -632,7 +634,9 @@ key signed with [`bad-signature`](@/problems/bad-signature.md) (422).
 
 `signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `RSA`
 keys of 2048 to 8192 bits, `EC` keys on `P-256` or `P-384`, and `OKP` keys
-on `Ed25519`, used with `RS256`, `ES256`, `ES384` and `EdDSA`. `RS256` is
+on `Ed25519`, used with `RS256`, `ES256`, `ES384` and `EdDSA`; and, from
+0.7.0, `AKP` keys, used with `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` (see
+[post-quantum signatures](#post-quantum-signatures)). `RS256` is
 the algorithm the vCon core draft recommends. A vCon verifies when one of
 its signatures names an algorithm and a `kid` that a trusted key has, or no
 `kid` and an algorithm that a trusted key has, and the signature is that
@@ -674,6 +678,43 @@ An encrypted vCon holds its signature where the server cannot see it. With
 [`encrypted-refused`](@/problems/encrypted-refused.md) (422), unless its
 tenant's setting `encrypted_vcons` is `accept`; see
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
+### Post-quantum signatures
+
+From release 0.7.0 a signed vCon may be signed with ML-DSA, the signature of
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) that is made to resist
+a quantum computer. Its names in a JWS and its keys in a JWK Set are those of
+[RFC 9964](https://www.rfc-editor.org/rfc/rfc9964): a key has `kty` `AKP`,
+its `alg` (`ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`), which is required, and
+its public key in `pub`.
+
+To accept post-quantum signatures alone:
+
+```text
+[signatures]
+trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+algorithms = ["ML-DSA-65", "ML-DSA-87"]
+require = true
+```
+
+- `algorithms` says which signatures count, whoever made them. One by
+  another algorithm never verifies, and the refusal says that its algorithm
+  is not allowed; there is no fallback to it. Without `require` such a vCon
+  is stored all the same, recorded as `unverified`.
+- A trusted key for an algorithm that is not allowed refuses the start, since
+  it could never verify anything.
+- A vCon can carry two signatures, one with `RS256` and one with ML-DSA. A
+  reader that does not know ML-DSA checks the first.
+- The vCon core draft says that `alg` SHOULD be `RS256`, so a vCon without
+  such a signature is stored with the warning `6.2.2-should-rs256`.
+
+The answer to a store of a signed vCon names the algorithm in the header
+`Vcon-Signature`, for example `ML-DSA-65;check=verified`, as the log and
+the [audit record](@/docs/audit-log-records.md) do.
+
+The encryption of vCons stays classical: no standard says how a JWE carries
+ML-KEM. The IETF's draft for it covers COSE alone since July 2026, and this
+server makes no format of its own.
 
 ## Files at a url
 

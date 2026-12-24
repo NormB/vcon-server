@@ -3166,7 +3166,12 @@ mod tests {
                     status: crate::audit::NO_ANSWER,
                 })
                 .expect("recorded");
-            tenants.checkpoint_tick(std::time::Duration::from_secs(120), None, &|| false);
+            tenants.checkpoint_tick(
+                std::time::Duration::from_secs(120),
+                crate::audit::checkpoint::SignatureScheme::Ed25519,
+                None,
+                &|| false,
+            );
         }
 
         /// The catalog files of tenant `id`, by path, read now.
@@ -4732,7 +4737,8 @@ mod tests {
                 why: "line 2 is not a JSON object".to_owned(),
             },
             CommandError::AuditVerify(
-                "--trusted-key xyz is not a public key: 64 lowercase hex digits".to_owned(),
+                "--trusted-key xyz is not a public key: the lowercase hex digits of an Ed25519 or an \
+                 ML-DSA key".to_owned(),
             ),
         ];
         let user = [

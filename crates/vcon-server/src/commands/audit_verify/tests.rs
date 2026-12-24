@@ -131,7 +131,12 @@ fn deployment() -> Deployment {
 }
 
 fn tick(tenants: &Tenants) {
-    let report = tenants.checkpoint_tick(CLOSE_AFTER, None, &|| false);
+    let report = tenants.checkpoint_tick(
+        CLOSE_AFTER,
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| false,
+    );
     assert_eq!(report.failed, 0, "every log checkpointed: {report:?}");
 }
 

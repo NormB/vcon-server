@@ -31,18 +31,26 @@ CREATE TABLE audit_chain (
     legacy_max_seq INTEGER NOT NULL,
     legacy_count INTEGER NOT NULL
 );
-CREATE TABLE audit_checkpoint (
+"
+    };
+}
+
+/// The tables of a log's checkpoints and of the keys that sign them, as
+/// every catalog declares them.
+macro_rules! signed_text {
+    () => {
+        "CREATE TABLE audit_checkpoint (
     n INTEGER PRIMARY KEY NOT NULL CHECK (n > 0),
     frontier BLOB NOT NULL,
     payload BLOB NOT NULL,
-    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    signature BLOB NOT NULL CHECK (length(signature) IN (64, 2420, 3309, 4627)),
     key_id BLOB NOT NULL CHECK (length(key_id) = 16),
     at TEXT NOT NULL
 );
 CREATE TABLE audit_signing_key (
     ordinal INTEGER PRIMARY KEY NOT NULL CHECK (ordinal >= 0),
     key_id BLOB NOT NULL UNIQUE CHECK (length(key_id) = 16),
-    public BLOB NOT NULL CHECK (length(public) = 32),
+    public BLOB NOT NULL CHECK (length(public) IN (32, 1312, 1952, 2592)),
     seed BLOB NOT NULL CHECK (length(seed) = 32)
 );
 "
@@ -78,7 +86,8 @@ CREATE TABLE audit (
 , counted INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)), n INTEGER, leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32)), closes INTEGER, purpose TEXT, signer_kid TEXT, signer_alg TEXT, signer_check TEXT CHECK (signer_check IN ('verified', 'unverified')), fingerprint TEXT);
 CREATE INDEX audit_counted ON audit (actor, action, status, at);
 ",
-    tree_text!()
+    tree_text!(),
+    signed_text!()
 );
 
 /// Brings an audit log of catalog schema version 5 to 12 (one older than
@@ -91,7 +100,8 @@ pub(crate) const TREE_COLUMNS: &str = concat!(
 ALTER TABLE audit ADD COLUMN leaf BLOB CHECK ((n IS NULL) = (leaf IS NULL) AND (leaf IS NULL OR length(leaf) = 32));
 ALTER TABLE audit ADD COLUMN closes INTEGER;
 ",
-    tree_text!()
+    tree_text!(),
+    signed_text!()
 );
 
 /// Brings an audit log of catalog schema version 5 to 15 (one older than
@@ -110,6 +120,24 @@ ALTER TABLE audit ADD COLUMN signer_check TEXT CHECK (signer_check IN ('verified
 /// the column of a record's fingerprint, NULL for every record there is.
 /// No record is changed, and none is hashed again.
 pub(crate) const FINGERPRINT_COLUMN: &str = "ALTER TABLE audit ADD COLUMN fingerprint TEXT;";
+
+/// Brings an audit log of catalog schema version 13 to 17 to version 18: the
+/// tables of its checkpoints and signing keys made again, where a signature
+/// and a public key are of any [`checkpoint::SignatureScheme`], with every
+/// row as it was. An older log got them with its tree.
+pub(crate) const SIGNATURES: &str = concat!(
+    "ALTER TABLE audit_checkpoint RENAME TO audit_checkpoint_17;
+ALTER TABLE audit_signing_key RENAME TO audit_signing_key_17;
+",
+    signed_text!(),
+    "INSERT INTO audit_checkpoint (n, frontier, payload, signature, key_id, at)
+SELECT n, frontier, payload, signature, key_id, at FROM audit_checkpoint_17;
+INSERT INTO audit_signing_key (ordinal, key_id, public, seed)
+SELECT ordinal, key_id, public, seed FROM audit_signing_key_17;
+DROP TABLE audit_checkpoint_17;
+DROP TABLE audit_signing_key_17;
+"
+);
 
 /// Brings an audit log from catalog schema version 9 or earlier (5 to 9:
 /// a log made before 5 is made again from [`SCHEMA`], column included) to

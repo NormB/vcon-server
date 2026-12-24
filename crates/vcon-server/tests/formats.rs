@@ -1707,7 +1707,9 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
     // (its step, version 14's consent column, is for a catalog that has a
     // vcon table, which a registry has none of), so a table of that name
     // with a consent column, planted in the registry, is in its way; one at
-    // 16 gains the audit log's fingerprint.
+    // 16 gains the audit log's fingerprint; one at 17 has its tables of the
+    // checkpoints made again, the old ones first renamed, so a table of that
+    // name is in its way.
     let column = |table: &str, column: &str| {
         (
             format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER;"),
@@ -1726,6 +1728,12 @@ fn a_failed_migration_leaves_the_releases_version_whole(release: &str) {
             "CREATE TABLE tenant_limit (x INTEGER);".to_owned(),
             "DROP TABLE tenant_limit;".to_owned(),
             "tenant_limit".to_owned(),
+        )
+    } else if old >= 17 {
+        (
+            "CREATE TABLE audit_checkpoint_17 (x INTEGER);".to_owned(),
+            "DROP TABLE audit_checkpoint_17;".to_owned(),
+            "audit_checkpoint_17".to_owned(),
         )
     } else if old >= 16 {
         column("audit", "fingerprint")
@@ -2030,15 +2038,15 @@ release!(release_0_4_22, "0.4.22", older);
 release!(release_0_4_23, "0.4.23", older);
 release!(release_0_4_24, "0.4.24", older);
 release!(release_0_4_25, "0.4.25", older);
-release!(release_0_4_26, "0.4.26");
-release!(release_0_4_27, "0.4.27");
-release!(release_0_5_0, "0.5.0");
-release!(release_0_6_0, "0.6.0");
-release!(release_0_6_1, "0.6.1");
-release!(release_0_6_2, "0.6.2");
-release!(release_0_6_3, "0.6.3");
-release!(release_0_6_4, "0.6.4");
-release!(release_0_6_5, "0.6.5");
+release!(release_0_4_26, "0.4.26", older);
+release!(release_0_4_27, "0.4.27", older);
+release!(release_0_5_0, "0.5.0", older);
+release!(release_0_6_0, "0.6.0", older);
+release!(release_0_6_1, "0.6.1", older);
+release!(release_0_6_2, "0.6.2", older);
+release!(release_0_6_3, "0.6.3", older);
+release!(release_0_6_4, "0.6.4", older);
+release!(release_0_6_5, "0.6.5", older);
 // release_list.py: end
 
 #[test]
@@ -2303,11 +2311,17 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "fingerprint", 22),
 ];
 
+/// The first check each migration that makes no table and adds no column
+/// changes, with the version of that migration and the check's table.
+const CHANGED_CHECKS: &[(i64, &str, &str)] =
+    &[(23, "audit_checkpoint", "audit_checkpoint_signature_check")];
+
 /// What a test puts in the way of the migration to `build_schema` so that
 /// it fails, and what takes it away again, as two statements: a table of
 /// the name of the first table that migration makes, or else a column of
-/// the name of the first column it adds. None when no migration of
-/// [`LATER_TABLES`] or [`ADDED_COLUMNS`] is at `build_schema`.
+/// the name of the first column it adds, or else another name for the first
+/// check it changes. None when no migration of [`LATER_TABLES`],
+/// [`ADDED_COLUMNS`] or [`CHANGED_CHECKS`] is at `build_schema`.
 fn last_migration_plant(build_schema: i64) -> Option<(String, String)> {
     let table = LATER_TABLES
         .iter()
@@ -2319,7 +2333,13 @@ fn last_migration_plant(build_schema: i64) -> Option<(String, String)> {
             .find(|(_, _, version)| *version == build_schema)
             .map(|(table, column, _)| column_plant(table, column))
     };
-    table.or_else(column).flatten()
+    let check = || {
+        CHANGED_CHECKS
+            .iter()
+            .find(|(version, _, _)| *version == build_schema)
+            .map(|(_, table, check)| check_plant(table, check))
+    };
+    table.or_else(column).or_else(check).flatten()
 }
 
 #[test]
@@ -2419,12 +2439,24 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
     ))
 }
 
+/// The statements `last_migration_plant` gives for a check.
+fn check_plant(table: &str, check: &str) -> Option<(String, String)> {
+    let rename =
+        |from: &str, to: &str| format!("ALTER TABLE vcon.{table} RENAME CONSTRAINT {from} TO {to}");
+    Some((rename(check, "planted"), rename("planted", check)))
+}
+
 #[test]
-fn the_build_s_last_migration_adds_a_column_a_planted_one_breaks() {
+fn the_build_s_last_migration_changes_a_check_a_renamed_one_breaks() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
+        check_plant("audit_checkpoint", "audit_checkpoint_signature_check"),
+        "the first check of the build's last migration, version 23"
+    );
+    assert_eq!(
+        last_migration_plant(22),
         column_plant("audit", "fingerprint"),
-        "the column of the build's last migration, version 22, which makes no table"
+        "version 22's first column, which makes no table"
     );
     assert_eq!(
         last_migration_plant(21),
@@ -2496,11 +2528,12 @@ fn the_later_migrations_are_in_order_and_end_at_the_build_s_schema() {
         .iter()
         .map(|(version, _)| *version)
         .chain(ADDED_COLUMNS.iter().map(|(_, _, version)| *version))
+        .chain(CHANGED_CHECKS.iter().map(|(version, _, _)| *version))
         .max();
     assert_eq!(
         newest,
         Some(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
-        "a new migration's table or column is added to one of the lists"
+        "a new migration's table, column or check is added to one of the lists"
     );
 }
 
@@ -4256,7 +4289,7 @@ mod live {
         // before it are kept and the database is whole at the version
         // before the build's.
         let (plant, unplant) = super::last_migration_plant(build).unwrap_or_else(|| {
-            panic!("schema {build}'s migration makes a table or adds a column (LATER_TABLES, ADDED_COLUMNS)")
+            panic!("schema {build}'s migration makes a table, adds a column or changes a check (LATER_TABLES, ADDED_COLUMNS, CHANGED_CHECKS)")
         });
         r.db.as_owner(&plant);
         let out = r.migrate();

@@ -1850,9 +1850,10 @@ impl RegistryTx for PgRegistryTx<'_> {
 
     fn server_signer(
         &mut self,
+        scheme: crate::audit::checkpoint::SignatureScheme,
         now: OffsetDateTime,
     ) -> Result<crate::audit::checkpoint::Signer, AuditError> {
-        self.0.tree_signer(now)
+        self.0.tree_signer(scheme, now)
     }
 
     fn commit(self: Box<Self>) -> Result<(), CommitError> {

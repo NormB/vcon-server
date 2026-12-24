@@ -102,8 +102,8 @@ The other pages link here for these and do not repeat them.
   version 14, one that release 0.4.18 migrated is at version 15, one that
   release 0.4.19 migrated is at version 16, one that releases 0.4.20 to
   0.4.22 migrated is at version 18, one that releases 0.4.23 to 0.4.25
-  migrated is at version 21, and releases 0.4.26 to 0.6.5 and this one use
-  version 22 (see
+  migrated is at version 21, one that releases 0.4.26 to 0.6.5
+  migrated is at version 22, and `main` uses version 23 (see
   [after an upgrade from 0.4.5](#after-an-upgrade-from-0-4-5)).
 - **The data directory stays.** It holds the two lock files of
   [the commands](#commands-beside-a-server-and-alone) and nothing else.
@@ -523,8 +523,9 @@ Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
-Release 0.6.6 makes version 22, as each release from 0.4.26 does, so a
-database that a release before 0.4.26 migrated needs the command once
+Releases 0.4.26 to 0.6.5 make version 22, and
+this release makes version 23, so a
+database that any earlier release migrated needs the command once
 more, with the new binary and before any server starts:
 
 <!-- docs-test: skip the run starts from a new database, which the step above brought to this build's version -->
@@ -533,14 +534,14 @@ sudo -u vcon vcon-server migrate --config /etc/vcon-server/vcon-migrate.toml
 ```
 
 ```text
-{"from":6,"message":"schema version 6 to schema version 22","migrated":true,"to":22}
+{"from":6,"message":"schema version 6 to schema version 23","migrated":true,"to":23}
 ```
 
 From version 13 the line says `"from":13`, from version 14 `"from":14`,
 from version 15 `"from":15`, from version 16 `"from":16`, from version 18
-`"from":18`, and from version 21 `"from":21`. Until then a server stops
+`"from":18`, from version 21 `"from":21`, and from version 22 `"from":22`. Until then a server stops
 with
-`the database schema is version 6, older than this binary's 22: run vcon-server migrate`.
+`the database schema is version 6, older than this binary's 23: run vcon-server migrate`.
 
 ### Schema versions
 
@@ -784,7 +785,7 @@ Version 18 also makes the tables of the signed checkpoints.
 `audit_checkpoint` (by tenant, under the tenant's policy) and
 `admin_audit_checkpoint` hold each checkpoint of a log: the records it
 covers, the roots of the tree it folds the next records onto, its
-payload, its Ed25519 signature, the id of the key that signed it, and its
+payload, its signature, the id of the key that signed it, and its
 time. `audit_signing_key` and `admin_audit_signing_key` hold each log's
 signing keys by ordinal: the key id, the public key, and the key's seed
 sealed under the tenant's catalog key (the registry's for the admin
@@ -837,6 +838,12 @@ is, so the migration reads, hashes and rewrites no row. The trigger of
 version 18 covers the column as it is, and `vcon_app` reads and inserts
 it as it does the others. A record with a fingerprint is a leaf of a
 third form.
+
+Version 23 lets a signature of a checkpoint and the public key of a signing
+key be as long as those of ML-DSA, which
+[`audit.signature_algorithm`](@/docs/audit-logs.md#the-signature-of-a-checkpoint)
+chooses. It changes the constraints of the five tables that hold them, reads
+each of those tables once, and rewrites no row.
 
 The audit key does not rotate with the tenant key: a rotation seals the
 same audit key under the new catalog key and changes no audit record.
@@ -1495,8 +1502,8 @@ primary in `hosts`; a standby before it is passed over.
 
 ```text
 vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database has no vCon schema: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 22: run vcon-server migrate
-vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 23, this binary 22): upgrade this server
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is version 6, older than this binary's 23: run vcon-server migrate
+vcon-server: the storage cannot be used: catalog.postgres: no server could be used: db1.example.com:5432: the database schema is newer than this binary (version 24, this binary 23): upgrade this server
 ```
 
 Run `vcon-server migrate` with `vcon_migrate`'s configuration, or upgrade
@@ -1577,7 +1584,7 @@ the servers' lock for itself, and a server of a later release, which
 shares that lock with the other servers, is refused with the first
 message. In practice the version is checked first: that database is at
 schema version 14, so a server of this release is refused with
-`the database schema is version 14, older than this binary's 22: run vcon-server migrate`,
+`the database schema is version 14, older than this binary's 23: run vcon-server migrate`,
 and `migrate` is refused with the fourth message while the earlier
 server runs. Stop every server of the earlier release,
 run `migrate`, and start the servers of this release. An earlier

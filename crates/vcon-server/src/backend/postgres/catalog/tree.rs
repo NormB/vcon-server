@@ -16,7 +16,7 @@ use tokio_postgres::types::Type;
 
 use super::{Param, PgTx, audit_failed, io};
 use crate::audit::chain::{self, Frontier, Hash};
-use crate::audit::checkpoint::Signer;
+use crate::audit::checkpoint::{SignatureScheme, Signer};
 use crate::audit::lines::{self, Line};
 use crate::audit::server::{StoredServer, covered_bytes, covered_from};
 use crate::audit::tree::{self, Job, Open, Outcome, PublicKey, Stored, StoredKey, TreeTx};
@@ -205,7 +205,7 @@ impl PgTx<'_> {
             Ok(PublicKey {
                 ordinal: u32::try_from(get::<i32>(row, 0)?).map_err(|_| wrong("an ordinal"))?,
                 key_id: fixed(get(row, 1)?)?,
-                public: fixed(get(row, 2)?)?,
+                public: get(row, 2)?,
             })
         })
         .collect()
@@ -251,17 +251,19 @@ impl PgTx<'_> {
     }
 
     /// The registry's signer: the admin log's newest key, or a new one
-    /// stored with its `checkpoint_key` record at `now`.
+    /// stored with its `checkpoint_key` record at `now`, of `scheme`.
     pub(in crate::backend::postgres) fn tree_signer(
         &self,
+        scheme: SignatureScheme,
         now: OffsetDateTime,
     ) -> Result<Signer, AuditError> {
         let key = tree::key_or_new(
             &mut PgTree(self),
+            scheme,
             &audit::rfc3339(now),
             &mut tree::random_seed,
         )?;
-        Ok(Signer::from_seed(&key.seed))
+        Ok(Signer::from_seed(scheme, &key.seed))
     }
 
     /// The installation's id, if it has one yet (the registry's).
@@ -536,7 +538,7 @@ impl TreeTx for PgTree<'_, '_> {
         Ok(Some(StoredKey {
             ordinal: u32::try_from(get::<i32>(row, 0)?).map_err(|_| wrong("an ordinal"))?,
             key_id: fixed(key_id)?,
-            public: fixed(get(row, 2)?)?,
+            public: get(row, 2)?,
             seed: fixed(seed)?,
         }))
     }

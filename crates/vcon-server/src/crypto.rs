@@ -26,16 +26,16 @@
 //! fn seal(key: &[u8], ad: &[u8], in_out: &mut [u8]) -> ([u8; NONCE_LEN], [u8; TAG_LEN]);
 //! fn open(key: &[u8], nonce: &[u8; NONCE_LEN], ad: &[u8], in_out: &mut [u8])
 //!     -> Result<usize, Refused>;
-//! struct Ed25519Key;             // Send, Sync, erased when dropped
-//! Ed25519Key::from_seed(seed: &[u8; 32]) -> Ed25519Key;
-//! Ed25519Key::public(&self) -> [u8; 32];
-//! Ed25519Key::sign(&self, message: &[u8]) -> [u8; 64];
+//! struct SigningKey;             // Send, Sync, erased when dropped
+//! SigningKey::from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> SigningKey;
+//! SigningKey::public(&self) -> &[u8];
+//! SigningKey::sign(&self, message: &[u8]) -> Vec<u8>;
 //! struct P256Key;                // Of `cert create`
 //! P256Key::generate() -> P256Key;
 //! P256Key::public(&self) -> &[u8];              // The uncompressed point
 //! P256Key::sign(&self, message: &[u8]) -> Vec<u8>;  // ECDSA with SHA-256, DER
 //! P256Key::pkcs8(&self) -> Zeroizing<Vec<u8>>;
-//! fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool;
+//! fn verify(scheme: SignatureScheme, public: &[u8], message: &[u8], signature: &[u8]) -> bool;
 //! mod tls;                       // cipher_suite, kx_group, default_provider
 //! ```
 //!
@@ -73,7 +73,7 @@ mod backend;
 mod backend;
 
 pub(crate) use backend::{
-    Ed25519Key, P256Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls,
+    P256Key, Sha256, SigningKey, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls,
     verify,
 };
 
@@ -147,21 +147,50 @@ pub(crate) const TAG_LEN: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Refused;
 
-/// A public key and the one algorithm it verifies with. Its numbers were
-/// checked by `signature.rs`, by rules of ours, where libraries differ.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum PublicKey<'a> {
-    /// RSASSA-PKCS1-v1_5 with SHA-256, a modulus of 2048 to 8192 bits: the
-    /// modulus and the exponent, big-endian with no leading zero.
-    Rs256 { n: &'a [u8], e: &'a [u8] },
-    /// ECDSA on P-256 with SHA-256, the signature as r and s: the
-    /// uncompressed point.
-    Es256(&'a [u8]),
-    /// ECDSA on P-384 with SHA-384, the signature as r and s: the
-    /// uncompressed point.
-    Es384(&'a [u8]),
-    /// Ed25519: the 32 bytes of the key.
-    Ed25519(&'a [u8]),
+/// A signature scheme of the audit log's checkpoints. Every private key is
+/// a seed of 32 bytes, and no two schemes have public keys of one length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureScheme {
+    /// Ed25519 (RFC 8032).
+    Ed25519,
+    /// ML-DSA-44 (FIPS 204), as the next two with an empty context.
+    MlDsa44,
+    /// ML-DSA-65 (FIPS 204).
+    MlDsa65,
+    /// ML-DSA-87 (FIPS 204).
+    MlDsa87,
+}
+
+impl SignatureScheme {
+    /// Every scheme.
+    pub const ALL: [SignatureScheme; 4] = [
+        SignatureScheme::Ed25519,
+        SignatureScheme::MlDsa44,
+        SignatureScheme::MlDsa65,
+        SignatureScheme::MlDsa87,
+    ];
+
+    /// The bytes of a public key.
+    #[must_use]
+    pub const fn public_len(self) -> usize {
+        match self {
+            SignatureScheme::Ed25519 => 32,
+            SignatureScheme::MlDsa44 => 1312,
+            SignatureScheme::MlDsa65 => 1952,
+            SignatureScheme::MlDsa87 => 2592,
+        }
+    }
+
+    /// The bytes of a signature.
+    #[must_use]
+    pub const fn signature_len(self) -> usize {
+        match self {
+            SignatureScheme::Ed25519 => 64,
+            SignatureScheme::MlDsa44 => 2420,
+            SignatureScheme::MlDsa65 => 3309,
+            SignatureScheme::MlDsa87 => 4627,
+        }
+    }
 }
 
 /// `N` random bytes.

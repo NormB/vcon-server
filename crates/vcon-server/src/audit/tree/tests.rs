@@ -14,7 +14,7 @@ use time::macros::datetime;
 
 use super::{CLOSE_LIMIT, Newest, Open, Outcome, Plan, Stored, StoredKey, TreeTx, checkpoint};
 use crate::audit::chain::{self, Hash, Log, legacy_digest};
-use crate::audit::checkpoint::{Payload, Signer};
+use crate::audit::checkpoint::{Payload, SignatureScheme, Signer};
 use crate::audit::lines::{self, Line};
 use crate::audit::verify::{Input, Key, Report, Signed, verify};
 use crate::audit::{AuditError, rfc3339};
@@ -280,6 +280,7 @@ fn plan(now: OffsetDateTime) -> Plan {
         close_after: Duration::from_secs(120),
         close_limit: CLOSE_LIMIT,
         open_from: 0,
+        scheme: SignatureScheme::Ed25519,
     }
 }
 
@@ -324,7 +325,7 @@ fn verified(fake: &Fake) -> Report {
         .iter()
         .map(|k| Key {
             key_id: k.key_id,
-            public: k.public,
+            public: k.public.clone(),
         })
         .collect();
     verify(&Input {
@@ -367,7 +368,7 @@ fn the_first_checkpoint_makes_the_signing_key_and_records_it() {
     assert_eq!(fake.keys.len(), 1, "one key made");
     let key = &fake.keys[0];
     assert_eq!(key.ordinal, 0, "the first key's ordinal");
-    let signer = Signer::from_seed(&key.seed);
+    let signer = Signer::from_seed(SignatureScheme::Ed25519, &key.seed);
     assert_eq!(
         key.public,
         signer.public_key(),
@@ -398,7 +399,12 @@ fn the_checkpoint_is_signed_by_the_logs_key() {
         "the payload names the key"
     );
     assert!(
-        crate::audit::checkpoint::verify_signature(&key.public, &stored.payload, &stored.signature),
+        crate::audit::checkpoint::verify_signature(
+            1,
+            &key.public,
+            &stored.payload,
+            &stored.signature
+        ),
         "the signature verifies with the public key"
     );
 }
@@ -431,11 +437,11 @@ fn the_newest_key_signs() {
     let mut fake = Fake::default();
     fake.plain(START);
     made(&mut fake, START + secs(1));
-    let newer = Signer::from_seed(&[0x99; 32]);
+    let newer = Signer::from_seed(SignatureScheme::Ed25519, &[0x99; 32]);
     fake.keys.push(StoredKey {
         ordinal: 1,
         key_id: newer.key_id(),
-        public: newer.public_key(),
+        public: newer.public_key().to_vec(),
         seed: [0x99; 32],
     });
     fake.plain(START + secs(2));
@@ -915,4 +921,54 @@ fn an_admin_log_is_checkpointed_as_its_own_log() {
         Log::Admin,
         "the payload names the admin log"
     );
+}
+
+/// A log whose checkpoints are to be signed with another scheme gets a new
+/// key, once, and what the old one signed still verifies.
+#[test]
+fn a_change_of_scheme_makes_a_new_key_and_the_whole_log_verifies() {
+    let mut fake = Fake::default();
+    let mut seeds = seeds();
+    let schemes = [
+        SignatureScheme::Ed25519,
+        SignatureScheme::MlDsa65,
+        SignatureScheme::MlDsa65,
+        SignatureScheme::Ed25519,
+    ];
+    for (at, scheme) in (0..).zip(schemes) {
+        fake.plain(START + secs(2 * at));
+        let plan = Plan {
+            scheme,
+            ..plan(START + secs(2 * at + 1))
+        };
+        let outcome = checkpoint(&mut fake, &plan, &mut seeds).expect("a checkpoint");
+        assert!(matches!(outcome, Outcome::Made(_)), "{scheme:?}: made");
+        let last = fake.checkpoints.last().expect("one");
+        assert_eq!(payload(last).alg, scheme.byte(), "it names its scheme");
+        assert_eq!(
+            last.signature.len(),
+            scheme.signature_len(),
+            "and is signed with it"
+        );
+    }
+    let keys: Vec<_> = fake
+        .keys
+        .iter()
+        .map(|key| (key.ordinal, SignatureScheme::of_public(&key.public)))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            (0, Some(SignatureScheme::Ed25519)),
+            (1, Some(SignatureScheme::MlDsa65)),
+            (2, Some(SignatureScheme::Ed25519)),
+        ],
+        "a key for each change"
+    );
+    assert_eq!(
+        fake.of("checkpoint_key").len(),
+        3,
+        "each named by a record of the log"
+    );
+    assert_eq!(verified(&fake).broken, None, "the whole log");
 }

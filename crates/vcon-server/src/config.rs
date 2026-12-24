@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use vcon::verify::Algorithm;
 
 use crate::api::ConnectionLimits;
+use crate::audit::checkpoint::SignatureScheme;
 use crate::retention::Retention;
 use crate::session::Origin;
 
@@ -99,8 +101,8 @@ pub struct Config {
     pub audit: AuditSettings,
     /// The `[backup]` table: whom backups are sealed to and what signs them.
     pub backup: BackupSettings,
-    /// The `[signatures]` table: the keys whose signatures count, and
-    /// whether a signed vCon needs one.
+    /// The `[signatures]` table: the keys and the algorithms whose
+    /// signatures count, and whether a signed vCon needs one.
     pub signatures: SignatureSettings,
     /// The `[url_fetch]` table: where and how much the server fetches of
     /// the files a vCon refers to by `url`, for a tenant whose `url_fetch`
@@ -172,19 +174,24 @@ fn fleet(raw: RawFleet) -> Result<FleetSettings, ConfigError> {
 }
 
 /// The `[signatures]` table: a JWK Set of public keys
-/// (`signatures.trusted_keys`), and whether a signed vCon is refused unless
+/// (`signatures.trusted_keys`), the algorithms they may use
+/// (`signatures.algorithms`), and whether a signed vCon is refused unless
 /// one of them signed it (`signatures.require`, false unless configured).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SignatureSettings {
     /// The file of public keys; none unless configured.
     pub trusted_keys: Option<PathBuf>,
+    /// The algorithms allowed; None, as unless configured, allows every one
+    /// the server checks.
+    pub algorithms: Option<Vec<Algorithm>>,
     /// Whether a signed vCon must verify with one of those keys.
     pub require: bool,
 }
 
-/// The `[signatures]` table, checked. The key file is an absolute path, and
-/// `require` needs keys to check against.
+/// The `[signatures]` table, checked. The key file is an absolute path,
+/// `require` and `algorithms` need keys to check against, and each
+/// algorithm is one the server checks.
 fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
     if let Some(file) = &raw.trusted_keys
         && !file.is_absolute()
@@ -201,8 +208,17 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
                 .to_owned(),
         ));
     }
+    let algorithms = raw.algorithms.map(signature_algorithms).transpose()?;
+    if algorithms.is_some() && raw.trusted_keys.is_none() {
+        return Err(ConfigError(
+            "signatures.algorithms needs signatures.trusted_keys: with no key, no signature is \
+             checked"
+                .to_owned(),
+        ));
+    }
     Ok(SignatureSettings {
         trusted_keys: raw.trusted_keys,
+        algorithms,
         require,
     })
 }
@@ -327,6 +343,27 @@ fn backup(raw: RawBackup, data_dir: &Path) -> Result<BackupSettings, ConfigError
     })
 }
 
+/// The algorithms `signatures.algorithms` names, at least one.
+fn signature_algorithms(names: Vec<String>) -> Result<Vec<Algorithm>, ConfigError> {
+    if names.is_empty() {
+        return Err(ConfigError(
+            "signatures.algorithms is empty: with none allowed, no signature verifies".to_owned(),
+        ));
+    }
+    names
+        .iter()
+        .map(|name| {
+            Algorithm::named(name).ok_or_else(|| {
+                let known: Vec<_> = Algorithm::ALL.iter().map(|alg| alg.name()).collect();
+                ConfigError(format!(
+                    "signatures.algorithms: {name:?} is not one of {}",
+                    known.join(", ")
+                ))
+            })
+        })
+        .collect()
+}
+
 /// The `[url_fetch]` table, checked: each host is a lower-case DNS name or
 /// `*.` and one, and each number is more than zero.
 fn url_fetch(raw: RawUrlFetch) -> Result<crate::fetch::Settings, ConfigError> {
@@ -371,6 +408,9 @@ pub struct AuditSettings {
     /// How long a counted record stays open (`audit.close_after`, 120
     /// seconds unless configured).
     pub close_after: Duration,
+    /// What the checkpoints are signed with (`audit.signature_algorithm`,
+    /// `ed25519` unless configured).
+    pub signature_algorithm: SignatureScheme,
     /// The file outside the data directory that each server checkpoint is
     /// appended to (`audit.anchor.file`); none unless configured.
     pub anchor: Option<PathBuf>,
@@ -381,6 +421,7 @@ impl Default for AuditSettings {
         AuditSettings {
             checkpoint_interval: Duration::from_secs(60),
             close_after: Duration::from_secs(120),
+            signature_algorithm: SignatureScheme::Ed25519,
             anchor: None,
         }
     }
@@ -998,6 +1039,16 @@ fn audit(raw: RawAudit, data_dir: &Path) -> Result<AuditSettings, ConfigError> {
             Some(file)
         }
     };
+    let signature_algorithm = match raw.signature_algorithm {
+        None => defaults.signature_algorithm,
+        Some(name) => SignatureScheme::named(&name).ok_or_else(|| {
+            let known = SignatureScheme::ALL.map(SignatureScheme::name);
+            ConfigError(format!(
+                "audit.signature_algorithm: {name:?} is not one of {}",
+                known.join(", ")
+            ))
+        })?,
+    };
     Ok(AuditSettings {
         checkpoint_interval: seconds(
             "audit.checkpoint_interval",
@@ -1005,6 +1056,7 @@ fn audit(raw: RawAudit, data_dir: &Path) -> Result<AuditSettings, ConfigError> {
             defaults.checkpoint_interval,
         )?,
         close_after: seconds("audit.close_after", raw.close_after, defaults.close_after)?,
+        signature_algorithm,
         anchor,
     })
 }
@@ -2065,6 +2117,7 @@ struct RawRecordingLaw {
 #[serde(deny_unknown_fields)]
 struct RawSignatures {
     trusted_keys: Option<PathBuf>,
+    algorithms: Option<Vec<String>>,
     require: Option<bool>,
 }
 
@@ -2092,6 +2145,7 @@ struct RawRecipient {
 struct RawAudit {
     checkpoint_interval: Option<u64>,
     close_after: Option<u64>,
+    signature_algorithm: Option<String>,
     anchor: Option<RawAnchor>,
 }
 
@@ -2435,6 +2489,7 @@ timeout = 10
 [audit]
 checkpoint_interval = 300
 close_after = 900
+signature_algorithm = "ML-DSA-65"
 
 [audit.anchor]
 file = "/var/log/vcon-server/anchor.log"
@@ -2447,6 +2502,7 @@ require_sealed = true
 
 [signatures]
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+algorithms = ["RS256", "ML-DSA-65"]
 require = true
 
 [url_fetch]
@@ -2718,6 +2774,7 @@ lock_timeout = 20
                 audit: AuditSettings {
                     checkpoint_interval: Duration::from_secs(300),
                     close_after: Duration::from_secs(900),
+                    signature_algorithm: SignatureScheme::MlDsa65,
                     anchor: Some("/var/log/vcon-server/anchor.log".into()),
                 },
                 backup: BackupSettings {
@@ -2731,6 +2788,7 @@ lock_timeout = 20
                 },
                 signatures: SignatureSettings {
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
+                    algorithms: Some(vec![Algorithm::Rs256, Algorithm::MlDsa65]),
                     require: true,
                 },
                 url_fetch: crate::fetch::Settings {
@@ -2801,6 +2859,52 @@ lock_timeout = 20
             assert!(
                 with("[signatures]\nrequire = false\n").is_ok(),
                 "false needs none"
+            );
+        }
+
+        #[test]
+        fn the_algorithms_allowed_are_named_as_a_jws_names_them() {
+            let named = |list: &str| {
+                with(&format!(
+                    "[signatures]\ntrusted_keys = \"/x\"\nalgorithms = {list}\n"
+                ))
+                .map(|config| config.signatures.algorithms)
+                .map_err(|e| e.0)
+            };
+            assert_eq!(
+                named("[\"ML-DSA-65\", \"ML-DSA-87\"]"),
+                Ok(Some(vec![Algorithm::MlDsa65, Algorithm::MlDsa87])),
+                "post-quantum signatures alone"
+            );
+            for (list, bad) in [
+                ("[\"RS256\", \"none\"]", "none"),
+                ("[\"ml-dsa-65\"]", "ml-dsa-65"),
+                ("[\"HS256\"]", "HS256"),
+            ] {
+                assert_eq!(
+                    named(list),
+                    Err(format!(
+                        "signatures.algorithms: {bad:?} is not one of RS256, ES256, ES384, EdDSA, \
+                         ML-DSA-44, ML-DSA-65, ML-DSA-87"
+                    )),
+                    "{list}"
+                );
+            }
+            assert_eq!(
+                named("[]"),
+                Err(
+                    "signatures.algorithms is empty: with none allowed, no signature verifies"
+                        .to_owned()
+                ),
+                "an empty list"
+            );
+            assert_eq!(
+                with("[signatures]\nalgorithms = [\"ML-DSA-65\"]\n")
+                    .expect_err("no keys")
+                    .0,
+                "signatures.algorithms needs signatures.trusted_keys: with no key, no signature \
+                 is checked",
+                "a setting that would do nothing"
             );
         }
 
@@ -3782,6 +3886,31 @@ lock_timeout = 20
                 with("[audit.anchor]\npath = \"/x\"\n").is_err(),
                 "[audit.anchor]"
             );
+        }
+
+        #[test]
+        fn the_signature_algorithm_is_one_of_four_names() {
+            assert_eq!(
+                with("").expect("parses").audit.signature_algorithm,
+                SignatureScheme::Ed25519,
+                "unless configured"
+            );
+            for scheme in SignatureScheme::ALL {
+                let text = format!("[audit]\nsignature_algorithm = \"{}\"\n", scheme.name());
+                let config = with(&text).expect("one of the four names");
+                assert_eq!(config.audit.signature_algorithm, scheme, "{text}");
+            }
+            for name in ["Ed25519", "ml-dsa-65", "RS256", ""] {
+                let error = with(&format!("[audit]\nsignature_algorithm = \"{name}\"\n"));
+                assert_eq!(
+                    error.expect_err(name).0,
+                    format!(
+                        "audit.signature_algorithm: {name:?} is not one of ed25519, ML-DSA-44, \
+                         ML-DSA-65, ML-DSA-87"
+                    ),
+                    "{name:?}"
+                );
+            }
         }
 
         #[test]
@@ -5248,6 +5377,10 @@ key = "/etc/vcon-server/key.pem"
                 "audit.close_after",
                 full.audit.close_after != least.audit.close_after,
             ),
+            (
+                "audit.signature_algorithm",
+                full.audit.signature_algorithm != least.audit.signature_algorithm,
+            ),
             ("audit.anchor.file", full.audit.anchor != least.audit.anchor),
             (
                 "backup.recipients",
@@ -5268,6 +5401,10 @@ key = "/etc/vcon-server/key.pem"
             (
                 "signatures.trusted_keys",
                 full.signatures.trusted_keys != least.signatures.trusted_keys,
+            ),
+            (
+                "signatures.algorithms",
+                full.signatures.algorithms != least.signatures.algorithms,
             ),
             (
                 "signatures.require",
@@ -6260,7 +6397,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 120, "{all:?}");
+            assert_eq!(all.len(), 122, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6341,6 +6478,10 @@ key = "/etc/vcon-server/key.pem"
                     assert_eq!(defaults.signatures.trusted_keys, None, "the page says none");
                     "none".to_owned()
                 }
+                "signatures.algorithms" => {
+                    assert_eq!(defaults.signatures.algorithms, None, "the page says all");
+                    "all of them".to_owned()
+                }
                 "signatures.require" => format!("`{}`", defaults.signatures.require),
                 "url_fetch.hosts" => {
                     assert!(defaults.url_fetch.hosts.is_empty(), "the page says none");
@@ -6384,6 +6525,9 @@ key = "/etc/vcon-server/key.pem"
                     format!("`{}`", defaults.audit.checkpoint_interval.as_secs())
                 }
                 "audit.close_after" => format!("`{}`", defaults.audit.close_after.as_secs()),
+                "audit.signature_algorithm" => {
+                    format!("`{}`", defaults.audit.signature_algorithm.name())
+                }
                 "audit.anchor.file" => {
                     assert_eq!(defaults.audit.anchor, None, "the page says none");
                     "none".to_owned()
@@ -7329,7 +7473,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 120, "FULL sets 120 keys: {keys:?}");
+            assert_eq!(keys.len(), 122, "FULL sets 122 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

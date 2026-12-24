@@ -3159,9 +3159,10 @@ impl RegistryTx for LocalRegistryTx<'_> {
 
     fn server_signer(
         &mut self,
+        scheme: audit::checkpoint::SignatureScheme,
         now: OffsetDateTime,
     ) -> Result<audit::checkpoint::Signer, AuditError> {
-        audit::local_tree::signer(&self.conn, Log::Admin, now)
+        audit::local_tree::signer(&self.conn, Log::Admin, scheme, now)
     }
 
     fn count_many(

@@ -332,12 +332,13 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
     // answer.
     let create = move || {
         let made = store.create_signed(&StoreCaller { key }, &found, signer.as_ref(), &body, quota);
-        (made, found)
+        (made, found, signer)
     };
-    let (made, found) = blocking(create).await;
-    match made {
+    let (made, found, signer) = blocking(create).await;
+    let answer = match made {
         Ok(Created::New(version)) => {
             stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
+            stored_signed(admitted.tenant, signer.as_ref());
             warned(
                 StatusCode::CREATED,
                 [
@@ -348,8 +349,51 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
             )
         }
         Ok(Created::Same(version)) => warned(StatusCode::OK, [(ETAG, entity_tag(version))], &found),
-        Err(error) => failed(error).into_response(),
+        Err(error) => return failed(error).into_response(),
+    };
+    naming_signature(answer, signer.as_ref())
+}
+
+/// The header of the answer to a store of a signed vCon that names the
+/// signature's algorithm and what the check of it found.
+const VCON_SIGNATURE: HeaderName = HeaderName::from_static("vcon-signature");
+
+/// The algorithm `signer` claims, by its JOSE name, or `other` for one this
+/// server does not check: the vCon's own text is not repeated.
+pub(crate) fn claimed_algorithm(signer: &crate::audit::chain::Signer) -> &'static str {
+    crate::signature::Algorithm::named(&signer.alg).map_or("other", |alg| alg.name())
+}
+
+/// `answer` with [`VCON_SIGNATURE`] when the vCon stored is signed: an item
+/// of RFC 9651, the algorithm as a token, with the parameter `check` when
+/// signatures are checked.
+fn naming_signature(
+    mut answer: Response,
+    signer: Option<&crate::audit::chain::Signer>,
+) -> Response {
+    if let Some(signer) = signer {
+        let alg = claimed_algorithm(signer);
+        let value = match signer.check {
+            None => alg.to_owned(),
+            Some(check) => format!("{alg};check={}", check.as_str()),
+        };
+        let value = HeaderValue::from_str(&value).expect("tokens are ASCII");
+        answer.headers_mut().insert(VCON_SIGNATURE, value);
     }
+    answer
+}
+
+/// Writes to the log that a signed vCon of `tenant` was stored, with the
+/// algorithm of its signature and what the check of it found. The line
+/// names neither the uuid nor the `kid`: the audit record holds both.
+pub(crate) fn stored_signed(tenant: TenantId, signer: Option<&crate::audit::chain::Signer>) {
+    let Some(signer) = signer else { return };
+    tracing::info!(
+        %tenant,
+        alg = claimed_algorithm(signer),
+        check = signer.check.map_or("none", crate::audit::chain::Check::as_str),
+        "stored a signed vCon"
+    );
 }
 
 /// The warnings of a vCon that was stored, as an answer's body and the
@@ -419,7 +463,7 @@ pub(crate) async fn read_vcon(
             worker
                 .signatures
                 .assess(&body, found.gzip, worker.limits.inflated)
-                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?
+                .map_err(|why| Problem::Invalid(Invalid::BadSignature(why)))?
         } else {
             None
         };
@@ -489,7 +533,7 @@ pub(crate) async fn check_stored(
             worker
                 .signatures
                 .assess(&opened.signed, false, worker.limits.inflated)
-                .map_err(|_| Problem::Invalid(Invalid::BadSignature))?;
+                .map_err(|why| Problem::Invalid(Invalid::BadSignature(why)))?;
             let references = readable.check(&opened.signed, &limits, opened.inspection.version)?;
             Ok::<_, Problem>((opened.inspection.warnings, references))
         })
@@ -1238,7 +1282,7 @@ async fn replace(
     // Store records its own outcomes; the inspection comes back for the
     // answer.
     let replace = move || {
-        let replaced = store.replace_signed(
+        let made = store.replace_signed(
             &StoreCaller { key },
             current,
             &found,
@@ -1246,13 +1290,15 @@ async fn replace(
             &body,
             quota,
         );
-        (replaced, found)
+        (made, found, signer)
     };
-    let (replaced, found) = blocking(replace).await;
+    let (replaced, found, signer) = blocking(replace).await;
     match replaced {
         Ok(version) => {
             stored_unchecked(&app, admitted.tenant, admitted.limits, &found);
-            warned(StatusCode::OK, [(ETAG, entity_tag(version))], &found)
+            stored_signed(admitted.tenant, signer.as_ref());
+            let answer = warned(StatusCode::OK, [(ETAG, entity_tag(version))], &found);
+            naming_signature(answer, signer.as_ref())
         }
         Err(error) => failed(error).into_response(),
     }
@@ -2565,8 +2611,8 @@ pub(crate) enum Invalid {
     MissingChain,
     BadChain,
     /// No signature of a signed vCon verifies with a trusted key, and the
-    /// server is set to require one (`signatures.require`).
-    BadSignature,
+    /// server is set to require one (`signatures.require`): why not.
+    BadSignature(crate::signature::Failure),
     /// The tenant's setting `analysis_sources` is `require`, and an
     /// `analysis` entry of the vCon has no usable `dialog` or `vendor`.
     UnsourcedAnalysis,
@@ -2826,7 +2872,7 @@ impl Problem {
                 Invalid::RepeatedHeaderParameter => words(&Rejection::RepeatedHeaderParameter),
                 Invalid::MissingChain => words(&Rejection::MissingChain),
                 Invalid::BadChain => words(&Rejection::BadChain),
-                Invalid::BadSignature => ("bad-signature", "No signature is by a trusted key"),
+                Invalid::BadSignature(_) => ("bad-signature", "No signature is by a trusted key"),
                 Invalid::UnsourcedAnalysis => (
                     "analysis-unsourced",
                     "An analysis entry does not name its dialog and vendor",
@@ -3006,6 +3052,10 @@ impl Problem {
             if let Some(text) = vcon::rules::stated(broken.version, broken.rule) {
                 document["detail"] = text.into();
             }
+        }
+        if let Problem::Invalid(Invalid::BadSignature(why)) = self {
+            document["detail"] =
+                format!("The server requires a signature by a key it trusts: {why}.").into();
         }
         if let Problem::Invalid(Invalid::Undecryptable(why)) = self {
             document["detail"] = format!(
@@ -5857,7 +5907,7 @@ pub(crate) mod tests {
         }
 
         /// A vCon `uuid` signed by the `vcon` library with `signer`.
-        fn library_signed(signer: &Rs256, uuid: &str) -> Vec<u8> {
+        fn library_signed(signer: &dyn vcon::write::Signer, uuid: &str) -> Vec<u8> {
             let v = vcon::write::Vcon::new(
                 uuid.parse().expect("a uuid"),
                 "2026-01-01T00:00:00Z".parse().expect("a date"),
@@ -6126,6 +6176,101 @@ pub(crate) mod tests {
                 log[1]["signer"], want,
                 "the same bytes stored again: the signer of that accepted store"
             );
+        }
+
+        /// The `Vcon-Signature` header of an answer, if it has one.
+        fn named(answer: &reqwest::Response) -> Option<String> {
+            let value = answer.headers().get("vcon-signature")?;
+            Some(value.to_str().expect("ASCII").to_owned())
+        }
+
+        /// A key of ML-DSA-65 that signs as the `vcon` library does, and
+        /// the key set that holds it.
+        fn ml_dsa() -> (vcon::write::MlDsa, TrustedKeys) {
+            let chain = vcon::write::Chain::X5u("https://example.com/chain.pem".to_owned());
+            let signer = vcon::write::MlDsa::from_seed("ML-DSA-65", &[7; 32], chain);
+            let signer = signer.expect("a key");
+            let set = json!({"keys": [{"kty": "AKP", "alg": "ML-DSA-65",
+                "pub": b64(signer.public_key())}]});
+            let keys = TrustedKeys::from_jwks(&set.to_string()).expect("a key set");
+            (signer, keys)
+        }
+
+        #[tokio::test]
+        async fn an_ml_dsa_signature_is_checked_recorded_and_named_in_the_answer() {
+            let (signer, keys) = ml_dsa();
+            let require = true;
+            let s = server_signing(Policy { require, keys }).await;
+            let token = key(&s);
+            let body = library_signed(&signer, "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
+            for status in [201, 200] {
+                let answer = post(&s, &token, "application/vcon", body.clone()).await;
+                assert_eq!(answer.status(), status, "stored, then the same bytes again");
+                assert_eq!(
+                    named(&answer).as_deref(),
+                    Some("ML-DSA-65;check=verified"),
+                    "the algorithm and the check"
+                );
+            }
+            assert_eq!(
+                signer_of_last_create(&s),
+                Some(json!({"alg": "ML-DSA-65", "kid": "", "check": "verified"})),
+                "the record names it too"
+            );
+        }
+
+        /// With ML-DSA alone allowed, a classical signature is refused as
+        /// such, by whomever it is, and nothing falls back to it.
+        #[tokio::test]
+        async fn a_classical_signature_is_refused_where_only_ml_dsa_is_allowed() {
+            let (signer, keys) = ml_dsa();
+            let keys = keys
+                .allowing(&[crate::signature::Algorithm::MlDsa65])
+                .expect("its own algorithm");
+            let require = true;
+            let s = server_signing(Policy { require, keys }).await;
+            let token = key(&s);
+            let refused = library_signed(&Rs256::new(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
+            let answer = post(&s, &token, "application/vcon", refused).await;
+            assert_eq!(answer.status(), 422, "RS256 is not allowed");
+            assert_eq!(named(&answer), None, "nothing was stored");
+            let body: serde_json::Value = answer.json().await.expect("JSON");
+            assert_eq!(
+                (&body["type"], &body["detail"]),
+                (
+                    &json!("https://vcon-server.com/problems/bad-signature"),
+                    &json!(
+                        "The server requires a signature by a key it trusts: the signature's \
+                         algorithm is not allowed."
+                    )
+                ),
+                "it says why"
+            );
+            let taken = library_signed(&signer, "01a07da8-c2bb-83e5-b9a2-279e0d16bc47");
+            let answer = post(&s, &token, "application/vcon", taken).await;
+            assert_eq!(answer.status(), 201, "ML-DSA-65 is");
+        }
+
+        #[tokio::test]
+        async fn the_answer_repeats_no_text_of_the_vcon_and_names_no_check_that_was_not_made() {
+            let s = server().await;
+            let token = key(&s);
+            let pair = Ed25519KeyPair::generate().expect("generate");
+            let answer = post(&s, &token, "application/vcon", signed(&pair, "k1")).await;
+            assert_eq!(answer.status(), 201, "stored unchecked");
+            assert_eq!(named(&answer).as_deref(), Some("EdDSA"), "no check");
+            let signer = |alg: &str| crate::audit::chain::Signer {
+                kid: String::new(),
+                alg: alg.to_owned(),
+                check: None,
+            };
+            for odd in ["", "PS512", "RS256\r\nx: y", "\u{e9}"] {
+                assert_eq!(
+                    super::super::claimed_algorithm(&signer(odd)),
+                    "other",
+                    "{odd:?}"
+                );
+            }
         }
 
         #[tokio::test]
@@ -7085,8 +7230,12 @@ pub(crate) mod tests {
         // The checkpoint routes.
 
         fn tick(s: &Server) {
-            s.tenants
-                .checkpoint_tick(std::time::Duration::from_secs(120), None, &|| false);
+            s.tenants.checkpoint_tick(
+                std::time::Duration::from_secs(120),
+                crate::audit::checkpoint::SignatureScheme::Ed25519,
+                None,
+                &|| false,
+            );
         }
 
         fn lines(bytes: &[u8]) -> Vec<serde_json::Value> {
@@ -7995,7 +8144,7 @@ mod site_pages {
             Invalid::RepeatedHeaderParameter,
             Invalid::MissingChain,
             Invalid::BadChain,
-            Invalid::BadSignature,
+            Invalid::BadSignature(crate::signature::Failure::Mismatch),
             Invalid::UnsourcedAnalysis,
             Invalid::UnspecifiedVoice,
             Invalid::EncryptedRefused(Unchecked::default()),
@@ -8041,7 +8190,7 @@ mod site_pages {
                 | Invalid::RepeatedHeaderParameter
                 | Invalid::MissingChain
                 | Invalid::BadChain
-                | Invalid::BadSignature
+                | Invalid::BadSignature(_)
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice
                 | Invalid::EncryptedRefused(_)

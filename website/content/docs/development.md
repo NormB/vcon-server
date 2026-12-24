@@ -45,7 +45,7 @@ crates/
         ├── roles.rs       the roles a membership holds, and the scope each gives
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
-        ├── signature.rs   the keys a server trusts, and whether a signed vCon verifies with one
+        ├── signature.rs   whether a signed vCon needs a signature by a trusted key, and the signer the audit log names
         ├── access.rs      tokens, scopes, authentication
         ├── limits.rs      the request rate of each key and tenant, and each tenant's storage quota
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread
@@ -596,8 +596,8 @@ that was to be destroyed, or accepts what was to be refused:
 | `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 222 | the unit tests of `vcon-server` |
 | `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 306 | the unit tests of `vcon-server` |
 | `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 237 | the unit tests of `vcon-server` |
-| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 86 | the unit tests of `vcon-server` |
-| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 1785 | every test of `vcon` |
+| `signature` | `signature.rs`, whether a signed vCon needs a signature by a trusted key; the verifying is in the `vcon` library | 17 | the unit tests of `vcon-server` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid), whether a trusted key signed it, and what it writes | 1785 | every test of `vcon` |
 
 The counts are of 2026-12-18; `scripts/mutants.sh list <group>` prints
 today's.
@@ -634,7 +634,7 @@ or a job reaches five hours before every mutant was tested, in which case
 it still publishes what it found and the group needs more jobs.
 
 To read the list, take a line such as
-`crates/vcon-server/src/signature.rs:60:9: replace Alg::named -> Option<Alg> with None`,
+`crates/vcon-server/src/signature.rs:33:9: replace Policy::checking -> bool with true`,
 make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change

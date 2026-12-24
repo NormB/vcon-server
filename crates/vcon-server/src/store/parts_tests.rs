@@ -154,6 +154,7 @@ fn job() -> Job {
         close_after: Duration::from_secs(120),
         close_limit: CLOSE_LIMIT,
         open_from: 0,
+        scheme: crate::audit::checkpoint::SignatureScheme::Ed25519,
     }
 }
 
