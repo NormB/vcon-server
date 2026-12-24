@@ -8,6 +8,8 @@
     "vcon-server backup",
     "vcon-server catalog",
     "vcon-server catalog move",
+    "vcon-server cert",
+    "vcon-server cert create",
     "vcon-server check",
     "vcon-server convert",
     "vcon-server export",
@@ -61,5 +63,5 @@
     "vcon_purges_total",
     "vcon_tenant_key_wraps"
   ],
-  "version": "0.6.5"
+  "version": "0.6.6"
 }

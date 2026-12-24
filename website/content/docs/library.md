@@ -13,7 +13,7 @@ signed or encrypted), whether it is gzipped, its uuid, and whether it needs
 extensions the caller does not support. Reading does no I/O and returns no
 bytes. The API may change in any release before 1.0.
 
-This page describes vcon 0.6.5. In 0.1.0, the first release,
+This page describes vcon 0.6.6. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -410,7 +410,7 @@ three, made with AWS-LC:
 vcon = { version = "0.6", features = ["aws-lc"] }
 ```
 
-From release 0.6.7, the feature `openssl` in its place makes the same three
+Since release 0.6.6, the feature `openssl` in its place makes the same three
 with the system's OpenSSL, 3.5 or later. A build has one of the two: with
 both it stops.
 

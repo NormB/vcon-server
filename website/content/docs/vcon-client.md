@@ -19,16 +19,15 @@ with the Conserver, the vcon-server of
 [vcon-dev](https://github.com/vcon-dev/vcon-server), whose API differs. It has
 no command that administers a server, replaces a vCon or deletes one.
 
-The program is new and in no release: it is on `main` only, and there is
-nothing to install from crates.io yet. A test runs the commands of this page,
+The program is new in release 0.6.6. A test runs the commands of this page,
 from top to bottom, against a server.
 
 ## Before you start
 
 - A running server that this machine reaches by the name in its certificate.
   [Getting started](@/docs/getting-started.md) sets one up.
-- Linux or another Unix, and the program. Until a release has it, build it
-  with Rust 1.99 or later from a checkout of
+- Linux or another Unix, and the program. Build it with Rust 1.99 or later
+  from a checkout of the tag `v0.6.6` or later of
   [the repository](https://github.com/NormB/vcon-server), and put
   `target/release/vcon-client` on your `PATH`:
 

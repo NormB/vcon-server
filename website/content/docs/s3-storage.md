@@ -825,7 +825,7 @@ aws s3api list-objects-v2 --bucket amzn-s3-demo-vcon-objects --query 'Contents[]
 
 ### The warning at each start
 
-From 0.6.6, a start without `access_key_id` logs a warning. The credentials
+Since 0.6.6, a start without `access_key_id` logs a warning. The credentials
 of the instance's or the task's role come over plain HTTP from a link-local
 address, because AWS offers no HTTPS there. This is the one connection the
 server makes without HTTPS that no option turned on:

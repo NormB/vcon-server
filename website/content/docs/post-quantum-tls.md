@@ -192,7 +192,7 @@ Two options are recorded and not approved to build:
 | An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/src/backend/s3/http.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first. Releases up to 0.6.6 used the AWS SDK's own client and its own list |
 | AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/src/backend/s3/http.rs` | the same client as for the bucket, with `tls::provider()`, but with the system's authorities whatever `ca_file` says. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
 
-Under `tls.profile = "approved"` (from release 0.6.7) every row takes
+Under `tls.profile = "approved"` (since release 0.6.6) every row takes
 [that profile's provider](#the-coming-default).
 
 Under `tls.profile = "cnsa2"` (the client file's `tls_profile = "cnsa2"`,
@@ -220,9 +220,9 @@ lists each and why.
 
 `hybrid` offers two algorithms that no NIST standard approves: X25519 on
 its own, and the cipher ChaCha20-Poly1305. X25519 inside X25519MLKEM768
-stays, since that hybrid is approved for its ML-KEM half. From release
-0.6.7 the profile `tls.profile = "approved"` leaves the two out, and it
-becomes the default in a release after 0.6.7. Until then nothing changes
+stays, since that hybrid is approved for its ML-KEM half. Since release
+0.6.6 the profile `tls.profile = "approved"` leaves the two out, and it
+becomes the default in a release after 0.6.6. Until then nothing changes
 unless you set it.
 
 | Offered | `hybrid`, the default today | `approved`, the coming default |
@@ -240,7 +240,7 @@ are, gets no connection any more. Neither does a PostgreSQL server with
 `ssl_groups = 'X25519'`. A server with X25519 and secp256r1, which is
 PostgreSQL 18's default, agrees on secp256r1 with no extra round trip.
 
-**Which peers used one of the two.** From release 0.6.7 the server logs one
+**Which peers used one of the two.** Since release 0.6.6 the server logs one
 warning for each, with the peer's address, and `GET /metrics` says when each
 algorithm was last used. The metrics name no peer, since a key that reads
 them may read nothing else:

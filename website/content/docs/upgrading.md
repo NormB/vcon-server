@@ -31,6 +31,50 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.5 to 0.6.6
+
+The upgrade is the binary alone: the catalogs stay at schema version 17, a
+PostgreSQL database at schema version 22, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.6.6 and start it. Your certificate and your configuration stay.
+
+A downgrade to 0.6.5 is possible: install it again and start it on the same
+data directory. The way back still ends at 0.6.3, as
+[from 0.6.4 to 0.6.5](#from-0-6-4-to-0-6-5) says. Take out of the
+configuration what the older release does not know: `tls.profile =
+"approved"`.
+
+Look at these before you upgrade:
+
+- **`vcon-server --version` prints a second line**, which names the
+  cryptographic library. A script that reads the version uses
+  `vcon-server -V`, which prints one line.
+- **A `storage.s3.prefix` with `.` or `..` between slashes is refused** at the
+  start, and so is a trusted Ed25519 key of small order in
+  `signatures.trusted_keys`, which no program generates.
+- **A build of your own without the default features** names its cryptographic
+  library: add `aws-lc` or `openssl` to `--features` (see
+  [cryptography](@/docs/cryptography.md)).
+
+What is different in 0.6.6:
+
+- **Two stores of the same bytes that overlap both succeed.** 0.6.5 could
+  refuse one of them with 409.
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
+  later release.** Nothing changes yet: the log names each peer that used one
+  of the two. Try `tls.profile = "approved"`, which leaves both out (see
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default)).
+- **A start warns of plain HTTP**: one line for each service the server
+  reaches without HTTPS, and one for an S3 table without `access_key_id`
+  (see [on the wire](@/docs/security.md#on-the-wire)).
+- **`cert create`** makes a certificate for a first try or a private network
+  (see [certificates](@/docs/command-line.md#certificates)). A server with a
+  certificate has no use for it.
+- **`mcp`, `tui` and `fleet inventory` follow no redirect to plain HTTP.**
+- **A client program, `vcon-client`**, uses a server from another machine
+  (see [its page](@/docs/vcon-client.md)).
+
 ## From 0.6.4 to 0.6.5
 
 **If OpenBao or Vault holds the root key, repair your backups first.**
@@ -1558,7 +1602,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.5
+NEW_VERSION=0.6.6
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

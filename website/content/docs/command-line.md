@@ -99,14 +99,14 @@ The exit codes, the commands and their flags are surfaces of the
 
 ## Certificates
 
-From 0.6.6. The server speaks HTTPS only, so it needs a certificate. For a
+Since 0.6.6. The server speaks HTTPS only, so it needs a certificate. For a
 first try or a private network, this command makes one:
 
-| Command (from 0.6.6) | Prints | Runs beside `serve` |
+| Command (since 0.6.6) | Prints | Runs beside `serve` |
 |---|---|---|
 | `cert create --name <name> [--name <name>...] --dir <dir> [--days <n>]` | `{"cert", "key", "ca", "names", "expires_at"}` | yes |
 
-From 0.6.6, for a server that clients reach by a name and by an address, good
+Since 0.6.6, for a server that clients reach by a name and by an address, good
 for a year:
 
 ```sh
@@ -365,7 +365,7 @@ master key with 2^31 or more of them (`null` below); `catalog_problem` (since 0.
 with the catalogs in PostgreSQL on a release before 18, such as
 `PostgreSQL 16 is not supported; 18 is` (`null` otherwise); `openssl` (from
 0.6.5), the OpenSSL that encrypts the catalogs, as the library names itself;
-`crypto` (from release 0.6.7), the library that does the rest, `AWS-LC` or the
+`crypto` (since release 0.6.6), the library that does the rest, `AWS-LC` or the
 same OpenSSL ([cryptography](@/docs/cryptography.md#which-library-runs-it));
 and the total `problems`. A problem is damage, a catalog that does not open (under its
 tenant key, or at all, with the path and the system's error, such as
@@ -598,7 +598,7 @@ ca = "/home/agent/.config/vcon-server/ca.pem"
 - `ca`: optional. PEM certificates to trust for the server, such as a private
   CA's; without it, the system's trusted roots are used.
 - `tls_profile`: optional. `"hybrid"` (the default), `"approved"` (from
-  release 0.6.7) or `"cnsa2"`, the algorithms the connection may use, as the
+  release 0.6.6) or `"cnsa2"`, the algorithms the connection may use, as the
   server's `tls.profile`; see
   [the coming default](@/docs/post-quantum-tls.md#the-coming-default) and
   [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).

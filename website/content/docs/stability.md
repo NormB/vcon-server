@@ -256,7 +256,7 @@ release before it is made, with a way to try it and a way to keep what was.
 
 | Surface | What changes | When | Who may break | To try it | To keep what was |
 |---|---|---|---|---|---|
-| Configuration file | the default of `tls.profile`, from `hybrid` to `approved` | announced in release 0.6.7, made in a release after it | A TLS peer that has only X25519, or only ChaCha20-Poly1305: a client of the listeners, or a PostgreSQL, OpenBao, Vault or `url_fetch` server. It gets no connection. A peer that also has secp256r1 or secp384r1 and AES-GCM changes over by itself. The HTTP API, stored data and certificates do not change | `tls.profile = "approved"` | `tls.profile = "hybrid"`, which can be set today and keeps its meaning |
+| Configuration file | the default of `tls.profile`, from `hybrid` to `approved` | announced in release 0.6.6, made in a release after it | A TLS peer that has only X25519, or only ChaCha20-Poly1305: a client of the listeners, or a PostgreSQL, OpenBao, Vault or `url_fetch` server. It gets no connection. A peer that also has secp256r1 or secp384r1 and AES-GCM changes over by itself. The HTTP API, stored data and certificates do not change | `tls.profile = "approved"` | `tls.profile = "hybrid"`, which can be set today and keeps its meaning |
 
 The log names the peers to look at first: see
 [the coming default](@/docs/post-quantum-tls.md#the-coming-default).

@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-24
+
 ### Fixed
 
 - **Two overlapping stores of the same bytes both succeed.**
@@ -2975,7 +2977,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.5...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.6...HEAD
+[0.6.6]: https://github.com/NormB/vcon-server/releases/tag/v0.6.6
 [0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5
 [0.6.4]: https://github.com/NormB/vcon-server/releases/tag/v0.6.4
 [0.6.3]: https://github.com/NormB/vcon-server/releases/tag/v0.6.3

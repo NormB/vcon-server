@@ -7,7 +7,7 @@ weight = 76
 group = "project"
 +++
 
-vcon-server 0.6.5 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.6.6 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -712,6 +712,33 @@ directory under `clients/` needs a row.
 - **`check` names the OpenSSL compiled into the server** (since 0.6.5), in
   the member `openssl` of its summary line. See
   [checking](@/docs/command-line.md#checking).
+- **The client program** (since 0.6.6): `vcon-client` stores, reads, lists,
+  checks and compares vCons on a server from another machine, and is a Rust
+  library too. See
+  [use a server from another machine](@/docs/vcon-client.md).
+- **The words of a refusal in the `vcon` library** (since 0.6.6):
+  `Rejection::slug` and `Rejection::title` give the problem type and the
+  title vcon-server answers with.
+- **A build on the system's OpenSSL** (since 0.6.6): the cargo feature
+  `openssl`, in place of the default `aws-lc`
+  (`--no-default-features --features openssl,s3,tui`), builds the server on
+  OpenSSL 3.5 or later for TLS, data at rest and the catalogs. The release
+  binaries stay on AWS-LC. `vcon-server --version` and `check` name the
+  library. See [cryptography](@/docs/cryptography.md).
+- **The TLS profile `approved`** (since 0.6.6): `tls.profile = "approved"`
+  is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
+  algorithms no NIST standard approves. It becomes the default in a later
+  release; until then the log names each peer that used one of the two, and
+  `GET /metrics` says when one was last used. See
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
+- **A certificate with one command** (since 0.6.6): `cert create` makes a
+  certificate, its key and the authority that clients trust, for a first try
+  or a private network. See
+  [the command line](@/docs/command-line.md#certificates).
+- **A warning for plain HTTP** (since 0.6.6): each start names every service
+  the server reaches over plain HTTP, and says when an S3 table without
+  `storage.s3.access_key_id` may do so. See
+  [on the wire](@/docs/security.md#on-the-wire).
 
 ## The PostgreSQL catalog preview
 
@@ -813,39 +840,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.6.5 does not have these:
-
-- **The client program:** `vcon-client` stores, reads, lists, checks and
-  compares vCons on a server from another machine, and is a Rust library too.
-  See [use a server from another machine](@/docs/vcon-client.md).
-- **The words of a refusal in the `vcon` library:** `Rejection::slug` and
-  `Rejection::title` give the problem type and the title vcon-server answers
-  with.
-- **A build on the system's OpenSSL** (from 0.6.7): the cargo feature
-  `openssl`, in place of the default `aws-lc`
-  (`--no-default-features --features openssl,s3,tui`), builds the server on
-  OpenSSL
-  3.5 or later for TLS, data at rest and the catalogs. The release binaries
-  stay on AWS-LC. `vcon-server --version` and `check` name the library. See
-  [cryptography](@/docs/cryptography.md).
-- **The TLS profile `approved`** (from 0.6.7): `tls.profile = "approved"`
-  is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
-  algorithms no NIST standard approves. It becomes the default in a later
-  release; until then the log names each peer that used one of the two, and
-  `GET /metrics` says when one was last used. See
-  [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
-- **A certificate with one command:** `cert create`, from 0.6.6, makes a
-  certificate, its key and the authority that clients trust, for a first try
-  or a private network. See
-  [the command line](@/docs/command-line.md#certificates).
-- **A warning for plain HTTP:** each start names every service the server
-  reaches over plain HTTP, and says when an S3 table without
-  `storage.s3.access_key_id` may do so. See
-  [on the wire](@/docs/security.md#on-the-wire).
 
 ## Being built
 

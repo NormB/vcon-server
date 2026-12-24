@@ -158,7 +158,7 @@ The server reads them at start only. After a renewal, install the new files
 and restart it.
 
 To try the server before you have a certificate, or on a private network,
-make one for the name that clients use. From 0.6.6, one command makes
+make one for the name that clients use. Since 0.6.6, one command makes
 `cert.pem`, its key `key.pem`, which only its owner can read, and `ca.pem`,
 the certificate authority that clients are to trust:
 

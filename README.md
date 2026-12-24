@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.5 released.** The `vcon` and
+**Status: 0.6.6 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -326,6 +326,18 @@ every part.
 - **Object files spread over 256 directories:** a tenant can hold far more of
   them than one ext4 directory takes.
 - **`check` names the OpenSSL compiled into the server:** in its summary line.
+- **The client program:** `vcon-client` stores, reads, lists, checks and
+  compares vCons on a server from another machine.
+- **The words of a refusal in the `vcon` library:** the problem type and the
+  title that the server answers with.
+- **A build on the system's OpenSSL:** the cargo feature `openssl`, in place
+  of AWS-LC.
+- **The TLS profile `approved`:** only algorithms that a NIST standard
+  approves.
+- **A certificate with one command:** `vcon-server cert create`, for a first
+  try or a private network.
+- **A warning for plain HTTP:** each start names every service the server
+  reaches without HTTPS.
 
 ## Install
 

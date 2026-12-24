@@ -56,7 +56,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `master_key` | File holding the 32-byte master key, which holds the root key with `key_wrap.backend = "file"`. Since 0.6.2 a key backend holds the root in its place, and `master_key` is then refused | required with `file` (`key_wrap.backend`); refused with a key backend |
 | `tls.cert` | PEM certificate chain. The server speaks HTTPS only, so it does not start without one; [getting started](@/docs/getting-started.md#get-a-certificate) shows how to get one | required |
 | `tls.key` | PEM private key | required |
-| `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`; from release 0.6.7 `"approved"`, the same without X25519 alone and ChaCha20-Poly1305, which [a later release makes the default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3 and a catalog in PostgreSQL; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
+| `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`; since release 0.6.6 `"approved"`, the same without X25519 alone and ChaCha20-Poly1305, which [a later release makes the default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3 and a catalog in PostgreSQL; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
 | `operator.listen` | Address and port of the operator listener, such as `127.0.0.1:8444`. With it, this address serves operator keys only and `listen` serves tenant keys only (see [the operator listener](@/docs/operator-listener.md)) | none: `listen` serves both |
 | `operator.tls.cert` | PEM certificate chain the operator listener presents; set together with `operator.tls.key` | `tls.cert` |
 | `operator.tls.key` | PEM private key of the operator listener; set together with `operator.tls.cert` | `tls.key` |
@@ -359,7 +359,7 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
   `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` variables, the shared
   credentials file, web identity, or the instance's or task's role. The
   role's credentials come over plain HTTP from a link-local address, the one
-  place where AWS offers no HTTPS, so from 0.6.6 each start without
+  place where AWS offers no HTTPS, so since 0.6.6 each start without
   `access_key_id` logs a warning
   ([security](@/docs/security.md#on-the-wire)). No
   secret is logged or put in an error.
@@ -367,7 +367,7 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
   against the system's certificate authorities, or, with `ca_file`, against
   those in that file only. `allow_http = true` lets an `http://` endpoint
   through, for a test service on the same host; `ca_file` is refused with
-  one. From 0.6.6 each start with such an endpoint logs a warning.
+  one. Since 0.6.6 each start with such an endpoint logs a warning.
 - **Versioning.** The server refuses to start on a bucket with versioning on
   or suspended unless `allow_versioning` is set: such a bucket keeps a
   purged object's earlier version. That version cannot be opened once its
