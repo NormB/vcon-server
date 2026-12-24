@@ -1,7 +1,7 @@
 +++
 title = "HTTP API"
 description = "Every route: the scope it needs, what it takes, and what it answers."
-weight = 62
+weight = 63
 
 [extra]
 group = "reference"
@@ -88,7 +88,7 @@ recording_law = true
 
 | Route | Scope | Takes | Answers |
 |---|---|---|---|
-| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current; each with no body, or a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings), `{"warnings": [...]}`, when it has any |
+| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current; each with no body, or a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings), `{"warnings": [...]}`, when it has any; for a signed vCon, since 0.7.0, with [`Vcon-Signature`](#the-signature-of-a-stored-vcon) |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
 | `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` to a `read` key while search is off |
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view); the header `Purpose`, needed when the tenant requires consent, see [reading under consent](#reading-under-consent) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |
@@ -324,8 +324,7 @@ must be rotated, [`directory-full`](@/problems/directory-full.md) (507),
 [`invalid-body`](@/problems/invalid-body.md) (422), and
 [`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
 is already erased writes nothing and answers with the current version.
-No MCP tool erases: the destruction of data is for a person who sends an
-HTTP request.
+No MCP tool erases a party: that is for a person who sends an HTTP request.
 
 ### Listing
 
@@ -542,6 +541,23 @@ as `bad-query`.
 curl -s -i "$URL/legal/vcons/$UUID?view=masked" -H "Authorization: Bearer $LEGAL_KEY"
 ```
 
+## The signature of a stored vCon
+
+From release 0.7.0 the answer to a store or a replace of a signed vCon has
+the header `Vcon-Signature`: the algorithm the signature names, then, when
+the server [checks signatures](@/docs/configuration.md#signed-vcons), what
+the check found:
+
+```text
+Vcon-Signature: ML-DSA-65;check=verified
+```
+
+`check` is `verified` when a trusted key made the signature and `unverified`
+when none did; without it nothing was checked. An algorithm the server does
+not check is `other`. When a vCon has more than one signature, it is the one
+that verified, or the first. The MCP tools give the same in the member
+`signature`: `{"alg": "ML-DSA-65", "check": "verified"}`.
+
 ## Legal
 
 All need the `legal` scope. See [retention and legal holds](@/docs/retention-and-holds.md).
@@ -580,7 +596,7 @@ goes unnoticed.
 | `PUT /admin/tenants/{id}/limits` | the tenant's own limits to change, of `rate`, `rate_burst`, `key_rate`, `key_burst`, `bytes` and `vcons`: a number, `"none"` for no limit (not for a burst), or `null` for the server's value, such as `{"rate": 10, "bytes": "none"}`; a member left out keeps its value (see [tenant limits](@/docs/tenant-limits.md#set-one-tenant-s-own-limits)) | `200` `{"id", "limits"}`, each limit `{"value", "source"}` |
 | `GET /admin/tenants/{id}/limits` | | `200` `{"id", "limits", "usage"}`; `usage` is `{"bytes", "versions", "vcons"}` |
 | `DELETE /admin/tenants/{id}` | optional `?force=true` (or `force=false`) | `204` |
-| `POST /admin/tenants/{id}/keys` | `{"scopes": ["write", "read"], "label": "producer-1"}`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
+| `POST /admin/tenants/{id}/keys` | `{"scopes": ["write", "read"], "label": "producer-1"}`; the label, since 0.7.0, 1 to 128 characters, with no control character and no space at either end; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
 | `GET /admin/tenants/{id}/keys` | | `200` `[{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}]`, oldest first; never a token |
 | `DELETE /admin/keys/{id}` | | `204`, also when already revoked |
 
@@ -608,7 +624,7 @@ and a tenant key without the scope get
 | `GET /tenant/settings` | | `200` an object of every setting: `masking.<role>` for the six tenant roles (`true` or `false`), `session.idle_seconds` and `session.absolute_seconds`, `consent_required` (`true` or `false`), `analysis_sources` (`"off"` or `"require"`), `live_retention` (`"off"` or a period such as `"90d"`), `voice_metadata` (`"off"` or `"require"`), `encrypted_vcons` (`"auto"`, `"accept"` or `"refuse"`), `unversioned_vcons` and `unlisted_members` (`"refuse"` or `"accept"`), and `url_fetch` (`"off"` or `"require"`) |
 | `PUT /tenant/settings` | an object of the settings to change, each with its new value or `null` for its default, such as `{"masking.legal": false, "session.idle_seconds": 300}` | `200` every setting after the change |
 | `GET /tenant/usage` | | `200` `{"usage", "limits"}`: the tenant's bytes, versions and vCons, and each limit in force on it as `{"value", "source"}`; a tenant cannot change its limits |
-| `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
+| `POST /tenant/keys` | `{"scopes": ["read"], "label": "reports"}`; the label as for the admin route; scopes within the tenant's role cap, never `tenant_admin`; optional `"expires_in_days"` (1 to 365; 90 when absent) or `"no_expiry": true`, else `422` [`bad-expiry`](@/problems/bad-expiry.md) | `201` `{"id", "token", "expires_at"}` with `Cache-Control: no-store` |
 | `GET /tenant/keys` | | `200` `[{"id", "tenant", "scopes", "label", "created_at", "revoked_at", "expires_at", "last_used_at"}]`, oldest first; never a token |
 | `DELETE /tenant/keys/{id}` | | `204`, also when already revoked; a key of another tenant is `404` |
 | `GET /tenant/memberships` | | `200` `[{"user", "label", "roles", "scopes", "granted_at"}]`, oldest first |
@@ -695,7 +711,8 @@ the first one that interval after it starts.
   the log's leaf (`index`, `size`, `proof`); it is `null` until a server
   checkpoint covers it.
 - A key line holds `ordinal` (0 for the log's first key), `key_id`, `alg`
-  (`ed25519`) and `public` (hex).
+  (`ed25519`, or from 0.7.0 `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`) and
+  `public` (hex).
 - On the checkpoint routes, `after` is a number of records: only
   checkpoints that cover more are served (default `0`, every one), from
   0 to 9223372036854775807. The key routes take no parameter. A

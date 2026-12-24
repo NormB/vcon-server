@@ -30,11 +30,17 @@ const PASSAGES: &[(&str, &str)] = &[
     ("configuration.md", "(or `http://` with `allow_http`)"),
     ("configuration.md", "| Accept an `http://` address"),
     ("configuration.md", "| Accept an `http://` endpoint"),
+    ("configuration.md", "an `http://` address:"),
+    ("configuration.md", "take an `http://` endpoint on any host"),
     ("configuration.md", "`allow_http = true` lets an `http://`"),
     ("openbao-transit.md", "\"http://<...>\" is plain HTTP; ...`"),
     (
         "s3-storage.md",
         "\"http://objects.example.com:9000\" is plain HTTP",
+    ),
+    (
+        "s3-storage.md",
+        "\"http://192.0.2.20:9000\" is plain HTTP to another",
     ),
     // Refusals of an address that is not https.
     ("session-origin.md", "`http://`, an upper-case letter"),

@@ -81,14 +81,10 @@ fn erasure() -> Entry {
 }
 
 #[test]
-fn the_fingerprint_is_version_17_and_this_builds_last() {
+fn the_fingerprint_is_version_17() {
     assert_eq!(
         AUDIT_FINGERPRINT_VERSION, 17,
         "a catalog at 17 has the column"
-    );
-    assert_eq!(
-        SCHEMA_VERSION, AUDIT_FINGERPRINT_VERSION,
-        "the newest change"
     );
 }
 

@@ -1,7 +1,7 @@
 +++
 title = "Security"
 description = "The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal."
-weight = 53
+weight = 54
 
 [extra]
 group = "concepts"
@@ -131,8 +131,9 @@ The server's own requests go over HTTPS, with two exceptions, and since 0.6.6
 each start logs a warning for each one in use:
 
 - **A service whose table sets `allow_http = true`:** an S3 service or a
-  transit engine on the same machine, for a test. See
-  [configuration](@/docs/configuration.md#storage).
+  transit engine on this machine, for a test. From 0.7.0 an address of
+  another machine is refused for every such table. See
+  [plain HTTP to a test service](@/docs/configuration.md#plain-http-to-a-test-service).
 - **The credentials of an AWS role**, when `storage.s3` or `export.s3` has no
   `access_key_id`. The AWS credential chain reads them from the instance's or
   the task's metadata service, at a link-local address, over plain HTTP: AWS
@@ -170,7 +171,8 @@ no framing.
 ## In the audit logs
 
 Each audit record is a leaf of its log's hash tree, and the server signs
-checkpoints of every log with Ed25519. A record that a checkpoint covers
+checkpoints of every log, with Ed25519 or, since 0.7.0, with
+[ML-DSA](@/docs/audit-logs.md#the-signature-of-a-checkpoint). A record that a checkpoint covers
 cannot be changed or removed without the change showing against a copy of
 the checkpoints kept outside the server. A start refuses a tenant whose
 catalog alone was put back from an older copy, and, with
@@ -180,12 +182,53 @@ encrypted catalogs, so someone who holds both the master key and the data
 could sign new checkpoints. See
 [the hash tree and signed checkpoints](@/docs/audit-logs.md#the-hash-tree-and-signed-checkpoints).
 
+## Sealed backups
+
+Since 0.7.0 a backup can be [sealed to a custodian](@/docs/sealed-backups.md):
+encrypted under a key of its own, which is wrapped for each custodian with
+ML-KEM-1024 and ECDH P-384 together, so it holds if either of the two holds.
+Chunks are encrypted with AES-256-GCM. The server signs the header, and a
+closing statement over every byte, with ML-DSA-87. All algorithms are
+NIST-approved; no FIPS 140-3 validation is claimed.
+[The format](@/docs/sealed-backup-format.md) is written down for other
+programs.
+
+| Someone who | Gets from a plain backup | Gets from a sealed one |
+|---|---|---|
+| steals it | tenant ids, file names, sizes and counts | its size, and the clear fields: ids of the backup, its series, the signer and the recipients; its number, the time the server claims, the hash of the statement before it, the number of chunks, and the name of the root key it needs |
+| has it and the master key, or the right to use the transit key | **everything** | nothing more |
+| has it and a private seal key | – | what a thief gets from a plain one |
+| takes over the server | every backup it can reach | none that was finished before. It can read the live data, sign false backups with any date, change whom backups are sealed to, and delete what it can write to |
+| changes, cuts, reorders or mixes it | mostly unnoticed | a refusal, also without a private key |
+| puts an older one in its place | unnoticed | a refusal, if the verifier kept a newer receipt. Without one, nobody can tell, and the report says so |
+| makes a false one with the public seal key | – | a refusal: the signer is not known |
+
+What sealing does not protect against:
+
+- **A lost key.** With every private seal key lost, every backup sealed to
+  them is lost. With the master key or the transit key gone, so is what is
+  inside.
+- **A custodian who also has the master key**, and a server that was
+  already false when it made the backup.
+- **A plain copy.** The table holds for backups that exist sealed and
+  nowhere else.
+- **A dishonest custodian passing a backup on.** They know the key of the
+  chunks. A restore refuses what they changed; `restore --salvage`, for
+  damaged backups, cannot tell, and says so.
+
+The keys of a backup are in locked memory pages and are wiped. While it is
+made, the catalogs are copied into `backup-scratch` in the data directory,
+still encrypted, and removed.
+
 ## What each theft gives
 
 | Stolen | Gives |
 |---|---|
 | The data directory alone | nothing readable: sealed files and encrypted catalogs |
 | A backup of the data directory | the same, until someone also has the master key of that time. `vcon-server backup` never copies the master key file |
+| A sealed backup (since 0.7.0), with or without the master key | nothing readable, without a custodian's private key: see [sealed backups](#sealed-backups) |
+| A custodian's private seal key | the seal of every backup made for it. What is inside still needs the master key or the transit key of its time |
+| The signing key of sealed backups | no data. The power to make backups that pass as the server's: trust only those that match a receipt kept before |
 | The master key alone | nothing without the data |
 | Both | everything they cover, as of when they were taken |
 | The data directory, or a backup made after a move to a transit key (since 0.6.2), with no access to the service | nothing readable: `registry.key`, which `vcon-server backup` copies since 0.6.5, and each tenant's wrapped key open only through the service's key, which never leaves it. `registry.key` names the service's kind, mount, key and key version in clear |
@@ -206,6 +249,11 @@ could sign new checkpoints. See
 [Key rotation](@/docs/operations.md#key-rotation) shortens "as of when they
 were taken": after it, old copies of the data cannot be opened with the new
 keys, and the old ones are destroyed.
+
+**Links in the data directory are followed.** The server opens the files in
+its data directory by name, and a symbolic link there leads it to the file it
+names. Making one needs the right to write in the directory, which only the
+server's own user should have. No request, and no MCP tool, can make one.
 
 ## Reporting a vulnerability
 

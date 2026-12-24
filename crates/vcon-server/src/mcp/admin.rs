@@ -50,8 +50,10 @@ pub(super) fn specs() -> Vec<Spec> {
         spec::<TenantRetentionArgs>(
             "admin_tenant_retention",
             "Sets the tenant's own retention period, or with null returns it to the server \
-             default, and returns the tenant's id and its period.",
+             default, and returns the tenant's id and its period. A shorter period can erase \
+             kept versions at the next purge.",
             Hints {
+                destructive: true,
                 idempotent: true,
                 ..Hints::NONE
             },
@@ -69,7 +71,7 @@ pub(super) fn specs() -> Vec<Spec> {
         spec::<KeyCreateArgs>(
             "admin_key_create",
             "Makes a key for the tenant holding these scopes (write, read, delete, legal, \
-             audit, tenant_admin) with this label, and returns its id, its token and its \
+             audit, tenant_admin) with this label (1 to 128 characters), and returns its id, its token and its \
              expiry. The token is returned this once; only its hash is kept. The key expires \
              in 90 days, or in expires_in_days days (1 to 365), or never with no_expiry.",
             Hints::NONE,
@@ -101,8 +103,10 @@ pub(super) fn specs() -> Vec<Spec> {
             "admin_audit_read",
             "Returns records of the admin log after the sequence number after (0, the \
              default, is the start), oldest first, at most limit of them (1 to 10000, default \
-             1000), within max_bytes: each record as audit export --admin writes it, and \
-             next_cursor, the seq of the last record returned.",
+             1000), within max_bytes: each record as audit export --admin writes it, but for \
+             a signer's kid and alg, which stand between untrusted-vcon-data markers; \
+             truncated, whether more records follow; next_cursor, the seq of the last record \
+             returned; and the after that was read from.",
             Hints {
                 read_only: true,
                 ..Hints::NONE
@@ -292,7 +296,8 @@ pub(super) struct KeyCreateArgs {
     tenant: String,
     /// The scopes it holds: write, read, delete, legal, audit, tenant_admin.
     scopes: Vec<String>,
-    /// Who holds the key.
+    /// Who holds the key: 1 to 128 characters, no control character, no white
+    /// space at either end.
     label: String,
     /// The days until the key expires, from 1 to 365; 90 when absent.
     #[serde(default)]
@@ -352,7 +357,9 @@ fn key_list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running
             .iter()
             .map(|k: &KeyInfo| {
                 let mut row = k.to_json()?;
-                row["label"] = fence::fence_field(&k.label).into();
+                // Up to 0.6.6 a label had no length limit.
+                let label: String = k.label.chars().take(crate::tenants::NAME_MAX).collect();
+                row["label"] = fence::fence_field(&label).into();
                 Some(row)
             })
             .collect::<Option<_>>()
@@ -403,9 +410,10 @@ fn audit_read<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Runni
             .map_err(|_| Outcome::Refused(Problem::BadQuery))?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let tenants = server.app.tenants.clone();
-        let lines = api::blocking(move || tenants.audit_page(Actor::Key(caller.key), &query))
+        let one_more = super::audit::more(query);
+        let lines = api::blocking(move || tenants.audit_page(Actor::Key(caller.key), &one_more))
             .await
             .map_err(answered)?;
-        super::audit::records(lines, room)
+        super::audit::records(lines, &query, room)
     })
 }

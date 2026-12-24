@@ -2206,7 +2206,12 @@ fn put_the_catalog_back(s: &Setup) {
                 status: NO_ANSWER,
             })
             .expect("recorded");
-        let tick = tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+        let tick = tenants.checkpoint_tick(
+            Duration::from_secs(120),
+            vcon_server::audit::checkpoint::SignatureScheme::Ed25519,
+            None,
+            &|| false,
+        );
         assert!(tick.line.is_some(), "a server checkpoint is made");
     };
     let dir = s.data.join("tenants").join(s.tenant.to_string());
@@ -5002,9 +5007,18 @@ fn a_start_with_plain_http_storage_warns_before_it_reaches_it() {
              endpoint = \"http://{closed}\"\nallow_http = true\ntimeout = 1\n"
         ),
     );
+    // Nothing goes to a proxy that the environment names.
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    proxy.set_nonblocking(true).expect("nonblocking");
+    let proxy_url = format!("http://{}", proxy.local_addr().expect("its address"));
     for start in ["the first start", "the next start"] {
         let mut command = serve(&s);
+        for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
+            command.env(name, &proxy_url);
+        }
         command
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
             .env("AWS_ACCESS_KEY_ID", "id")
             .env("AWS_SECRET_ACCESS_KEY", "secret");
         let said = stderr(&refused(command));
@@ -5018,5 +5032,6 @@ fn a_start_with_plain_http_storage_warns_before_it_reaches_it() {
             "{start}: warned before the storage was reached: {said}"
         );
         at(" WARN vcon_server::plain_http: storage.s3.access_key_id is not set: ");
+        assert!(proxy.accept().is_err(), "{start}: the proxy got nothing");
     }
 }

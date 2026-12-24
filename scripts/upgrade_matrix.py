@@ -208,11 +208,7 @@ class Data:
         self.rel.containers.append(name)
         fixtures.run(self.rel.serve_args(name))
         try:
-            http = fixtures.Http.__new__(fixtures.Http)
-            port = fixtures.run(["docker", "port", name, f"{fixtures.PORT}/tcp"], check=False).stdout.split()
-            if not port:
-                return False
-            fixtures.Http.__init__(http, f"https://127.0.0.1:{port[0].rsplit(':', 1)[1]}", self.rel.work / "cert.pem", name)
+            self.rel.http(name)
         except fixtures.FixtureError:
             return False
         finally:

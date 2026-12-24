@@ -1,7 +1,7 @@
 +++
 title = "Assurance case"
 description = "Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered."
-weight = 54
+weight = 55
 
 [extra]
 group = "concepts"
@@ -32,12 +32,17 @@ Who the server defends against:
   the right to decrypt with the service's key;
 - with [S3 storage](@/docs/s3-storage.md), someone who reads the bucket or
   holds the server's S3 key;
+- with [sealed backups](@/docs/sealed-backups.md) (since 0.7.0), someone who
+  obtains a backup and the master key or the transit key together, someone
+  who takes over the server after the backup was made, and someone who
+  changes, cuts or replaces a backup;
 - crafted input: a malformed vCon, an oversized or deeply nested body, or a
   hostile request.
 
 Out of scope: an attacker who holds both the data and the master key at the
 same time, or a copy of the data and the right to decrypt with the transit
-key that wraps its root, or who controls the host while the server runs. The table in
+key that wraps its root (a sealed backup is no such copy without a
+custodian's key), or who controls the host while the server runs. The table in
 [What each theft gives](@/docs/security.md#what-each-theft-gives) says what
 each stolen part gives.
 
@@ -50,6 +55,8 @@ each stolen part gives.
 | Operator key to vCons | nothing | an operator key holds `admin`, `metrics` or `inventory`, one of them, and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
 | Server to a backup | what is on the disk: sealed bodies, wrapped keys, catalogs, and with a transit key `registry.key`, the root key as the service wrapped it | the same sealing; directories of mode 0700 and files of mode 0600; never the master key file. A backup with the right to decrypt opens, so the two are kept in [different hands](@/docs/openbao-transit.md#who-may-open-a-backup) |
+| Server to a [sealed backup](@/docs/security.md#sealed-backups) (since 0.7.0) | one encrypted stream; in clear, its ids, number, claimed time, recipients and the name of the root key it needs | a key for each backup, wrapped with ML-KEM-1024 and ECDH P-384 for each custodian; AES-256-GCM chunks bound to their number and to the last one; ML-DSA-87 over the header and over a statement of every byte. The server keeps no key that opens it |
+| Custodian to operator, in a restore | a data directory still encrypted under the master key | no command takes the seal key and the master key together; `check --restored` takes only the root key from the configuration |
 | Server to the transit engine of OpenBao or Vault (since 0.6.2) | the root key and each tenant's key-encryption key, to be wrapped or unwrapped; no vCon, no uuid and no tenant key | TLS, with the certificate checked against `ca_file` or the system's authorities; a token whose policy allows encryption and decryption with one key |
 | Server to an S3 bucket | sealed bodies only, named by random ids; no key and no uuid | TLS, with the certificate checked against the system's authorities or `storage.s3.ca_file`; the same AES-256-GCM sealing; a claim that keeps each bucket prefix to one data directory |
 | Server to a [PostgreSQL catalog](@/docs/postgres-catalog.md) (preview) | catalog rows: sealed columns and HMACs of uuids; times, holds, counts and random ids in the clear, and each audit record's time, actor, action, version and status | TLS, with the certificate checked against `catalog.postgres.ca_file` or the system's authorities; with a password, SCRAM-SHA-256 with channel binding only; row-level security that gives a transaction only the rows of the tenant it names in `vcon.tenant` |
@@ -103,11 +110,11 @@ each stolen part gives.
 | Missing or broken authentication (CWE-287, CWE-306) | a bearer key (or, from a browser, a session) on every API request, the console's own files and its policy-report route taking none; tokens stored only as SHA-256 and compared by it |
 | Missing authorization (CWE-862, CWE-863) | scopes checked on every API route; tenant keys cannot hold `admin`; operator keys cannot reach vCons |
 | Cleartext storage or transmission (CWE-312, CWE-319) | sealed bodies and encrypted catalogs on disk; TLS only on the wire |
-| Weak or misused cryptography (CWE-327, CWE-330) | AES-256-GCM, HKDF-SHA256, HMAC-SHA256, SHA-256 and Ed25519 from AWS-LC; keys and nonces from its random generator; the catalogs' AES-256-CBC with HMAC-SHA512 from SQLCipher 4; none of these is MD5, SHA-1, RC4 or DES |
+| Weak or misused cryptography (CWE-327, CWE-330) | AES-256-GCM, HKDF-SHA256, HMAC-SHA256, SHA-256, Ed25519 and ML-DSA from AWS-LC; keys and nonces from its random generator; the catalogs' AES-256-CBC with HMAC-SHA512 from SQLCipher 4; none of these is MD5, SHA-1, RC4 or DES |
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
 | SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; and, outside the server, to the pointers a C program gives `libvcon`; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
 | Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
@@ -127,9 +134,9 @@ each stolen part gives.
   is read by, each checked to fail on a planted fault
   ([Development](@/docs/development.md#proofs) says what each covers and
   what it does not).
-- Thirteen fuzz targets, over the vCon reader, the request and query parsers,
-  the configuration, tokens, ids, retention, the sealed format and a fleet's
-  inventory, in CI and in
+- Fifteen fuzz targets, over the vCon reader and its C interface, the request
+  and query parsers, the configuration, tokens, ids, retention, a fleet's
+  inventory, the sealed format and sealed backups, in CI and in
   ClusterFuzzLite
   ([`fuzz/fuzz_targets`](https://github.com/NormB/vcon-server/tree/main/fuzz/fuzz_targets)).
 - CodeQL's security queries and clippy with warnings as errors, on every

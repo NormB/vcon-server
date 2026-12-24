@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::{TenantError, Tenants};
 use crate::audit::chain::Log;
+use crate::audit::checkpoint::SignatureScheme;
 use crate::audit::server::{self, Covered, LogKey, ServerPayload, Standing};
 use crate::audit::tree::{CLOSE_LIMIT, Job, Newest, Outcome, PublicKey, Stored};
 use crate::audit::{self, AuditError};
@@ -42,12 +43,14 @@ impl Tenants {
     /// One tick of the checkpoint job: each tenant's log, then the admin
     /// log, each in a transaction of its own, and, when what it would cover
     /// differs from what the newest one covers, the server checkpoint over
-    /// every log's newest, in the registry. Its
+    /// every log's newest, in the registry. Each
+    /// is signed with `scheme`. The server checkpoint's
     /// line is printed, and appended to `anchor`, only after its commit
     /// returned. `stopping` is asked before each tenant.
     pub fn checkpoint_tick(
         &self,
         close_after: Duration,
+        scheme: SignatureScheme,
         anchor: Option<&Path>,
         stopping: &dyn Fn() -> bool,
     ) -> TickReport {
@@ -65,6 +68,7 @@ impl Tenants {
             close_limit: CLOSE_LIMIT,
             // Each Store says its own (Store::checkpoint).
             open_from: 0,
+            scheme,
         };
         let previous = self
             .registry
@@ -120,7 +124,7 @@ impl Tenants {
         if covered.is_empty() {
             return report;
         }
-        match self.add_server_checkpoint(previous.as_ref(), covered, deployment) {
+        match self.add_server_checkpoint(previous.as_ref(), covered, deployment, scheme) {
             Ok(line) => {
                 tracing::info!("{line}");
                 if let Some(anchor) = anchor {
@@ -224,10 +228,11 @@ impl Tenants {
         previous: Option<&server::StoredServer>,
         covered: Vec<Covered>,
         deployment: [u8; 16],
+        scheme: SignatureScheme,
     ) -> Result<String, TenantError> {
         let now = self.clock.now();
         let mut tx = self.registry.immediate()?;
-        let signer = tx.server_signer(now).map_err(audit_failed)?;
+        let signer = tx.server_signer(scheme, now).map_err(audit_failed)?;
         let stored = server::make(previous, covered, deployment, audit::rfc3339(now), &signer)
             .map_err(|_| TenantError::AuditFailed)?;
         tx.add_server_checkpoint(&stored).map_err(audit_failed)?;

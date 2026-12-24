@@ -32,9 +32,18 @@ use crate::envelope::Key;
 /// ([`AUDIT_DETAIL_VERSION`]) added to every audit log the purpose and the
 /// signer a record may hold; version 17 ([`AUDIT_FINGERPRINT_VERSION`])
 /// added to every audit log the fingerprint of the party an erasure
-/// erased. A build refuses every version it does not know, so a catalog
-/// this build has opened is refused by release 0.4.25 and earlier.
-pub const SCHEMA_VERSION: i64 = AUDIT_FINGERPRINT_VERSION;
+/// erased; version 18 ([`AUDIT_SIGNATURES_VERSION`]) let every audit log
+/// hold checkpoints and keys of ML-DSA. A build refuses every version it
+/// does not know, so a catalog this build has opened is refused by release
+/// 0.6.6 and earlier.
+pub const SCHEMA_VERSION: i64 = AUDIT_SIGNATURES_VERSION;
+
+/// The schema version that let the signatures and the public keys of the
+/// audit checkpoints be longer than those of Ed25519 (`SIGNATURES` of the
+/// audit module, `SERVER_SIGNATURES` of its server part). One constant, so
+/// the version can be renumbered in one place when another change takes
+/// this number first.
+pub const AUDIT_SIGNATURES_VERSION: i64 = 18;
 
 /// The schema version that added the fingerprint of the party an erasure
 /// erased, to every audit log: one column, NULL for every record there is
@@ -689,6 +698,13 @@ pub fn open_as(
             if (5..AUDIT_FINGERPRINT_VERSION).contains(&from) && has("audit")? {
                 tx.execute_batch(crate::audit::FINGERPRINT_COLUMN)?;
             }
+            let has_tree = (AUDIT_TREE_VERSION..AUDIT_SIGNATURES_VERSION).contains(&from);
+            if has_tree && has("audit_checkpoint")? {
+                tx.execute_batch(crate::audit::SIGNATURES)?;
+            }
+            if has_tree && has("server_checkpoint")? {
+                tx.execute_batch(crate::audit::server::SERVER_SIGNATURES)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -804,19 +820,27 @@ pub fn copy_under(path: &Path, old: &Key, new: &Key) -> Result<PathBuf, CatalogE
     Ok(target)
 }
 
+/// Refuses a catalog that is not whole in its one file: a last close empties
+/// the WAL, and says nothing when it cannot, on a full disk for one. The
+/// changes in it would then be missing from the file taken alone.
+pub(crate) fn settled(path: &Path) -> Result<(), CatalogError> {
+    match std::fs::metadata(sibling(path, "-wal")) {
+        Ok(wal) if wal.len() > 0 => Err(CatalogError::Io(std::io::Error::other(
+            "a catalog's WAL was not emptied",
+        ))),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CatalogError::Io(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Makes `copy` the catalog at `path`: it is synced, renamed over `path`,
 /// and the directory synced. Every connection to either file must be
 /// closed. Their WAL files must be empty, as a last close leaves them; one
 /// still holding frames would sit beside the wrong file, so it is refused.
 pub fn replace(path: &Path, copy: &Path) -> Result<(), CatalogError> {
     for file in [path, copy] {
-        let wal = sibling(file, "-wal");
-        if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) {
-            return Err(CatalogError::Io(std::io::Error::other(
-                "a catalog's WAL was not emptied",
-            )));
-        }
-        remove_if_there(&wal)?;
+        settled(file)?;
+        remove_if_there(&sibling(file, "-wal"))?;
         remove_if_there(&sibling(file, "-shm"))?;
     }
     let io = CatalogError::Io;
@@ -931,6 +955,9 @@ mod v16_tests;
 
 #[cfg(test)]
 mod v17_tests;
+
+#[cfg(test)]
+mod v18_tests;
 
 #[cfg(test)]
 mod unversioned_more_tests;

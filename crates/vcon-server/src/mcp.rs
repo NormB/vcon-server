@@ -58,8 +58,11 @@ pub struct Limits {
     pub calls_per_second: u32,
     /// Tool calls in flight on the server.
     pub concurrent: u32,
-    /// The largest result, in bytes.
+    /// The largest result, in bytes: of each of the two copies an answer
+    /// holds, its text and its structured content.
     pub response_bytes: usize,
+    /// The tools that change something and are served (`mcp.write_tools`).
+    pub write_tools: WriteTools,
 }
 
 impl Limits {
@@ -68,15 +71,71 @@ impl Limits {
         calls_per_second: 100,
         concurrent: 100,
         response_bytes: 1 << 20,
+        write_tools: WriteTools::NONE,
     };
 }
 
-/// The hints a tool states besides `openWorldHint: false`.
+/// Every tool that is not read-only, in name order. None is served unless
+/// `mcp.write_tools` names it: a key's scopes say what its holder may do, and
+/// not what a model that reads other people's text may do with it.
+pub const WRITE_TOOLS: [&str; 11] = [
+    "admin_key_create",
+    "admin_key_revoke",
+    "admin_tenant_create",
+    "admin_tenant_remove",
+    "admin_tenant_retention",
+    "legal_hold",
+    "legal_release",
+    "legal_restore",
+    "vcon_delete",
+    "vcon_replace",
+    "vcon_store",
+];
+
+/// Some of [`WRITE_TOOLS`], one bit for each place in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WriteTools(u16);
+
+impl WriteTools {
+    /// None of them.
+    pub const NONE: WriteTools = WriteTools(0);
+
+    /// Every one, for the tests of what each does.
+    #[cfg(test)]
+    pub(crate) const ALL: WriteTools = WriteTools((1 << WRITE_TOOLS.len()) - 1);
+
+    /// The tools `names` names.
+    ///
+    /// # Errors
+    ///
+    /// The first name that is not one of [`WRITE_TOOLS`].
+    pub fn named(names: &[String]) -> Result<WriteTools, &str> {
+        names
+            .iter()
+            .try_fold(WriteTools::NONE, |WriteTools(bits), name| {
+                let at = WRITE_TOOLS.iter().position(|tool| tool == name);
+                at.map(|at| WriteTools(bits | 1 << at)).ok_or(name.as_str())
+            })
+    }
+
+    /// Whether `name` is among them.
+    #[must_use]
+    pub fn has(self, name: &str) -> bool {
+        WRITE_TOOLS
+            .iter()
+            .position(|tool| *tool == name)
+            .is_some_and(|at| self.0 & 1 << at != 0)
+    }
+}
+
+/// The hints a tool states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hints {
     pub(crate) read_only: bool,
     pub(crate) destructive: bool,
     pub(crate) idempotent: bool,
+    /// It may reach a service that is not this server.
+    pub(crate) open_world: bool,
 }
 
 impl Hints {
@@ -84,6 +143,7 @@ impl Hints {
         read_only: false,
         destructive: false,
         idempotent: false,
+        open_world: false,
     };
 }
 
@@ -98,7 +158,7 @@ pub(crate) fn tool<A: rmcp::schemars::JsonSchema + 'static>(
             .read_only(hints.read_only)
             .destructive(hints.destructive)
             .idempotent(hints.idempotent)
-            .open_world(false),
+            .open_world(hints.open_world),
     )
 }
 
@@ -147,18 +207,28 @@ pub(crate) struct Spec {
     pub(crate) run: Run,
 }
 
+impl Spec {
+    /// Whether the tool states that it changes nothing.
+    fn read_only(&self) -> bool {
+        let hints = self.tool.annotations.as_ref();
+        hints.and_then(|hints| hints.read_only_hint) == Some(true)
+    }
+}
+
 /// A tool's arguments as its type, or the refusal when they do not fit.
 pub(crate) fn arguments<A: DeserializeOwned>(arguments: JsonObject) -> Result<A, Outcome> {
     serde_json::from_value(Value::Object(arguments)).map_err(|_| Outcome::Arguments)
 }
 
 /// The MCP server's routes: `/mcp`, behind authentication and counting,
-/// with every tool.
+/// with every tool that only reads and each other one the configuration
+/// names. A tool left out is unknown to `tools/list` and `tools/call` alike.
 pub fn router(app: Arc<App>) -> Router {
     let on = app.search.settings.enabled;
     let specs = tools()
         .into_iter()
         .filter(|spec| on || spec.tool.name != "vcon_search")
+        .filter(|spec| spec.read_only() || app.mcp.write_tools.has(&spec.tool.name))
         .collect();
     router_with(app, specs)
 }

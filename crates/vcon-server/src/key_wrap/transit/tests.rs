@@ -95,10 +95,15 @@ fn read_request(conn: &mut std::net::TcpStream) -> String {
 
 /// A client of `address`, with its token file in `dir`, mode 0600.
 fn client(dir: &std::path::Path, address: &str, timeout: Duration) -> Transit {
+    let settings = settings(dir, address, timeout);
+    Transit::new(&settings, crate::tls::Profile::default()).expect("a client")
+}
+
+fn settings(dir: &std::path::Path, address: &str, timeout: Duration) -> TransitSettings {
     let token_file = dir.join("token");
     std::fs::write(&token_file, format!("{TOKEN}\n")).expect("token file");
     set_mode(&token_file, 0o600);
-    let settings = TransitSettings {
+    TransitSettings {
         kind: BackendKind::OpenbaoTransit,
         address: address.to_owned(),
         mount: "transit".to_owned(),
@@ -107,8 +112,7 @@ fn client(dir: &std::path::Path, address: &str, timeout: Duration) -> Transit {
         ca_file: None,
         allow_http: true,
         timeout,
-    };
-    Transit::new(&settings, crate::tls::Profile::default()).expect("a client")
+    }
 }
 
 fn set_mode(path: &std::path::Path, mode: u32) {
@@ -533,4 +537,86 @@ fn a_ciphertext_names_the_version_of_the_key_that_made_it() {
             String::from_utf8_lossy(ciphertext)
         );
     }
+}
+
+/// The token goes to the address configured and nowhere else: an engine
+/// that answers with a redirect is refused, and the address it names is
+/// sent nothing.
+#[test]
+fn a_redirect_is_not_followed() {
+    let elsewhere = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    elsewhere.set_nonblocking(true).expect("nonblocking");
+    let to = elsewhere.local_addr().expect("its address");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = format!("http://{}", listener.local_addr().expect("its address"));
+    let service = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().expect("a connection");
+        read_request(&mut conn);
+        let _ = write!(
+            conn,
+            "HTTP/1.1 307 X\r\nlocation: http://{to}/\r\ncontent-length: 0\r\n\
+             connection: close\r\n\r\n"
+        );
+    });
+    let dir = tempfile::tempdir().expect("temp dir");
+    let transit = client(dir.path(), &address, Duration::from_secs(5));
+    let refused = transit
+        .wrap(WrapContext::Registry, &Key::generate().expect("a key"))
+        .expect_err("a redirect is no answer")
+        .to_string();
+    service.join().expect("the service");
+    assert!(
+        refused.contains("HTTP 307"),
+        "it names the status: {refused}"
+    );
+    assert!(
+        elsewhere.accept().is_err(),
+        "nothing reached the address the redirect named"
+    );
+}
+
+/// An address in the URL is never resolved: the client refuses it before
+/// anything is sent, whoever made its settings.
+#[test]
+fn plain_http_to_an_address_of_another_machine_makes_no_client() {
+    use crate::plain_http::{THIS_MACHINE, hosts};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let made = |host: &str, allow_http: bool| {
+        let settings = TransitSettings {
+            allow_http,
+            ..settings(
+                dir.path(),
+                &format!("http://{host}:8200"),
+                Duration::from_secs(5),
+            )
+        };
+        Transit::new(&settings, crate::tls::Profile::default())
+            .map(|_| ())
+            .err()
+    };
+    for host in hosts::others() {
+        let refused = made(&host, true).expect("refused");
+        assert!(refused.contains(THIS_MACHINE), "{host}: {refused}");
+    }
+    assert!(made("127.0.0.1", false).is_some(), "not without allow_http");
+    assert_eq!(made("127.0.0.1", true), None, "this machine");
+}
+
+/// The name of the engine is judged by the addresses it has when the token
+/// would be sent.
+#[test]
+fn plain_http_to_a_name_of_another_machine_is_refused() {
+    use crate::plain_http::hosts::{ELSEWHERE, PRIVATE};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let address = format!("http://{ELSEWHERE}:8200");
+    let refused = client(dir.path(), &address, Duration::from_secs(5))
+        .wrap(WrapContext::Registry, &Key::generate().expect("a key"))
+        .expect_err("another machine")
+        .to_string();
+    assert!(
+        refused.contains(&format!(
+            "{ELSEWHERE} resolves to {PRIVATE}, another machine"
+        )),
+        "the error says why: {refused}"
+    );
 }

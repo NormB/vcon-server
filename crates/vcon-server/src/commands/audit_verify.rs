@@ -23,8 +23,8 @@ use serde_json::json;
 
 use super::{CommandError, Log, line, tenant_id};
 use crate::audit::AuditError;
-use crate::audit::chain::{Hash, Log as AuditLog};
-use crate::audit::checkpoint::Payload;
+use crate::audit::chain::{self, Log as AuditLog};
+use crate::audit::checkpoint::{Payload, SignatureScheme};
 use crate::audit::lines::{self, LineError};
 use crate::audit::verify::{
     Break, BreakKind, Key, Report, Setup, Signed, Verifier, Warning, Witness,
@@ -79,7 +79,7 @@ pub fn live(tenants: &Tenants, request: &Request, out: &mut dyn Write) -> Result
         .iter()
         .map(|k| Key {
             key_id: k.key_id,
-            public: k.public,
+            public: k.public.clone(),
         })
         .collect();
     let mut checkpoints = Vec::with_capacity(stored.len());
@@ -209,6 +209,10 @@ fn report_line(log: AuditLog, report: &Report) -> serde_json::Value {
         "legacy": report.legacy,
         "checkpoints": report.checkpoints,
         "verified_to": report.verified_to,
+        "signed_by": report.signed_by.map(|by| json!({
+            "key_id": chain::hex(&by.key_id),
+            "alg": by.scheme.name(),
+        })),
         "unsigned_tail": report.unsigned_tail,
         "open_counts": report.open_counts,
         "warnings": warnings,
@@ -263,17 +267,20 @@ fn witnesses(log: AuditLog, paths: &[PathBuf]) -> Result<Vec<Witness>, CommandEr
 }
 
 /// The keys `--trusted-key` names; None when it names none.
-fn trusted(hex: &[String]) -> Result<Option<Vec<Hash>>, CommandError> {
+fn trusted(hex: &[String]) -> Result<Option<Vec<Vec<u8>>>, CommandError> {
     if hex.is_empty() {
         return Ok(None);
     }
     hex.iter()
         .map(|key| {
-            lines::unhex(key).ok_or_else(|| {
-                CommandError::AuditVerify(format!(
-                    "--trusted-key {key} is not a public key: 64 lowercase hex digits"
-                ))
-            })
+            lines::unhex_bytes(key)
+                .filter(|public| SignatureScheme::of_public(public).is_some())
+                .ok_or_else(|| {
+                    CommandError::AuditVerify(format!(
+                        "--trusted-key {key} is not a public key: the lowercase hex digits of \
+                         an Ed25519 or an ML-DSA key"
+                    ))
+                })
         })
         .collect::<Result<_, _>>()
         .map(Some)

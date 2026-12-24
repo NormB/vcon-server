@@ -218,6 +218,7 @@ fn no_page_calls_a_feature_unreleased_once_the_changelog_has_none() {
         root.join("README.md"),
         root.join("crates/vcon-server/README.md"),
         root.join("crates/vcon-client/README.md"),
+        root.join("crates/vcon-capi/README.md"),
         root.join("crates/vcon/README.md"),
         root.join("website/static/llms.txt"),
     ];

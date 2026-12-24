@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! A checkpoint of an audit log: its root at n records, in a fixed
-//! binary form (the payload) that one key signs with Ed25519 (RFC 8032),
+//! binary form (the payload) that one key signs with Ed25519 (RFC 8032) or
+//! ML-DSA (FIPS 204),
 //! and that a time stamp or a transparency receipt can carry later.
 
 use std::fmt;
 
 use super::chain::{Hash, Log, sha256};
-use crate::crypto::{self, Ed25519Key, PublicKey};
+pub use crate::crypto::SignatureScheme;
+use crate::crypto::{self, SigningKey};
 use crate::ids::TenantId;
 
 /// The start of every payload: the form's name and version.
@@ -16,8 +18,41 @@ const PAYLOAD_FORM: &[u8] = b"vcon-server/audit-checkpoint/1\0";
 /// The start of the bytes a key id hashes.
 const KEY_FORM: &[u8] = b"vcon-server/audit-key/1\0";
 
-/// The algorithm byte of an Ed25519 signature.
-pub const ED25519_ALG: u8 = 1;
+/// How a payload and the API name a scheme.
+impl SignatureScheme {
+    /// The payload's `alg` byte.
+    pub const fn byte(self) -> u8 {
+        match self {
+            SignatureScheme::Ed25519 => 1,
+            SignatureScheme::MlDsa44 => 2,
+            SignatureScheme::MlDsa65 => 3,
+            SignatureScheme::MlDsa87 => 4,
+        }
+    }
+
+    /// The `alg` of a key line, and the value of
+    /// `audit.signature_algorithm`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            SignatureScheme::Ed25519 => "ed25519",
+            SignatureScheme::MlDsa44 => "ML-DSA-44",
+            SignatureScheme::MlDsa65 => "ML-DSA-65",
+            SignatureScheme::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    /// The scheme named `name`.
+    pub fn named(name: &str) -> Option<SignatureScheme> {
+        Self::ALL.into_iter().find(|scheme| scheme.name() == name)
+    }
+
+    /// The scheme of a public key, which its length tells.
+    pub fn of_public(public: &[u8]) -> Option<SignatureScheme> {
+        Self::ALL
+            .into_iter()
+            .find(|scheme| scheme.public_len() == public.len())
+    }
+}
 
 /// What a checkpoint says about its log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,8 +198,8 @@ impl<'a> Reader<'a> {
 }
 
 /// The id of a public key: the first 16 bytes of a SHA-256 over it.
-pub fn key_id(public: &[u8; 32]) -> [u8; 16] {
-    let mut bytes = Vec::with_capacity(KEY_FORM.len() + 32);
+pub fn key_id(public: &[u8]) -> [u8; 16] {
+    let mut bytes = Vec::with_capacity(KEY_FORM.len() + public.len());
     bytes.extend_from_slice(KEY_FORM);
     bytes.extend_from_slice(public);
     let mut id = [0; 16];
@@ -174,7 +209,8 @@ pub fn key_id(public: &[u8; 32]) -> [u8; 16] {
 
 /// A log's signing key.
 pub struct Signer {
-    key: Ed25519Key,
+    scheme: SignatureScheme,
+    key: SigningKey,
 }
 
 impl fmt::Debug for Signer {
@@ -186,37 +222,47 @@ impl fmt::Debug for Signer {
 }
 
 impl Signer {
-    /// The key whose 32-byte seed is `seed`.
-    pub fn from_seed(seed: &[u8; 32]) -> Self {
+    /// The key of `scheme` whose seed is `seed`.
+    pub fn from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> Self {
         Signer {
-            key: Ed25519Key::from_seed(seed),
+            scheme,
+            key: SigningKey::from_seed(scheme, seed),
         }
     }
 
+    /// The scheme it signs with.
+    pub fn scheme(&self) -> SignatureScheme {
+        self.scheme
+    }
+
     /// The public key.
-    pub fn public_key(&self) -> [u8; 32] {
+    pub fn public_key(&self) -> &[u8] {
         self.key.public()
     }
 
     /// The id of the public key.
     pub fn key_id(&self) -> [u8; 16] {
-        key_id(&self.public_key())
+        key_id(self.public_key())
     }
 
     /// The signature of `payload`'s bytes.
-    pub fn sign(&self, payload: &Payload) -> [u8; 64] {
+    pub fn sign(&self, payload: &Payload) -> Vec<u8> {
         self.sign_bytes(&payload.to_bytes())
     }
 
     /// The signature of `bytes`: a payload's, a log's or the server's.
-    pub fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
+    pub fn sign_bytes(&self, bytes: &[u8]) -> Vec<u8> {
         self.key.sign(bytes)
     }
 }
 
-/// Whether `signature` is `public`'s Ed25519 signature of `payload`.
-pub fn verify_signature(public: &[u8; 32], payload: &[u8], signature: &[u8]) -> bool {
-    crypto::verify(PublicKey::Ed25519(public), payload, signature)
+/// Whether `signature` is `public`'s signature of `payload` with the scheme
+/// whose byte in the payload is `alg`; false when `public` is another
+/// scheme's key.
+pub fn verify_signature(alg: u8, public: &[u8], payload: &[u8], signature: &[u8]) -> bool {
+    SignatureScheme::of_public(public).is_some_and(|scheme| {
+        scheme.byte() == alg && crypto::verify(scheme, public, payload, signature)
+    })
 }
 
 #[cfg(test)]

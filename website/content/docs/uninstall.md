@@ -1,7 +1,7 @@
 +++
 title = "Uninstall vcon-server"
 description = "Take vcon-server off a host: stop the server, remove the program, its systemd unit and its service account, and decide on purpose what becomes of the data, the master key, the configuration and the backups, which stay until you remove them."
-weight = 27
+weight = 28
 
 [extra]
 group = "how-to"
@@ -161,6 +161,8 @@ Remove the lines the pages added to `/etc/hosts`, such as
 | The data directory | `/var/lib/vcon-server` | the catalogs, the sealed vCons, the audit logs, retention periods and legal holds |
 | Copies beside it | `/var/lib/vcon-server.*` | copies the upgrade, restore and erasure pages make: `vcon-server.upgraded`, `vcon-server.old` and `vcon-server.erased` |
 | Backups | your backup storage (`/backup` on the pages) | copies of the data directory and exported audit logs |
+| The signing key of [sealed backups](@/docs/sealed-backups.md) (since 0.7.0) | `/var/lib/vcon-server-backup` | the private key that signs them, its public half, and the journal of the backups made |
+| The custodians' private seal keys (since 0.7.0) | with each custodian | what opens the sealed backups: no one else can |
 | Copies of the master key | your key storage (`/srv/key-copies` on the pages) | the master key, one file per key id |
 | The terminal UI's files | `~/.config/vcon-server` of each user who ran [the terminal UI](@/docs/tui.md) | its client file and a key's token |
 | Objects in a bucket | the S3 bucket | the sealed vCons, when the objects are in a bucket: see [clean up](@/docs/s3-storage.md#clean-up) |
@@ -177,12 +179,14 @@ decides what removing the rest means:
   and every backup made under it can never be read again, by anyone. A
   backup that you keep is then only bytes. Do this only when no vCon may
   be needed again, and no retention period or legal hold says otherwise.
+- **A sealed backup needs both keys**: a custodian's private seal key and
+  the master key. Keep both, or it is only bytes.
 
 To remove the data, its copies and the configuration with the master key:
 
 <!-- docs-test: only service -->
 ```sh
-sudo rm -rf /var/lib/vcon-server /var/lib/vcon-server.* /etc/vcon-server
+sudo rm -rf /var/lib/vcon-server /var/lib/vcon-server.* /var/lib/vcon-server-backup /etc/vcon-server
 ```
 
 The backups and the copies of the master key, wherever you keep them. On
@@ -190,7 +194,7 @@ the pages' paths:
 
 <!-- docs-test: only service -->
 ```sh
-sudo rm -rf /backup/vcon-server /backup/stopped/vcon-server-*
+sudo rm -rf /backup/vcon-server /backup/stopped/vcon-server-* /backup/sealed /backup/last.json
 sudo rm -f /srv/key-copies/vcon-server-master-*.key
 ```
 

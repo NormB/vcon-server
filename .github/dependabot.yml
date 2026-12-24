@@ -24,6 +24,12 @@ updates:
     open-pull-requests-limit: 10
     # Off: each merge made every open Dependabot pull request rebase and rerun all checks.
     rebase-strategy: "disabled"
+    ignore:
+      # The server uses foreign-types for the types of the openssl crate, so
+      # its version must be the one the openssl crate uses. Raise it with
+      # openssl.
+      - dependency-name: "foreign-types"
+        versions: [">= 0.4"]
     groups:
       # Minor and patch bumps in one pull request; a major bump gets its own.
       cargo-minor-patch:
@@ -41,6 +47,7 @@ updates:
       - "/"
       - "/.github/actions/fuzz-setup"
       - "/.github/actions/kani"
+      - "/.github/actions/libvcon-tools"
       - "/.github/actions/nextest"
       - "/.github/actions/pinned-download"
     schedule:

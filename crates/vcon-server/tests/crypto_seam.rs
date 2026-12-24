@@ -83,23 +83,32 @@ fn code(source: &str) -> String {
 }
 
 /// The modules that `source`, the file `path`, declares for tests alone
-/// (`#[cfg(test)]`, then `mod <name>;`), each as the file or the directory
-/// it is in, without `.rs`.
+/// (`#[cfg(test)]`, then `mod <name>;`, with `#[path = "<file>"]` between
+/// them or not), each as the file or the directory it is in, without `.rs`.
 fn test_modules(path: &Path, source: &str) -> Vec<PathBuf> {
     let stem = path.file_stem().expect("a file name");
-    let dir = path.parent().expect("a directory");
+    let beside = path.parent().expect("a directory");
     let dir = if ["lib", "main", "mod"].iter().any(|root| stem == *root) {
-        dir.to_owned()
+        beside.to_owned()
     } else {
-        dir.join(stem)
+        beside.join(stem)
     };
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
-    lines
-        .windows(2)
-        .filter(|pair| pair[0] == "#[cfg(test)]")
-        .filter_map(|pair| Some(pair[1].strip_suffix(';')?.split_once("mod ")?.1))
-        .map(|name| dir.join(name))
-        .collect()
+    let named = |line: &str| Some(line.strip_suffix(';')?.split_once("mod ")?.1.to_owned());
+    let mut found = Vec::new();
+    for at in (0..lines.len()).filter(|&at| lines[at] == "#[cfg(test)]") {
+        let next = |n: usize| lines.get(at + n).copied().unwrap_or_default();
+        // A path of a module in a file is from that file's directory.
+        let file = next(1)
+            .strip_prefix("#[path = \"")
+            .and_then(|rest| rest.strip_suffix(".rs\"]"));
+        match file {
+            Some(file) if named(next(2)).is_some() => found.push(beside.join(file)),
+            Some(_) => {}
+            None => found.extend(named(next(1)).map(|name| dir.join(name))),
+        }
+    }
+    found
 }
 
 /// The libraries `source` names, each a word of its own.
@@ -199,6 +208,13 @@ fn the_reader_passes_over_tests_and_comments_alone() {
         test_modules(Path::new("src/api.rs"), source),
         [Path::new("src/api/one"), Path::new("src/api/two")],
         "the modules for tests alone"
+    );
+    let source = "#[cfg(test)]\n#[path = \"crypto_tests.rs\"]\nmod tests;\n\
+                  #[path = \"b.rs\"]\nmod kept;\n#[cfg(test)]\n#[path = \"c.rs\"]\nuse x;\n";
+    assert_eq!(
+        test_modules(Path::new("src/seal/crypto.rs"), source),
+        [Path::new("src/seal/crypto_tests")],
+        "a module for tests alone in a file it names"
     );
     assert_eq!(
         test_modules(Path::new("src/lib.rs"), "#[cfg(test)]\nmod one;\n"),

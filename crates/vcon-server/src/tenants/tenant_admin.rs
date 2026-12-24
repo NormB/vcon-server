@@ -244,7 +244,7 @@ impl Tenants {
     /// Makes a key for the tenant, as its administrator may: with at
     /// least one scope, all among those the tenant's role cap gives a key and
     /// never `tenant_admin`. The key expires as `life` says; a life the key
-    /// cannot have is refused after its scopes are.
+    /// cannot have is refused after its scopes and its label are.
     pub fn create_tenant_key_for(
         &self,
         who: Actor,
@@ -267,7 +267,9 @@ impl Tenants {
             return Err(TenantError::BadScopes);
         }
         let now = nanos(self.clock.now());
-        if let Err(refused) = life.expires_at(now, self.no_expiry_allowed()) {
+        let life_refused = life.expires_at(now, self.no_expiry_allowed()).err();
+        let label_refused = (!super::good_name(label)).then_some(TenantError::BadLabel);
+        if let Some(refused) = label_refused.or(life_refused) {
             self.end(tx, tenant, &entry(422, tenant.to_string()))?;
             return Err(refused);
         }

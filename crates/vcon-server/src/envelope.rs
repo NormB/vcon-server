@@ -21,7 +21,7 @@ pub use column::{
     ColumnContext, ColumnKeys, REGISTRY, SEALED_COLUMN_OVERHEAD, mac, open_column, seal_column,
     unwrap_key, wrap_key,
 };
-use locked::LockedPage;
+pub(crate) use locked::LockedPage;
 
 /// The length of every key, in bytes.
 const KEY_LEN: usize = 32;

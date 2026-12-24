@@ -59,7 +59,19 @@ impl Setup {
     fn ok(&self, args: &[&str]) -> Vec<Value> {
         let out = self.run(args);
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
-        assert_eq!(stderr(&out), "", "{args:?} wrote to stderr");
+        // A plain backup says that it is one, and a rotation that it knows of
+        // no sealed ones.
+        let warning = match args[0] {
+            "backup" => "vcon-server: warning: this backup is not sealed: ",
+            "rekey" => "vcon-server: warning: no journal of sealed backups was read: ",
+            _ => "none",
+        };
+        let said = stderr(&out);
+        let said = said
+            .strip_prefix(warning)
+            .and_then(|rest| rest.split_once('\n'))
+            .map_or(&*said, |(_, rest)| rest);
+        assert_eq!(said, "", "{args:?} wrote to stderr");
         String::from_utf8(out.stdout)
             .expect("text")
             .lines()

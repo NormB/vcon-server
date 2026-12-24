@@ -1,7 +1,7 @@
 +++
 title = "Keep vCons in an S3 bucket"
 description = "Keep each version's sealed object in an S3-compatible bucket (RustFS, MinIO or AWS S3) instead of the data directory: the bucket and its keys on the storage side, the configuration, a check that the objects go there and that a purge removes them, what each refusal means, and how to clean up."
-weight = 29
+weight = 30
 
 [extra]
 group = "how-to"
@@ -897,6 +897,7 @@ vcon-server: configuration: storage.objects: "minio" is not "local" or "s3"
 vcon-server: configuration: storage.s3.bucket is empty
 vcon-server: configuration: storage.s3.prefix "server-a" must not start with / and must end with /, such as "server-a/"
 vcon-server: configuration: storage.s3.endpoint "http://objects.example.com:9000" is plain HTTP; set storage.s3.allow_http = true only for a test service on this host
+vcon-server: configuration: storage.s3.endpoint "http://192.0.2.20:9000" is plain HTTP to another machine; allow_http accepts only this machine: an address in 127.0.0.0/8, ::1, or a name whose every address is one of them
 vcon-server: configuration: storage.s3.ca_file is set, but storage.s3.endpoint "http://objects.example.com:9000" is plain HTTP, which uses no certificate
 vcon-server: configuration: storage.s3.endpoint "objects.example.com:9000" is not an https:// URL
 vcon-server: configuration: storage.s3.access_key_id is set without storage.s3.secret_access_key_file

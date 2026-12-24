@@ -11,7 +11,7 @@ use time::macros::datetime;
 
 use super::{Break, BreakKind, Entry, Input, Key, Report, Signed, Start, Warning, Witness, verify};
 use crate::audit::chain::{Detail, Frontier, Hash, Log, Record, leaf_hash, legacy_digest};
-use crate::audit::checkpoint::{ED25519_ALG, Payload, Signer};
+use crate::audit::checkpoint::{Payload, SignatureScheme, Signer};
 use crate::ids::TenantId;
 
 const LOG: Log = Log::Tenant(TenantId([0x44; 16]));
@@ -112,7 +112,7 @@ fn reads(count: u64) -> Vec<Record<'static>> {
 }
 
 fn signer() -> Signer {
-    Signer::from_seed(&[0x5a; 32])
+    Signer::from_seed(SignatureScheme::Ed25519, &[0x5a; 32])
 }
 
 fn keys(signers: &[&Signer]) -> Vec<Key> {
@@ -120,7 +120,7 @@ fn keys(signers: &[&Signer]) -> Vec<Key> {
         .iter()
         .map(|s| Key {
             key_id: s.key_id(),
-            public: s.public_key(),
+            public: s.public_key().to_vec(),
         })
         .collect()
 }
@@ -147,9 +147,19 @@ fn checkpoints(
     by: &Signer,
     legacy: LegacyFields,
 ) -> Vec<Signed> {
+    let signed: Vec<(u64, &Signer)> = at_n.iter().map(|&n| (n, by)).collect();
+    checkpoints_by(entries, &signed, legacy)
+}
+
+/// As [`checkpoints`], each signed by the signer beside its place.
+fn checkpoints_by(
+    entries: &[Entry<'_>],
+    signed: &[(u64, &Signer)],
+    legacy: LegacyFields,
+) -> Vec<Signed> {
     let mut prev = [0; 32];
     let mut out = Vec::new();
-    for &n in at_n {
+    for &(n, by) in signed {
         let mut frontier = Frontier::new();
         for entry in &entries[..n as usize] {
             frontier.push(entry.leaf);
@@ -161,14 +171,14 @@ fn checkpoints(
             root: frontier.root(),
             at: at(10_000 + n as i64).to_owned(),
             prev,
-            alg: ED25519_ALG,
+            alg: by.scheme().byte(),
             key_id: by.key_id(),
             legacy_max_seq: legacy.max_seq,
             legacy_count: legacy.count,
             legacy_digest: legacy.digest,
         };
         prev = payload.hash();
-        let signature = by.sign(&payload).to_vec();
+        let signature = by.sign(&payload);
         out.push(Signed { payload, signature });
     }
     out
@@ -325,7 +335,7 @@ fn a_pinned_key_verifies() {
     let signer = signer();
     let cps = checkpoints(&entries, &[3], &signer, NO_LEGACY);
     let keys = keys(&[&signer]);
-    let pinned = [signer.public_key()];
+    let pinned = [signer.public_key().to_vec()];
     let report = verify(&Input {
         trusted: Some(&pinned),
         ..input(&entries, &cps, &keys)
@@ -362,14 +372,17 @@ fn a_witness_that_matches_verifies() {
 #[test]
 fn checkpoints_by_two_keys_after_a_rotation_both_verify() {
     let entries = chain(&reads(10));
-    let (old, new) = (signer(), Signer::from_seed(&[0x6b; 32]));
+    let (old, new) = (
+        signer(),
+        Signer::from_seed(SignatureScheme::Ed25519, &[0x6b; 32]),
+    );
     let mut cps = checkpoints(&entries, &[4, 10], &old, NO_LEGACY);
     let payload = Payload {
         key_id: new.key_id(),
         ..cps[1].payload.clone()
     };
     cps[1] = Signed {
-        signature: new.sign(&payload).to_vec(),
+        signature: new.sign(&payload),
         payload,
     };
     let keys = keys(&[&old, &new]);
@@ -651,13 +664,85 @@ fn a_flipped_signature_breaks() {
     assert_eq!(report.checkpoints, 0, "it does not count as verified");
 }
 
+/// A log that changed to ML-DSA: the old Ed25519 key stays published, and
+/// whoever can forge its signatures goes on with it.
+#[test]
+fn a_later_checkpoint_by_the_key_before_breaks() {
+    let entries = chain(&reads(12));
+    let old = signer();
+    let new = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let keys = keys(&[&old, &new]);
+    let changed = checkpoints_by(&entries, &[(4, &old), (8, &new), (12, &new)], NO_LEGACY);
+    let report = verify(&input(&entries, &changed, &keys));
+    assert_eq!(report.broken, None, "a change of key is no break");
+    assert_eq!(
+        report.signed_by.map(|by| (by.key_id, by.scheme)),
+        Some((new.key_id(), SignatureScheme::MlDsa65)),
+        "the last checkpoint's key"
+    );
+    let back = checkpoints_by(&entries, &[(4, &old), (8, &new), (12, &old)], NO_LEGACY);
+    let report = verify(&input(&entries, &back, &keys));
+    assert_eq!(
+        broken(&report),
+        Some((BreakKind::UntrustedKey, 12)),
+        "the old key signs no more"
+    );
+    assert_eq!(report.verified_to, 8, "what the new key signed holds");
+}
+
+/// Whoever can change an export and its key list signs the log again with a
+/// key of their own, listed under the id of the real one, which an auditor
+/// compares.
+#[test]
+fn another_key_under_the_id_of_the_real_one_breaks() {
+    let entries = chain(&reads(8));
+    let real = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let other = Signer::from_seed(SignatureScheme::MlDsa65, &[8; 32]);
+    let mut again = checkpoints(&entries, &[8], &other, NO_LEGACY);
+    again[0].payload.key_id = real.key_id();
+    again[0].signature = other.sign(&again[0].payload);
+    let listed = [Key {
+        key_id: real.key_id(),
+        public: other.public_key().to_vec(),
+    }];
+    let report = verify(&input(&entries, &again, &listed));
+    assert_eq!(
+        broken(&report),
+        Some((BreakKind::UntrustedKey, 8)),
+        "the id is not that key's"
+    );
+    assert_eq!(report.signed_by, None, "and the report does not name it");
+}
+
+/// Signed again from the start by the old key, the log is whole by its own
+/// keys: the report says which key vouches for it.
+#[test]
+fn a_log_signed_again_by_the_old_key_shows_that_key() {
+    let entries = chain(&reads(12));
+    let old = signer();
+    let new = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let keys = keys(&[&old, &new]);
+    let again = checkpoints(&entries, &[4, 8, 12], &old, NO_LEGACY);
+    let report = verify(&input(&entries, &again, &keys));
+    assert_eq!(report.broken, None, "each signature verifies");
+    assert_eq!(
+        report.signed_by.map(|by| (by.key_id, by.scheme)),
+        Some((old.key_id(), SignatureScheme::Ed25519)),
+        "and it is not the new key's"
+    );
+    let unsigned = verify(&input(&entries, &[], &keys));
+    assert_eq!(unsigned.signed_by, None, "no checkpoint, no signer");
+}
+
 #[test]
 fn a_key_not_pinned_breaks() {
     let entries = chain(&reads(5));
     let signer = signer();
     let cps = checkpoints(&entries, &[5], &signer, NO_LEGACY);
     let keys = keys(&[&signer]);
-    let pinned = [Signer::from_seed(&[1; 32]).public_key()];
+    let pinned = [Signer::from_seed(SignatureScheme::Ed25519, &[1; 32])
+        .public_key()
+        .to_vec()];
     let report = verify(&Input {
         trusted: Some(&pinned),
         ..input(&entries, &cps, &keys)
@@ -673,7 +758,7 @@ fn a_key_not_pinned_breaks() {
 fn a_key_the_log_never_published_breaks() {
     let entries = chain(&reads(5));
     let cps = checkpoints(&entries, &[5], &signer(), NO_LEGACY);
-    let other = Signer::from_seed(&[2; 32]);
+    let other = Signer::from_seed(SignatureScheme::Ed25519, &[2; 32]);
     let keys = keys(&[&other]);
     let report = verify(&input(&entries, &cps, &keys));
     assert_eq!(
@@ -693,7 +778,7 @@ fn a_checkpoint_that_does_not_name_the_one_before_breaks() {
         ..cps[1].payload.clone()
     };
     cps[1] = Signed {
-        signature: signer.sign(&payload).to_vec(),
+        signature: signer.sign(&payload),
         payload,
     };
     let keys = keys(&[&signer]);
@@ -715,7 +800,7 @@ fn a_checkpoint_of_another_log_breaks() {
         ..cps[0].payload.clone()
     };
     cps[0] = Signed {
-        signature: signer.sign(&payload).to_vec(),
+        signature: signer.sign(&payload),
         payload,
     };
     let keys = keys(&[&signer]);
@@ -961,7 +1046,7 @@ fn a_checkpoint_of_an_unknown_algorithm_breaks_as_its_signature() {
         ..cps[0].payload.clone()
     };
     cps[0] = Signed {
-        signature: signer.sign(&payload).to_vec(),
+        signature: signer.sign(&payload),
         payload,
     };
     let keys = keys(&[&signer]);
@@ -969,7 +1054,7 @@ fn a_checkpoint_of_an_unknown_algorithm_breaks_as_its_signature() {
     assert_eq!(
         broken(&report),
         Some((BreakKind::Signature, 2)),
-        "alg 2 is not read as Ed25519"
+        "alg 2, of ML-DSA-44, is not read as Ed25519"
     );
 }
 

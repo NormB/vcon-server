@@ -14,6 +14,11 @@ sealed object and catalog and checks the audit logs' signed checkpoints, and
 `audit verify`. So sealed objects, wrapped keys, SQLCipher catalogs, derived
 keys, token hashes, hash trees and checkpoint signatures cross.
 
+Last, the second seals a backup to two custodians, one key made by each
+program, and the first verifies it, restores it with either key and checks
+what it restored. So the seal's key agreement, key derivation, encryption and
+signature cross too.
+
 Needs openssl(1) for a certificate and a memory lock limit that lets the
 server start. Exits 1 naming the step that failed.
 """
@@ -90,7 +95,11 @@ class Site:
 
     def command(self, program, *arguments):
         """Runs a command on the data and answers its last line as JSON."""
-        out = subprocess.run([program, *arguments, "--config", str(self.config)], capture_output=True, text=True, timeout=DEADLINE, check=False)
+        return self.run(program, *arguments, "--config", str(self.config))
+
+    def run(self, program, *arguments):
+        """Runs a command and answers its last line as JSON."""
+        out = subprocess.run([program, *arguments], capture_output=True, text=True, timeout=DEADLINE, check=False)
         if out.returncode:
             raise Failed(f"{program} {' '.join(arguments)}: exit {out.returncode}: {out.stdout}{out.stderr}")
         lines = out.stdout.strip().splitlines()
@@ -143,6 +152,27 @@ class Site:
         self.command(program, "audit", "verify", "--admin")
 
 
+def sealed(sealing, opening, site):
+    """A backup `sealing` seals, verified, restored and checked by `opening`."""
+    path = {name: str(site.root / name) for name in ("own.key", "their.key", "server.key", "backup.sealed")}
+    ids = {}
+    for name, program in (("own.key", opening), ("their.key", sealing)):
+        ids[name] = site.run(program, "backup", "keygen", "--out", path[name], "--no-passphrase")["id"]
+    site.run(sealing, "backup", "keygen", "--out", path["server.key"], "--signing")
+    recipients = ", ".join(f'{{ file = "{path[name]}.pub", id = "{known}" }}' for name, known in ids.items())
+    with open(site.config, "a", encoding="utf-8") as config:
+        config.write(f'\n[backup]\nsigning_key = "{path["server.key"]}"\nrecipients = [{recipients}]\n')
+    site.command(sealing, "backup", path["backup.sealed"])
+    signer = ("--signer", path["server.key"] + ".pub")
+    site.run(opening, "backup", "verify", path["backup.sealed"], *signer)
+    for name in ids:
+        restored = str(site.root / f"restored-{name}")
+        site.run(opening, "restore", path["backup.sealed"], restored, "--key", path[name], *signer)
+        found = site.command(opening, "check", "--restored", restored)
+        if found["problems"]:
+            raise Failed(f"{opening} check --restored: {found}")
+
+
 def crossed(first, second, root):
     """Takes data from `first` to `second` and back."""
     site = Site(root)
@@ -158,6 +188,7 @@ def crossed(first, second, root):
     new.replace(root / "master.key")
     site.judged_by(first, tenant)
     site.served_by(first, lambda: site.read([*early, *late]))
+    sealed(second, first, site)
 
 
 def main(arguments):
@@ -172,7 +203,7 @@ def main(arguments):
             except Failed as why:
                 print(f"cross_library: {first}, then {second}: {why}", file=sys.stderr)
                 return 1
-        print(f"cross_library: ok: written by {pathlib.Path(first).name}, read, extended and rekeyed by {pathlib.Path(second).name}, read again")
+        print(f"cross_library: ok: written by {pathlib.Path(first).name}, read, extended, rekeyed and sealed by {pathlib.Path(second).name}, read and opened again")
     return 0
 
 

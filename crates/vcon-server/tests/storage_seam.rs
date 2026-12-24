@@ -38,13 +38,22 @@ fn production(text: &str) -> &str {
 }
 
 /// Whether `path` is a test module of its own: named `<name>_tests.rs`
-/// and declared by `parent` only under `#[cfg(test)]`, so no build but a
-/// test's compiles it.
+/// and declared only under `#[cfg(test)]`, by `parent` or, with `#[path]`,
+/// by the file `<name>.rs` beside it, so no build but a test's compiles it.
 fn test_module(parent: &str, path: &Path) -> bool {
     let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
         return false;
     };
-    name.ends_with("_tests") && parent.contains(&format!("#[cfg(test)]\nmod {name};"))
+    let Some(tested) = name.strip_suffix("_tests") else {
+        return false;
+    };
+    let beside = path.with_file_name(format!("{tested}.rs"));
+    parent.contains(&format!("#[cfg(test)]\nmod {name};"))
+        || std::fs::read_to_string(beside).is_ok_and(|text| {
+            text.contains(&format!(
+                "#[cfg(test)]\n#[path = \"{name}.rs\"]\nmod tests;"
+            ))
+        })
 }
 
 #[test]
@@ -64,6 +73,21 @@ fn a_file_is_a_test_module_only_when_its_parent_declares_it_so() {
             Path::new("src/store/group.rs")
         ),
         "a file whose name does not end in _tests is not one"
+    );
+    let dir = tempfile::tempdir().expect("a directory");
+    let tests = dir.path().join("sealing_tests.rs");
+    let declares = |attribute: &str| {
+        let text = format!("{attribute}#[path = \"sealing_tests.rs\"]\nmod tests;\n");
+        std::fs::write(dir.path().join("sealing.rs"), text).expect("write");
+        test_module("", &tests)
+    };
+    assert!(
+        declares("#[cfg(test)]\n"),
+        "a file its neighbour names under #[cfg(test)] is a test module"
+    );
+    assert!(
+        !declares(""),
+        "a file its neighbour names without #[cfg(test)] is built into the server"
     );
 }
 

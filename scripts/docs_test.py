@@ -423,13 +423,17 @@ HOWTO = (
     "tenant-limits.md",
     "post-quantum-tls.md",
     "cnsa2-tls.md",
+    # After rotate-keys.md, whose rotation would otherwise stop for the
+    # backup this page makes, and after backup-and-restore.md, whose plain
+    # backup this page's configuration refuses.
+    "sealed-backups.md",
     "upgrading.md",
     "uninstall.md",
 )
 # docs/upgrading.md installs the binary it names as NEW: the one under test.
 UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
 # The release before this one, which the upgrade scenario upgrades from.
-PREVIOUS = "0.6.5"
+PREVIOUS = "0.6.6"
 
 # The cargo features the release binaries are built with beyond the default
 # ones (scripts/reproducible-build.sh; tests/release_features.rs holds CI's

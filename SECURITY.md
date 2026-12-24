@@ -162,8 +162,9 @@ These parts stay classical under `hybrid`:
 | TLS certificates (RSA, ECDSA), the server's and PostgreSQL client certificates | Let's Encrypt does not issue ML-DSA certificates yet. `cnsa2` takes ML-DSA-87 certificates from a private CA. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
 | The catalogs' at-rest encryption (SQLCipher 4, with a raw 256-bit key) | Symmetric, with a 256-bit key: a quantum computer leaves it about 128-bit strength. |
 | Envelope encryption of bodies and keys (AES-256-GCM, HKDF-SHA256) | Symmetric, with 256-bit keys, so not exposed to "harvest now, decrypt later". |
-| Audit checkpoint signatures (Ed25519) | A signature cannot be harvested now and decrypted later. A future quantum forger could rewrite an old checkpoint; an ML-DSA or hybrid signature is a separate design item. |
-| vCon JOSE (RS256, ES256, RSA-OAEP) | The vCon draft names these algorithms. An encrypted vCon wraps its content key with RSA-OAEP, so it is exposed to "harvest now, decrypt later". A change waits for a KEM-based algorithm in the vCon and JOSE standards. |
+| Audit checkpoint signatures (Ed25519), the default | A signature cannot be harvested now and decrypted later. A future quantum forger could rewrite an old checkpoint: `audit.signature_algorithm` signs with ML-DSA instead, since 0.7.0. |
+| Signed vCons (RS256, ES256, ES384, EdDSA) | The vCon draft recommends RS256. From 0.7.0 ML-DSA signatures verify too, and `signatures.algorithms` can leave the classical ones out. |
+| Encrypted vCons (RSA-OAEP) | An encrypted vCon wraps its content key with RSA-OAEP, so it is exposed to "harvest now, decrypt later". JOSE has no standard for ML-KEM; a change waits for one. |
 
 ## Verifying a release
 

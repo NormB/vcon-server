@@ -1,7 +1,7 @@
 +++
 title = "Terminal UI"
 description = "Look at a tenant's vCons in a terminal with vcon-server tui: set it up on one machine or two, use it task by task, and look up every key, setting and message."
-weight = 34
+weight = 35
 
 [extra]
 group = "how-to"
@@ -98,7 +98,7 @@ and holds a key that can only read.
 | A terminal of 80 columns by 24 lines | the terminal's machine | Smaller works, down to 40 by 8, with fewer columns shown. |
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
-The screens on this page are those of releases 0.4.23 to 0.6.6. Releases
+The screens on this page are those of releases 0.4.23 to 0.7.0. Releases
 0.4.7 to 0.4.22 have no consent prompt, no consent record (`c`) and no
 consent refusal screen, and before 0.4.20 the command takes the client
 file with `--config`. Releases 0.4.5 and 0.4.6 have no masked view and no

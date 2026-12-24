@@ -15,6 +15,31 @@
       "required": "no",
       "type": "integer"
     },
+    "audit.signature_algorithm": {
+      "default": "`ed25519`",
+      "required": "no",
+      "type": "string"
+    },
+    "backup.recipients": {
+      "default": "none",
+      "required": "no",
+      "type": "array of table"
+    },
+    "backup.require_sealed": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "backup.signing_key": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
+    "backup.single_recipient": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
     "catalog.backend": {
       "default": "`local`",
       "required": "no",
@@ -360,6 +385,11 @@
       "required": "no",
       "type": "integer"
     },
+    "mcp.write_tools": {
+      "default": "none",
+      "required": "no",
+      "type": "array of string"
+    },
     "operator.listen": {
       "default": null,
       "required": "with its table",
@@ -454,6 +484,11 @@
       "default": "`30`",
       "required": "no",
       "type": "integer"
+    },
+    "signatures.algorithms": {
+      "default": "all of them",
+      "required": "no",
+      "type": "array of string"
     },
     "signatures.require": {
       "default": "`false`",

@@ -1,7 +1,7 @@
 +++
 title = "Bound the open tenants"
 description = "Close a tenant's Store when no request has used it for a while, or past a number of open tenants, so its keys leave memory: the two configuration keys, the restart, the check of locked memory, the memory-lock limit to set, and what a bound costs."
-weight = 43
+weight = 44
 
 [extra]
 group = "how-to"

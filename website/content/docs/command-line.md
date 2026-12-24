@@ -1,14 +1,15 @@
 +++
 title = "Command line"
 description = "Every vcon-server command: what it does, what it prints, its exit codes, and which may run beside a serving server."
-weight = 66
+weight = 67
 
 [extra]
 group = "reference"
 +++
 
-Every command but `mcp`, `tui`, `fleet inventory`, `cert create` and
-`audit verify --log` takes `--config <file>`, the server configuration file
+Every command but `mcp`, `tui`, `fleet inventory`, `cert create`,
+`audit verify --log` and the three a custodian of
+[sealed backups](#sealed-backups) runs takes `--config <file>`, the server configuration file
 `serve` reads, before or after the subcommand
 (`vcon-server --config <file> tenant list` and `vcon-server tenant list --config <file>`
 are the same command), and acts on the data directory it names. `mcp` and
@@ -259,8 +260,10 @@ it takes no `--config`. Each `--witness` is a copy of checkpoint lines kept
 outside the server: the log's root at each of its places must be the
 same. With `--trusted-key`, a checkpoint signed by any other key breaks
 the log. The report is `{"log", "records", "legacy", "checkpoints",
-"verified_to", "unsigned_tail", "open_counts", "warnings", "break"}`:
-`verified_to` is the place the last checkpoint that verified covers,
+"verified_to", "signed_by", "unsigned_tail", "open_counts", "warnings",
+"break"}`: `verified_to` is the place the last checkpoint that verified
+covers, `signed_by` (since 0.7.0) the `key_id` and `alg` of the key that
+signed it, `null` when none did,
 `unsigned_tail` the records after it, and `break` is `null` or
 `{"kind", "n", "seq"}`, the first break. The command exits 1 on a break.
 [Verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)
@@ -285,7 +288,7 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
 | `rekey tenant <id>` | nothing | no |
-| `rekey master --new-master <file>` | `{"master_key_id", "next"}` | no |
+| `rekey master --new-master <file> [--acknowledge-backups]` | `{"master_key_id", "next"}` | no |
 | `rekey master --to-backend file --new-master <file>` | `{"backend", "master_key_id", "moved", "tenants", "next"}` | no |
 | `rekey master --to-backend openbao-transit` or `vault-transit` (since 0.6.2) | `{"backend", "key", "moved", "tenants", "next"}` | no |
 
@@ -422,6 +425,49 @@ service's key in `key` and each version of it that the copy needs in
 the server did not make, which the copy does not hold. Releases 0.6.2 to
 0.6.4 leave `registry.key` out of the copy:
 [repair such a backup](@/docs/openbao-transit.md#repair-a-backup-made-by-0-6-2-to-0-6-4).
+
+### Sealed backups
+
+Since 0.7.0. The how-to is [seal backups to a custodian](@/docs/sealed-backups.md).
+
+| Command | Prints | Reads the configuration |
+|---|---|---|
+| `backup <target> [--seal-to <file>]... [--single-recipient] [--signing-key <file>] [--receipt <file>] [--plain]` | `{"made", "to", "backup", "series", "number", "history", "sealed_to", "needs_root", "sealed_bytes", "receipt", "contents"}` | yes; runs beside `serve` |
+| `backup seal <target> <file or directory>... [--seal-to <file>]... [--single-recipient] [--signing-key <file>] [--receipt <file>]` | the same | yes; runs beside `serve` |
+| `backup seal <target> --name <name> -- <program> [<argument>...]` | the same | yes; runs beside `serve` |
+| `backup keygen --out <file> [--signing] [--passphrase-file <file>] [--no-passphrase]` | `{"id", "kind", "private", "public"}` | no |
+| `backup verify <backup> --signer <file> [--newest <receipt>] [--recipient <id>]` | the statement, and `checks` | no |
+| `restore <backup> <dir> --key <file> --signer <file> [--newest <receipt>] [--passphrase-file <file>] [--unknown-signer] [--salvage]` | the statement, `contents`, `to` and `checks` | no |
+| `restore <backup> --rehearse --key <file> --signer <file>` | the same, with `"to": null` | no |
+| `check --restored <dir>` | as `check` | yes, for the root key only |
+
+- `<target>` is a new file, a directory that gets one, or `-` for standard
+  output, with the report on standard error. `<backup>` may be `-` for
+  standard input.
+- `backup` is plain, with a warning, when nothing names a recipient. A
+  subcommand's name is not a target: write `./verify` for a directory of
+  that name.
+- `--seal-to <file>`, repeated, names public seal keys in place of
+  `backup.recipients`; `--signing-key <file>` replaces `backup.signing_key`;
+  `--single-recipient` accepts one recipient; `--receipt <file>` also writes
+  the receipt there; `--plain` asks for a plain copy although recipients
+  are configured, and is refused with `backup.require_sealed`.
+- `keygen` shows a new passphrase at the terminal; `--passphrase-file`
+  takes one from a file, and `--no-passphrase` uses none. `restore` asks for
+  it at the terminal, or takes `--passphrase-file`.
+- Each check in `checks` is `proven`, `not proven` or `not checked`.
+- `restore` writes to `<dir>.partial` and renames it to `<dir>` once every
+  check passed. `--unknown-signer` opens a backup whose signer's public key
+  is lost: neither signature is checked, and it exits 1 after writing.
+  `--salvage` writes the undamaged files of a damaged backup with
+  `SALVAGED.json` beside them, and exits 1.
+- A receipt that cannot be written makes `backup` exit 1 after the backup is
+  made and recorded: the report holds the receipt.
+- `rekey master` lists the sealed backups that open only with the old root
+  key, and those of `backup seal`, with `"root":"not known"`, as far as the
+  journal beside `backup.signing_key` goes back. It stops unless
+  `--acknowledge-backups` is given. Without a journal it warns that it
+  cannot list them.
 
 ## Export
 

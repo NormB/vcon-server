@@ -131,7 +131,12 @@ fn deployment() -> Deployment {
 }
 
 fn tick(tenants: &Tenants) {
-    let report = tenants.checkpoint_tick(CLOSE_AFTER, None, &|| false);
+    let report = tenants.checkpoint_tick(
+        CLOSE_AFTER,
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| false,
+    );
     assert_eq!(report.failed, 0, "every log checkpointed: {report:?}");
 }
 
@@ -356,6 +361,12 @@ fn an_export_with_its_checkpoints_verifies_as_the_live_log_does() {
     let files = d.verify_files(&d.export(&d.log()), &checkpoints, &keys);
     let live = d.verify_live(d.log());
     assert_eq!(files.intact(), live.intact(), "one report");
+    let key = &objects(&keys)[0];
+    assert_eq!(
+        live.intact()["signed_by"],
+        serde_json::json!({"key_id": key["key_id"], "alg": "ed25519"}),
+        "the key that signed the last checkpoint"
+    );
 }
 
 #[test]

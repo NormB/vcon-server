@@ -128,7 +128,7 @@ impl PgTx<'_> {
             keys.push(StoredKey {
                 ordinal: u32::try_from(row.try_get::<_, i32>(0).map_err(io)?).map_err(io)?,
                 key_id: key_id.try_into().map_err(io)?,
-                public: public.try_into().map_err(io)?,
+                public,
                 seed: seed.try_into().map_err(io)?,
             });
         }

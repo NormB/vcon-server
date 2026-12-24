@@ -1,7 +1,7 @@
 +++
 title = "Client examples"
 description = "Programs in curl, Python, TypeScript, Go and Rust that work through the HTTP API and MCP: store, gzip, list with a cursor, replace, legal hold, audit, admin and MCP calls, and delete."
-weight = 63
+weight = 64
 
 [extra]
 group = "reference"
@@ -127,14 +127,15 @@ replaced 01a28776-b5c8-894f-b7dd-b0a177be8d34, warnings: none, a stale If-Match 
 held 01a28776-b5c8-894f-b7dd-b0a177be8d34 and released
 audit create 01a28776-b5c8-894f-b7dd-b0a177be8d34 by c3049e19c17296a0
 admin tenant 305f9f0af3a9040c99bebe4362290033 listed
-mcp vcon_get 01a28776-b5c8-894f-b7dd-b0a177be8d34 from vcon-server, 5 tools listed
+mcp vcon_get 01a28776-b5c8-894f-b7dd-b0a177be8d34 from vcon-server, 2 tools listed
 deleted 01a28776-b5c8-894f-b7dd-b0a177be8d34 01a28776-b5dd-8e69-b7dd-b0a177be8d34
 ```
 
 The `paged` line counts every live vCon stored since the first one, so on a
 server that other producers write to at the same time it can be larger. The
-`mcp` line counts the tools the key's scopes allow: five for `write`, `read`
-and `delete`, or six when the server has search on (`vcon_search`).
+`mcp` line counts the tools the key's scopes allow: two for `read`, or three
+when the server has search on (`vcon_search`). A tool that writes counts only
+when [`mcp.write_tools`](@/docs/mcp.md#tools-that-write) names it.
 
 Any refusal stops it with the route, the status and the problem type, and a
 non-zero exit.

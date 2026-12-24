@@ -19,6 +19,7 @@
 //! Sha256::update(&mut self, part: &[u8]);
 //! Sha256::finish(self) -> [u8; 32];
 //! fn sha256(bytes: &[u8]) -> [u8; 32];
+//! struct Sha384;                 // Send; as Sha256, and a hash of 48 bytes
 //! fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32];
 //! fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]);
 //! fn random(out: &mut [u8]);
@@ -26,20 +27,45 @@
 //! fn seal(key: &[u8], ad: &[u8], in_out: &mut [u8]) -> ([u8; NONCE_LEN], [u8; TAG_LEN]);
 //! fn open(key: &[u8], nonce: &[u8; NONCE_LEN], ad: &[u8], in_out: &mut [u8])
 //!     -> Result<usize, Refused>;
-//! struct Ed25519Key;             // Send, Sync, erased when dropped
-//! Ed25519Key::from_seed(seed: &[u8; 32]) -> Ed25519Key;
-//! Ed25519Key::public(&self) -> [u8; 32];
-//! Ed25519Key::sign(&self, message: &[u8]) -> [u8; 64];
+//! struct SigningKey;             // Send, Sync, erased when dropped
+//! SigningKey::from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> SigningKey;
+//! SigningKey::public(&self) -> &[u8];
+//! SigningKey::sign(&self, message: &[u8]) -> Vec<u8>;
 //! struct P256Key;                // Of `cert create`
 //! P256Key::generate() -> P256Key;
 //! P256Key::public(&self) -> &[u8];              // The uncompressed point
 //! P256Key::sign(&self, message: &[u8]) -> Vec<u8>;  // ECDSA with SHA-256, DER
 //! P256Key::pkcs8(&self) -> Zeroizing<Vec<u8>>;
-//! fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool;
+//! fn verify(scheme: SignatureScheme, public: &[u8], message: &[u8], signature: &[u8]) -> bool;
+//! fn one_step_kdf(shared: &[u8], info: &[u8], out: &mut [u8]);
+//! fn counter_kdf(key: &[u8], info: &[u8], out: &mut [u8]);
+//! fn pbkdf2_sha512(passphrase: &[u8], salt: &[u8], rounds: NonZeroU32, out: &mut [u8]);
+//! fn kem_generate(out: &mut [u8; KEM_PRIVATE_LEN]);
+//! fn kem_encapsulate(public: &[u8; KEM_LEN], secret: &mut [u8; KEM_SECRET_LEN])
+//!     -> Result<[u8; KEM_LEN], Refused>;
+//! fn kem_decapsulate(private: &[u8; KEM_PRIVATE_LEN], sent: &[u8; KEM_LEN],
+//!     secret: &mut [u8; KEM_SECRET_LEN]) -> Result<(), Refused>;
+//! struct P384Key;                // For ECDH, erased when dropped
+//! P384Key::generate() -> P384Key;
+//! P384Key::from_scalar(scalar: &[u8; P384_LEN]) -> Result<P384Key, Refused>;
+//! P384Key::scalar(&self, out: &mut [u8; P384_LEN]);
+//! P384Key::public(&self) -> &[u8; P384_POINT_LEN];
+//! P384Key::agree(&self, theirs: &[u8; P384_POINT_LEN], secret: &mut [u8; P384_LEN])
+//!     -> Result<(), Refused>;
 //! mod tls;                       // cipher_suite, kx_group, default_provider
 //! ```
 //!
 //! A key of `seal` and `open` is 32 bytes.
+//!
+//! The calls after `verify` are those of sealed backups (`seal/crypto.rs`).
+//! `one_step_kdf` is the one-step KDF of SP 800-56C r2 with HMAC-SHA-384 and
+//! its default salt, 128 zero bytes; `counter_kdf` is the KDF in counter
+//! mode of SP 800-108 r1 with HMAC-SHA-384, the counter of 32 bits before
+//! the fixed information. Both fill at most 48 bytes, so each is one HMAC.
+//! `kem_` is ML-KEM-1024, its private key in the expanded form of FIPS 203;
+//! the wrong private key gives another secret and is not refused. A secret
+//! is written where the caller says, and a copy the library makes on the
+//! heap is erased.
 //!
 //! `seal` answers the nonce it made. No call takes a nonce for encryption:
 //! SP 800-38D asks that a nonce never comes twice under one key, and a
@@ -73,8 +99,9 @@ mod backend;
 mod backend;
 
 pub(crate) use backend::{
-    Ed25519Key, P256Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls,
-    verify,
+    P256Key, P384Key, Sha256, Sha384, SigningKey, counter_kdf, hkdf_sha256, hmac_sha256,
+    kem_decapsulate, kem_encapsulate, kem_generate, one_step_kdf, open, pbkdf2_sha512, random,
+    same, seal, sha256, tls, verify,
 };
 
 // libcrypto, which SQLCipher links in every build; openssl-sys binds neither
@@ -142,26 +169,68 @@ pub(crate) const NONCE_LEN: usize = 12;
 /// The bytes of an AES-GCM tag.
 pub(crate) const TAG_LEN: usize = 16;
 
-/// AES-256-GCM did not open. It says no more, so a caller cannot tell which
-/// part was wrong.
+/// The bytes of an ML-KEM-1024 public key, and of what it encapsulates to.
+pub(crate) const KEM_LEN: usize = 1568;
+/// The bytes of an ML-KEM-1024 private key in FIPS 203's expanded form.
+pub(crate) const KEM_PRIVATE_LEN: usize = 3168;
+/// The bytes of the secret ML-KEM gives.
+pub(crate) const KEM_SECRET_LEN: usize = 32;
+/// The bytes of a P-384 scalar, and of the secret ECDH gives.
+pub(crate) const P384_LEN: usize = 48;
+/// The bytes of an uncompressed P-384 point.
+pub(crate) const P384_POINT_LEN: usize = 97;
+/// The bytes of a SHA-384, and the most either KDF fills.
+pub(crate) const SHA384_LEN: usize = 48;
+
+/// AES-256-GCM did not open, or a key is none. It says no more, so a caller
+/// cannot tell which part was wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Refused;
 
-/// A public key and the one algorithm it verifies with. Its numbers were
-/// checked by `signature.rs`, by rules of ours, where libraries differ.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum PublicKey<'a> {
-    /// RSASSA-PKCS1-v1_5 with SHA-256, a modulus of 2048 to 8192 bits: the
-    /// modulus and the exponent, big-endian with no leading zero.
-    Rs256 { n: &'a [u8], e: &'a [u8] },
-    /// ECDSA on P-256 with SHA-256, the signature as r and s: the
-    /// uncompressed point.
-    Es256(&'a [u8]),
-    /// ECDSA on P-384 with SHA-384, the signature as r and s: the
-    /// uncompressed point.
-    Es384(&'a [u8]),
-    /// Ed25519: the 32 bytes of the key.
-    Ed25519(&'a [u8]),
+/// A signature scheme of the audit log's checkpoints. Every private key is
+/// a seed of 32 bytes, and no two schemes have public keys of one length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureScheme {
+    /// Ed25519 (RFC 8032).
+    Ed25519,
+    /// ML-DSA-44 (FIPS 204), as the next two with an empty context.
+    MlDsa44,
+    /// ML-DSA-65 (FIPS 204).
+    MlDsa65,
+    /// ML-DSA-87 (FIPS 204).
+    MlDsa87,
+}
+
+impl SignatureScheme {
+    /// Every scheme.
+    pub const ALL: [SignatureScheme; 4] = [
+        SignatureScheme::Ed25519,
+        SignatureScheme::MlDsa44,
+        SignatureScheme::MlDsa65,
+        SignatureScheme::MlDsa87,
+    ];
+
+    /// The bytes of a public key.
+    #[must_use]
+    pub const fn public_len(self) -> usize {
+        match self {
+            SignatureScheme::Ed25519 => 32,
+            SignatureScheme::MlDsa44 => 1312,
+            SignatureScheme::MlDsa65 => 1952,
+            SignatureScheme::MlDsa87 => 2592,
+        }
+    }
+
+    /// The bytes of a signature.
+    #[must_use]
+    pub const fn signature_len(self) -> usize {
+        match self {
+            SignatureScheme::Ed25519 => 64,
+            SignatureScheme::MlDsa44 => 2420,
+            SignatureScheme::MlDsa65 => 3309,
+            SignatureScheme::MlDsa87 => 4627,
+        }
+    }
 }
 
 /// `N` random bytes.

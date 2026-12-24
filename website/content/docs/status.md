@@ -1,13 +1,13 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 76
+weight = 79
 
 [extra]
 group = "project"
 +++
 
-vcon-server 0.6.6 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.0 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -37,6 +37,7 @@ directory under `clients/` needs a row.
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The client program and library, `vcon-client` | supported | `cli`, `crates/vcon-client` |
+| The C library, `libvcon` | supported | `capi`, `crates/vcon-capi` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |
@@ -739,6 +740,24 @@ directory under `clients/` needs a row.
   the server reaches over plain HTTP, and says when an S3 table without
   `storage.s3.access_key_id` may do so. See
   [on the wire](@/docs/security.md#on-the-wire).
+- **Sealed backups** (since 0.7.0): `backup` seals a backup to custodians
+  whose private keys the server never has. `backup verify` checks one
+  without a private key, `restore` opens one, and `check --restored <dir>`
+  checks a restored directory with nothing but the root key. See
+  [seal backups to a custodian](@/docs/sealed-backups.md).
+- **The on-disk format `sealed-backup`** (since 0.7.0), version 1. See
+  [the sealed backup format](@/docs/sealed-backup-format.md).
+- **Post-quantum signatures** (since 0.7.0): signed vCons with ML-DSA
+  (FIPS 204, RFC 9964) verify, `signatures.algorithms` says which
+  algorithms count, the header `Vcon-Signature` names the algorithm of a
+  stored one, and `audit.signature_algorithm` signs the audit
+  checkpoints with ML-DSA. The catalogs move to schema version 18,
+  PostgreSQL to 23, and an earlier release refuses a data directory this one
+  has opened. The `vcon` library signs and verifies them too. See
+  [post-quantum or classical](@/docs/cryptography.md#post-quantum-or-classical).
+- **The C library** (since 0.7.0): `libvcon` checks a vCon and builds one from
+  a finished call, for a program in C. See
+  [libvcon for C](@/docs/libvcon.md).
 
 ## The PostgreSQL catalog preview
 
@@ -754,13 +773,13 @@ once, for every entry here:
   `cargo install` and a build from source get it with
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
-- **Schema version 22 of the PostgreSQL preview.** `vcon-server migrate`
-  of releases from 0.4.26 leaves the database at version 22; releases
-  0.4.23 to
+- **Schema version 23 of the PostgreSQL preview.** `vcon-server migrate`
+  of release 0.7.0 leaves the database at version 23; releases
+  0.4.26 to 0.6.6 leave it at 22, releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and
-  release 0.4.5 at 6, and their servers refuse a database at 22. Version 7
+  release 0.4.5 at 6, and their servers refuse a database at 23. Version 7
   adds the
   column `seq` to the `version` table and, on PostgreSQL 17 and later,
   grants `vcon_app` `MAINTAIN` on three tables. Version 8 adds triggers:
@@ -797,7 +816,8 @@ once, for every entry here:
   `signer_kid`, `signer_alg` and `signer_check` to `audit` and
   `admin_audit`, NULL for every record there is. Version 22 adds the
   column `fingerprint` to `audit` and `admin_audit`, NULL for every record
-  there is. See
+  there is. Version 23 lets a checkpoint and its key be of
+  ML-DSA. See
   [after an upgrade from 0.4.5](@/docs/postgres-catalog.md#after-an-upgrade-from-0-4-5).
 - **A server and the commands on a PostgreSQL catalog.** With
   `catalog.backend = "postgres"`, `serve` and every command keep the

@@ -17,10 +17,15 @@ use aws_lc_rs::rsa::{
     OAEP_SHA1_MGF1SHA1, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, OaepPublicEncryptingKey,
     PrivateDecryptingKey, PublicEncryptingKey,
 };
-use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, KeyPair, ML_DSA_44,
+    ML_DSA_44_SIGNING, ML_DSA_65, ML_DSA_65_SIGNING, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair,
+    PqdsaSigningAlgorithm, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256, RsaKeyPair,
+    RsaPublicKeyComponents, UnparsedPublicKey,
+};
 use zeroize::Zeroizing;
 
-use super::{Failed, Hash, Oaep, is_one_item};
+use super::{Failed, Hash, MlDsaSet, Oaep, PublicKey, is_one_item};
 
 fn failed(_: Unspecified) -> Failed {
     Failed
@@ -115,6 +120,65 @@ impl RsaSigner {
             .map_err(failed)?;
         Ok(signature)
     }
+}
+
+pub(crate) struct MlDsaSigner(PqdsaKeyPair);
+
+const fn signing(set: MlDsaSet) -> &'static PqdsaSigningAlgorithm {
+    match set {
+        MlDsaSet::MlDsa44 => &ML_DSA_44_SIGNING,
+        MlDsaSet::MlDsa65 => &ML_DSA_65_SIGNING,
+        MlDsaSet::MlDsa87 => &ML_DSA_87_SIGNING,
+    }
+}
+
+impl MlDsaSigner {
+    pub(crate) fn from_pkcs8(set: MlDsaSet, der: &[u8]) -> Result<Self, Failed> {
+        PqdsaKeyPair::from_pkcs8(signing(set), der)
+            .map(Self)
+            .map_err(|_| Failed)
+    }
+
+    pub(crate) fn from_seed(set: MlDsaSet, seed: &[u8; 32]) -> Result<Self, Failed> {
+        PqdsaKeyPair::from_seed(signing(set), seed)
+            .map(Self)
+            .map_err(|_| Failed)
+    }
+
+    pub(crate) fn public(&self) -> &[u8] {
+        self.0.public_key().as_ref()
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Failed> {
+        let mut signature = vec![0; self.0.algorithm().signature_len()];
+        let written = self.0.sign(message, &mut signature).map_err(failed)?;
+        signature.truncate(written);
+        Ok(signature)
+    }
+}
+
+pub(crate) fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool {
+    match key {
+        PublicKey::Rs256 { n, e } => {
+            RsaPublicKeyComponents { n, e }.verify(&RSA_PKCS1_2048_8192_SHA256, message, signature)
+        }
+        PublicKey::Es256(point) => {
+            UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(message, signature)
+        }
+        PublicKey::Es384(point) => {
+            UnparsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, point).verify(message, signature)
+        }
+        PublicKey::Ed25519(key) => UnparsedPublicKey::new(&ED25519, key).verify(message, signature),
+        PublicKey::MlDsa(set, key) => {
+            let algorithm = match set {
+                MlDsaSet::MlDsa44 => &ML_DSA_44,
+                MlDsaSet::MlDsa65 => &ML_DSA_65,
+                MlDsaSet::MlDsa87 => &ML_DSA_87,
+            };
+            UnparsedPublicKey::new(algorithm, key).verify(message, signature)
+        }
+    }
+    .is_ok()
 }
 
 pub(crate) struct RsaPublic(OaepPublicEncryptingKey);

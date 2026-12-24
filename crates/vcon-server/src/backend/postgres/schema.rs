@@ -46,11 +46,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("schema_v20.sql"),
     // The purpose and the signer of an audit record.
     include_str!("schema_v21.sql"),
-    // The fingerprint of the party an erasure erased, version
+    // The fingerprint of the party an erasure erased.
+    include_str!("schema_v22.sql"),
+    // Audit checkpoints signed with ML-DSA, version
     // formats::POSTGRES_SCHEMA: when another change takes this number
     // first, this file is renamed and moved last, and that constant
     // follows.
-    include_str!("schema_v22.sql"),
+    include_str!("schema_v23.sql"),
 ];
 
 /// The schema version this binary makes and reads:

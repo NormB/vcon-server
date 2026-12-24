@@ -1,7 +1,7 @@
 +++
 title = "MCP"
 description = "Connecting an AI agent to vcon-server over MCP, and every tool with its parameters and an example."
-weight = 64
+weight = 65
 
 [extra]
 group = "reference"
@@ -53,6 +53,26 @@ The configuration blocks an agent's client reads, for a client that starts
 the guide: see
 [point the agent at it](@/docs/connect-mcp.md#point-the-agent-at-it).
 
+## Tools that write
+
+A server serves the tools that only read. Each of the 11 others must be named
+in the [configuration](@/docs/configuration.md) (since 0.7.0; up to 0.6.6 every
+tool is served):
+
+```toml
+[mcp]
+write_tools = ["vcon_store", "legal_hold"]
+```
+
+A key's scopes say what its holder may do. An agent also reads text that other
+people wrote, and such text can ask it to delete a vCon or to release a legal
+hold. So name only the tools an agent needs, and give it a key with only the
+scopes they need. `admin_key_create` puts a new key's token into the model's
+context, and `admin_key_revoke` lets the model choose the key.
+
+A tool that is not named is not listed, and a call to it is refused as
+[unknown-tool](@/problems/unknown-tool.md). The HTTP API does not change.
+
 ## Tool calls
 
 Each `tools/call` passes one gate before the tool runs. The gate checks, in
@@ -62,7 +82,7 @@ this order:
 |---|---|---|---|
 | More than `mcp.calls_per_second` calls by one key in one second (default 100) | [rate-limited](@/problems/rate-limited.md) | 429 | -32000 |
 | More than `mcp.concurrent` calls running on the server (default 100) | [at-capacity](@/problems/at-capacity.md) | 503 | -32000 |
-| A tool the server does not have | [unknown-tool](@/problems/unknown-tool.md) | 404 | -32602 |
+| A tool the server does not have, or one that writes and that `mcp.write_tools` does not name | [unknown-tool](@/problems/unknown-tool.md) | 404 | -32602 |
 | A tool the key's scopes do not allow | [forbidden](@/problems/forbidden.md) | 403 | -32001 |
 | An argument of the wrong type, or one the tool does not take (`vcon_search` answers a tool result with `isError` and [bad-query](@/problems/bad-query.md), 400) | [invalid-arguments](@/problems/invalid-arguments.md) | 422 | -32602 |
 
@@ -80,7 +100,8 @@ this order:
   scope follows from its name and its hints: a `vcon_` tool needs read when
   it is read-only, delete when it is destructive, and write otherwise; a
   `legal_` tool needs legal; an `audit_` tool needs audit; an `admin_` tool
-  needs admin.
+  needs admin. `vcon_replace` is the exception: its hint says destructive,
+  since a new version takes the place of the last, and it needs write.
 
 The limits are set in the [configuration](@/docs/configuration.md).
 
@@ -96,17 +117,20 @@ The limits are set in the [configuration](@/docs/configuration.md).
   action of the HTTP route whose work it does.
 - **Pages.** A result holds at most `max_bytes` bytes of JSON, or
   `mcp.response_bytes` (1 MiB) when that is smaller or not given, but always
-  at least one row, or one character of a text. A longer
+  at least one row, or one character of a text. An answer holds the result
+  twice, as text and as `structuredContent`, so it can be a little over twice
+  that long. A longer
   result says `truncated: true` and gives `next_cursor`; call again with
   `cursor` set to it for the rest (`audit_read` and `admin_audit_read` take
   it as a number, in `after`). A list is cut between rows; a vCon's text
   is cut between characters, and each page says which version it is.
 - **Fenced text.** Text written by a vCon's producer or by an administrator
-  (a vCon, a tenant's name, a key's label) is returned between
+  (a vCon, a tenant's name, a key's label, the `kid` and `alg` of a signature
+  in an audit record) is returned between
   `⟦untrusted-vcon-data⟧` and `⟦/untrusted-vcon-data⟧`, and every
   such result says so in `provenance`. Inside the markers, the two marker
-  brackets, bidirectional controls and U+2028 and U+2029 are written as JSON
-  escapes such as `\u202e`, which leaves every JSON value of a vCon as it
+  brackets, bidirectional controls, U+2028, U+2029 and U+007F to U+009F are
+  written as JSON escapes such as `\u202e`, which leaves every JSON value of a vCon as it
   was stored. The exact stored bytes are read over HTTP.
 - **Compatibility.** Each tool's name, arguments, hints and scope are part
   of the contract: [Stability](@/docs/stability.md#the-mcp-tools) says which
@@ -116,34 +140,38 @@ The limits are set in the [configuration](@/docs/configuration.md).
 
 | Tool | Scope | Hints |
 |---|---|---|
-| [`vcon_store`](#vcon-store) | write | idempotent |
+| [`vcon_store`](#vcon-store) | write | idempotent, open-world |
 | [`vcon_get`](#vcon-get) | read | read-only, idempotent |
 | [`vcon_list`](#vcon-list) | read | read-only, idempotent |
 | [`vcon_search`](#vcon-search) | read | read-only, idempotent |
-| [`vcon_replace`](#vcon-replace) | write | none |
+| [`vcon_replace`](#vcon-replace) | write | destructive, open-world |
 | [`vcon_delete`](#vcon-delete) | delete | destructive, idempotent |
 | [`legal_versions`](#legal-versions) | legal | read-only, idempotent |
 | [`legal_get`](#legal-get) | legal | read-only, idempotent |
 | [`legal_hold`](#legal-hold) | legal | idempotent |
-| [`legal_release`](#legal-release) | legal | idempotent |
+| [`legal_release`](#legal-release) | legal | destructive, idempotent |
 | [`legal_restore`](#legal-restore) | legal | none |
 | [`audit_read`](#audit-read) | audit | read-only |
 | [`admin_tenant_create`](#admin-tenant-create) | admin | none |
 | [`admin_tenant_list`](#admin-tenant-list) | admin | read-only, idempotent |
-| [`admin_tenant_retention`](#admin-tenant-retention) | admin | idempotent |
+| [`admin_tenant_retention`](#admin-tenant-retention) | admin | destructive, idempotent |
 | [`admin_key_create`](#admin-key-create) | admin | none |
 | [`admin_key_list`](#admin-key-list) | admin | read-only, idempotent |
 | [`admin_key_revoke`](#admin-key-revoke) | admin | destructive, idempotent |
 | [`admin_audit_read`](#admin-audit-read) | admin | read-only |
 | [`admin_tenant_remove`](#admin-tenant-remove) | admin | destructive |
 
+A tool with the hint open-world may reach another service: with
+[`url_fetch`](@/docs/configuration.md#files-at-a-url) on, the server fetches
+the files that a stored vCon names.
+
 ## vCon tools
 
 ### `vcon_store`
 
-Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version. warnings, present only when there are any, lists what the vCon's draft asks with SHOULD that it does not do, and the relaxed rules it breaks.
+Stores a new vCon, given as its JSON text, in the key's tenant, and returns its uuid, version id and created: true; the same bytes already current give created: false and the current version. warnings, present only when there are any, lists what the vCon's draft asks with SHOULD that it does not do, and the relaxed rules it breaks. signature, present only for a signed vCon, names its algorithm (alg) and, when the server checks signatures, what the check found (check: verified or unverified).
 
-Scope: write. Hints: idempotent.
+Scope: write. Hints: idempotent, open-world.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -228,7 +256,7 @@ A call and its result, from a test server:
 
 ### `vcon_list`
 
-Returns the key's tenant's live vCons, newest stored first: each uuid, current version id, first stored time and current version's time, at most limit of them (1 to 1000, default 100), stored between since and until (RFC 3339), after cursor, within max_bytes, with next_cursor when more follow.
+Returns the key's tenant's live vCons, newest stored first: each uuid, current version id, first stored time and current version's time, at most limit of them (1 to 1000, default 100), stored between since and until (RFC 3339), after cursor, within max_bytes, with next_cursor when more follow, and looked, the limit, cursor, since and until that were applied (null for none). A deleted vCon is not listed.
 
 Scope: read. Hints: read-only, idempotent.
 
@@ -253,6 +281,12 @@ A call and its result, from a test server:
 
 ```json
 {
+  "looked": {
+    "cursor": null,
+    "limit": 10,
+    "since": null,
+    "until": null
+  },
   "next_cursor": null,
   "truncated": false,
   "vcons": [
@@ -333,9 +367,9 @@ A call and its result, from a test server:
 
 ### `vcon_replace`
 
-Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid, the new version id and any warnings, as vcon_store gives them. The replaced version is kept for legal reads.
+Replaces the current version of the vCon with this uuid in the key's tenant, which version must name, with the JSON text given, and returns the uuid, the new version id and any warnings and signature, as vcon_store gives them. The replaced version is kept for legal reads until its retention period, counted from when it was stored, ends.
 
-Scope: write. Hints: none.
+Scope: write. Hints: destructive, open-world.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -513,9 +547,9 @@ A call and its result, from a test server:
 
 ### `legal_release`
 
-Releases the legal hold on the vCon with this uuid in the key's tenant, and returns the uuid and held: false.
+Releases the legal hold on the vCon with this uuid in the key's tenant, and returns the uuid and held: false. A version past its retention period is then erased at the next purge.
 
-Scope: legal. Hints: idempotent.
+Scope: legal. Hints: destructive, idempotent.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -572,7 +606,7 @@ A call and its result, from a test server:
 
 ### `audit_read`
 
-Returns records of the key's tenant's audit log after the sequence number after (0, the default, is the start), oldest first, at most limit of them (1 to 10000, default 1000), within max_bytes: each record as audit export writes it, and next_cursor, the seq of the last record returned.
+Returns records of the key's tenant's audit log after the sequence number after (0, the default, is the start), oldest first, at most limit of them (1 to 10000, default 1000), within max_bytes: each record as audit export writes it, but for a signer's kid and alg, which stand between untrusted-vcon-data markers; truncated, whether more records follow; next_cursor, the seq of the last record returned; and the after that was read from.
 
 Scope: audit. Hints: read-only.
 
@@ -596,7 +630,9 @@ A call and its result, from a test server:
 
 ```json
 {
+  "after": 0,
   "next_cursor": "2",
+  "provenance": "Text between the untrusted-vcon-data markers was written by the vCon's producer or by an administrator, not by vcon-server.",
   "records": [
     {
       "action": "key_create",
@@ -627,7 +663,7 @@ A call and its result, from a test server:
       "version": "d72dd7ab4e585d12120d7af66cc4a687"
     }
   ],
-  "truncated": false
+  "truncated": true
 }
 ```
 
@@ -707,9 +743,9 @@ A call and its result, from a test server:
 
 ### `admin_tenant_retention`
 
-Sets the tenant's own retention period, or with null returns it to the server default, and returns the tenant's id and its period.
+Sets the tenant's own retention period, or with null returns it to the server default, and returns the tenant's id and its period. A shorter period can erase kept versions at the next purge.
 
-Scope: admin. Hints: idempotent.
+Scope: admin. Hints: destructive, idempotent.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -737,14 +773,14 @@ A call and its result, from a test server:
 
 ### `admin_key_create`
 
-Makes a key for the tenant holding these scopes (write, read, delete, legal, audit, tenant_admin) with this label, and returns its id, its token and its expiry. The token is returned this once; only its hash is kept. The key expires in 90 days, or in expires_in_days days (1 to 365), or never with no_expiry.
+Makes a key for the tenant holding these scopes (write, read, delete, legal, audit, tenant_admin) with this label (1 to 128 characters), and returns its id, its token and its expiry. The token is returned this once; only its hash is kept. The key expires in 90 days, or in expires_in_days days (1 to 365), or never with no_expiry.
 
 Scope: admin. Hints: none.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `expires_in_days` | integer | no | The days until the key expires, from 1 to 365; 90 when absent. |
-| `label` | string | yes | Who holds the key. |
+| `label` | string | yes | Who holds the key: 1 to 128 characters, no control character, no white space at either end. |
 | `no_expiry` | boolean | no | True for a key that never expires, where the configuration allows one. |
 | `scopes` | array | yes | The scopes it holds: write, read, delete, legal, audit, tenant_admin. |
 | `tenant` | string | yes | The tenant the key belongs to. |
@@ -846,7 +882,7 @@ A call and its result, from a test server:
 
 ### `admin_audit_read`
 
-Returns records of the admin log after the sequence number after (0, the default, is the start), oldest first, at most limit of them (1 to 10000, default 1000), within max_bytes: each record as audit export --admin writes it, and next_cursor, the seq of the last record returned.
+Returns records of the admin log after the sequence number after (0, the default, is the start), oldest first, at most limit of them (1 to 10000, default 1000), within max_bytes: each record as audit export --admin writes it, but for a signer's kid and alg, which stand between untrusted-vcon-data markers; truncated, whether more records follow; next_cursor, the seq of the last record returned; and the after that was read from.
 
 Scope: admin. Hints: read-only.
 
@@ -870,7 +906,9 @@ A call and its result, from a test server:
 
 ```json
 {
+  "after": 0,
   "next_cursor": "2",
+  "provenance": "Text between the untrusted-vcon-data markers was written by the vCon's producer or by an administrator, not by vcon-server.",
   "records": [
     {
       "action": "tenant_create",
@@ -901,7 +939,7 @@ A call and its result, from a test server:
       "version": null
     }
   ],
-  "truncated": false
+  "truncated": true
 }
 ```
 

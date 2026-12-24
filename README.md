@@ -41,7 +41,7 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.6.6 released.** The `vcon` and
+**Status: 0.7.0 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
@@ -338,6 +338,13 @@ every part.
   try or a private network.
 - **A warning for plain HTTP:** each start names every service the server
   reaches without HTTPS.
+- **Sealed backups:** a backup sealed to custodians, whose private keys the
+  server never has, checked without a private key.
+- **The on-disk format `sealed-backup`:** written down, so that another
+  program can read one.
+- **Post-quantum signatures:** ML-DSA for signed vCons and for the audit
+  checkpoints.
+- **The C library:** `libvcon` checks and builds vCons from a program in C.
 
 ## Install
 

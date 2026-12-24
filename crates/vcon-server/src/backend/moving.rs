@@ -139,13 +139,7 @@ impl LogRows {
         if self.checkpoints != other.checkpoints {
             return Some("the audit log's checkpoints");
         }
-        let keys = |log: &LogRows| {
-            log.keys
-                .iter()
-                .map(|k| (k.ordinal, k.key_id, k.public, k.seed))
-                .collect::<Vec<_>>()
-        };
-        if keys(self) != keys(other) {
+        if self.keys != other.keys {
             return Some("the audit log's signing keys");
         }
         None
@@ -432,7 +426,7 @@ pub fn local_log(conn: &Connection) -> Result<LogRows, crate::audit::AuditError>
             Ok(StoredKey {
                 ordinal: r.get(0)?,
                 key_id: id16(r.get(1)?)?,
-                public: fixed(r.get(2)?)?,
+                public: r.get(2)?,
                 seed: fixed(r.get(3)?)?,
             })
         })?

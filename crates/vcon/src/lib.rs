@@ -29,6 +29,8 @@ pub mod read;
 mod redacted;
 pub mod rules;
 mod signed;
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+pub mod verify;
 mod voice;
 pub mod write;
 

@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every key of the configuration file, its default, and why the default is what it is."
-weight = 67
+weight = 68
 
 [extra]
 group = "reference"
@@ -18,7 +18,7 @@ Durations are whole seconds and sizes are bytes; each must be more than zero.
 Every file that holds a secret is held to one rule: `master_key`, `tls.key`,
 `storage.s3.secret_access_key_file`, `export.s3.secret_access_key_file`,
 `catalog.postgres.password_file` and `catalog.postgres.client_key_file`,
-each file of `decryption.key_dir`, `key_wrap.openbao-transit.token_file` and
+`backup.signing_key`, each file of `decryption.key_dir`, `key_wrap.openbao-transit.token_file` and
 `key_wrap.vault-transit.token_file`, the key file `rekey master --new-master`
 names, the MCP stdio configuration's `key_file`, and the `key_file` of each
 server in the hosts file of `fleet inventory`. Since 0.6.5 so is
@@ -76,19 +76,25 @@ allowed a group to write them. To check a host before an upgrade, see
 | `key_wrap.openbao-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.openbao-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.openbao-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
+| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `key_wrap.openbao-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `key_wrap.vault-transit.address` | Since 0.6.2, the URL of the Vault server whose transit engine holds the key: `https://` (or `http://` with `allow_http`), a host and a port, with no path, such as `https://bao.example.com:8200` | required with the table |
 | `key_wrap.vault-transit.mount` | Where the transit engine is mounted: names of letters, digits, `-`, `_` and `.`, joined by `/` | `transit` |
 | `key_wrap.vault-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.vault-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.vault-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
+| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `key_wrap.vault-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
+| `audit.signature_algorithm` | What the audit checkpoints are signed with, since 0.7.0: `ed25519`, or the post-quantum `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`; see [the signature of a checkpoint](@/docs/audit-logs.md#the-signature-of-a-checkpoint). Servers that share a database must all have the same value, or each makes a new key when it signs after another | `ed25519` |
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
+| `backup.recipients` | The public keys every backup is sealed to, 16 at most, each as `{ file = "<absolute path>", id = "<96 hex digits>" }`: only the holder of one of their private keys can open a backup. The id is the one `backup keygen` printed, and a file with another key is refused. Needs `backup.signing_key` | none |
+| `backup.single_recipient` | Whether one recipient is enough. With one, a lost private key loses every backup | `false` |
+| `backup.signing_key` | The file of the private key that signs sealed backups, outside `data_dir`. An absolute path; a path inside `data_dir` is refused | none |
+| `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed. From 1.0 on, a plain copy is refused unless `false` is written here ([announced](@/docs/stability.md#changes-announced)) | `false` |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
+| `signatures.algorithms` | The signature algorithms that count, since 0.7.0: any of `RS256`, `ES256`, `ES384`, `EdDSA`, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`. A trusted key for another one refuses the start. Needs `signatures.trusted_keys` | all of them |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
 | `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |
 | `url_fetch.max_bytes` | The largest file fetched; a larger one is not read past that size | `67108864` (64 MiB) |
@@ -121,6 +127,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `mcp.calls_per_second` | MCP tool calls one key may make in each one-second window | `100` |
 | `mcp.concurrent` | MCP tool calls running at once on the server | `100` |
 | `mcp.response_bytes` | Largest MCP tool result, in bytes; a longer list or vCon comes in pages; with search on, at least `580`, one `vcon_search` answer with one hit | `1048576` (1 MiB) |
+| `mcp.write_tools` | From 0.7.0, the MCP tools that change something and are served: any of `vcon_store`, `vcon_replace`, `vcon_delete`, `legal_hold`, `legal_release`, `legal_restore`, `admin_tenant_create`, `admin_tenant_retention`, `admin_tenant_remove`, `admin_key_create` and `admin_key_revoke`; see [tools that write](@/docs/mcp.md#tools-that-write) | none |
 | `search.enabled` | Whether `POST /vcons/search` is served and the MCP tool `vcon_search` listed (see [search vCon text](@/docs/search-text.md)). Off, the route answers 404 | `false` |
 | `search.max_window_days` | Longest window one search may name, in days, from 1 to 366 | `31` |
 | `search.max_scan` | Most vCons one search call scans, from 1 to 10000 | `1000` |
@@ -139,7 +146,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `storage.s3.path_style` | Name the bucket in the request path, not in the host name, as RustFS and MinIO are usually set up | `false` |
 | `storage.s3.access_key_id` | Access key id; absent means the AWS default credential chain (environment, profile, instance or web identity) | none |
 | `storage.s3.secret_access_key_file` | File holding the secret access key; required with `access_key_id` | none |
-| `storage.s3.allow_http` | Accept an `http://` endpoint, for a test service on the same host | `false` |
+| `storage.s3.allow_http` | Accept an `http://` endpoint, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `storage.s3.ca_file` | PEM file of the certificate authorities trusted for an `https://` endpoint, in place of the system's, for a service whose certificate a private CA signed | none |
 | `storage.s3.allow_versioning` | Start even though the bucket has versioning on or suspended | `false` |
 | `storage.s3.timeout` | Seconds one request to the bucket may take | `30` |
@@ -366,8 +373,9 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
 - **TLS.** The endpoint must be `https://`. Its certificate is checked
   against the system's certificate authorities, or, with `ca_file`, against
   those in that file only. `allow_http = true` lets an `http://` endpoint
-  through, for a test service on the same host; `ca_file` is refused with
-  one. Since 0.6.6 each start with such an endpoint logs a warning.
+  through, for a test service on this machine
+  ([plain HTTP](#plain-http-to-a-test-service)); `ca_file` is refused with
+  one.
 - **Versioning.** The server refuses to start on a bucket with versioning on
   or suspended unless `allow_versioning` is set: such a bucket keeps a
   purged object's earlier version. That version cannot be opened once its
@@ -380,6 +388,30 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
   objects but no claim, because start-up recovery removes every object no
   catalog of its own names. Two servers can share a bucket with a `prefix`
   each.
+
+### Plain HTTP to a test service
+
+The server reaches every service over HTTPS, on this machine too. Any local
+program can take the service's port while the service is down, and a container
+or an SSH tunnel makes "the same machine" uncertain. For a test service that
+has no certificate, `allow_http = true` in its table (`storage.s3`,
+`export.s3`, `key_wrap.openbao-transit` or `key_wrap.vault-transit`) accepts
+an `http://` address:
+
+- **On this machine only.** From 0.7.0 the address must be in 127.0.0.0/8 or
+  be `::1`, for S3 as for a transit engine. A name, `localhost` included,
+  counts only if every address it resolves to is one of these; the server
+  checks that at each connection, and connects to the address it checked.
+  Every other address is refused, private networks included. Up to 0.6.6 the
+  S3 tables take an `http://` endpoint on any host.
+- **With a warning.** Since 0.6.6 each start logs one for each such service,
+  and since 0.7.0 `rekey master --to-backend` prints one before it sends the
+  root key.
+- **With no redirect and no proxy.** An answer that names another address is
+  not followed, and a proxy that the environment names is not used.
+
+A service on another machine needs a certificate: use its `https://` address,
+with `ca_file` for a certificate authority of your own.
 
 ### Parquet storage
 
@@ -605,7 +637,9 @@ key signed with [`bad-signature`](@/problems/bad-signature.md) (422).
 
 `signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `RSA`
 keys of 2048 to 8192 bits, `EC` keys on `P-256` or `P-384`, and `OKP` keys
-on `Ed25519`, used with `RS256`, `ES256`, `ES384` and `EdDSA`. `RS256` is
+on `Ed25519`, used with `RS256`, `ES256`, `ES384` and `EdDSA`; and, from
+0.7.0, `AKP` keys, used with `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` (see
+[post-quantum signatures](#post-quantum-signatures)). `RS256` is
 the algorithm the vCon core draft recommends. A vCon verifies when one of
 its signatures names an algorithm and a `kid` that a trusted key has, or no
 `kid` and an algorithm that a trusted key has, and the signature is that
@@ -647,6 +681,43 @@ An encrypted vCon holds its signature where the server cannot see it. With
 [`encrypted-refused`](@/problems/encrypted-refused.md) (422), unless its
 tenant's setting `encrypted_vcons` is `accept`; see
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
+### Post-quantum signatures
+
+From release 0.7.0 a signed vCon may be signed with ML-DSA, the signature of
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) that is made to resist
+a quantum computer. Its names in a JWS and its keys in a JWK Set are those of
+[RFC 9964](https://www.rfc-editor.org/rfc/rfc9964): a key has `kty` `AKP`,
+its `alg` (`ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`), which is required, and
+its public key in `pub`.
+
+To accept post-quantum signatures alone:
+
+```text
+[signatures]
+trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+algorithms = ["ML-DSA-65", "ML-DSA-87"]
+require = true
+```
+
+- `algorithms` says which signatures count, whoever made them. One by
+  another algorithm never verifies, and the refusal says that its algorithm
+  is not allowed; there is no fallback to it. Without `require` such a vCon
+  is stored all the same, recorded as `unverified`.
+- A trusted key for an algorithm that is not allowed refuses the start, since
+  it could never verify anything.
+- A vCon can carry two signatures, one with `RS256` and one with ML-DSA. A
+  reader that does not know ML-DSA checks the first.
+- The vCon core draft says that `alg` SHOULD be `RS256`, so a vCon without
+  such a signature is stored with the warning `6.2.2-should-rs256`.
+
+The answer to a store of a signed vCon names the algorithm in the header
+`Vcon-Signature`, for example `ML-DSA-65;check=verified`, as the log and
+the [audit record](@/docs/audit-log-records.md) do.
+
+The encryption of vCons stays classical: no standard says how a JWE carries
+ML-KEM. The IETF's draft for it covers COSE alone since July 2026, and this
+server makes no format of its own.
 
 ## Files at a url
 

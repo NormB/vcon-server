@@ -223,7 +223,7 @@ fn days_name_a_missing_name_and_a_configuration_file_are_checked() {
         (&[][..], "--name <NAME>"),
         (
             &["--name", "a.example.com", "--config", "c.toml"][..],
-            "`vcon-server cert create` reads no configuration file: drop --config",
+            "`vcon-server cert create` reads no configuration: drop --config",
         ),
     ] {
         let out = cert_create(dir.path(), args);

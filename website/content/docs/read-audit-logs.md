@@ -1,7 +1,7 @@
 +++
 title = "Read the audit logs"
 description = "Read a tenant's audit log and the admin log, with a command on the host and over HTTPS a page at a time, and list who revealed which part of a vCon. Every command and what it prints is shown."
-weight = 35
+weight = 36
 
 [extra]
 group = "how-to"
@@ -335,7 +335,7 @@ exit 1
 | `root` | a checkpoint's root is not the root of the records it covers: a record was changed with its leaf made again |
 | `prev` | a checkpoint does not name the checkpoint before it: a checkpoint was removed |
 | `signature` | a checkpoint's signature does not verify |
-| `untrusted-key` | a checkpoint is signed by a key the log did not publish, or one `--trusted-key` does not name |
+| `untrusted-key` | a checkpoint is signed by a key the log did not publish, one `--trusted-key` does not name, one older than the key that signed the checkpoint before it, or one whose `key_id` is not its own |
 | `wrong-log` | a checkpoint is of another log |
 | `truncated` | a checkpoint covers records the log no longer holds |
 | `witness-ahead` | a kept copy covers records the log no longer holds |
@@ -347,8 +347,15 @@ exit 1
 `seq` that record's `seq` when the log holds one there. A `clock-back`
 warning names a record whose time is more than five minutes before the one
 before it, as two servers' clocks can be; it does not break the log.
-`--trusted-key <hex>`, the `public` of a key line, may be given more than
+`--trusted-key <hex>`, the `public` of a key line, of Ed25519 or ML-DSA, may be given more than
 once: then a checkpoint signed by any other key breaks the log.
+
+`signed_by` (since 0.7.0) is the `key_id` and the `alg` of the key that signed
+the last checkpoint. That signature covers every record up to `verified_to`.
+Compare it with the key you expect: a copy of the key's line, taken when the
+log began to use it and kept outside the server. After a change to ML-DSA it
+must name the ML-DSA key (see
+[the signature of a checkpoint](@/docs/audit-logs.md#the-signature-of-a-checkpoint)).
 
 ## When a step fails
 

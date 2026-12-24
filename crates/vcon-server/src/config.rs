@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use vcon::verify::Algorithm;
 
 use crate::api::ConnectionLimits;
+use crate::audit::checkpoint::SignatureScheme;
 use crate::retention::Retention;
 use crate::session::Origin;
 
@@ -97,8 +99,10 @@ pub struct Config {
     pub key_wrap: KeyWrapSettings,
     /// The `[audit]` table: the audit checkpoint job and the anchor file.
     pub audit: AuditSettings,
-    /// The `[signatures]` table: the keys whose signatures count, and
-    /// whether a signed vCon needs one.
+    /// The `[backup]` table: whom backups are sealed to and what signs them.
+    pub backup: BackupSettings,
+    /// The `[signatures]` table: the keys and the algorithms whose
+    /// signatures count, and whether a signed vCon needs one.
     pub signatures: SignatureSettings,
     /// The `[url_fetch]` table: where and how much the server fetches of
     /// the files a vCon refers to by `url`, for a tenant whose `url_fetch`
@@ -170,19 +174,24 @@ fn fleet(raw: RawFleet) -> Result<FleetSettings, ConfigError> {
 }
 
 /// The `[signatures]` table: a JWK Set of public keys
-/// (`signatures.trusted_keys`), and whether a signed vCon is refused unless
+/// (`signatures.trusted_keys`), the algorithms they may use
+/// (`signatures.algorithms`), and whether a signed vCon is refused unless
 /// one of them signed it (`signatures.require`, false unless configured).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SignatureSettings {
     /// The file of public keys; none unless configured.
     pub trusted_keys: Option<PathBuf>,
+    /// The algorithms allowed; None, as unless configured, allows every one
+    /// the server checks.
+    pub algorithms: Option<Vec<Algorithm>>,
     /// Whether a signed vCon must verify with one of those keys.
     pub require: bool,
 }
 
-/// The `[signatures]` table, checked. The key file is an absolute path, and
-/// `require` needs keys to check against.
+/// The `[signatures]` table, checked. The key file is an absolute path,
+/// `require` and `algorithms` need keys to check against, and each
+/// algorithm is one the server checks.
 fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
     if let Some(file) = &raw.trusted_keys
         && !file.is_absolute()
@@ -199,10 +208,160 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
                 .to_owned(),
         ));
     }
+    let algorithms = raw.algorithms.map(signature_algorithms).transpose()?;
+    if algorithms.is_some() && raw.trusted_keys.is_none() {
+        return Err(ConfigError(
+            "signatures.algorithms needs signatures.trusted_keys: with no key, no signature is \
+             checked"
+                .to_owned(),
+        ));
+    }
     Ok(SignatureSettings {
         trusted_keys: raw.trusted_keys,
+        algorithms,
         require,
     })
+}
+
+impl Config {
+    /// This configuration for the restored data directory `dir`: only what
+    /// opens it is kept, the root key. Its objects are read from its own
+    /// files and its catalogs are its own, whatever storage the file names:
+    /// a live bucket must never stand in for a backup.
+    #[must_use]
+    pub fn for_restored(self, dir: PathBuf) -> Config {
+        Config {
+            data_dir: dir,
+            storage: Storage::default(),
+            catalog: CatalogStore::default(),
+            audit: AuditSettings::default(),
+            ..self
+        }
+    }
+}
+
+/// The most recipients one backup is sealed to.
+pub const SEAL_TO_MOST: usize = 16;
+
+/// A public key backups are sealed to (`backup.recipients`): its file, and
+/// the id that file must have, so that another key put in its place is
+/// refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    /// The public key's file.
+    pub file: PathBuf,
+    /// The key's id, as `backup keygen` prints it.
+    pub id: crate::seal::Hex<48>,
+}
+
+/// The `[backup]` table: the public keys a backup is sealed to
+/// (`backup.recipients`), whether one is enough
+/// (`backup.single_recipient`), the key that signs it
+/// (`backup.signing_key`), and whether a backup that is not sealed is
+/// refused (`backup.require_sealed`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackupSettings {
+    /// The public seal keys; none unless configured.
+    pub recipients: Vec<Recipient>,
+    /// Whether one recipient is enough, whose lost key loses every backup;
+    /// false unless configured.
+    pub single_recipient: bool,
+    /// The file of the private signing key, outside the data directory;
+    /// none unless configured.
+    pub signing_key: Option<PathBuf>,
+    /// Whether `backup` refuses to write a plain copy; false unless
+    /// configured.
+    pub require_sealed: bool,
+}
+
+/// The `[backup]` table, checked. The signing key is outside `data_dir`,
+/// whose copies would otherwise carry the key that proves them.
+fn backup(raw: RawBackup, data_dir: &Path) -> Result<BackupSettings, ConfigError> {
+    let single_recipient = raw.single_recipient.unwrap_or(false);
+    let mut recipients: Vec<Recipient> = Vec::new();
+    for RawRecipient { file, id } in raw.recipients.unwrap_or_default() {
+        if !file.is_absolute() {
+            return Err(ConfigError(
+                "backup.recipients: each file must be an absolute path".to_owned(),
+            ));
+        }
+        let id = crate::seal::Hex::parse(&id).ok_or_else(|| {
+            ConfigError(format!(
+                "backup.recipients: the id of {} is not 96 lower-case hex digits, as `backup \
+                 keygen` prints it",
+                file.display()
+            ))
+        })?;
+        if recipients.iter().any(|r| r.id == id) {
+            return Err(ConfigError(format!(
+                "backup.recipients names the key {id} twice"
+            )));
+        }
+        recipients.push(Recipient { file, id });
+    }
+    if recipients.len() > SEAL_TO_MOST {
+        return Err(ConfigError(format!(
+            "backup.recipients names {} keys: a backup is sealed to {SEAL_TO_MOST} at most",
+            recipients.len()
+        )));
+    }
+    if recipients.len() == 1 && !single_recipient {
+        return Err(ConfigError(
+            "backup.recipients names one key: if it is lost, every backup is lost. Add a second \
+             custodian's key, or set backup.single_recipient = true"
+                .to_owned(),
+        ));
+    }
+    match &raw.signing_key {
+        None if !recipients.is_empty() => {
+            return Err(ConfigError(
+                "backup.recipients needs backup.signing_key: a sealed backup is signed; make the \
+                 key with `vcon-server backup keygen --signing`"
+                    .to_owned(),
+            ));
+        }
+        Some(file) if !file.is_absolute() => {
+            return Err(ConfigError(
+                "backup.signing_key must be an absolute path".to_owned(),
+            ));
+        }
+        Some(file) if lexical(file).starts_with(lexical(data_dir)) => {
+            return Err(ConfigError(
+                "backup.signing_key is inside data_dir: every copy of the data directory would \
+                 hold the key that signs backups; keep it outside"
+                    .to_owned(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(BackupSettings {
+        recipients,
+        single_recipient,
+        signing_key: raw.signing_key,
+        require_sealed: raw.require_sealed.unwrap_or(false),
+    })
+}
+
+/// The algorithms `signatures.algorithms` names, at least one.
+fn signature_algorithms(names: Vec<String>) -> Result<Vec<Algorithm>, ConfigError> {
+    if names.is_empty() {
+        return Err(ConfigError(
+            "signatures.algorithms is empty: with none allowed, no signature verifies".to_owned(),
+        ));
+    }
+    names
+        .iter()
+        .map(|name| {
+            Algorithm::named(name).ok_or_else(|| {
+                let known: Vec<_> = Algorithm::ALL.iter().map(|alg| alg.name()).collect();
+                ConfigError(format!(
+                    "signatures.algorithms: {name:?} is not one of {}",
+                    known.join(", ")
+                ))
+            })
+        })
+        .collect()
 }
 
 /// The `[url_fetch]` table, checked: each host is a lower-case DNS name or
@@ -249,6 +408,9 @@ pub struct AuditSettings {
     /// How long a counted record stays open (`audit.close_after`, 120
     /// seconds unless configured).
     pub close_after: Duration,
+    /// What the checkpoints are signed with (`audit.signature_algorithm`,
+    /// `ed25519` unless configured).
+    pub signature_algorithm: SignatureScheme,
     /// The file outside the data directory that each server checkpoint is
     /// appended to (`audit.anchor.file`); none unless configured.
     pub anchor: Option<PathBuf>,
@@ -259,6 +421,7 @@ impl Default for AuditSettings {
         AuditSettings {
             checkpoint_interval: Duration::from_secs(60),
             close_after: Duration::from_secs(120),
+            signature_algorithm: SignatureScheme::Ed25519,
             anchor: None,
         }
     }
@@ -358,7 +521,7 @@ pub struct TransitSettings {
     /// PEM certificates of the authorities trusted for the service's TLS
     /// certificate, in place of the system's (`ca_file`).
     pub ca_file: Option<PathBuf>,
-    /// Accept an `http://` address (`allow_http`).
+    /// Accept an `http://` address on this machine (`allow_http`).
     pub allow_http: bool,
     /// How long one request may take (`timeout`).
     pub timeout: Duration,
@@ -474,7 +637,7 @@ pub struct ExportS3 {
     pub access_key_id: Option<String>,
     /// The file holding the secret access key.
     pub secret_access_key_file: Option<PathBuf>,
-    /// Accept an `http://` endpoint.
+    /// Accept an `http://` endpoint on this machine.
     pub allow_http: bool,
     /// PEM certificates of the authorities trusted for the endpoint's TLS
     /// certificate, in place of the system's.
@@ -600,7 +763,7 @@ pub struct S3Settings {
     pub access_key_id: Option<String>,
     /// The file holding the secret access key.
     pub secret_access_key_file: Option<PathBuf>,
-    /// Accept an `http://` endpoint.
+    /// Accept an `http://` endpoint on this machine.
     pub allow_http: bool,
     /// PEM certificates of the authorities trusted for the endpoint's
     /// TLS certificate, in place of the system's; None trusts the system's.
@@ -672,6 +835,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "keys",
     "key_wrap",
     "audit",
+    "backup",
     "signatures",
     "url_fetch",
     "decryption",
@@ -767,6 +931,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let key_wrap = key_wrap(raw.key_wrap)?;
     let master_key = master_key(raw.master_key, &key_wrap, &catalog)?;
     let audit = audit(raw.audit, &raw.data_dir)?;
+    let backup = backup(raw.backup, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
     let url_fetch = url_fetch(raw.url_fetch)?;
     if let Some(dir) = &raw.decryption.key_dir
@@ -821,6 +986,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         keys_expiry_warning_days: expiry_warning_days(raw.keys.expiry_warning_days)?,
         key_wrap,
         audit,
+        backup,
         signatures,
         url_fetch,
         decryption_key_dir: raw.decryption.key_dir,
@@ -873,6 +1039,16 @@ fn audit(raw: RawAudit, data_dir: &Path) -> Result<AuditSettings, ConfigError> {
             Some(file)
         }
     };
+    let signature_algorithm = match raw.signature_algorithm {
+        None => defaults.signature_algorithm,
+        Some(name) => SignatureScheme::named(&name).ok_or_else(|| {
+            let known = SignatureScheme::ALL.map(SignatureScheme::name);
+            ConfigError(format!(
+                "audit.signature_algorithm: {name:?} is not one of {}",
+                known.join(", ")
+            ))
+        })?,
+    };
     Ok(AuditSettings {
         checkpoint_interval: seconds(
             "audit.checkpoint_interval",
@@ -880,6 +1056,7 @@ fn audit(raw: RawAudit, data_dir: &Path) -> Result<AuditSettings, ConfigError> {
             defaults.checkpoint_interval,
         )?,
         close_after: seconds("audit.close_after", raw.close_after, defaults.close_after)?,
+        signature_algorithm,
         anchor,
     })
 }
@@ -1019,18 +1196,6 @@ fn master_key(
 /// The most seconds one request to a transit engine may take.
 const TRANSIT_TIMEOUT_MAX: i64 = 300;
 
-/// Whether `url`'s host is this host: `localhost`, 127.0.0.0/8 or ::1.
-fn loopback(url: &reqwest::Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    })
-}
-
 /// A `[key_wrap.<kind>]` table of a transit engine, checked.
 fn transit(
     kind: crate::key_wrap::blob::BackendKind,
@@ -1054,14 +1219,14 @@ fn transit(
         }
         // The token and the key material travel in the request: plain HTTP
         // only to this host, for a test service.
-        "http" if allow_http && loopback(&url) => {}
+        "http" if allow_http && crate::plain_http::may_reach(&url) => {}
         "http" if allow_http => {
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP to another host; allow_http accepts only \
-                     localhost, 127.0.0.0/8 and ::1",
-                    raw.address
+                    "{:?} is plain HTTP to another machine; {}",
+                    raw.address,
+                    crate::plain_http::THIS_MACHINE
                 ),
             ));
         }
@@ -1220,6 +1385,14 @@ fn mcp_limits(raw: &RawMcp) -> Result<crate::mcp::Limits, ConfigError> {
             Some(value) => usize::try_from(positive("mcp.response_bytes", value)?)
                 .map_err(|_| ConfigError("mcp.response_bytes is too large".to_owned()))?,
         },
+        write_tools: crate::mcp::WriteTools::named(raw.write_tools.as_deref().unwrap_or_default())
+            .map_err(|name| {
+                ConfigError(format!(
+                    "mcp.write_tools: {name:?} is not a tool that writes: one of {}; a tool \
+                     that only reads needs no entry",
+                    crate::mcp::WRITE_TOOLS.join(", ")
+                ))
+            })?,
     })
 }
 
@@ -1620,9 +1793,9 @@ fn export_s3(raw: RawExportS3, tls_profile: crate::tls::Profile) -> Result<Expor
 }
 
 /// The rules for how a service is reached, the same for every table that
-/// names one: an `http://` endpoint only when allowed and never with a CA
-/// file, any other endpoint `https://`, and an access key id only with the
-/// file of its secret.
+/// names one: an `http://` endpoint only when allowed, on this machine, and
+/// never with a CA file, any other endpoint `https://`, and an access key id
+/// only with the file of its secret.
 fn check_service(
     table: &str,
     endpoint: Option<&str>,
@@ -1643,6 +1816,15 @@ fn check_service(
                 return Err(ConfigError(format!(
                     "{table}.endpoint {endpoint:?} is plain HTTP; set {table}.allow_http = \
                      true only for a test service on this host"
+                )));
+            }
+            let url = reqwest::Url::parse(endpoint).map_err(|e| {
+                ConfigError(format!("{table}.endpoint {endpoint:?} is not a URL: {e}"))
+            })?;
+            if !crate::plain_http::may_reach(&url) {
+                return Err(ConfigError(format!(
+                    "{table}.endpoint {endpoint:?} is plain HTTP to another machine; {}",
+                    crate::plain_http::THIS_MACHINE
                 )));
             }
         } else if !endpoint.starts_with("https://") {
@@ -1884,6 +2066,8 @@ struct Raw {
     #[serde(default)]
     audit: RawAudit,
     #[serde(default)]
+    backup: RawBackup,
+    #[serde(default)]
     signatures: RawSignatures,
     #[serde(default)]
     url_fetch: RawUrlFetch,
@@ -1941,7 +2125,26 @@ struct RawRecordingLaw {
 #[serde(deny_unknown_fields)]
 struct RawSignatures {
     trusted_keys: Option<PathBuf>,
+    algorithms: Option<Vec<String>>,
     require: Option<bool>,
+}
+
+/// The `[backup]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawBackup {
+    recipients: Option<Vec<RawRecipient>>,
+    single_recipient: Option<bool>,
+    signing_key: Option<PathBuf>,
+    require_sealed: Option<bool>,
+}
+
+/// One key of `backup.recipients` as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRecipient {
+    file: PathBuf,
+    id: String,
 }
 
 /// The `[audit]` table as written.
@@ -1950,6 +2153,7 @@ struct RawSignatures {
 struct RawAudit {
     checkpoint_interval: Option<u64>,
     close_after: Option<u64>,
+    signature_algorithm: Option<String>,
     anchor: Option<RawAnchor>,
 }
 
@@ -2098,6 +2302,7 @@ struct RawMcp {
     calls_per_second: Option<u64>,
     concurrent: Option<u64>,
     response_bytes: Option<u64>,
+    write_tools: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2293,12 +2498,20 @@ timeout = 10
 [audit]
 checkpoint_interval = 300
 close_after = 900
+signature_algorithm = "ML-DSA-65"
 
 [audit.anchor]
 file = "/var/log/vcon-server/anchor.log"
 
+[backup]
+recipients = [{ file = "/etc/vcon-server/custodian-a.pub", id = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a" }]
+single_recipient = true
+signing_key = "/etc/vcon-server/backup-signing.key"
+require_sealed = true
+
 [signatures]
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+algorithms = ["RS256", "ML-DSA-65"]
 require = true
 
 [url_fetch]
@@ -2350,6 +2563,7 @@ vcons = 10000000
 calls_per_second = 20
 concurrent = 8
 response_bytes = 262144
+write_tools = ["vcon_store", "legal_hold"]
 
 [search]
 enabled = true
@@ -2450,6 +2664,11 @@ lock_timeout = 20
                     calls_per_second: 20,
                     concurrent: 8,
                     response_bytes: 262_144,
+                    write_tools: crate::mcp::WriteTools::named(&[
+                        "vcon_store".to_owned(),
+                        "legal_hold".to_owned(),
+                    ])
+                    .expect("two tools that write"),
                 },
                 search: crate::search::Settings {
                     enabled: true,
@@ -2570,10 +2789,21 @@ lock_timeout = 20
                 audit: AuditSettings {
                     checkpoint_interval: Duration::from_secs(300),
                     close_after: Duration::from_secs(900),
+                    signature_algorithm: SignatureScheme::MlDsa65,
                     anchor: Some("/var/log/vcon-server/anchor.log".into()),
+                },
+                backup: BackupSettings {
+                    recipients: vec![Recipient {
+                        file: "/etc/vcon-server/custodian-a.pub".into(),
+                        id: crate::seal::Hex([10; 48]),
+                    }],
+                    single_recipient: true,
+                    signing_key: Some("/etc/vcon-server/backup-signing.key".into()),
+                    require_sealed: true,
                 },
                 signatures: SignatureSettings {
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
+                    algorithms: Some(vec![Algorithm::Rs256, Algorithm::MlDsa65]),
                     require: true,
                 },
                 url_fetch: crate::fetch::Settings {
@@ -2644,6 +2874,52 @@ lock_timeout = 20
             assert!(
                 with("[signatures]\nrequire = false\n").is_ok(),
                 "false needs none"
+            );
+        }
+
+        #[test]
+        fn the_algorithms_allowed_are_named_as_a_jws_names_them() {
+            let named = |list: &str| {
+                with(&format!(
+                    "[signatures]\ntrusted_keys = \"/x\"\nalgorithms = {list}\n"
+                ))
+                .map(|config| config.signatures.algorithms)
+                .map_err(|e| e.0)
+            };
+            assert_eq!(
+                named("[\"ML-DSA-65\", \"ML-DSA-87\"]"),
+                Ok(Some(vec![Algorithm::MlDsa65, Algorithm::MlDsa87])),
+                "post-quantum signatures alone"
+            );
+            for (list, bad) in [
+                ("[\"RS256\", \"none\"]", "none"),
+                ("[\"ml-dsa-65\"]", "ml-dsa-65"),
+                ("[\"HS256\"]", "HS256"),
+            ] {
+                assert_eq!(
+                    named(list),
+                    Err(format!(
+                        "signatures.algorithms: {bad:?} is not one of RS256, ES256, ES384, EdDSA, \
+                         ML-DSA-44, ML-DSA-65, ML-DSA-87"
+                    )),
+                    "{list}"
+                );
+            }
+            assert_eq!(
+                named("[]"),
+                Err(
+                    "signatures.algorithms is empty: with none allowed, no signature verifies"
+                        .to_owned()
+                ),
+                "an empty list"
+            );
+            assert_eq!(
+                with("[signatures]\nalgorithms = [\"ML-DSA-65\"]\n")
+                    .expect_err("no keys")
+                    .0,
+                "signatures.algorithms needs signatures.trusted_keys: with no key, no signature \
+                 is checked",
+                "a setting that would do nothing"
             );
         }
 
@@ -3135,16 +3411,6 @@ lock_timeout = 20
                     "allow_http = true\nca_file = \"/ca.pem\"\n",
                     "uses no certificate",
                 ),
-                (
-                    "http://bao.example.com:8200",
-                    "allow_http = true\n",
-                    "plain HTTP to another host",
-                ),
-                (
-                    "http://192.0.2.5:8200",
-                    "allow_http = true\n",
-                    "plain HTTP to another host",
-                ),
                 ("ftp://bao.example.com", "", "is not an https:// URL"),
                 ("bao.example.com:8200", "", "is not an https:// URL"),
                 ("not a url", "", "is not a URL"),
@@ -3171,6 +3437,19 @@ lock_timeout = 20
                     error.0.starts_with("key_wrap.openbao-transit.address: ")
                         && error.0.contains(why),
                     "{address}: {error}"
+                );
+            }
+            for host in crate::plain_http::hosts::others() {
+                let text = transit_table("openbao-transit", "allow_http = true\n").replace(
+                    "https://bao.example.com:8200",
+                    &format!("http://{host}:8200"),
+                );
+                let error = with(&text).expect_err(&host);
+                assert!(
+                    error.0.contains(
+                        "is plain HTTP to another machine; allow_http accepts only this machine"
+                    ),
+                    "{host}: {error}"
                 );
             }
             let config = with(
@@ -3422,6 +3701,128 @@ lock_timeout = 20
         }
     }
 
+    /// `[backup]`: whom backups are sealed to, what signs them, and whether
+    /// a plain one is refused.
+    mod backup {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n[backup]\n{table}"))
+        }
+
+        #[test]
+        fn without_the_table_nothing_is_sealed_and_a_plain_backup_is_allowed() {
+            let config = parse(LEAST).expect("parses");
+            assert_eq!(config.backup, BackupSettings::default(), "the defaults");
+            assert!(!config.backup.require_sealed, "a plain backup is allowed");
+        }
+
+        #[test]
+        fn sealing_may_be_required_with_the_keys_named_on_the_command_line() {
+            let config = with("require_sealed = true\n").expect("parses");
+            assert!(config.backup.require_sealed, "as written");
+        }
+
+        /// `backup.recipients` with a key for each of `ids`, each byte of
+        /// its id the number.
+        fn recipients(ids: impl Iterator<Item = u8>) -> String {
+            let keys: Vec<String> = ids
+                .map(|n| {
+                    let id = format!("{n:02x}").repeat(48);
+                    format!("{{ file = \"/k/{n}.pub\", id = \"{id}\" }}")
+                })
+                .collect();
+            format!("recipients = [{}]\n", keys.join(", "))
+        }
+
+        const SIGNED: &str = "signing_key = \"/s.key\"\n";
+
+        #[test]
+        fn recipients_without_a_signing_key_are_refused() {
+            let error = with(&recipients(1..3)).expect_err("no signing key");
+            assert!(
+                error
+                    .0
+                    .starts_with("backup.recipients needs backup.signing_key"),
+                "{error}"
+            );
+        }
+
+        /// One lost key must not lose every backup unless that was chosen.
+        #[test]
+        fn one_recipient_is_refused_unless_it_is_said_to_be_enough() {
+            let one = recipients(1..2) + SIGNED;
+            let error = with(&one).expect_err("one key");
+            assert!(error.0.contains("every backup is lost"), "{error}");
+            let config = with(&(one + "single_recipient = true\n")).expect("parses");
+            assert_eq!(config.backup.recipients.len(), 1, "as chosen");
+        }
+
+        #[test]
+        fn the_same_recipient_twice_is_not_two() {
+            let twice = recipients([5, 5].into_iter()) + SIGNED;
+            let error = with(&twice).expect_err("one key, named twice");
+            assert!(error.0.contains("twice"), "{error}");
+        }
+
+        #[test]
+        fn a_recipient_without_a_whole_id_is_refused() {
+            for id in ["", "0a", &"0A".repeat(48), &"0a".repeat(49)] {
+                let error = with(&format!(
+                    "recipients = [{{ file = \"/a.pub\", id = \"{id}\" }}]\n{SIGNED}"
+                ))
+                .expect_err("not an id");
+                assert!(error.0.contains("the id of /a.pub"), "{id}: {error}");
+            }
+            assert!(
+                with(&format!("recipients = [{{ file = \"/a.pub\" }}]\n{SIGNED}")).is_err(),
+                "no id at all"
+            );
+        }
+
+        #[test]
+        fn a_signing_key_inside_the_data_directory_is_refused() {
+            for file in [
+                "/var/lib/vcon-server/s.key",
+                "/var/lib/other/../vcon-server/s.key",
+            ] {
+                let error = with(&format!("signing_key = \"{file}\"\n")).expect_err("inside");
+                assert!(
+                    error.0.starts_with("backup.signing_key is inside data_dir"),
+                    "{file}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn relative_paths_are_refused() {
+            let error = with("signing_key = \"s.key\"\n").expect_err("relative");
+            assert_eq!(
+                error.0, "backup.signing_key must be an absolute path",
+                "the key is named"
+            );
+            let relative = recipients(1..3).replace("/k/2.pub", "2.pub") + SIGNED;
+            let error = with(&relative).expect_err("relative");
+            assert_eq!(
+                error.0, "backup.recipients: each file must be an absolute path",
+                "the key is named"
+            );
+        }
+
+        #[test]
+        fn sixteen_recipients_are_the_most() {
+            assert_eq!(SEAL_TO_MOST, 16, "the format's bound");
+            assert!(with(&(recipients(0..16) + SIGNED)).is_ok(), "sixteen");
+            let error = with(&(recipients(0..17) + SIGNED)).expect_err("seventeen");
+            assert!(error.0.contains("names 17 keys"), "{error}");
+        }
+
+        #[test]
+        fn an_unknown_key_is_refused() {
+            assert!(with("sealed = true\n").is_err(), "[backup]");
+        }
+    }
+
     /// `[audit]`: how often the checkpoint job runs, how long a counted
     /// record stays open, and the anchor file.
     mod audit {
@@ -3500,6 +3901,31 @@ lock_timeout = 20
                 with("[audit.anchor]\npath = \"/x\"\n").is_err(),
                 "[audit.anchor]"
             );
+        }
+
+        #[test]
+        fn the_signature_algorithm_is_one_of_four_names() {
+            assert_eq!(
+                with("").expect("parses").audit.signature_algorithm,
+                SignatureScheme::Ed25519,
+                "unless configured"
+            );
+            for scheme in SignatureScheme::ALL {
+                let text = format!("[audit]\nsignature_algorithm = \"{}\"\n", scheme.name());
+                let config = with(&text).expect("one of the four names");
+                assert_eq!(config.audit.signature_algorithm, scheme, "{text}");
+            }
+            for name in ["Ed25519", "ml-dsa-65", "RS256", ""] {
+                let error = with(&format!("[audit]\nsignature_algorithm = \"{name}\"\n"));
+                assert_eq!(
+                    error.expect_err(name).0,
+                    format!(
+                        "audit.signature_algorithm: {name:?} is not one of ed25519, ML-DSA-44, \
+                         ML-DSA-65, ML-DSA-87"
+                    ),
+                    "{name:?}"
+                );
+            }
         }
 
         #[test]
@@ -4616,6 +5042,22 @@ key = "/etc/vcon-server/key.pem"
         );
     }
 
+    /// A name that is no tool that writes stops the start: a tool a typing
+    /// error leaves off, or one that needs no entry.
+    #[test]
+    fn a_write_tool_that_is_none_is_refused_by_name() {
+        for name in ["vcon_stroe", "vcon_get", "", "VCON_STORE"] {
+            let text = format!("{LEAST}\n[mcp]\nwrite_tools = [\"vcon_store\", \"{name}\"]\n");
+            let ConfigError(refused) = parse(&text).expect_err(name);
+            assert!(
+                refused.starts_with(&format!(
+                    "mcp.write_tools: \"{name}\" is not a tool that writes: one of "
+                )) && refused.contains("vcon_store"),
+                "{name}: {refused}"
+            );
+        }
+    }
+
     /// A key left out of a table that is present takes its default; the
     /// others keep their written values.
     #[test]
@@ -4819,6 +5261,10 @@ key = "/etc/vcon-server/key.pem"
             "FULL writes mcp.response_bytes as a value other than its default"
         );
         assert_ne!(
+            full.mcp.write_tools, least.mcp.write_tools,
+            "FULL writes mcp.write_tools as a value other than its default"
+        );
+        assert_ne!(
             full.rates, least.rates,
             "FULL writes limits.rate as values other than their defaults"
         );
@@ -4966,10 +5412,34 @@ key = "/etc/vcon-server/key.pem"
                 "audit.close_after",
                 full.audit.close_after != least.audit.close_after,
             ),
+            (
+                "audit.signature_algorithm",
+                full.audit.signature_algorithm != least.audit.signature_algorithm,
+            ),
             ("audit.anchor.file", full.audit.anchor != least.audit.anchor),
+            (
+                "backup.recipients",
+                full.backup.recipients != least.backup.recipients,
+            ),
+            (
+                "backup.single_recipient",
+                full.backup.single_recipient != least.backup.single_recipient,
+            ),
+            (
+                "backup.signing_key",
+                full.backup.signing_key != least.backup.signing_key,
+            ),
+            (
+                "backup.require_sealed",
+                full.backup.require_sealed != least.backup.require_sealed,
+            ),
             (
                 "signatures.trusted_keys",
                 full.signatures.trusted_keys != least.signatures.trusted_keys,
+            ),
+            (
+                "signatures.algorithms",
+                full.signatures.algorithms != least.signatures.algorithms,
             ),
             (
                 "signatures.require",
@@ -5270,15 +5740,41 @@ key = "/etc/vcon-server/key.pem"
         }
     }
 
+    /// `allow_http` takes this machine only, in both S3 tables alike. A
+    /// name is judged when it is resolved (`crate::plain_http`).
     #[test]
-    fn an_http_endpoint_reads_when_allowed() {
-        let text = format!(
-            "{LEAST}\n[storage]\nobjects = \"s3\"\n[storage.s3]\nregion = \"us-east-1\"\nbucket = \"vcon\"\nendpoint = \"http://127.0.0.1:9000\"\nallow_http = true\n"
-        );
-        assert!(
-            parse(&text).is_ok(),
-            "allow_http lets a test container's plain endpoint through"
-        );
+    fn an_http_endpoint_reads_when_allowed_and_on_this_machine() {
+        let tables = |host: &str| {
+            let service = format!(
+                "region = \"us-east-1\"\nendpoint = \"http://{host}:9000\"\nallow_http = true\n"
+            );
+            [
+                (
+                    "storage.s3",
+                    format!(
+                        "{LEAST}\n[storage]\nobjects = \"s3\"\n[storage.s3]\nbucket = \"vcon\"\n{service}"
+                    ),
+                ),
+                ("export.s3", format!("{LEAST}\n[export.s3]\n{service}")),
+            ]
+        };
+        for host in crate::plain_http::hosts::own() {
+            for (table, text) in tables(&host) {
+                assert!(parse(&text).is_ok(), "{table}: {host} is this machine");
+            }
+        }
+        for host in crate::plain_http::hosts::others() {
+            for (table, text) in tables(&host) {
+                let refused = parse(&text).expect_err(&host).0;
+                assert!(
+                    refused.starts_with(&format!(
+                        "{table}.endpoint \"http://{host}:9000\" is plain HTTP to another \
+                         machine; allow_http accepts only this machine"
+                    )),
+                    "{table}: {host}: {refused}"
+                );
+            }
+        }
     }
 
     /// Each error names its key.
@@ -5936,7 +6432,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 116, "{all:?}");
+            assert_eq!(all.len(), 123, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6017,6 +6513,10 @@ key = "/etc/vcon-server/key.pem"
                     assert_eq!(defaults.signatures.trusted_keys, None, "the page says none");
                     "none".to_owned()
                 }
+                "signatures.algorithms" => {
+                    assert_eq!(defaults.signatures.algorithms, None, "the page says all");
+                    "all of them".to_owned()
+                }
                 "signatures.require" => format!("`{}`", defaults.signatures.require),
                 "url_fetch.hosts" => {
                     assert!(defaults.url_fetch.hosts.is_empty(), "the page says none");
@@ -6060,13 +6560,36 @@ key = "/etc/vcon-server/key.pem"
                     format!("`{}`", defaults.audit.checkpoint_interval.as_secs())
                 }
                 "audit.close_after" => format!("`{}`", defaults.audit.close_after.as_secs()),
+                "audit.signature_algorithm" => {
+                    format!("`{}`", defaults.audit.signature_algorithm.name())
+                }
                 "audit.anchor.file" => {
                     assert_eq!(defaults.audit.anchor, None, "the page says none");
                     "none".to_owned()
                 }
+                "backup.recipients" => {
+                    assert!(defaults.backup.recipients.is_empty(), "the page says none");
+                    "none".to_owned()
+                }
+                "backup.single_recipient" => {
+                    format!("`{}`", defaults.backup.single_recipient)
+                }
+                "backup.signing_key" => {
+                    assert_eq!(defaults.backup.signing_key, None, "the page says none");
+                    "none".to_owned()
+                }
+                "backup.require_sealed" => format!("`{}`", defaults.backup.require_sealed),
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
+                "mcp.write_tools" => {
+                    assert_eq!(
+                        defaults.mcp.write_tools,
+                        crate::mcp::WriteTools::NONE,
+                        "the page says none"
+                    );
+                    "none".to_owned()
+                }
                 "search.enabled" => format!("`{}`", defaults.search.enabled),
                 "search.max_window_days" => {
                     format!("`{}`", defaults.search.max_window.as_secs() / 86_400)
@@ -6993,7 +7516,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 116, "FULL sets 116 keys: {keys:?}");
+            assert_eq!(keys.len(), 123, "FULL sets 123 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

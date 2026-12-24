@@ -13,7 +13,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use super::chain::{self, Frontier, Hash, Log};
-use super::checkpoint::{ED25519_ALG, Payload, Signer};
+use super::checkpoint::{Payload, SignatureScheme, Signer};
 use super::lines::Line;
 use super::{Action, AuditError, minute_of, rfc3339};
 
@@ -26,7 +26,7 @@ pub struct Stored {
     pub frontier: Frontier,
     /// The payload's bytes ([`Payload::to_bytes`]).
     pub payload: Vec<u8>,
-    /// The Ed25519 signature of the payload.
+    /// The key's signature of the payload.
     pub signature: Vec<u8>,
     /// The id of the key that signed it.
     pub key_id: [u8; 16],
@@ -40,8 +40,9 @@ pub struct StoredKey {
     /// 0 for a log's first key, one more for each key after it.
     pub ordinal: u32,
     pub key_id: [u8; 16],
-    pub public: [u8; 32],
-    /// The Ed25519 seed. Kept inside the catalog, under its keys.
+    /// The public key, whose length says its scheme.
+    pub public: Vec<u8>,
+    /// The private key's seed. Kept inside the catalog, under its keys.
     pub seed: [u8; 32],
 }
 
@@ -55,11 +56,12 @@ impl std::fmt::Debug for StoredKey {
 }
 
 /// A log's signing key as it is published: no seed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicKey {
     pub ordinal: u32,
     pub key_id: [u8; 16],
-    pub public: [u8; 32],
+    /// Its length says its scheme.
+    pub public: Vec<u8>,
 }
 
 /// An open counted record: its place, its time and the count it holds.
@@ -116,6 +118,8 @@ pub struct Plan {
     pub close_limit: u32,
     /// As [`Job::open_from`].
     pub open_from: u64,
+    /// As [`Job::scheme`].
+    pub scheme: SignatureScheme,
 }
 
 /// What every checkpoint of a tick is made with; a log's transaction
@@ -129,6 +133,9 @@ pub struct Job {
     /// when it is not known. A record is counted from the start or never,
     /// and a close is never undone, so it stays true.
     pub open_from: u64,
+    /// What a checkpoint is signed with. A log whose newest key is of
+    /// another scheme gets a new key.
+    pub scheme: SignatureScheme,
 }
 
 impl Job {
@@ -141,6 +148,7 @@ impl Job {
             close_after: self.close_after,
             close_limit: self.close_limit,
             open_from: self.open_from,
+            scheme: self.scheme,
         }
     }
 }
@@ -203,7 +211,7 @@ pub fn checkpoint(
         })));
     }
     let at = rfc3339(plan.now);
-    let key = key_or_new(tx, &at, seed)?;
+    let key = key_or_new(tx, plan.scheme, &at, seed)?;
     for open in &due {
         tx.append(&no_answer(
             &at,
@@ -234,6 +242,7 @@ pub fn checkpoint(
         ),
         None => legacy(tx, plan.log)?,
     };
+    let signer = Signer::from_seed(plan.scheme, &key.seed);
     let payload = Payload {
         log: plan.log,
         deployment: plan.deployment,
@@ -241,18 +250,17 @@ pub fn checkpoint(
         root: frontier.root(),
         at: at.clone(),
         prev: previous.map_or([0; 32], |(_, payload)| payload.hash()),
-        alg: ED25519_ALG,
+        alg: signer.scheme().byte(),
         key_id: key.key_id,
         legacy_max_seq,
         legacy_count,
         legacy_digest,
     };
-    let signature = Signer::from_seed(&key.seed).sign(&payload);
     tx.add_checkpoint(&Stored {
         n: end,
         frontier,
         payload: payload.to_bytes(),
-        signature: signature.to_vec(),
+        signature: signer.sign(&payload),
         key_id: key.key_id,
         at,
     })?;
@@ -262,30 +270,32 @@ pub fn checkpoint(
     }))
 }
 
-/// The log's newest signing key; when it has none, a new key from
-/// `seed`, stored with a `checkpoint_key` record at `at` that names it.
+/// The log's newest signing key when it is of `scheme`; else a new key from
+/// `seed`, stored with a `checkpoint_key` record at `at` that names it. The
+/// keys before it stay published, so what they signed still verifies.
 pub fn key_or_new(
     tx: &mut dyn TreeTx,
+    scheme: SignatureScheme,
     at: &str,
     seed: &mut dyn FnMut() -> [u8; 32],
 ) -> Result<StoredKey, AuditError> {
-    match tx.signing_key()? {
-        Some(key) => Ok(key),
-        None => {
-            let seed = seed();
-            let signer = Signer::from_seed(&seed);
-            let key = StoredKey {
-                ordinal: 0,
-                key_id: signer.key_id(),
-                public: signer.public_key(),
-                seed,
-            };
-            tx.add_signing_key(&key)?;
-            let id = chain::hex(&key.key_id);
-            tx.append(&no_answer(at, Action::CheckpointKey, Some(&id), 1, None))?;
-            Ok(key)
-        }
-    }
+    let ordinal = match tx.signing_key()? {
+        Some(key) if SignatureScheme::of_public(&key.public) == Some(scheme) => return Ok(key),
+        Some(key) => key.ordinal + 1,
+        None => 0,
+    };
+    let seed = seed();
+    let signer = Signer::from_seed(scheme, &seed);
+    let key = StoredKey {
+        ordinal,
+        key_id: signer.key_id(),
+        public: signer.public_key().to_vec(),
+        seed,
+    };
+    tx.add_signing_key(&key)?;
+    let id = chain::hex(&key.key_id);
+    tx.append(&no_answer(at, Action::CheckpointKey, Some(&id), 1, None))?;
+    Ok(key)
 }
 
 /// The time at or before which a counted record is due to close: its

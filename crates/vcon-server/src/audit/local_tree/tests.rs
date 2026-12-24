@@ -13,7 +13,7 @@ use time::macros::datetime;
 
 use super::{checkpoint, checkpoint_with, checkpoints, keys};
 use crate::audit::chain::{self, Log};
-use crate::audit::checkpoint::Payload;
+use crate::audit::checkpoint::{Payload, SignatureScheme};
 use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome};
 use crate::audit::verify::{BreakKind, Input, Key, Report, Signed, verify};
 use crate::audit::{Action, Actor, Entry, NO_ANSWER, SCHEMA, count_many, export, lines, record};
@@ -29,6 +29,7 @@ const JOB: Job = Job {
     close_after: Duration::from_secs(120),
     close_limit: CLOSE_LIMIT,
     open_from: 0,
+    scheme: SignatureScheme::Ed25519,
 };
 
 struct Db {
@@ -117,7 +118,7 @@ impl Db {
             .iter()
             .map(|k| Key {
                 key_id: k.key_id,
-                public: k.public,
+                public: k.public.clone(),
             })
             .collect();
         verify(&Input {
@@ -312,7 +313,7 @@ fn a_given_seed_is_the_keys() {
     checkpoint_with(&tx, &JOB.plan(LOG, T0), &mut || [0x11; 32]).expect("checkpoint");
     tx.commit().expect("commit");
     let key = &keys(&db.conn).expect("keys")[0];
-    let signer = crate::audit::checkpoint::Signer::from_seed(&[0x11; 32]);
+    let signer = crate::audit::checkpoint::Signer::from_seed(SignatureScheme::Ed25519, &[0x11; 32]);
     assert_eq!(key.public, signer.public_key(), "the seed's public key");
 }
 
@@ -397,11 +398,11 @@ fn a_flipped_signature_is_found() {
 #[test]
 fn a_replaced_key_is_found() {
     let db = busy();
-    let other = crate::audit::checkpoint::Signer::from_seed(&[0x77; 32]);
+    let other = crate::audit::checkpoint::Signer::from_seed(SignatureScheme::Ed25519, &[0x77; 32]);
     db.conn
         .execute(
             "UPDATE audit_signing_key SET public = ?1",
-            params![other.public_key().as_slice()],
+            params![other.public_key()],
         )
         .expect("replaced");
     let kind = db.broken().0;

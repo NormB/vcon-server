@@ -8,24 +8,27 @@
 //! does not. What OpenSSL has to give and cannot is a broken installation,
 //! and the call panics: to go on without it would be wrong.
 
-use std::borrow::Cow;
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
+use std::num::NonZeroU32;
 use std::sync::LazyLock;
 
 use foreign_types::ForeignTypeRef;
-use openssl::bn::BigNum;
 use openssl::cipher::Cipher;
 use openssl::cipher_ctx::{CipherCtx, CipherCtxRef};
-use openssl::ecdsa::EcdsaSig;
+use openssl::derive::Deriver;
 use openssl::error::ErrorStack;
+use openssl::hash::MessageDigest;
 use openssl::kdf::HkdfMode;
 use openssl::md::{Md, MdRef};
 use openssl::md_ctx::MdCtx;
-use openssl::pkey::{Id, PKey, Private, Public};
-use openssl::rsa::{Padding, Rsa};
+use openssl::pkey::{Id, KeyType, PKey, Private, Public};
+use openssl::pkey_ctx::{PkeyCtx, PkeyCtxRef};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{NONCE_LEN, PublicKey, Refused, TAG_LEN};
+use super::{
+    KEM_LEN, KEM_PRIVATE_LEN, KEM_SECRET_LEN, NONCE_LEN, P384_LEN, P384_POINT_LEN, Refused,
+    SHA384_LEN, SignatureScheme, TAG_LEN,
+};
 
 #[path = "openssl_tls.rs"]
 pub(crate) mod tls;
@@ -37,11 +40,23 @@ const OLDEST: i64 = 0x3050_0000;
 const AT_ONCE: usize = 1 << 30;
 
 unsafe extern "C" {
-    /// libcrypto 3.0 and later; the crate `openssl` does not bind it.
-    fn EVP_CIPHER_CTX_get_original_iv(
-        ctx: *mut std::ffi::c_void,
-        buf: *mut std::ffi::c_void,
-        len: usize,
+    // libcrypto 3.0 and later; the crate `openssl` binds none of them.
+    fn EVP_CIPHER_CTX_get_original_iv(ctx: *mut c_void, buf: *mut c_void, len: usize) -> c_int;
+    fn EVP_PKEY_encapsulate_init(ctx: *mut c_void, params: *const c_void) -> c_int;
+    fn EVP_PKEY_encapsulate(
+        ctx: *mut c_void,
+        wrapped: *mut u8,
+        wrapped_len: *mut usize,
+        secret: *mut u8,
+        secret_len: *mut usize,
+    ) -> c_int;
+    fn EVP_PKEY_decapsulate_init(ctx: *mut c_void, params: *const c_void) -> c_int;
+    fn EVP_PKEY_decapsulate(
+        ctx: *mut c_void,
+        secret: *mut u8,
+        secret_len: *mut usize,
+        wrapped: *const u8,
+        wrapped_len: usize,
     ) -> c_int;
 }
 
@@ -94,14 +109,6 @@ fn sha256_md() -> &'static MdRef {
     &SHA256
 }
 
-fn sha384() -> &'static MdRef {
-    static SHA384: LazyLock<Md> = LazyLock::new(|| {
-        set_up();
-        sound("SHA-384", Md::fetch(None, "SHA2-384", None))
-    });
-    &SHA384
-}
-
 pub(crate) struct Sha256(MdCtx);
 
 impl Sha256 {
@@ -122,6 +129,38 @@ impl Sha256 {
     pub(crate) fn finish(mut self) -> [u8; 32] {
         let mut out = [0; 32];
         sound("SHA-256", self.0.digest_final(&mut out));
+        out
+    }
+}
+
+fn sha384_md() -> &'static MdRef {
+    static SHA384: LazyLock<Md> = LazyLock::new(|| {
+        set_up();
+        sound("SHA-384", Md::fetch(None, "SHA2-384", None))
+    });
+    &SHA384
+}
+
+pub(crate) struct Sha384(MdCtx);
+
+impl Sha384 {
+    pub(crate) fn new() -> Self {
+        Self(sound(
+            "SHA-384",
+            MdCtx::new().and_then(|mut context| {
+                context.digest_init(sha384_md())?;
+                Ok(context)
+            }),
+        ))
+    }
+
+    pub(crate) fn update(&mut self, part: &[u8]) {
+        sound("SHA-384", self.0.digest_update(part));
+    }
+
+    pub(crate) fn finish(mut self) -> [u8; SHA384_LEN] {
+        let mut out = [0; SHA384_LEN];
+        sound("SHA-384", self.0.digest_final(&mut out));
         out
     }
 }
@@ -252,6 +291,11 @@ pub(crate) fn open(
     Ok(len)
 }
 
+/// The DER encoding of a P-256 key's `SubjectPublicKeyInfo` up to the point.
+/// Every length in it is fixed, so it has one form.
+const P256_SPKI: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
+    \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
+
 /// A new ECDSA key on P-256 and its public point.
 pub(crate) struct P256Key {
     key: PKey<Private>,
@@ -290,110 +334,271 @@ impl P256Key {
     }
 }
 
-pub(crate) struct Ed25519Key {
+pub(crate) struct SigningKey {
     key: PKey<Private>,
-    public: [u8; 32],
+    public: Vec<u8>,
 }
 
-impl Ed25519Key {
-    pub(crate) fn from_seed(seed: &[u8; 32]) -> Self {
+/// How OpenSSL names a scheme.
+const fn key_type(scheme: SignatureScheme) -> KeyType {
+    match scheme {
+        SignatureScheme::Ed25519 => KeyType::ED25519,
+        SignatureScheme::MlDsa44 => KeyType::ML_DSA_44,
+        SignatureScheme::MlDsa65 => KeyType::ML_DSA_65,
+        SignatureScheme::MlDsa87 => KeyType::ML_DSA_87,
+    }
+}
+
+impl SigningKey {
+    pub(crate) fn from_seed(scheme: SignatureScheme, seed: &[u8; 32]) -> Self {
         set_up();
-        let key = sound(
-            "Ed25519",
-            PKey::private_key_from_raw_bytes(seed, Id::ED25519),
-        );
-        let public = sound("Ed25519", key.raw_public_key())
-            .try_into()
-            .expect("an Ed25519 key is 32 bytes");
+        let key = match scheme {
+            // Its raw private key is the seed; that of ML-DSA is not.
+            SignatureScheme::Ed25519 => PKey::private_key_from_raw_bytes(seed, Id::ED25519),
+            _ => PKey::private_key_from_seed(None, key_type(scheme), None, seed),
+        };
+        let key = sound("a signing key", key);
+        let public = sound("a signing key", key.raw_public_key());
         Self { key, public }
     }
 
-    pub(crate) fn public(&self) -> [u8; 32] {
-        self.public
+    pub(crate) fn public(&self) -> &[u8] {
+        &self.public
     }
 
-    pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
         let sign = || {
             let mut context = MdCtx::new()?;
             context.digest_sign_init(None, &self.key)?;
-            let mut out = [0; 64];
-            context.digest_sign(message, Some(&mut out))?;
-            Ok(out)
+            let mut signature = Vec::new();
+            context.digest_sign_to_vec(message, &mut signature)?;
+            Ok(signature)
         };
-        sound("Ed25519", sign())
+        sound("a signature", sign())
     }
 }
 
-/// The DER encoding of a `SubjectPublicKeyInfo` up to the raw key. Every
-/// length in it is fixed, so it has one form.
-const P256_SPKI: &[u8] = b"\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
-    \x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00";
+pub(crate) fn verify(
+    scheme: SignatureScheme,
+    public: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    set_up();
+    let check = || -> Result<bool, ErrorStack> {
+        let key = PKey::public_key_from_raw_bytes_ex(None, key_type(scheme), None, public)?;
+        let mut context = MdCtx::new()?;
+        context.digest_verify_init(None, &key)?;
+        context.digest_verify(message, signature)
+    };
+    // An error is a key or a signature that OpenSSL cannot even read.
+    check().unwrap_or(false)
+}
+
+/// The start of the HMAC-SHA-384 of the 32-bit counter 1 and `parts`: what
+/// both KDFs are for an output of one hash or less.
+fn first_block(key: &[u8], parts: [&[u8]; 2], out: &mut [u8]) {
+    assert!(out.len() <= SHA384_LEN, "one block of the KDF");
+    let mac = || {
+        let key = PKey::hmac(key)?;
+        let mut context = MdCtx::new()?;
+        context.digest_sign_init(Some(sha384_md()), &key)?;
+        context.digest_sign_update(&1_u32.to_be_bytes())?;
+        for part in parts {
+            context.digest_sign_update(part)?;
+        }
+        let mut block = Zeroizing::new([0; SHA384_LEN]);
+        context.digest_sign_final(Some(&mut *block))?;
+        Ok(block)
+    };
+    let block = sound("HMAC-SHA-384", mac());
+    out.copy_from_slice(&block[..out.len()]);
+}
+
+pub(crate) fn one_step_kdf(shared: &[u8], info: &[u8], out: &mut [u8]) {
+    first_block(&[0; 128], [shared, info], out);
+}
+
+pub(crate) fn counter_kdf(key: &[u8], info: &[u8], out: &mut [u8]) {
+    first_block(key, [info, &[]], out);
+}
+
+pub(crate) fn pbkdf2_sha512(passphrase: &[u8], salt: &[u8], rounds: NonZeroU32, out: &mut [u8]) {
+    set_up();
+    let rounds = usize::try_from(rounds.get()).expect("a 64-bit system");
+    sound(
+        "PBKDF2",
+        openssl::pkcs5::pbkdf2_hmac(passphrase, salt, rounds, MessageDigest::sha512(), out),
+    );
+}
+
+/// What OpenSSL answered, as a result.
+fn done(answer: c_int) -> Result<(), Refused> {
+    if answer == 1 {
+        Ok(())
+    } else {
+        // Takes this thread's errors away, so that none is found by a later
+        // call.
+        drop(ErrorStack::get());
+        Err(Refused)
+    }
+}
+
+fn raw_ctx(context: &PkeyCtxRef<impl Sized>) -> *mut c_void {
+    context.as_ptr().cast()
+}
+
+/// Writes a new private key.
+pub(crate) fn kem_generate(out: &mut [u8; KEM_PRIVATE_LEN]) {
+    let mut seed = Zeroizing::new([0; 64]);
+    random(&mut *seed);
+    let key = PKey::private_key_from_seed(None, KeyType::ML_KEM_1024, None, &*seed)
+        .and_then(|key| key.raw_private_key())
+        .map(Zeroizing::new);
+    out.copy_from_slice(&sound("ML-KEM", key));
+}
+
+pub(crate) fn kem_encapsulate(
+    public: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<[u8; KEM_LEN], Refused> {
+    set_up();
+    let key = PKey::public_key_from_raw_bytes_ex(None, KeyType::ML_KEM_1024, None, public)
+        .map_err(|_| Refused)?;
+    let context = PkeyCtx::new(&key).map_err(|_| Refused)?;
+    let mut sent = [0; KEM_LEN];
+    let (mut sent_len, mut secret_len) = (sent.len(), secret.len());
+    // SAFETY: the context is live, and no parameters are given.
+    done(unsafe { EVP_PKEY_encapsulate_init(raw_ctx(&context), std::ptr::null()) })?;
+    // SAFETY: the context is ready to encapsulate, and OpenSSL is told how
+    // long each buffer is: it refuses one too short.
+    done(unsafe {
+        EVP_PKEY_encapsulate(
+            raw_ctx(&context),
+            sent.as_mut_ptr(),
+            &raw mut sent_len,
+            secret.as_mut_ptr(),
+            &raw mut secret_len,
+        )
+    })?;
+    if (sent_len, secret_len) == (KEM_LEN, KEM_SECRET_LEN) {
+        Ok(sent)
+    } else {
+        Err(Refused)
+    }
+}
+
+pub(crate) fn kem_decapsulate(
+    private: &[u8; KEM_PRIVATE_LEN],
+    sent: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<(), Refused> {
+    set_up();
+    let key = PKey::private_key_from_raw_bytes_ex(None, KeyType::ML_KEM_1024, None, private)
+        .map_err(|_| Refused)?;
+    let context = PkeyCtx::new(&key).map_err(|_| Refused)?;
+    let mut secret_len = secret.len();
+    // SAFETY: the context is live, and no parameters are given.
+    done(unsafe { EVP_PKEY_decapsulate_init(raw_ctx(&context), std::ptr::null()) })?;
+    // SAFETY: the context is ready to decapsulate, and OpenSSL is told how
+    // long each buffer is: it refuses one too short.
+    done(unsafe {
+        EVP_PKEY_decapsulate(
+            raw_ctx(&context),
+            secret.as_mut_ptr(),
+            &raw mut secret_len,
+            sent.as_ptr(),
+            sent.len(),
+        )
+    })?;
+    if secret_len == KEM_SECRET_LEN {
+        Ok(())
+    } else {
+        Err(Refused)
+    }
+}
+
+/// The DER encoding of a P-384 key's `SubjectPublicKeyInfo` up to the point,
+/// and of its PKCS #8 form without a public key up to the scalar. Every
+/// length in them is fixed, so each has one form.
 const P384_SPKI: &[u8] = b"\x30\x76\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
     \x06\x05\x2b\x81\x04\x00\x22\x03\x62\x00";
-const ED25519_SPKI: &[u8] = b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00";
+const P384_PKCS8: &[u8] = b"\x30\x4e\x02\x01\x00\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\
+    \x06\x05\x2b\x81\x04\x00\x22\x04\x37\x30\x35\x02\x01\x01\x04\x30";
+/// The order of P-384's group (SP 800-186, P-384 in section 3.2.1).
+const P384_ORDER: [u8; P384_LEN] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37, 0x2d, 0xdf,
+    0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a, 0xec, 0xec, 0x19, 0x6a, 0xcc, 0xc5, 0x29, 0x73,
+];
 
-/// The key whose raw form of `len` bytes is `raw`. OpenSSL reads one that is
-/// longer than its header says, so the length is checked here.
-fn from_raw(spki: &[u8], raw: &[u8], len: usize) -> Option<PKey<Public>> {
-    (raw.len() == len)
-        .then(|| PKey::public_key_from_der(&[spki, raw].concat()).ok())
-        .flatten()
+pub(crate) struct P384Key {
+    key: PKey<Private>,
+    public: [u8; P384_POINT_LEN],
 }
 
-/// The uncompressed point `raw` as a key.
-fn point(spki: &[u8], raw: &[u8], len: usize) -> Option<PKey<Public>> {
-    (raw.first() == Some(&4))
-        .then(|| from_raw(spki, raw, len))
-        .flatten()
-}
-
-/// r and s, each of `half` bytes, in the form OpenSSL reads.
-fn ecdsa_der(signature: &[u8], half: usize) -> Option<Vec<u8>> {
-    if signature.len() != 2 * half {
-        return None;
+impl P384Key {
+    fn new(key: PKey<Private>) -> Option<Self> {
+        let spki = key.public_key_to_der().ok()?;
+        let public = spki.strip_prefix(P384_SPKI)?.try_into().ok()?;
+        Some(Self { key, public })
     }
-    let (r, s) = signature.split_at(half);
-    let number = |half: &[u8]| BigNum::from_slice(half).ok();
-    EcdsaSig::from_private_components(number(r)?, number(s)?)
-        .and_then(|signature| signature.to_der())
-        .ok()
-}
 
-pub(crate) fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool {
-    set_up();
-    // The key, the hash of the scheme, and the signature as OpenSSL reads it.
-    let found = match key {
-        PublicKey::Rs256 { n, e } => {
-            let key = || {
-                let (n, e) = (BigNum::from_slice(n)?, BigNum::from_slice(e)?);
-                PKey::from_rsa(Rsa::from_public_components(n, e)?)
-            };
-            let key = key().map_err(|_: ErrorStack| ()).ok();
-            key.map(|key| (key, Some(sha256_md()), Cow::Borrowed(signature)))
+    pub(crate) fn generate() -> Self {
+        set_up();
+        Self::new(sound("P-384", PKey::ec_gen("P-384"))).expect("a P-384 key has one encoding")
+    }
+
+    pub(crate) fn from_scalar(scalar: &[u8; P384_LEN]) -> Result<Self, Refused> {
+        set_up();
+        // OpenSSL does not hold a scalar to the group's order.
+        if *scalar == [0; P384_LEN] || *scalar >= P384_ORDER {
+            return Err(Refused);
         }
-        PublicKey::Es256(raw) => point(P256_SPKI, raw, 65)
-            .zip(ecdsa_der(signature, 32))
-            .map(|(key, der)| (key, Some(sha256_md()), Cow::Owned(der))),
-        PublicKey::Es384(raw) => point(P384_SPKI, raw, 97)
-            .zip(ecdsa_der(signature, 48))
-            .map(|(key, der)| (key, Some(sha384()), Cow::Owned(der))),
-        PublicKey::Ed25519(raw) => {
-            from_raw(ED25519_SPKI, raw, 32).map(|key| (key, None, Cow::Borrowed(signature)))
+        // Reserved whole, so that no part is left where it was moved from.
+        let mut der = Zeroizing::new(Vec::with_capacity(P384_PKCS8.len() + P384_LEN));
+        der.extend_from_slice(P384_PKCS8);
+        der.extend_from_slice(scalar);
+        PKey::private_key_from_pkcs8(&der)
+            .ok()
+            .and_then(Self::new)
+            .ok_or(Refused)
+    }
+
+    pub(crate) fn scalar(&self, out: &mut [u8; P384_LEN]) {
+        let scalar = self
+            .key
+            .ec_key()
+            .and_then(|key| key.private_key().to_vec_padded(P384_LEN as i32))
+            .map(Zeroizing::new);
+        out.copy_from_slice(&sound("P-384", scalar));
+    }
+
+    pub(crate) fn public(&self) -> &[u8; P384_POINT_LEN] {
+        &self.public
+    }
+
+    pub(crate) fn agree(
+        &self,
+        theirs: &[u8; P384_POINT_LEN],
+        secret: &mut [u8; P384_LEN],
+    ) -> Result<(), Refused> {
+        // OpenSSL also reads hybrid points; a caller has one encoding.
+        if theirs[0] != 4 {
+            return Err(Refused);
         }
-    };
-    let Some((public, digest, signature)) = found else {
-        return false;
-    };
-    let check = || -> Result<bool, ErrorStack> {
-        let mut context = MdCtx::new()?;
-        let options = context.digest_verify_init(digest, &public)?;
-        if matches!(key, PublicKey::Rs256 { .. }) {
-            options.set_rsa_padding(Padding::PKCS1)?;
+        let mut agree = || {
+            let theirs: PKey<Public> = PKey::public_key_from_der(&[P384_SPKI, theirs].concat())?;
+            let mut deriver = Deriver::new(&self.key)?;
+            // It checks that the point is on the curve.
+            deriver.set_peer(&theirs)?;
+            deriver.derive(secret)
+        };
+        match agree() {
+            Ok(P384_LEN) => Ok(()),
+            _ => Err(Refused),
         }
-        context.digest_verify(message, &signature)
-    };
-    // An error is a signature that OpenSSL cannot even read.
-    check().unwrap_or(false)
+    }
 }
 
 #[cfg(test)]

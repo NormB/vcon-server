@@ -282,8 +282,15 @@ sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFI
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
+
+The warning is there when no sealed backup was made (since 0.7.0). With
+[sealed backups](@/docs/sealed-backups.md#keys-over-time), `rekey master`
+first lists those that need the old key, and those of `backup seal`, whose
+need is not known. Then it stops and changes nothing. Keep the old key until
+the last of them is gone, or give them up with `--acknowledge-backups`.
 
 Until the configuration names the new key, the server and every command
 refuse, because the data is now under the new key. This refusal is the
@@ -466,6 +473,7 @@ sudo -u vcon vcon-server rekey master --to-backend pkcs11 --new-master "$NEW_MAS
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 vcon-server: --to-backend pkcs11: this release moves the keys only to a master key file (--to-backend file) or to the transit engine of HashiCorp Vault or OpenBao (vault-transit, openbao-transit)
 ```
 
@@ -481,6 +489,7 @@ sudo -u vcon vcon-server rekey master --to-backend file --new-master "$MOVED_MAS
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"backend":"file","moved":true,"tenants":<the number of tenants>}
 ```
 
@@ -493,6 +502,7 @@ sudo -u vcon vcon-server rekey master --to-backend file --new-master "$MOVED_MAS
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"backend":"file","moved":false}
 ```
 
@@ -590,7 +600,11 @@ The test suite plays the move with the binary
   file or directory`:** the new key file was not made, often because its
   directory is wrong. Nothing changed and the old master key is still the
   one in use. Make the file again in an existing directory.
-- **`rekey master` printed an error:** the data is still under the old
+- **`<n> sealed backup(s) open only with the root key this would replace, or may need it`:**
+  nothing was changed (since 0.7.0). Keep a copy of the old master key for as
+  long as those backups, and run the command again with
+  `--acknowledge-backups`.
+- **`rekey master` printed another error:** the data is still under the old
   master key. Do not change `master_key`; fix the cause and run it again.
 - **`check` printed an error or a problem after `master_key` was changed:**
   if `rekey master` succeeded, the data is under the new key; make

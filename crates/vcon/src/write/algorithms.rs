@@ -3,7 +3,8 @@
 //! The algorithms core-05 recommends for the signed and encrypted forms,
 //! made with AWS-LC behind the `aws-lc` feature, or with the system's
 //! OpenSSL behind the `openssl` feature:
-//! [`Rs256`] signs (6.2.2: `alg` SHOULD be `RS256`), [`RsaOaep`] wraps the
+//! [`Rs256`] signs (6.2.2: `alg` SHOULD be `RS256`), and [`MlDsa`] signs
+//! with a post-quantum algorithm instead (FIPS 204, RFC 9964); [`RsaOaep`] wraps the
 //! content key (6.3.3: `alg` SHOULD be `RSA-OAEP`) and [`A256CbcHs512`]
 //! encrypts the plaintext (6.3.1: `enc` SHOULD be `A256CBC-HS512`). Each
 //! is one of the traits [`sign`](super::sign) and
@@ -17,7 +18,7 @@
 use std::fmt;
 
 use super::jose::{Chain, ContentEncrypter, CryptoError, KeyEncrypter, Sealed, Signer, Zeroizing};
-use crate::crypto::{self, Failed, Oaep, RsaPrivate, RsaPublic, RsaSigner};
+use crate::crypto::{self, Failed, MlDsaSet, MlDsaSigner, Oaep, RsaPrivate, RsaPublic, RsaSigner};
 use crate::decrypt::{ContentDecrypter, KeyDecrypter};
 
 /// The bytes of an A256CBC-HS512 content key: a 32-byte HMAC key, then a
@@ -93,6 +94,105 @@ impl Signer for Rs256 {
         self.key
             .sign(input)
             .map_err(|Failed| CryptoError::new("RS256: the signature could not be made"))
+    }
+}
+
+/// Signs with ML-DSA, JWS `alg` `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`
+/// (FIPS 204, RFC 9964): the pure form, with an empty context.
+///
+/// It is post-quantum, and it is not what the draft recommends: core-05
+/// says a signature's `alg` SHOULD be `RS256`, so [`crate::read`] answers a
+/// warning for it (`6.2.2-should-rs256`), and a reader may not know it. A
+/// vCon can carry one signature of each: give [`sign`](super::sign) both
+/// signers. Then each reader checks the one it knows.
+///
+/// # Examples
+///
+/// ```
+/// use vcon::write::{Chain, MlDsa, Signer};
+///
+/// let chain = Chain::X5u("https://example.com/chain.pem".to_owned());
+/// let signer = MlDsa::from_seed("ML-DSA-65", &[7; 32], chain).expect("a key");
+/// assert_eq!(signer.alg(), "ML-DSA-65", "the parameter set is the alg");
+/// assert_eq!(signer.public_key().len(), 1952, "the `pub` of its JWK");
+/// ```
+pub struct MlDsa {
+    set: MlDsaSet,
+    key: MlDsaSigner,
+    chain: Chain,
+}
+
+impl MlDsa {
+    /// A signer for `pkcs8`, an ML-DSA private key in PKCS #8 DER (RFC
+    /// 9881), identified by `chain`, whose first certificate is the key's
+    /// own. The key says which parameter set it is of.
+    ///
+    /// # Errors
+    ///
+    /// A [`CryptoError`] if `pkcs8` is not an unencrypted ML-DSA private
+    /// key.
+    pub fn from_pkcs8(pkcs8: &[u8], chain: Chain) -> Result<MlDsa, CryptoError> {
+        MlDsaSet::ALL
+            .into_iter()
+            .filter(|_| crypto::is_one_item(pkcs8))
+            .find_map(|set| {
+                let key = MlDsaSigner::from_pkcs8(set, pkcs8).ok()?;
+                Some((set, key))
+            })
+            .map(|(set, key)| MlDsa { set, key, chain })
+            .ok_or_else(|| {
+                CryptoError::new("ML-DSA: the private key is not an unencrypted PKCS #8 key")
+            })
+    }
+
+    /// A signer for the 32-byte `seed` of a key, the `priv` of its JWK
+    /// (RFC 9964, section 3), whose `alg` is `alg`.
+    ///
+    /// # Errors
+    ///
+    /// A [`CryptoError`] if `alg` is not `ML-DSA-44`, `ML-DSA-65` or
+    /// `ML-DSA-87`, or the key cannot be made.
+    pub fn from_seed(alg: &str, seed: &[u8; 32], chain: Chain) -> Result<MlDsa, CryptoError> {
+        let set = MlDsaSet::ALL
+            .into_iter()
+            .find(|set| set.name() == alg)
+            .ok_or_else(|| {
+                CryptoError::new("ML-DSA: the alg is not ML-DSA-44, ML-DSA-65 or ML-DSA-87")
+            })?;
+        let key = MlDsaSigner::from_seed(set, seed)
+            .map_err(|Failed| CryptoError::new("ML-DSA: the key could not be made"))?;
+        Ok(MlDsa { set, key, chain })
+    }
+
+    /// The public key as FIPS 204 encodes it, the `pub` of its JWK.
+    #[must_use]
+    pub fn public_key(&self) -> &[u8] {
+        self.key.public()
+    }
+}
+
+impl fmt::Debug for MlDsa {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.debug_struct("MlDsa")
+            .field("alg", &self.set.name())
+            .field("chain", &self.chain)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Signer for MlDsa {
+    fn alg(&self) -> &str {
+        self.set.name()
+    }
+
+    fn chain(&self) -> &Chain {
+        &self.chain
+    }
+
+    fn sign(&self, input: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.key
+            .sign(input)
+            .map_err(|Failed| CryptoError::new("ML-DSA: the signature could not be made"))
     }
 }
 

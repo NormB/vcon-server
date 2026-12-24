@@ -31,6 +31,7 @@ use super::blob::{BackendKind, Blob, WrapRef};
 use super::{Backend, WrapContext, WrapError};
 use crate::config::TransitSettings;
 use crate::envelope::{Key, KeyError};
+use crate::plain_http;
 
 /// The most bytes of an answer read: the engine's answers to these
 /// requests are a few hundred bytes.
@@ -99,6 +100,11 @@ impl Transit {
         .map_err(|e| format!("{table}: the key cannot be named: {e}"))?;
         let base =
             reqwest::Url::parse(&settings.address).map_err(|e| format!("{table}.address: {e}"))?;
+        // An address in the URL is not resolved, so the resolver below never
+        // sees it: it is judged here.
+        if base.scheme() == "http" && !(settings.allow_http && plain_http::may_reach(&base)) {
+            return Err(format!("{table}.address: {}", plain_http::THIS_MACHINE));
+        }
         let url = |op: &str| {
             base.join(&format!("v1/{}/{op}/{}", settings.mount, settings.key))
                 .map_err(|e| format!("{table}.address: {e}"))
@@ -125,9 +131,13 @@ impl Transit {
         };
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         crate::tls::unapproved::watch(&mut tls);
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .https_only(!settings.allow_http)
+        let mut client = reqwest::Client::builder().tls_backend_preconfigured(tls);
+        client = if base.scheme() == "http" {
+            client.dns_resolver(std::sync::Arc::new(plain_http::LoopbackOnly))
+        } else {
+            client.https_only(true)
+        };
+        let client = client
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(settings.timeout)
@@ -232,10 +242,11 @@ impl AsRef<[u8]> for Owned {
 async fn answer(
     request: reqwest::RequestBuilder,
 ) -> Result<(reqwest::StatusCode, Zeroizing<Vec<u8>>), String> {
-    let mut answer = request
-        .send()
-        .await
-        .map_err(|e| e.without_url().to_string())?;
+    let mut answer = request.send().await.map_err(|e| {
+        crate::plain_http::refusal(&e)
+            .map(ToString::to_string)
+            .unwrap_or_else(|| e.without_url().to_string())
+    })?;
     let status = answer.status();
     let mut body = Zeroizing::new(Vec::with_capacity(1024));
     while let Some(chunk) = answer

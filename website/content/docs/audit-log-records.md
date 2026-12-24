@@ -1,7 +1,7 @@
 +++
 title = "Audit log records"
 description = "The members of an audit record, and every action a record can name, with what it records and which log holds it."
-weight = 69
+weight = 71
 
 [extra]
 group = "reference"
@@ -215,4 +215,4 @@ action through MCP is recorded as its HTTP route records it.
 | `rekey_tenant` | a tenant key rotated (`vcon-server rekey tenant`) | admin, and a copy in the tenant's own |
 | `rekey_master` | the master key rotated (`vcon-server rekey master`) | admin |
 | `catalog_move` | the catalogs moved between the data directory and PostgreSQL (`vcon-server catalog move`, since 0.6.1; `--to local` since 0.6.2); the target is where they went, `postgres` or `local`. Written twice: last in the log moved from, and first after the copy in the log moved to | admin |
-| `backup` | a run of `vcon-server backup`, with its outcome | admin |
+| `backup` | a run of `vcon-server backup`, with its outcome; since 0.7.0, for one that was sealed, the target is its series, its number and the SHA-384 of its statement, joined by `/` | admin |

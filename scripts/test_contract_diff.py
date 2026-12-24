@@ -1234,14 +1234,14 @@ class ConfigPasses(unittest.TestCase):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(cd.config_changes(d, copy.deepcopy(d)), [], "contract/config.json compared with itself")
 
-    def test_the_snapshot_in_the_tree_holds_the_116_keys_of_the_full_file(self):
+    def test_the_snapshot_in_the_tree_holds_the_123_keys_of_the_full_file(self):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
-        self.assertEqual(len(d["keys"]), 116, "config.rs FULL sets 116 keys")
+        self.assertEqual(len(d["keys"]), 123, "config.rs FULL sets 123 keys")
 
     def test_the_snapshot_in_the_tree_reads_every_key(self):
         d = json.loads(CONFIG_SNAPSHOT.read_text(encoding="utf-8"))
         found = cd.config_changes(d, {"keys": {}})
-        self.assertEqual(len(found), 116, "each key's removal is one change")
+        self.assertEqual(len(found), 123, "each key's removal is one change")
         self.assertTrue(all(c.kind == "breaking" for c in found), found)
 
     def test_an_optional_key_added_is_additive(self):
@@ -1883,9 +1883,9 @@ class FormatsPasses(unittest.TestCase):
         d = json.loads(FORMATS_SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(cd.formats_changes(d, copy.deepcopy(d)), [], "contract/formats.json with itself")
 
-    def test_the_snapshot_in_the_tree_holds_seven_formats_and_the_releases_since_0_4_0(self):
+    def test_the_snapshot_in_the_tree_holds_eight_formats_and_the_releases_since_0_4_0(self):
         d = json.loads(FORMATS_SNAPSHOT.read_text(encoding="utf-8"))
-        self.assertEqual(len(d["formats"]), 7, "on-disk-format.md lists seven formats")
+        self.assertEqual(len(d["formats"]), 8, "on-disk-format.md lists eight formats")
         self.assertIn("0.4.0", d["releases"], "the first release with a fixture")
         self.assertEqual([f for f, v in d["formats"].items() if not v["read_back"]],
                          ["export-columns", "export-manifest"], "the server reads back all but the export formats")

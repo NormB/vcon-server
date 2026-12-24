@@ -240,7 +240,7 @@ impl Tenants {
     /// audit and tenant_admin; a key with no tenant is an operator key,
     /// holds admin, metrics or inventory alone, and only the command line may
     /// make one. The key expires as `life` says; a life the key cannot have
-    /// is refused after its scopes are.
+    /// is refused after its scopes and its label are.
     pub fn create_key_for(
         &self,
         who: Actor,
@@ -275,7 +275,9 @@ impl Tenants {
             _ => None,
         };
         let expires_at = life.expires_at(nanos(self.clock.now()), self.no_expiry_allowed());
-        let shape = shape.or(expires_at.err().map(|refused| (422, refused)));
+        let shape = shape
+            .or((!super::good_name(label)).then_some((422, TenantError::BadLabel)))
+            .or(expires_at.err().map(|refused| (422, refused)));
         let closing = tenant.is_some_and(|t| matches!(self.stores().get(&t), Some(Slot::Closing)));
         let mut tx = self.registry.immediate()?;
         let refused = match (shape, tenant) {

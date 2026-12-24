@@ -2,7 +2,7 @@
   "formats": {
     "catalog": {
       "read_back": true,
-      "version": "17"
+      "version": "18"
     },
     "envelope": {
       "read_back": true,
@@ -26,7 +26,11 @@
     },
     "postgres": {
       "read_back": true,
-      "version": "22"
+      "version": "23"
+    },
+    "sealed-backup": {
+      "read_back": true,
+      "version": "1"
     }
   },
   "releases": {
@@ -37,7 +41,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.1": {
       "catalog": "4",
@@ -46,7 +51,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.10": {
       "catalog": "9",
@@ -55,7 +61,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.11": {
       "catalog": "9",
@@ -64,7 +71,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.12": {
       "catalog": "9",
@@ -73,7 +81,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.13": {
       "catalog": "9",
@@ -82,7 +91,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.14": {
       "catalog": "9",
@@ -91,7 +101,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.15": {
       "catalog": "9",
@@ -100,7 +111,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "14"
+      "postgres": "14",
+      "sealed-backup": "none"
     },
     "0.4.16": {
       "catalog": "9",
@@ -109,7 +121,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "14"
+      "postgres": "14",
+      "sealed-backup": "none"
     },
     "0.4.17": {
       "catalog": "10",
@@ -118,7 +131,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "14"
+      "postgres": "14",
+      "sealed-backup": "none"
     },
     "0.4.18": {
       "catalog": "10",
@@ -127,7 +141,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "15"
+      "postgres": "15",
+      "sealed-backup": "none"
     },
     "0.4.19": {
       "catalog": "11",
@@ -136,7 +151,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "16"
+      "postgres": "16",
+      "sealed-backup": "none"
     },
     "0.4.2": {
       "catalog": "4",
@@ -145,7 +161,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.20": {
       "catalog": "13",
@@ -154,7 +171,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "18"
+      "postgres": "18",
+      "sealed-backup": "none"
     },
     "0.4.21": {
       "catalog": "13",
@@ -163,7 +181,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "18"
+      "postgres": "18",
+      "sealed-backup": "none"
     },
     "0.4.22": {
       "catalog": "13",
@@ -172,7 +191,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "18"
+      "postgres": "18",
+      "sealed-backup": "none"
     },
     "0.4.23": {
       "catalog": "16",
@@ -181,7 +201,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "21"
+      "postgres": "21",
+      "sealed-backup": "none"
     },
     "0.4.24": {
       "catalog": "16",
@@ -190,7 +211,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "21"
+      "postgres": "21",
+      "sealed-backup": "none"
     },
     "0.4.25": {
       "catalog": "16",
@@ -199,7 +221,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "21"
+      "postgres": "21",
+      "sealed-backup": "none"
     },
     "0.4.26": {
       "catalog": "17",
@@ -208,7 +231,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.4.27": {
       "catalog": "17",
@@ -217,7 +241,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.4.3": {
       "catalog": "4",
@@ -226,7 +251,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.4": {
       "catalog": "9",
@@ -235,7 +261,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.5": {
       "catalog": "9",
@@ -244,7 +271,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "none"
+      "postgres": "none",
+      "sealed-backup": "none"
     },
     "0.4.6": {
       "catalog": "9",
@@ -253,7 +281,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.7": {
       "catalog": "9",
@@ -262,7 +291,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.8": {
       "catalog": "9",
@@ -271,7 +301,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.4.9": {
       "catalog": "9",
@@ -280,7 +311,8 @@
       "export-manifest": "1",
       "key-wrap": "none",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "13"
+      "postgres": "13",
+      "sealed-backup": "none"
     },
     "0.5.0": {
       "catalog": "17",
@@ -289,7 +321,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.0": {
       "catalog": "17",
@@ -298,7 +331,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.1": {
       "catalog": "17",
@@ -307,7 +341,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.2": {
       "catalog": "17",
@@ -316,7 +351,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.3": {
       "catalog": "17",
@@ -325,7 +361,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.4": {
       "catalog": "17",
@@ -334,7 +371,8 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
     },
     "0.6.5": {
       "catalog": "17",
@@ -343,7 +381,18 @@
       "export-manifest": "1",
       "key-wrap": "1",
       "parquet-storage": "vcon-server.parquet-storage/1",
-      "postgres": "22"
+      "postgres": "22",
+      "sealed-backup": "none"
+    },
+    "0.6.6": {
+      "catalog": "17",
+      "envelope": "1",
+      "export-columns": "1",
+      "export-manifest": "1",
+      "key-wrap": "1",
+      "parquet-storage": "vcon-server.parquet-storage/1",
+      "postgres": "22",
+      "sealed-backup": "none"
     }
   }
 }

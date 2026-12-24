@@ -385,7 +385,7 @@ async fn serve_opened(
     tenants: Tenants,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServeError> {
-    let signatures = signature_policy(config)?;
+    let signatures = signature_policy(&config.signatures)?;
     let fetcher = crate::fetch::Fetcher::new(config.url_fetch.clone(), config.tls_profile)
         .map_err(ServeError::UrlFetch)?;
     let decryption = crate::decryption::Keys::load(config.decryption_key_dir.as_deref())
@@ -918,11 +918,12 @@ pub fn lead_checkpoint(
         tracing::info!("audit checkpoint: another server holds it");
         return None;
     }
-    Some(
-        tenants.checkpoint_tick(settings.close_after, settings.anchor.as_deref(), &|| {
-            stopping() || !holds(tenants, Job::Checkpoint, ttl)
-        }),
-    )
+    Some(tenants.checkpoint_tick(
+        settings.close_after,
+        settings.signature_algorithm,
+        settings.anchor.as_deref(),
+        &|| stopping() || !holds(tenants, Job::Checkpoint, ttl),
+    ))
 }
 
 /// Gives up this server's leases, as a server that stops does, so the
@@ -1122,9 +1123,12 @@ fn operator_key_name(config: &Config, operator: &Operator) -> &'static str {
 }
 
 /// The signature policy the configuration sets: `[signatures]`, with the
-/// trusted keys read from `signatures.trusted_keys`.
-fn signature_policy(config: &Config) -> Result<crate::signature::Policy, ServeError> {
-    let keys = match &config.signatures.trusted_keys {
+/// trusted keys read from `signatures.trusted_keys`. A key for an algorithm
+/// `signatures.algorithms` does not allow refuses the start.
+fn signature_policy(
+    settings: &crate::config::SignatureSettings,
+) -> Result<crate::signature::Policy, ServeError> {
+    let keys = match &settings.trusted_keys {
         None => crate::signature::TrustedKeys::default(),
         Some(file) => {
             let named = |why: String| ServeError::SignatureKeys {
@@ -1132,11 +1136,16 @@ fn signature_policy(config: &Config) -> Result<crate::signature::Policy, ServeEr
                 why,
             };
             let text = std::fs::read_to_string(file).map_err(|e| named(e.to_string()))?;
-            crate::signature::TrustedKeys::from_jwks(&text).map_err(|e| named(e.to_string()))?
+            let keys = crate::signature::TrustedKeys::from_jwks(&text);
+            match &settings.algorithms {
+                None => keys,
+                Some(allowed) => keys.and_then(|keys| keys.allowing(allowed)),
+            }
+            .map_err(|e| named(e.to_string()))?
         }
     };
     Ok(crate::signature::Policy {
-        require: config.signatures.require,
+        require: settings.require,
         keys,
     })
 }
@@ -1610,7 +1619,12 @@ mod tests {
                         status: crate::audit::NO_ANSWER,
                     })
                     .expect("recorded");
-                tenants.checkpoint_tick(Duration::from_secs(120), None, &|| false);
+                tenants.checkpoint_tick(
+                    Duration::from_secs(120),
+                    crate::audit::checkpoint::SignatureScheme::Ed25519,
+                    None,
+                    &|| false,
+                );
             };
             let catalog = |id: crate::ids::TenantId| {
                 let dir = data.path().join("tenants").join(id.to_string());
@@ -1690,6 +1704,7 @@ mod tests {
                 calls_per_second: 3,
                 concurrent: 4,
                 response_bytes: 5,
+                write_tools: crate::mcp::WriteTools::ALL,
             },
             search: crate::search::Settings {
                 enabled: true,
@@ -1708,6 +1723,7 @@ mod tests {
             keys_expiry_warning_days: 45,
             key_wrap: crate::config::KeyWrapSettings::default(),
             audit: crate::config::AuditSettings::default(),
+            backup: crate::config::BackupSettings::default(),
             signatures: crate::config::SignatureSettings::default(),
             url_fetch: crate::fetch::Settings::default(),
             decryption_key_dir: None,
@@ -2613,7 +2629,81 @@ mod tests {
             }
         }
 
+        /// `audit.signature_algorithm` reaches the run: every checkpoint of
+        /// it, the server's included, is signed with that algorithm, and the
+        /// logs verify.
+        #[test]
+        fn the_audit_checkpoints_are_signed_with_the_configured_algorithm() {
+            let f = fixture();
+            let id = f.tenants.create(Actor::Cli, "acme", None).expect("made");
+            audited(&f.tenants, id);
+            let scheme = crate::audit::checkpoint::SignatureScheme::MlDsa65;
+            let settings = crate::config::AuditSettings {
+                signature_algorithm: scheme,
+                ..Default::default()
+            };
+            let report =
+                lead_checkpoint(&f.tenants, &settings, lease_for(MINUTE), &|| false).expect("led");
+            assert_eq!(report.failed, 0, "{report:?}");
+            let store = f.tenants.store(id).expect("its store");
+            let (stored, keys) = store.checkpoints(0).expect("the checkpoints");
+            let line = crate::audit::server::key_line(&keys[0]);
+            assert!(line.contains(r#""alg":"ML-DSA-65""#), "{line}");
+            assert!(
+                crate::audit::checkpoint::verify_signature(
+                    scheme.byte(),
+                    &keys[0].public,
+                    &stored[0].payload,
+                    &stored[0].signature
+                ),
+                "the tenant's checkpoint"
+            );
+            let (_, admin) = f.tenants.admin_checkpoints(0).expect("the admin log's");
+            assert_eq!(admin[0].public.len(), scheme.public_len(), "its key");
+        }
+
         const MINUTE: Duration = Duration::from_secs(60);
+
+        /// `[signatures]` reaches the policy: a key for an algorithm that is
+        /// not allowed refuses the start, and names the file.
+        #[test]
+        fn a_trusted_key_of_an_algorithm_that_is_not_allowed_refuses_the_start() {
+            use crate::signature::Algorithm;
+            let dir = tempfile::tempdir().expect("dir");
+            let file = dir.path().join("keys.jwks");
+            // RFC 8037, appendix A.2.
+            let ed25519 = r#"{"keys": [{"kty": "OKP", "crv": "Ed25519",
+                "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}]}"#;
+            std::fs::write(&file, ed25519).expect("written");
+            let policy = |algorithms| {
+                crate::serve::signature_policy(&crate::config::SignatureSettings {
+                    trusted_keys: Some(file.clone()),
+                    algorithms,
+                    require: true,
+                })
+            };
+            assert_eq!(
+                policy(None).expect("every algorithm").keys.len(),
+                1,
+                "one key"
+            );
+            let both = Some(vec![Algorithm::EdDsa, Algorithm::MlDsa65]);
+            assert_eq!(
+                policy(both).expect("EdDSA is allowed").keys.len(),
+                1,
+                "one key"
+            );
+            let refused = policy(Some(vec![Algorithm::MlDsa65])).expect_err("EdDSA is not");
+            assert_eq!(
+                refused.to_string(),
+                format!(
+                    "signatures.trusted_keys {} cannot be used: key 1: is for EdDSA, which is \
+                     not allowed",
+                    file.display()
+                ),
+                "the file, the key and its algorithm"
+            );
+        }
 
         #[test]
         fn a_sweep_stops_at_the_tenant_where_its_lease_was_lost() {

@@ -82,7 +82,7 @@ const CALLOUT_SAYS: [&str; 4] = [
 /// send them to the server, or to copy or move what is stored: each shows
 /// the callout under its title. A page added to the site that does one of
 /// those is added here and sets `[extra] recording_law = true`.
-const POINT_OF_USE: [&str; 17] = [
+const POINT_OF_USE: [&str; 18] = [
     // Putting the server in place and storing the first conversation.
     "install.md",
     "getting-started.md",
@@ -95,6 +95,7 @@ const POINT_OF_USE: [&str; 17] = [
     "http-api.md",
     "clients.md",
     "vcon-client.md",
+    "libvcon.md",
     "mcp.md",
     // A recording's signal and its speaker.
     "voice-signal.md",

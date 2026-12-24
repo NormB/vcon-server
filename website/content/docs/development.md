@@ -1,7 +1,7 @@
 +++
 title = "Development"
 description = "The code's layout, how it is tested, the gates every commit passes, and how to work on this site."
-weight = 78
+weight = 81
 
 [extra]
 group = "project"
@@ -19,6 +19,8 @@ contract/           the command line, configuration, MCP tools, environment
                     variables, formats and audit records, as files a
                     release is compared by (see Stability)
 crates/
+├── vcon-capi/      libvcon, the C library: the border with C over vcon; not published
+│                   on crates.io
 ├── vcon-client/    the client program and library, for a server on another machine; it
 │                   holds nothing of the server and depends on vcon alone
 ├── vcon-scale/     the scale harness, a client of a running server; not published
@@ -45,7 +47,7 @@ crates/
         ├── roles.rs       the roles a membership holds, and the scope each gives
         ├── settings.rs    the settings a tenant's administrator sets, and what each may hold
         ├── session.rs     a session's cookie, CSRF token and the origin a request must come from
-        ├── signature.rs   the keys a server trusts, and whether a signed vCon verifies with one
+        ├── signature.rs   whether a signed vCon needs a signature by a trusted key, and the signer the audit log names
         ├── access.rs      tokens, scopes, authentication
         ├── limits.rs      the request rate of each key and tenant, and each tenant's storage quota
         ├── stderr.rs      the one writer of standard error: a bounded queue and its own thread
@@ -63,6 +65,7 @@ crates/
         ├── key_wrap.rs    the backend that holds the root key and wraps tenant keys
         ├── catalog.rs     SQLCipher catalogs
         ├── formats.rs     every on-disk format and its version
+        ├── seal.rs        sealed backups: the stream, its records, the keys, the journal
         ├── audit.rs       the audit log
         ├── retention.rs   calendar retention periods
         ├── search.rs      what a text search matches, its bounds and its gate
@@ -74,7 +77,7 @@ crates/
         ├── serve.rs       the server and its purge sweep
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
-        ├── plain_http.rs  the warnings of a start that reaches a service over plain HTTP
+        ├── plain_http.rs  the one rule for allow_http: this machine only, with a warning at each start
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route
@@ -152,7 +155,7 @@ keys:
 ```sh
 docker run -d --rm --name vcon-rustfs -p 127.0.0.1:9000:9000 \
   -e RUSTFS_ACCESS_KEY=vcontest -e RUSTFS_SECRET_KEY=vcon-local-only-secret \
-  rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+  ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
 export VCON_TEST_S3_ENDPOINT=http://127.0.0.1:9000
 export VCON_TEST_S3_ACCESS_KEY=vcontest VCON_TEST_S3_SECRET_KEY=vcon-local-only-secret
 scripts/nextest.sh run -p vcon-server --features backend-tests --lib backend::
@@ -318,7 +321,10 @@ plain `cc` for aarch64, so the binaries released are linked as before.
 ## Unsafe code under Miri and AddressSanitizer
 
 The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
-call into C: the system's, or SQLCipher's.
+call into C: the system's, or SQLCipher's. Every one in `vcon-capi` is in
+`border.rs`, which reads and writes the pointers of a C program, and in the
+functions that hand them to it; [libvcon](#libvcon-the-c-library) says how it
+is tested.
 [`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
 runs that code two ways, when a push to `main` changes `crates/` and each
 Thursday; a pull request that changes `crates/` runs AddressSanitizer
@@ -371,6 +377,53 @@ MIRIFLAGS=-Zmiri-disable-isolation \
   cargo "+$nightly" miri test -p vcon-server --lib -- 'datadir::' 'secret_file::'
 ```
 
+## libvcon, the C library
+
+[`libvcon`](@/docs/libvcon.md) is the crate `crates/vcon-capi`.
+`scripts/libvcon.sh` builds it with [cargo-c](https://github.com/lu-zero/cargo-c)
+and tests it. The job `libvcon, the C library` of `ci.yml` runs it on every
+pull request, and `sanitizers.yml` runs Miri and AddressSanitizer on it.
+
+**Purpose:** a C program can load the library, call it in any way, fork, and
+go on.
+
+**Prerequisites:** a C compiler and pkg-config; for `test`, valgrind and
+strace; for `abi`, abidiff (Debian's `abigail-tools`); for `asan`, clang.
+
+**Steps:**
+
+```sh
+scripts/libvcon.sh tools             # the pinned cargo-c and cbindgen
+scripts/libvcon.sh header --write    # after a change of src/lib.rs
+scripts/libvcon.sh install build
+scripts/libvcon.sh test build
+scripts/libvcon.sh panic
+scripts/libvcon.sh abi
+scripts/libvcon.sh asan
+```
+
+| What is held | By |
+|---|---|
+| The committed `vcon.h` is the interface of `src/lib.rs` | `header` |
+| Every function and result, NULL and wrong sizes, from C and from C++, and the example of the page | `test` |
+| The verdict on every fixture and conformance vector is the reader's, and `vcon_check` takes what `vcon_build` writes | `crates/vcon-capi/tests/verdicts.rs`, and the fuzz target `capi_check` |
+| 64 processes build 10,000 vCons each with no uuid twice | `test` |
+| No error and no leak | `test` (valgrind), `asan`, and Miri on the unit tests |
+| A panic is the result `VCON_INTERNAL` | `panic`, a build with a planted one |
+| No file, socket, thread or sleep; only libc and libgcc_s; only `vcon_*` exported | `test` |
+| The ABI of the newest release that has the library | `abi` |
+
+**Verify:** each command ends with status 0.
+
+**Troubleshoot:** when `abi` says that the ABI changed under one soname, the
+change breaks programs that are already compiled. Make the change at the end of
+a structure that has a `size`, with a member that changes its size, or raise the
+version in
+`crates/vcon-capi/Cargo.toml`: in 0.y.z, y gives the soname.
+
+The version of `libvcon` is its own. `release.yml` puts its archives and Debian
+packages in the server's release, built twice and compared as the server is.
+
 ## Fuzzing
 
 Each target in `fuzz/fuzz_targets/` feeds random input, grown from its seeds,
@@ -382,6 +435,7 @@ to one thing the server reads from outside:
 | `inspect_gzip` | any body sent as `application/vcon+gzip`: the inflater and its limit |
 | `inspect_signed` | any bytes as a JWS payload: base64url, a gzipped payload, nested signatures up to the layer limit, each layer's signature members and headers, header uuids; it must give what the payload gives on its own |
 | `inspect_encrypted` | any JSON as a JWE's `unprotected` member, beside a protected header that names `alg` and `enc` |
+| `capi_check` | any body through `libvcon`'s `vcon_check`, under each option; it must give the reader's verdict, rule and place |
 | `parse_uuid` | any text as a uuid in a path |
 | `token` | any text as an API token |
 | `ids` | any text as a key, tenant or version id |
@@ -389,6 +443,7 @@ to one thing the server reads from outside:
 | `config` | any text as the configuration file |
 | `query` | any text as a query string, as `GET /vcons` reads it (names, percent decoding, limit, cursor, time bounds) and as the audit routes read it |
 | `sealed` | any bytes as a sealed vCon or a wrapped key read from disk; none may open |
+| `sealed_backup` | since 0.7.0: any bytes as a sealed backup, as the records inside one, as its statement and manifest, and as a receipt and the key files; a path the records name never leaves the directory |
 | `fleet_inventory` | since 0.6.2: any bytes as a server's answer to `GET /admin/inventory`, as `vcon-server fleet inventory` reads it; no text it keeps holds a control character or passes 256 bytes |
 | `http_request` | any request to the API, served in-process: token, path, media type, `Content-Length`, `If-Match`, the body and inflation limits, every handler; no answer is 500 or more, and a body over a limit is answered 413 |
 
@@ -594,8 +649,8 @@ that was to be destroyed, or accepts what was to be refused:
 | `scope` | `access.rs` (tokens, scopes, the check), `roles.rs`, and of `tenants/`: `keys.rs`, `key_life.rs` and `role_cap.rs` (what a new key may hold, when a key ends) | 222 | the unit tests of `vcon-server` |
 | `erasure` | `erasure.rs`, the rewrite that erases one party from a body | 306 | the unit tests of `vcon-server` |
 | `keys` | `envelope.rs` and `envelope/` (sealing, wrapping, the locked page, the column blobs), `key_wrap.rs` and `key_wrap/` (the root key's backend), `secret_file.rs` | 237 | the unit tests of `vcon-server` |
-| `signature` | `signature.rs`, whether a signed vCon verifies with a trusted key | 86 | the unit tests of `vcon-server` |
-| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid) and what it writes | 1785 | every test of `vcon` |
+| `signature` | `signature.rs`, whether a signed vCon needs a signature by a trusted key; the verifying is in the `vcon` library | 17 | the unit tests of `vcon-server` |
+| `vcon` | the `vcon` library: what the server accepts as a vCon (form, `critical`, gzip, JSON, uuid), whether a trusted key signed it, and what it writes | 1785 | every test of `vcon` |
 
 The counts are of 2026-12-18; `scripts/mutants.sh list <group>` prints
 today's.
@@ -632,7 +687,7 @@ or a job reaches five hours before every mutant was tested, in which case
 it still publishes what it found and the group needs more jobs.
 
 To read the list, take a line such as
-`crates/vcon-server/src/signature.rs:60:9: replace Alg::named -> Option<Alg> with None`,
+`crates/vcon-server/src/signature.rs:33:9: replace Policy::checking -> bool with true`,
 make that change, and ask which test should have failed. Then one of
 three is true. A test is missing: write it, see it fail on the mutant,
 and the mutant is caught from then on. The mutant is equivalent, a change
@@ -2136,7 +2191,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.6.6 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.0 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow
@@ -2297,6 +2352,8 @@ Every such download now goes through one rule:
   bundle of its own, and builds `cargo-kani`, the small program that finds
   the bundle, from crates.io at the same version with the `Cargo.lock` it
   was published with, on the nightly the script pins.
+- `.github/actions/libvcon-tools` does the same with `scripts/libvcon.sh pin` and
+  `scripts/libvcon.sh tools`, for cargo-c and cbindgen.
 - `release.yml` runs the script for cargo-cyclonedx without the cache: a
   release runs on a tag, and a cache entry a tag run saves is readable only
   by that tag.

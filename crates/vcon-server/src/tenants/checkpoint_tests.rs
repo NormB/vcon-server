@@ -67,12 +67,21 @@ fn restore_server(f: &mut Fixture, n: u64) {
 }
 
 fn tick(f: &Fixture) -> TickReport {
-    f.tenants.checkpoint_tick(CLOSE_AFTER, None, &|| false)
+    f.tenants.checkpoint_tick(
+        CLOSE_AFTER,
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| false,
+    )
 }
 
 fn tick_to(f: &Fixture, anchor: &Path) -> TickReport {
-    f.tenants
-        .checkpoint_tick(CLOSE_AFTER, Some(anchor), &|| false)
+    f.tenants.checkpoint_tick(
+        CLOSE_AFTER,
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        Some(anchor),
+        &|| false,
+    )
 }
 
 /// The server checkpoints in server.sqlite, by n.
@@ -217,7 +226,7 @@ fn the_server_checkpoint_is_signed_by_the_admin_logs_key() {
         .find(|k| k.key_id == stored[0].key_id)
         .expect("the admin log has the key that signed");
     assert!(
-        verify_signature(&key.public, &stored[0].payload, &stored[0].signature),
+        verify_signature(1, &key.public, &stored[0].payload, &stored[0].signature),
         "the signature verifies with the admin log's published key"
     );
 }
@@ -559,7 +568,12 @@ fn a_stopping_server_checkpoints_no_tenant() {
     let f = fixture();
     let id = made(&f, "acme");
     record(&f, id);
-    let report = f.tenants.checkpoint_tick(CLOSE_AFTER, None, &|| true);
+    let report = f.tenants.checkpoint_tick(
+        CLOSE_AFTER,
+        crate::audit::checkpoint::SignatureScheme::Ed25519,
+        None,
+        &|| true,
+    );
     assert_eq!(report, TickReport::default(), "nothing done");
     assert_eq!(newest(&f, id), None, "no checkpoint");
     assert!(servers(&f.conn()).is_empty(), "no server checkpoint");
@@ -572,11 +586,11 @@ fn a_changed_server_checkpoint_payload_does_not_verify() {
     record(&f, id);
     tick(&f);
     let stored = servers(&f.conn());
-    let key = local_tree::keys(&f.conn()).expect("keys")[0];
+    let key = &local_tree::keys(&f.conn()).expect("keys")[0];
     let mut bytes = stored[0].payload.clone();
     bytes[40] ^= 1;
     assert!(
-        !verify_signature(&key.public, &bytes, &stored[0].signature),
+        !verify_signature(1, &key.public, &bytes, &stored[0].signature),
         "the signature covers the payload"
     );
 }
@@ -725,6 +739,7 @@ fn a_tenant_ahead_of_the_server_checkpoint_is_whole() {
             close_after: CLOSE_AFTER,
             close_limit: crate::audit::tree::CLOSE_LIMIT,
             open_from: 0,
+            scheme: crate::audit::checkpoint::SignatureScheme::Ed25519,
         })
         .expect("a checkpoint the server checkpoint has not seen");
     assert_eq!(
@@ -1518,6 +1533,7 @@ fn checkpoint_alone(f: &Fixture, id: TenantId) {
             close_after: CLOSE_AFTER,
             close_limit: crate::audit::tree::CLOSE_LIMIT,
             open_from: 0,
+            scheme: crate::audit::checkpoint::SignatureScheme::Ed25519,
         })
         .expect("a checkpoint the server checkpoint has not seen");
 }

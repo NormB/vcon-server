@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       rustfs:
-        image: rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
+        image: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
         env:
           RUSTFS_ACCESS_KEY: vcontest
           RUSTFS_SECRET_KEY: vcon-ci-only-secret
@@ -364,7 +364,7 @@ jobs:
             image: postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
     services:
       rustfs:
-        image: rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
+        image: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
         env:
           RUSTFS_ACCESS_KEY: vcontest
           RUSTFS_SECRET_KEY: vcon-ci-only-secret
@@ -466,7 +466,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       OPENBAO_IMAGE: ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
-      VAULT_IMAGE: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
+      VAULT_IMAGE: public.ecr.aws/hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
       VCON_TEST_OPENBAO_ADDR: http://127.0.0.1:8200
       VCON_TEST_OPENBAO_TOKEN: vcon-ci-only-root
       VCON_TEST_VAULT_ADDR: http://127.0.0.1:8202
@@ -932,6 +932,8 @@ jobs:
         run: python3 -I scripts/test_crash_run.py
       - name: The site's link checker
         run: python3 -I scripts/test_check_site_links.py
+      - name: The rules libvcon's build is held to
+        run: python3 -I scripts/test_libvcon_rules.py
       - name: The rule for the crates a page tells its reader to install
         run: python3 -I scripts/test_check_install_commands.py
       - name: The site's staging of files from elsewhere in the tree
@@ -1589,6 +1591,55 @@ jobs:
           path: formal/lean/.lake
           key: lake-${{ env.LEAN_VERSION }}-${{ hashFiles('formal/lean/lakefile.toml', 'formal/lean/lake-manifest.json', 'formal/lean/**/*.lean') }}
 
+  libvcon:
+    # The C library of crates/vcon-capi as a C program meets it: built by
+    # the pinned cargo-c, installed, found with pkg-config. The crate's own
+    # Rust tests run in the rust job; AddressSanitizer and Miri are in
+    # sanitizers.yml.
+    name: libvcon, the C library
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The release tags, for the comparison of the ABI.
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-c and cbindgen
+        uses: ./.github/actions/libvcon-tools
+      - name: Install valgrind, strace and abidiff
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo timeout 240 apt-get -o Acquire::Retries=5 update
+          sudo timeout 300 apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            abigail-tools strace valgrind
+      - name: The committed header is the one cbindgen makes
+        run: scripts/libvcon.sh header
+      - name: Build and install it
+        run: scripts/libvcon.sh install "$RUNNER_TEMP/libvcon"
+      - name: C programs that use the installed copy
+        timeout-minutes: 15
+        run: scripts/libvcon.sh test "$RUNNER_TEMP/libvcon"
+      - name: A panic is a result, not the end of the program
+        run: scripts/libvcon.sh panic
+      - name: The ABI of the newest release is kept, or the soname is new
+        run: scripts/libvcon.sh abi
+      - name: The archive and the packages of a release
+        run: |
+          set -euo pipefail
+          archive="$(scripts/libvcon.sh archive x86_64-unknown-linux-gnu "$RUNNER_TEMP/dist" | tail -1)"
+          scripts/libvcon.sh deb "$archive" "$RUNNER_TEMP/dist"
+          sudo dpkg -i "$RUNNER_TEMP"/dist/*.deb
+      - name: The page's example with the packages installed
+        run: scripts/libvcon.sh system
+      - name: What a call costs here
+        run: scripts/libvcon.sh cost "$RUNNER_TEMP/libvcon"
+
   jose-interop:
     # The vcon crate's aws-lc feature (RS256, RSA-OAEP, A256CBC-HS512),
     # which the rust job's default build leaves out: its lint, its tests and
@@ -1628,6 +1679,15 @@ jobs:
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/jose_interop.py run target/debug/examples/jose_interop'
       - name: Check the conformance vectors' signatures and encryption with jwcrypto
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
+      # The sample of the sealed backup's format page, opened by a reader that
+      # shares no code with the server: every check, and the values on the way.
+      - name: Open the sample sealed backup with the second reader
+        run: |
+          set -euo pipefail
+          sample=crates/vcon-server/tests/data/sealed-backup
+          "$RUNNER_TEMP/jose/bin/python" -I scripts/read_sealed_backup.py "$sample/backup.sealed" \
+            --key "$sample/custodian.key" --signer "$sample/server.key.pub" --vectors "$RUNNER_TEMP/vectors.json"
+          cmp "$sample/vectors.json" "$RUNNER_TEMP/vectors.json"
 
   openssl:
     # The server on the system's OpenSSL in place of AWS-LC (the cargo
@@ -1642,7 +1702,7 @@ jobs:
     container:
       # Debian 13 with its OpenSSL, the headers and rustup: 3.5.10 in the
       # image of 2026-12-22.
-      image: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+      image: public.ecr.aws/docker/library/rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
       # As the runner's own user, whose the checkout is: git reads it, and
       # tests that a file's mode refuses hold. The server locks all its
       # memory before it reads a key.
@@ -1695,7 +1755,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [rust, clients, perf-gate, scan, messages, deny, site, brand, console, docs-binary, docs, lean, jose-interop, ci-images]
+    needs: [rust, clients, perf-gate, scan, messages, deny, site, brand, console, docs-binary, docs, lean, libvcon, jose-interop, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

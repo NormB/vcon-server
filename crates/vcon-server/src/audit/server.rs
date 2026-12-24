@@ -10,26 +10,48 @@
 use std::fmt;
 
 use super::chain::{self, Hash, Log, sha256};
-use super::checkpoint::{ED25519_ALG, PayloadError, Reader, Signer};
+use super::checkpoint::{PayloadError, Reader, SignatureScheme, Signer};
 use super::tree::{PublicKey, Stored};
 
-/// The tables of server.sqlite that hold the server checkpoints and the
-/// installation's id (catalog schema version 13): a new registry and an
-/// upgraded one both make them.
-pub(crate) const SERVER_TABLES: &str = "
+/// The table of the server checkpoints, as every registry declares it.
+macro_rules! server_text {
+    () => {
+        "
 CREATE TABLE server_checkpoint (
     n INTEGER PRIMARY KEY NOT NULL CHECK (n > 0),
     payload BLOB NOT NULL,
-    signature BLOB NOT NULL CHECK (length(signature) = 64),
+    signature BLOB NOT NULL CHECK (length(signature) IN (64, 2420, 3309, 4627)),
     key_id BLOB NOT NULL CHECK (length(key_id) = 16),
     at TEXT NOT NULL,
     covered BLOB NOT NULL CHECK (length(covered) % 57 = 0)
 );
-CREATE TABLE audit_deployment (
+"
+    };
+}
+
+/// The tables of server.sqlite that hold the server checkpoints and the
+/// installation's id (catalog schema version 13): a new registry and an
+/// upgraded one both make them.
+pub(crate) const SERVER_TABLES: &str = concat!(
+    server_text!(),
+    "CREATE TABLE audit_deployment (
     one INTEGER PRIMARY KEY NOT NULL CHECK (one = 0),
     id BLOB NOT NULL CHECK (length(id) = 16)
 );
-";
+"
+);
+
+/// Brings a registry of catalog schema version 13 to 17 to version 18: the
+/// table of the server checkpoints made again, where a signature is of any
+/// [`SignatureScheme`], with every row as it was.
+pub(crate) const SERVER_SIGNATURES: &str = concat!(
+    "ALTER TABLE server_checkpoint RENAME TO server_checkpoint_17;",
+    server_text!(),
+    "INSERT INTO server_checkpoint (n, payload, signature, key_id, at, covered)
+SELECT n, payload, signature, key_id, at, covered FROM server_checkpoint_17;
+DROP TABLE server_checkpoint_17;
+"
+);
 
 /// The start of every server payload: the form's name and version.
 const SERVER_FORM: &[u8] = b"vcon-server/server-checkpoint/1\0";
@@ -242,11 +264,11 @@ pub fn make(
         root: chain::tree_hash(&leaves),
         at: at.clone(),
         prev,
-        alg: ED25519_ALG,
+        alg: signer.scheme().byte(),
         key_id: signer.key_id(),
     };
     let bytes = payload.to_bytes();
-    let signature = signer.sign_bytes(&bytes).to_vec();
+    let signature = signer.sign_bytes(&bytes);
     Ok(StoredServer {
         n,
         payload: bytes,
@@ -488,7 +510,7 @@ pub fn key_line(key: &PublicKey) -> String {
     let line = serde_json::json!({
         "ordinal": key.ordinal,
         "key_id": chain::hex(&key.key_id),
-        "alg": "ed25519",
+        "alg": SignatureScheme::of_public(&key.public).map(SignatureScheme::name),
         "public": chain::hex(&key.public),
     });
     format!("{line}\n")

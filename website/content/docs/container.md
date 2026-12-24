@@ -1,7 +1,7 @@
 +++
 title = "Run it in a container"
 description = "Build a container image from a checked release, keep the configuration and the data in volumes, allow the server to lock its memory, make the first keys, run it, back it up, and stop it, with Docker or Docker Compose."
-weight = 28
+weight = 29
 
 [extra]
 group = "how-to"
@@ -71,7 +71,7 @@ CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 Build it, naming the version:
 
 ```sh
-VERSION=0.6.6
+VERSION=0.7.0
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION -V
 ```

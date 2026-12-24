@@ -21,7 +21,7 @@ pub struct Format {
 
 /// The version of the PostgreSQL catalog's schema this build makes and
 /// reads; the migrations' count, which a test of that module holds equal.
-pub const POSTGRES_SCHEMA: i32 = 22;
+pub const POSTGRES_SCHEMA: i32 = 23;
 
 /// The digits of a small number, at compile time, for [`FORMATS`].
 const fn digits(n: i64) -> &'static str {
@@ -48,6 +48,7 @@ const fn digits(n: i64) -> &'static str {
         20 => "20",
         21 => "21",
         22 => "22",
+        23 => "23",
         _ => panic!("add the number to formats::digits"),
     }
 }
@@ -73,6 +74,10 @@ pub const FORMATS: &[Format] = &[
     Format {
         id: "parquet-storage",
         version: crate::store::manifest::FORMAT,
+    },
+    Format {
+        id: "sealed-backup",
+        version: digits(crate::seal::header::VERSION as i64),
     },
     Format {
         id: "export-manifest",
@@ -114,6 +119,11 @@ mod tests {
             "parquet"
         );
         assert_eq!(
+            version("sealed-backup"),
+            crate::seal::header::VERSION.to_string(),
+            "sealed backup"
+        );
+        assert_eq!(
             version("export-manifest"),
             crate::export::MANIFEST_FORMAT.to_string(),
             "export manifest"
@@ -142,10 +152,11 @@ mod tests {
                 "envelope",
                 "key-wrap",
                 "parquet-storage",
+                "sealed-backup",
                 "export-manifest",
                 "export-columns"
             ],
-            "the page's order: the five read back, then the two exports"
+            "the page's order: the six read back, then the two exports"
         );
     }
 
@@ -159,7 +170,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "add the number")]
     fn digits_refuses_a_number_it_does_not_know() {
-        // The first number past this build's newest version, 22.
-        let _ = digits(23);
+        // The first number past this build's newest version, 23.
+        let _ = digits(24);
     }
 }

@@ -195,6 +195,15 @@ fn code_spans(line: &str) -> Vec<&str> {
     spans
 }
 
+/// The commands that read no configuration: `cert create`, and those of
+/// sealed backups that a custodian runs.
+const NO_CONFIGURATION: &[&[&str]] = &[
+    &["cert", "create"],
+    &["backup", "keygen"],
+    &["backup", "verify"],
+    &["restore"],
+];
+
 /// What is wrong with one documented command, if anything.
 fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option<String> {
     let mut path: Vec<String> = Vec::new();
@@ -217,7 +226,10 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
                 path.push((*w).clone());
                 words.next();
             }
-            Some(w) if !h.subcommands.is_empty() && !w.starts_with('-') => {
+            // A command with subcommands may take an argument of its own.
+            Some(w)
+                if !h.subcommands.is_empty() && h.arguments.is_empty() && !w.starts_with('-') =>
+            {
                 return Some(format!(
                     "`vcon-server {}` has no subcommand `{w}`",
                     path.join(" ")
@@ -257,13 +269,16 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             "`vcon-server audit verify --log` is shown with `--config`, which it refuses".to_owned()
         });
     }
-    // `cert create` reads no file, and refuses `--config`.
-    if command
-        .words
-        .starts_with(&["cert".to_owned(), "create".to_owned()])
+    // These read no configuration, and refuse `--config`.
+    if NO_CONFIGURATION
+        .iter()
+        .any(|words| path.iter().map(String::as_str).eq(words.iter().copied()))
     {
         return shown.iter().any(|f| f == "--config").then(|| {
-            "`vcon-server cert create` is shown with `--config`, which it refuses".to_owned()
+            format!(
+                "`vcon-server {}` is shown with `--config`, which it refuses",
+                command.words.join(" ")
+            )
         });
     }
     // `fleet inventory` reads neither file: its hosts file names the
@@ -637,7 +652,7 @@ fn a_command_or_flag_left_off_the_page_is_found() {
         words: words.split_whitespace().map(str::to_owned).collect(),
         pasted: false,
     };
-    let missing = undocumented(&[row("check --config c.toml")], &[], &mut cache);
+    let missing = undocumented(&[row("migrate --config c.toml")], &[], &mut cache);
     assert!(
         missing
             .iter()
@@ -645,7 +660,9 @@ fn a_command_or_flag_left_off_the_page_is_found() {
         "a command left out is named: {missing:?}"
     );
     assert!(
-        !missing.iter().any(|m| m.starts_with("`vcon-server check`")),
+        !missing
+            .iter()
+            .any(|m| m.starts_with("`vcon-server migrate`")),
         "a command shown with its one flag is complete: {missing:?}"
     );
     let missing = undocumented(&[row("tenant remove <id>")], &[], &mut cache);

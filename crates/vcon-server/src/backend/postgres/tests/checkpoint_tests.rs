@@ -20,7 +20,7 @@ mod on_a_server {
     use super::super::catalog_tests::on_a_server::{database, owner_reads, tenant_catalog};
     use super::super::schema_tests::live::{Db, in_scope};
     use crate::audit::chain::Log;
-    use crate::audit::checkpoint::Payload;
+    use crate::audit::checkpoint::{Payload, SignatureScheme};
     use crate::audit::lines::{self, Line};
     use crate::audit::tree::{CLOSE_LIMIT, Job, Outcome, PublicKey, Stored};
     use crate::audit::verify::{self, BreakKind, Input, Key as VerifyKey, Report, Signed};
@@ -36,6 +36,7 @@ mod on_a_server {
         close_after: Duration::from_secs(120),
         close_limit: CLOSE_LIMIT,
         open_from: 0,
+        scheme: SignatureScheme::Ed25519,
     };
 
     const BATCH: i64 = 1_000;
@@ -126,7 +127,7 @@ mod on_a_server {
             .iter()
             .map(|k| VerifyKey {
                 key_id: k.key_id,
-                public: k.public,
+                public: k.public.clone(),
             })
             .collect();
         verify::verify(&Input {
@@ -376,13 +377,16 @@ mod on_a_server {
         let registry = registry_of(&database, &Key::generate().expect("a key"));
         let signer = {
             let mut tx = registry.immediate().expect("begins");
-            let signer = tx.server_signer(T0).expect("a signer");
+            let signer = tx
+                .server_signer(SignatureScheme::Ed25519, T0)
+                .expect("a signer");
             tx.commit().expect("commits");
             signer
         };
         let again = {
             let mut tx = registry.immediate().expect("begins");
-            tx.server_signer(T0 + secs(1)).expect("the signer")
+            tx.server_signer(SignatureScheme::Ed25519, T0 + secs(1))
+                .expect("the signer")
         };
         assert_eq!(signer.key_id(), again.key_id(), "made once");
         let mut tx = registry.snapshot().expect("begins");
@@ -417,7 +421,9 @@ mod on_a_server {
         let registry = registry_of(&database, &old);
         let before = {
             let mut tx = registry.immediate().expect("begins");
-            let signer = tx.server_signer(T0).expect("a signer");
+            let signer = tx
+                .server_signer(SignatureScheme::Ed25519, T0)
+                .expect("a signer");
             tx.commit().expect("commits");
             signer.key_id()
         };
@@ -426,7 +432,9 @@ mod on_a_server {
         PgRegistry::rekey_master(&database, &old, &new, BATCH).expect("rotated");
         let registry = registry_of(&database, &new);
         let mut tx = registry.immediate().expect("begins");
-        let after = tx.server_signer(T0 + secs(1)).expect("the signer opens");
+        let after = tx
+            .server_signer(SignatureScheme::Ed25519, T0 + secs(1))
+            .expect("the signer opens");
         assert_eq!(after.key_id(), before, "the same key");
         assert!(
             matches!(tx.checkpoint(&JOB, T0 + secs(600)), Ok(Outcome::Made(_))),

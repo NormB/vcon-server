@@ -29,11 +29,18 @@
 //! RsaPrivate::bits(&self) -> usize;
 //! RsaPrivate::unwrap(&self, oaep: Oaep, wrapped: &[u8])
 //!     -> Result<Zeroizing<Vec<u8>>, Failed>;
+//! struct MlDsaSigner;                          // Send, Sync
+//! MlDsaSigner::from_pkcs8(set: MlDsaSet, der: &[u8]) -> Result<MlDsaSigner, Failed>;
+//! MlDsaSigner::from_seed(set: MlDsaSet, seed: &[u8; 32]) -> Result<MlDsaSigner, Failed>;
+//! MlDsaSigner::public(&self) -> &[u8];
+//! MlDsaSigner::sign(&self, message: &[u8]) -> Result<Vec<u8>, Failed>;
+//! fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bool;
 //! ```
 //!
 //! An RSA key has 2048 to 8192 bits, and the text of a refusal says why.
 //! CBC is with PKCS #7 padding and a key of 32 bytes. `wrap` is RSAES-OAEP
-//! with SHA-1, the JWE `alg` `RSA-OAEP`.
+//! with SHA-1, the JWE `alg` `RSA-OAEP`. ML-DSA is the pure one of FIPS 204
+//! with an empty context, as RFC 9964 has it.
 
 // Not `compile_error!`: a tool that reads the source with every feature on, as
 // CodeQL does, would take that for a file it cannot read.
@@ -57,7 +64,8 @@ mod backend;
 pub(crate) use backend::hash;
 #[cfg(any(feature = "aws-lc", feature = "openssl"))]
 pub(crate) use backend::{
-    RsaPrivate, RsaPublic, RsaSigner, cbc_decrypt, cbc_encrypt, hmac_sha512, random, same,
+    MlDsaSigner, RsaPrivate, RsaPublic, RsaSigner, cbc_decrypt, cbc_encrypt, hmac_sha512, random,
+    same, verify,
 };
 
 /// A hash of the SHA-2 family (FIPS 180-4).
@@ -74,6 +82,58 @@ pub(crate) enum Hash {
 pub(crate) enum Oaep {
     Sha1,
     Sha256,
+}
+
+/// A parameter set of ML-DSA (FIPS 204).
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MlDsaSet {
+    MlDsa44,
+    MlDsa65,
+    MlDsa87,
+}
+
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+impl MlDsaSet {
+    pub(crate) const ALL: [MlDsaSet; 3] = [MlDsaSet::MlDsa44, MlDsaSet::MlDsa65, MlDsaSet::MlDsa87];
+
+    /// Its name in FIPS 204, which is its JOSE `alg` too (RFC 9964).
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            MlDsaSet::MlDsa44 => "ML-DSA-44",
+            MlDsaSet::MlDsa65 => "ML-DSA-65",
+            MlDsaSet::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    /// The bytes of a public key (FIPS 204, table 2).
+    pub(crate) const fn public_len(self) -> usize {
+        match self {
+            MlDsaSet::MlDsa44 => 1312,
+            MlDsaSet::MlDsa65 => 1952,
+            MlDsaSet::MlDsa87 => 2592,
+        }
+    }
+}
+
+/// A public key and the one algorithm it verifies with. Its numbers were
+/// checked by `verify.rs`, by rules of ours, where libraries differ.
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PublicKey<'a> {
+    /// RSASSA-PKCS1-v1_5 with SHA-256, a modulus of 2048 to 8192 bits: the
+    /// modulus and the exponent, big-endian with no leading zero.
+    Rs256 { n: &'a [u8], e: &'a [u8] },
+    /// ECDSA on P-256 with SHA-256, the signature as r and s: the
+    /// uncompressed point.
+    Es256(&'a [u8]),
+    /// ECDSA on P-384 with SHA-384, the signature as r and s: the
+    /// uncompressed point.
+    Es384(&'a [u8]),
+    /// Ed25519: the 32 bytes of the key.
+    Ed25519(&'a [u8]),
+    /// ML-DSA: the key as FIPS 204 encodes it.
+    MlDsa(MlDsaSet, &'a [u8]),
 }
 
 /// The library failed or refused, and does not say why.

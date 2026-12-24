@@ -6,6 +6,144 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Changed
+
+- **Breaking: `allow_http` reaches a service on this machine only.**
+  - Was: `storage.s3` and `export.s3` took an `http://` endpoint on any host.
+  - Effect: Only 127.0.0.0/8, `::1` and names that resolve to nothing else
+    are accepted, through no proxy; the start stops at any other.
+  - Do: Give a service on another machine a certificate, then set its
+    `https://` address and `ca_file`.
+  - Docs: [Plain HTTP](https://vcon-server.com/docs/configuration/)
+- **Breaking: a server serves the MCP tools that write only when
+  `mcp.write_tools` names them.**
+  - Was: All 11 were served to every key whose scopes allow them.
+  - Do: Name the tools your agents use, such as
+    `write_tools = ["vcon_store"]`, in the `[mcp]` table.
+  - Effect: Another one is not listed, and a call to it is answered
+    `unknown-tool`.
+  - Limit: The tools that read, and the HTTP API, do not change.
+  - Docs: [Tools that write](https://vcon-server.com/docs/mcp/)
+- **Breaking: the hints of five MCP tools say what the tools can do.**
+  - Effect: `vcon_replace`, `legal_release` and `admin_tenant_retention` are
+    destructive; `vcon_store` and `vcon_replace` may reach another service.
+  - Limit: The scope each needs does not change.
+  - Docs: [Tools](https://vcon-server.com/docs/mcp/)
+- **Breaking: a new key's label is 1 to 128 characters.**
+  - Effect: A longer one, an empty one, and one with a control character or a
+    space at either end is refused with 422 `invalid-body`.
+  - Limit: Keys that exist keep their labels.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+- **The catalogs move to schema version 18, a PostgreSQL database to schema
+  version 23.**
+  - Effect: `vcon-server migrate`, or the first start, makes the tables of the
+    audit checkpoints again with room for ML-DSA signatures. No checkpoint
+    or key changes.
+  - Do: Back up first, and on PostgreSQL run `vcon-server migrate`: release
+    0.6.6 and earlier refuse the data afterwards.
+  - Docs: [On-disk format](https://vcon-server.com/docs/on-disk-format/)
+- **`backup` warns when it writes a plain copy.**
+  - Effect: One line on standard error; the copy is as before. With
+    `backup.require_sealed = true`, a plain one is refused.
+  - Do: Seal the backup, or write `require_sealed = false`: from 1.0 on, a
+    plain one is refused without it.
+  - Docs: [Announced for 1.0](https://vcon-server.com/docs/stability/)
+- **`rekey master` lists the sealed backups that need the old root key.**
+  - Effect: It stops there, and changes nothing.
+  - Do: Keep the old key until they are gone, or run it again with
+    `--acknowledge-backups`.
+  - Limit: Only backups in the journal beside `backup.signing_key`.
+  - Docs: [Keys over
+    time](https://vcon-server.com/docs/sealed-backups/)
+
+### Added
+
+- **`backup` can seal a backup to custodians, whose keys the server never
+  has.**
+  - Effect: Whoever has the backup and the master key, or the transit
+    key's use, reads nothing. A changed or cut backup is found.
+  - Do: Make a key pair for each custodian on another machine with `backup
+    keygen`, set `[backup]`, and rehearse a restore before you rely on it.
+  - Limit: With every private seal key lost, the backups are lost.
+  - Docs: [Seal backups to a
+    custodian](https://vcon-server.com/docs/sealed-backups/)
+- **`backup verify` checks a sealed backup without a private key, and
+  `restore` opens one.**
+  - Effect: `restore` writes the directory only when every check passed, and
+    says what was proven and what was not checked. `--rehearse` writes
+    nothing.
+  - Docs: [Sealed backups](https://vcon-server.com/docs/command-line/)
+- **`check --restored <dir>` checks a restored data directory.**
+  - Effect: Only the root key comes from the configuration, so a live bucket
+    or database cannot stand in for the backup.
+  - Docs: [Rehearse a
+    restore](https://vcon-server.com/docs/sealed-backups/)
+- **The format of a sealed backup is written down for other programs.**
+  - Effect: On-disk format `sealed-backup`, version 1, with test vectors and
+    a second reader in Python.
+  - Docs: [The sealed backup
+    format](https://vcon-server.com/docs/sealed-backup-format/)
+- **Signed vCons may be signed with ML-DSA, the post-quantum signature of
+  FIPS 204.**
+  - Effect: `signatures.trusted_keys` takes `AKP` keys (RFC 9964) and a
+    signature with `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` verifies with them.
+  - Do: To accept nothing else, set `signatures.algorithms` and
+    `signatures.require`.
+  - Limit: The vCon draft recommends `RS256`, so such a vCon gets a warning.
+    Encryption of vCons stays classical: JOSE has no standard for ML-KEM.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **`signatures.algorithms` names the signature algorithms that count.**
+  - Effect: A signature by any other algorithm does not verify, and the
+    refusal says that its algorithm is not allowed.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+- **The answer to a store of a signed vCon names the signature's algorithm.**
+  - Effect: The header `Vcon-Signature`, the member `signature` of the MCP
+    tools' results, and one line in the log.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+- **`audit.signature_algorithm` signs the audit checkpoints with ML-DSA.**
+  - Effect: Each log gets a new key with its next checkpoint; what the old
+    key signed still verifies. The default stays `ed25519`.
+  - Limit: A checkpoint signed with `ML-DSA-65` takes about 3 KB more.
+  - Docs: [Audit logs](https://vcon-server.com/docs/audit-logs/)
+- **`audit verify` says which key signed the last checkpoint.**
+  - Effect: The member `signed_by` names its `key_id` and `alg`. A checkpoint
+    by a key older than the one before it breaks the log.
+  - Do: After a change to ML-DSA, compare it with a copy of the new key kept
+    outside the server.
+  - Docs: [Audit logs](https://vcon-server.com/docs/audit-logs/)
+- **The `vcon` library signs with ML-DSA and verifies signed vCons.**
+  - Effect: `vcon::write::MlDsa` and the module `vcon::verify`, with the
+    feature `aws-lc` or `openssl`.
+  - Docs: [Library](https://vcon-server.com/docs/library/)
+- **`libvcon` checks and builds vCons from a C program.**
+  - Effect: A C library for programs such as a SIP proxy. It refuses in the
+    server's words, and a program that forks can use it.
+  - Do: Build and install it as its page says.
+  - Limit: Its own version is 0.1.0, and its interface may change. It sends
+    nothing, verifies no signature and does not write the SIP `Call-ID`.
+  - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+
+### Fixed
+
+- **The MCP audit tools say when a page ends before the log does.**
+  - Was: `truncated` was false when `limit` cut the page.
+  - Effect: The answer also gives the `after` it was read from.
+  - Docs: [Audit tool](https://vcon-server.com/docs/mcp/)
+- **`vcon_list` says which bounds it applied, and when more vCons follow.**
+  - Was: `truncated` was false when `limit` cut the page.
+  - Effect: The member `looked` holds the limit, the cursor, `since` and
+    `until`, so an empty answer is not read as "there are none".
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
+
+### Security
+
+- **The MCP audit tools mark what a signer wrote into a record.**
+  - Was: A signature's `kid` and `alg` reached the model unmarked.
+  - Effect: U+007F to U+009F are escaped inside the markers too.
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
+
 ## [0.6.6] - 2026-12-24
 
 ### Fixed
@@ -2977,7 +3115,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.6...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/NormB/vcon-server/releases/tag/v0.7.0
 [0.6.6]: https://github.com/NormB/vcon-server/releases/tag/v0.6.6
 [0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5
 [0.6.4]: https://github.com/NormB/vcon-server/releases/tag/v0.6.4

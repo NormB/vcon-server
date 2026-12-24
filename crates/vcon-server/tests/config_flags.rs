@@ -150,6 +150,7 @@ const SERVER_COMMANDS: &[&[&str]] = &[
     &["check"],
     &["recheck"],
     &["backup"],
+    &["backup", "seal"],
     &["tenant", "create"],
     &["tenant", "list"],
     &["tenant", "set-retention"],
@@ -184,6 +185,7 @@ server_command!(convert: ["convert"] ["old.vcon"]);
 server_command!(check: ["check"] []);
 server_command!(recheck: ["recheck"] []);
 server_command!(backup: ["backup"] ["backup-dir"]);
+server_command!(backup_seal: ["backup", "seal"] ["to", "file"]);
 server_command!(tenant_create: ["tenant", "create"] ["acme"]);
 server_command!(tenant_list: ["tenant", "list"] []);
 server_command!(tenant_set_retention: ["tenant", "set-retention"] ["t1", "7y"]);
@@ -212,22 +214,14 @@ server_command!(catalog_move: ["catalog", "move"] ["--to", "postgres", "--dry-ru
 
 /// The list above, and so the macro calls beside it, holds every command
 /// of the binary but the two that read a client file, `fleet inventory`,
-/// which reads a hosts file, and `cert create`, which reads none.
+/// which reads a hosts file, and those of [`NO_FILE`].
 #[test]
 fn every_command_that_reads_the_server_file_is_tested() {
     let mut cache = HashMap::new();
     let mut leaves: Vec<Vec<String>> = cli_help::leaves(Vec::new(), &mut cache)
         .into_iter()
-        .filter(|leaf| {
-            ![
-                &["mcp"][..],
-                &["tui"],
-                &["fleet", "inventory"],
-                &["cert", "create"],
-            ]
-            .iter()
-            .any(|words| leaf == words)
-        })
+        .filter(|leaf| leaf != &["mcp"] && leaf != &["tui"] && leaf != &["fleet", "inventory"])
+        .filter(|leaf| NO_FILE.iter().all(|(words, _)| leaf != words))
         .collect();
     leaves.sort();
     let mut tested: Vec<Vec<String>> = SERVER_COMMANDS
@@ -239,6 +233,36 @@ fn every_command_that_reads_the_server_file_is_tested() {
         tested, leaves,
         "each command but mcp and tui has a server_command! test"
     );
+}
+
+/// The commands that read no configuration, with the arguments each needs:
+/// `cert create`, and those a custodian runs on a machine that has none.
+const NO_FILE: &[(&[&str], &[&str])] = &[
+    (
+        &["cert", "create"],
+        &["--name", "a.example.com", "--dir", "d"],
+    ),
+    (&["backup", "keygen"], &["--out", "a.key"]),
+    (&["backup", "verify"], &["b", "--signer", "s"]),
+    (&["restore"], &["b", "to", "--key", "k", "--signer", "s"]),
+];
+
+#[test]
+fn a_command_that_reads_no_configuration_refuses_config() {
+    for (words, arguments) in NO_FILE {
+        for args in [
+            [words, *arguments, &["--config", "c.toml"]].concat(),
+            [&["--config", "c.toml"], *words, *arguments].concat(),
+        ] {
+            let out = run(&args);
+            assert_eq!(out.status.code(), Some(2), "{args:?} does not parse");
+            assert!(
+                stderr(&out).contains("reads no configuration: drop --config"),
+                "{args:?} says why: {}",
+                stderr(&out)
+            );
+        }
+    }
 }
 
 /// The warning `--config` on `command` prints, as one line.

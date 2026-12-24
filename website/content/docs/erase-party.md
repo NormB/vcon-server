@@ -1,7 +1,7 @@
 +++
 title = "Erase one party's data from a stored vCon"
 description = "Erase one party's data from a stored vCon with POST /vcons/{uuid}/erase-party: If-Match and a delete key, the refusal of a shared dialog and its retry, the vCon and its versions after, the audit records, the erasure run again after a restore, and the key rotation that completes the purge."
-weight = 47
+weight = 48
 
 [extra]
 group = "how-to"
@@ -115,6 +115,7 @@ sudo -u vcon vcon-server backup "$BEFORE" --config $CONFIG | jq -c '{tries}'
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"tries":1}
 ```
 
@@ -365,6 +366,7 @@ sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFI
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
 

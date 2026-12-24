@@ -1,7 +1,7 @@
 +++
 title = "The vcon library"
 description = "Read, check and write vCons in your own Rust code with the vcon crate."
-weight = 68
+weight = 69
 
 [extra]
 group = "reference"
@@ -11,9 +11,10 @@ group = "reference"
 It reads and checks a vCon: which of the three forms it is in (unsigned,
 signed or encrypted), whether it is gzipped, its uuid, and whether it needs
 extensions the caller does not support. Reading does no I/O and returns no
-bytes. The API may change in any release before 1.0.
+bytes. The API may change in any release before 1.0. A program in C uses it
+through [`libvcon`](@/docs/libvcon.md).
 
-This page describes vcon 0.6.6. In 0.1.0, the first release,
+This page describes vcon 0.7.0. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -429,10 +430,42 @@ of the crate that draws random numbers. Reading is unchanged:
 algorithms, except a signature of a `0.5.0` vCon whose `alg` is `none`,
 and verifies or decrypts nothing.
 
+### Sign with ML-DSA
+
+From release 0.7.0 the same features have the post-quantum signature of
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), as
+[RFC 9964](https://www.rfc-editor.org/rfc/rfc9964) uses it in a JWS:
+
+- `vcon::write::MlDsa::from_pkcs8(key, chain)` signs with an ML-DSA private
+  key in PKCS #8 DER, which says whether it is one of `ML-DSA-44`,
+  `ML-DSA-65` or `ML-DSA-87`.
+- `vcon::write::MlDsa::from_seed(alg, seed, chain)` signs with the 32-byte
+  seed of a key, the `priv` of its JWK. `public_key()` is the JWK's `pub`.
+
+The vCon draft recommends `RS256`, and a reader may not know ML-DSA. `sign`
+takes more than one signer, so one vCon can carry a signature of each. The
+library has no default: the caller names the signer. Encryption has no
+post-quantum choice, since JOSE has no standard for one.
+
+## Verify a signed vCon
+
+From release 0.7.0, with either feature, `vcon::verify` says whether a key
+you trust made one of a signed vCon's signatures:
+
+- `TrustedKeys::from_jwks(text)` reads a JWK Set of public keys: `RSA`, `EC`,
+  `OKP` on `Ed25519`, and `AKP` of ML-DSA.
+- `allowing(&[Algorithm::MlDsa65])` leaves only the algorithms you name.
+- `verify(&jws)` answers the first signature that verified, with its key's
+  `kid` and its algorithm, or a `Failure` that says why none did.
+
+vcon-server checks
+[signed vCons](@/docs/configuration.md#signed-vcons) with the same code. The
+certificates a signature names are not looked at.
+
 CI checks the output with [jwcrypto](https://github.com/latchset/jwcrypto),
-a JOSE library this crate does not use: it verifies each signature, opens
+a JOSE library this crate does not use: it verifies each `RS256` signature, opens
 each recipient's copy of the encrypted vCon, and refuses each with one byte
-changed.
+changed. The examples of RFC 9964 are tests of ML-DSA.
 
 ## Open an encrypted vCon
 
