@@ -781,7 +781,7 @@ once, for every entry here:
   directory is unchanged by it.
 - **Schema version 23 of the PostgreSQL preview.** `vcon-server migrate`
   of `main` leaves the database at version 23; releases
-  0.4.26 to 0.6.5 leave it at 22, releases 0.4.23 to
+  0.4.26 to 0.6.6 leave it at 22, releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
   releases 0.4.15 to 0.4.17 at 14, releases 0.4.6 to 0.4.14 at 13 and

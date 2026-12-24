@@ -39,7 +39,7 @@ Copy the data directory first, as in
 [copy the data directory](#copy-the-data-directory), stop the server,
 install 0.6.6 and start it. Your certificate and your configuration stay.
 
-A downgrade to 0.6.5 is possible: install it again and start it on the same
+A downgrade is possible: install 0.6.5 again and start it on the same
 data directory. The way back still ends at 0.6.3, as
 [from 0.6.4 to 0.6.5](#from-0-6-4-to-0-6-5) says. Take out of the
 configuration what the older release does not know: `tls.profile =

@@ -102,7 +102,7 @@ The other pages link here for these and do not repeat them.
   version 14, one that release 0.4.18 migrated is at version 15, one that
   release 0.4.19 migrated is at version 16, one that releases 0.4.20 to
   0.4.22 migrated is at version 18, one that releases 0.4.23 to 0.4.25
-  migrated is at version 21, one that releases 0.4.26 to 0.6.5
+  migrated is at version 21, one that releases 0.4.26 to 0.6.6
   migrated is at version 22, and `main` uses version 23 (see
   [after an upgrade from 0.4.5](#after-an-upgrade-from-0-4-5)).
 - **The data directory stays.** It holds the two lock files of
@@ -523,7 +523,7 @@ Releases 0.4.6 to 0.4.14 make version 13, releases 0.4.15 to 0.4.17
 make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
-Releases 0.4.26 to 0.6.5 make version 22, and
+Releases 0.4.26 to 0.6.6 make version 22, and
 this release makes version 23, so a
 database that any earlier release migrated needs the command once
 more, with the new binary and before any server starts:

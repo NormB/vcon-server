@@ -35,7 +35,7 @@ use crate::envelope::Key;
 /// erased; version 18 ([`AUDIT_SIGNATURES_VERSION`]) let every audit log
 /// hold checkpoints and keys of ML-DSA. A build refuses every version it
 /// does not know, so a catalog this build has opened is refused by release
-/// 0.6.5 and earlier.
+/// 0.6.6 and earlier.
 pub const SCHEMA_VERSION: i64 = AUDIT_SIGNATURES_VERSION;
 
 /// The schema version that let the signatures and the public keys of the
