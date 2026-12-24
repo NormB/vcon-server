@@ -29,12 +29,15 @@ server share. The processor in the row is the one of the machine below it,
 so "AMD EPYC 7763 64-Core Processor" is not a server with 64 cores. GitHub
 gives each run a machine of its choice: 0.6.0 to 0.6.6 ran on four
 different processors, so a difference between two releases may be the
-processor's. The runs of 0.6.5 and 0.6.6 are the first two on their processor,
-and their slowest reads (p99.9, 63.2 ms and 160.7 ms) took longer than those of
-the releases before them, 4.1 to 15.5 ms. The run of 0.6.6 also stored fewer
-vCons a second than that of 0.6.5, 1,067 in place of 1,514. One run each does
-not say whether the machine or the release is the cause, and it was not looked
-into.
+processor's. Two single runs on rented machines can differ by a third with
+nothing changed in the server, so compare only runs of one machine.
+
+The rows of 0.6.5 and 0.6.6 show it: 1,514 and 1,067 stores a second on the same
+model of processor, and slowest reads (p99.9) of 63.2 ms and 160.7 ms. Side by
+side on one runner, six rounds each, the two releases are equal (2026-12-24, run
+51552373436): 1,658 and 1,658 stores a second on one machine, 1,736 and 1,738 on
+another, with median p99.9 reads of 6.5 and 6.2 ms, and 3.9 and 3.8 ms. One of
+those 24 runs had a p99.9 of 20 ms.
 
 ## Results
 

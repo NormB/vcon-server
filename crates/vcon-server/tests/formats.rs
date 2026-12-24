@@ -2312,16 +2312,15 @@ const ADDED_COLUMNS: &[(&str, &str, i64)] = &[
     ("admin_audit", "fingerprint", 22),
 ];
 
-/// The first check each migration that makes no table and adds no column
-/// changes, with the version of that migration and the check's table.
-const CHANGED_CHECKS: &[(i64, &str, &str)] =
-    &[(23, "audit_checkpoint", "audit_checkpoint_signature_check")];
+/// The versions whose migration makes no table and adds no column: it only
+/// changes checks.
+const CHANGED_CHECKS: &[i64] = &[23];
 
 /// What a test puts in the way of the migration to `build_schema` so that
 /// it fails, and what takes it away again, as two statements: a table of
 /// the name of the first table that migration makes, or else a column of
-/// the name of the first column it adds, or else another name for the first
-/// check it changes. None when no migration of [`LATER_TABLES`],
+/// the name of the first column it adds, or else, for one that only changes
+/// checks, a refusal of the row that records it. None when no migration of [`LATER_TABLES`],
 /// [`ADDED_COLUMNS`] or [`CHANGED_CHECKS`] is at `build_schema`.
 fn last_migration_plant(build_schema: i64) -> Option<(String, String)> {
     let table = LATER_TABLES
@@ -2337,8 +2336,8 @@ fn last_migration_plant(build_schema: i64) -> Option<(String, String)> {
     let check = || {
         CHANGED_CHECKS
             .iter()
-            .find(|(version, _, _)| *version == build_schema)
-            .map(|(_, table, check)| check_plant(table, check))
+            .find(|version| **version == build_schema)
+            .map(|version| version_plant(*version))
     };
     table.or_else(column).or_else(check).flatten()
 }
@@ -2440,19 +2439,27 @@ fn column_plant(table: &str, column: &str) -> Option<(String, String)> {
     ))
 }
 
-/// The statements `last_migration_plant` gives for a check.
-fn check_plant(table: &str, check: &str) -> Option<(String, String)> {
-    let rename =
-        |from: &str, to: &str| format!("ALTER TABLE vcon.{table} RENAME CONSTRAINT {from} TO {to}");
-    Some((rename(check, "planted"), rename("planted", check)))
+/// The statements `last_migration_plant` gives for a migration that only
+/// changes checks. The tables of those checks may be younger than the
+/// release (the checkpoints' came with version 18), so nothing can be put in
+/// their way. The row that records the migration is refused instead: it is
+/// the last statement of the migration's transaction, so all of its changes
+/// are made by then, and must be taken back.
+fn version_plant(version: i64) -> Option<(String, String)> {
+    Some((
+        format!(
+            "ALTER TABLE vcon.schema_version ADD CONSTRAINT planted CHECK (version <> {version})"
+        ),
+        "ALTER TABLE vcon.schema_version DROP CONSTRAINT planted".to_owned(),
+    ))
 }
 
 #[test]
-fn the_build_s_last_migration_changes_a_check_a_renamed_one_breaks() {
+fn the_build_s_last_migration_changes_checks_and_its_record_is_refused() {
     assert_eq!(
         last_migration_plant(i64::from(vcon_server::formats::POSTGRES_SCHEMA)),
-        check_plant("audit_checkpoint", "audit_checkpoint_signature_check"),
-        "the first check of the build's last migration, version 23"
+        version_plant(23),
+        "the build's last migration, version 23, changes checks alone"
     );
     assert_eq!(
         last_migration_plant(22),
@@ -2529,7 +2536,7 @@ fn the_later_migrations_are_in_order_and_end_at_the_build_s_schema() {
         .iter()
         .map(|(version, _)| *version)
         .chain(ADDED_COLUMNS.iter().map(|(_, _, version)| *version))
-        .chain(CHANGED_CHECKS.iter().map(|(version, _, _)| *version))
+        .chain(CHANGED_CHECKS.iter().copied())
         .max();
     assert_eq!(
         newest,
@@ -4285,7 +4292,7 @@ mod live {
                 .concat()
         };
         // A table or a column in the way of the last migration's first new
-        // one, so that migration fails. Each migration runs in a
+        // one, or a refusal of its record, so that migration fails. Each migration runs in a
         // transaction of its own (backend/postgres/schema.rs), so the ones
         // before it are kept and the database is whole at the version
         // before the build's.

@@ -438,8 +438,8 @@ mod sealed_backups {
     #[test]
     fn pbkdf2_is_that_of_aws_lc() {
         use aws_lc_rs::pbkdf2::{PBKDF2_HMAC_SHA512, derive};
-        let mut salt = [0; 32];
-        aws_lc_rs::rand::fill(&mut salt).expect("a salt");
+        use aws_lc_rs::rand::{SystemRandom, generate};
+        let salt: [u8; 32] = generate(&SystemRandom::new()).expect("a salt").expose();
         for (passphrase, salt, rounds) in [
             (&b"correct horse"[..], &salt[..], 1000),
             (b"", &salt[..1], 1),
