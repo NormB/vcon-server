@@ -151,7 +151,7 @@ pub fn hosts_file(path: &Path) -> Result<Hosts, ConfigError> {
 /// `.`, `_` or `-` or is given twice, or a URL that is not `https://`, a
 /// host and a port with nothing after them.
 pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
-    let raw: RawHosts = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: RawHosts = crate::toml_file::read(text)?;
     if raw.server.is_empty() {
         return Err(ConfigError("no [[server]] is named".to_owned()));
     }
@@ -181,9 +181,9 @@ pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
         }
         let bad = |why: &str| {
             ConfigError(format!(
-                "server {}: url {:?} {why}",
+                "server {}: url {} {why}",
                 raw.name,
-                printable(&raw.url)
+                crate::plain_http::shown(&printable(&raw.url))
             ))
         };
         let url = reqwest::Url::parse(&raw.url).map_err(|_| bad("is not a URL"))?;

@@ -88,11 +88,11 @@ pub fn client_config(path: &Path) -> Result<ClientConfig, ConfigError> {
 /// [`ConfigError`] when the text is not TOML, has a key a client file
 /// does not take, or names a URL that is not `https`.
 pub fn parse_client(text: &str) -> Result<ClientConfig, ConfigError> {
-    let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: Raw = crate::toml_file::read(text)?;
     if !raw.url.starts_with("https://") {
         return Err(ConfigError(format!(
-            "url: {:?} is not an https:// URL",
-            raw.url
+            "url: {} is not an https:// URL",
+            crate::plain_http::shown(&raw.url)
         )));
     }
     Ok(ClientConfig {

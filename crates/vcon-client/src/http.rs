@@ -308,7 +308,7 @@ fn roots(pem: Option<&[u8]>) -> Result<Vec<Certificate<'static>>, Error> {
         None => rustls_native_certs::load_native_certs().certs,
         Some(pem) => CertificateDer::pem_slice_iter(pem)
             .collect::<Result<_, _>>()
-            .map_err(|error| refused(format!("not PEM: {error}")))?,
+            .map_err(|_| refused("not PEM that can be read".to_owned()))?,
     };
     if found.is_empty() {
         return Err(refused(match pem {

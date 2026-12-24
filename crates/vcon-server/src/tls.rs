@@ -496,6 +496,9 @@ impl Profile {
     }
 }
 
+/// What is said of a file that is not PEM: one text for every such file.
+pub(crate) const NOT_PEM: &str = "not PEM that can be read";
+
 /// The PEM file in `path`, once each certificate in it has been parsed
 /// and taken as a trust anchor; at least one must be there. A client's TLS
 /// layer may panic on a file that fails either step, so it is refused
@@ -513,7 +516,7 @@ pub(crate) fn read_ca(path: &std::path::Path, table: &str) -> Result<Vec<u8>, St
     let pem = std::fs::read(path).map_err(|e| refused(&e.to_string()))?;
     let mut roots = rustls::RootCertStore::empty();
     for cert in CertificateDer::pem_slice_iter(&pem) {
-        let cert = cert.map_err(|e| refused(&format!("not PEM: {e}")))?;
+        let cert = cert.map_err(|_| refused(NOT_PEM))?;
         roots
             .add(cert)
             .map_err(|e| refused(&format!("a certificate cannot be trusted: {e}")))?;

@@ -58,8 +58,7 @@ impl ClientFile {
     /// [`Error::Settings`] when it is not TOML, lacks a member, or has one
     /// that a client file does not take.
     pub fn parse(text: &str) -> Result<ClientFile, Error> {
-        let raw: Raw =
-            toml::from_str(text).map_err(|error| Error::Settings(error.message().to_owned()))?;
+        let raw: Raw = crate::toml_file::read(text)?;
         Ok(ClientFile {
             url: raw.url,
             key_file: raw.key_file,

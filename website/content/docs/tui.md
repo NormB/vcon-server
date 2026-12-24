@@ -1254,7 +1254,7 @@ name it.
 | `client file: <path> is a server configuration file (it has <keys>), not a client file (url, key_file, ca, tls_profile, allow_classical_tls)` | `--client` names the server's configuration file. | Name the client file. |
 | `reads a client file: add --client FILE` | The command names no file, and exits 2. | Add `--client` and the client file's path. |
 | `warning: --config on tui names the client file; use --client` | The command names the client file with `--config`, as earlier releases did. It still runs. | Replace `--config` with `--client`. |
-| `client file: TOML parse error at line <line>, column <column>` | The file is not TOML, lacks `url` or `key_file`, or has a key that is not in [the table](#the-client-file). The lines after the message show the place. | Correct the file. |
+| `client file: TOML parse error at line <line>, column <column>` | The file is not TOML, lacks `url` or `key_file`, or has a key that is not in [the table](#the-client-file). The rest of the line says what is wrong. | Correct the file. |
 | `client file: url: <url> is not an https:// URL` | `url` starts with `http://` or with nothing. | Start `url` with `https://`. The server speaks TLS only. |
 
 ### The command ends at once: the token file

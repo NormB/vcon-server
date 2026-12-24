@@ -23,6 +23,10 @@ All notable changes to this project are recorded here. The format follows
     kind stop the start.
   - Docs: [A post-quantum
     certificate](https://vcon-server.com/docs/post-quantum-tls/)
+- **An error in a file names the line, the column, the key and the reason.**
+  - Effect: One form for the configuration, a client file and a hosts file, and
+    one text for every file that is not PEM.
+  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
 
 ### Added
 

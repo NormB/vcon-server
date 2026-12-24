@@ -18,6 +18,7 @@ mod journal;
 mod key;
 mod settings;
 mod tls;
+mod toml_file;
 
 pub use check::{Checked, Rules, Warning, check};
 pub use client::{Client, Entry, Fetched, Filter, List, Page, Stored, Verified};

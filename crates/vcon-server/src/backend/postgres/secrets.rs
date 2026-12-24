@@ -118,10 +118,11 @@ fn read_client(
     })?;
     let chain = CertificateDer::pem_slice_iter(&pem)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| {
+        .map_err(|_| {
             StorageError(format!(
-                "catalog.postgres.client_cert_file {}: not PEM: {e}",
-                cert_path.display()
+                "catalog.postgres.client_cert_file {}: {}",
+                cert_path.display(),
+                crate::tls::NOT_PEM
             ))
         })?;
     if chain.is_empty() {

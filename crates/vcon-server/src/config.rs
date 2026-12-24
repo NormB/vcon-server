@@ -15,6 +15,7 @@ use vcon::verify::Algorithm;
 
 use crate::api::ConnectionLimits;
 use crate::audit::checkpoint::SignatureScheme;
+use crate::plain_http::shown;
 use crate::retention::Retention;
 use crate::session::Origin;
 
@@ -883,7 +884,7 @@ pub(crate) const NEEDS_CERTIFICATE: &str = "the server speaks HTTPS only and has
 /// unknown key, a required key missing, or a value of the wrong type or
 /// not more than zero.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
-    let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: Raw = crate::toml_file::read(text)?;
     let raw_tls = raw
         .tls
         .ok_or_else(|| ConfigError(format!("missing field `tls`: {NEEDS_CERTIFICATE}")))?;
@@ -1203,16 +1204,20 @@ fn transit(
     let table = format!("key_wrap.{kind}");
     let refused = |key: &str, why: &str| ConfigError(format!("{table}.{key}: {why}"));
     let allow_http = raw.allow_http.unwrap_or(false);
-    let url = reqwest::Url::parse(&raw.address)
-        .map_err(|e| refused("address", &format!("{:?} is not a URL: {e}", raw.address)))?;
+    let url = reqwest::Url::parse(&raw.address).map_err(|e| {
+        refused(
+            "address",
+            &format!("{} is not a URL: {e}", shown(&raw.address)),
+        )
+    })?;
     match url.scheme() {
         "https" => {}
         "http" if raw.ca_file.is_some() => {
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP, which uses no certificate, but {table}.ca_file is set",
-                    raw.address
+                    "{} is plain HTTP, which uses no certificate, but {table}.ca_file is set",
+                    shown(&raw.address)
                 ),
             ));
         }
@@ -1223,8 +1228,8 @@ fn transit(
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP to another machine; {}",
-                    raw.address,
+                    "{} is plain HTTP to another machine; {}",
+                    shown(&raw.address),
                     crate::plain_http::THIS_MACHINE
                 ),
             ));
@@ -1233,16 +1238,16 @@ fn transit(
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP; set {table}.allow_http = true only for a test \
+                    "{} is plain HTTP; set {table}.allow_http = true only for a test \
                      service on this host",
-                    raw.address
+                    shown(&raw.address)
                 ),
             ));
         }
         _ => {
             return Err(refused(
                 "address",
-                &format!("{:?} is not an https:// URL", raw.address),
+                &format!("{} is not an https:// URL", shown(&raw.address)),
             ));
         }
     }
@@ -1256,9 +1261,9 @@ fn transit(
         return Err(refused(
             "address",
             &format!(
-                "{:?} must be the service's scheme, host and port only, such as \
+                "{} must be the service's scheme, host and port only, such as \
                  https://bao.example.com:8200",
-                raw.address
+                shown(&raw.address)
             ),
         ));
     }
@@ -1315,8 +1320,9 @@ fn origin(key: &str, raw: Option<String>) -> Result<Option<Origin>, ConfigError>
     raw.map(|text| {
         Origin::parse(&text).ok_or_else(|| {
             ConfigError(format!(
-                "{key}: {text:?} is not an origin: write https://, a host in lower case and, \
-                 unless it is 443, a port, with nothing after, such as https://vcon.example.com"
+                "{key}: {} is not an origin: write https://, a host in lower case and, \
+                 unless it is 443, a port, with nothing after, such as https://vcon.example.com",
+                shown(&text)
             ))
         })
     })
@@ -1804,31 +1810,31 @@ fn check_service(
     secret_access_key_file: bool,
 ) -> Result<(), ConfigError> {
     if let Some(endpoint) = endpoint {
+        let said = shown(endpoint);
         if endpoint.starts_with("http://") {
             if ca_file {
                 return Err(ConfigError(format!(
-                    "{table}.ca_file is set, but {table}.endpoint {endpoint:?} is plain \
+                    "{table}.ca_file is set, but {table}.endpoint {said} is plain \
                      HTTP, which uses no certificate"
                 )));
             }
             if !allow_http {
                 return Err(ConfigError(format!(
-                    "{table}.endpoint {endpoint:?} is plain HTTP; set {table}.allow_http = \
+                    "{table}.endpoint {said} is plain HTTP; set {table}.allow_http = \
                      true only for a test service on this host"
                 )));
             }
-            let url = reqwest::Url::parse(endpoint).map_err(|e| {
-                ConfigError(format!("{table}.endpoint {endpoint:?} is not a URL: {e}"))
-            })?;
+            let url = reqwest::Url::parse(endpoint)
+                .map_err(|e| ConfigError(format!("{table}.endpoint {said} is not a URL: {e}")))?;
             if !crate::plain_http::may_reach(&url) {
                 return Err(ConfigError(format!(
-                    "{table}.endpoint {endpoint:?} is plain HTTP to another machine; {}",
+                    "{table}.endpoint {said} is plain HTTP to another machine; {}",
                     crate::plain_http::THIS_MACHINE
                 )));
             }
         } else if !endpoint.starts_with("https://") {
             return Err(ConfigError(format!(
-                "{table}.endpoint {endpoint:?} is not an https:// URL"
+                "{table}.endpoint {said} is not an https:// URL"
             )));
         }
     }
