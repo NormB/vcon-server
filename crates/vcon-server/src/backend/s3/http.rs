@@ -28,6 +28,9 @@ pub(super) enum Trust<'a> {
     SystemIfAny,
     /// These PEM certificates alone, as with curl's `--cacert`.
     Only(&'a [u8]),
+    /// None: plain HTTP to this machine, as `allow_http` lets it
+    /// ([`crate::plain_http`]).
+    ThisMachine,
 }
 
 /// One client for each connect timeout the SDK asks for, which is one for
@@ -39,6 +42,7 @@ type Clients = Mutex<Vec<(Option<Duration>, reqwest::Client)>>;
 pub(super) struct Https {
     tls: ClientConfig,
     proxies: bool,
+    this_machine: bool,
     clients: Clients,
 }
 
@@ -46,7 +50,8 @@ impl Https {
     /// A client whose connections keep to `profile`. With the system's
     /// authorities it goes through the proxies the environment names
     /// (`HTTPS_PROXY`, `NO_PROXY`), as the SDK's own client does; with
-    /// `Trust::Only` it connects directly.
+    /// `Trust::Only` it connects directly, and with `Trust::ThisMachine`
+    /// directly and to a loopback address alone.
     ///
     /// # Errors
     ///
@@ -72,13 +77,15 @@ impl Https {
                 );
                 builder()?.with_root_certificates(roots)
             }
+            Trust::ThisMachine => builder()?.with_root_certificates(none()),
         }
         .with_no_client_auth();
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         crate::tls::unapproved::watch(&mut tls);
         Ok(Self {
             tls,
-            proxies: !matches!(trust, Trust::Only(_)),
+            proxies: matches!(trust, Trust::System | Trust::SystemIfAny),
+            this_machine: matches!(trust, Trust::ThisMachine),
             clients: Mutex::default(),
         })
     }
@@ -94,6 +101,9 @@ impl Https {
             .redirect(reqwest::redirect::Policy::none());
         if !self.proxies {
             builder = builder.no_proxy();
+        }
+        if self.this_machine {
+            builder = builder.dns_resolver(Arc::new(crate::plain_http::LoopbackOnly));
         }
         if let Some(connect) = connect {
             builder = builder.connect_timeout(connect);
@@ -113,6 +123,7 @@ impl HttpClient for Https {
         SharedHttpConnector::new(Connector {
             client: self.client(settings.connect_timeout()).map_err(Arc::new),
             read: settings.read_timeout(),
+            this_machine: self.this_machine,
         })
     }
 }
@@ -123,14 +134,21 @@ struct Connector {
     client: Result<reqwest::Client, Arc<reqwest::Error>>,
     /// How long the head of an answer may take.
     read: Option<Duration>,
+    /// Whether an address of another machine is refused, as a name that
+    /// resolves to one is.
+    this_machine: bool,
 }
 
 impl HttpConnector for Connector {
     fn call(&self, request: HttpRequest) -> HttpConnectorFuture {
-        let (client, read) = (self.client.clone(), self.read);
+        let (client, read, this_machine) = (self.client.clone(), self.read, self.this_machine);
         HttpConnectorFuture::new(async move {
             let client = client.map_err(|e| ConnectorError::other(e.into(), None))?;
-            let answer = client.execute(as_sent(request)?);
+            let request = as_sent(request)?;
+            if this_machine && !crate::plain_http::may_reach(request.url()) {
+                return Err(ConnectorError::user(crate::plain_http::THIS_MACHINE.into()));
+            }
+            let answer = client.execute(request);
             let answer = match read {
                 None => answer.await,
                 Some(read) => tokio::time::timeout(read, answer)

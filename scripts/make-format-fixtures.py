@@ -316,7 +316,9 @@ def pg_config_text(listen, user, parquet):
         "\n[storage]\n"
         'objects = "s3"\n'
         "\n[storage.s3]\n"
-        'endpoint = "http://rustfs:9000"\n'
+        # The containers share the RustFS container's network: from 0.7.0
+        # allow_http reaches this machine only.
+        'endpoint = "http://127.0.0.1:9000"\n'
         'region = "us-east-1"\n'
         f'bucket = "{BUCKET}"\n'
         "path_style = true\n"
@@ -457,6 +459,9 @@ class Release:
         # The commands run with no network and the server on a bridge,
         # unless a PostgreSQL deployment puts both on its network.
         self.cli_network, self.serve_network = "none", "bridge"
+        # The container whose published port the server answers at; None
+        # for the server's own.
+        self.port_holder = None
         self.env = []
 
     def docker(self, extra, args, network="none"):
@@ -477,8 +482,15 @@ class Release:
         name = f"{self.name}-{len(self.containers)}"
         self.containers.append(name)
         run(self.serve_args(name))
-        port = run(["docker", "port", name, f"{PORT}/tcp"]).stdout.split()[0].rsplit(":", 1)[1]
-        return Http(f"https://127.0.0.1:{port}", self.work / "cert.pem", name)
+        return self.http(name)
+
+    def http(self, name):
+        """The server of container `name`, once it answers; FixtureError when
+        it stops first. The port is on the container that publishes it."""
+        shown = run(["docker", "port", self.port_holder or name, f"{PORT}/tcp"], check=False).stdout.split()
+        if not shown:
+            raise FixtureError(f"container {name} publishes no port")
+        return Http(f"https://127.0.0.1:{shown[0].rsplit(':', 1)[1]}", self.work / "cert.pem", name)
 
     def serve_args(self, name):
         # A published port needs a bridge network. The data directory
@@ -486,8 +498,8 @@ class Release:
         # server connects to nothing; a PostgreSQL deployment's network
         # holds only its database servers and its RustFS.
         # Docker's HOST_IP::CONTAINER_PORT: the loopback address, a port Docker picks.
-        publish = f"{LOOPBACK}::{PORT}"
-        args = self.docker(["-d", "--name", name, "-p", publish], ["serve", "--config", "/w/vcon-server.toml"],
+        publish = [] if self.port_holder else ["-p", f"{LOOPBACK}::{PORT}"]
+        args = self.docker(["-d", "--name", name, *publish], ["serve", "--config", "/w/vcon-server.toml"],
                            network=self.serve_network)
         args.remove("--rm")
         return args
@@ -517,6 +529,9 @@ class Http:
                 self.call("GET", "/health", None)
                 return
             except (urllib.error.URLError, ConnectionError, ssl.SSLError, OSError):
+                state = run(["docker", "inspect", "--format", "{{.State.Running}}", name], check=False)
+                if state.stdout.strip() != "true":
+                    raise FixtureError(f"{name} stopped before it answered /health")
                 if time.monotonic() > deadline:
                     raise FixtureError(f"serve at {base} never answered /health")
                 time.sleep(0.5)
@@ -674,7 +689,7 @@ class Deployment:
         # picks (the empty middle part), to the container's port 9000.
         publish = ":".join((LOOPBACK, "", "9000"))
         run(["docker", "run", "-d", "--name", name, "--network", self.net, "--network-alias", "rustfs",
-             "-p", publish, "-e", f"RUSTFS_ACCESS_KEY={S3_ACCESS_KEY}",
+             "-p", publish, "-p", f"{LOOPBACK}::{PORT}", "-e", f"RUSTFS_ACCESS_KEY={S3_ACCESS_KEY}",
              "-e", f"RUSTFS_SECRET_KEY={S3_SECRET_KEY}", RUSTFS_IMAGE])
         self.rustfs = name
         port = run(["docker", "port", name, "9000/tcp"]).stdout.split()[0].rsplit(":", 1)[1]
@@ -685,7 +700,10 @@ class Deployment:
                 raise FixtureError("RustFS never answered a signed request")
             time.sleep(0.5)
         self.curl("PUT", BUCKET)
-        rel.cli_network = rel.serve_network = self.net
+        # In the RustFS container's own network the bucket is at 127.0.0.1,
+        # the database at its name, and the server's port is RustFS's.
+        rel.cli_network = rel.serve_network = f"container:{name}"
+        rel.port_holder = name
         rel.env = ["-e", f"AWS_ACCESS_KEY_ID={S3_ACCESS_KEY}", "-e", f"AWS_SECRET_ACCESS_KEY={S3_SECRET_KEY}",
                    "-e", "AWS_EC2_METADATA_DISABLED=true"]
 

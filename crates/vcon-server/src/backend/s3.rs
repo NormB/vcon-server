@@ -229,7 +229,7 @@ fn credentials_https(settings: &S3Settings) -> Result<http::Https, ObjectError> 
 }
 
 /// The HTTPS client of `settings`, which trusts `ca` alone, or the system's
-/// authorities.
+/// authorities; for an `http://` endpoint, the client of this machine.
 fn https(settings: &S3Settings, ca: Option<&[u8]>) -> Result<http::Https, ObjectError> {
     let plain = settings
         .endpoint
@@ -237,7 +237,7 @@ fn https(settings: &S3Settings, ca: Option<&[u8]>) -> Result<http::Https, Object
         .is_some_and(|endpoint| endpoint.starts_with("http://"));
     let trust = match ca {
         Some(pem) => http::Trust::Only(pem),
-        None if plain => http::Trust::SystemIfAny,
+        None if plain => http::Trust::ThisMachine,
         None => http::Trust::System,
     };
     http::Https::new(settings.tls_profile, trust).map_err(failed)
@@ -1263,6 +1263,22 @@ mod tests {
         );
     }
 
+    /// The TLS configuration of a service with `pki`'s certificate.
+    fn server_config(pki: &Pki) -> Arc<rustls::ServerConfig> {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+        let certs = vec![CertificateDer::from_pem_slice(pki.cert.as_bytes()).expect("cert")];
+        let key = PrivateKeyDer::from_pem_slice(pki.key.as_bytes()).expect("key");
+        let config = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("server config");
+        Arc::new(config)
+    }
+
     /// The key-exchange group of each connection an [`https_service`]
     /// accepted, in order, as the server saw it once it had read the
     /// ClientHello: recorded whether the handshake then succeeded or not.
@@ -1275,18 +1291,7 @@ mod tests {
     fn https_service(pki: &Pki) -> (StubServer, Arc<std::sync::atomic::AtomicUsize>, Groups) {
         use std::io::{Read, Write};
 
-        use rustls::pki_types::pem::PemObject;
-        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-
-        let certs = vec![CertificateDer::from_pem_slice(pki.cert.as_bytes()).expect("cert")];
-        let key = PrivateKeyDer::from_pem_slice(pki.key.as_bytes()).expect("key");
-        let config = rustls::ServerConfig::builder_with_provider(crate::tls::provider())
-            .with_safe_default_protocol_versions()
-            .expect("versions")
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .expect("server config");
-        let config = Arc::new(config);
+        let config = server_config(pki);
         let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = answered.clone();
         let groups: Groups = Arc::default();
@@ -1542,6 +1547,97 @@ mod tests {
         assert!(
             refused.to_string().contains("Connection refused"),
             "the error gives the cause, not only the step: {refused}"
+        );
+    }
+
+    /// Nothing is sent to another machine, by its address or by a name.
+    #[test]
+    fn plain_http_to_another_machine_is_refused() {
+        use crate::plain_http::hosts::{ELSEWHERE, PRIVATE};
+        for (host, why) in [
+            (
+                PRIVATE.to_string(),
+                "allow_http accepts only this machine".to_owned(),
+            ),
+            (
+                ELSEWHERE.to_owned(),
+                format!("{ELSEWHERE} resolves to {PRIVATE}, another machine"),
+            ),
+        ] {
+            let settings = S3Settings {
+                endpoint: Some(format!("http://{host}:9000")),
+                access_key_id: Some("vcon-test".to_owned()),
+                timeout: Duration::from_secs(20),
+                ..unreachable()
+            };
+            let s3 = S3::connect(&settings, Some("test-secret"), None).expect("a client");
+            let refused = s3.versioning().expect_err("another machine").to_string();
+            assert!(
+                refused.contains(&why),
+                "{host}: the error says why: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_http_to_localhost_reaches_the_address_that_was_checked() {
+        let service = http_service(Some(ACCESS_DENIED));
+        let settings = S3Settings {
+            endpoint: Some(format!("http://localhost:{}", service.address().port())),
+            access_key_id: Some("vcon-test".to_owned()),
+            timeout: Duration::from_secs(20),
+            ..unreachable()
+        };
+        let s3 = S3::connect(&settings, Some("test-secret"), None).expect("a client");
+        let answered = s3
+            .versioning()
+            .expect_err("the service refuses")
+            .to_string();
+        assert!(
+            answered.contains("AccessDenied"),
+            "the service's own answer came back: {answered}"
+        );
+    }
+
+    #[test]
+    fn a_redirect_to_plain_http_is_not_followed() {
+        use std::io::{Read, Write};
+        let made = pki();
+        let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&reached);
+        let plain = StubServer::start(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let to = plain.address();
+        let config = server_config(&made);
+        let service = StubServer::start(move |tcp| {
+            let Ok(conn) = rustls::ServerConnection::new(Arc::clone(&config)) else {
+                return;
+            };
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            if !matches!(tls.read(&mut [0; 8192]), Ok(1..)) {
+                return;
+            }
+            let head = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{to}/vcon?versioning\r\n\
+                 content-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            let _ = tls.write_all(head.as_bytes());
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+        let s3 = S3::connect(
+            &tls_settings(&service),
+            Some("test-secret"),
+            Some(made.ca.as_bytes()),
+        )
+        .expect("a client");
+        let refused = s3.versioning().expect_err("a redirect is no answer");
+        drop((service, plain));
+        assert_eq!(
+            reached.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing reached the plain address: {refused}"
         );
     }
 

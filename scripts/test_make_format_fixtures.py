@@ -327,9 +327,9 @@ class PgConfigText(unittest.TestCase):
         self.assertEqual(doc["storage"]["objects"], "s3", "objects in a bucket")
         self.assertEqual(
             doc["storage"]["s3"],
-            {"endpoint": "http://rustfs:9000", "region": "us-east-1", "bucket": mff.BUCKET,
+            {"endpoint": "http://127.0.0.1:9000", "region": "us-east-1", "bucket": mff.BUCKET,
              "path_style": True, "allow_http": True},
-            "the RustFS container, by its network alias",
+            "the RustFS container, whose network the server shares",
         )
 
     def test_migrate_logs_in_as_vcon_migrate(self):

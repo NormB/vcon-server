@@ -76,14 +76,14 @@ allowed a group to write them. To check a host before an upgrade, see
 | `key_wrap.openbao-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.openbao-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.openbao-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
+| `key_wrap.openbao-transit.allow_http` | Accept an `http://` address, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `key_wrap.openbao-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `key_wrap.vault-transit.address` | Since 0.6.2, the URL of the Vault server whose transit engine holds the key: `https://` (or `http://` with `allow_http`), a host and a port, with no path, such as `https://bao.example.com:8200` | required with the table |
 | `key_wrap.vault-transit.mount` | Where the transit engine is mounted: names of letters, digits, `-`, `_` and `.`, joined by `/` | `transit` |
 | `key_wrap.vault-transit.key` | The name of the transit key, of type `aes256-gcm96`: letters, digits, `-`, `_` and `.` | required with the table |
 | `key_wrap.vault-transit.token_file` | File holding the token sent with each request, one line; held to the secret-file rule and read again at each request, so a token an agent renews in the file needs no restart | required with the table |
 | `key_wrap.vault-transit.ca_file` | PEM certificates of the authorities trusted for the service's TLS certificate, in place of the system's | none: the system's authorities |
-| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on the same host: `localhost`, 127.0.0.0/8 or `::1` only; any other host is refused | `false` |
+| `key_wrap.vault-transit.allow_http` | Accept an `http://` address, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `key_wrap.vault-transit.timeout` | Seconds one request to the service may take, from 1 to 300 | `10` |
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
@@ -139,7 +139,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `storage.s3.path_style` | Name the bucket in the request path, not in the host name, as RustFS and MinIO are usually set up | `false` |
 | `storage.s3.access_key_id` | Access key id; absent means the AWS default credential chain (environment, profile, instance or web identity) | none |
 | `storage.s3.secret_access_key_file` | File holding the secret access key; required with `access_key_id` | none |
-| `storage.s3.allow_http` | Accept an `http://` endpoint, for a test service on the same host | `false` |
+| `storage.s3.allow_http` | Accept an `http://` endpoint, for a test service on this machine only (see [plain HTTP](#plain-http-to-a-test-service)) | `false` |
 | `storage.s3.ca_file` | PEM file of the certificate authorities trusted for an `https://` endpoint, in place of the system's, for a service whose certificate a private CA signed | none |
 | `storage.s3.allow_versioning` | Start even though the bucket has versioning on or suspended | `false` |
 | `storage.s3.timeout` | Seconds one request to the bucket may take | `30` |
@@ -366,8 +366,9 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
 - **TLS.** The endpoint must be `https://`. Its certificate is checked
   against the system's certificate authorities, or, with `ca_file`, against
   those in that file only. `allow_http = true` lets an `http://` endpoint
-  through, for a test service on the same host; `ca_file` is refused with
-  one. Since 0.6.6 each start with such an endpoint logs a warning.
+  through, for a test service on this machine
+  ([plain HTTP](#plain-http-to-a-test-service)); `ca_file` is refused with
+  one.
 - **Versioning.** The server refuses to start on a bucket with versioning on
   or suspended unless `allow_versioning` is set: such a bucket keeps a
   purged object's earlier version. That version cannot be opened once its
@@ -380,6 +381,28 @@ ca_file = "/usr/local/share/vcon-server/s3-ca.pem"
   objects but no claim, because start-up recovery removes every object no
   catalog of its own names. Two servers can share a bucket with a `prefix`
   each.
+
+### Plain HTTP to a test service
+
+The server reaches every service over HTTPS, on this machine too. Any local
+program can take the service's port while the service is down, and a container
+or an SSH tunnel makes "the same machine" uncertain. For a test service that
+has no certificate, `allow_http = true` in its table (`storage.s3`,
+`export.s3`, `key_wrap.openbao-transit` or `key_wrap.vault-transit`) accepts
+an `http://` address:
+
+- **On this machine only.** From 0.7.0 the address must be in 127.0.0.0/8 or
+  be `::1`, for S3 as for a transit engine. A name, `localhost` included,
+  counts only if every address it resolves to is one of these; the server
+  checks that at each connection, and connects to the address it checked.
+  Every other address is refused, private networks included. Up to 0.6.6 the
+  S3 tables take an `http://` endpoint on any host.
+- **With a warning.** Since 0.6.6 each start logs one for each such service.
+- **With no redirect and no proxy.** An answer that names another address is
+  not followed, and a proxy that the environment names is not used.
+
+A service on another machine needs a certificate: use its `https://` address,
+with `ca_file` for a certificate authority of your own.
 
 ### Parquet storage
 

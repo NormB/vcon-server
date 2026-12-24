@@ -125,9 +125,13 @@ impl Transit {
         };
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         crate::tls::unapproved::watch(&mut tls);
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .https_only(!settings.allow_http)
+        let mut client = reqwest::Client::builder().tls_backend_preconfigured(tls);
+        client = if base.scheme() == "http" {
+            client.dns_resolver(std::sync::Arc::new(crate::plain_http::LoopbackOnly))
+        } else {
+            client.https_only(true)
+        };
+        let client = client
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(settings.timeout)
@@ -232,10 +236,11 @@ impl AsRef<[u8]> for Owned {
 async fn answer(
     request: reqwest::RequestBuilder,
 ) -> Result<(reqwest::StatusCode, Zeroizing<Vec<u8>>), String> {
-    let mut answer = request
-        .send()
-        .await
-        .map_err(|e| e.without_url().to_string())?;
+    let mut answer = request.send().await.map_err(|e| {
+        crate::plain_http::refusal(&e)
+            .map(ToString::to_string)
+            .unwrap_or_else(|| e.without_url().to_string())
+    })?;
     let status = answer.status();
     let mut body = Zeroizing::new(Vec::with_capacity(1024));
     while let Some(chunk) = answer

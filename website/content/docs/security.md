@@ -131,8 +131,9 @@ The server's own requests go over HTTPS, with two exceptions, and since 0.6.6
 each start logs a warning for each one in use:
 
 - **A service whose table sets `allow_http = true`:** an S3 service or a
-  transit engine on the same machine, for a test. See
-  [configuration](@/docs/configuration.md#storage).
+  transit engine on this machine, for a test. From 0.7.0 an address of
+  another machine is refused for every such table. See
+  [plain HTTP to a test service](@/docs/configuration.md#plain-http-to-a-test-service).
 - **The credentials of an AWS role**, when `storage.s3` or `export.s3` has no
   `access_key_id`. The AWS credential chain reads them from the instance's or
   the task's metadata service, at a link-local address, over plain HTTP: AWS

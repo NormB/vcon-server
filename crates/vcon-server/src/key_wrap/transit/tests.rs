@@ -534,3 +534,58 @@ fn a_ciphertext_names_the_version_of_the_key_that_made_it() {
         );
     }
 }
+
+/// The token goes to the address configured and nowhere else: an engine
+/// that answers with a redirect is refused, and the address it names is
+/// sent nothing.
+#[test]
+fn a_redirect_is_not_followed() {
+    let elsewhere = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    elsewhere.set_nonblocking(true).expect("nonblocking");
+    let to = elsewhere.local_addr().expect("its address");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let address = format!("http://{}", listener.local_addr().expect("its address"));
+    let service = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().expect("a connection");
+        read_request(&mut conn);
+        let _ = write!(
+            conn,
+            "HTTP/1.1 307 X\r\nlocation: http://{to}/\r\ncontent-length: 0\r\n\
+             connection: close\r\n\r\n"
+        );
+    });
+    let dir = tempfile::tempdir().expect("temp dir");
+    let transit = client(dir.path(), &address, Duration::from_secs(5));
+    let refused = transit
+        .wrap(WrapContext::Registry, &Key::generate().expect("a key"))
+        .expect_err("a redirect is no answer")
+        .to_string();
+    service.join().expect("the service");
+    assert!(
+        refused.contains("HTTP 307"),
+        "it names the status: {refused}"
+    );
+    assert!(
+        elsewhere.accept().is_err(),
+        "nothing reached the address the redirect named"
+    );
+}
+
+/// The name of the engine is judged by the addresses it has when the token
+/// would be sent.
+#[test]
+fn plain_http_to_a_name_of_another_machine_is_refused() {
+    use crate::plain_http::hosts::{ELSEWHERE, PRIVATE};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let address = format!("http://{ELSEWHERE}:8200");
+    let refused = client(dir.path(), &address, Duration::from_secs(5))
+        .wrap(WrapContext::Registry, &Key::generate().expect("a key"))
+        .expect_err("another machine")
+        .to_string();
+    assert!(
+        refused.contains(&format!(
+            "{ELSEWHERE} resolves to {PRIVATE}, another machine"
+        )),
+        "the error says why: {refused}"
+    );
+}

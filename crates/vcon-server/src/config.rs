@@ -358,7 +358,7 @@ pub struct TransitSettings {
     /// PEM certificates of the authorities trusted for the service's TLS
     /// certificate, in place of the system's (`ca_file`).
     pub ca_file: Option<PathBuf>,
-    /// Accept an `http://` address (`allow_http`).
+    /// Accept an `http://` address on this machine (`allow_http`).
     pub allow_http: bool,
     /// How long one request may take (`timeout`).
     pub timeout: Duration,
@@ -474,7 +474,7 @@ pub struct ExportS3 {
     pub access_key_id: Option<String>,
     /// The file holding the secret access key.
     pub secret_access_key_file: Option<PathBuf>,
-    /// Accept an `http://` endpoint.
+    /// Accept an `http://` endpoint on this machine.
     pub allow_http: bool,
     /// PEM certificates of the authorities trusted for the endpoint's TLS
     /// certificate, in place of the system's.
@@ -600,7 +600,7 @@ pub struct S3Settings {
     pub access_key_id: Option<String>,
     /// The file holding the secret access key.
     pub secret_access_key_file: Option<PathBuf>,
-    /// Accept an `http://` endpoint.
+    /// Accept an `http://` endpoint on this machine.
     pub allow_http: bool,
     /// PEM certificates of the authorities trusted for the endpoint's
     /// TLS certificate, in place of the system's; None trusts the system's.
@@ -1019,18 +1019,6 @@ fn master_key(
 /// The most seconds one request to a transit engine may take.
 const TRANSIT_TIMEOUT_MAX: i64 = 300;
 
-/// Whether `url`'s host is this host: `localhost`, 127.0.0.0/8 or ::1.
-fn loopback(url: &reqwest::Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    })
-}
-
 /// A `[key_wrap.<kind>]` table of a transit engine, checked.
 fn transit(
     kind: crate::key_wrap::blob::BackendKind,
@@ -1054,14 +1042,14 @@ fn transit(
         }
         // The token and the key material travel in the request: plain HTTP
         // only to this host, for a test service.
-        "http" if allow_http && loopback(&url) => {}
+        "http" if allow_http && crate::plain_http::may_reach(&url) => {}
         "http" if allow_http => {
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP to another host; allow_http accepts only \
-                     localhost, 127.0.0.0/8 and ::1",
-                    raw.address
+                    "{:?} is plain HTTP to another machine; {}",
+                    raw.address,
+                    crate::plain_http::THIS_MACHINE
                 ),
             ));
         }
@@ -1620,9 +1608,9 @@ fn export_s3(raw: RawExportS3, tls_profile: crate::tls::Profile) -> Result<Expor
 }
 
 /// The rules for how a service is reached, the same for every table that
-/// names one: an `http://` endpoint only when allowed and never with a CA
-/// file, any other endpoint `https://`, and an access key id only with the
-/// file of its secret.
+/// names one: an `http://` endpoint only when allowed, on this machine, and
+/// never with a CA file, any other endpoint `https://`, and an access key id
+/// only with the file of its secret.
 fn check_service(
     table: &str,
     endpoint: Option<&str>,
@@ -1643,6 +1631,15 @@ fn check_service(
                 return Err(ConfigError(format!(
                     "{table}.endpoint {endpoint:?} is plain HTTP; set {table}.allow_http = \
                      true only for a test service on this host"
+                )));
+            }
+            let url = reqwest::Url::parse(endpoint).map_err(|e| {
+                ConfigError(format!("{table}.endpoint {endpoint:?} is not a URL: {e}"))
+            })?;
+            if !crate::plain_http::may_reach(&url) {
+                return Err(ConfigError(format!(
+                    "{table}.endpoint {endpoint:?} is plain HTTP to another machine; {}",
+                    crate::plain_http::THIS_MACHINE
                 )));
             }
         } else if !endpoint.starts_with("https://") {
@@ -3135,16 +3132,6 @@ lock_timeout = 20
                     "allow_http = true\nca_file = \"/ca.pem\"\n",
                     "uses no certificate",
                 ),
-                (
-                    "http://bao.example.com:8200",
-                    "allow_http = true\n",
-                    "plain HTTP to another host",
-                ),
-                (
-                    "http://192.0.2.5:8200",
-                    "allow_http = true\n",
-                    "plain HTTP to another host",
-                ),
                 ("ftp://bao.example.com", "", "is not an https:// URL"),
                 ("bao.example.com:8200", "", "is not an https:// URL"),
                 ("not a url", "", "is not a URL"),
@@ -3171,6 +3158,19 @@ lock_timeout = 20
                     error.0.starts_with("key_wrap.openbao-transit.address: ")
                         && error.0.contains(why),
                     "{address}: {error}"
+                );
+            }
+            for host in crate::plain_http::hosts::others() {
+                let text = transit_table("openbao-transit", "allow_http = true\n").replace(
+                    "https://bao.example.com:8200",
+                    &format!("http://{host}:8200"),
+                );
+                let error = with(&text).expect_err(&host);
+                assert!(
+                    error.0.contains(
+                        "is plain HTTP to another machine; allow_http accepts only this machine"
+                    ),
+                    "{host}: {error}"
                 );
             }
             let config = with(
@@ -5270,15 +5270,41 @@ key = "/etc/vcon-server/key.pem"
         }
     }
 
+    /// `allow_http` takes this machine only, in both S3 tables alike. A
+    /// name is judged when it is resolved (`crate::plain_http`).
     #[test]
-    fn an_http_endpoint_reads_when_allowed() {
-        let text = format!(
-            "{LEAST}\n[storage]\nobjects = \"s3\"\n[storage.s3]\nregion = \"us-east-1\"\nbucket = \"vcon\"\nendpoint = \"http://127.0.0.1:9000\"\nallow_http = true\n"
-        );
-        assert!(
-            parse(&text).is_ok(),
-            "allow_http lets a test container's plain endpoint through"
-        );
+    fn an_http_endpoint_reads_when_allowed_and_on_this_machine() {
+        let tables = |host: &str| {
+            let service = format!(
+                "region = \"us-east-1\"\nendpoint = \"http://{host}:9000\"\nallow_http = true\n"
+            );
+            [
+                (
+                    "storage.s3",
+                    format!(
+                        "{LEAST}\n[storage]\nobjects = \"s3\"\n[storage.s3]\nbucket = \"vcon\"\n{service}"
+                    ),
+                ),
+                ("export.s3", format!("{LEAST}\n[export.s3]\n{service}")),
+            ]
+        };
+        for host in crate::plain_http::hosts::own() {
+            for (table, text) in tables(&host) {
+                assert!(parse(&text).is_ok(), "{table}: {host} is this machine");
+            }
+        }
+        for host in crate::plain_http::hosts::others() {
+            for (table, text) in tables(&host) {
+                let refused = parse(&text).expect_err(&host).0;
+                assert!(
+                    refused.starts_with(&format!(
+                        "{table}.endpoint \"http://{host}:9000\" is plain HTTP to another \
+                         machine; allow_http accepts only this machine"
+                    )),
+                    "{table}: {host}: {refused}"
+                );
+            }
+        }
     }
 
     /// Each error names its key.

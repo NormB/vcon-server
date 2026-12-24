@@ -74,7 +74,7 @@ crates/
         ├── serve.rs       the server and its purge sweep
         ├── fs.rs, clock.rs  the filesystem and the clock, behind interfaces for tests
         ├── ids.rs         tenant, version and key ids
-        ├── plain_http.rs  the warnings of a start that reaches a service over plain HTTP
+        ├── plain_http.rs  the one rule for allow_http: this machine only, with a warning at each start
         ├── perf_inputs.rs  the perf gate's measurement build: one fixed time, fixed id sequences
         ├── recording_law.rs  the notice on recording law that a start logs, and the key that ends it
         └── query.rs       query strings, read by one rule for every route

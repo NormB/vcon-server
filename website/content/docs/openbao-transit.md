@@ -45,8 +45,8 @@ catalogs in the data directory: with the
 - **An OpenBao or Vault server** that this host reaches over TLS, unsealed,
   with the file of the certificate authority that signed its certificate.
   Plain HTTP is refused unless the table sets `allow_http = true`, and
-  even then only to `localhost`, 127.0.0.0/8 or `::1`: it is for a test
-  service on the same host, and since 0.6.6 each start logs a warning. With
+  even then only for a test service on this machine
+  ([plain HTTP](@/docs/configuration.md#plain-http-to-a-test-service)). With
   [`tls.profile = "cnsa2"`](@/docs/cnsa2-tls.md) the service must speak TLS
   1.3 with ML-KEM-1024 and have an ML-DSA-87 certificate; this was not
   tested with OpenBao or Vault.

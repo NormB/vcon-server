@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `allow_http` reaches a service on this machine only.**
+  - Was: `storage.s3` and `export.s3` took an `http://` endpoint on any host.
+  - Effect: Only 127.0.0.0/8, `::1` and names that resolve to nothing else
+    are accepted, through no proxy; the start stops at any other.
+  - Do: Give a service on another machine a certificate, then set its
+    `https://` address and `ca_file`.
+  - Docs: [Plain HTTP](https://vcon-server.com/docs/configuration/)
+
 ## [0.6.6] - 2026-12-24
 
 ### Fixed
