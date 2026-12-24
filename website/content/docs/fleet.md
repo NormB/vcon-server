@@ -175,13 +175,15 @@ vcon-server fleet inventory --hosts ~/fleet/hosts.toml --allow-loopback --tls-da
 ```text
 eu-1  answered  <release>
 …
-warning tls_expiring [eu-1]: the certificate of the one listener expires <time>
+warning tls_expiring [eu-1]: the <algorithm> certificate of the one listener expires <time>
 ```
 
 This server's name resolves to the loopback address, which is refused
 unless `--allow-loopback` allows it: a fleet's servers are elsewhere. The
 certificate getting started made lives 90 days at most, so `--tls-days 120`
-finds it expiring; without the option the command looks 30 days ahead. Any
+finds it expiring; without the option the command looks 30 days ahead. A
+listener with [two certificates](@/docs/post-quantum-tls.md#a-post-quantum-certificate)
+has a line for each that expires, since 0.7.1. Any
 finding, and any server that did not answer, makes the command exit 1.
 
 Each server is one line: its name, `answered`, its release, its archive,
@@ -198,7 +200,7 @@ servers. Then a line for each finding:
 | `version_split` | info | the servers of one group (`fleet.group`), or those in no group, run more than one release |
 | `schema_pending` | warning | a tenant's catalog is not at its server's schema: run `vcon-server check` there |
 | `key_expiring` | warning | access keys expire within **that server's** `keys.expiry_warning_days`; the line names their ids |
-| `tls_expiring` | warning | a listener's certificate expires within 30 days (`--tls-days`) |
+| `tls_expiring` | warning | a certificate of a listener expires within 30 days (`--tls-days`); since 0.7.1 the line names its key's algorithm |
 | `purges_awaiting_rotation` | warning | a purge has waited more than 30 days (`--purge-days`) for `rekey tenant` |
 
 `--json` prints one object, `{"servers", "archives", "findings"}`, for a

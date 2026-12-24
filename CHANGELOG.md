@@ -35,7 +35,7 @@ All notable changes to this project are recorded here. The format follows
     exchange](https://vcon-server.com/docs/post-quantum-tls/)
 - **A listener serves an ML-DSA certificate beside a classical one.**
   - Effect: With both pairs in the files of `tls.cert` and `tls.key`, each
-    client gets the one it can check.
+    client gets the one it can check. `fleet inventory` warns of each.
   - Docs: [A post-quantum
     certificate](https://vcon-server.com/docs/post-quantum-tls/)
 

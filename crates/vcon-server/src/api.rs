@@ -3151,6 +3151,16 @@ pub fn tls_config_named(
     named: &str,
     profile: crate::tls::Profile,
 ) -> Result<Arc<ServerConfig>, TlsError> {
+    listener_tls(certificate, key, named, profile).map(|tls| Arc::new(tls.config))
+}
+
+/// [`tls_config_named`], with the certificates it serves.
+pub(crate) fn listener_tls(
+    certificate: &Path,
+    key: &Path,
+    named: &str,
+    profile: crate::tls::Profile,
+) -> Result<crate::tls::Listening, TlsError> {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(certificate)
         .map_err(|_| TlsError::Certificate)?
         .collect::<Result<_, _>>()
@@ -3165,13 +3175,13 @@ pub fn tls_config_named(
     if keys.is_empty() {
         return Err(TlsError::Key);
     }
-    let mut config = profile.server_config(chain, keys).map_err(|e| match e {
+    let mut tls = profile.server_config(chain, keys).map_err(|e| match e {
         crate::tls::Refusal::Profile(why) => TlsError::Profile(why),
         crate::tls::Refusal::Pairs(why) => TlsError::Pairs(why),
         crate::tls::Refusal::Rustls(e) => TlsError::Refused(e),
     })?;
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(Arc::new(config))
+    tls.config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(tls)
 }
 
 #[cfg(test)]

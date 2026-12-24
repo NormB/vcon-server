@@ -269,6 +269,67 @@ fn two_servers_and_a_stopped_one_are_listed_and_judged() {
     }
 }
 
+/// A server with a certificate of each kind lists both, and the finding is
+/// for the second of the file, which alone is about to expire.
+#[test]
+fn the_second_certificate_of_a_listener_is_listed_and_judged() {
+    let mut server = Server::new(365, "");
+    let mut together = [String::new(), String::new(), String::new()];
+    for (algorithm, days) in [("es256", "300"), ("ml-dsa-65", "20")] {
+        let dir = server.dir.path().join(algorithm);
+        std::fs::create_dir(&dir).expect("a directory");
+        let made = binary()
+            .args(["cert", "create", "--name", "localhost", "--days", days])
+            .args(["--algorithm", algorithm, "--dir"])
+            .arg(&dir)
+            .output()
+            .expect("runs");
+        assert!(made.status.success(), "{algorithm}: {made:?}");
+        for (all, file) in together.iter_mut().zip(["cert.pem", "key.pem", "ca.pem"]) {
+            all.push_str(&std::fs::read_to_string(dir.join(file)).expect("made"));
+        }
+    }
+    let [chain, keys, authorities] = together;
+    std::fs::write(server.dir.path().join("cert.pem"), chain).expect("written");
+    private(&server.dir.path().join("key.pem"), keys.as_bytes());
+    let ca = server.dir.path().join("ca.pem");
+    std::fs::write(&ca, authorities).expect("written");
+    let key = server.inventory_key();
+    server.start();
+    let hosts = server.dir.path().join("hosts.toml");
+    std::fs::write(&hosts, host("a", server.port, &key, &ca)).expect("written");
+    let read = |days: &str| -> Value {
+        let out = binary()
+            .args(["fleet", "inventory", "--json", "--allow-loopback"])
+            .args(["--tls-days", days, "--hosts"])
+            .arg(&hosts)
+            .output()
+            .expect("runs");
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+    };
+    for (days, expected) in [
+        ("10", vec![]),
+        ("30", vec!["ml-dsa-65"]),
+        ("310", vec!["ecdsa-p256", "ml-dsa-65"]),
+    ] {
+        let report = read(days);
+        let found: Vec<&str> = report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|f| f["rule"] == "tls_expiring")
+            .map(|f| f["detail"].as_str().expect("a detail"))
+            .collect();
+        assert_eq!(found.len(), expected.len(), "{days} days: {report}");
+        for (detail, algorithm) in found.iter().zip(expected) {
+            assert!(
+                detail.starts_with(&format!("the {algorithm} certificate of the one listener")),
+                "{days} days: {detail}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_server_without_the_table_serves_no_inventory_and_makes_no_instance_id() {
     let mut s = Server::new(365, "");

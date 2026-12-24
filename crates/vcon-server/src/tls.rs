@@ -370,7 +370,7 @@ impl Profile {
         self,
         chain: Vec<CertificateDer<'static>>,
         mut keys: Vec<PrivateKeyDer<'static>>,
-    ) -> Result<ServerConfig, Refusal> {
+    ) -> Result<Listening, Refusal> {
         for key in &keys {
             self.check_identity(&chain, key).map_err(Refusal::Profile)?;
         }
@@ -380,13 +380,27 @@ impl Profile {
             .map_err(Refusal::Rustls)?
             .with_no_client_auth();
         match (keys.pop(), keys.is_empty()) {
-            (Some(key), true) => builder
-                .with_single_cert(chain, key)
-                .map_err(Refusal::Rustls),
+            (Some(key), true) => {
+                let certificates = chain.first().cloned().into_iter().collect();
+                let config = builder
+                    .with_single_cert(chain, key)
+                    .map_err(Refusal::Rustls)?;
+                Ok(Listening {
+                    config,
+                    certificates,
+                })
+            }
             (Some(key), false) => {
                 keys.push(key);
                 let both = BothKinds::of(chain, keys, &provider)?;
-                Ok(builder.with_cert_resolver(Arc::new(both)))
+                let certificates = [&both.classical, &both.ml_dsa]
+                    .into_iter()
+                    .filter_map(|pair| pair.cert.first().cloned())
+                    .collect();
+                Ok(Listening {
+                    config: builder.with_cert_resolver(Arc::new(both)),
+                    certificates,
+                })
             }
             (None, _) => Err(Refusal::Pairs("there is no private key".to_owned())),
         }
@@ -608,6 +622,16 @@ fn signs_ml_dsa(key: &dyn rustls::sign::SigningKey, schemes: &[SignatureScheme])
     ML_DSA
         .iter()
         .any(|scheme| schemes.contains(scheme) && key.choose_scheme(&[*scheme]).is_some())
+}
+
+/// What a listener serves with ([`Profile::server_config`]).
+#[derive(Debug)]
+pub struct Listening {
+    /// The TLS configuration.
+    pub config: ServerConfig,
+    /// The certificate of each key, without those between it and its
+    /// authority: one, or the classical one and then the one for ML-DSA.
+    pub certificates: Vec<CertificateDer<'static>>,
 }
 
 /// The two certificates of a listener that has one of each kind.

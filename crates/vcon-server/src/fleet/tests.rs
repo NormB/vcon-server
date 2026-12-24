@@ -377,6 +377,28 @@ fn a_certificate_31_days_from_expiry_is_not_found_and_one_expired_is() {
     );
 }
 
+/// The two certificates of a listener are renewed apart, so each is judged,
+/// and the finding says which it is.
+#[test]
+fn each_certificate_of_a_listener_is_judged() {
+    let h = hosts(&["a"]);
+    let mut a = inventory_of("a", "0.7.1", None);
+    a["tls"]["certificates"] = json!([
+        {"plane": "both", "source": "live", "not_after": "2028-01-01T00:00:00Z",
+         "key_algorithm": "ecdsa-p256"},
+        {"plane": "both", "source": "live", "not_after": "2027-01-20T00:00:00Z",
+         "key_algorithm": "ml-dsa-65"},
+    ]);
+    let outcomes = vec![Outcome::Answered(Box::new(member(&a)))];
+    let found = findings(&h, &outcomes, NOW, Thresholds::DEFAULT);
+    let details: Vec<&str> = found.iter().map(|f| f.detail.as_str()).collect();
+    assert_eq!(
+        details,
+        ["the ml-dsa-65 certificate of the one listener expires 2027-01-20T00:00:00Z"],
+        "the second alone runs out"
+    );
+}
+
 #[test]
 fn a_report_prints_a_servers_escape_as_the_replacement_character() {
     let h = hosts(&["a"]);

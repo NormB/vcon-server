@@ -9367,7 +9367,7 @@
           },
           "tls": {
             "type": "object",
-            "description": "The listeners' certificates, read at start",
+            "description": "The listeners' certificates, one entry for each key of each listener, read at start",
             "properties": {
               "source": {
                 "type": "string",

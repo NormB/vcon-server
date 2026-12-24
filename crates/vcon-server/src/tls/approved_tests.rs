@@ -59,7 +59,8 @@ fn listener(pki: &Pki, profile: Profile) -> Arc<ServerConfig> {
     Arc::new(
         profile
             .server_config(pki.chain(), vec![pki.key()])
-            .expect("the listener's configuration"),
+            .expect("the listener's configuration")
+            .config,
     )
 }
 

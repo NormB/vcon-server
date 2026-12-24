@@ -348,6 +348,8 @@ ML-DSA-65, and one with ECDSA for clients that have no ML-DSA in TLS.
   `ca.pem` holds both authorities. If yours are two, give the clients both
   before you start the server with two certificates.
 - Two keys of one kind, or a key without its certificate, stop the start.
+- Each expires on its own. The [inventory](@/docs/fleet.md) lists both, and
+  `vcon-server fleet inventory --tls-days` warns of each.
 
 A client that trusts both authorities still trusts the classical one: whoever
 breaks ECDSA can pretend to be the server. To close that, make the ML-DSA

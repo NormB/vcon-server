@@ -250,12 +250,13 @@ pub(super) fn server(
         .collect();
     // serverAuth, 1.3.6.1.5.5.7.3.1.
     let server_auth = [OID, 8, 0x2b, 6, 1, 5, 5, 7, 3, 1];
+    // OpenSSL prints them in this order: getting started shows the first two.
     let extensions = [
+        extension(SUBJECT_ALT_NAME, false, &der(SEQUENCE, &[&names])),
         extension(BASIC_CONSTRAINTS, true, &der(SEQUENCE, &[])),
         // digitalSignature.
         extension(KEY_USAGE, true, &[BIT_STRING, 2, 7, 0x80]),
         extension(EXTENDED_KEY_USAGE, false, &der(SEQUENCE, &[&server_auth])),
-        extension(SUBJECT_ALT_NAME, false, &der(SEQUENCE, &[&names])),
         extension(
             AUTHORITY_KEY_ID,
             false,

@@ -20,11 +20,12 @@ fuzz_target!(|bytes: &[u8]| {
         &member.commit,
         &member.catalog_backend,
     ];
-    let kept = texts
-        .into_iter()
-        .flatten()
-        .chain(&member.expiring)
-        .chain(member.certificates.iter().map(|(plane, _)| plane));
+    let kept = texts.into_iter().flatten().chain(&member.expiring).chain(
+        member
+            .certificates
+            .iter()
+            .flat_map(|c| std::iter::once(&c.plane).chain(&c.key_algorithm)),
+    );
     for text in kept {
         assert!(
             !text.chars().any(char::is_control) && text.len() <= 256,

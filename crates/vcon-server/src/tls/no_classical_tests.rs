@@ -32,7 +32,8 @@ fn listener(pki: &Pki, profile: Profile) -> Arc<ServerConfig> {
     Arc::new(
         profile
             .server_config(pki.chain(), vec![pki.key()])
-            .expect("the listener's configuration"),
+            .expect("the listener's configuration")
+            .config,
     )
 }
 
@@ -330,7 +331,13 @@ fn each_client_gets_the_certificate_it_checks() {
     for order in [[&classical, &ml_dsa], [&ml_dsa, &classical]] {
         for profile in [Profile::Hybrid, Profile::ApprovedMlKem] {
             let (chain, keys) = together(&order);
-            let server = Arc::new(profile.server_config(chain, keys).expect("two pairs"));
+            let served = profile.server_config(chain, keys).expect("two pairs");
+            assert_eq!(
+                served.certificates,
+                [&classical, &ml_dsa].map(|pki| pki.chain().swap_remove(0)),
+                "each key's own certificate and no intermediate"
+            );
+            let server = Arc::new(served.config);
             for (trusted, scheme, what) in [
                 (&ml_dsa, Some(SignatureScheme::ML_DSA_65), "ML-DSA alone"),
                 (&ml_dsa, None, "every scheme: the post-quantum one"),
@@ -349,7 +356,7 @@ fn each_client_gets_the_certificate_it_checks() {
         let server = Profile::Hybrid.server_config(chain, keys);
         let old = checking(&[&classical], None, TLS12_ONLY);
         assert!(
-            handshake_or_refused(Arc::new(server.expect("two pairs")), old).is_ok(),
+            handshake_or_refused(Arc::new(server.expect("two pairs").config), old).is_ok(),
             "TLS 1.2 has no ML-DSA: the classical one"
         );
     }

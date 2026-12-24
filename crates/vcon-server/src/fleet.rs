@@ -244,6 +244,17 @@ pub fn address_refused(ip: IpAddr, allow_loopback: bool) -> Option<&'static str>
     }
 }
 
+/// One certificate of a listener, as `tls.certificates` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenerCertificate {
+    /// The plane of its listener.
+    pub plane: String,
+    /// Its key's algorithm, if read.
+    pub key_algorithm: Option<String>,
+    /// When it expires, if read.
+    pub not_after: Option<OffsetDateTime>,
+}
+
 /// What one server's inventory says that this command reads, each text
 /// already cleaned. Every field a server may leave out is optional, and
 /// every field this release does not know is ignored.
@@ -273,8 +284,8 @@ pub struct Member {
     pub expiring_count: u64,
     /// The ids of the keys listed as expiring.
     pub expiring: Vec<String>,
-    /// Each listener certificate: its plane and its expiry, if read.
-    pub certificates: Vec<(String, Option<OffsetDateTime>)>,
+    /// Each certificate of each listener.
+    pub certificates: Vec<ListenerCertificate>,
     /// `keys.purges_awaiting_rotation.purges`.
     pub purges_awaiting_rotation: u64,
     /// `keys.purges_awaiting_rotation.oldest`.
@@ -321,11 +332,10 @@ pub fn read_inventory(body: &[u8]) -> Result<Member, String> {
         .and_then(Value::as_array)
         .map(|all| {
             all.iter()
-                .map(|c| {
-                    (
-                        text(c, "/plane").unwrap_or_default(),
-                        time_at(c, "/not_after"),
-                    )
+                .map(|c| ListenerCertificate {
+                    plane: text(c, "/plane").unwrap_or_default(),
+                    key_algorithm: text(c, "/key_algorithm"),
+                    not_after: time_at(c, "/not_after"),
                 })
                 .collect()
         })
@@ -653,18 +663,23 @@ pub fn findings(
             ));
         }
         let soon = now + time::Duration::days(i64::from(thresholds.tls_days));
-        for (plane, not_after) in &member.certificates {
-            if let Some(at) = not_after
-                && *at <= soon
+        for certificate in &member.certificates {
+            if let Some(at) = certificate.not_after
+                && at <= soon
             {
-                let listener = match plane.as_str() {
+                let listener = match certificate.plane.as_str() {
                     "both" => "the one listener".to_owned(),
                     other => format!("the {other} listener"),
                 };
+                // A listener may serve two, each renewed on its own.
+                let kind = certificate
+                    .key_algorithm
+                    .as_ref()
+                    .map_or_else(String::new, |algorithm| format!("{algorithm} "));
                 found.push(one(
                     "tls_expiring",
                     format!(
-                        "the certificate of {listener} expires {}",
+                        "the {kind}certificate of {listener} expires {}",
                         at.format(&Rfc3339).unwrap_or_default()
                     ),
                 ));

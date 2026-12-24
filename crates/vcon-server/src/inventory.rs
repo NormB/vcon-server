@@ -25,7 +25,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -100,8 +99,25 @@ pub struct Listener {
     pub plane: Plane,
     /// The address it is bound to.
     pub address: SocketAddr,
-    /// Its certificate, or why it could not be read.
-    pub certificate: Result<Certificate, String>,
+    /// The certificate of each of its keys, or why it could not be read.
+    pub certificates: Vec<Result<Certificate, String>>,
+}
+
+impl Listener {
+    /// The listener of `plane` at `address` that serves `certificates`, one
+    /// for each of its keys.
+    #[must_use]
+    pub fn new(plane: Plane, address: SocketAddr, certificates: &[CertificateDer<'_>]) -> Listener {
+        let read = |der: &CertificateDer<'_>| {
+            certificate(der)
+                .ok_or_else(|| "not an X.509 certificate this server can read".to_owned())
+        };
+        Listener {
+            plane,
+            address,
+            certificates: certificates.iter().map(read).collect(),
+        }
+    }
 }
 
 /// The facts of a server that do not change while it runs: read at start.
@@ -339,7 +355,8 @@ pub fn document(facts: &Facts, live: &Live, read_at: OffsetDateTime, reading: &R
     let certificates: Vec<Value> = facts
         .listeners
         .iter()
-        .map(|l| match &l.certificate {
+        .flat_map(|l| l.certificates.iter().map(move |c| (l, c)))
+        .map(|(l, certificate)| match certificate {
             Ok(c) => json!({
                 "plane": plane_name(l.plane),
                 "source": "live",
@@ -610,20 +627,6 @@ pub fn instance_id(dir: &Path) -> std::io::Result<String> {
     }
 }
 
-/// What the first certificate of the PEM chain in `path` says.
-///
-/// # Errors
-///
-/// Why it could not be read.
-pub fn certificate_file(path: &Path) -> Result<Certificate, String> {
-    let first = CertificateDer::pem_file_iter(path)
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or_else(|| "no certificate".to_owned())?
-        .map_err(|e| e.to_string())?;
-    certificate(&first).ok_or_else(|| "not an X.509 certificate this server can read".to_owned())
-}
-
 /// One DER element: its tag, its contents, and what follows it.
 fn element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let (&tag, rest) = input.split_first()?;
@@ -765,7 +768,7 @@ pub(crate) fn sample_facts(dir: &Path) -> Facts {
         listeners: vec![Listener {
             plane: Plane::Both,
             address: SocketAddr::from(([127, 0, 0, 1], 0)),
-            certificate: Err("not read in this test".to_owned()),
+            certificates: vec![Err("not read in this test".to_owned())],
         }],
         catalog_backend: "local",
         storage_backend: "local",
