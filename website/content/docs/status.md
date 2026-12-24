@@ -7,7 +7,7 @@ weight = 79
 group = "project"
 +++
 
-vcon-server 0.7.0 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.1 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -758,6 +758,19 @@ directory under `clients/` needs a row.
 - **The C library** (since 0.7.0): `libvcon` checks a vCon and builds one from
   a finished call, for a program in C. See
   [libvcon for C](@/docs/libvcon.md).
+- **A classical key exchange refused** (since 0.7.1):
+  `tls.allow_classical_tls = false` leaves TLS 1.3 with X25519MLKEM768 or
+  SecP256r1MLKEM768, on every listener and every connection the server makes;
+  the clients have the setting too. See
+  [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange).
+- **A certificate of each kind** (since 0.7.1): the files of `tls.cert` and
+  `tls.key` may hold one with ML-DSA and a classical one, and each client gets
+  the one it can check. `cert create` makes both. See
+  [a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate).
+- **`crit` heeded** (since 0.7.1): a signature or an encrypted vCon whose
+  `crit` names an extension, or is malformed, does not verify or open, in the
+  server and the `vcon` library. See
+  [signed vCons](@/docs/configuration.md#signed-vcons).
 
 ## The PostgreSQL catalog preview
 
@@ -774,7 +787,7 @@ once, for every entry here:
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
 - **Schema version 23 of the PostgreSQL preview.** `vcon-server migrate`
-  of release 0.7.0 leaves the database at version 23; releases
+  of releases 0.7.0 and 0.7.1 leaves the database at version 23; releases
   0.4.26 to 0.6.6 leave it at 22, releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
@@ -860,21 +873,6 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.7.0 does not have these:
-
-- **A classical key exchange refused** (since 0.7.1):
-  `tls.allow_classical_tls = false` leaves TLS 1.3 with X25519MLKEM768 or
-  SecP256r1MLKEM768, on every listener and every connection the server makes;
-  the clients have the setting too. See
-  [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange).
-- **A certificate of each kind** (since 0.7.1): the files of `tls.cert` and
-  `tls.key` may hold one with ML-DSA and a classical one, and each client gets
-  the one it can check. `cert create` makes both. See
-  [a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate).
 
 ## Being built
 

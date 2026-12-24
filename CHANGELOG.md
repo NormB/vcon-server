@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
 ### Changed
 
 - **`cert create` makes two certificates in the same files.**
@@ -3159,7 +3161,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/NormB/vcon-server/releases/tag/v0.7.1
 [0.7.0]: https://github.com/NormB/vcon-server/releases/tag/v0.7.0
 [0.6.6]: https://github.com/NormB/vcon-server/releases/tag/v0.6.6
 [0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5
