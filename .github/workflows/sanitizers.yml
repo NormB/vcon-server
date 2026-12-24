@@ -215,6 +215,14 @@ jobs:
           # passed on the sanitizer's own regions, which is no measure of
           # glibc's. The plain test job runs them all.
           #
+          # And the tests that bound a process's resident memory, each named
+          # with the prefix resident_memory_. The sanitizer keeps freed
+          # memory in a quarantine, 256 MiB by default, to find a use after
+          # free, so the resident size grows with what was allocated and not
+          # with what is held. Measured in run 51587884204: verifying a
+          # sealed backup of 192 MiB peaked 8.5 MiB over one of 8 MiB, where
+          # the bound is 8 MiB. The plain test job holds the bound.
+          #
           # By prefix, not by a list of names: a list went stale when one of
           # them was renamed (#66), and the job failed for a test it meant
           # to leave out. A test that loses its prefix runs here and fails
@@ -229,7 +237,7 @@ jobs:
             --locked -p vcon-server --lib --bins --tests)
           all="$(scripts/nextest.sh list "${build[@]}" --message-format oneline 2>/dev/null)"
           echo "left out under AddressSanitizer:"
-          for prefix in mlock_ glibc_malloc_; do
+          for prefix in mlock_ glibc_malloc_ resident_memory_; do
             defined="$(git grep -hoE "\\bfn ${prefix}[a-z0-9_]+" -- crates | sed 's/^fn //' | sort -u)"
             listed="$(printf '%s\n' "$all" \
               | sed -n "s/^[^ ]* \\([a-z0-9_]*::\\)*\\(${prefix}[a-z0-9_]*\\)\$/\\2/p" | sort -u)"
@@ -241,4 +249,4 @@ jobs:
               exit 1
             fi
           done
-          scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_ --skip glibc_malloc_
+          scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_ --skip glibc_malloc_ --skip resident_memory_
