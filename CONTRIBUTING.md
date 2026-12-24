@@ -10,6 +10,8 @@ says what the server guarantees; a change must keep every guarantee there.
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 [GOVERNANCE.md](GOVERNANCE.md) says who decides and what a contributor and the
 maintainer each do; [MAINTAINERS.md](MAINTAINERS.md) lists the maintainers.
+[AI_POLICY.md](AI_POLICY.md) says how AI coding agents take part, and that
+every change passes the same gates, whoever wrote it.
 For a first pull request, see [Your first change](#your-first-change).
 
 Each change comes with the test that encodes it, written first and seen
@@ -44,20 +46,21 @@ after it passes.
 
 ## Code review
 
-The maintainer reviews every pull request before it merges
-([AI_POLICY.md](AI_POLICY.md)). The rules of `main` require checks, not an
-approval, so the reviewer reads what no tool checks. For each point below,
-the last column names the tool that enforces it, or says the reviewer
-checks it by reading.
+The maintainer does not read every change before it merges; AI coding agents
+review each other's work ([AI_POLICY.md](AI_POLICY.md)). The rules of `main`
+require checks, not an approval: a change merges when it has passed every
+gate. A review reads what no tool checks. For each point below, the last
+column names the tool that enforces it, or says that only a review checks
+it, by reading.
 
-| The reviewer checks | Enforced by |
+| What a change must keep to | Enforced by |
 |---|---|
-| Each change of behavior has a test that fails without the change, for the right reason. | The reviewer: the test is seen to fail first, and faults injected into the change's code are caught ([how the code is tested](https://vcon-server.com/docs/development/#how-the-code-is-tested)). |
+| Each change of behavior has a test that fails without the change, for the right reason. | A review: the test is seen to fail first, and faults injected into the change's code are caught ([how the code is tested](https://vcon-server.com/docs/development/#how-the-code-is-tested)). |
 | Every assertion says in its message what it checks. | `scripts/check_style.py` (`assert-message`), in the commit hook and CI; a file listed in `style/assert-message-baseline.txt` may not gain one without a message. |
 | Test data is reserved: `example.com` addresses, 555-01xx numbers, RFC 5737 and RFC 3849 addresses. | `scripts/scan_forbidden.py`, in the commit hook and CI's scan of every tracked file. |
-| A change a user can see has an entry under `[Unreleased]` in CHANGELOG.md. | The reviewer for the entry being there; `scripts/check_changelog.py` (commit hook and CI) for its shape, and `scripts/check_changelog_released.py` for released sections left as released. |
-| The pages say what the code does. | Partly: CI runs the how-to pages' commands (`scripts/docs_test.py`), and the tests fail on a command, flag, configuration key, MCP tool, environment variable, on-disk format or audit record that differs from its snapshot in `contract/` or from its page. The reviewer reads the rest. |
-| A change to keys, cryptography, access, the audit logs or a parser of outside input keeps the [assurance case](https://vcon-server.com/docs/assurance-case/) true: its threat model, trust boundaries and the weaknesses it counters. | The reviewer. Beside it: no assertion message, panic or debug print shows a credential (`scripts/check_style.py`, `credential-in-message`); code scanning's `CodeQL` check and OSV-Scanner are required on `main`, and `CI success` needs cargo-deny's job. |
+| A change a user can see has an entry under `[Unreleased]` in CHANGELOG.md. | A review for the entry being there; `scripts/check_changelog.py` (commit hook and CI) for its shape, and `scripts/check_changelog_released.py` for released sections left as released. |
+| The pages say what the code does. | Partly: CI runs the how-to pages' commands (`scripts/docs_test.py`), and the tests fail on a command, flag, configuration key, MCP tool, environment variable, on-disk format or audit record that differs from its snapshot in `contract/` or from its page. A review reads the rest. |
+| A change to keys, cryptography, access, the audit logs or a parser of outside input keeps the [assurance case](https://vcon-server.com/docs/assurance-case/) true: its threat model, trust boundaries and the weaknesses it counters. | A review. Beside it: no assertion message, panic or debug print shows a credential (`scripts/check_style.py`, `credential-in-message`); code scanning's `CodeQL` check and OSV-Scanner are required on `main`, and `CI success` needs cargo-deny's job. |
 | Every commit is signed by an allowed signer, and a contributor's carries a DCO sign-off. | The pre-push hook and the rules of `main` for signatures; the required `DCO` check for the sign-off ([Signing off commits](#signing-off-commits)). |
 | CI is green on the branch as it would merge. | The rules of `main`: `CI success` and the other required checks pass on a branch that is up to date with `main`. |
 

@@ -131,6 +131,8 @@ It does not verify signatures or decrypt.
 - [Documentation](https://docs.rs/vcon)
 - [Source](https://github.com/NormB/vcon-server/tree/main/crates/vcon)
 - [vcon-server.com](https://vcon-server.com/)
+- [AI policy](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md): how AI
+  coding agents take part in the project
 
 ## License
 

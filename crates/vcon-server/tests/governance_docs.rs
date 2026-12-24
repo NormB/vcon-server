@@ -807,6 +807,94 @@ fn the_ai_policy_links_the_manifesto() {
     );
 }
 
+/// The pages outside the site that link AI_POLICY.md, beside README.md. A
+/// crate's README is shown on crates.io, where a relative path leads
+/// nowhere, so those link it by its address.
+const AI_POLICY_PAGES: [&str; 4] = [
+    "CONTRIBUTING.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "crates/vcon/README.md",
+    "crates/vcon-server/README.md",
+];
+const AI_POLICY_URL: &str = "https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md";
+
+#[test]
+fn each_page_a_contributor_or_user_starts_at_links_the_ai_policy() {
+    let missing: Vec<&str> = AI_POLICY_PAGES
+        .into_iter()
+        .filter(|page| {
+            let text = std::fs::read_to_string(root().join(page)).unwrap_or_default();
+            let absolute = page.ends_with("/README.md") || page.starts_with(".github/");
+            if absolute {
+                !links(&text).iter().any(|target| target == AI_POLICY_URL)
+            } else {
+                !links_to(&section(&text, "Orientation"), AI_POLICY)
+            }
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these pages do not link {AI_POLICY}: {missing:?}"
+    );
+}
+
+/// What the maintainer does not do is said where the project says how a
+/// change gets to `main`.
+const NOT_EVERY_CHANGE: &str = "The maintainer does not read every change before it";
+
+#[test]
+fn the_ai_policy_says_what_the_maintainer_does_and_does_not_do() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let agents = words(&section(&read(AI_POLICY), "AI agents in this project"));
+    for said in [
+        "The maintainer sets the project's direction, its rules and its quality standards, and \
+         decides what is built.",
+        "review each other's work. A change is merged only when it has passed every gate below.",
+        NOT_EVERY_CHANGE,
+    ] {
+        assert!(agents.contains(said), "{AI_POLICY} does not say {said:?}");
+    }
+    let responsible = words(&section(&read(AI_POLICY), "Who is responsible"));
+    assert!(
+        responsible.contains("takes full responsibility for everything merged into `main`"),
+        "{AI_POLICY} does not say who is responsible: {responsible}"
+    );
+}
+
+/// No page claims a review by the maintainer that AI_POLICY.md says does
+/// not take place for every change.
+#[test]
+fn no_page_says_that_the_maintainer_reviews_every_change() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for page in [
+        "AI_POLICY.md",
+        "CONTRIBUTING.md",
+        "GOVERNANCE.md",
+        "MAINTAINERS.md",
+        "README.md",
+        "SECURITY.md",
+        "website/content/docs/development.md",
+        "website/content/docs/security-review.md",
+    ] {
+        let text = words(&read(page));
+        for claim in [
+            "maintainer reviews",
+            "Reviews and merges",
+            "reviews every",
+            "Merges reviewed",
+            "merged, reviewed",
+        ] {
+            assert!(!text.contains(claim), "{page} says {claim:?}");
+        }
+    }
+    for page in ["CONTRIBUTING.md", "website/content/docs/security-review.md"] {
+        assert!(
+            words(&read(page)).contains(NOT_EVERY_CHANGE),
+            "{page} says how a change is reviewed, and not that {NOT_EVERY_CHANGE:?}"
+        );
+    }
+}
+
 #[test]
 fn the_readme_links_the_ai_policy() {
     assert!(

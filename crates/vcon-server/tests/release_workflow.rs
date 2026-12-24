@@ -1114,6 +1114,11 @@ fn the_site_holds_the_version_it_names_in_a_static_file() {
         write.contains("TREE: ${{ needs.decide.outputs.tree }}"),
         "the version the decision deployed"
     );
+    assert!(
+        write
+            .contains("grep -qF \"/releases/tag/v$TREE\\\">v$TREE</a>\" website/public/index.html"),
+        "the page's footer names that same version, or nothing is uploaded"
+    );
     let built = build.find("- name: Build site").expect("the build step");
     let written = build
         .find("- name: Record the release the site names")

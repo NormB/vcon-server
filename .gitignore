@@ -18,6 +18,8 @@ __pycache__/
 # The files the site publishes from elsewhere in the tree, copied in before
 # each build by scripts/stage_site.py (one tracked copy of each)
 /website/static/openapi.json
+# The version the footer names, written by the same script from Cargo.toml
+/website/data/release.toml
 
 # Local secrets (Cloudflare token and ids); never committed
 .env
