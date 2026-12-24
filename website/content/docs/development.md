@@ -72,6 +72,7 @@ crates/
         ├── config.rs      the configuration file
         ├── secret_file.rs  the one rule for every secret file the configuration names
         ├── crypto.rs      the one place that calls a cryptographic library
+        ├── toml_file.rs   reading the TOML files of an operator, and what a refusal of one says
         ├── tls.rs         the one TLS crypto provider, X25519MLKEM768 first
         ├── datadir.rs     who may use the data directory at once
         ├── serve.rs       the server and its purge sweep
