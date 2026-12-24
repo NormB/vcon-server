@@ -23,7 +23,7 @@ use serde_json::json;
 
 use super::{CommandError, Log, line, tenant_id};
 use crate::audit::AuditError;
-use crate::audit::chain::Log as AuditLog;
+use crate::audit::chain::{self, Log as AuditLog};
 use crate::audit::checkpoint::{Payload, SignatureScheme};
 use crate::audit::lines::{self, LineError};
 use crate::audit::verify::{
@@ -209,6 +209,10 @@ fn report_line(log: AuditLog, report: &Report) -> serde_json::Value {
         "legacy": report.legacy,
         "checkpoints": report.checkpoints,
         "verified_to": report.verified_to,
+        "signed_by": report.signed_by.map(|by| json!({
+            "key_id": chain::hex(&by.key_id),
+            "alg": by.scheme.name(),
+        })),
         "unsigned_tail": report.unsigned_tail,
         "open_counts": report.open_counts,
         "warnings": warnings,

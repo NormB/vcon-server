@@ -100,6 +100,12 @@ checkpoints kept outside the server shows that with either signature.
 - The old keys stay published at `GET /audit/checkpoint-keys`, and what they
   signed still verifies. `vcon-server audit verify` checks each checkpoint by
   the algorithm of its own key. To verify an export, use 0.7.0 or later.
+- Once a new key has signed, a checkpoint by an older key breaks the log. But
+  someone who can forge Ed25519 could sign the whole log again with the old
+  key. So after a change to ML-DSA, keep a copy of the new key's line from
+  `GET /audit/checkpoint-keys` outside the server, and check that `signed_by`
+  in the report of `audit verify` names that key. Its signature covers every
+  record before it.
 - An ML-DSA-65 signature has 3309 bytes in place of 64. A log with a new
   record in every minute grows by up to 5 MB more a day.
 

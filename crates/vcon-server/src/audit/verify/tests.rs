@@ -147,9 +147,19 @@ fn checkpoints(
     by: &Signer,
     legacy: LegacyFields,
 ) -> Vec<Signed> {
+    let signed: Vec<(u64, &Signer)> = at_n.iter().map(|&n| (n, by)).collect();
+    checkpoints_by(entries, &signed, legacy)
+}
+
+/// As [`checkpoints`], each signed by the signer beside its place.
+fn checkpoints_by(
+    entries: &[Entry<'_>],
+    signed: &[(u64, &Signer)],
+    legacy: LegacyFields,
+) -> Vec<Signed> {
     let mut prev = [0; 32];
     let mut out = Vec::new();
-    for &n in at_n {
+    for &(n, by) in signed {
         let mut frontier = Frontier::new();
         for entry in &entries[..n as usize] {
             frontier.push(entry.leaf);
@@ -161,7 +171,7 @@ fn checkpoints(
             root: frontier.root(),
             at: at(10_000 + n as i64).to_owned(),
             prev,
-            alg: SignatureScheme::Ed25519.byte(),
+            alg: by.scheme().byte(),
             key_id: by.key_id(),
             legacy_max_seq: legacy.max_seq,
             legacy_count: legacy.count,
@@ -652,6 +662,52 @@ fn a_flipped_signature_breaks() {
         "the signature at 5"
     );
     assert_eq!(report.checkpoints, 0, "it does not count as verified");
+}
+
+/// A log that changed to ML-DSA: the old Ed25519 key stays published, and
+/// whoever can forge its signatures goes on with it.
+#[test]
+fn a_later_checkpoint_by_the_key_before_breaks() {
+    let entries = chain(&reads(12));
+    let old = signer();
+    let new = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let keys = keys(&[&old, &new]);
+    let changed = checkpoints_by(&entries, &[(4, &old), (8, &new), (12, &new)], NO_LEGACY);
+    let report = verify(&input(&entries, &changed, &keys));
+    assert_eq!(report.broken, None, "a change of key is no break");
+    assert_eq!(
+        report.signed_by.map(|by| (by.key_id, by.scheme)),
+        Some((new.key_id(), SignatureScheme::MlDsa65)),
+        "the last checkpoint's key"
+    );
+    let back = checkpoints_by(&entries, &[(4, &old), (8, &new), (12, &old)], NO_LEGACY);
+    let report = verify(&input(&entries, &back, &keys));
+    assert_eq!(
+        broken(&report),
+        Some((BreakKind::UntrustedKey, 12)),
+        "the old key signs no more"
+    );
+    assert_eq!(report.verified_to, 8, "what the new key signed holds");
+}
+
+/// Signed again from the start by the old key, the log is whole by its own
+/// keys: the report says which key vouches for it.
+#[test]
+fn a_log_signed_again_by_the_old_key_shows_that_key() {
+    let entries = chain(&reads(12));
+    let old = signer();
+    let new = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let keys = keys(&[&old, &new]);
+    let again = checkpoints(&entries, &[4, 8, 12], &old, NO_LEGACY);
+    let report = verify(&input(&entries, &again, &keys));
+    assert_eq!(report.broken, None, "each signature verifies");
+    assert_eq!(
+        report.signed_by.map(|by| (by.key_id, by.scheme)),
+        Some((old.key_id(), SignatureScheme::Ed25519)),
+        "and it is not the new key's"
+    );
+    let unsigned = verify(&input(&entries, &[], &keys));
+    assert_eq!(unsigned.signed_by, None, "no checkpoint, no signer");
 }
 
 #[test]

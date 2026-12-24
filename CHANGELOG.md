@@ -107,6 +107,12 @@ All notable changes to this project are recorded here. The format follows
     key signed still verifies. The default stays `ed25519`.
   - Limit: A checkpoint signed with `ML-DSA-65` takes about 3 KB more.
   - Docs: [Audit logs](https://vcon-server.com/docs/audit-logs/)
+- **`audit verify` says which key signed the last checkpoint.**
+  - Effect: The member `signed_by` names its `key_id` and `alg`. A checkpoint
+    by a key older than the one before it breaks the log.
+  - Do: After a change to ML-DSA, compare it with a copy of the new key kept
+    outside the server.
+  - Docs: [Audit logs](https://vcon-server.com/docs/audit-logs/)
 - **The `vcon` library signs with ML-DSA and verifies signed vCons.**
   - Effect: `vcon::write::MlDsa` and the module `vcon::verify`, with the
     feature `aws-lc` or `openssl`.

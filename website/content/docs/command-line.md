@@ -260,8 +260,10 @@ it takes no `--config`. Each `--witness` is a copy of checkpoint lines kept
 outside the server: the log's root at each of its places must be the
 same. With `--trusted-key`, a checkpoint signed by any other key breaks
 the log. The report is `{"log", "records", "legacy", "checkpoints",
-"verified_to", "unsigned_tail", "open_counts", "warnings", "break"}`:
-`verified_to` is the place the last checkpoint that verified covers,
+"verified_to", "signed_by", "unsigned_tail", "open_counts", "warnings",
+"break"}`: `verified_to` is the place the last checkpoint that verified
+covers, `signed_by` (since 0.7.0) the `key_id` and `alg` of the key that
+signed it, `null` when none did,
 `unsigned_tail` the records after it, and `break` is `null` or
 `{"kind", "n", "seq"}`, the first break. The command exits 1 on a break.
 [Verify an audit log](@/docs/read-audit-logs.md#verify-an-audit-log)

@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::chain::{Frontier, Hash, LegacyDigest, Log, Record, leaf_hash};
-use super::checkpoint::{Payload, verify_signature};
+use super::checkpoint::{Payload, SignatureScheme, verify_signature};
 
 /// A record of the chain with its place, seq and stored leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,8 @@ pub enum BreakKind {
     Prev,
     /// A checkpoint's signature does not verify.
     Signature,
-    /// A checkpoint is signed by a key not published or not trusted.
+    /// A checkpoint is signed by a key not published or not trusted, or by
+    /// one published before the key of the checkpoint before it.
     UntrustedKey,
     /// A checkpoint is of another log.
     WrongLog,
@@ -124,6 +125,13 @@ pub enum Warning {
     ClockBack { n: u64 },
 }
 
+/// The key that signed a checkpoint, and its algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedBy {
+    pub key_id: [u8; 16],
+    pub scheme: SignatureScheme,
+}
+
 /// What a check found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Report {
@@ -133,6 +141,9 @@ pub struct Report {
     pub checkpoints: u64,
     /// The records the last verified checkpoint covers.
     pub verified_to: u64,
+    /// Who signed that checkpoint; None when none verified. Its signature
+    /// covers every record before it, so this key vouches for them all.
+    pub signed_by: Option<SignedBy>,
     /// The records after it.
     pub unsigned_tail: u64,
     /// Counted records not yet closed.
@@ -148,6 +159,7 @@ pub struct Report {
 pub struct Setup<'a> {
     pub log: Log,
     pub checkpoints: &'a [Signed],
+    /// The published keys, oldest first, as the log lists them.
     pub keys: &'a [Key],
     /// When given, only these public keys may sign.
     pub trusted: Option<&'a [Vec<u8>]>,
@@ -162,6 +174,7 @@ pub struct Input<'a> {
     /// The chain's records, in the order the log holds them.
     pub entries: &'a [Entry<'a>],
     pub checkpoints: &'a [Signed],
+    /// The published keys, oldest first, as the log lists them.
     pub keys: &'a [Key],
     /// When given, only these public keys may sign.
     pub trusted: Option<&'a [Vec<u8>]>,
@@ -212,6 +225,9 @@ pub struct Verifier<'a> {
     prev: Hash,
     checkpoints: Vec<&'a Signed>,
     next_checkpoint: usize,
+    /// The place among the published keys of the one that signed the last
+    /// verified checkpoint.
+    signer: usize,
     witnesses: Vec<Witness>,
     next_witness: usize,
     /// Whether the checkpoints and witnesses at the start were checked:
@@ -267,6 +283,7 @@ impl<'a> Verifier<'a> {
             prev,
             checkpoints,
             next_checkpoint: 0,
+            signer: 0,
             witnesses,
             next_witness: 0,
             started: false,
@@ -429,46 +446,66 @@ impl<'a> Verifier<'a> {
 
     fn checkpoint(&mut self, signed: &Signed) -> Result<(), ()> {
         let p = &signed.payload;
-        let kind = if p.log != self.setup.log {
-            Some(BreakKind::WrongLog)
+        let signer = if p.log != self.setup.log {
+            Err(BreakKind::WrongLog)
         } else if p.root != self.frontier.root() {
-            Some(BreakKind::Root)
+            Err(BreakKind::Root)
         } else if p.prev != self.prev {
-            Some(BreakKind::Prev)
+            Err(BreakKind::Prev)
         } else {
             self.signature(signed)
         };
-        if let Some(kind) = kind {
-            self.broke(kind, p.n, None);
-            return Err(());
-        }
+        let (signer, signed_by) = match signer {
+            Ok(found) => found,
+            Err(kind) => {
+                self.broke(kind, p.n, None);
+                return Err(());
+            }
+        };
         if !self.legacy_holds(p) {
             self.broke(BreakKind::Legacy, 0, None);
             return Err(());
         }
         self.prev = p.hash();
+        self.signer = signer;
+        self.report.signed_by = Some(signed_by);
         self.report.checkpoints += 1;
         self.report.verified_to = p.n;
         Ok(())
     }
 
-    /// The break of a checkpoint's signature, if it has one.
-    fn signature(&self, signed: &Signed) -> Option<BreakKind> {
+    /// The key that signed the checkpoint, with its place among the
+    /// published ones, or the signature's break.
+    ///
+    /// A log signs with its newest key, so a key's checkpoints end where the
+    /// next key's begin. An older key that signs again is refused: whoever
+    /// forged the algorithm it is of could otherwise go on with it after the
+    /// log changed to another.
+    fn signature(&self, signed: &Signed) -> Result<(usize, SignedBy), BreakKind> {
         let p = &signed.payload;
-        let Some(key) = self.setup.keys.iter().find(|k| k.key_id == p.key_id) else {
-            return Some(BreakKind::UntrustedKey);
-        };
+        let (place, key) = self
+            .setup
+            .keys
+            .iter()
+            .enumerate()
+            .find(|(_, k)| k.key_id == p.key_id)
+            .ok_or(BreakKind::UntrustedKey)?;
+        if place < self.signer {
+            return Err(BreakKind::UntrustedKey);
+        }
         if self
             .setup
             .trusted
             .is_some_and(|trusted| !trusted.contains(&key.public))
         {
-            return Some(BreakKind::UntrustedKey);
+            return Err(BreakKind::UntrustedKey);
         }
         if !verify_signature(p.alg, &key.public, &p.to_bytes(), &signed.signature) {
-            return Some(BreakKind::Signature);
+            return Err(BreakKind::Signature);
         }
-        None
+        let scheme = SignatureScheme::of_public(&key.public).ok_or(BreakKind::Signature)?;
+        let key_id = key.key_id;
+        Ok((place, SignedBy { key_id, scheme }))
     }
 
     /// Whether the checkpoint's legacy fields are those of the records
