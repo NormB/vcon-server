@@ -5,7 +5,7 @@
 //! recipient, gzipped or not, in the General and the Flattened JSON
 //! Serialization, and refuses a JWE for another key, a changed tag or
 //! ciphertext, and an enc it does not decrypt.
-#![cfg(feature = "aws-lc")]
+#![cfg(any(feature = "aws-lc", feature = "openssl"))]
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::{KeySize, PrivateDecryptingKey};
@@ -65,6 +65,52 @@ fn recipient() -> (RsaOaepKey, RsaOaep) {
         RsaOaepKey::from_pkcs8(pkcs8.as_ref()).expect("a 2048-bit key"),
         RsaOaep::from_spki(spki.as_ref()).expect("a 2048-bit key"),
     )
+}
+
+/// Each `alg` a key takes unwraps what AWS-LC wrapped for it, and not what
+/// was wrapped for the other, whichever library this build is on.
+#[test]
+fn each_oaep_hash_unwraps_its_own_alone() {
+    use aws_lc_rs::rsa::{OAEP_SHA1_MGF1SHA1, OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey};
+    use vcon::decrypt::KeyDecrypter;
+    let private = PrivateDecryptingKey::generate(KeySize::Rsa2048).expect("a new key");
+    let public = OaepPublicEncryptingKey::new(private.public_key()).expect("a key for OAEP");
+    let pkcs8 = private.as_der().expect("PKCS #8 DER");
+    let key = RsaOaepKey::from_pkcs8(pkcs8.as_ref()).expect("a 2048-bit key");
+    for (hash, own, other) in [
+        (&OAEP_SHA1_MGF1SHA1, "RSA-OAEP", "RSA-OAEP-256"),
+        (&OAEP_SHA256_MGF1SHA256, "RSA-OAEP-256", "RSA-OAEP"),
+    ] {
+        let mut wrapped = vec![0; public.ciphertext_size()];
+        public
+            .encrypt(hash, &[7; 64], &mut wrapped, None)
+            .expect("wrapped");
+        let cek = key.decrypt_key(own, &wrapped).expect("its own alg");
+        assert_eq!(cek[..], [7; 64], "{own}");
+        assert!(key.decrypt_key(other, &wrapped).is_err(), "{own}: {other}");
+        let short = &wrapped[1..];
+        assert!(key.decrypt_key(own, short).is_err(), "{own}: cut");
+    }
+}
+
+/// A key is one DER item. Libraries differ on bytes after it, so a build
+/// that took them would take a key that another refuses.
+#[test]
+fn a_key_with_bytes_after_it_is_refused() {
+    let private = PrivateDecryptingKey::generate(KeySize::Rsa2048).expect("a new key");
+    let pkcs8 = private.as_der().expect("PKCS #8 DER");
+    let spki = private.public_key().as_der().expect("SPKI DER");
+    let longer = |der: &[u8]| [der, &[0]].concat();
+    assert!(
+        RsaOaepKey::from_pkcs8(&longer(pkcs8.as_ref())).is_err(),
+        "a private key"
+    );
+    assert!(
+        RsaOaep::from_spki(&longer(spki.as_ref())).is_err(),
+        "a public key"
+    );
+    let short = &spki.as_ref()[..spki.as_ref().len() - 1];
+    assert!(RsaOaep::from_spki(short).is_err(), "a cut one");
 }
 
 fn open(jwe: &[u8], key: &RsaOaepKey) -> Result<Vec<u8>, DecryptError> {

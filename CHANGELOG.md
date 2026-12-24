@@ -13,6 +13,72 @@ All notable changes to this project are recorded here. The format follows
   - Effect: It shows the newest release, linked to its notes, and links the
     changelog, the AI policy, the license and three related projects.
 
+### Deprecated
+
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a
+  later release.**
+  - Effect: Nothing changes yet. The log names each peer that used one of
+    the two, and `GET /metrics` says when one was last used.
+  - Do: Try `tls.profile = "approved"`, which leaves both out, or set
+    `"hybrid"` to keep them after the change.
+  - Limit: Only a peer that has neither secp256r1, secp384r1 nor
+    X25519MLKEM768, or that has no AES-GCM, loses its connection.
+  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+
+### Added
+
+- **`tls.profile = "approved"` offers only TLS algorithms that a NIST
+  standard approves.**
+  - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, in the
+    server, the client file and `vcon-scale`.
+  - Docs: [The coming default](https://vcon-server.com/docs/post-quantum-tls/)
+- **The server can be built on the system's OpenSSL in place of AWS-LC.**
+  - Effect: `--no-default-features --features openssl,s3,tui` uses OpenSSL 3.5
+    or later for TLS, data at rest and the catalogs.
+  - Limit: S3 request signatures and the PostgreSQL password login use other
+    code. The release binaries stay on AWS-LC.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
+- **`vcon-server --version` and `check` name the cryptographic library.**
+  - Effect: `--version` prints a second line; `check`'s summary has a member
+    `crypto`.
+  - Do: In a script that reads the version, use `vcon-server -V`, which prints
+    one line.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
+- **`vcon-client` stores, reads, lists, checks and compares vCons from
+  another machine.**
+  - Effect: One program and a Rust library, with no server installed; a
+    stopped folder goes on, and nothing is stored twice.
+  - Do: Get it as its page says, and give it the client file that
+    `vcon-server tui` reads.
+  - Limit: It is for this vcon-server, not for the Conserver of vcon-dev, and
+    has no command that administers, replaces or deletes.
+  - Docs: [Use a server from another
+    machine](https://vcon-server.com/docs/vcon-client/)
+- **The `vcon` library names each refusal as the server does.**
+  - Effect: `Rejection::slug` and `Rejection::title` give the problem type and
+    the title that vcon-server answers with.
+  - Docs: [The vcon library](https://vcon-server.com/docs/library/)
+
+### Changed
+
+- **A build without the default features must name its cryptographic
+  library.**
+  - Do: Add `aws-lc` to the features, as in `--no-default-features --features
+    aws-lc`.
+  - Effect: Without it the build stops and says so. The release binaries and a
+    plain `cargo install` are not affected.
+  - Docs: [Cryptography](https://vcon-server.com/docs/cryptography/)
+- **The S3 client keeps to `tls.profile`.**
+  - Effect: The server sends the AWS SDK's requests with its own HTTPS client,
+    on the same algorithms as every other connection.
+  - Limit: A `storage.s3.prefix` with `.` or `..` between slashes is refused,
+    since it cannot be sent as it is signed.
+  - Docs: [Connections](https://vcon-server.com/docs/post-quantum-tls/)
+- **The cryptographic library makes the nonce of every sealed value.**
+  - Effect: Nothing to see. The format does not change, and each release
+    reads what the other sealed.
+  - Docs: [Security](https://vcon-server.com/docs/security/)
+
 ### Fixed
 
 - **Two overlapping stores of the same bytes both succeed.**
@@ -24,6 +90,17 @@ All notable changes to this project are recorded here. The format follows
   - Was: They answered it past a request rate, and the description did not
     say so.
   - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
+
+### Security
+
+- **A trusted Ed25519 key of small order is refused at the start.**
+  - Was: `signatures.trusted_keys` took it, and anyone can make signatures
+    that such a key accepts.
+  - Do: Nothing, unless a start names a key. No key that a program generated
+    is one.
+  - Limit: An RSA key with an exponent of more than 33 bits is refused too;
+    it never verified anything.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
 
 ## [0.6.5] - 2026-12-23
 

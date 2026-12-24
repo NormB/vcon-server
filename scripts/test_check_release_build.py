@@ -114,6 +114,13 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(found), 1, f"one command without default features: {found}")
         self.assertEqual(args(found[0])[args(found[0]).index("-p") + 1], "vcon-server", f"it names the server package: {found}")
 
+    def test_a_build_without_default_features_names_the_library(self):
+        text = '[package]\nname = "s"\n[features]\ndefault = ["aws-lc", "s3"]\naws-lc = []\nopenssl = []\ns3 = []\npostgres = []\n'
+        found = [args(c) for c in check.commands(text)]
+        self.assertEqual([a[-4:] for a in found if "--no-default-features" in a], [["s", "--no-default-features", "--features", "aws-lc"]], f"a build has one library: {found}")
+        self.assertFalse([a for a in found if "openssl" in a], f"the second library is not added to the first: {found}")
+        self.assertEqual([a[-1] for a in found if "--no-default-features" not in a and "--features" in a], ["postgres"], f"the other features are checked: {found}")
+
     def test_each_feature_off_by_default_is_checked(self):
         found = [args(c) for c in check.commands(manifest()) if "--features" in c]
         self.assertEqual([a[a.index("--features") + 1] for a in found], ["postgres"], f"the postgres feature, which the release binaries carry: {found}")

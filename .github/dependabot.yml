@@ -7,9 +7,9 @@
 # check_dependabot.py fails on an entry that holds one.
 version: 2
 updates:
-  # The Cargo workspace at the repository root (both crates, one Cargo.lock)
+  # The Cargo workspace at the repository root (every crate, one Cargo.lock)
   # and the fuzz package, a workspace of its own with its own Cargo.lock.
-  # One entry for both: the fuzz package takes both crates by path, so a
+  # One entry for both: the fuzz package takes vcon and vcon-server by path, so a
   # bump of a requirement in crates/vcon-server/Cargo.toml (the exact
   # parquet pin, or any major bump) must update both lockfiles in one pull
   # request. With an entry each, #142 and #143 each updated one lockfile and

@@ -5,7 +5,7 @@
 //! the server makes or accepts that can take a provider is built on
 //! [`Profile::provider`].
 //!
-//! Two profiles, chosen with `[tls] profile` (the client file's
+//! Three profiles, chosen with `[tls] profile` (the client file's
 //! `tls_profile`, `vcon-scale --tls-profile`):
 //!
 //! - `hybrid`, the default: AWS-LC with the key-exchange groups named here,
@@ -15,6 +15,11 @@
 //!   than taken from rustls's defaults, because those depend on the rustls
 //!   cargo feature `prefer-post-quantum`: without it the hybrid group moves
 //!   to last place, and every client would quietly stop preferring it.
+//! - `approved`, the coming default: `hybrid` without the two algorithms no
+//!   NIST standard approves, plain X25519 and ChaCha20-Poly1305. What is
+//!   left is X25519MLKEM768, secp256r1 and secp384r1, with AES-GCM alone.
+//!   Until it is the default, `tls::unapproved` names each peer that a
+//!   connection used one of the two with.
 //! - `cnsa2`, the profile of draft-becker-cnsa2-tls-profile-06: TLS 1.3
 //!   only, the cipher suite TLS_AES_256_GCM_SHA384 only, the key-exchange
 //!   group ML-KEM-1024 only, and ML-DSA-87 only, for the certificates a peer
@@ -25,32 +30,35 @@
 //! Who uses it:
 //!
 //! - the API and operator listeners ([`crate::api::tls_config_named`]);
-//! - the PostgreSQL catalog client (`backend::postgres::connect`) under
-//!   `hybrid` only, through [`provider`]: under `cnsa2` the catalog is
+//! - the PostgreSQL catalog client (`backend::postgres::connect`), the
+//!   client of a transit engine (`key_wrap::transit`) and the one that
+//!   fetches a vCon's files ([`crate::fetch`]), through
+//!   [`Profile::client_builder`]; under `cnsa2` a catalog in PostgreSQL is
 //!   refused ([`Profile::refuse_postgres_catalog`]);
 //! - the reqwest clients (the MCP stdio proxy, the TUI, `vcon-scale`),
 //!   through the process default that [`install_default`] sets: reqwest 0.13
-//!   takes its provider from there.
+//!   takes its provider from there;
+//! - the S3 client and aws-config's HTTPS credential requests (STS; this
+//!   build has no SSO provider), which the AWS SDK sends through our own
+//!   HTTPS client (`backend::s3::http`), through [`Profile::client_builder`].
 //!
-//! The S3 client cannot take one: the AWS SDK's `CryptoMode::Custom` needs
-//! the `aws_sdk_unstable` cfg. It keeps `CryptoMode::AwsLc`, whose provider
-//! is rustls's AWS-LC default; a test holds that it prefers the hybrid group.
-//! aws-config's HTTPS credential requests (STS; this build has no SSO
-//! provider), made only for the S3
-//! client, run on that provider too. So the `cnsa2` profile refuses a
-//! configuration that reaches S3 ([`Profile::refuse_s3`]), and a catalog in
-//! PostgreSQL, which needs S3 ([`Profile::refuse_postgres_catalog`]),
-//! rather than let those clients agree on less.
+//! The `cnsa2` profile refuses a configuration that reaches S3
+//! ([`Profile::refuse_s3`]), and a catalog in PostgreSQL, which needs S3
+//! ([`Profile::refuse_postgres_catalog`]): no S3 service is known that meets
+//! it, so a start says so and not each request.
 //!
 //! A new TLS client or listener (a KMS backend, an ACME client, a webhook)
 //! takes [`Profile::provider`] and gets a negotiated-group test of its own.
 
 use std::sync::Arc;
 
-use rustls::crypto::aws_lc_rs::{self, kx_group};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, SignatureVerificationAlgorithm};
 use rustls::{ClientConfig, NamedGroup, ServerConfig, SignatureScheme, SupportedProtocolVersion};
+
+use crate::crypto::tls::{cipher_suite, default_provider, kx_group};
+
+pub(crate) mod unapproved;
 
 /// Which algorithms every TLS connection of the process may use.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -59,11 +67,24 @@ pub enum Profile {
     /// X25519MLKEM768 first, then the classical groups; TLS 1.3 and 1.2.
     #[default]
     Hybrid,
+    /// X25519MLKEM768 first, then secp256r1 and secp384r1, with AES-GCM
+    /// alone; TLS 1.3 and 1.2. The coming default.
+    Approved,
     /// CNSA 2.0: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87
     /// only, with no fallback.
     Cnsa2,
 }
 
+/// What a refusal under the `approved` profile names: the cipher suite.
+pub const NEEDS_APPROVED_SUITE: &str =
+    "tls.profile = \"approved\" requires a cipher suite with AES-GCM";
+/// What a refusal under the `approved` profile names: the key exchange.
+pub const NEEDS_APPROVED_GROUP: &str = "tls.profile = \"approved\" requires the key-exchange \
+     group X25519MLKEM768, secp256r1 or secp384r1";
+/// What a refusal under the `approved` profile names when the peer ended
+/// the handshake without saying which of the two it lacked.
+pub const NEEDS_APPROVED: &str = "tls.profile = \"approved\" requires AES-GCM and one of \
+     X25519MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake";
 /// What a refusal under the `cnsa2` profile names: TLS 1.3.
 pub const NEEDS_TLS13: &str = "CNSA 2.0 requires TLS 1.3";
 /// What a refusal under the `cnsa2` profile names: the cipher suite.
@@ -80,13 +101,14 @@ pub const NEEDS_ALL: &str = "CNSA 2.0 requires TLS 1.3, TLS_AES_256_GCM_SHA384, 
 
 impl Profile {
     /// Every profile, the default first.
-    pub const ALL: [Profile; 2] = [Profile::Hybrid, Profile::Cnsa2];
+    pub const ALL: [Profile; 3] = [Profile::Hybrid, Profile::Approved, Profile::Cnsa2];
 
     /// The profile's name in the configuration.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Profile::Hybrid => "hybrid",
+            Profile::Approved => "approved",
             Profile::Cnsa2 => "cnsa2",
         }
     }
@@ -100,7 +122,7 @@ impl Profile {
         Profile::ALL
             .into_iter()
             .find(|p| p.name() == text)
-            .ok_or_else(|| format!("{text:?} is not \"hybrid\" or \"cnsa2\""))
+            .ok_or_else(|| format!("{text:?} is not \"hybrid\", \"approved\" or \"cnsa2\""))
     }
 
     /// The provider every connection of this profile is built on.
@@ -114,16 +136,34 @@ impl Profile {
                     kx_group::SECP256R1,
                     kx_group::SECP384R1,
                 ],
-                ..aws_lc_rs::default_provider()
+                ..default_provider()
+            }),
+            // Written out, so that a suite or group a later AWS-LC adds is
+            // not taken before someone has looked for its standard.
+            Profile::Approved => Arc::new(CryptoProvider {
+                cipher_suites: vec![
+                    cipher_suite::TLS13_AES_256_GCM_SHA384,
+                    cipher_suite::TLS13_AES_128_GCM_SHA256,
+                    cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+                    cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+                    cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+                    cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+                ],
+                kx_groups: vec![
+                    kx_group::X25519MLKEM768,
+                    kx_group::SECP256R1,
+                    kx_group::SECP384R1,
+                ],
+                ..default_provider()
             }),
             // Each list holds one item, so there is nothing to fall back
             // to: a peer without it has no handshake.
             Profile::Cnsa2 => Arc::new(CryptoProvider {
-                cipher_suites: vec![aws_lc_rs::cipher_suite::TLS13_AES_256_GCM_SHA384],
+                cipher_suites: vec![cipher_suite::TLS13_AES_256_GCM_SHA384],
                 kx_groups: vec![kx_group::MLKEM1024],
                 signature_verification_algorithms: verifying_only(SignatureScheme::ML_DSA_87),
                 key_provider: &MlDsa87Keys,
-                ..aws_lc_rs::default_provider()
+                ..default_provider()
             }),
         }
     }
@@ -134,7 +174,7 @@ impl Profile {
         /// TLS 1.3 alone.
         static TLS13: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
         match self {
-            Profile::Hybrid => rustls::DEFAULT_VERSIONS,
+            Profile::Hybrid | Profile::Approved => rustls::DEFAULT_VERSIONS,
             Profile::Cnsa2 => TLS13,
         }
     }
@@ -160,7 +200,7 @@ impl Profile {
         chain: &[CertificateDer<'_>],
         key: &PrivateKeyDer<'_>,
     ) -> Result<(), String> {
-        if self == Profile::Hybrid {
+        if self != Profile::Cnsa2 {
             return Ok(());
         }
         if chain.is_empty() {
@@ -189,7 +229,9 @@ impl Profile {
                 ));
             }
         }
-        let loaded = aws_lc_rs::sign::any_supported_type(key)
+        let loaded = default_provider()
+            .key_provider
+            .load_private_key(key.clone_key())
             .map_err(|e| format!("{NEEDS_SIGNATURE}; the private key cannot be read: {e}"))?;
         key_is_ml_dsa_87(loaded.as_ref())
     }
@@ -200,7 +242,8 @@ impl Profile {
     /// # Errors
     ///
     /// Under `cnsa2`, the refusal: the S3 client, and the AWS SDK's
-    /// credential requests made for it, cannot be held to it.
+    /// credential requests made for it, have not been tested with a service
+    /// that meets it.
     pub fn refuse_s3(self, table: &str) -> Result<(), String> {
         let instead = if table == "export.s3" {
             "export to a directory instead"
@@ -208,13 +251,12 @@ impl Profile {
             "keep the objects in the data directory"
         };
         match self {
-            Profile::Hybrid => Ok(()),
+            Profile::Hybrid | Profile::Approved => Ok(()),
             Profile::Cnsa2 => Err(format!(
                 "tls.profile = \"cnsa2\" cannot be used with [{table}]: the S3 client, and the \
-                 AWS SDK's HTTPS credential requests (STS) \
-                 made for it, run on the AWS SDK's own TLS settings, which cannot be held to \
-                 TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87; {instead}, or \
-                 use tls.profile = \"hybrid\""
+                 AWS SDK's HTTPS credential requests (STS) made for it, have not been tested \
+                 with a service that has TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and \
+                 ML-DSA-87; {instead}, or use tls.profile = \"hybrid\""
             )),
         }
     }
@@ -229,13 +271,13 @@ impl Profile {
     /// Under `cnsa2`, the refusal.
     pub fn refuse_postgres_catalog(self) -> Result<(), String> {
         match self {
-            Profile::Hybrid => Ok(()),
+            Profile::Hybrid | Profile::Approved => Ok(()),
             Profile::Cnsa2 => Err(
                 "tls.profile = \"cnsa2\" cannot be used with catalog.backend = \"postgres\": a \
                  catalog in PostgreSQL needs its objects in S3 (storage.objects = \"s3\"), and \
-                 the S3 client cannot be held to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 \
-                 and ML-DSA-87; keep the catalog in the data directory (catalog.backend = \
-                 \"local\"), or use tls.profile = \"hybrid\""
+                 the S3 client has not been tested with a service that has TLS 1.3, \
+                 TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87; keep the catalog in the \
+                 data directory (catalog.backend = \"local\"), or use tls.profile = \"hybrid\""
                     .to_owned(),
             ),
         }
@@ -283,8 +325,23 @@ impl Profile {
             AlertDescription as Alert, CertificateError as Cert, Error, PeerIncompatible as Peer,
             PeerMisbehaved as Misbehaved,
         };
-        if self == Profile::Hybrid {
-            return None;
+        match self {
+            Profile::Hybrid => return None,
+            Profile::Approved => {
+                return Some(match error {
+                    Error::PeerIncompatible(Peer::NoKxGroupsInCommon)
+                    | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => {
+                        NEEDS_APPROVED_GROUP
+                    }
+                    Error::PeerIncompatible(Peer::NoCipherSuitesInCommon)
+                    | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedCipherSuite) => {
+                        NEEDS_APPROVED_SUITE
+                    }
+                    Error::AlertReceived(Alert::HandshakeFailure) => NEEDS_APPROVED,
+                    _ => return None,
+                });
+            }
+            Profile::Cnsa2 => {}
         }
         Some(match error {
             Error::PeerIncompatible(
@@ -531,7 +588,7 @@ fn key_is_ml_dsa_87(key: &dyn rustls::sign::SigningKey) -> Result<(), String> {
     }
 }
 
-/// The `cnsa2` profile's keys: AWS-LC's, and of those ML-DSA-87 only, so
+/// The `cnsa2` profile's keys: the library's, and of those ML-DSA-87 only, so
 /// this end signs its handshakes with ML-DSA-87 alone. Any other key, the
 /// listeners' or a client certificate's, is refused with the requirement.
 #[derive(Debug)]
@@ -542,22 +599,20 @@ impl rustls::crypto::KeyProvider for MlDsa87Keys {
         &self,
         key_der: PrivateKeyDer<'static>,
     ) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
-        let key = aws_lc_rs::sign::any_supported_type(&key_der)?;
+        let key = default_provider().key_provider.load_private_key(key_der)?;
         key_is_ml_dsa_87(key.as_ref()).map_err(rustls::Error::General)?;
         Ok(key)
     }
 }
 
-/// AWS-LC's verification of the one signature scheme `scheme`, for the
+/// The library's verification of the one signature scheme `scheme`, for the
 /// certificates a peer presents and the handshake signature it makes; none
-/// at all, so that every signature is refused, if AWS-LC has none for it.
+/// at all, so that every signature is refused, if it has none for it.
 pub(crate) fn verifying_only(scheme: SignatureScheme) -> WebPkiSupportedAlgorithms {
     let mapping: &'static [(
         SignatureScheme,
         &'static [&'static dyn SignatureVerificationAlgorithm],
-    )] = aws_lc_rs::default_provider()
-        .signature_verification_algorithms
-        .mapping;
+    )] = default_provider().signature_verification_algorithms.mapping;
     match mapping.iter().find(|(s, _)| *s == scheme) {
         Some(entry) => WebPkiSupportedAlgorithms {
             all: entry.1,
@@ -680,10 +735,11 @@ pub fn agreed_counts() -> AgreedCounts {
     }
 }
 
-/// Note one handshake the listener refused. Under the `cnsa2` profile the
-/// first refusal of each requirement since the start is logged at info,
-/// naming it: at most five lines a run, and nothing on a handshake that
-/// succeeds. Under `hybrid` nothing is logged, as before the profiles.
+/// Note one handshake the listener refused. Under the `approved` and
+/// `cnsa2` profiles the first refusal of each requirement since the start
+/// is logged at info, naming it: at most five lines a run, and nothing on a
+/// handshake that succeeds. Under `hybrid` nothing is logged, as before the
+/// profiles.
 pub(crate) fn count_refused(profile: Profile, error: &std::io::Error) {
     count_refused_in(&REFUSED, profile, error);
 }
@@ -691,7 +747,7 @@ pub(crate) fn count_refused(profile: Profile, error: &std::io::Error) {
 /// [`count_refused`] on the counters `slots`, in the order of
 /// [`REQUIREMENTS`]; the tests pass their own.
 fn count_refused_in(
-    slots: &[std::sync::atomic::AtomicU64; 5],
+    slots: &[std::sync::atomic::AtomicU64],
     profile: Profile,
     error: &std::io::Error,
 ) {
@@ -702,29 +758,33 @@ fn count_refused_in(
         return;
     };
     if slots[slot].fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
-        log_refused(needs);
+        log_refused(profile, needs);
     }
 }
 
 /// The requirements a refusal can name, in the order of [`REFUSED`].
-const REQUIREMENTS: [&str; 5] = [
+const REQUIREMENTS: [&str; 8] = [
     NEEDS_TLS13,
     NEEDS_SUITE,
     NEEDS_GROUP,
     NEEDS_SIGNATURE,
     NEEDS_ALL,
+    NEEDS_APPROVED_SUITE,
+    NEEDS_APPROVED_GROUP,
+    NEEDS_APPROVED,
 ];
 
 /// The handshakes refused, by the requirement each failed.
-static REFUSED: [std::sync::atomic::AtomicU64; 5] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static REFUSED: [std::sync::atomic::AtomicU64; REQUIREMENTS.len()] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; REQUIREMENTS.len()];
 
 /// The line [`count_refused`] logs for the first refusal of `needs`.
-fn log_refused(needs: &'static str) {
+fn log_refused(profile: Profile, needs: &'static str) {
     tracing::info!(
         requirement = needs,
-        "the first TLS handshake since the start that tls.profile = \"cnsa2\" refused for this \
-         requirement"
+        "the first TLS handshake since the start that tls.profile = \"{}\" refused for this \
+         requirement",
+        profile.name()
     );
 }
 
@@ -737,6 +797,8 @@ pub(crate) fn refused_requirement(
     rustls_cause(error).and_then(|tls| profile.requirement(tls))
 }
 
+#[cfg(test)]
+mod approved_tests;
 #[cfg(test)]
 mod cnsa2_tests;
 #[cfg(test)]

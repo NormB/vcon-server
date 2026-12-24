@@ -183,14 +183,17 @@ Two options are recorded and not approved to build:
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
 | The API listener (`listen`) and the operator listener (`operator.listen`) | server | `crates/vcon-server/src/api.rs` | `tls::provider()` under the default profile, through `Profile::server_config` of `tls.profile`: takes X25519MLKEM768 wherever the client lists it, then secp384r1, then the first of X25519 and secp256r1 in the client's order; a client that sent no key share for that group is asked for one (a HelloRetryRequest) |
-| The PostgreSQL catalog (`catalog.postgres`, with TLS) | client | `crates/vcon-server/src/backend/postgres/connect.rs` | `tls::provider()`: offers X25519MLKEM768 first, with shares for it and X25519; the PostgreSQL server picks the group |
+| The PostgreSQL catalog (`catalog.postgres`, with TLS) | client | `crates/vcon-server/src/backend/postgres/connect.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first, with shares for it and X25519; the PostgreSQL server picks the group |
 | `vcon-server mcp` (the MCP stdio proxy) and `vcon-server tui` | client | `crates/vcon-server/src/mcp/stdio.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with the client file's `tls_profile`: offers X25519MLKEM768 first |
 | `vcon-server fleet inventory`, to each server of its hosts file (since 0.6.2) | client | `crates/vcon-server/src/fleet.rs` | `tls::provider()` under the default profile, through the client builder of the MCP proxy with the hosts file's `tls_profile`: offers X25519MLKEM768 first |
 | OpenBao or Vault, when it holds the root key (`key_wrap.backend`, since 0.6.2) | client | `crates/vcon-server/src/key_wrap/transit.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first; the service picks the group |
 | The file at a `url` (`[url_fetch]`, since 0.6.0) | client | `crates/vcon-server/src/fetch.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first; the host picks the group |
 | `vcon-scale` | client | `crates/vcon-scale/src/main.rs` | `tls::provider()` under the default profile, made the process default for reqwest by `tls::install_default` with `--tls-profile`: offers X25519MLKEM768 first |
-| An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/Cargo.toml` | The AWS SDK's own AWS-LC client, which takes no provider of ours; its tests in `src/backend/s3.rs` find that it agrees on X25519MLKEM768 with a server that has it |
-| AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/Cargo.toml` | aws-config's default HTTPS client, AWS-LC through rustls, which takes no provider of ours; a test in `src/backend/s3.rs` finds that it offers X25519MLKEM768 first. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
+| An S3 bucket (`storage.s3`, and `export.s3` for a Parquet export) | client | `crates/vcon-server/src/backend/s3/http.rs` | `tls::provider()` under the default profile, through `Profile::client_builder` of `tls.profile`: offers X25519MLKEM768 first. Releases up to 0.6.6 used the AWS SDK's own client and its own list |
+| AWS credentials from the default chain over HTTPS (STS, for web identity and assumed roles) | client | `crates/vcon-server/src/backend/s3/http.rs` | the same client as for the bucket, with `tls::provider()`, but with the system's authorities whatever `ca_file` says. The instance metadata service and the ECS credential endpoint are plain HTTP on a link-local address by default |
+
+Under `tls.profile = "approved"` (from release 0.6.7) every row takes
+[that profile's provider](#the-coming-default).
 
 Under `tls.profile = "cnsa2"` (the client file's `tls_profile = "cnsa2"`,
 `vcon-scale --tls-profile cnsa2`) the listeners and those clients take
@@ -212,6 +215,59 @@ These are outside this page: vCon JOSE (RS256, ES256, RSA-OAEP), whose
 algorithms the vCon draft names, and the encryption at rest, which is
 symmetric with 256-bit keys. [SECURITY.md](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)
 lists each and why.
+
+## The coming default
+
+`hybrid` offers two algorithms that no NIST standard approves: X25519 on
+its own, and the cipher ChaCha20-Poly1305. X25519 inside X25519MLKEM768
+stays, since that hybrid is approved for its ML-KEM half. From release
+0.6.7 the profile `tls.profile = "approved"` leaves the two out, and it
+becomes the default in a release after 0.6.7. Until then nothing changes
+unless you set it.
+
+| Offered | `hybrid`, the default today | `approved`, the coming default |
+|---|---|---|
+| Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, secp256r1, secp384r1 |
+| Cipher suites | AES-GCM and ChaCha20-Poly1305 | AES-GCM |
+| Versions, certificates | TLS 1.3 and 1.2; any the server took before | the same |
+
+**Who has to act.** A peer keeps its connection when it has secp256r1 or
+secp384r1 and AES-GCM as well; it then uses those. Every complete TLS 1.3
+implementation has both: AES-128-GCM and secp256r1 are the two it must
+have ([RFC 9846, section 9.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-9.1)).
+A peer configured for X25519 alone or ChaCha20 alone, as some small devices
+are, gets no connection any more. Neither does a PostgreSQL server with
+`ssl_groups = 'X25519'`. A server with X25519 and secp256r1, which is
+PostgreSQL 18's default, agrees on secp256r1 with no extra round trip.
+
+**Which peers used one of the two.** From release 0.6.7 the server logs one
+warning for each, with the peer's address, and `GET /metrics` says when each
+algorithm was last used. The metrics name no peer, since a key that reads
+them may read nothing else:
+
+```text
+WARN vcon_server::tls::unapproved: a TLS connection used an algorithm that tls.profile = "approved", the default of a coming release, does not offer: see https://vcon-server.com/docs/post-quantum-tls/#the-coming-default peer=192.0.2.7 direction="inbound" algorithm="X25519"
+```
+
+```text
+vcon_tls_unapproved_last_use_timestamp_seconds{direction="inbound",algorithm="X25519"} 1798012800
+```
+
+- `inbound` is a client of a listener. `outbound` is a server this one
+  connects to: PostgreSQL, S3, OpenBao or Vault, or a host of `[url_fetch]`.
+- The log names the first 100 pairs of peer and algorithm. Every other peer
+  is `other`.
+- A named peer used one of the two. It may have others too, and then it
+  changes over by itself.
+- Not seen: an outbound connection over TLS 1.2, and ChaCha20 with an
+  outbound server that sends no session ticket. The test below finds both.
+
+**Try it.** Set `profile = "approved"` in `[tls]`, restart, and watch the
+log for a day. A handshake refused for it is logged once for each reason,
+as `the first TLS handshake since the start that tls.profile = "approved"
+refused for this requirement`. To go back, set `profile = "hybrid"`. That
+value keeps its meaning after the default changes, so a server that needs
+the two algorithms can set it today and is not touched by the change.
 
 ## Before you start
 

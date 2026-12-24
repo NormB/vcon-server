@@ -43,11 +43,14 @@ master key (32-byte file, never stored by the server)
   [PostgreSQL catalog](@/docs/postgres-catalog.md) preview the catalogs are
   rows of the database instead, whose sensitive columns are sealed or kept
   as an HMAC.
-- The server's own encryption, key derivation, HMACs, token hashes and
+- [Cryptography](@/docs/cryptography.md) lists each use with its standard,
+  and how to build the server on the system's OpenSSL instead. In the
+  release binaries, the server's own encryption, key derivation, HMACs,
+  hashes and
   checkpoint signatures use AWS-LC, through `aws-lc-rs`, and TLS uses
-  rustls with AWS-LC as its provider. Other code computes the rest:
-  SQLCipher (above); the SHA-512, SHA-384 and SHA-256 `content_hash`
-  digests of the files a vCon refers to (the `vcon` crate); the PostgreSQL
+  rustls with AWS-LC as its provider. AWS-LC also makes the random nonce of
+  each sealed value, inside the call that encrypts. Other code computes the
+  rest: SQLCipher (above); the PostgreSQL
   client's SCRAM-SHA-256 login and TLS channel binding
   (`postgres-protocol`, `tokio-postgres-rustls`); and the S3 client's
   request signatures and checksums (`aws-sigv4`, `aws-smithy-checksums`).
@@ -116,7 +119,10 @@ TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
 connection the server makes offers the hybrid key exchange X25519MLKEM768
 first, and its listeners agree on it with a client that offers it; a
 peer without it gets a classical group: see
-[post-quantum TLS](@/docs/post-quantum-tls.md). With `tls.profile =
+[post-quantum TLS](@/docs/post-quantum-tls.md). From release 0.6.7,
+`tls.profile = "approved"` leaves out the two algorithms no NIST standard
+approves, X25519 alone and ChaCha20-Poly1305
+([the coming default](@/docs/post-quantum-tls.md#the-coming-default)). With `tls.profile =
 "cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
 ML-KEM-1024 and ML-DSA-87 only, and S3 and a catalog in PostgreSQL are
 refused

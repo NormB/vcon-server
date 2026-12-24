@@ -7,8 +7,9 @@ use axum::http::{HeaderMap, HeaderValue};
 
 use super::{
     COOKIE, Cookie, Origin, amr_text, clear_cookie, cookie, csrf_token, from_origin, hash,
-    new_secret, same, set_cookie, well_formed,
+    new_secret, set_cookie, well_formed,
 };
+use crate::crypto::same;
 
 fn headers(of: &[(&'static str, &str)]) -> HeaderMap {
     let mut headers = HeaderMap::new();

@@ -12,12 +12,9 @@
 
 use std::fmt;
 
-use aws_lc_rs::hmac;
-
 use super::locked::LockedPage;
-use super::{
-    FORMAT, KEY_LEN, Key, KeyError, LABEL, NONCE_LEN, TAG_LEN, gcm_open, gcm_seal, hkdf_sha256,
-};
+use super::{KEY_LEN, Key, KeyError, LABEL, NONCE_LEN, TAG_LEN, gcm_open, sealed_blob};
+use crate::crypto::{hkdf_sha256, hmac_sha256};
 use crate::ids::TenantId;
 
 /// The HKDF info that makes the key sealed columns are derived from.
@@ -126,43 +123,24 @@ fn subkey(keys: &ColumnKeys, ctx: &ColumnContext<'_>) -> Result<Key, KeyError> {
     derive_key(keys.column.bytes(), &subkey_info(ctx))
 }
 
-/// Seals `plaintext` for the place `ctx` names, with a random nonce. The
-/// blob is the format byte, the nonce, the ciphertext and the tag.
+/// Seals `plaintext` for the place `ctx` names, with a random nonce that
+/// the cryptographic library makes. The blob is the format byte, the nonce,
+/// the ciphertext and the tag.
 ///
 /// # Errors
 ///
 /// [`KeyError::Memory`] if the subkey's page cannot be locked.
-///
-/// # Panics
-///
-/// Never: AWS-LC aborts the process rather than fail to give random bytes.
 pub fn seal_column(
     keys: &ColumnKeys,
     ctx: &ColumnContext<'_>,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, KeyError> {
-    // Drawn whole from the system generator, as `seal` draws its nonce.
-    let nonce: [u8; NONCE_LEN] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
-        .expect("AWS-LC aborts instead of failing")
-        .expose();
-    seal_column_with_nonce(keys, ctx, nonce, plaintext)
-}
-
-fn seal_column_with_nonce(
-    keys: &ColumnKeys,
-    ctx: &ColumnContext<'_>,
-    nonce: [u8; NONCE_LEN],
-    plaintext: &[u8],
-) -> Result<Vec<u8>, KeyError> {
     let key = subkey(keys, ctx)?;
-    let mut blob = Vec::with_capacity(SEALED_COLUMN_OVERHEAD + plaintext.len());
-    blob.push(FORMAT);
-    blob.extend(nonce);
-    blob.extend(plaintext);
-    let ad = associated_data(ctx, FORMAT);
-    let tag = gcm_seal(key.bytes(), nonce, &ad, &mut blob[1 + NONCE_LEN..]);
-    blob.extend(tag);
-    Ok(blob)
+    Ok(sealed_blob(
+        &key,
+        |format| associated_data(ctx, format),
+        plaintext,
+    ))
 }
 
 /// Opens a value [`seal_column`] made for the same keys and context; any
@@ -252,14 +230,6 @@ pub fn unwrap_key(
 #[must_use]
 pub fn mac(keys: &ColumnKeys, value: &[u8]) -> [u8; 32] {
     hmac_sha256(keys.index.bytes(), value)
-}
-
-pub(super) fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32] {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, key);
-    hmac::sign(&key, value)
-        .as_ref()
-        .try_into()
-        .expect("HMAC-SHA256 is 32 bytes")
 }
 
 #[cfg(test)]

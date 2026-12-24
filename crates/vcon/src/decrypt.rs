@@ -335,5 +335,5 @@ fn recipient(entry: &Map<String, Value>) -> Result<Recipient<'_>, DecryptError> 
     Ok((header, wrapped))
 }
 
-#[cfg(feature = "aws-lc")]
-pub use crate::write::aws_lc::RsaOaepKey;
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+pub use crate::write::algorithms::RsaOaepKey;

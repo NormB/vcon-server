@@ -24,6 +24,7 @@ below open each page's source in the repository.
 - [Store your first vCon](../website/content/docs/first-vcon.md): A first vCon end to end: store it, store it again, see a conflict refused, read it back byte for byte, list it, and delete it, each with a key that holds only the scope it needs, and every answer shown.
 - [Storing vCons](../website/content/docs/storing-vcons.md): What vcon-server accepts, what it checks, how versions, deletes and replaces work, and what it never does to a vCon.
 - [Producers](../website/content/docs/producers.md): Sending vCons to vcon-server from a recorder, a conserver or any other producer: keys, retries, and what each answer means.
+- [Use a server from another machine](../website/content/docs/vcon-client.md): Store, read, list, check and compare vCons on a vcon-server from another machine with the program vcon-client: its settings, each command, how a stopped run goes on, what verify proves, and the exit codes.
 - [Client examples](../website/content/docs/clients.md): Programs in curl, Python, TypeScript, Go and Rust that work through the HTTP API and MCP: store, gzip, list with a cursor, replace, legal hold, audit, admin and MCP calls, and delete.
 - [HTTP API](../website/content/docs/http-api.md): Every route: the scope it needs, what it takes, and what it answers.
 - [Console](../website/content/docs/console.md): Open the web console the server serves, sign in with an API key, and what the console does and does not keep.
@@ -76,6 +77,7 @@ below open each page's source in the repository.
 
 - [Security policy](../SECURITY.md): reporting a vulnerability, the response, supported versions, scope, the post-quantum key exchange, verifying a release, and disclosure.
 - [Security](../website/content/docs/security.md): The key hierarchy, what is encrypted with what, how the process protects keys in memory, and what an attacker gets from each thing they might steal.
+- [Cryptography](../website/content/docs/cryptography.md): Every use of cryptography in vcon-server: the algorithm, the standard that approves it, and the library that runs it. How to build the server on the system's OpenSSL in place of AWS-LC, how to see which library a binary has, and what may be said about FIPS.
 - [Use keys and scopes](../website/content/docs/keys-and-scopes.md): Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown.
 - [Assurance case](../website/content/docs/assurance-case.md): Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered.
 - [Security reviews](../website/content/docs/security-review.md): The security reviews made of vcon-server, each with its date, what was reviewed, how it was tested, what it found and the pull requests that fixed it, and the checks that review every change.

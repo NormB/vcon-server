@@ -243,10 +243,7 @@ async fn log_request(matched: Option<MatchedPath>, request: Request, next: Next)
             "openapi.json does not list {status} for {method} {route}"
         );
     }
-    let mut id = [0; 8];
-    // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-    // randomness, so `fill` never returns its error.
-    aws_lc_rs::rand::fill(&mut id).expect("AWS-LC aborts instead of failing");
+    let mut id = crate::crypto::random_bytes::<8>();
     crate::perf_inputs::fix_if_built(crate::perf_inputs::Stream::Request, &mut id);
     tracing::info!(
         request_id = %u64::from_be_bytes(id),
@@ -2680,6 +2677,12 @@ pub(crate) fn rejected(rejection: &Rejection) -> Problem {
     })
 }
 
+/// The name and title of Format's refusal, which the vcon crate holds, so
+/// that a client that checks a vCon before it sends it says the same.
+fn words(rejection: &Rejection) -> (&'static str, &'static str) {
+    (rejection.slug(), rejection.title())
+}
+
 /// The problem for Store's refusal or failure.
 fn failed(error: StoreError) -> Problem {
     Problem::Store(error)
@@ -2779,7 +2782,7 @@ impl Problem {
                 "The request does not come from this listener's own pages",
             ),
             Problem::BadCsrf => ("bad-csrf", "The session's CSRF token is missing or wrong"),
-            Problem::TooLarge => ("too-large", "The body is over the size limit"),
+            Problem::TooLarge => words(&Rejection::TooLarge),
             Problem::Timeout => ("timeout", "The body did not arrive in time"),
             Problem::BadBody => ("bad-body", "The body could not be read"),
             Problem::BadPathUuid => (
@@ -2803,43 +2806,26 @@ impl Problem {
                 ("unsupported-media-type", "This media type is not taken")
             }
             Problem::Invalid(invalid) => match invalid {
-                Invalid::BadGzip => ("bad-gzip", "The body is marked gzip but is not"),
-                Invalid::NotJson => ("not-json", "The body is not one JSON object"),
-                Invalid::DuplicateMember => ("duplicate-member", "An object repeats a member"),
-                Invalid::AmbiguousForm => {
-                    ("ambiguous-form", "The body is in more than one vCon form")
-                }
-                Invalid::NoForm => ("no-form", "The body is in no vCon form"),
-                Invalid::MissingUuid => ("missing-uuid", "The vCon has no uuid"),
-                Invalid::BadUuid => ("bad-uuid", "The uuid is not in RFC 9562 text form"),
-                Invalid::MissingCreatedAt => ("missing-created-at", "The vCon has no created_at"),
-                Invalid::BadPayload => ("bad-payload", "The signed payload cannot be read"),
-                Invalid::UuidMismatch => ("uuid-mismatch", "A signature names another uuid"),
-                Invalid::BadCritical => (
-                    "bad-critical",
-                    "critical or must_support is not a list of names",
-                ),
-                Invalid::UnsupportedExtension => (
-                    "unsupported-extension",
-                    "An extension the vCon needs is not supported",
-                ),
-                Invalid::TooDeep => ("too-deep", "The body nests too deeply"),
-                Invalid::BadJws => (
-                    "bad-jws",
-                    "A signature lacks a member or has a malformed one",
-                ),
-                Invalid::BadJwe => (
-                    "bad-jwe",
-                    "The encrypted vCon lacks a member or has a malformed one",
-                ),
-                Invalid::MissingAlgorithm => ("missing-algorithm", "No header names alg or enc"),
-                Invalid::AlgNone => ("alg-none", "A signature's alg is none"),
-                Invalid::RepeatedHeaderParameter => (
-                    "repeated-header-parameter",
-                    "A header parameter is in two headers",
-                ),
-                Invalid::MissingChain => ("missing-chain", "A signature has no x5c or x5u"),
-                Invalid::BadChain => ("bad-chain", "An x5c or x5u is malformed"),
+                Invalid::BadGzip => words(&Rejection::BadGzip),
+                Invalid::NotJson => words(&Rejection::NotJson),
+                Invalid::DuplicateMember => words(&Rejection::DuplicateKey),
+                Invalid::AmbiguousForm => words(&Rejection::AmbiguousForm),
+                Invalid::NoForm => words(&Rejection::NoForm),
+                Invalid::MissingUuid => words(&Rejection::MissingUuid),
+                Invalid::BadUuid => words(&Rejection::BadUuid),
+                Invalid::MissingCreatedAt => words(&Rejection::MissingCreatedAt),
+                Invalid::BadPayload => words(&Rejection::BadPayload),
+                Invalid::UuidMismatch => words(&Rejection::UuidMismatch),
+                Invalid::BadCritical => words(&Rejection::BadCritical),
+                Invalid::UnsupportedExtension => words(&Rejection::UnsupportedCritical(Vec::new())),
+                Invalid::TooDeep => words(&Rejection::TooDeep),
+                Invalid::BadJws => words(&Rejection::BadJws),
+                Invalid::BadJwe => words(&Rejection::BadJwe),
+                Invalid::MissingAlgorithm => words(&Rejection::MissingAlgorithm),
+                Invalid::AlgNone => words(&Rejection::AlgNone),
+                Invalid::RepeatedHeaderParameter => words(&Rejection::RepeatedHeaderParameter),
+                Invalid::MissingChain => words(&Rejection::MissingChain),
+                Invalid::BadChain => words(&Rejection::BadChain),
                 Invalid::BadSignature => ("bad-signature", "No signature is by a trusted key"),
                 Invalid::UnsourcedAnalysis => (
                     "analysis-unsourced",

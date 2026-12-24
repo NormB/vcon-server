@@ -6,12 +6,10 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
 
-use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::crypto::{self, NONCE_LEN, TAG_LEN, hkdf_sha256};
 use crate::ids::{KeyId, TenantId, VersionId};
 
 mod column;
@@ -31,8 +29,6 @@ const KEY_LEN: usize = 32;
 /// The first byte of every blob, naming its layout and algorithm:
 /// AES-256-GCM with a 96-bit nonce and a 128-bit tag.
 pub(crate) const FORMAT: u8 = 1;
-const NONCE_LEN: usize = 12;
-const TAG_LEN: usize = 16;
 
 /// The start of every associated data.
 const LABEL: &[u8] = b"vcon-server/v1";
@@ -66,17 +62,9 @@ impl Key {
     ///
     /// [`KeyError::Memory`] if the key's page cannot be locked or kept out
     /// of core dumps.
-    ///
-    /// # Panics
-    ///
-    /// Never: AWS-LC aborts the process rather than fail to give random
-    /// bytes.
     pub fn generate() -> Result<Key, KeyError> {
         let mut page = LockedPage::new().map_err(KeyError::Memory)?;
-        // AWS-LC's RAND_bytes aborts the process when it cannot get enough
-        // randomness, so `fill` never returns its error.
-        aws_lc_rs::rand::fill(&mut page.bytes_mut()[..KEY_LEN])
-            .expect("AWS-LC aborts instead of failing");
+        crypto::random(&mut page.bytes_mut()[..KEY_LEN]);
         Ok(Key { page })
     }
 
@@ -175,8 +163,8 @@ impl Key {
     /// Never: a SHA-256 hash is 32 bytes.
     #[must_use]
     pub fn id(&self) -> KeyId {
-        let hash = digest(&SHA256, self.bytes());
-        KeyId(hash.as_ref()[..8].try_into().expect("SHA-256 is 32 bytes"))
+        let hash = crypto::sha256(self.bytes());
+        KeyId(hash[..8].try_into().expect("SHA-256 is 32 bytes"))
     }
 
     fn bytes(&self) -> &[u8] {
@@ -349,21 +337,11 @@ impl std::error::Error for OpenError {}
 pub(crate) const SEALED_OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 
 /// Encrypts `plaintext` under `data_key`, bound to `ctx`, with a random
-/// nonce. The blob is the format byte, the nonce, the ciphertext and the
-/// tag.
-///
-/// # Panics
-///
-/// Never: AWS-LC aborts the process rather than fail to give random
-/// bytes.
+/// nonce that the cryptographic library makes. The blob is the format byte,
+/// the nonce, the ciphertext and the tag.
 #[must_use]
 pub fn seal(data_key: &Key, ctx: &Context, plaintext: &[u8]) -> Vec<u8> {
-    // Drawn whole from the system generator, so no fixed value is ever a
-    // nonce, even for a moment.
-    let nonce: [u8; NONCE_LEN] = aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
-        .expect("AWS-LC aborts instead of failing")
-        .expose();
-    seal_with_nonce(data_key.bytes(), nonce, ctx, plaintext)
+    sealed_blob(data_key, |format| ctx.associated_data(format), plaintext)
 }
 
 /// Decrypts a blob made by [`seal`] with the same key and context. Any
@@ -538,50 +516,27 @@ pub fn fingerprint_key(tenant: &Key) -> Result<Key, KeyError> {
 /// HMAC-SHA256 of `value` under `key`.
 #[must_use]
 pub(crate) fn hmac_sha256(key: &Key, value: &[u8]) -> [u8; 32] {
-    column::hmac_sha256(key.bytes(), value)
+    crypto::hmac_sha256(key.bytes(), value)
 }
 
-/// HKDF (RFC 5869) with SHA-256, filling `out`.
-fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) {
-    struct Len(usize);
-    impl KeyType for Len {
-        fn len(&self) -> usize {
-            self.0
-        }
-    }
-    // HKDF refuses only outputs over 255 hashes (8160 bytes); every caller
-    // asks for far less.
-    Salt::new(HKDF_SHA256, salt)
-        .extract(ikm)
-        .expand(&[info], Len(out.len()))
-        .and_then(|okm| okm.fill(out))
-        .expect("within HKDF's output limit");
-}
-
-fn seal_with_nonce(key: &[u8], nonce: [u8; NONCE_LEN], ctx: &Context, plaintext: &[u8]) -> Vec<u8> {
-    let mut blob = Vec::with_capacity(1 + NONCE_LEN + plaintext.len() + TAG_LEN);
-    blob.push(FORMAT);
-    blob.extend(nonce);
+/// `plaintext` sealed under `key` in the one layout every sealed value has:
+/// the format byte, the nonce, the ciphertext and the tag, with the
+/// associated data that `associated_data` gives for the format.
+fn sealed_blob(
+    key: &Key,
+    associated_data: impl FnOnce(u8) -> Vec<u8>,
+    plaintext: &[u8],
+) -> Vec<u8> {
+    let head = 1 + NONCE_LEN;
+    let mut blob = Vec::with_capacity(SEALED_OVERHEAD + plaintext.len());
+    // The nonce's place, written once the library has made the nonce.
+    blob.resize(head, 0);
     blob.extend(plaintext);
-    let ad = ctx.associated_data(FORMAT);
-    let tag = gcm_seal(key, nonce, &ad, &mut blob[1 + NONCE_LEN..]);
+    let (nonce, tag) = crypto::seal(key.bytes(), &associated_data(FORMAT), &mut blob[head..]);
+    blob[0] = FORMAT;
+    blob[1..head].copy_from_slice(&nonce);
     blob.extend(tag);
     blob
-}
-
-fn aead_key(key: &[u8]) -> LessSafeKey {
-    LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).expect("every key is 32 bytes"))
-}
-
-/// Encrypts `in_out` in place and returns the tag.
-fn gcm_seal(key: &[u8], nonce: [u8; NONCE_LEN], ad: &[u8], in_out: &mut [u8]) -> [u8; TAG_LEN] {
-    // AWS-LC refuses only inputs over 2^36 - 32 bytes, short output buffers
-    // and nonces of another size. Keys are 32 bytes, and the request size
-    // limit must keep bodies far below 64 GiB.
-    let tag = aead_key(key)
-        .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(ad), in_out)
-        .expect("within GCM's limits");
-    tag.as_ref().try_into().expect("a 16-byte tag")
 }
 
 /// Decrypts ciphertext followed by its tag in place and returns the length
@@ -592,15 +547,13 @@ fn gcm_open(
     ad: &[u8],
     in_out: &mut [u8],
 ) -> Result<usize, OpenError> {
-    aead_key(key)
-        .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(ad), in_out)
-        .map(|plaintext| plaintext.len())
-        .map_err(|_| OpenError)
+    crypto::open(key, &nonce, ad, in_out).map_err(|crypto::Refused| OpenError)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::tests::{opened_as_0_6_5, sealed_as_0_6_5};
 
     #[test]
     fn every_byte_of_a_key_is_random() {
@@ -625,29 +578,25 @@ mod tests {
     /// Operation (GCM)": AES-256, a 96-bit IV and additional data. The same
     /// values are in AWS-LC's gcm_tests.txt.
     #[test]
-    fn aes_256_gcm_matches_the_published_vector() {
+    fn aes_256_gcm_opens_the_published_vector() {
         let key = hex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
         let nonce: [u8; 12] = hex("cafebabefacedbaddecaf888")
             .try_into()
             .expect("12 bytes");
         let ad = hex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
         let mut text = hex(concat!(
-            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72",
-            "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+            "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa",
+            "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+            "76fc6ece0f4e1768cddf8853bb2d551b"
         ));
-        let tag = gcm_seal(&key, nonce, &ad, &mut text);
+        let len = gcm_open(&key, nonce, &ad, &mut text).expect("the vector opens");
         assert_eq!(
-            text,
+            text[..len],
             hex(concat!(
-                "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa",
-                "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+                "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72",
+                "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
             )),
-            "the ciphertext is Test Case 16's"
-        );
-        assert_eq!(
-            tag.to_vec(),
-            hex("76fc6ece0f4e1768cddf8853bb2d551b"),
-            "the tag is Test Case 16's"
+            "the plaintext is Test Case 16's"
         );
     }
 
@@ -663,54 +612,50 @@ mod tests {
         }
     }
 
-    /// `N` bytes from the system generator, as `seal` draws its nonce.
-    fn drawn<const N: usize>() -> [u8; N] {
-        aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
-            .expect("AWS-LC aborts instead of failing")
-            .expose()
-    }
-
     /// The blob layout and the associated data are written out here byte by
     /// byte, so a change to either, which would make stored bodies
-    /// unreadable, fails this test. The expected blob is built from the
-    /// same key and nonce by GCM directly, so their values do not matter:
-    /// both are drawn at run time, and no fixed value is ever a nonce.
+    /// unreadable, fails this test. The releases up to 0.6.5 made the nonce
+    /// themselves; what they did with a nonce is in `sealed_as_0_6_5` and
+    /// `opened_as_0_6_5`. So a blob of this build is, byte for byte, one they
+    /// could have written under its nonce, and each reads the other's.
     #[test]
-    fn a_blob_is_the_format_byte_nonce_ciphertext_and_tag() {
-        let key: [u8; KEY_LEN] = drawn();
-        let nonce: [u8; NONCE_LEN] = drawn();
+    fn a_blob_is_the_one_0_6_5_writes_and_reads() {
         let mut ad = b"vcon-server/v1".to_vec();
         ad.extend([1, 2]);
         ad.extend([0x11; 16]);
         ad.extend([0x33; 16]);
         ad.extend([0x22; 16]);
-        let mut ciphertext = b"body".to_vec();
-        let tag = gcm_seal(&key, nonce, &ad, &mut ciphertext);
-        let mut expected = vec![1];
-        expected.extend(nonce);
-        expected.extend(ciphertext);
-        expected.extend(tag);
-        assert_eq!(
-            seal_with_nonce(&key, nonce, &version_ctx(), b"body"),
-            expected,
-            "format byte, nonce, ciphertext, tag, under a version's associated data"
-        );
-
         let mut tenant_ad = b"vcon-server/v1".to_vec();
         tenant_ad.extend([1, 1]);
         tenant_ad.extend([0x11; 16]);
-        let mut ciphertext = b"key".to_vec();
-        let tag = gcm_seal(&key, nonce, &tenant_ad, &mut ciphertext);
-        let mut expected = vec![1];
-        expected.extend(nonce);
-        expected.extend(ciphertext);
-        expected.extend(tag);
-        let tenant = Context::Tenant { tenant: TENANT };
-        assert_eq!(
-            seal_with_nonce(&key, nonce, &tenant, b"key"),
-            expected,
-            "a tenant blob: the same layout under the tenant's associated data"
-        );
+        let key = Key::generate().expect("key");
+        for (ctx, ad) in [
+            (version_ctx(), ad),
+            (Context::Tenant { tenant: TENANT }, tenant_ad),
+        ] {
+            for body in [&b""[..], b"body", &[0xa5; 100_000]] {
+                let blob = seal(&key, &ctx, body);
+                let nonce: [u8; NONCE_LEN] = blob[1..13].try_into().expect("12 bytes");
+                let mut expected = vec![1];
+                expected.extend(nonce);
+                expected.extend(sealed_as_0_6_5(key.bytes(), nonce, &ad, body));
+                assert!(blob == expected, "{ctx:?}, {} bytes: layout", body.len());
+                assert_eq!(
+                    opened_as_0_6_5(key.bytes(), nonce, &ad, &blob[13..]).as_deref(),
+                    Some(body),
+                    "0.6.5 reads this build's"
+                );
+                let nonce = crypto::random_bytes();
+                let mut older = vec![1];
+                older.extend(nonce);
+                older.extend(sealed_as_0_6_5(key.bytes(), nonce, &ad, body));
+                assert_eq!(
+                    open(&key, &ctx, &older).as_deref(),
+                    Ok(body),
+                    "this build reads 0.6.5's"
+                );
+            }
+        }
     }
 
     #[test]

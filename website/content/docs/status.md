@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 75
+weight = 76
 
 [extra]
 group = "project"
@@ -32,9 +32,11 @@ directory under `clients/` needs a row.
 | Feature | Status | Code |
 |---|---|---|
 | Objects in an S3-compatible bucket | supported | `s3`, `crates/vcon-server/src/backend/s3` |
-| The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/aws_lc.rs` |
+| The draft's JOSE algorithms in the `vcon` library | supported | `aws-lc`, `crates/vcon/src/write/algorithms.rs` |
+| The server and the library on the system's OpenSSL | supported | `openssl`, `crates/vcon-server/src/crypto/openssl.rs`, `crates/vcon/src/crypto/openssl.rs` |
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
+| The client program and library, `vcon-client` | supported | `cli`, `crates/vcon-client` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |
@@ -265,7 +267,7 @@ directory under `clients/` needs a row.
   aarch64, built to run on glibc 2.34 or later, a CycloneDX SBOM and
   checksums, every file with a signed build provenance attestation; from
   0.3.0 also a Sigstore signature over the checksums and the provenance as a
-  file. The release workflow also publishes both crates to crates.io.
+  file. The release workflow also publishes the crates to crates.io.
 - **The stability page and its script**, from 0.4.11:
   [Stability](@/docs/stability.md) says which changes break a client, and
   `scripts/contract_diff.py` compares two releases. The openapi.json of
@@ -811,6 +813,31 @@ once, for every entry here:
   key, moves the id in `registry_key` and records `rekey_master`; it
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
+
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.6.5 does not have these:
+
+- **The client program:** `vcon-client` stores, reads, lists, checks and
+  compares vCons on a server from another machine, and is a Rust library too.
+  See [use a server from another machine](@/docs/vcon-client.md).
+- **The words of a refusal in the `vcon` library:** `Rejection::slug` and
+  `Rejection::title` give the problem type and the title vcon-server answers
+  with.
+- **A build on the system's OpenSSL** (from 0.6.7): the cargo feature
+  `openssl`, in place of the default `aws-lc`
+  (`--no-default-features --features openssl,s3,tui`), builds the server on
+  OpenSSL
+  3.5 or later for TLS, data at rest and the catalogs. The release binaries
+  stay on AWS-LC. `vcon-server --version` and `check` name the library. See
+  [cryptography](@/docs/cryptography.md).
+- **The TLS profile `approved`** (from 0.6.7): `tls.profile = "approved"`
+  is `hybrid` without X25519 alone and ChaCha20-Poly1305, the two
+  algorithms no NIST standard approves. It becomes the default in a later
+  release; until then the log names each peer that used one of the two, and
+  `GET /metrics` says when one was last used. See
+  [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
 
 ## Being built
 

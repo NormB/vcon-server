@@ -28,7 +28,7 @@ type Failure = Box<dyn std::error::Error>;
 const BODY_LIMIT: usize = 16 << 20;
 
 const USAGE: &str = "usage: vcon-scale run --url https://HOST:PORT (--key-file FILE | --key-dir DIR) --count N \
---out FILE [--ca PEM] [--tls-profile hybrid|cnsa2] [--concurrency C] [--reads R] [--list-pages P] [--seed S] [--mix SPEC] \
+--out FILE [--ca PEM] [--tls-profile hybrid|approved|cnsa2] [--concurrency C] [--reads R] [--list-pages P] [--seed S] [--mix SPEC] \
 [--max-load L] [--data-dir DIR] [--server-pid PID] [--commit SHA] [--disk TEXT] [--label NAME]";
 
 /// Runs `call(i)` for every `i` in `0..total` on `clients` threads; `call`

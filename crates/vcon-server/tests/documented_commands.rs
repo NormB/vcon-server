@@ -217,7 +217,7 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
                 path.push((*w).clone());
                 words.next();
             }
-            Some(w) if !h.subcommands.is_empty() && !w.starts_with("--") => {
+            Some(w) if !h.subcommands.is_empty() && !w.starts_with('-') => {
                 return Some(format!(
                     "`vcon-server {}` has no subcommand `{w}`",
                     path.join(" ")
@@ -233,7 +233,8 @@ fn fault(command: &Documented, cache: &mut HashMap<Vec<String>, Help>) -> Option
             path.join(" ")
         ));
     }
-    let informational = shown.iter().any(|f| f == "--version" || f == "--help");
+    let informational =
+        shown.iter().any(|f| f == "--version" || f == "--help") || command.words == ["-V"];
     if !command.pasted || informational {
         return None;
     }
@@ -320,6 +321,11 @@ fn a_missing_subcommand_flag_or_config_is_found() {
         check("--version", true, &mut cache),
         None,
         "--version is the one pasted command that needs no --config"
+    );
+    assert_eq!(
+        check("-V", true, &mut cache),
+        None,
+        "and so is its short form"
     );
     assert_eq!(
         check("--config c.toml tenant list", true, &mut cache),

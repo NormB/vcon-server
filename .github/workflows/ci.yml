@@ -465,7 +465,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
-      OPENBAO_IMAGE: openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
+      OPENBAO_IMAGE: ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
       VAULT_IMAGE: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
       VCON_TEST_OPENBAO_ADDR: http://127.0.0.1:8200
       VCON_TEST_OPENBAO_TOKEN: vcon-ci-only-root
@@ -713,16 +713,16 @@ jobs:
         # Alone, so cargo resolves its features without the server's: its
         # test holds that its own manifest makes TLS prefer X25519MLKEM768.
         timeout-minutes: 15
-        run: scripts/nextest.sh run --locked -p vcon-client
+        run: scripts/nextest.sh run --locked -p vcon-client-example
       - name: Build the server and the Rust client
-        run: cargo build --locked -p vcon-server -p vcon-client
+        run: cargo build --locked -p vcon-server -p vcon-client-example
       - name: Run every client against a live server
         # The server locks all of its memory; the runner's default lock limit
         # is too small.
         run: |
           set -euo pipefail
           sudo prlimit --pid $$ --memlock=unlimited:unlimited
-          scripts/run-clients.sh target/debug/vcon-server target/debug/vcon-client
+          scripts/run-clients.sh target/debug/vcon-server target/debug/vcon-client-example
 
   scale:
     # Tier T0 of the scale harness (website/content/docs/scale.md): 100,000
@@ -932,6 +932,8 @@ jobs:
         run: python3 -I scripts/test_crash_run.py
       - name: The site's link checker
         run: python3 -I scripts/test_check_site_links.py
+      - name: The rule for the crates a page tells its reader to install
+        run: python3 -I scripts/test_check_install_commands.py
       - name: The site's staging of files from elsewhere in the tree
         run: python3 -I scripts/test_stage_site.py
       - name: Dependabot watches every dependency file
@@ -1605,7 +1607,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install the pinned cargo-nextest
         uses: ./.github/actions/nextest
-      - name: Clippy with the aws-lc feature
+      - name: Clippy with the aws-lc feature, and vcon-client's library alone
         run: python3 -I scripts/clippy_features.py run vcon-aws-lc
       - name: Tests with the aws-lc feature
         timeout-minutes: 15
@@ -1626,6 +1628,62 @@ jobs:
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/jose_interop.py run target/debug/examples/jose_interop'
       - name: Check the conformance vectors' signatures and encryption with jwcrypto
         run: '"$RUNNER_TEMP/jose/bin/python" -I scripts/conformance_jose.py run'
+
+  openssl:
+    # The server on the system's OpenSSL in place of AWS-LC (the cargo
+    # feature openssl), on Debian 13, whose OpenSSL is 3.5: its lint, every
+    # test but the ones that need a service, and data written by each of the
+    # two builds and read by the other. Tier 2: a build of its own of every
+    # dependency, for a feature no release binary carries.
+    name: server on OpenSSL (Debian 13)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    container:
+      # Debian 13 with its OpenSSL, the headers and rustup: 3.5.10 in the
+      # image of 2026-12-22.
+      image: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
+      # As the runner's own user, whose the checkout is: git reads it, and
+      # tests that a file's mode refuses hold. The server locks all its
+      # memory before it reads a key.
+      options: --user 1001 --ulimit memlock=-1:-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: scripts/retry.sh rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned cargo-nextest
+        uses: ./.github/actions/nextest
+      # The image has the other tools the tests start (bash, cc, curl, git,
+      # openssl, python3), and its user may install no package.
+      - name: Fetch the pinned jq
+        id: jq
+        uses: ./.github/actions/pinned-download
+        with:
+          name: jq
+          version: 1.8.1
+          sha256: 020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d
+          url: https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64
+          file: jq-linux-amd64
+      - name: Install it
+        env:
+          JQ: ${{ steps.jq.outputs.path }}
+        run: |
+          install -D -m 0755 "$JQ" "$RUNNER_TEMP/jq-bin/jq"
+          echo "$RUNNER_TEMP/jq-bin" >> "$GITHUB_PATH"
+      - name: Lint, the libraries in the build, and data read across both builds
+        timeout-minutes: 45
+        run: bash scripts/check-openssl.sh
+      - name: Tests of the server
+        timeout-minutes: 45
+        run: >-
+          scripts/nextest.sh run -p vcon-server --locked --no-default-features
+          --features openssl,s3,tui,postgres,fleet --no-fail-fast
+      - name: Tests of the library
+        timeout-minutes: 15
+        run: scripts/nextest.sh run -p vcon --locked --features openssl --no-fail-fast
 
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every tier-1 job above, so the how-to scenarios, whose check
@@ -1656,7 +1714,7 @@ jobs:
   ci-extended-success:
     name: CI extended success
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks]
+    needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks, openssl]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:

@@ -198,7 +198,7 @@ terminal.
    empty, with a mode that keeps other users out:
 
    ```sh
-   vcon-server --version
+   vcon-server -V
    install -d -m 0700 ~/.config/vcon-server
    touch ~/.config/vcon-server/tui.token
    chmod 600 ~/.config/vcon-server/tui.token
@@ -1146,7 +1146,7 @@ A TOML file with these keys and no others.
 | `url` | yes | none | The server's address: `https://`, the name and the port, with no path. A path, such as the `/mcp` of an MCP client file, goes in front of every request, and the server answers 404. | `"https://vcon.example.com:8443"` |
 | `key_file` | yes | none | The file that holds the token and nothing else, by its full path. `~` is not expanded. Its mode must keep other users out: 600, or 640 for a group that only reads it. | `"/home/you/.config/vcon-server/tui.token"` |
 | `ca` | no | the system's trusted roots | A PEM file of the certificates to trust for the server, in place of the system's. | `"/usr/local/share/vcon-server/ca.pem"` |
-| `tls_profile` | no | `"hybrid"` | The algorithms the connection may use: `"hybrid"`, or `"cnsa2"` for a server whose `tls.profile` is `"cnsa2"`. See [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). | `"cnsa2"` |
+| `tls_profile` | no | `"hybrid"` | The algorithms the connection may use: `"hybrid"`; from release 0.6.7 `"approved"`, [the coming default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for a server whose `tls.profile` is `"cnsa2"`. See [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). | `"cnsa2"` |
 
 ### Keys
 

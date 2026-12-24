@@ -449,6 +449,13 @@ class EveryGuideRuns(unittest.TestCase):
     def test_every_guide_is_in_a_scenario(self):
         self.assertEqual(dt.guides_not_run(dt.docs_texts(), dt.SCENARIOS), [])
 
+    def test_a_guide_a_rust_test_runs_counts_only_while_the_test_names_it(self):
+        self.assertTrue(dt.run_by_a_rust_test("vcon-client.md"))
+        self.assertFalse(dt.run_by_a_rust_test("install.md"), "no test is listed for it")
+        for listed in ("crates/vcon-client/tests/gone.rs", "crates/vcon-client/tests/tls.rs"):
+            with unittest.mock.patch.dict(dt.RUN_BY_A_RUST_TEST, {"vcon-client.md": listed}):
+                self.assertFalse(dt.run_by_a_rust_test("vcon-client.md"), listed)
+
     def test_lint_reports_a_guide_no_scenario_runs(self):
         with unittest.mock.patch.object(dt, "guides_not_run", lambda texts, scenarios: ["new-guide.md"]):
             self.assertTrue(any("new-guide.md" in p for p in dt.lint()))

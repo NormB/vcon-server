@@ -476,7 +476,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     /// reqwest's TLS takes rustls's AWS-LC default provider. Built on its
-    /// own (`cargo test -p vcon-client`), this example's manifest makes that
+    /// own (`cargo test -p vcon-client-example`), this example's manifest makes that
     /// provider offer X25519MLKEM768 first, as the server prefers.
     #[test]
     fn the_tls_provider_offers_the_hybrid_group_first() {

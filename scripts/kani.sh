@@ -64,7 +64,7 @@ packages=(vcon vcon-server)
 options() {
   case "$1" in
     vcon) ;;
-    vcon-server) printf '%s\n' --no-default-features -Z stubbing ;;
+    vcon-server) printf '%s\n' --no-default-features --features aws-lc -Z stubbing ;;
     *) echo "kani.sh: no package named '$1' holds proofs" >&2; return 2 ;;
   esac
 }

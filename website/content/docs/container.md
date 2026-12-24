@@ -73,7 +73,7 @@ Build it, naming the version:
 ```sh
 VERSION=0.6.5
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
-docker run --rm vcon-server:$VERSION --version
+docker run --rm vcon-server:$VERSION -V
 ```
 
 ```text

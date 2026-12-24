@@ -146,14 +146,8 @@ impl Job {
 }
 
 /// A new signing key's seed, from the system's random source.
-///
-/// # Panics
-///
-/// Never: AWS-LC aborts the process instead of answering an error.
 pub fn random_seed() -> [u8; 32] {
-    let mut seed = [0; 32];
-    aws_lc_rs::rand::fill(&mut seed).expect("AWS-LC aborts instead of failing");
-    seed
+    crate::crypto::random_bytes()
 }
 
 /// A log's newest checkpoint, as the server checkpoint covers it.

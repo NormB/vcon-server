@@ -752,6 +752,7 @@ fn quoted_pages() -> Vec<(String, String)> {
     for name in [
         "README.md",
         "crates/vcon-server/README.md",
+        "crates/vcon-client/README.md",
         "crates/vcon/README.md",
     ] {
         pages.push((name.to_owned(), read(name)));

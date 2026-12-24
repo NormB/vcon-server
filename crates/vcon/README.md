@@ -16,7 +16,8 @@ analyses and attachments), written unsigned, gzipped, signed (a JWS) or
 encrypted (a JWE). It writes the syntax of draft -05, `"vcon": "0.5.0"`; earlier releases wrote that of draft -04. The cryptography is the caller's, through the `Signer`,
 `ContentEncrypter` and `KeyEncrypter` traits, or, with the `aws-lc`
 feature, the draft's recommended algorithms: `Rs256`, `RsaOaep` and
-`A256CbcHs512`, made with AWS-LC. What the draft does not allow
+`A256CbcHs512`, made with AWS-LC (or, with the `openssl` feature in its
+place, with the system's OpenSSL). What the draft does not allow
 is refused, with the JSON path at fault, and `read::inspect` reads every
 output back. The examples are in the
 [`vcon::write` documentation](https://docs.rs/vcon/latest/vcon/write/).

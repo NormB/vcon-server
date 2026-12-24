@@ -58,7 +58,7 @@ fn the_crates_io_job_authenticates_by_trusted_publishing_only() {
 
 #[test]
 fn the_crates_io_job_matches_the_trusted_publisher_on_crates_io() {
-    // crates.io's trusted publisher for both crates names release.yml and the
+    // crates.io's trusted publisher for each crate names release.yml and the
     // environment crates-io; a job without it would be refused.
     let job = job(&release_yml(), "crates-io");
     assert!(code(&job).contains("\n    environment: crates-io\n"));
@@ -75,7 +75,10 @@ fn a_tag_publishes_only_after_the_github_release_and_never_twice() {
         job.contains("needs.publish.result == 'success'"),
         "a tag publishes only when the GitHub release succeeded"
     );
-    assert!(job.contains("vcon vcon-server"), "both crates, in order");
+    assert!(
+        job.contains("for crate in vcon vcon-server vcon-client; do"),
+        "each published crate, vcon before the two that use it"
+    );
     assert!(
         job.contains("https://crates.io/api/v1/crates/${crate}/${version}"),
         "each version is looked up on crates.io before an upload"
@@ -108,8 +111,8 @@ fn a_run_by_hand_is_always_a_dry_run() {
         "only a tag push uploads"
     );
     assert!(
-        job.contains("cargo publish --dry-run --locked -p vcon -p vcon-server"),
-        "both crates in one dry run, so the server verifies against the packaged vcon"
+        job.contains("cargo publish --dry-run --locked -p vcon -p vcon-server -p vcon-client\n"),
+        "every crate in one dry run, so the others verify against the packaged vcon"
     );
 }
 
@@ -148,6 +151,10 @@ fn the_token_exchange_is_checked_and_the_token_never_printed() {
 #[test]
 fn a_dry_run_names_each_crate_and_never_publishes() {
     let job = code(&job(&release_yml(), "crates-io"));
+    // What is done by the status of the version, after the owner's check.
+    let (_, job) = job
+        .split_once("case \"$status\" in")
+        .expect("the version's status is judged");
     let published = &job[job
         .find("200)")
         .expect("a branch for a version crates.io has")..];
@@ -158,7 +165,9 @@ fn a_dry_run_names_each_crate_and_never_publishes() {
         "nothing is published again"
     );
     let new = &job[job.find("404)").expect("a branch for a new version")..];
-    let new = &new[..new.find(";;").expect("end of the branch")];
+    let new = &new[..new
+        .find("*) echo \"crates.io answered ${status}")
+        .expect("the end of the branch")];
     let (dry, real) = new.split_once("else").expect("a dry and a real branch");
     assert!(dry.contains("new version: dry run passed"), "{dry}");
     assert!(
@@ -169,6 +178,83 @@ fn a_dry_run_names_each_crate_and_never_publishes() {
         real.contains("cargo publish --locked -p \"$crate\""),
         "{real}"
     );
+}
+
+/// Trusted publishing cannot make a crate, so a tag that has a new one must
+/// say so and fail, after it has published the others: a run again then
+/// skips those.
+#[test]
+fn a_crate_that_was_never_published_fails_the_job_after_the_others() {
+    let job = code(&job(&release_yml(), "crates-io"));
+    let (_, first) = job
+        .split_once("elif [ \"$made\" = 404 ]; then")
+        .expect("a branch for a crate that is not there");
+    let first = &first[..first.find("else").expect("the end of the branch")];
+    assert!(
+        first.contains("by hand") && first.contains("by_hand=1"),
+        "it says what to do: {first}"
+    );
+    assert!(
+        !first.contains("exit") && !first.contains("cargo publish"),
+        "it goes on with the other crates: {first}"
+    );
+    assert!(
+        job.trim_end().ends_with("exit \"$by_hand\""),
+        "and the job fails at its end"
+    );
+}
+
+/// Until its first release the name of a new crate is free for anyone, at
+/// the very version of the next tag. Such a crate must not be taken for one
+/// that is published already.
+#[test]
+fn a_crate_of_someone_else_stops_the_job_before_it_is_skipped_or_published() {
+    let job = code(&job(&release_yml(), "crates-io"));
+    let made = job
+        .find("https://crates.io/api/v1/crates/${crate}\")")
+        .expect("the crate itself is looked up");
+    let owner = job
+        .find("https://crates.io/api/v1/crates/${crate}/owners")
+        .expect("its owners are asked for");
+    let version = job
+        .find("https://crates.io/api/v1/crates/${crate}/${version}")
+        .expect("the version is looked up");
+    assert!(
+        made < owner && owner < version,
+        "the owner is known before the version is judged"
+    );
+    let check = &job[owner..version];
+    assert!(
+        check.contains("ascii_downcase) == \"normb\"") && check.contains("exit 1"),
+        "another owner ends the job: {check}"
+    );
+}
+
+/// The workflow publishes the crates that Cargo.toml lists as published.
+#[test]
+fn the_workflow_publishes_each_crate_the_workspace_lists() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let manifest: toml::Table = std::fs::read_to_string(manifest)
+        .expect("Cargo.toml")
+        .parse()
+        .expect("TOML");
+    let mut listed: Vec<&str> = manifest["workspace"]["metadata"]["published"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    listed.sort_unstable();
+    let job = code(&job(&release_yml(), "crates-io"));
+    let (_, rest) = job.split_once("for crate in ").expect("a loop");
+    let mut published: Vec<&str> = rest
+        .split(';')
+        .next()
+        .expect("its words")
+        .split_whitespace()
+        .collect();
+    published.sort_unstable();
+    assert_eq!(published, listed, "none is left out");
 }
 
 #[test]
@@ -182,7 +268,7 @@ fn each_crate_is_looked_up_at_its_own_version() {
     );
     assert!(
         !job.contains("${VERSION}"),
-        "no one version stands for both crates"
+        "no one version stands for every crate"
     );
 }
 

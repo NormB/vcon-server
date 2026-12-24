@@ -13,6 +13,10 @@ All five take the same steps, in the same order, and print the same lines.
 CI runs every one of them against a live server on each push, and checks that
 each fails with a key the server does not know.
 
+They show the API itself, to write a client in your language. To store, read or
+compare vCons without writing code, or from a Rust program with a library, use
+[`vcon-client`](@/docs/vcon-client.md).
+
 | Language | Program | Needs |
 |---|---|---|
 | curl | [`clients/curl/vcon-client.sh`](https://github.com/NormB/vcon-server/blob/main/clients/curl/vcon-client.sh) | bash, curl, jq, Python 3 (to gzip a body) |
@@ -101,7 +105,7 @@ bash clients/curl/vcon-client.sh
 python3 clients/python/vcon_client.py
 node clients/typescript/vcon-client.ts
 go -C clients/go run ./vcon-client
-cargo run -p vcon-client
+cargo run -p vcon-client-example
 ```
 
 Each prints one line a step and exits 0. The first vCon's uuid, the gzipped
@@ -143,8 +147,8 @@ each client's output line by line, and that each client exits non-zero, naming
 `POST /vcons` and `401`, with a key the server does not know:
 
 ```sh
-cargo build -p vcon-server -p vcon-client
-scripts/run-clients.sh target/debug/vcon-server target/debug/vcon-client
+cargo build -p vcon-server -p vcon-client-example
+scripts/run-clients.sh target/debug/vcon-server target/debug/vcon-client-example
 ```
 
 `RUN_CLIENTS`, a space-separated list of names (`curl python go typescript

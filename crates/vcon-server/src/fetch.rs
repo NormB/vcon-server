@@ -254,18 +254,16 @@ impl Fetcher {
     /// without them still starts.
     pub fn new(settings: Settings, profile: crate::tls::Profile) -> Result<Fetcher, String> {
         use rustls_platform_verifier::BuilderVerifierExt;
-        if settings.hosts.is_empty() {
-            let trusts_none = reqwest::Client::builder().tls_certs_only([]);
-            return Fetcher::build(settings, Addresses::Public, trusts_none);
-        }
         let cannot = |e: rustls::Error| format!("url_fetch: TLS cannot be set up: {e}");
-        let mut tls = profile
-            .client_builder()
-            .map_err(cannot)?
-            .with_platform_verifier()
-            .map_err(cannot)?
-            .with_no_client_auth();
+        let builder = profile.client_builder().map_err(cannot)?;
+        let mut tls = if settings.hosts.is_empty() {
+            builder.with_root_certificates(rustls::RootCertStore::empty())
+        } else {
+            builder.with_platform_verifier().map_err(cannot)?
+        }
+        .with_no_client_auth();
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        crate::tls::unapproved::watch(&mut tls);
         let builder = reqwest::Client::builder().tls_backend_preconfigured(tls);
         Fetcher::build(settings, Addresses::Public, builder)
     }

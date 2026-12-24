@@ -1,7 +1,7 @@
 +++
 title = "How-to guides"
 description = "Step-by-step guides for installing and running vcon-server. Each shows every command and its output, and CI runs each against a live server."
-weight = 19
+weight = 18
 
 [extra]
 group = "how-to"
@@ -68,6 +68,9 @@ command prints something other than the guide shows. `scripts/docs_test.py` runs
 - [Add a second tenant](@/docs/second-tenant.md): a tenant made over the
   admin API, its key, its data kept apart, its retention period, and its
   removal.
+- [Use a server from another machine](@/docs/vcon-client.md): the program
+  `vcon-client` stores a folder of vCons, goes on after an error, reads,
+  lists, checks without a network, and compares files with the server.
 - [Store sipnab's calls](@/docs/sipnab.md): sipnab's capture and its
   forwarder as systemd services, with a key that may only write, a test
   call made with SIPp, the stored vCon read back, and the key replaced

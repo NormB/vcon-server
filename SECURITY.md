@@ -73,18 +73,22 @@ named in that function. Under the default profile, `tls.profile =
 3. secp256r1,
 4. secp384r1.
 
+Its cipher suites are AES-GCM and ChaCha20-Poly1305. `tls.profile =
+"approved"` leaves out X25519 alone and ChaCha20-Poly1305, which no NIST
+standard approves; it becomes the default in a later release
+([the coming default](https://vcon-server.com/docs/post-quantum-tls/#the-coming-default)).
+
 That covers every listener (the API listener and the operator listener) and
 every client (the PostgreSQL catalog client, the client of OpenBao or Vault,
 the `[url_fetch]` client, the MCP stdio proxy, the TUI, `fleet inventory`
-and `vcon-scale`). A test refuses any other provider in `crates/`. The S3
-client cannot take a provider of ours, so it keeps the AWS SDK's AWS-LC
-setting, which lists the same groups with X25519MLKEM768 first and
-secp384r1 second, before X25519 and secp256r1. So does the AWS
-credential chain's own HTTPS client (aws-config's default HTTPS client,
-for STS; the chain reaches the instance metadata service and the ECS
-credential endpoint over plain HTTP by default, and this build has no SSO
-provider); a test in `crates/vcon-server/src/backend/s3.rs` finds that it
-offers X25519MLKEM768 first. The Rust client
+and `vcon-scale`). `vcon-client`, which does not contain the server, has the
+same profiles in `crates/vcon-client/src/tls.rs`, and a test holds them equal
+to the server's. A test refuses any other provider in `crates/`. The S3
+client and the AWS credential chain's HTTPS requests (STS; the chain reaches
+the instance metadata service and the ECS credential endpoint over plain
+HTTP by default, and this build has no SSO provider) take it too: the AWS
+SDK sends them through the server's own HTTPS client,
+`crates/vcon-server/src/backend/s3/http.rs`. The Rust client
 example (`clients/rust`) builds rustls with `prefer-post-quantum`, which
 offers X25519MLKEM768 first too.
 
@@ -141,8 +145,8 @@ interoperability with peers that are not compliant is not intended, so a
 peer without those algorithms gets no connection, and the refusal names
 the requirement it failed. The server refuses to start with a
 certificate, chain or key that is not ML-DSA-87, and with S3 storage or
-an S3 export, whose client (its credential requests included) cannot take
-the profile; a PostgreSQL catalog needs S3 objects, so it is refused too.
+an S3 export, since no S3 service is known that meets the profile; a
+PostgreSQL catalog needs S3 objects, so it is refused too.
 The TLS connections it may still make, to OpenBao or Vault for the root key
 and to the hosts of `[url_fetch]`, are held to the profile. The certificate status
 the draft's section 11 requires of a server (CRL distribution points, or

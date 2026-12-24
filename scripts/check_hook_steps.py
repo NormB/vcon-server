@@ -56,7 +56,9 @@ CI_ONLY = {
     "scripts/test-hooks.sh": "commits in a throwaway repository, one hook run a case: minutes on every push of a page until 2026-12-23",
     "scripts/test-pre-push.sh": "runs with scripts/test-hooks.sh, in CI's git hooks job",
     # Checks that need a tool, a service or a build the commit hook has none of.
+    "scripts/check-openssl.sh": "builds and lints the server on the system's OpenSSL, which has to be 3.5 or later with its headers; a machine that commits need not have it",
     "scripts/check_build_paths.py": "reads the release binary the same job built; the hook runs scripts/test_check_build_paths.py, which tests the rule",
+    "scripts/check_install_commands.py": "asks crates.io who owns each crate the pages name; the hook runs scripts/test_check_install_commands.py, which tests the rule with no network",
     "scripts/check-site.sh": "builds the site with zola, which the commit hook does not install",
     "scripts/test-site.sh": "needs zola, Node and the Playwright browser",
     "scripts/test-console.sh": "needs Node and the Playwright browser, and starts the server it builds",

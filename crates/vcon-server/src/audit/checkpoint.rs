@@ -6,9 +6,8 @@
 
 use std::fmt;
 
-use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-
 use super::chain::{Hash, Log, sha256};
+use crate::crypto::{self, Ed25519Key, PublicKey};
 use crate::ids::TenantId;
 
 /// The start of every payload: the form's name and version.
@@ -175,7 +174,7 @@ pub fn key_id(public: &[u8; 32]) -> [u8; 16] {
 
 /// A log's signing key.
 pub struct Signer {
-    pair: Ed25519KeyPair,
+    key: Ed25519Key,
 }
 
 impl fmt::Debug for Signer {
@@ -188,20 +187,15 @@ impl fmt::Debug for Signer {
 
 impl Signer {
     /// The key whose 32-byte seed is `seed`.
-    ///
-    /// # Panics
-    ///
-    /// Never: AWS-LC takes any 32 bytes as an Ed25519 seed.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
-        let pair = Ed25519KeyPair::from_seed_unchecked(seed).expect("any 32 bytes are a seed");
-        Signer { pair }
+        Signer {
+            key: Ed25519Key::from_seed(seed),
+        }
     }
 
     /// The public key.
     pub fn public_key(&self) -> [u8; 32] {
-        let mut out = [0; 32];
-        out.copy_from_slice(self.pair.public_key().as_ref());
-        out
+        self.key.public()
     }
 
     /// The id of the public key.
@@ -216,17 +210,13 @@ impl Signer {
 
     /// The signature of `bytes`: a payload's, a log's or the server's.
     pub fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
-        let mut out = [0; 64];
-        out.copy_from_slice(self.pair.sign(bytes).as_ref());
-        out
+        self.key.sign(bytes)
     }
 }
 
 /// Whether `signature` is `public`'s Ed25519 signature of `payload`.
 pub fn verify_signature(public: &[u8; 32], payload: &[u8], signature: &[u8]) -> bool {
-    UnparsedPublicKey::new(&ED25519, public)
-        .verify(payload, signature)
-        .is_ok()
+    crypto::verify(PublicKey::Ed25519(public), payload, signature)
 }
 
 #[cfg(test)]

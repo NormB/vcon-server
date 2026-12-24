@@ -170,7 +170,7 @@ Install the binary and check that it runs:
 <!-- docs-test: only release -->
 ```sh
 sudo install -m 0755 "${ARCHIVE%.tar.gz}/vcon-server" /usr/local/bin/vcon-server
-vcon-server --version
+vcon-server -V
 ```
 
 ```text
@@ -325,7 +325,9 @@ also checks the provenance file.
 `cargo install` builds the server from its package on
 [crates.io](https://crates.io/crates/vcon-server). That package holds only the
 server's sources and depends only on crates from crates.io. The build compiles
-SQLCipher, the OpenSSL it uses, and AWS-LC. It needs Rust 1.99 or later, a C
+SQLCipher, the OpenSSL it uses, and AWS-LC. To use the system's OpenSSL
+instead, see [build it on OpenSSL](@/docs/cryptography.md#build-it-on-openssl).
+It needs Rust 1.99 or later, a C
 compiler with the C library headers, `make` and `perl`. The release build
 takes several minutes.
 
@@ -401,7 +403,7 @@ The binary is in `~/.cargo/bin`. Install it where the other pages expect it:
 <!-- docs-test: only cargo -->
 ```sh
 sudo install -m 0755 "$HOME/.cargo/bin/vcon-server" /usr/local/bin/vcon-server
-vcon-server --version
+vcon-server -V
 ```
 
 ```text
@@ -456,7 +458,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --pro
 git clone -q https://github.com/NormB/vcon-server.git
 cd vcon-server
 cargo build --release --locked -p vcon-server
-./target/release/vcon-server --version
+./target/release/vcon-server -V
 ```
 
 ```text
@@ -473,7 +475,7 @@ in place of the build above. Install the binary:
 <!-- docs-test: only source -->
 ```sh
 sudo install -m 0755 target/release/vcon-server /usr/local/bin/vcon-server
-vcon-server --version
+vcon-server -V
 ```
 
 ```text

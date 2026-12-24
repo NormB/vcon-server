@@ -874,8 +874,10 @@ fn refuses_a_short_ml_kem_1024_share() {
     assert_eq!(refused.who, "server", "{}", refused.text);
     // The group is the profile's: the refusal is of the share itself.
     let error = refused.error.expect("a TLS error");
+    // The provider on OpenSSL passes on OpenSSL's own words.
     assert!(
-        matches!(error, rustls::Error::PeerMisbehaved(_)),
+        matches!(error, rustls::Error::PeerMisbehaved(_))
+            || (cfg!(feature = "openssl") && matches!(error, rustls::Error::General(_))),
         "a malformed share, not a group the listener lacks: {error:?}"
     );
 }
@@ -1120,26 +1122,6 @@ fn refuses_an_s3_export_and_points_at_a_directory() {
     );
 }
 
-/// What the S3 client and aws-config's default HTTPS client are built on
-/// (aws-smithy-runtime's `default_https_client` and aws-smithy-http-client's
-/// `CryptoMode::AwsLc` both take rustls's AWS-LC default) cannot meet the
-/// profile: it has no ML-KEM-1024. That is why both are refused, not held.
-#[test]
-fn edge_the_aws_sdk_provider_cannot_meet_cnsa2() {
-    let sdk = aws_lc_rs::default_provider();
-    assert!(
-        !sdk.kx_groups
-            .iter()
-            .any(|g| g.name() == NamedGroup::MLKEM1024),
-        "the AWS SDK's provider offers no ML-KEM-1024"
-    );
-    assert_ne!(
-        Profile::of(&sdk),
-        Some(Profile::Cnsa2),
-        "the AWS SDK's provider is not the cnsa2 provider"
-    );
-}
-
 #[test]
 fn refuses_a_postgres_catalog_under_cnsa2_and_says_why() {
     let why = Profile::Cnsa2
@@ -1367,7 +1349,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
 }
 
 /// What `f` logs.
-fn logged(f: impl FnOnce()) -> String {
+pub(super) fn logged(f: impl FnOnce()) -> String {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
@@ -1397,7 +1379,7 @@ fn ok_ml_kem_1024_is_counted_in_its_own_place() {
 
 #[test]
 fn ok_a_refused_handshake_line_names_the_requirement() {
-    let log = logged(|| super::log_refused(NEEDS_GROUP));
+    let log = logged(|| super::log_refused(Profile::Cnsa2, NEEDS_GROUP));
     assert!(
         log.contains("ML-KEM-1024 (0x0202)") && log.contains("cnsa2"),
         "{log}"

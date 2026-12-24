@@ -1559,6 +1559,7 @@ pub(crate) fn check(
             "master_key_wraps": found.master_key_wraps,
             "master_key_problem": master_problem,
             "catalog_problem": catalog_problem,
+            "crypto": crate::crypto::library(),
             "openssl": openssl,
             "problems": total,
         }),

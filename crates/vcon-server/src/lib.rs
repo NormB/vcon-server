@@ -52,6 +52,7 @@ pub mod commands;
 pub mod config;
 pub mod consent;
 pub mod console;
+pub mod crypto;
 #[expect(
     missing_docs,
     clippy::missing_errors_doc,

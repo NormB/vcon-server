@@ -4,11 +4,18 @@
 //! writes to stderr in a way that panics when the write fails. That is,
 //! no `eprintln!` or `eprint!` (they panic on a closed stderr; use
 //! `vcon_server::stderr::line`); no `io::stderr` but in src/stderr.rs, so
-//! every write goes through its writer; and each `tracing_subscriber::fmt()`
+//! every write goes through its writer, and in the report of `vcon-client`,
+//! one line that a command writes as it ends, whose failure it drops; and each `tracing_subscriber::fmt()`
 //! builder turns off its fallback for a failed write
 //! (`.log_internal_errors(false)`), which is an `eprintln!`.
 
 use std::path::{Path, PathBuf};
+
+/// The files that may name `io::stderr`.
+const WRITERS: [&str; 2] = [
+    "crates/vcon-server/src/stderr.rs",
+    "crates/vcon-client/src/cli/report.rs",
+];
 
 /// What breaks the rule in the Rust source `text` of `name`: one finding
 /// per line, with its number.
@@ -22,7 +29,7 @@ fn findings(name: &str, text: &str) -> Vec<String> {
                 out.push(format!("{name}:{}: {banned}", i + 1));
             }
         }
-        if code.contains("io::stderr") && !name.ends_with("crates/vcon-server/src/stderr.rs") {
+        if code.contains("io::stderr") && !WRITERS.iter().any(|writer| name.ends_with(writer)) {
             out.push(format!(
                 "{name}:{}: io::stderr outside src/stderr.rs",
                 i + 1
@@ -249,6 +256,20 @@ fn each_forbidden_form_is_found_in_the_vcon_crate() {
 }
 
 #[test]
+fn the_clients_report_may_name_stderr_and_nothing_else_of_it_may() {
+    let text = "    let _ = writeln!(std::io::stderr(), \"x\");\n";
+    assert!(
+        findings("crates/vcon-client/src/cli/report.rs", text).is_empty(),
+        "the report's one write"
+    );
+    assert_eq!(
+        findings("crates/vcon-client/src/cli/commands.rs", text).len(),
+        1,
+        "any other file of the client is held to the rule"
+    );
+}
+
+#[test]
 fn the_rules_module_may_name_stderr() {
     assert!(
         findings(
@@ -361,7 +382,7 @@ fn tracing_users(text: &str) -> Vec<String> {
 }
 
 /// The packages whose spans were read, each with what was found.
-const READ_TRACING_USERS: [(&str, &str); 19] = [
+const READ_TRACING_USERS: [(&str, &str); 18] = [
     ("aws-config", "no span at INFO or above"),
     ("aws-runtime", "no span at INFO or above"),
     ("aws-sdk-s3", "no span at INFO or above"),
@@ -369,7 +390,6 @@ const READ_TRACING_USERS: [(&str, &str); 19] = [
     ("aws-sigv4", "no span at INFO or above"),
     ("aws-smithy-checksums", "no span at INFO or above"),
     ("aws-smithy-http", "no span at INFO or above"),
-    ("aws-smithy-http-client", "no span at INFO or above"),
     (
         "aws-smithy-observability",
         "no span at INFO or above: one `warn!` event, no fields",

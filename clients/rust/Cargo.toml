@@ -1,5 +1,5 @@
 [package]
-name = "vcon-client"
+name = "vcon-client-example"
 description = "The Rust client example: works through the HTTP API and MCP against a live server in CI."
 version = "0.0.0"
 edition.workspace = true
