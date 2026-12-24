@@ -465,7 +465,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
-      OPENBAO_IMAGE: openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
+      OPENBAO_IMAGE: ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
       VAULT_IMAGE: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
       VCON_TEST_OPENBAO_ADDR: http://127.0.0.1:8200
       VCON_TEST_OPENBAO_TOKEN: vcon-ci-only-root
@@ -1656,6 +1656,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install the pinned cargo-nextest
         uses: ./.github/actions/nextest
+      # The image has the other tools the tests start (bash, cc, curl, git,
+      # openssl, python3), and its user may install no package.
+      - name: Fetch the pinned jq
+        id: jq
+        uses: ./.github/actions/pinned-download
+        with:
+          name: jq
+          version: 1.8.1
+          sha256: 020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d
+          url: https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64
+          file: jq-linux-amd64
+      - name: Install it
+        env:
+          JQ: ${{ steps.jq.outputs.path }}
+        run: |
+          install -D -m 0755 "$JQ" "$RUNNER_TEMP/jq-bin/jq"
+          echo "$RUNNER_TEMP/jq-bin" >> "$GITHUB_PATH"
       - name: Lint, the libraries in the build, and data read across both builds
         timeout-minutes: 45
         run: bash scripts/check-openssl.sh
