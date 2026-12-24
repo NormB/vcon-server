@@ -137,16 +137,18 @@ sudo sha256sum /etc/vcon-server/master.key | cut -c1-16
 
 ## Get a certificate
 
-The API is served over TLS only, with HTTP/2 and HTTP/1.1. The server needs
+The API is served over TLS only, with HTTP/2 and HTTP/1.1. There is no plain
+HTTP mode, not for this machine or behind a proxy either
+([why](@/docs/security.md#on-the-wire)). The server needs
 a PEM certificate chain and its PEM private key, readable by the service
 account. For a free certificate that every client already trusts, finish
-this page with the self-signed one below, then follow
+this page with the one made below, then follow
 [get a Let's Encrypt certificate](@/docs/lets-encrypt.md): certbot gets it,
 and a hook installs it and each renewal for the server. With a certificate
 from another certificate authority or ACME client, install the two files as
 `cert.pem` and `key.pem`:
 
-<!-- docs-test: skip the run makes a self-signed certificate below instead -->
+<!-- docs-test: skip the run makes a certificate below instead -->
 ```sh
 sudo install -m 0400 -o vcon -g vcon fullchain.pem /etc/vcon-server/cert.pem
 sudo install -m 0400 -o vcon -g vcon privkey.pem /etc/vcon-server/key.pem
@@ -155,13 +157,34 @@ sudo install -m 0400 -o vcon -g vcon privkey.pem /etc/vcon-server/key.pem
 The server reads them at start only. After a renewal, install the new files
 and restart it.
 
-To try the server before you have a certificate, make a self-signed one for
-the name that clients use, and install it the same way. By default
-`openssl req -x509` marks the certificate as a certificate authority
-(`CA:TRUE`), and `vcon-server mcp` and `vcon-server tui`, which are built on
-rustls, refuse such a certificate from a server. The `-addext` options below mark it `CA:FALSE`,
-for signatures, and for a TLS server:
+To try the server before you have a certificate, or on a private network,
+make one for the name that clients use. Since 0.6.6, one command makes
+`cert.pem`, its key `key.pem`, which only its owner can read, and `ca.pem`,
+the certificate authority that clients are to trust:
 
+<!-- docs-test: only !release -->
+```sh
+sudo -u vcon vcon-server cert create --name vcon.example.com --dir /etc/vcon-server
+```
+
+```text
+{"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"<expiry>","key":"/etc/vcon-server/key.pem","names":["vcon.example.com"]}
+```
+
+The certificate expires on the date shown, 90 days on;
+[the command line](@/docs/command-line.md#certificates) shows how to set
+another, and how to name more than one name or an address. The command
+overwrites nothing: to make a new certificate, move the three files away
+first.
+
+Release 0.6.5 and earlier do not have the command. With them, `openssl`
+makes a self-signed certificate, which is its own authority. By default `openssl req -x509` marks the
+certificate as a certificate authority (`CA:TRUE`), and `vcon-server mcp`
+and `vcon-server tui`, which are built on rustls, refuse such a certificate
+from a server. The `-addext` options mark it `CA:FALSE`, for signatures, and
+for a TLS server:
+
+<!-- docs-test: only release -->
 ```sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
   -subj /CN=vcon.example.com -addext subjectAltName=DNS:vcon.example.com \
@@ -169,9 +192,17 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
   -keyout privkey.pem -out fullchain.pem 2>/dev/null
 sudo install -m 0400 -o vcon -g vcon fullchain.pem /etc/vcon-server/cert.pem
 sudo install -m 0400 -o vcon -g vcon privkey.pem /etc/vcon-server/key.pem
+sudo install -m 0400 -o vcon -g vcon fullchain.pem /etc/vcon-server/ca.pem
+```
+
+Clients need `ca.pem` to trust the server, and `/etc/vcon-server` is closed
+to every account but `vcon`. Install a copy that every account can read, and
+look at what the certificate holds:
+
+```sh
 sudo install -d -m 0755 /usr/local/share/vcon-server
-sudo install -m 0644 fullchain.pem /usr/local/share/vcon-server/ca.pem
-openssl x509 -in fullchain.pem -noout -subject -nameopt RFC2253 -ext subjectAltName,basicConstraints
+sudo install -m 0644 /etc/vcon-server/ca.pem /usr/local/share/vcon-server/ca.pem
+sudo openssl x509 -in /etc/vcon-server/cert.pem -noout -subject -nameopt RFC2253 -ext subjectAltName,basicConstraints
 ```
 
 ```text
@@ -182,10 +213,7 @@ X509v3 Basic Constraints: critical
     CA:FALSE
 ```
 
-Clients then need the certificate to trust it. The server's copy,
-`/etc/vcon-server/cert.pem`, is readable by `vcon` only, so the commands
-above also install a copy for clients at `/usr/local/share/vcon-server/ca.pem`, readable by
-every account. The `curl` commands on these pages pass it with
+The `curl` commands on these pages pass the copy with
 `--cacert /usr/local/share/vcon-server/ca.pem`, an absolute path, so they work from any
 directory. With a certificate from a public certificate authority, leave
 `--cacert /usr/local/share/vcon-server/ca.pem` out.
@@ -545,7 +573,7 @@ curl -sS --cacert /usr/local/share/vcon-server/ca.pem https://vcon.example.com:8
 ## Next
 
 - [Get a Let's Encrypt certificate](@/docs/lets-encrypt.md): a free,
-  publicly trusted certificate in place of the self-signed one, renewed
+  publicly trusted certificate in place of the one made here, renewed
   automatically, so clients need no CA file.
 - [Store your first vCon](@/docs/first-vcon.md): store, read, list and
   delete a vCon, with a key for each scope.

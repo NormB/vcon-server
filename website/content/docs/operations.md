@@ -196,6 +196,12 @@ take them:
   lawful. [Configuration](@/docs/configuration.md#recording-law) shows the
   line and the setting that ends it, which does not make a recording
   lawful;
+- since 0.6.6, a `WARN` line from `vcon_server::plain_http` at each start,
+  before anything is sent, for each service the server reaches over plain
+  HTTP: one whose table sets `allow_http = true`, and the AWS role's
+  credentials when `storage.s3` has no `access_key_id`
+  ([security](@/docs/security.md#on-the-wire)). `export parquet` to an
+  `s3://` target prints the same for `export.s3`;
 - since 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
   catalog was held for a second or longer (see
   [who holds a catalog](#who-holds-a-catalog));

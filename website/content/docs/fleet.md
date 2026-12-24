@@ -167,7 +167,7 @@ every connection, `hybrid` unless named. Then read them all with
 
 <!-- docs-test: exit 1 -->
 ```sh
-vcon-server fleet inventory --hosts ~/fleet/hosts.toml --allow-loopback
+vcon-server fleet inventory --hosts ~/fleet/hosts.toml --allow-loopback --tls-days 120
 ```
 
 ```text
@@ -178,8 +178,9 @@ warning tls_expiring [eu-1]: the certificate of the one listener expires <time>
 
 This server's name resolves to the loopback address, which is refused
 unless `--allow-loopback` allows it: a fleet's servers are elsewhere. The
-certificate getting started made lives 30 days, so it is found expiring;
-any finding, and any server that did not answer, makes the command exit 1.
+certificate getting started made lives 90 days at most, so `--tls-days 120`
+finds it expiring; without the option the command looks 30 days ahead. Any
+finding, and any server that did not answer, makes the command exit 1.
 
 Each server is one line: its name, `answered`, its release, its archive,
 its group and its host. Servers that report one archive are on one

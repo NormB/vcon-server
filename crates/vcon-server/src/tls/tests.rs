@@ -549,6 +549,55 @@ async fn recording_server(
     (addr, task)
 }
 
+/// The client of `mcp`, `tui` and `fleet inventory` follows no redirect to
+/// plain HTTP: after 307 and 308 a client sends the request's body again.
+#[tokio::test]
+async fn the_reqwest_client_follows_no_redirect_to_plain_http() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for status in [
+        "302 Found",
+        "307 Temporary Redirect",
+        "308 Permanent Redirect",
+    ] {
+        let pki = Pki::new();
+        let config = peer_server(&pki, &[kx_group::X25519], BOTH);
+        let plain = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let to = plain.local_addr().expect("the address");
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let addr = tcp.local_addr().expect("the address");
+        let server = tokio::spawn(async move {
+            let (sock, _) = tcp.accept().await.expect("a connection");
+            let mut tls = tokio_rustls::TlsAcceptor::from(config)
+                .accept(sock)
+                .await
+                .expect("a handshake");
+            let _ = tls.read(&mut [0; 4096]).await;
+            let head = format!(
+                "HTTP/1.1 {status}\r\nlocation: http://{to}/\r\ncontent-length: 0\r\n\
+                 connection: close\r\n\r\n"
+            );
+            let _ = tls.write_all(head.as_bytes()).await;
+            let _ = tls.shutdown().await;
+        });
+        let refused = get(&pki, addr).await.expect_err("not followed");
+        server.await.expect("the server task");
+        assert!(
+            refused.contains("BadScheme"),
+            "{status}: refused for its scheme: {refused}"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), plain.accept())
+                .await
+                .is_err(),
+            "{status}: nothing reached the plain address"
+        );
+    }
+}
+
 /// `GET /` from the MCP stdio proxy's client, trusting only `pki`'s CA.
 async fn get(pki: &Pki, addr: std::net::SocketAddr) -> Result<u16, String> {
     let client = crate::mcp::stdio::https_client(Some(&pki.ca_file), super::Profile::Hybrid)

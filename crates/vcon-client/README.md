@@ -9,7 +9,7 @@ compare your files with what the server holds.
 with the Conserver, the vcon-server of
 [vcon-dev](https://github.com/vcon-dev/vcon-server), whose API differs.
 
-**Status: 0.6.5 released.** The command line, the output and the library may
+**Status: 0.6.6 released.** The command line, the output and the library may
 change in any release before 1.0.
 
 ## The program

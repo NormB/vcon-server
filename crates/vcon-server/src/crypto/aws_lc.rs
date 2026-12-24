@@ -8,10 +8,14 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::digest::{Context, SHA256, digest};
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use aws_lc_rs::hmac;
+use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, Ed25519KeyPair, KeyPair,
-    RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents, UnparsedPublicKey,
+    ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519,
+    EcdsaKeyPair, Ed25519KeyPair, KeyPair, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents,
+    UnparsedPublicKey,
 };
+
+use zeroize::Zeroizing;
 
 use super::{NONCE_LEN, PublicKey, Refused, TAG_LEN};
 
@@ -121,6 +125,41 @@ pub(crate) fn open(
         .open_in_place(Nonce::assume_unique_for_key(*nonce), Aad::from(ad), in_out)
         .map(|plaintext| plaintext.len())
         .map_err(|_| Refused)
+}
+
+/// A new ECDSA key on P-256 and its public point.
+pub(crate) struct P256Key {
+    pair: EcdsaKeyPair,
+    public: Vec<u8>,
+}
+
+impl P256Key {
+    pub(crate) fn generate() -> Self {
+        let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING)
+            .expect("AWS-LC makes a P-256 key");
+        let public = pair.public_key().as_ref().to_vec();
+        Self { pair, public }
+    }
+
+    pub(crate) fn public(&self) -> &[u8] {
+        &self.public
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.pair
+            .sign(&SystemRandom::new(), message)
+            .expect("a P-256 key signs any message")
+            .as_ref()
+            .to_vec()
+    }
+
+    pub(crate) fn pkcs8(&self) -> Zeroizing<Vec<u8>> {
+        let document = self
+            .pair
+            .to_pkcs8v1()
+            .expect("a P-256 key has a PKCS #8 form");
+        Zeroizing::new(document.as_ref().to_vec())
+    }
 }
 
 pub(crate) struct Ed25519Key(Ed25519KeyPair);

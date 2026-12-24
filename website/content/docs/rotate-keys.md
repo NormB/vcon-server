@@ -385,6 +385,7 @@ sudo ls /etc/vcon-server
 
 ```text
 the old master key is destroyed
+ca.pem
 cert.pem
 key.pem
 <new master key file>

@@ -67,7 +67,8 @@ Each reads the same environment variables. Each key is a separate key with
 only the scopes its steps need (see
 [tenants and keys](@/docs/tenants-and-keys.md)):
 
-- `VCON_URL`: the server, such as `https://vcon.example.com:8443`.
+- `VCON_URL`: the server, such as `https://vcon.example.com:8443`. Each
+  program refuses an address that is not `https://`.
 - `VCON_KEY`: a tenant key with the `write`, `read` and `delete` scopes, for
   steps 1 to 6, 8, 10 and 11.
 - `VCON_LEGAL_KEY`: a key of the same tenant with the `legal` scope, for
@@ -79,7 +80,7 @@ only the scopes its steps need (see
   [command line](@/docs/command-line.md#keys)).
 - `VCON_CA`: the PEM file of the authority that signed the server's
   certificate, when your system does not trust it, by its absolute path.
-  For the self-signed certificate of [getting started](@/docs/getting-started.md),
+  For the certificate of [getting started](@/docs/getting-started.md),
   that is `/usr/local/share/vcon-server/ca.pem`. Node.js reads
   `NODE_EXTRA_CA_CERTS` instead.
 

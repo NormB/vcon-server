@@ -33,6 +33,18 @@ LEGAL_KEY = os.environ["VCON_LEGAL_KEY"]
 AUDIT_KEY = os.environ["VCON_AUDIT_KEY"]
 OPERATOR_KEY = os.environ["VCON_OPERATOR_KEY"]
 TLS = ssl.create_default_context(cafile=os.environ.get("VCON_CA") or None)
+if not URL.startswith("https://"):
+    raise SystemExit("VCON_URL must start with https://")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The keys go to VCON_URL only, never where an answer points."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=TLS))
 MARKED = "⟦untrusted-vcon-data⟧{}⟦/untrusted-vcon-data⟧"
 # The producer's host name: the uuids it makes carry its SHA-1, as draft -05
 # section 4.1.2 asks. Use your own.
@@ -70,7 +82,7 @@ def call(method, path, body=None, headers=None, key=KEY):
     for name, value in (headers or {}).items():
         request.add_header(name, value)
     try:
-        with urllib.request.urlopen(request, context=TLS) as answer:
+        with OPENER.open(request) as answer:
             return answer.status, answer.headers, answer.read()
     except urllib.error.HTTPError as answer:
         problem = json.loads(answer.read())

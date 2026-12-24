@@ -4955,3 +4955,68 @@ mod operator_listener {
         }
     }
 }
+
+/// Without a certificate there is no server: no plain HTTP takes its place,
+/// and the refusal gives both ways to one, with the command.
+#[test]
+fn a_start_without_a_certificate_is_refused_with_the_two_ways_to_one() {
+    let s = setup();
+    let text = std::fs::read_to_string(&s.config).expect("the configuration");
+    let without_table: String = text
+        .lines()
+        .filter(|l| !l.starts_with("[tls]") && !l.starts_with("cert") && !l.starts_with("key"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let without_file = text.replace("cert.pem", "missing.pem");
+    for (changed, starts) in [
+        (without_table, "configuration: missing field `tls`: "),
+        (without_file, "the TLS certificate cannot be used: "),
+    ] {
+        assert_ne!(changed, text, "the certificate is taken away");
+        std::fs::write(&s.config, changed).expect("write");
+        let said = stderr(&refused(serve(&s)));
+        for words in [
+            starts,
+            "has no plain HTTP mode",
+            "set tls.cert and tls.key to a certificate you have",
+            "`vcon-server cert create --name vcon.example.com --dir /etc/vcon-server`",
+        ] {
+            assert!(said.contains(words), "it says {words:?}: {said}");
+        }
+    }
+}
+
+/// A service over plain HTTP is warned of at each start, before anything is
+/// sent to it: here nothing listens, so the start then stops.
+#[cfg(feature = "s3")]
+#[test]
+fn a_start_with_plain_http_storage_warns_before_it_reaches_it() {
+    let s = setup();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a free port");
+    with_table(
+        &s,
+        &format!(
+            "\n[storage]\nobjects = \"s3\"\n[storage.s3]\nregion = \"us-east-1\"\nbucket = \"b\"\n\
+             endpoint = \"http://{closed}\"\nallow_http = true\ntimeout = 1\n"
+        ),
+    );
+    for start in ["the first start", "the next start"] {
+        let mut command = serve(&s);
+        command
+            .env("AWS_ACCESS_KEY_ID", "id")
+            .env("AWS_SECRET_ACCESS_KEY", "secret");
+        let said = stderr(&refused(command));
+        let at = |words: &str| {
+            said.find(words)
+                .unwrap_or_else(|| panic!("{start} says {words:?}: {said}"))
+        };
+        assert!(
+            at(" WARN vcon_server::plain_http: storage.s3.allow_http = true: ")
+                < at("the storage cannot be used"),
+            "{start}: warned before the storage was reached: {said}"
+        );
+        at(" WARN vcon_server::plain_http: storage.s3.access_key_id is not set: ");
+    }
+}

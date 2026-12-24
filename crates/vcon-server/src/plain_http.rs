@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
+//! Plain HTTP: what a start says about it. The server itself has no plain
+//! HTTP listener, and reaches another service over HTTPS. The exceptions
+//! are a service whose table sets `allow_http = true`, and the credentials
+//! the AWS SDK reads from the instance's metadata service, which has no
+//! HTTPS. Each start logs a warning for each of them, from this module, so
+//! its target is `vcon_server::plain_http`.
+
+use crate::config::{Config, ObjectStore};
+
+/// The warning for the service of `table` at `address`.
+fn service(table: &str, address: &str) -> String {
+    format!(
+        "{table}.allow_http = true: requests to {address} go over plain HTTP, their secrets and \
+         content with them; any program on this machine that takes the port gets them; use an \
+         https:// address, with {table}.ca_file for a private certificate authority"
+    )
+}
+
+/// The warning for an S3 table that names no access key.
+fn instance_credentials(table: &str) -> String {
+    format!(
+        "{table}.access_key_id is not set: the AWS credential chain may read the credentials of \
+         the instance's or task's role over plain HTTP from a link-local address, as AWS offers \
+         no HTTPS there; set {table}.access_key_id to use a key of your own instead"
+    )
+}
+
+/// The warnings for one S3 table, by its settings.
+fn s3(table: &str, endpoint: Option<&str>, access_key_id: Option<&str>) -> Vec<String> {
+    let plain = endpoint.filter(|e| e.starts_with("http://"));
+    plain
+        .map(|endpoint| service(table, endpoint))
+        .into_iter()
+        .chain(access_key_id.is_none().then(|| instance_credentials(table)))
+        .collect()
+}
+
+/// The warnings for `[export.s3]`, which only `export parquet` reaches: the
+/// command prints them, and a start of the server does not.
+#[must_use]
+pub fn export_warnings(config: &Config) -> Vec<String> {
+    config.export.s3.as_ref().map_or_else(Vec::new, |export| {
+        s3(
+            "export.s3",
+            export.endpoint.as_deref(),
+            export.access_key_id.as_deref(),
+        )
+    })
+}
+
+/// The warnings for each service a server with `config` reaches over plain
+/// HTTP.
+#[must_use]
+pub fn warnings(config: &Config) -> Vec<String> {
+    let mut found = match &config.storage.objects {
+        ObjectStore::S3(storage) => s3(
+            "storage.s3",
+            storage.endpoint.as_deref(),
+            storage.access_key_id.as_deref(),
+        ),
+        ObjectStore::Local => Vec::new(),
+    };
+    let wrap = &config.key_wrap;
+    if let Some(transit) = wrap.backend.and_then(|kind| wrap.transit(kind))
+        && transit.address.starts_with("http://")
+    {
+        found.push(service(transit.table(), &transit.address));
+    }
+    found
+}
+
+/// Logs [`warnings`] at `WARN`, a line for each.
+pub(crate) fn warn_at_start(config: &Config) {
+    for text in warnings(config) {
+        tracing::warn!("{text}");
+    }
+}
+
+/// The hosts the tests of plain HTTP try, as a URL writes them. The
+/// addresses of other machines are made from numbers: the commit hook takes
+/// one written out for an address of a real host.
+#[cfg(test)]
+pub(crate) mod hosts {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    /// An address of a private network.
+    pub(crate) const PRIVATE: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+
+    /// A public address, one digit away from the loopback address.
+    pub(crate) const LOOKALIKE: Ipv4Addr = Ipv4Addr::new(120, 0, 0, 1);
+
+    /// This machine.
+    pub(crate) fn own() -> Vec<String> {
+        let mapped = Ipv4Addr::LOCALHOST.to_ipv6_mapped();
+        [
+            "127.0.0.1",
+            "127.0.0.2",
+            "127.255.255.255",
+            "[::1]",
+            "localhost",
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .chain([format!("[{mapped}]")])
+        .collect()
+    }
+
+    /// The addresses of other machines, and the unspecified ones.
+    pub(crate) fn other_addresses() -> Vec<IpAddr> {
+        [
+            LOOKALIKE,
+            PRIVATE,
+            Ipv4Addr::new(126, 255, 255, 255),
+            Ipv4Addr::new(128, 0, 0, 0),
+            Ipv4Addr::new(192, 168, 1, 5),
+            Ipv4Addr::new(169, 254, 169, 254),
+            Ipv4Addr::UNSPECIFIED,
+        ]
+        .map(IpAddr::V4)
+        .into_iter()
+        .chain(
+            [
+                PRIVATE.to_ipv6_mapped(),
+                Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1),
+                Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 2),
+                Ipv6Addr::UNSPECIFIED,
+            ]
+            .map(IpAddr::V6),
+        )
+        .collect()
+    }
+
+    /// [`other_addresses`], as a URL writes them.
+    pub(crate) fn others() -> Vec<String> {
+        other_addresses()
+            .into_iter()
+            .map(|ip| match ip {
+                IpAddr::V4(ip) => ip.to_string(),
+                IpAddr::V6(ip) => format!("[{ip}]"),
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{export_warnings, warnings};
+    use crate::config::{Config, parse};
+
+    const LEAST: &str = "listen = \"127.0.0.1:0\"\ndata_dir = \"/d\"\n";
+    const TLS: &str = "[tls]\ncert = \"/c\"\nkey = \"/k\"\n";
+    const MASTER: &str = "master_key = \"/m\"\n";
+    const KEYS: &str = "access_key_id = \"id\"\nsecret_access_key_file = \"/s\"\n";
+
+    fn config(top: &str, tables: &str) -> Config {
+        parse(&format!("{LEAST}{top}{TLS}{tables}")).expect("a configuration")
+    }
+
+    fn storage(rest: &str) -> Config {
+        config(
+            MASTER,
+            &format!(
+                "[storage]\nobjects = \"s3\"\n[storage.s3]\nregion = \"r\"\nbucket = \"b\"\n{rest}"
+            ),
+        )
+    }
+
+    /// The one warning of `found`.
+    fn one(found: Vec<String>) -> String {
+        assert_eq!(found.len(), 1, "one warning: {found:?}");
+        found.into_iter().next().expect("one")
+    }
+
+    #[test]
+    fn https_everywhere_warns_of_nothing() {
+        for made in [
+            config(MASTER, ""),
+            storage(KEYS),
+            storage(&format!(
+                "endpoint = \"https://s3.example.com\"\nallow_http = true\n{KEYS}"
+            )),
+        ] {
+            assert_eq!(warnings(&made), Vec::<String>::new(), "no plain HTTP");
+            assert_eq!(export_warnings(&made), Vec::<String>::new(), "no export");
+        }
+    }
+
+    #[test]
+    fn a_storage_service_over_plain_http_is_named_with_its_option() {
+        let text = one(warnings(&storage(&format!(
+            "endpoint = \"http://127.0.0.1:9000\"\nallow_http = true\n{KEYS}"
+        ))));
+        for words in [
+            "storage.s3.allow_http = true",
+            "http://127.0.0.1:9000",
+            "plain HTTP",
+            "storage.s3.ca_file",
+        ] {
+            assert!(text.contains(words), "it says {words:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_transit_engine_over_plain_http_is_named_when_it_holds_the_root() {
+        let table = "[key_wrap.openbao-transit]\naddress = \"http://127.0.0.1:8200\"\n\
+                     allow_http = true\nkey = \"k\"\ntoken_file = \"/t\"\n";
+        let used = config(
+            "",
+            &format!("[key_wrap]\nbackend = \"openbao-transit\"\n{table}"),
+        );
+        let text = one(warnings(&used));
+        assert!(
+            text.starts_with("key_wrap.openbao-transit.allow_http = true: ")
+                && text.contains("http://127.0.0.1:8200"),
+            "it names the option and the address: {text}"
+        );
+        assert_eq!(
+            warnings(&config(MASTER, table)),
+            Vec::<String>::new(),
+            "a table no start reaches is not warned of"
+        );
+    }
+
+    #[test]
+    fn a_bucket_without_a_key_of_its_own_is_warned_of_the_instance_credentials() {
+        let text = one(warnings(&storage("")));
+        for words in [
+            "storage.s3.access_key_id is not set",
+            "over plain HTTP from a link-local address",
+        ] {
+            assert!(text.contains(words), "it says {words:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_export_service_is_warned_of_by_the_export_alone() {
+        let made = config(
+            MASTER,
+            &format!(
+                "[export.s3]\nregion = \"r\"\nendpoint = \"http://127.0.0.1:9000\"\n\
+                 allow_http = true\n{KEYS}"
+            ),
+        );
+        assert_eq!(
+            warnings(&made),
+            Vec::<String>::new(),
+            "no start of the server reaches it"
+        );
+        let text = one(export_warnings(&made));
+        assert!(
+            text.starts_with("export.s3.allow_http = true: "),
+            "it names the option: {text}"
+        );
+    }
+}

@@ -114,12 +114,40 @@ not in it.
 
 ## On the wire
 
-TLS only, via rustls with its safe default protocol versions (TLS 1.2 and
-1.3), HTTP/2 and HTTP/1.1. By default (`tls.profile = "hybrid"`), every TLS
+HTTPS only, on every listener: the API, MCP, the console, `/health` and
+`/metrics` share one, and the [operator listener](@/docs/operator-listener.md)
+is the other. There is no plain HTTP mode and no option for one: without a
+certificate the server does not start. A reverse proxy on the same machine
+reaches it over HTTPS too. The clients `mcp`, `tui` and `fleet inventory`
+refuse an address that is not `https://`, and since 0.6.6 follow no redirect
+to one.
+
+That holds on one machine as well. Any local program can take the server's
+port while the server is down, and would be handed the tokens and the vCons.
+A container or an SSH tunnel makes "the same machine" uncertain: what answers
+on the loopback address may be somewhere else.
+
+The server's own requests go over HTTPS, with two exceptions, and since 0.6.6
+each start logs a warning for each one in use:
+
+- **A service whose table sets `allow_http = true`:** an S3 service or a
+  transit engine on the same machine, for a test. See
+  [configuration](@/docs/configuration.md#storage).
+- **The credentials of an AWS role**, when `storage.s3` or `export.s3` has no
+  `access_key_id`. The AWS credential chain reads them from the instance's or
+  the task's metadata service, at a link-local address, over plain HTTP: AWS
+  offers no HTTPS there. To avoid it,
+  set `access_key_id` and its secret file.
+  `AWS_EC2_METADATA_DISABLED=true` in the server's environment turns off the
+  request to the EC2 service, for a server that gets its credentials another
+  way, such as web identity over HTTPS.
+
+TLS is rustls with its safe default protocol versions (TLS 1.2 and 1.3),
+with HTTP/2 and HTTP/1.1. By default (`tls.profile = "hybrid"`), every TLS
 connection the server makes offers the hybrid key exchange X25519MLKEM768
 first, and its listeners agree on it with a client that offers it; a
 peer without it gets a classical group: see
-[post-quantum TLS](@/docs/post-quantum-tls.md). From release 0.6.7,
+[post-quantum TLS](@/docs/post-quantum-tls.md). Since release 0.6.6,
 `tls.profile = "approved"` leaves out the two algorithms no NIST standard
 approves, X25519 alone and ChaCha20-Poly1305
 ([the coming default](@/docs/post-quantum-tls.md#the-coming-default)). With `tls.profile =

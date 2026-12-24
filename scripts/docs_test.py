@@ -15,6 +15,8 @@ otherwise. A failing command inside a step stops the run there.
 An HTML comment on the line before a block changes how it runs:
 
     <!-- docs-test: only apt release -->   run only in scenarios with every tag
+    <!-- docs-test: only !release -->      a tag after `!`: only in scenarios
+                                           without it
     <!-- docs-test: skip <reason> -->      never run; the reason is required,
                                            and may not name a release
     <!-- docs-test: since 0.3.0 -->        run only when the page's VERSION is
@@ -427,7 +429,7 @@ HOWTO = (
 # docs/upgrading.md installs the binary it names as NEW: the one under test.
 UNDER_TEST = {"NEW": "/docs-test/vcon-server"}
 # The release before this one, which the upgrade scenario upgrades from.
-PREVIOUS = "0.6.4"
+PREVIOUS = "0.6.5"
 
 # The cargo features the release binaries are built with beyond the default
 # ones (scripts/reproducible-build.sh; tests/release_features.rs holds CI's
@@ -510,9 +512,15 @@ SCENARIOS = [
 ]
 
 
+def runs_with(only: frozenset, tags: frozenset) -> bool:
+    """Whether a block marked `only <only>` runs in a scenario with `tags`:
+    it has every tag named, and none named after a `!`."""
+    return all(tag[1:] not in tags if tag.startswith("!") else tag in tags for tag in only)
+
+
 def select(blocks: list[Block], scenario: Scenario) -> list[Block]:
     """The blocks a scenario runs, in page order."""
-    return [b for b in blocks if b.skip is None and b.only <= scenario.tags]
+    return [b for b in blocks if b.skip is None and runs_with(b.only, scenario.tags)]
 
 
 def _release(version: str) -> tuple[int, ...]:
@@ -1381,7 +1389,7 @@ def lint_page(blocks: list[Block], tag_sets: list[frozenset], host: bool = False
                 f"{b.at}: the step runs from release {b.since} on; the text before it must name "
                 f"{b.since}, so a reader of an older release knows to skip it"
             )
-        if not any(b.only <= tags for tags in tag_sets):
+        if not any(runs_with(b.only, tags) for tags in tag_sets):
             problems.append(f"{b.at}: no scenario runs this block (only {' '.join(sorted(b.only))})")
         if b.kind == "sh" and RELATIVE_CACERT.search(b.code):
             problems.append(

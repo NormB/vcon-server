@@ -98,7 +98,7 @@ and holds a key that can only read.
 | A terminal of 80 columns by 24 lines | the terminal's machine | Smaller works, down to 40 by 8, with fewer columns shown. |
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
-The screens on this page are those of releases 0.4.23 to 0.6.5. Releases
+The screens on this page are those of releases 0.4.23 to 0.6.6. Releases
 0.4.7 to 0.4.22 have no consent prompt, no consent record (`c`) and no
 consent refusal screen, and before 0.4.20 the command takes the client
 file with `--config`. Releases 0.4.5 and 0.4.6 have no masked view and no
@@ -1146,7 +1146,7 @@ A TOML file with these keys and no others.
 | `url` | yes | none | The server's address: `https://`, the name and the port, with no path. A path, such as the `/mcp` of an MCP client file, goes in front of every request, and the server answers 404. | `"https://vcon.example.com:8443"` |
 | `key_file` | yes | none | The file that holds the token and nothing else, by its full path. `~` is not expanded. Its mode must keep other users out: 600, or 640 for a group that only reads it. | `"/home/you/.config/vcon-server/tui.token"` |
 | `ca` | no | the system's trusted roots | A PEM file of the certificates to trust for the server, in place of the system's. | `"/usr/local/share/vcon-server/ca.pem"` |
-| `tls_profile` | no | `"hybrid"` | The algorithms the connection may use: `"hybrid"`; from release 0.6.7 `"approved"`, [the coming default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for a server whose `tls.profile` is `"cnsa2"`. See [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). | `"cnsa2"` |
+| `tls_profile` | no | `"hybrid"` | The algorithms the connection may use: `"hybrid"`; since release 0.6.6 `"approved"`, [the coming default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for a server whose `tls.profile` is `"cnsa2"`. See [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md). | `"cnsa2"` |
 
 ### Keys
 

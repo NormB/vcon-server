@@ -1741,6 +1741,7 @@ fn line(out: &mut dyn Write, value: &serde_json::Value) -> Result<(), CommandErr
 
 pub mod audit_verify;
 pub(crate) mod catalog_move;
+pub mod cert;
 pub mod recheck;
 pub mod restore;
 

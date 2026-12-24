@@ -328,6 +328,72 @@
         }
       }
     },
+    "vcon-server cert": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        }
+      }
+    },
+    "vcon-server cert create": {
+      "arguments": [],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--days": {
+          "default": "90",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DAYS>",
+          "values": null
+        },
+        "--dir": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--name": {
+          "default": null,
+          "repeated": false,
+          "required": true,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        }
+      }
+    },
     "vcon-server check": {
       "arguments": [],
       "flags": {

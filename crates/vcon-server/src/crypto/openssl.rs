@@ -23,7 +23,7 @@ use openssl::md::{Md, MdRef};
 use openssl::md_ctx::MdCtx;
 use openssl::pkey::{Id, PKey, Private, Public};
 use openssl::rsa::{Padding, Rsa};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{NONCE_LEN, PublicKey, Refused, TAG_LEN};
 
@@ -250,6 +250,44 @@ pub(crate) fn open(
         return Err(Refused);
     }
     Ok(len)
+}
+
+/// A new ECDSA key on P-256 and its public point.
+pub(crate) struct P256Key {
+    key: PKey<Private>,
+    public: Vec<u8>,
+}
+
+impl P256Key {
+    pub(crate) fn generate() -> Self {
+        set_up();
+        let key = sound("P-256", PKey::ec_gen("P-256"));
+        let public = sound("P-256", key.public_key_to_der())
+            .strip_prefix(P256_SPKI)
+            .expect("a P-256 key has one encoding")
+            .to_vec();
+        Self { key, public }
+    }
+
+    pub(crate) fn public(&self) -> &[u8] {
+        &self.public
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
+        let sign = || {
+            let mut context = MdCtx::new()?;
+            context.digest_sign_init(Some(Md::sha256()), &self.key)?;
+            context.digest_sign_update(message)?;
+            let mut out = Vec::new();
+            context.digest_sign_final_to_vec(&mut out)?;
+            Ok(out)
+        };
+        sound("P-256", sign())
+    }
+
+    pub(crate) fn pkcs8(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(sound("P-256", self.key.private_key_to_pkcs8()))
+    }
 }
 
 pub(crate) struct Ed25519Key {

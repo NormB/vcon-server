@@ -297,6 +297,25 @@ class Releases(unittest.TestCase):
             dt.release_sets(self.blocks(), {}, lambda v: False, lambda: None)
 
 
+class Without(unittest.TestCase):
+    """A tag after `!` keeps a block out of the scenarios that have it."""
+
+    PAGE = (
+        "<!-- docs-test: only !release -->\n```sh\nnew\n```\n\n"
+        "<!-- docs-test: only release -->\n```sh\nold\n```\n\n"
+        "<!-- docs-test: only apt !release -->\n```sh\nboth\n```\n"
+    )
+
+    def codes(self, *tags):
+        blocks = dt.parse(self.PAGE, "p.md")
+        return [b.code for b in blocks if dt.runs_with(b.only, frozenset(tags))]
+
+    def test_a_block_runs_where_the_tag_is_not(self):
+        self.assertEqual(self.codes("release", "apt"), ["old\n"], "with the tag")
+        self.assertEqual(self.codes("apt"), ["new\n", "both\n"], "without it")
+        self.assertEqual(self.codes("dnf"), ["new\n"], "the other tags still count")
+
+
 class Since(unittest.TestCase):
     PAGE = (
         "```sh\nVERSION=0.3.0\n```\n\nFrom 0.3.0:\n\n"

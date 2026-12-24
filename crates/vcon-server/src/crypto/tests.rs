@@ -7,11 +7,12 @@
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::signature::{
-    ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair,
-    RSA_PKCS1_SHA256, RsaKeyPair,
+    ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P256_SHA256_FIXED_SIGNING,
+    ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
+    UnparsedPublicKey,
 };
 
-use super::{Ed25519Key, NONCE_LEN, PublicKey, Refused, Sha256, TAG_LEN};
+use super::{Ed25519Key, NONCE_LEN, P256Key, PublicKey, Refused, Sha256, TAG_LEN};
 
 /// Sealing as the releases up to 0.6.5 did it: AWS-LC, with a nonce the
 /// server drew. The ciphertext, then the tag.
@@ -159,6 +160,26 @@ fn ed25519_matches_rfc_8032() {
         super::verify(PublicKey::Ed25519(&key.public()), &[0x72], &signature),
         "it verifies"
     );
+}
+
+/// AWS-LC takes a new P-256 key, its point and what it signs, and each key is
+/// new.
+#[test]
+fn a_new_p256_key_is_one_that_aws_lc_reads() {
+    let key = P256Key::generate();
+    assert_eq!(
+        (key.public().len(), key.public()[0]),
+        (65, 4),
+        "an uncompressed point"
+    );
+    let read = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &key.pkcs8())
+        .expect("the PKCS #8 form");
+    assert_eq!(read.public_key().as_ref(), key.public(), "of the same key");
+    let point = UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.public());
+    let signature = key.sign(b"m");
+    assert!(point.verify(b"m", &signature).is_ok(), "it verifies");
+    assert!(point.verify(b"M", &signature).is_err(), "for its message");
+    assert_ne!(key.public(), P256Key::generate().public(), "another key");
 }
 
 /// A signature by AWS-LC verifies; a changed message, signature or key, a cut

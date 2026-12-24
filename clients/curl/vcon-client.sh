@@ -17,6 +17,7 @@ set -euo pipefail
 : "${VCON_URL:?set VCON_URL}" "${VCON_KEY:?set VCON_KEY}"
 : "${VCON_LEGAL_KEY:?set VCON_LEGAL_KEY}" "${VCON_AUDIT_KEY:?set VCON_AUDIT_KEY}"
 : "${VCON_OPERATOR_KEY:?set VCON_OPERATOR_KEY}"
+[[ "$VCON_URL" == https://* ]] || { echo "VCON_URL must start with https://" >&2; exit 2; }
 ca=()
 [ -n "${VCON_CA:-}" ] && ca=(--cacert "$VCON_CA")
 tmp="$(mktemp -d)"

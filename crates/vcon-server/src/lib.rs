@@ -88,6 +88,7 @@ pub mod masked;
 pub mod mcp;
 pub mod metrics;
 pub(crate) mod perf_inputs;
+pub mod plain_http;
 pub mod query;
 pub mod recording_law;
 pub mod retention;

@@ -1214,7 +1214,12 @@ fn child_requests_with_proxy_settings() {
         return;
     }
     let (server, served) = counting_stub(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
-    let client = stdio::https_client(None, crate::tls::Profile::default()).expect("a client");
+    let client = stdio::https_client_builder(None, crate::tls::Profile::default())
+        .expect("a builder")
+        // The stubs speak plain HTTP.
+        .https_only(false)
+        .build()
+        .expect("a client");
     let status = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

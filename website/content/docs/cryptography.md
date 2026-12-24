@@ -21,7 +21,7 @@ or build described here runs its cryptography in a validated module.
 A build has exactly one library for its own cryptography, chosen when it is
 compiled. A build with both, or with none, stops with an error.
 
-| What differs | `aws-lc`, the default | `openssl`, from release 0.6.7 |
+| What differs | `aws-lc`, the default | `openssl`, since release 0.6.6 |
 |---|---|---|
 | Library | AWS-LC, compiled in | OpenSSL 3.5 or later, the system's |
 | Release binaries and `cargo install` | yes | no: [build it yourself](#build-it-on-openssl) |
@@ -31,7 +31,7 @@ compiled. A build with both, or with none, stops with an error.
 Data moves freely between the two: no stored format names a library, and CI
 reads with each build what the other wrote.
 
-From release 0.6.7, `vcon-server --version` names the library on a second
+Since release 0.6.6, `vcon-server --version` names the library on a second
 line. A release binary prints:
 
 ```text
@@ -71,6 +71,7 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | | secp256r1, secp384r1 | [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
 | | X25519 alone, under `hybrid` | none | **N** | the build's library |
 | | ML-KEM-1024, under `cnsa2` | FIPS 203 | A | the build's library |
+| The certificate and keys `cert create` makes (since 0.6.6) | ECDSA on P-256 with SHA-256 | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) | A | the build's library |
 | TLS certificates | ECDSA, RSA from 2048 bits, Ed25519 | FIPS 186-5 | A | the build's library |
 | | ML-DSA-44, ML-DSA-65, ML-DSA-87 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
 | The local catalogs | AES-256-CBC, HMAC with SHA-512 | SP 800-38A, FIPS 198-1 | A | SQLCipher, on OpenSSL |
@@ -83,7 +84,7 @@ A = approved; N = in no NIST standard; – = not used for protection.
 profiles, and hashes its journal with the Rust crate `sha2`.
 
 The two rows of TLS marked **N** leave with
-`tls.profile = "approved"`, from release 0.6.7, which
+`tls.profile = "approved"`, since release 0.6.6, which
 [becomes the default later](@/docs/post-quantum-tls.md#the-coming-default).
 
 **What a build on OpenSSL does not run there.** S3 request signatures, the
@@ -97,7 +98,7 @@ TLS.
 **Purpose:** a server whose TLS, data at rest and catalogs all use the
 OpenSSL of the system, which the distribution updates.
 
-**Prerequisites:** release 0.6.7 or later, or `main`; OpenSSL 3.5 or later
+**Prerequisites:** release 0.6.6 or later; OpenSSL 3.5 or later
 with its headers, which Debian 13 (`libssl-dev`), AlmaLinux 9
 (`openssl-devel`) and Fedora 44 have, and Debian 12 and Ubuntu 24.04 do not;
 and what [build from source](@/docs/install.md#build-from-source) asks for.
