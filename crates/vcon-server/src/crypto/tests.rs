@@ -438,9 +438,12 @@ mod sealed_backups {
     #[test]
     fn pbkdf2_is_that_of_aws_lc() {
         use aws_lc_rs::pbkdf2::{PBKDF2_HMAC_SHA512, derive};
-        for (passphrase, salt, rounds) in
-            [(&b"correct horse"[..], &[7; 32][..], 1000), (b"", b"s", 1)]
-        {
+        let mut salt = [0; 32];
+        aws_lc_rs::rand::fill(&mut salt).expect("a salt");
+        for (passphrase, salt, rounds) in [
+            (&b"correct horse"[..], &salt[..], 1000),
+            (b"", &salt[..1], 1),
+        ] {
             let rounds = NonZeroU32::new(rounds).expect("more than 0");
             let (mut ours, mut theirs) = ([0; 80], [0; 80]);
             pbkdf2_sha512(passphrase, salt, rounds, &mut ours);

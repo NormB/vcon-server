@@ -178,14 +178,12 @@ fn the_development_page_starts_the_postgresql_ci_tests_with() {
     let page = read("website/content/docs/development.md");
     let image = page
         .lines()
-        .find_map(|line| line.strip_prefix("image=public.ecr.aws/docker/library/postgres@"))
+        .find_map(|line| line.strip_prefix("image=postgres@"))
         .and_then(|rest| rest.split_whitespace().next())
         .expect("the recipe names an image by its digest");
     let ci = read(".github/workflows/ci.yml");
     assert!(
-        ci.contains(&format!(
-            "image: public.ecr.aws/docker/library/postgres@{image}"
-        )),
+        ci.contains(&format!("image: postgres@{image}")),
         "CI runs {image}"
     );
 }

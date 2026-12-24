@@ -181,7 +181,7 @@ in a bucket. As with S3, the tests fail, never skip, when the servers are
 not there. With the RustFS above still running:
 
 ```sh
-image=public.ecr.aws/docker/library/postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
+image=postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
 scripts/pg-test-server.sh start "$image" "$PWD/target/pg-test"
 set -a; . target/pg-test/env; set +a
 scripts/nextest.sh run -p vcon-server --features postgres,backend-tests --lib backend::postgres::
