@@ -6,6 +6,9 @@
     "vcon-server audit export",
     "vcon-server audit verify",
     "vcon-server backup",
+    "vcon-server backup keygen",
+    "vcon-server backup seal",
+    "vcon-server backup verify",
     "vcon-server catalog",
     "vcon-server catalog move",
     "vcon-server cert",
@@ -29,6 +32,7 @@
     "vcon-server rekey",
     "vcon-server rekey master",
     "vcon-server rekey tenant",
+    "vcon-server restore",
     "vcon-server serve",
     "vcon-server stop",
     "vcon-server storage",
@@ -63,5 +67,5 @@
     "vcon_purges_total",
     "vcon_tenant_key_wraps"
   ],
-  "version": "0.6.6"
+  "version": "0.7.0"
 }

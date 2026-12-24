@@ -8,7 +8,7 @@ problem_title = "No signature is by a trusted key"
 
 ## When
 
-The server is set with `signatures.require = true`, and none of the signatures of the signed vCon verifies with a key in `signatures.trusted_keys`: the signature is not made by a trusted key, names an algorithm other than `RS256`, `ES256`, `ES384`, `EdDSA` and, from 0.7.0, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, names one that `signatures.algorithms` leaves out, names a `kid` no trusted key has, or the signed body cannot be read as a JWS. A signature object cannot be read when it has no `header` or no `signature`, when its `protected` member decodes to an empty object, or when a name is in both of its headers.
+The server is set with `signatures.require = true`, and none of the signatures of the signed vCon verifies with a key in `signatures.trusted_keys`: the signature is not made by a trusted key, names an algorithm other than `RS256`, `ES256`, `ES384`, `EdDSA` and, since 0.7.0, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, names one that `signatures.algorithms` leaves out, names a `kid` no trusted key has, or the signed body cannot be read as a JWS. A signature object cannot be read when it has no `header` or no `signature`, when its `protected` member decodes to an empty object, or when a name is in both of its headers.
 
 From 0.7.0 the member `detail` says which of these it was.
 

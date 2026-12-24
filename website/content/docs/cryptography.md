@@ -62,11 +62,11 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | Token hashes, session ids, the audit logs' hash trees | SHA-256 | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | A | the build's library |
 | `content_hash` of the files a vCon refers to | SHA-512, SHA-384, SHA-256 | FIPS 180-4 | A | the build's library |
 | Signed audit checkpoints | Ed25519 | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) | A | the build's library |
-| | ML-DSA-44, ML-DSA-65, ML-DSA-87, from release 0.7.0 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
+| | ML-DSA-44, ML-DSA-65, ML-DSA-87, since release 0.7.0 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
 | Signatures of signed vCons | RS256, ES256, ES384, EdDSA (Ed25519) | FIPS 186-5 | A | the build's library |
-| | ML-DSA-44, ML-DSA-65, ML-DSA-87, from release 0.7.0 | FIPS 204 | A | the build's library |
+| | ML-DSA-44, ML-DSA-65, ML-DSA-87, since release 0.7.0 | FIPS 204 | A | the build's library |
 | Encrypted vCons opened with a tenant's key | RSA-OAEP with SHA-1 or SHA-256; A256CBC-HS512 | [SP 800-56B](https://csrc.nist.gov/pubs/sp/800/56/b/r2/final); [SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final), FIPS 198-1 | A; the draft names RSA-OAEP with SHA-1 | the build's library |
-| Sealed backups, from release 0.7.0: a key for each recipient | ML-KEM-1024 and ECDH on P-384, both | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
+| Sealed backups, since release 0.7.0: a key for each recipient | ML-KEM-1024 and ECDH on P-384, both | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
 | | the two joined by the one-step KDF with HMAC-SHA-384 | SP 800-56C, [SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final) 4.6.2 | A | the build's library |
 | | the backup's own keys from the KDF in counter mode with HMAC-SHA-384 | [SP 800-108](https://csrc.nist.gov/pubs/sp/800/108/r1/upd1/final) | A | the build's library |
 | | AES-256-GCM, a random 96-bit nonce made by the library | FIPS 197, SP 800-38D 8.2.2 | A | the build's library |
@@ -111,10 +111,10 @@ then; a signature is safe until then. This is what each use has:
 |---|---|---|
 | TLS key exchange | X25519MLKEM768 (FIPS 203), offered first under every profile but `cnsa2`, which takes ML-KEM-1024 alone | `hybrid` and `approved` still take a peer that has only a classical group. `cnsa2` refuses it |
 | TLS certificates | ML-DSA (FIPS 204), the server's own and a peer's | RSA and ECDSA certificates are accepted too, since Let's Encrypt does not issue ML-DSA ones yet. `cnsa2` takes ML-DSA-87 alone |
-| Signed vCons | ML-DSA, from release 0.7.0 | `RS256`, which the vCon draft recommends, `ES256`, `ES384` and `EdDSA` count unless [`signatures.algorithms`](@/docs/configuration.md#post-quantum-signatures) leaves them out |
-| Signed audit checkpoints | ML-DSA, from release 0.7.0, with [`audit.signature_algorithm`](@/docs/audit-logs.md#the-signature-of-a-checkpoint) | Ed25519 is the default: its signature has 64 bytes, and one of ML-DSA-65 has 3309 |
+| Signed vCons | ML-DSA, since release 0.7.0 | `RS256`, which the vCon draft recommends, `ES256`, `ES384` and `EdDSA` count unless [`signatures.algorithms`](@/docs/configuration.md#post-quantum-signatures) leaves them out |
+| Signed audit checkpoints | ML-DSA, since release 0.7.0, with [`audit.signature_algorithm`](@/docs/audit-logs.md#the-signature-of-a-checkpoint) | Ed25519 is the default: its signature has 64 bytes, and one of ML-DSA-65 has 3309 |
 | Encrypted vCons | none | RSA-OAEP wraps the content key. JOSE has no standard for ML-KEM: the IETF draft that was to bring one covers COSE alone since July 2026 |
-| Sealed backups | ML-KEM-1024 for the key and ML-DSA-87 for the signature, from release 0.7.0 | ECDH on P-384 stands beside ML-KEM: who would open the seal must break both |
+| Sealed backups | ML-KEM-1024 for the key and ML-DSA-87 for the signature, since release 0.7.0 | ECDH on P-384 stands beside ML-KEM: who would open the seal must break both |
 | Data at rest | AES-256 and SHA-2, which a quantum computer weakens and does not break | |
 | Release signatures | none | the releases are signed through Sigstore, with ECDSA |
 

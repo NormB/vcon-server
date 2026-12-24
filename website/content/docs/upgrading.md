@@ -31,6 +31,68 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.6.6 to 0.7.0
+
+The upgrade is not the binary alone: the catalogs move to schema version
+18, and a PostgreSQL database to schema version 23. Release 0.6.6 refuses
+data that 0.7.0 has opened, so there is no downgrade except by the backup
+taken before the upgrade. In this order:
+
+1. **Read the list below**, and change the configuration.
+2. **Stop every server.**
+3. **Back up.** Copy the data directory, as in
+   [copy the data directory](#copy-the-data-directory). With
+   `catalog.backend = "postgres"`, also back up the database, with the
+   bucket and the master key file, as
+   [back it up](@/docs/postgres-catalog.md#back-it-up) says. That backup
+   is the only way back.
+4. **Install 0.7.0.** The first start, or `vcon-server migrate`, makes the
+   tables of the audit checkpoints again, with room for ML-DSA signatures.
+   No vCon, checkpoint or key changes.
+5. **On PostgreSQL, run `vcon-server migrate`** with the new binary before
+   any server starts. Its line says `"from":22` and `"to":23`.
+6. **Start the server.**
+
+To go back, stop every server, restore the data directory (and, on
+PostgreSQL, the database) from the backup taken before the upgrade,
+install 0.6.6 again and start it. Everything stored since that backup is
+lost.
+
+Look at these before you upgrade, for 0.7.0 refuses what 0.6.6 took:
+
+- **Plain HTTP to another machine stops the start.** `allow_http`
+  in `[storage.s3]` and `[export.s3]` now reaches only 127.0.0.0/8, `::1`
+  and names that resolve to nothing else. Give the service a certificate, set
+  its `https://` address, and name its authority in `ca_file` (see
+  [plain HTTP](@/docs/configuration.md#plain-http-to-a-test-service)).
+- **The MCP tools that write are off.** An agent that stores or deletes gets
+  [`unknown-tool`](@/problems/unknown-tool.md) until the configuration names
+  its tool, such as `write_tools = ["vcon_store"]` in `[mcp]` (see
+  [tools that write](@/docs/mcp.md#tools-that-write)). The tools that read do
+  not change.
+- **An MCP client may ask before more tools**: `vcon_replace`,
+  `legal_release` and `admin_tenant_retention` now say that they are
+  destructive.
+- **A new key's label is 1 to 128 characters**, with no control character and
+  no space at either end. Keys that exist keep their labels.
+
+What is different in 0.7.0:
+
+- **`backup` can seal a backup to custodians**, whose private keys the server
+  never has (see [seal backups to a custodian](@/docs/sealed-backups.md)). A
+  plain backup works as before and prints a warning. From 1.0 on it is
+  refused unless the configuration says `backup.require_sealed = false`.
+- **`rekey master` stops when sealed backups need the old root key**, and
+  lists them. It goes on with `--acknowledge-backups`.
+- **Signed vCons may be signed with ML-DSA**, and
+  `audit.signature_algorithm` signs the audit checkpoints with it. The
+  defaults do not change (see
+  [post-quantum or classical](@/docs/cryptography.md#post-quantum-or-classical)).
+- **The MCP audit tools say when a page ends before the log does**, in the
+  member `truncated`, and mark the text a signer wrote.
+- **`libvcon`** checks and builds vCons from a program in C (see
+  [its page](@/docs/libvcon.md)).
+
 ## From 0.6.5 to 0.6.6
 
 The upgrade is the binary alone: the catalogs stay at schema version 17, a
@@ -1602,7 +1664,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.6.6
+NEW_VERSION=0.7.0
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

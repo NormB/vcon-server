@@ -2332,7 +2332,7 @@ dependencies = [
 
 [[package]]
 name = "vcon"
-version = "0.6.6"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "vcon-server"
-version = "0.6.6"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "axum",

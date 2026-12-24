@@ -161,8 +161,8 @@ Remove the lines the pages added to `/etc/hosts`, such as
 | The data directory | `/var/lib/vcon-server` | the catalogs, the sealed vCons, the audit logs, retention periods and legal holds |
 | Copies beside it | `/var/lib/vcon-server.*` | copies the upgrade, restore and erasure pages make: `vcon-server.upgraded`, `vcon-server.old` and `vcon-server.erased` |
 | Backups | your backup storage (`/backup` on the pages) | copies of the data directory and exported audit logs |
-| The signing key of [sealed backups](@/docs/sealed-backups.md) (from 0.7.0) | `/var/lib/vcon-server-backup` | the private key that signs them, its public half, and the journal of the backups made |
-| The custodians' private seal keys (from 0.7.0) | with each custodian | what opens the sealed backups: no one else can |
+| The signing key of [sealed backups](@/docs/sealed-backups.md) (since 0.7.0) | `/var/lib/vcon-server-backup` | the private key that signs them, its public half, and the journal of the backups made |
+| The custodians' private seal keys (since 0.7.0) | with each custodian | what opens the sealed backups: no one else can |
 | Copies of the master key | your key storage (`/srv/key-copies` on the pages) | the master key, one file per key id |
 | The terminal UI's files | `~/.config/vcon-server` of each user who ran [the terminal UI](@/docs/tui.md) | its client file and a key's token |
 | Objects in a bucket | the S3 bucket | the sealed vCons, when the objects are in a bucket: see [clean up](@/docs/s3-storage.md#clean-up) |

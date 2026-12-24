@@ -171,7 +171,7 @@ no framing.
 ## In the audit logs
 
 Each audit record is a leaf of its log's hash tree, and the server signs
-checkpoints of every log, with Ed25519 or, from 0.7.0, with
+checkpoints of every log, with Ed25519 or, since 0.7.0, with
 [ML-DSA](@/docs/audit-logs.md#the-signature-of-a-checkpoint). A record that a checkpoint covers
 cannot be changed or removed without the change showing against a copy of
 the checkpoints kept outside the server. A start refuses a tenant whose

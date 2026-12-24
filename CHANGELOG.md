@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Changed
 
 - **Breaking: `allow_http` reaches a service on this machine only.**
@@ -3106,7 +3108,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.6.6...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/NormB/vcon-server/releases/tag/v0.7.0
 [0.6.6]: https://github.com/NormB/vcon-server/releases/tag/v0.6.6
 [0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5
 [0.6.4]: https://github.com/NormB/vcon-server/releases/tag/v0.6.4

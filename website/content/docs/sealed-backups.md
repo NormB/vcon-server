@@ -58,7 +58,7 @@ sudo install -d -m 0700 -o vcon -g vcon /backup /backup/sealed
 
 ## Make a key for each custodian
 
-Each custodian runs this, from 0.7.0, on their own machine. At a terminal,
+Each custodian runs this, since 0.7.0, on their own machine. At a terminal,
 `keygen` makes a passphrase of 24 characters and shows it once: write it
 down, and keep it apart from the file.
 
@@ -68,7 +68,7 @@ vcon-server backup keygen --out /srv/custodian-a/seal.key
 ```
 
 Without a terminal, name a file that holds the passphrase, on one line
-(from 0.7.0):
+(since 0.7.0):
 
 ```sh
 for who in a b; do
@@ -93,7 +93,7 @@ place.
 The signature shows which server made a backup, and that nothing was
 changed since. Keep the key outside the data directory, in a directory the
 service account can write: the server keeps its journal of backups there
-(from 0.7.0).
+(since 0.7.0).
 
 ```sh
 sudo install -d -m 0700 -o vcon -g vcon /var/lib/vcon-server-backup
@@ -175,7 +175,7 @@ sudo -u vcon vcon-server backup - --config $CONFIG 2>last.json | aws s3 cp - s3:
 
 ## Check a backup without a private key
 
-Anyone with the server's public key can run this, from 0.7.0, on any
+Anyone with the server's public key can run this, since 0.7.0, on any
 machine, after each backup and before an old one is deleted:
 
 ```sh
@@ -199,7 +199,7 @@ names the master key or the transit key that the backup needs. Keep that
 key for as long as the backup. For a backup of `backup seal` it is null:
 the server does not know what is in the files.
 
-A missing byte is found (from 0.7.0), and so is a changed one:
+A missing byte is found (since 0.7.0), and so is a changed one:
 
 <!-- docs-test: exit 1 -->
 ```sh
@@ -236,7 +236,7 @@ done
 
 **2. One custodian** restores it to a new directory. It needs no
 configuration and no master key, and what it writes is still encrypted
-under the master key (from 0.7.0):
+under the master key (since 0.7.0):
 
 ```sh
 vcon-server restore /srv/custodian-a/backup.sealed /srv/custodian-a/restored --key /srv/custodian-a/seal.key \
@@ -286,7 +286,7 @@ backup goes on with the numbers, and says `"history":"log-behind"`.
 
 What this page promises holds only for backups that exist sealed and
 nowhere else. Once a sealed backup is made and rehearsed, seal the old
-plain ones (from 0.7.0) or destroy them:
+plain ones (since 0.7.0) or destroy them:
 
 ```sh
 sudo -u vcon mkdir -p /backup/old-plain && echo example | sudo -u vcon tee /backup/old-plain/file >/dev/null
@@ -302,7 +302,7 @@ sudo rm -rf /backup/old-plain
 the root key it was made under: write down which one, and keep it. For a
 [catalog in PostgreSQL](@/docs/postgres-catalog.md), give it the program
 that dumps the database: it seals the dump only if the program ends without
-a failure (from 0.7.0).
+a failure (since 0.7.0).
 
 <!-- docs-test: skip it needs the PostgreSQL catalog -->
 ```sh

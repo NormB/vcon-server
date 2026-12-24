@@ -17,15 +17,17 @@ It keeps no state, opens no file and no socket, starts no thread and reads no
 clock. It does not send a vCon anywhere: that waits on a network, and is your
 program's to do ([HTTP API](@/docs/http-api.md), [producers](@/docs/producers.md)).
 
-The library is new and in no release: it is on `main` only. Its own version is
-0.1.0, apart from the server's, and its interface may change in any 0.y
-version. A changed interface has a new soname, so a program never runs with
-the wrong one.
+The library is new in release 0.7.0. Its own version is 0.1.0, apart from the
+server's, and its interface may change in any 0.y version. A changed interface
+has a new soname, so a program never runs with the wrong one.
 
 ## Install it
 
 It runs on Linux on x86_64 and aarch64, and needs the C library and
-`libgcc_s`, nothing else. Until a release has it, build it from a checkout of
+`libgcc_s`, nothing else. Each server release from 0.7.0 on has an archive of
+it for each architecture, and the Debian packages `libvcon0.1` and
+`libvcon-dev`, on [GitHub](https://github.com/NormB/vcon-server/releases).
+To build it instead, use a checkout of
 [the repository](https://github.com/NormB/vcon-server). That needs Rust 1.99
 or later, a C compiler and curl:
 
@@ -51,9 +53,6 @@ pkg-config --modversion vcon
 
 If it says that `vcon` is not found, set
 `PKG_CONFIG_PATH=/usr/local/lib/pkgconfig`.
-
-A release that has the library will have an archive of it for each
-architecture, and the Debian packages `libvcon0.1` and `libvcon-dev`.
 
 ## A complete program
 

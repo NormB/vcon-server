@@ -88,7 +88,7 @@ recording_law = true
 
 | Route | Scope | Takes | Answers |
 |---|---|---|---|
-| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current; each with no body, or a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings), `{"warnings": [...]}`, when it has any; for a signed vCon, from 0.7.0, with [`Vcon-Signature`](#the-signature-of-a-stored-vcon) |
+| `POST /vcons` | `write` | a vCon body | `201` with `Location: /vcons/{uuid}` and `ETag`; `200` with the same `ETag` when the same bytes are already current; each with no body, or a body of the vCon's [warnings](@/docs/storing-vcons.md#warnings), `{"warnings": [...]}`, when it has any; for a signed vCon, since 0.7.0, with [`Vcon-Signature`](#the-signature-of-a-stored-vcon) |
 | `GET /vcons` | `read` | optional `limit`, `cursor`, `since`, `until` | `200` with a page of the tenant's live vCons, newest first; see [listing](#listing) |
 | `POST /vcons/search` | `read` | a JSON body: `text`, `since` and optional fields; see [searching](#searching) | `200` with the hits of a time window, newest first; `404` to a `read` key while search is off |
 | `GET /vcons/{uuid}` | `read` | optional `reveal` or `view`; see [reveals](#reveals) and [masked view](#masked-view); the header `Purpose`, needed when the tenant requires consent, see [reading under consent](#reading-under-consent) | `200` with the body as stored, `ETag`, and `Content-Type` `application/vcon` or `application/vcon+gzip`; with `view=masked`, the masked view as `application/json` |

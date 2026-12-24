@@ -11,8 +11,8 @@ complete example, the results, who owns which memory, and what a program that
 forks must share. The interface is
 [`vcon.h`](https://github.com/NormB/vcon-server/blob/main/crates/vcon-capi/assets/vcon.h).
 
-**Status: version 0.1.0, on `main` only.** The interface may change in any 0.y
-version; a changed one has a new soname.
+**Status: version 0.1.0, new in release 0.7.0.** The interface may change in
+any 0.y version; a changed one has a new soname.
 
 ```c
 int vcon_check(const vcon_check_opts *opts, const void *body, size_t len,
