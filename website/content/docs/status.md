@@ -787,7 +787,7 @@ once, for every entry here:
   `--features postgres`. A deployment with its catalogs in the data
   directory is unchanged by it.
 - **Schema version 23 of the PostgreSQL preview.** `vcon-server migrate`
-  of releases 0.7.0 and 0.7.1 leaves the database at version 23; releases
+  from release 0.7.0 on leaves the database at version 23; releases
   0.4.26 to 0.6.6 leave it at 22, releases 0.4.23 to
   0.4.25 leave it at 21, releases 0.4.20 to 0.4.22 leave it at 18, release
   0.4.19 at 16, release 0.4.18 at 15,
