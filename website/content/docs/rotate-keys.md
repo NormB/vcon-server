@@ -1,7 +1,7 @@
 +++
 title = "Revoke and rotate keys"
 description = "Revoke an API key over HTTP or on the host, replace a key without a gap, and rotate a tenant's key and the master key, with every command and its output."
-weight = 22
+weight = 23
 
 [extra]
 group = "how-to"

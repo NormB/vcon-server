@@ -1,7 +1,7 @@
 +++
 title = "Seal backups to a custodian"
 description = "Make backups that the server cannot open: a custodian's key on another machine, sealed backups, checking one without a private key, a restore, and the rehearsal that shows the key works."
-weight = 24
+weight = 25
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Use keys and scopes"
 description = "Make a key for each scope, see what each one may do and what it is refused, and make a key with more than one scope. Every request and its answer is shown."
-weight = 20
+weight = 21
 
 [extra]
 group = "how-to"

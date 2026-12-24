@@ -23,7 +23,7 @@
 //! block comment that `/-` opens on line 1.
 //!
 //! A source file is one a person writes as a program: Rust, Python, shell,
-//! JavaScript, TypeScript, Go, SQL, CodeQL, TLA+, Lean, CSS and SCSS, HTML
+//! C, JavaScript, TypeScript, Go, SQL, CodeQL, TLA+, Lean, CSS and SCSS, HTML
 //! pages and templates, Dockerfiles, and any other file that starts with
 //! `#!`.
 //! Documentation, configuration (`.toml`, `.yml`, `.conf`), data and test
@@ -71,6 +71,8 @@ const BY_SUFFIX: &[(&str, Comment)] = &[
     ("/Dockerfile", HASH),
     (".sql", ("-- ", "")),
     (".css", ("/* ", " */")),
+    (".c", ("/* ", " */")),
+    (".h", ("/* ", " */")),
     (".tla", ("\\* ", "")),
     (".lean", LEAN),
 ];
@@ -291,7 +293,7 @@ fn every_exclusion_still_names_a_tracked_source_file() {
 
 #[test]
 fn each_file_type_gets_its_own_comment_and_other_files_none() {
-    let cases: [(&str, bool, Option<Comment>); 17] = [
+    let cases: [(&str, bool, Option<Comment>); 19] = [
         ("crates/vcon/src/lib.rs", false, Some(SLASHES)),
         ("scripts/check_style.py", true, Some(HASH)),
         ("scripts/cnsa2-pins.sh", false, Some(HASH)),
@@ -302,6 +304,8 @@ fn each_file_type_gets_its_own_comment_and_other_files_none() {
         ("console-tests/tests/a11y.spec.js", false, Some(SLASHES)),
         ("a/schema_v1.sql", false, Some(("-- ", ""))),
         ("a/console.css", false, Some(("/* ", " */"))),
+        ("a/hangup.c", false, Some(("/* ", " */"))),
+        ("a/vcon.h", false, Some(("/* ", " */"))),
         ("docs/formal/AuditChain.tla", false, Some(("\\* ", ""))),
         ("formal/lean/Oracle.lean", false, Some(LEAN)),
         ("website/templates/base.html", false, Some(TERA)),

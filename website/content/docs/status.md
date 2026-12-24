@@ -1,7 +1,7 @@
 +++
 title = "What is built"
 description = "Which parts of vcon-server work today, and which are being built."
-weight = 76
+weight = 79
 
 [extra]
 group = "project"
@@ -33,8 +33,11 @@ release holds yet. Release 0.6.6 does not have these; they are from 0.7.0:
   stored one, and `audit.signature_algorithm` signs the audit
   checkpoints with ML-DSA. The catalogs move to schema version 18,
   PostgreSQL to 23, and an earlier release refuses a data directory this one
-  has opened. The library signs and verifies them too. See
+  has opened. The `vcon` library signs and verifies them too. See
   [post-quantum or classical](@/docs/cryptography.md#post-quantum-or-classical).
+- **The C library** (from 0.7.0): `libvcon` checks a vCon and builds one from
+  a finished call, for a program in C. See
+  [libvcon for C](@/docs/libvcon.md).
 
 ## Feature status
 
@@ -58,6 +61,7 @@ directory under `clients/` needs a row.
 | The store's conformance suite against real services | supported | `backend-tests` |
 | Fleet support: the inventory and `fleet inventory` | supported | `fleet`, `crates/vcon-server/src/inventory.rs`, `crates/vcon-server/src/fleet.rs` |
 | The client program and library, `vcon-client` | supported | `cli`, `crates/vcon-client` |
+| The C library, `libvcon` | supported | `capi`, `crates/vcon-capi` |
 | The PostgreSQL catalog preview | frozen | `postgres`, `crates/vcon-server/src/backend/postgres` |
 | The terminal UI | frozen | `tui`, `crates/vcon-server/src/tui` |
 | The MCP server | frozen | `crates/vcon-server/src/mcp` |

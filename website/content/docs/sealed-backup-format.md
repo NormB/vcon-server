@@ -1,7 +1,7 @@
 +++
 title = "The sealed backup format"
 description = "Every byte of a sealed backup, version 1, for another program that reads or writes one: the header, the encrypted chunks, the records, the signed statement, the checks a reader makes, and test vectors."
-weight = 71
+weight = 73
 
 [extra]
 group = "reference"

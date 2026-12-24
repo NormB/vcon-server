@@ -1,7 +1,7 @@
 +++
 title = "Keep the catalogs in PostgreSQL"
 description = "Preview: keep the registry and every tenant's catalog in a PostgreSQL database, reached over TLS, served by one server or several: the database's side, the roles, the schema and `migrate`, TLS and client certificates, the configuration, the secret files, the first start, the commands, backups, key rotation, and what each refusal means."
-weight = 32
+weight = 33
 
 [extra]
 group = "how-to"

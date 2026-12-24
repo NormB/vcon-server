@@ -1,7 +1,7 @@
 +++
 title = "Connect an AI agent over MCP"
 description = "Give an AI agent its own key, then check the MCP endpoint by hand: the handshake and the tool list over HTTPS, the refusals, and the same through vcon-server mcp."
-weight = 33
+weight = 34
 
 [extra]
 group = "how-to"

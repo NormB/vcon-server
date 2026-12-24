@@ -1,7 +1,7 @@
 +++
 title = "The 1.0 checklist"
 description = "The work planned before vcon-server's release 1.0, the first stable release: each item's state, what is left, and the evidence."
-weight = 79
+weight = 82
 
 [extra]
 group = "project"

@@ -1,7 +1,7 @@
 +++
 title = "Keep the root key in OpenBao or Vault"
 description = "Move the root of the key hierarchy from the master key file to a key in the transit engine of OpenBao or HashiCorp Vault: the key, policy and token on the service's side, the configuration, the move with rekey master --to-backend, the check, the way back to a master key file, and what each refusal means."
-weight = 25
+weight = 26
 
 [extra]
 group = "how-to"

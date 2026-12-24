@@ -1,7 +1,7 @@
 +++
 title = "Add users and memberships"
 description = "Make a user on the server's host, give it roles in a tenant or the operator role, list the users, take roles away, deactivate a user, and find each change in the audit logs."
-weight = 39
+weight = 40
 
 [extra]
 group = "how-to"

@@ -1,7 +1,7 @@
 +++
 title = "Terminal UI"
 description = "Look at a tenant's vCons in a terminal with vcon-server tui: set it up on one machine or two, use it task by task, and look up every key, setting and message."
-weight = 34
+weight = 35
 
 [extra]
 group = "how-to"

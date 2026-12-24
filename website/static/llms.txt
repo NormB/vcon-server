@@ -70,6 +70,7 @@
 - [Command line](https://vcon-server.com/docs/command-line/): every command, its output and exit codes, and which may run beside a serving server
 - [Configuration](https://vcon-server.com/docs/configuration/): every key of the configuration file and its default
 - [The vcon library](https://vcon-server.com/docs/library/): reading, checking and writing vCons in Rust with the vcon crate
+- [libvcon for C](https://vcon-server.com/docs/libvcon/): the C library that checks a vCon and builds one from a finished call, with a complete program, memory ownership, forking, the result codes and the cost of a call
 - [On-disk formats](https://vcon-server.com/docs/on-disk-format/): every on-disk format and its version, what each release wrote, and the data of each release the tests open
 - [The sealed backup format](https://vcon-server.com/docs/sealed-backup-format/): from 0.7.0, every byte of a sealed backup, for another program that reads or writes one
 - [Stability](https://vcon-server.com/docs/stability/): what a release keeps compatible, which changes break a client, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request

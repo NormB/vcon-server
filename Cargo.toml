@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vcon", "crates/vcon-client", "crates/vcon-server", "crates/vcon-scale", "clients/rust"]
+members = ["crates/vcon", "crates/vcon-capi", "crates/vcon-client", "crates/vcon-server", "crates/vcon-scale", "clients/rust"]
 
 [workspace.package]
 version = "0.6.6"
@@ -24,8 +24,9 @@ missing_debug_implementations = "deny"
 # The performance gate's measurement build: only `scripts/perf_gate.py
 # build` passes vcon_perf_inputs (crates/vcon-server/src/perf_inputs.rs).
 # Only `cargo kani` sets kani: the proof harnesses are compiled under it
-# and by no other build (scripts/kani.sh).
-unexpected_cfgs = { level = "deny", check-cfg = ["cfg(vcon_perf_inputs)", "cfg(kani)"] }
+# and by no other build (scripts/kani.sh). Only `scripts/libvcon.sh panic`
+# sets vcon_capi_panic (crates/vcon-capi/src/planted.rs).
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(vcon_perf_inputs)", "cfg(kani)", "cfg(vcon_capi_panic)"] }
 
 [workspace.lints.clippy]
 borrowed_box = "deny"

@@ -30,6 +30,9 @@
 #   reproducible-build.sh epoch
 #       prints the SOURCE_DATE_EPOCH a build here uses: the one set, else
 #       the commit's time.
+#   reproducible-build.sh rustflags
+#       prints the path remaps, for the build of libvcon (scripts/libvcon.sh
+#       archive).
 #
 # Modeled on sipnab's scripts/reproducible-build.sh. Measured on the
 # runners on 2026-10-27: two plain release builds of one commit, in two
@@ -221,7 +224,8 @@ main() {
     compare) shift; cmd_compare "$@" ;;
     rebuild) shift; cmd_rebuild "$@" ;;
     epoch) shift; cmd_epoch "$@" ;;
-    *) die "usage: $0 build <target> | rebuild <target> <workdir> | check <target> <workdir> [<rev>] | compare <a> <b> | epoch" ;;
+    rustflags) rustflags ;;
+    *) die "usage: $0 build <target> | rebuild <target> <workdir> | check <target> <workdir> [<rev>] | compare <a> <b> | epoch | rustflags" ;;
   esac
 }
 

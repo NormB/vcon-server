@@ -1,0 +1,11 @@
+# What abidiff leaves out of a comparison of two releases of libvcon
+# (scripts/libvcon.sh abi). These structures begin with their size, so a
+# member added at the end breaks no caller, if it changes that size. One that
+# fits in the padding at the end is hidden here too, and
+# scripts/libvcon_rules.py refuses it. In the library the types are named
+# vcon::, after the crate name cargo-c gives it.
+[suppress_type]
+  name_regexp = ^(vcon::)?vcon_(check_opts|call|error)$
+  type_kind = struct
+  has_size_change = yes
+  has_data_member_inserted_at = end

@@ -1,11 +1,13 @@
 name: Sanitizers
 
-# Miri and AddressSanitizer over vcon-server's unsafe code. Nightly is used
+# Miri and AddressSanitizer over the unsafe code of vcon-server and of
+# vcon-capi, the C library libvcon. Nightly is used
 # here as a tool, never to build what ships: the release stays on the stable
 # version rust-toolchain.toml names. The nightly is the one
 # fuzz/rust-toolchain.toml names, so the repository pins one nightly.
 #
-# Why. Every `unsafe` under crates/ is in vcon-server (34 on 2026-10-27,
+# Why. Every `unsafe` under crates/ is in vcon-capi, whose border reads and
+# writes a C program's pointers, and in vcon-server (34 on 2026-10-27,
 # before the heap-page tests below added 7; vcon forbids unsafe code in its
 # Cargo.toml). Nearly all are libc or SQLCipher FFI: mmap, madvise, mlock and munmap for the key pages, mlockall,
 # setrlimit and prctl at start-up, flock on the data directory, faccessat in
@@ -17,6 +19,11 @@ name: Sanitizers
 #
 # What runs where, per crate:
 # - vcon: nothing. It has no unsafe code of its own.
+# - vcon-capi, Miri: its unit tests, which call each function by pointer as
+#   C does. It runs no C, so all of them.
+# - vcon-capi, AddressSanitizer with its leak check: the C programs of
+#   crates/vcon-capi/tests/c, linked with an instrumented build
+#   (scripts/libvcon.sh asan).
 # - vcon-server, Miri: the tests of three modules, the only ones whose
 #   unsafe code Miri can run.
 #   - envelope::locked, the locked page. Miri maps the page but does not
@@ -92,7 +99,7 @@ env:
 
 jobs:
   miri:
-    name: Miri (vcon-server)
+    name: Miri (vcon-server, libvcon)
     # CI's tier 3 (website/content/docs/development.md, "CI's three
     # tiers"): never on a pull request since 2026-12-17, where it never
     # failed in the 20 before. AddressSanitizer stays on them.
@@ -115,6 +122,8 @@ jobs:
           cargo "+$nightly" miri setup
       - name: Run the locked page's tests under Miri
         run: cargo "+$NIGHTLY" miri test --locked -p vcon-server --lib -- 'envelope::locked::'
+      - name: Run libvcon's border under Miri
+        run: cargo "+$NIGHTLY" miri test --locked -p vcon-capi --lib
       - name: Run the data directory lock's and the secret-file rule's tests under Miri
         # These read and lock real files in a temporary directory, so Miri's
         # isolation from the system is off for them, and only for them. The
@@ -128,6 +137,25 @@ jobs:
             ran="$(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; .*/\1/p' miri.log)"
             [ -n "$ran" ] && [ "$ran" -gt 0 ] || { echo "::error::no test of ${module} ran under Miri"; exit 1; }
           done
+
+  asan-libvcon:
+    name: AddressSanitizer (libvcon)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned nightly with the standard library's source
+        run: |
+          set -euo pipefail
+          nightly="$(sed -n 's/^channel = "\(nightly-[0-9-]*\)"$/\1/p' fuzz/rust-toolchain.toml)"
+          [ -n "$nightly" ] || { echo "::error::no nightly in fuzz/rust-toolchain.toml"; exit 1; }
+          scripts/retry.sh rustup toolchain install "$nightly" --profile minimal --component rust-src
+      - name: Run libvcon's C programs under AddressSanitizer
+        run: scripts/libvcon.sh asan
 
   asan:
     name: AddressSanitizer (vcon-server)

@@ -1,7 +1,7 @@
 +++
 title = "Assurance case"
 description = "Why vcon-server's security requirements are met: the threat model, the trust boundaries, how the design principles are applied, and how the common weaknesses are countered."
-weight = 54
+weight = 55
 
 [extra]
 group = "concepts"
@@ -114,7 +114,7 @@ each stolen part gives.
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
 | SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; and, outside the server, to the pointers a C program gives `libvcon`; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
 | Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
@@ -134,9 +134,9 @@ each stolen part gives.
   is read by, each checked to fail on a planted fault
   ([Development](@/docs/development.md#proofs) says what each covers and
   what it does not).
-- Fourteen fuzz targets, over the vCon reader, the request and query
-  parsers, the configuration, tokens, ids, retention, a fleet's inventory,
-  the sealed format and sealed backups, in CI and in
+- Fifteen fuzz targets, over the vCon reader and its C interface, the request
+  and query parsers, the configuration, tokens, ids, retention, a fleet's
+  inventory, the sealed format and sealed backups, in CI and in
   ClusterFuzzLite
   ([`fuzz/fuzz_targets`](https://github.com/NormB/vcon-server/tree/main/fuzz/fuzz_targets)).
 - CodeQL's security queries and clippy with warnings as errors, on every

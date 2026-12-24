@@ -1,7 +1,7 @@
 +++
 title = "Per-party erasure"
 description = "How the server erases one party's data from a stored vCon: the design, the six questions it settles, what stays after an erasure, and what was built from it."
-weight = 60
+weight = 61
 
 [extra]
 group = "concepts"

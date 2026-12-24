@@ -3983,6 +3983,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vcon-capi"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde_json",
+ "time",
+ "vcon",
+]
+
+[[package]]
 name = "vcon-client"
 version = "0.6.6"
 dependencies = [
