@@ -29,7 +29,8 @@ pub struct Config {
     pub tls_cert: PathBuf,
     /// The file holding the server's PEM private key (`tls.key`).
     pub tls_key: PathBuf,
-    /// The algorithms every TLS connection may use (`tls.profile`):
+    /// The algorithms every TLS connection may use (`tls.profile` and
+    /// `tls.allow_classical_tls`):
     /// `hybrid` unless configured.
     pub tls_profile: crate::tls::Profile,
     /// The data directory (`data_dir`).
@@ -886,11 +887,9 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let raw_tls = raw
         .tls
         .ok_or_else(|| ConfigError(format!("missing field `tls`: {NEEDS_CERTIFICATE}")))?;
-    let tls_profile = match raw_tls.profile.as_deref() {
-        None => crate::tls::Profile::default(),
-        Some(text) => crate::tls::Profile::parse(text)
-            .map_err(|why| ConfigError(format!("tls.profile: {why}")))?,
-    };
+    let tls_profile =
+        crate::tls::Profile::chosen(raw_tls.profile.as_deref(), raw_tls.allow_classical_tls)
+            .map_err(|why| ConfigError(format!("tls.profile: {why}")))?;
     // A catalog in PostgreSQL needs S3, which not every profile allows: its
     // refusal comes first, naming the catalog (crate::tls).
     if raw.catalog.backend.as_deref() == Some("postgres") {
@@ -2326,6 +2325,7 @@ struct RawTls {
     cert: PathBuf,
     key: PathBuf,
     profile: Option<String>,
+    allow_classical_tls: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2458,6 +2458,7 @@ public_origin = "https://vcon.example.com"
 cert = "/etc/vcon-server/cert.pem"
 key = "/etc/vcon-server/key.pem"
 profile = "hybrid"
+allow_classical_tls = true
 
 [operator]
 listen = "127.0.0.1:8444"
@@ -6432,7 +6433,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 123, "{all:?}");
+            assert_eq!(all.len(), 124, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6464,6 +6465,9 @@ key = "/etc/vcon-server/key.pem"
                 "operator.tls.cert" => "`tls.cert`".to_owned(),
                 "operator.tls.key" => "`tls.key`".to_owned(),
                 "tls.profile" => format!("`{}`", defaults.tls_profile.name()),
+                "tls.allow_classical_tls" => {
+                    format!("`{}`", defaults.tls_profile.allows_classical())
+                }
                 "public_origin" | "operator.public_origin" => {
                     assert_eq!(defaults.public_origin, None, "the page says none");
                     "none: the listener serves no session".to_owned()
@@ -7516,7 +7520,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 123, "FULL sets 123 keys: {keys:?}");
+            assert_eq!(keys.len(), 124, "FULL sets 124 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

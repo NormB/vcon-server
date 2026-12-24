@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::{Error, Profile};
 
 /// The client file that `vcon-server tui` reads, too: TOML with `url`,
-/// `key_file`, and optionally `ca` and `tls_profile`.
+/// `key_file`, and optionally `ca`, `tls_profile` and `allow_classical_tls`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClientFile {
@@ -24,6 +24,9 @@ pub struct ClientFile {
     pub ca: Option<PathBuf>,
     /// The algorithms a connection may use.
     pub tls_profile: Profile,
+    /// Whether a server without a post-quantum key exchange will do: yes
+    /// when absent.
+    pub allow_classical_tls: bool,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +36,7 @@ struct Raw {
     key_file: PathBuf,
     ca: Option<PathBuf>,
     tls_profile: Option<String>,
+    allow_classical_tls: Option<bool>,
 }
 
 impl ClientFile {
@@ -64,6 +68,7 @@ impl ClientFile {
                 .tls_profile
                 .as_deref()
                 .map_or(Ok(Profile::default()), Profile::parse)?,
+            allow_classical_tls: raw.allow_classical_tls.unwrap_or(true),
         })
     }
 }
@@ -77,6 +82,11 @@ pub struct Options {
     pub ca: Option<Vec<u8>>,
     /// The algorithms a connection may use.
     pub tls_profile: Profile,
+    /// Whether a server without a post-quantum key exchange will do: true.
+    /// False leaves TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768
+    /// (ML-KEM, FIPS 203), with no fallback; [`Profile::Cnsa2`] has no
+    /// classical key exchange whatever this says.
+    pub allow_classical_tls: bool,
     /// The longest time for a connection, TLS included: 10 seconds.
     pub connect_timeout: Duration,
     /// The longest time for one request and its answer: 60 seconds.
@@ -96,6 +106,7 @@ impl Default for Options {
         Options {
             ca: None,
             tls_profile: Profile::default(),
+            allow_classical_tls: true,
             connect_timeout: Duration::from_secs(10),
             timeout: Duration::from_secs(60),
             retry_for: Duration::from_secs(60),
@@ -115,6 +126,7 @@ impl Options {
         Ok(Options {
             ca: file.ca.as_deref().map(read_ca).transpose()?,
             tls_profile: file.tls_profile,
+            allow_classical_tls: file.allow_classical_tls,
             ..Options::default()
         })
     }
@@ -137,7 +149,7 @@ mod tests {
     fn a_client_file_is_read() {
         let file = ClientFile::parse(
             "url = \"https://vcon.example.com:8443\"\nkey_file = \"/k\"\nca = \"/ca.pem\"\n\
-             tls_profile = \"cnsa2\"\n",
+             tls_profile = \"cnsa2\"\nallow_classical_tls = false\n",
         );
         assert_eq!(
             file,
@@ -146,14 +158,15 @@ mod tests {
                 key_file: "/k".into(),
                 ca: Some("/ca.pem".into()),
                 tls_profile: Profile::Cnsa2,
+                allow_classical_tls: false,
             }),
             "every member is read"
         );
         let short = ClientFile::parse("url = \"u\"\nkey_file = \"k\"\n").expect("reads");
         assert_eq!(
-            (short.ca, short.tls_profile),
-            (None, Profile::Hybrid),
-            "ca and tls_profile may be left out"
+            (short.ca, short.tls_profile, short.allow_classical_tls),
+            (None, Profile::Hybrid, true),
+            "ca, tls_profile and allow_classical_tls may be left out"
         );
     }
 

@@ -861,6 +861,21 @@ once, for every entry here:
   changes no audit record. The command holds the database's locks, so it
   runs with every server stopped.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.7.0 does not have these:
+
+- **A classical key exchange refused** (since 0.7.1):
+  `tls.allow_classical_tls = false` leaves TLS 1.3 with X25519MLKEM768 or
+  SecP256r1MLKEM768, on every listener and every connection the server makes;
+  the clients have the setting too. See
+  [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange).
+- **A certificate of each kind** (since 0.7.1): the files of `tls.cert` and
+  `tls.key` may hold one with ML-DSA and a classical one, and each client gets
+  the one it can check. `cert create` makes both. See
+  [a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate).
+
 ## Being built
 
 - **A PostgreSQL catalog**, a preview behind the `postgres` cargo feature,

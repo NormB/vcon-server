@@ -62,8 +62,8 @@ pub(crate) struct Cli {
 #[derive(Args)]
 #[command(next_help_heading = "The server")]
 struct Connection {
-    /// The client file: TOML with url, key_file, and optionally ca and
-    /// tls_profile. Each option below wins over it
+    /// The client file: TOML with url, key_file, and optionally ca,
+    /// tls_profile and allow_classical_tls. Each option below wins over it
     #[arg(long, global = true, value_name = "FILE")]
     client: Option<PathBuf>,
     /// The server, as https://host:port
@@ -89,6 +89,15 @@ struct Connection {
     /// only)
     #[arg(long, global = true, value_name = "PROFILE")]
     tls_profile: Option<String>,
+    /// Refuse a server that has no post-quantum key exchange: only TLS 1.3
+    /// with X25519MLKEM768 or SecP256r1MLKEM768 (ML-KEM, FIPS 203)
+    #[arg(long, global = true, overrides_with = "allow_classical_tls")]
+    no_classical_tls: bool,
+    /// Take a server without a post-quantum key exchange, even when the
+    /// client file says allow_classical_tls = false. This is the default;
+    /// the last of the two typed wins
+    #[arg(long, global = true, overrides_with = "no_classical_tls")]
+    allow_classical_tls: bool,
     /// The longest time for one request [default: 60]
     #[arg(long, global = true, value_name = "SECONDS",
           value_parser = clap::value_parser!(u64).range(1..=3600))]
@@ -301,9 +310,13 @@ impl Connection {
         }
         if let Some(file) = &file {
             options.tls_profile = file.tls_profile;
+            options.allow_classical_tls = file.allow_classical_tls;
         }
         if let Some(profile) = &self.tls_profile {
             options.tls_profile = Profile::parse(profile)?;
+        }
+        if self.no_classical_tls || self.allow_classical_tls {
+            options.allow_classical_tls = self.allow_classical_tls;
         }
         if let Some(seconds) = self.timeout {
             options.timeout = Duration::from_secs(seconds);

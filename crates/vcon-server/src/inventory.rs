@@ -122,6 +122,8 @@ pub struct Facts {
     pub config_sha256: Option<String>,
     /// `tls.profile`.
     pub tls_profile: &'static str,
+    /// Whether a TLS peer without a post-quantum key exchange is taken.
+    pub allow_classical_tls: bool,
     /// The listeners, the tenant listener (or the one listener) first.
     pub listeners: Vec<Listener>,
     /// `local` or `postgres`.
@@ -434,6 +436,7 @@ pub fn document(facts: &Facts, live: &Live, read_at: OffsetDateTime, reading: &R
             "source": "live",
             "file_sha256": facts.config_sha256,
             "tls_profile": facts.tls_profile,
+            "allow_classical_tls": facts.allow_classical_tls,
             "listeners": listeners,
             "checkpoint_interval_secs": facts.checkpoint_interval_secs,
             "anchor_file": facts.anchor_file,
@@ -758,6 +761,7 @@ pub(crate) fn sample_facts(dir: &Path) -> Facts {
         started_at: OffsetDateTime::UNIX_EPOCH,
         config_sha256: None,
         tls_profile: "hybrid",
+        allow_classical_tls: true,
         listeners: vec![Listener {
             plane: Plane::Both,
             address: SocketAddr::from(([127, 0, 0, 1], 0)),

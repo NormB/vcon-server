@@ -9224,6 +9224,10 @@
                 "type": "string",
                 "description": "tls.profile"
               },
+              "allow_classical_tls": {
+                "type": "boolean",
+                "description": "tls.allow_classical_tls: whether a TLS peer without a post-quantum key exchange (ML-KEM, FIPS 203) is taken; false under tls.profile = cnsa2"
+              },
               "listeners": {
                 "type": "array",
                 "items": {
@@ -9266,6 +9270,7 @@
               "source",
               "file_sha256",
               "tls_profile",
+              "allow_classical_tls",
               "listeners",
               "checkpoint_interval_secs",
               "anchor_file",

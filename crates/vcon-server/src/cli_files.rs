@@ -21,7 +21,7 @@ pub enum Kind {
     /// `master_key` and the rest (website/content/docs/configuration.md).
     Server,
     /// The client file of `mcp` and `tui`: `url`, `key_file`, `ca`,
-    /// `tls_profile`.
+    /// `tls_profile` and `allow_classical_tls`.
     Client,
     /// The hosts file of `fleet inventory`, which its `--hosts` names: a
     /// `[[server]]` table for each server.

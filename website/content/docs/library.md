@@ -458,6 +458,12 @@ you trust made one of a signed vCon's signatures:
 - `verify(&jws)` answers the first signature that verified, with its key's
   `kid` and its algorithm, or a `Failure` that says why none did.
 
+From release 0.7.1 a signature or an encrypted vCon with a `crit` parameter
+(RFC 7515, section 4.1.11; RFC 7516, section 4.1.13) does not verify or open.
+The reason is `UnknownCrit` when it names an extension, since the library
+knows none, and `MalformedCrit` when it is not as the RFC says. Reading with
+`inspect` does not look at `crit`.
+
 vcon-server checks
 [signed vCons](@/docs/configuration.md#signed-vcons) with the same code. The
 certificates a signature names are not looked at.

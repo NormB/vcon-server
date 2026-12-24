@@ -78,6 +78,10 @@ Its cipher suites are AES-GCM and ChaCha20-Poly1305. `tls.profile =
 standard approves; it becomes the default in a later release
 ([the coming default](https://vcon-server.com/docs/post-quantum-tls/#the-coming-default)).
 
+From 0.7.1, `tls.allow_classical_tls = false` refuses every peer without a
+post-quantum key exchange, under both: what is left is TLS 1.3 with
+X25519MLKEM768 or SecP256r1MLKEM768, with no fallback.
+
 That covers every listener (the API listener and the operator listener) and
 every client (the PostgreSQL catalog client, the client of OpenBao or Vault,
 the `[url_fetch]` client, the MCP stdio proxy, the TUI, `fleet inventory`

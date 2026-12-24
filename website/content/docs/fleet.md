@@ -162,7 +162,9 @@ A `[[server]]` table for each server: `name`, your name for it (letters,
 digits, `.`, `_` and `-`); `url`, its operator listener, `https://`, a host
 and a port; `key_file`; and `ca`, the certificates to trust for it (the
 system's when absent). A top-level `tls_profile` sets the algorithms of
-every connection, `hybrid` unless named. Then read them all with
+every connection, `hybrid` unless named, and since 0.7.1 a top-level
+`allow_classical_tls = false` refuses a server without a post-quantum key
+exchange. Then read them all with
 `vcon-server fleet inventory`, since 0.6.2:
 
 <!-- docs-test: exit 1 -->

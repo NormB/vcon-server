@@ -55,9 +55,25 @@ impl Profile {
             })
     }
 
-    /// The algorithms of the profile, for rustls. The protocol versions
-    /// follow from the cipher suites: `cnsa2` has one, of TLS 1.3.
-    pub(crate) fn provider(self) -> Arc<CryptoProvider> {
+    /// The algorithms of the profile, for rustls; without a classical key
+    /// exchange unless `allow_classical`. The protocol versions follow from
+    /// the cipher suites: `cnsa2` has one, of TLS 1.3.
+    pub(crate) fn provider(self, allow_classical: bool) -> Arc<CryptoProvider> {
+        let provider = self.with_classical();
+        if allow_classical || self == Profile::Cnsa2 {
+            return provider;
+        }
+        let mut provider = Arc::unwrap_or_clone(provider);
+        // The groups are for TLS 1.3 only.
+        provider
+            .cipher_suites
+            .retain(|suite| suite.tls13().is_some());
+        provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::SECP256R1MLKEM768];
+        Arc::new(provider)
+    }
+
+    /// The profile as it is with a classical key exchange allowed.
+    fn with_classical(self) -> Arc<CryptoProvider> {
         match self {
             Profile::Hybrid => Arc::new(CryptoProvider {
                 kx_groups: vec![
@@ -117,6 +133,30 @@ fn ml_dsa_87() -> WebPkiSupportedAlgorithms {
     }
 }
 
+/// What a refusal without a classical key exchange adds, in the words of the
+/// server.
+const NEEDS_ML_KEM: &str = "allow_classical_tls = false (--no-classical-tls) offers only TLS 1.3 \
+     and a post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 or SecP256r1MLKEM768";
+
+/// `error` as a message, with the setting that refused the peer when a
+/// classical key exchange is not allowed and that is what the peer lacks.
+pub(crate) fn describe(error: &rustls::Error, allow_classical: bool) -> String {
+    use rustls::{AlertDescription as Alert, Error as Tls, PeerMisbehaved as Misbehaved};
+    let refused = matches!(
+        error,
+        Tls::PeerIncompatible(_)
+            | Tls::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup)
+            | Tls::AlertReceived(
+                Alert::HandshakeFailure | Alert::ProtocolVersion | Alert::InsufficientSecurity
+            )
+    );
+    if refused && !allow_classical {
+        format!("{error}: {NEEDS_ML_KEM}")
+    } else {
+        error.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,19 +166,23 @@ mod tests {
         let names = vcon_server::tls::Profile::ALL.map(vcon_server::tls::Profile::name);
         assert_eq!(Profile::ALL.map(Profile::name), names, "every profile");
         for profile in Profile::ALL {
-            let theirs = vcon_server::tls::Profile::of(&profile.provider());
-            assert_eq!(
-                theirs.map(vcon_server::tls::Profile::name),
-                Some(profile.name()),
-                "the same groups, suites and signatures in the same order"
-            );
+            for allow in [true, false] {
+                let theirs = vcon_server::tls::Profile::chosen(Some(profile.name()), Some(allow));
+                assert_eq!(
+                    vcon_server::tls::Profile::of(&profile.provider(allow)),
+                    theirs.ok(),
+                    "{}, classical {allow}: the same groups, suites and signatures in the same \
+                     order",
+                    profile.name()
+                );
+            }
         }
     }
 
     #[test]
     fn the_hybrid_key_exchange_comes_first() {
         assert_eq!(
-            Profile::Hybrid.provider().kx_groups[0].name(),
+            Profile::Hybrid.provider(true).kx_groups[0].name(),
             rustls::NamedGroup::X25519MLKEM768,
             "X25519MLKEM768 is the first group"
         );

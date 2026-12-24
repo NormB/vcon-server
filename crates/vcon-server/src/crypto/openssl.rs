@@ -448,25 +448,26 @@ fn raw_ctx(context: &PkeyCtxRef<impl Sized>) -> *mut c_void {
     context.as_ptr().cast()
 }
 
-/// Writes a new private key.
-pub(crate) fn kem_generate(out: &mut [u8; KEM_PRIVATE_LEN]) {
+/// A new key of the ML-KEM set `set`.
+fn new_kem_key(set: KeyType) -> PKey<Private> {
     let mut seed = Zeroizing::new([0; 64]);
     random(&mut *seed);
-    let key = PKey::private_key_from_seed(None, KeyType::ML_KEM_1024, None, &*seed)
-        .and_then(|key| key.raw_private_key())
-        .map(Zeroizing::new);
-    out.copy_from_slice(&sound("ML-KEM", key));
+    sound(
+        "ML-KEM",
+        PKey::private_key_from_seed(None, set, None, &*seed),
+    )
 }
 
-pub(crate) fn kem_encapsulate(
-    public: &[u8; KEM_LEN],
-    secret: &mut [u8; KEM_SECRET_LEN],
-) -> Result<[u8; KEM_LEN], Refused> {
-    set_up();
-    let key = PKey::public_key_from_raw_bytes_ex(None, KeyType::ML_KEM_1024, None, public)
-        .map_err(|_| Refused)?;
+/// Encapsulates to `public`, a key of the ML-KEM set `set`: fills `sent`
+/// and `secret`.
+fn encapsulate(
+    set: KeyType,
+    public: &[u8],
+    sent: &mut [u8],
+    secret: &mut [u8],
+) -> Result<(), Refused> {
+    let key = PKey::public_key_from_raw_bytes_ex(None, set, None, public).map_err(|_| Refused)?;
     let context = PkeyCtx::new(&key).map_err(|_| Refused)?;
-    let mut sent = [0; KEM_LEN];
     let (mut sent_len, mut secret_len) = (sent.len(), secret.len());
     // SAFETY: the context is live, and no parameters are given.
     done(unsafe { EVP_PKEY_encapsulate_init(raw_ctx(&context), std::ptr::null()) })?;
@@ -481,22 +482,16 @@ pub(crate) fn kem_encapsulate(
             &raw mut secret_len,
         )
     })?;
-    if (sent_len, secret_len) == (KEM_LEN, KEM_SECRET_LEN) {
-        Ok(sent)
+    if (sent_len, secret_len) == (sent.len(), secret.len()) {
+        Ok(())
     } else {
         Err(Refused)
     }
 }
 
-pub(crate) fn kem_decapsulate(
-    private: &[u8; KEM_PRIVATE_LEN],
-    sent: &[u8; KEM_LEN],
-    secret: &mut [u8; KEM_SECRET_LEN],
-) -> Result<(), Refused> {
-    set_up();
-    let key = PKey::private_key_from_raw_bytes_ex(None, KeyType::ML_KEM_1024, None, private)
-        .map_err(|_| Refused)?;
-    let context = PkeyCtx::new(&key).map_err(|_| Refused)?;
+/// Fills `secret` from `sent` with `key`, of any ML-KEM set.
+fn decapsulate(key: &PKey<Private>, sent: &[u8], secret: &mut [u8]) -> Result<(), Refused> {
+    let context = PkeyCtx::new(key).map_err(|_| Refused)?;
     let mut secret_len = secret.len();
     // SAFETY: the context is live, and no parameters are given.
     done(unsafe { EVP_PKEY_decapsulate_init(raw_ctx(&context), std::ptr::null()) })?;
@@ -511,11 +506,66 @@ pub(crate) fn kem_decapsulate(
             sent.len(),
         )
     })?;
-    if secret_len == KEM_SECRET_LEN {
+    if secret_len == secret.len() {
         Ok(())
     } else {
         Err(Refused)
     }
+}
+
+/// Fills `secret` with the ECDH secret of `mine` and the uncompressed point
+/// `theirs`, a key of the curve whose `SubjectPublicKeyInfo` starts with
+/// `spki`. OpenSSL also reads hybrid points; the protocols here have one
+/// encoding.
+fn agree(
+    mine: &PKey<Private>,
+    spki: &[u8],
+    theirs: &[u8],
+    secret: &mut [u8],
+) -> Result<(), Refused> {
+    if theirs.len() != 2 * secret.len() + 1 || theirs[0] != 4 {
+        return Err(Refused);
+    }
+    let mut agree = || {
+        let theirs: PKey<Public> = PKey::public_key_from_der(&[spki, theirs].concat())?;
+        let mut deriver = Deriver::new(mine)?;
+        // It checks that the point is on the curve.
+        deriver.set_peer(&theirs)?;
+        deriver.derive(secret)
+    };
+    match agree() {
+        Ok(len) if len == secret.len() => Ok(()),
+        _ => Err(Refused),
+    }
+}
+
+/// Writes a new private key.
+pub(crate) fn kem_generate(out: &mut [u8; KEM_PRIVATE_LEN]) {
+    let key = new_kem_key(KeyType::ML_KEM_1024)
+        .raw_private_key()
+        .map(Zeroizing::new);
+    out.copy_from_slice(&sound("ML-KEM", key));
+}
+
+pub(crate) fn kem_encapsulate(
+    public: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<[u8; KEM_LEN], Refused> {
+    set_up();
+    let mut sent = [0; KEM_LEN];
+    encapsulate(KeyType::ML_KEM_1024, public, &mut sent, secret)?;
+    Ok(sent)
+}
+
+pub(crate) fn kem_decapsulate(
+    private: &[u8; KEM_PRIVATE_LEN],
+    sent: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<(), Refused> {
+    set_up();
+    let key = PKey::private_key_from_raw_bytes_ex(None, KeyType::ML_KEM_1024, None, private)
+        .map_err(|_| Refused)?;
+    decapsulate(&key, sent, secret)
 }
 
 /// The DER encoding of a P-384 key's `SubjectPublicKeyInfo` up to the point,
@@ -583,21 +633,7 @@ impl P384Key {
         theirs: &[u8; P384_POINT_LEN],
         secret: &mut [u8; P384_LEN],
     ) -> Result<(), Refused> {
-        // OpenSSL also reads hybrid points; a caller has one encoding.
-        if theirs[0] != 4 {
-            return Err(Refused);
-        }
-        let mut agree = || {
-            let theirs: PKey<Public> = PKey::public_key_from_der(&[P384_SPKI, theirs].concat())?;
-            let mut deriver = Deriver::new(&self.key)?;
-            // It checks that the point is on the curve.
-            deriver.set_peer(&theirs)?;
-            deriver.derive(secret)
-        };
-        match agree() {
-            Ok(P384_LEN) => Ok(()),
-            _ => Err(Refused),
-        }
+        agree(&self.key, P384_SPKI, theirs, secret)
     }
 }
 

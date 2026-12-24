@@ -250,6 +250,61 @@ fn an_enc_it_does_not_decrypt_is_refused() {
     );
 }
 
+/// RFC 7516, 4.1.13: a JWE whose `crit` names an extension the reader does
+/// not know, or whose `crit` is malformed, is not opened. The content key is
+/// the recipient's own each time, so nothing else would name the `crit`.
+#[test]
+fn a_jwe_with_a_crit_is_not_opened() {
+    let (alice, to_alice) = recipient();
+    let made = encrypt(
+        &signed(),
+        Compression::None,
+        &A256CbcHs512::new(),
+        &[&to_alice],
+        LIMITS,
+    )
+    .expect("encrypted");
+    let jwe = json(&made);
+    for (crit, why) in [
+        (json!(["ext"]), DecryptError::UnknownCrit),
+        (json!(["far"]), DecryptError::UnknownCrit),
+        (json!([]), DecryptError::MalformedCrit),
+        (json!("ext"), DecryptError::MalformedCrit),
+        (json!([1]), DecryptError::MalformedCrit),
+        (json!(["enc"]), DecryptError::MalformedCrit),
+        (json!(["ext", "ext"]), DecryptError::MalformedCrit),
+        (json!(["absent"]), DecryptError::MalformedCrit),
+    ] {
+        let mut changed = jwe.clone();
+        let header = json!({"ext": 1, "crit": crit}).to_string();
+        changed["protected"] = json!(URL_SAFE_NO_PAD.encode(header));
+        changed["unprotected"]["far"] = json!(1);
+        assert_eq!(
+            open(changed.to_string().as_bytes(), &alice),
+            Err(why),
+            "{crit}"
+        );
+    }
+    let opens = |place: &dyn Fn(&mut Value) -> &mut Value, name: &str, value: Value| {
+        let mut changed = jwe.clone();
+        place(&mut changed)[name] = value;
+        open(changed.to_string().as_bytes(), &alice)
+    };
+    let shared: &dyn Fn(&mut Value) -> &mut Value = &|jwe| &mut jwe["unprotected"];
+    let own: &dyn Fn(&mut Value) -> &mut Value = &|jwe| &mut jwe["recipients"][0]["header"];
+    for place in [shared, own] {
+        assert!(
+            opens(place, "ext", json!(1)).is_ok(),
+            "an extension that is not critical is passed over"
+        );
+        assert_eq!(
+            opens(place, "crit", json!(["uuid"])),
+            Err(DecryptError::MalformedCrit),
+            "where nothing protects it"
+        );
+    }
+}
+
 #[test]
 fn a_body_that_is_no_jwe_is_not_encrypted() {
     let (alice, _) = recipient();

@@ -50,7 +50,9 @@ fn handshake(dir: &Path, trusted: &Path, name: &str) -> Result<(), rustls::Error
     let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
     let server = vcon_server::api::tls_config(&cert, &key).expect("the server takes the pair");
     let mut roots = rustls::RootCertStore::empty();
-    roots.add(CertificateDer::from_pem_file(trusted).expect("the certificate"))?;
+    for authority in CertificateDer::pem_file_iter(trusted).expect("the file") {
+        roots.add(authority.expect("a certificate"))?;
+    }
     let client = vcon_server::tls::Profile::default()
         .client_builder()?
         .with_root_certificates(roots)
@@ -160,6 +162,115 @@ fn an_authority_vouches_for_its_own_certificate_alone() {
         matches!(refused, rustls::Error::InvalidCertificate(_)),
         "the certificate is refused: {refused:?}"
     );
+}
+
+/// The certificates of `file` in `dir`, by the algorithm of their key, whose
+/// identifier each holds.
+fn algorithms(dir: &Path, file: &str) -> Vec<&'static str> {
+    use rustls::pki_types::alg_id;
+    let known = [
+        (alg_id::ECDSA_P256, "ecdsa-p256"),
+        (alg_id::ML_DSA_65, "ml-dsa-65"),
+        (alg_id::ML_DSA_87, "ml-dsa-87"),
+    ];
+    CertificateDer::pem_file_iter(dir.join(file))
+        .expect("the file")
+        .map(|der| {
+            let der = der.expect("PEM");
+            let holds = |id: &[u8]| der.windows(id.len()).any(|at| at == id);
+            let found = known.iter().find(|(id, _)| holds(id.as_ref()));
+            found.expect("a known algorithm").1
+        })
+        .collect()
+}
+
+/// Each algorithm makes what it says, a server takes the files, and each
+/// client that trusts `ca.pem` gets in, without a classical key exchange too.
+#[test]
+fn each_algorithm_makes_certificates_that_a_server_and_its_clients_take() {
+    for (algorithm, kinds, named) in [
+        (
+            None,
+            &["ecdsa-p256", "ml-dsa-65"][..],
+            &["ECDSA P-256", "ML-DSA-65"][..],
+        ),
+        (Some("ml-dsa-65"), &["ml-dsa-65"], &["ML-DSA-65"]),
+        (Some("ml-dsa-87"), &["ml-dsa-87"], &["ML-DSA-87"]),
+        (Some("es256"), &["ecdsa-p256"], &["ECDSA P-256"]),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut args = vec!["--name", "vcon.example.com"];
+        args.extend(algorithm.iter().flat_map(|a| ["--algorithm", a]));
+        let line = printed(&cert_create(dir.path(), &args));
+        assert_eq!(
+            line["algorithms"],
+            serde_json::json!(named),
+            "{algorithm:?}"
+        );
+        for file in ["cert.pem", "ca.pem"] {
+            assert_eq!(algorithms(dir.path(), file), kinds, "{algorithm:?}: {file}");
+        }
+        let ca = dir.path().join("ca.pem");
+        assert_eq!(
+            handshake(dir.path(), &ca, "vcon.example.com"),
+            Ok(()),
+            "{algorithm:?}"
+        );
+    }
+    // The one for tls.profile = "cnsa2".
+    let dir = tempfile::tempdir().expect("temp dir");
+    printed(&cert_create(
+        dir.path(),
+        &["--name", "vcon.example.com", "--algorithm", "ml-dsa-87"],
+    ));
+    let (cert, key) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
+    let cnsa2 = vcon_server::tls::Profile::Cnsa2;
+    assert!(
+        vcon_server::api::tls_config_named(&cert, &key, "tls.key", cnsa2).is_ok(),
+        "the profile takes it"
+    );
+}
+
+/// OpenSSL, which reads the certificates its own way, finds each good by its
+/// strictest rules. The host's may be older than ML-DSA, so the classical one
+/// is what every host checks.
+#[test]
+fn openssl_finds_the_certificate_good_by_its_strictest_rules() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let names = ["--name", "*.example.com", "--name", "192.0.2.10"];
+    let args = [&names[..], &["--algorithm", "es256"]].concat();
+    printed(&cert_create(dir.path(), &args));
+    let openssl = |args: &[&str]| {
+        let out = Command::new("openssl")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .expect("openssl runs");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{args:?}: {text}{}", stderr(&out));
+        text
+    };
+    for host in [
+        ["-verify_hostname", "a.example.com"],
+        ["-verify_ip", "192.0.2.10"],
+    ] {
+        let verify = ["verify", "-x509_strict", "-purpose", "sslserver"];
+        openssl(&[&verify[..], &host, &["-CAfile", "ca.pem", "cert.pem"]].concat());
+    }
+    let shown = openssl(&["x509", "-in", "cert.pem", "-noout", "-text"]);
+    for says in [
+        "Version: 3",
+        "Issuer: CN = vcon-server cert create",
+        "Subject: CN = *.example.com",
+        "DNS:*.example.com, IP Address:192.0.2.10",
+        "TLS Web Server Authentication",
+        "CA:FALSE",
+        "Digital Signature",
+    ] {
+        let flat = shown.replace("CN=", "CN = ");
+        assert!(flat.contains(says), "{says}: {shown}");
+    }
+    openssl(&["pkey", "-in", "key.pem", "-check", "-noout"]);
 }
 
 #[test]

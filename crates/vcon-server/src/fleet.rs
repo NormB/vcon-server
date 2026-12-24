@@ -103,7 +103,8 @@ pub struct Host {
 /// A hosts file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hosts {
-    /// The algorithms every connection may use (`tls_profile`).
+    /// The algorithms every connection may use (`tls_profile` and
+    /// `allow_classical_tls`).
     pub tls_profile: crate::tls::Profile,
     /// The servers, in the file's order.
     pub servers: Vec<Host>,
@@ -113,6 +114,7 @@ pub struct Hosts {
 #[serde(deny_unknown_fields)]
 struct RawHosts {
     tls_profile: Option<String>,
+    allow_classical_tls: Option<bool>,
     #[serde(default)]
     server: Vec<RawHost>,
 }
@@ -139,7 +141,8 @@ pub fn hosts_file(path: &Path) -> Result<Hosts, ConfigError> {
 
 /// Reads a hosts file's text: a `[[server]]` table for each server, with
 /// its `name`, its operator listener's `url`, its `key_file` and an
-/// optional `ca`, and an optional top-level `tls_profile`.
+/// optional `ca`, and an optional top-level `tls_profile` and
+/// `allow_classical_tls`.
 ///
 /// # Errors
 ///
@@ -158,11 +161,9 @@ pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
             raw.server.len()
         )));
     }
-    let tls_profile = match raw.tls_profile.as_deref() {
-        None => crate::tls::Profile::default(),
-        Some(text) => crate::tls::Profile::parse(text)
-            .map_err(|why| ConfigError(format!("tls_profile: {why}")))?,
-    };
+    let tls_profile =
+        crate::tls::Profile::chosen(raw.tls_profile.as_deref(), raw.allow_classical_tls)
+            .map_err(|why| ConfigError(format!("tls_profile: {why}")))?;
     let mut servers = Vec::with_capacity(raw.server.len());
     for raw in raw.server {
         let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');

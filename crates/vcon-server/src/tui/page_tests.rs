@@ -850,8 +850,14 @@ fn the_client_file_table_names_the_keys_the_file_takes() {
         .collect();
     assert_eq!(
         keys,
-        ["url", "key_file", "ca", "tls_profile"],
-        "the four keys, in order"
+        [
+            "url",
+            "key_file",
+            "ca",
+            "tls_profile",
+            "allow_classical_tls"
+        ],
+        "the five keys, in order"
     );
 }
 

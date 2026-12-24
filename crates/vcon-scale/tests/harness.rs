@@ -1617,6 +1617,23 @@ fn edge_without_tls_profile_it_is_hybrid() {
 }
 
 #[test]
+fn success_a_classical_key_exchange_can_be_refused() {
+    use vcon_server::tls::Profile;
+    for (value, profile) in [("false", Profile::HybridMlKem), ("true", Profile::Hybrid)] {
+        let o = args::parse(&with(&["--allow-classical-tls", value])).expect("parses");
+        assert_eq!(o.tls_profile, profile, "--allow-classical-tls {value}");
+    }
+    assert_eq!(
+        refused(&["--allow-classical-tls", "no"]),
+        ArgError::Bad {
+            flag: "--allow-classical-tls".to_owned(),
+            value: "no".to_owned(),
+        },
+        "neither true nor false"
+    );
+}
+
+#[test]
 fn failure_an_unknown_tls_profile_is_refused_by_its_flag() {
     assert_eq!(
         refused(&["--tls-profile", "cnsa"]),

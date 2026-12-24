@@ -3130,6 +3130,9 @@ pub enum TlsError {
     /// The TLS profile (`tls.profile`) does not allow the certificate or
     /// key; the text names the requirement it fails.
     Profile(String),
+    /// Two keys that are not one for ML-DSA and a classical one, each with
+    /// its certificate; the text says why.
+    Pairs(String),
 }
 
 /// The server's TLS configuration, of the default profile, from a PEM
@@ -3156,9 +3159,15 @@ pub fn tls_config_named(
         return Err(TlsError::Certificate);
     }
     let bytes = crate::secret_file::read(key, named).map_err(TlsError::KeyFile)?;
-    let key = PrivateKeyDer::from_pem_slice(&bytes).map_err(|_| TlsError::Key)?;
-    let mut config = profile.server_config(chain, key).map_err(|e| match e {
+    let keys: Vec<PrivateKeyDer<'static>> = PrivateKeyDer::pem_slice_iter(&bytes)
+        .collect::<Result<_, _>>()
+        .map_err(|_| TlsError::Key)?;
+    if keys.is_empty() {
+        return Err(TlsError::Key);
+    }
+    let mut config = profile.server_config(chain, keys).map_err(|e| match e {
         crate::tls::Refusal::Profile(why) => TlsError::Profile(why),
+        crate::tls::Refusal::Pairs(why) => TlsError::Pairs(why),
         crate::tls::Refusal::Rustls(e) => TlsError::Refused(e),
     })?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -6220,6 +6229,57 @@ pub(crate) mod tests {
                 signer_of_last_create(&s),
                 Some(json!({"alg": "ML-DSA-65", "kid": "", "check": "verified"})),
                 "the record names it too"
+            );
+        }
+
+        /// A signature with a `crit` is refused with its reason, and one
+        /// that cannot be used, for its `crit` or its algorithm, does not
+        /// refuse a vCon that a trusted key signed too.
+        #[tokio::test]
+        async fn a_crit_or_an_unknown_algorithm_refuses_its_own_signature_alone() {
+            let (signer, keys) = ml_dsa();
+            let require = true;
+            let s = server_signing(Policy { require, keys }).await;
+            let token = key(&s);
+            let body = |id: &str| -> serde_json::Value {
+                serde_json::from_slice(&library_signed(&signer, id)).expect("JSON")
+            };
+            let mut critical = body("01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
+            let good = critical["signatures"][0].clone();
+            let header =
+                |header: serde_json::Value| json!(URL_SAFE_NO_PAD.encode(header.to_string()));
+            critical["signatures"][0]["protected"] =
+                header(json!({"alg": "ML-DSA-65", "ext": 1, "crit": ["ext"]}));
+            let send = |body: &serde_json::Value| {
+                post(
+                    &s,
+                    &token,
+                    "application/vcon",
+                    body.to_string().into_bytes(),
+                )
+            };
+            let answer = send(&critical).await;
+            assert_eq!(answer.status(), 422, "ext is not known");
+            let problem: serde_json::Value = answer.json().await.expect("JSON");
+            assert_eq!(
+                (&problem["type"], &problem["detail"]),
+                (
+                    &json!("https://vcon-server.com/problems/bad-signature"),
+                    &json!(
+                        "The server requires a signature by a key it trusts: the signature's \
+                         crit names an extension that is not known here."
+                    )
+                ),
+                "it says why"
+            );
+            let mut unknown = critical["signatures"][0].clone();
+            unknown["protected"] = header(json!({"alg": "XYZ512"}));
+            let mut beside = critical.clone();
+            beside["signatures"] = json!([critical["signatures"][0], unknown, good]);
+            assert_eq!(
+                send(&beside).await.status(),
+                201,
+                "the third signature is the trusted key's"
             );
         }
 

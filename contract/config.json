@@ -580,6 +580,11 @@
       "required": "no",
       "type": "array of string"
     },
+    "tls.allow_classical_tls": {
+      "default": "`true`",
+      "required": "no",
+      "type": "boolean"
+    },
     "tls.cert": {
       "default": null,
       "required": "always",

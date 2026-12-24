@@ -27,6 +27,14 @@
 //!   own certificate and key. There is no fallback: a peer without all four
 //!   is refused, and the refusal names the requirement it failed.
 //!
+//! With `[tls] allow_classical_tls = false` (`allow_classical_tls` in the
+//! client file and the hosts file, `vcon-scale --no-classical-tls`),
+//! `hybrid` and `approved` lose their classical groups and gain
+//! SecP256r1MLKEM768: what is left is TLS 1.3 with a key exchange that needs
+//! ML-KEM-768 (FIPS 203), and there is no fallback. Each is a [`Profile`] of
+//! its own ([`Profile::without_classical`]), so the setting reaches every
+//! place the profile reaches. `cnsa2` has no classical group to lose.
+//!
 //! Who uses it:
 //!
 //! - the API and operator listeners ([`crate::api::tls_config_named`]);
@@ -54,6 +62,8 @@ use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, SignatureVerificationAlgorithm};
+use rustls::server::{ClientHello, ResolvesServerCert};
+use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, NamedGroup, ServerConfig, SignatureScheme, SupportedProtocolVersion};
 
 use crate::crypto::tls::{cipher_suite, default_provider, kx_group};
@@ -73,7 +83,22 @@ pub enum Profile {
     /// CNSA 2.0: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87
     /// only, with no fallback.
     Cnsa2,
+    /// `Hybrid` without a classical key exchange: X25519MLKEM768, then
+    /// SecP256r1MLKEM768; TLS 1.3 alone.
+    HybridMlKem,
+    /// `Approved` without a classical key exchange: the same two groups,
+    /// with AES-GCM alone; TLS 1.3 alone.
+    ApprovedMlKem,
 }
+
+/// What a refusal without a classical key exchange names.
+pub const NEEDS_ML_KEM: &str = "[tls] allow_classical_tls = false requires TLS 1.3 and a \
+     post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 or SecP256r1MLKEM768";
+/// What a refusal without a classical key exchange names when the peer ended
+/// the handshake.
+pub const NEEDS_ML_KEM_THERE: &str = "the peer refused the handshake; [tls] allow_classical_tls = \
+     false offers only TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203), so the \
+     peer may have none";
 
 /// What a refusal under the `approved` profile names: the cipher suite.
 pub const NEEDS_APPROVED_SUITE: &str =
@@ -100,15 +125,26 @@ pub const NEEDS_ALL: &str = "CNSA 2.0 requires TLS 1.3, TLS_AES_256_GCM_SHA384, 
      and ML-DSA-87, and the peer refused the handshake";
 
 impl Profile {
-    /// Every profile, the default first.
+    /// Every profile a configuration names, the default first.
     pub const ALL: [Profile; 3] = [Profile::Hybrid, Profile::Approved, Profile::Cnsa2];
 
-    /// The profile's name in the configuration.
+    /// Those of [`Profile::ALL`], and the two without a classical key
+    /// exchange.
+    pub const EVERY: [Profile; 5] = [
+        Profile::Hybrid,
+        Profile::Approved,
+        Profile::Cnsa2,
+        Profile::HybridMlKem,
+        Profile::ApprovedMlKem,
+    ];
+
+    /// The profile's name in the configuration, with or without a classical
+    /// key exchange.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Profile::Hybrid => "hybrid",
-            Profile::Approved => "approved",
+            Profile::Hybrid | Profile::HybridMlKem => "hybrid",
+            Profile::Approved | Profile::ApprovedMlKem => "approved",
             Profile::Cnsa2 => "cnsa2",
         }
     }
@@ -123,6 +159,39 @@ impl Profile {
             .into_iter()
             .find(|p| p.name() == text)
             .ok_or_else(|| format!("{text:?} is not \"hybrid\", \"approved\" or \"cnsa2\""))
+    }
+
+    /// This profile without a classical key exchange
+    /// (`allow_classical_tls = false`). `cnsa2` has none.
+    #[must_use]
+    pub fn without_classical(self) -> Self {
+        match self {
+            Profile::Hybrid | Profile::HybridMlKem => Profile::HybridMlKem,
+            Profile::Approved | Profile::ApprovedMlKem => Profile::ApprovedMlKem,
+            Profile::Cnsa2 => Profile::Cnsa2,
+        }
+    }
+
+    /// The profile a file's `profile` and `allow_classical_tls` say:
+    /// `hybrid` when the first is left out, with a classical key exchange
+    /// when the second is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Profile::parse`].
+    pub fn chosen(profile: Option<&str>, allow_classical: Option<bool>) -> Result<Self, String> {
+        let profile = profile.map_or(Ok(Profile::default()), Profile::parse)?;
+        Ok(if allow_classical == Some(false) {
+            profile.without_classical()
+        } else {
+            profile
+        })
+    }
+
+    /// Whether a peer without a post-quantum key exchange is taken.
+    #[must_use]
+    pub fn allows_classical(self) -> bool {
+        matches!(self, Profile::Hybrid | Profile::Approved)
     }
 
     /// The provider every connection of this profile is built on.
@@ -165,6 +234,8 @@ impl Profile {
                 key_provider: &MlDsa87Keys,
                 ..default_provider()
             }),
+            Profile::HybridMlKem => ml_kem_alone(&Profile::Hybrid.provider()),
+            Profile::ApprovedMlKem => ml_kem_alone(&Profile::Approved.provider()),
         }
     }
 
@@ -175,7 +246,7 @@ impl Profile {
         static TLS13: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
         match self {
             Profile::Hybrid | Profile::Approved => rustls::DEFAULT_VERSIONS,
-            Profile::Cnsa2 => TLS13,
+            Profile::Cnsa2 | Profile::HybridMlKem | Profile::ApprovedMlKem => TLS13,
         }
     }
 
@@ -183,7 +254,7 @@ impl Profile {
     /// groups, cipher suites and signature algorithms; None for any other.
     #[must_use]
     pub fn of(provider: &CryptoProvider) -> Option<Profile> {
-        Profile::ALL
+        Profile::EVERY
             .into_iter()
             .find(|p| same_algorithms(&p.provider(), provider))
     }
@@ -251,13 +322,13 @@ impl Profile {
             "keep the objects in the data directory"
         };
         match self {
-            Profile::Hybrid | Profile::Approved => Ok(()),
             Profile::Cnsa2 => Err(format!(
                 "tls.profile = \"cnsa2\" cannot be used with [{table}]: the S3 client, and the \
                  AWS SDK's HTTPS credential requests (STS) made for it, have not been tested \
                  with a service that has TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and \
                  ML-DSA-87; {instead}, or use tls.profile = \"hybrid\""
             )),
+            _ => Ok(()),
         }
     }
 
@@ -271,7 +342,6 @@ impl Profile {
     /// Under `cnsa2`, the refusal.
     pub fn refuse_postgres_catalog(self) -> Result<(), String> {
         match self {
-            Profile::Hybrid | Profile::Approved => Ok(()),
             Profile::Cnsa2 => Err(
                 "tls.profile = \"cnsa2\" cannot be used with catalog.backend = \"postgres\": a \
                  catalog in PostgreSQL needs its objects in S3 (storage.objects = \"s3\"), and \
@@ -280,29 +350,46 @@ impl Profile {
                  data directory (catalog.backend = \"local\"), or use tls.profile = \"hybrid\""
                     .to_owned(),
             ),
+            _ => Ok(()),
         }
     }
 
-    /// A listener's configuration of this profile for the chain and key.
+    /// A listener's configuration of this profile for its certificates and
+    /// their keys: one key and its chain, or two pairs for the same names,
+    /// one with an ML-DSA key (FIPS 204) and one with a classical key
+    /// (`BothKinds`), so that a client that checks ML-DSA gets that
+    /// certificate and any other client the classical one.
     ///
     /// # Errors
     ///
     /// [`Refusal::Profile`] for an identity the profile does not allow
     /// ([`Profile::check_identity`]), [`Refusal::Rustls`] for one rustls
-    /// refuses, for instance a key that is not the certificate's.
+    /// refuses, for instance a key that is not the certificate's, and
+    /// [`Refusal::Pairs`] for keys that are not two such pairs.
     pub fn server_config(
         self,
         chain: Vec<CertificateDer<'static>>,
-        key: PrivateKeyDer<'static>,
+        mut keys: Vec<PrivateKeyDer<'static>>,
     ) -> Result<ServerConfig, Refusal> {
-        self.check_identity(&chain, &key)
-            .map_err(Refusal::Profile)?;
-        ServerConfig::builder_with_provider(self.provider())
+        for key in &keys {
+            self.check_identity(&chain, key).map_err(Refusal::Profile)?;
+        }
+        let provider = self.provider();
+        let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
             .with_protocol_versions(self.versions())
             .map_err(Refusal::Rustls)?
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .map_err(Refusal::Rustls)
+            .with_no_client_auth();
+        match (keys.pop(), keys.is_empty()) {
+            (Some(key), true) => builder
+                .with_single_cert(chain, key)
+                .map_err(Refusal::Rustls),
+            (Some(key), false) => {
+                keys.push(key);
+                let both = BothKinds::of(chain, keys, &provider)?;
+                Ok(builder.with_cert_resolver(Arc::new(both)))
+            }
+            (None, _) => Err(Refusal::Pairs("there is no private key".to_owned())),
+        }
     }
 
     /// A client configuration of this profile, before its trust anchors.
@@ -317,8 +404,8 @@ impl Profile {
     }
 
     /// The requirement of this profile that `error` shows the peer, or this
-    /// end's own identity, failed; None under `hybrid`, and for an error
-    /// that shows none.
+    /// end's own identity, failed; None under `hybrid` with a classical key
+    /// exchange, and for an error that shows none.
     #[must_use]
     pub fn requirement(self, error: &rustls::Error) -> Option<&'static str> {
         use rustls::{
@@ -340,6 +427,10 @@ impl Profile {
                     Error::AlertReceived(Alert::HandshakeFailure) => NEEDS_APPROVED,
                     _ => return None,
                 });
+            }
+            Profile::HybridMlKem => return lacks_ml_kem(error),
+            Profile::ApprovedMlKem => {
+                return lacks_ml_kem(error).or_else(|| Profile::Approved.requirement(error));
             }
             Profile::Cnsa2 => {}
         }
@@ -462,6 +553,160 @@ pub enum Refusal {
     Profile(String),
     /// rustls refused it.
     Rustls(rustls::Error),
+    /// The keys and certificates are not a pair of each kind; the text says
+    /// why.
+    Pairs(String),
+}
+
+/// `base` with a key exchange that needs ML-KEM (FIPS 203) alone, in the
+/// order of preference. The groups are for TLS 1.3 only, so its suites of
+/// TLS 1.2 go too.
+fn ml_kem_alone(base: &CryptoProvider) -> Arc<CryptoProvider> {
+    let mut provider = base.clone();
+    provider
+        .cipher_suites
+        .retain(|suite| suite.tls13().is_some());
+    provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::SECP256R1MLKEM768];
+    Arc::new(provider)
+}
+
+/// The refusal of a peer without a post-quantum key exchange that `error`
+/// is, if it is one.
+fn lacks_ml_kem(error: &rustls::Error) -> Option<&'static str> {
+    use rustls::{
+        AlertDescription as Alert, Error, PeerIncompatible as Peer, PeerMisbehaved as Misbehaved,
+    };
+    match error {
+        Error::PeerIncompatible(
+            Peer::NoKxGroupsInCommon
+            | Peer::KeyShareExtensionRequired
+            | Peer::NamedGroupsExtensionRequired
+            | Peer::SupportedVersionsExtensionRequired
+            | Peer::Tls12NotOffered
+            | Peer::Tls12NotOfferedOrEnabled
+            | Peer::ServerTlsVersionIsDisabledByOurConfig
+            | Peer::ServerDoesNotSupportTls12Or13,
+        )
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => Some(NEEDS_ML_KEM),
+        Error::AlertReceived(
+            Alert::HandshakeFailure | Alert::ProtocolVersion | Alert::InsufficientSecurity,
+        ) => Some(NEEDS_ML_KEM_THERE),
+        _ => None,
+    }
+}
+
+/// The signature schemes of ML-DSA (FIPS 204).
+const ML_DSA: [SignatureScheme; 3] = [
+    SignatureScheme::ML_DSA_44,
+    SignatureScheme::ML_DSA_65,
+    SignatureScheme::ML_DSA_87,
+];
+
+/// Whether `key` signs with ML-DSA and a client that offers `schemes` checks
+/// what it signs.
+fn signs_ml_dsa(key: &dyn rustls::sign::SigningKey, schemes: &[SignatureScheme]) -> bool {
+    ML_DSA
+        .iter()
+        .any(|scheme| schemes.contains(scheme) && key.choose_scheme(&[*scheme]).is_some())
+}
+
+/// The two certificates of a listener that has one of each kind.
+#[derive(Debug)]
+struct BothKinds {
+    /// The one with an ML-DSA key.
+    ml_dsa: Arc<CertifiedKey>,
+    /// The one with an RSA, ECDSA or Ed25519 key.
+    classical: Arc<CertifiedKey>,
+}
+
+impl BothKinds {
+    /// The two pairs in `certs` and `keys`, in any order: each key goes with
+    /// the certificate that names it, and with those after it up to the next
+    /// such one.
+    fn of(
+        mut certs: Vec<CertificateDer<'static>>,
+        keys: Vec<PrivateKeyDer<'static>>,
+        provider: &CryptoProvider,
+    ) -> Result<BothKinds, Refusal> {
+        let refused = |why: String| Refusal::Pairs(why);
+        if keys.len() != 2 {
+            return Err(refused(format!(
+                "there are {} private keys; a listener takes one, or two: one for ML-DSA (FIPS \
+                 204) and a classical one",
+                keys.len()
+            )));
+        }
+        let mut found = Vec::with_capacity(keys.len());
+        for key in keys {
+            let key = provider
+                .key_provider
+                .load_private_key(key)
+                .map_err(Refusal::Rustls)?;
+            let at = certs
+                .iter()
+                .position(|cert| {
+                    CertifiedKey::new(vec![cert.clone()], Arc::clone(&key))
+                        .keys_match()
+                        .is_ok()
+                })
+                .ok_or_else(|| {
+                    refused("one of the two private keys is no certificate's".to_owned())
+                })?;
+            found.push((at, key));
+        }
+        // From the last, so that each cut leaves the chain before it whole.
+        found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let (mut ml_dsa, mut classical) = (None, None);
+        for (at, key) in found {
+            let post_quantum = signs_ml_dsa(key.as_ref(), &ML_DSA);
+            let slot = if post_quantum {
+                &mut ml_dsa
+            } else {
+                &mut classical
+            };
+            if slot.is_some() {
+                return Err(refused(format!(
+                    "both private keys are {}; two are for one with ML-DSA (FIPS 204) and a \
+                     classical one",
+                    if post_quantum {
+                        "for ML-DSA"
+                    } else {
+                        "classical"
+                    }
+                )));
+            }
+            *slot = Some(Arc::new(CertifiedKey::new(certs.split_off(at), key)));
+        }
+        match (ml_dsa, classical) {
+            (Some(ml_dsa), Some(classical)) if certs.is_empty() => {
+                Ok(BothKinds { ml_dsa, classical })
+            }
+            _ => Err(refused(
+                "the certificates do not begin with the one of a private key".to_owned(),
+            )),
+        }
+    }
+}
+
+impl ResolvesServerCert for BothKinds {
+    /// The ML-DSA pair for a client that checks its signature, which is over
+    /// TLS 1.3 alone: TLS 1.2 has no suite for such a key. rustls does not
+    /// show the versions of the hello here, so its suites tell whether it has
+    /// TLS 1.3: a client that lists those suites and turns TLS 1.3 off, and
+    /// lists ML-DSA too, gets no connection.
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        // TLS 1.3's suites are the ones that begin with 0x13 (RFC 8446, B.4).
+        let tls13 = hello
+            .cipher_suites()
+            .iter()
+            .any(|suite| u16::from(*suite) >> 8 == 0x13);
+        let pair = if tls13 && signs_ml_dsa(self.ml_dsa.key.as_ref(), hello.signature_schemes()) {
+            &self.ml_dsa
+        } else {
+            &self.classical
+        };
+        Some(Arc::clone(pair))
+    }
 }
 
 /// ML-DSA-87's AlgorithmIdentifier (RFC 9881), as certificates and keys
@@ -686,18 +931,20 @@ pub struct AgreedCounts {
     pub secp384r1: u64,
     /// ML-KEM-1024, the only group of the `cnsa2` profile.
     pub mlkem1024: u64,
+    /// SecP256r1MLKEM768, offered without a classical key exchange.
+    pub secp256r1mlkem768: u64,
     /// Any other group, or none reported.
     pub other: u64,
 }
 
 /// The counts behind [`agreed_counts`], in [`AgreedCounts`]'s field order.
-static AGREED: [std::sync::atomic::AtomicU64; 6] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+static AGREED: [std::sync::atomic::AtomicU64; 7] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// Count one completed handshake by the group it agreed. One relaxed atomic
 /// add per connection, nothing per request. The first connection of each
 /// group since the server started is logged at info, so the log shows
-/// whether any client agreed on a classical group: at most six lines a run.
+/// whether any client agreed on a classical group: at most seven lines a run.
 pub(crate) fn count_agreed(group: Option<NamedGroup>) {
     let slot = match group {
         Some(NamedGroup::X25519MLKEM768) => 0,
@@ -705,7 +952,8 @@ pub(crate) fn count_agreed(group: Option<NamedGroup>) {
         Some(NamedGroup::secp256r1) => 2,
         Some(NamedGroup::secp384r1) => 3,
         Some(NamedGroup::MLKEM1024) => 4,
-        _ => 5,
+        Some(NamedGroup::secp256r1MLKEM768) => 5,
+        _ => 6,
     };
     if AGREED[slot].fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
         log_agreed(group);
@@ -731,12 +979,13 @@ pub fn agreed_counts() -> AgreedCounts {
         secp256r1: read(2),
         secp384r1: read(3),
         mlkem1024: read(4),
-        other: read(5),
+        secp256r1mlkem768: read(5),
+        other: read(6),
     }
 }
 
 /// Note one handshake the listener refused. Under the `approved` and
-/// `cnsa2` profiles the first refusal of each requirement since the start
+/// `cnsa2` profiles, and without a classical key exchange, the first refusal of each requirement since the start
 /// is logged at info, naming it: at most five lines a run, and nothing on a
 /// handshake that succeeds. Under `hybrid` nothing is logged, as before the
 /// profiles.
@@ -763,7 +1012,7 @@ fn count_refused_in(
 }
 
 /// The requirements a refusal can name, in the order of [`REFUSED`].
-const REQUIREMENTS: [&str; 8] = [
+const REQUIREMENTS: [&str; 10] = [
     NEEDS_TLS13,
     NEEDS_SUITE,
     NEEDS_GROUP,
@@ -772,6 +1021,8 @@ const REQUIREMENTS: [&str; 8] = [
     NEEDS_APPROVED_SUITE,
     NEEDS_APPROVED_GROUP,
     NEEDS_APPROVED,
+    NEEDS_ML_KEM,
+    NEEDS_ML_KEM_THERE,
 ];
 
 /// The handshakes refused, by the requirement each failed.
@@ -801,6 +1052,8 @@ pub(crate) fn refused_requirement(
 mod approved_tests;
 #[cfg(test)]
 mod cnsa2_tests;
+#[cfg(test)]
+mod no_classical_tests;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]

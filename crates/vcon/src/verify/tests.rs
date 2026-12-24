@@ -672,6 +672,83 @@ fn a_header_without_kid_is_tried_against_every_key_of_its_algorithm() {
     );
 }
 
+/// Each `crit` with why it stops the JWS or the JWE that carries it
+/// (RFC 7515, 4.1.11). `ext` is a parameter of the protected header, `far`
+/// one of the header that nothing protects.
+#[test]
+fn a_signature_with_a_crit_does_not_verify() {
+    let signer = ec("ES256", "k1");
+    let keys = keys_of(&[&signer]);
+    let with = |crit: Option<Value>, header: Value| {
+        let mut protected = json!({"alg": "ES256", "kid": "k1", "ext": 1, "b64": true});
+        if let Some(crit) = crit {
+            protected["crit"] = crit;
+        }
+        jws(VCON, vec![split(&signer, Some(&protected), &header, VCON)])
+    };
+    assert_eq!(
+        keys.by(&with(None, json!({"far": 1}))),
+        Ok("k1".to_owned()),
+        "an extension that is not critical is passed over"
+    );
+    for crit in [json!(["ext"]), json!(["b64"]), json!(["ext", "far"])] {
+        assert_eq!(
+            keys.by(&with(Some(crit.clone()), json!({"far": 1}))),
+            Err(Failure::UnknownCrit),
+            "{crit}"
+        );
+    }
+    for crit in [
+        json!([]),
+        json!(null),
+        json!("ext"),
+        json!({"ext": 1}),
+        json!([1]),
+        json!(["ext", 1]),
+        json!(["alg"]),
+        json!(["ext", "kid"]),
+        json!(["crit"]),
+        json!(["ext", "ext"]),
+        json!(["absent"]),
+    ] {
+        assert_eq!(
+            keys.by(&with(Some(crit.clone()), json!({"far": 1}))),
+            Err(Failure::MalformedCrit),
+            "{crit}"
+        );
+    }
+    assert_eq!(
+        keys.by(&with(None, json!({"far": 1, "crit": ["far"]}))),
+        Err(Failure::MalformedCrit),
+        "in the header, which the signature does not cover"
+    );
+}
+
+/// One signature that cannot be used takes nothing from a good one, before
+/// it or after it.
+#[test]
+fn an_unknown_algorithm_or_extension_beside_a_good_signature_refuses_nothing() {
+    let (trusted, other) = (ec("ES256", "k1"), ec("ES256", "k9"));
+    let good = signature(&trusted, &json!({"alg": "ES256", "kid": "k1"}), VCON);
+    for protected in [
+        json!({"alg": "XYZ512", "kid": "k9"}),
+        json!({"alg": "ES256", "kid": "k9", "ext": 1, "crit": ["ext"]}),
+        json!({"alg": "ES256", "kid": "k9", "crit": []}),
+    ] {
+        let unusable = signature(&other, &protected, VCON);
+        for signatures in [
+            vec![unusable.clone(), good.clone()],
+            vec![good.clone(), unusable.clone()],
+        ] {
+            assert_eq!(
+                keys_of(&[&trusted]).by(&jws(VCON, signatures)),
+                Ok("k1".to_owned()),
+                "beside {protected}"
+            );
+        }
+    }
+}
+
 #[test]
 fn one_good_signature_among_bad_ones_is_enough() {
     let (trusted, stranger) = (ec("ES256", "k1"), ec("ES256", "k9"));

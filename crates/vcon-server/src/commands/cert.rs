@@ -10,7 +10,13 @@
 //! client that trusts it as an authority would then take whatever the
 //! holder of `key.pem` signs, for any name.
 //!
-//! The keys are ECDSA on P-256, and the signatures ECDSA with SHA-256.
+//! It does so twice: once with ECDSA on P-256, and once with ML-DSA-65 (FIPS
+//! 204), for the clients that check it. Each file then holds both, the
+//! classical one first, because a program that reads one certificate and one
+//! key from a file reads the first; the listener gives each client the one it
+//! can check (`crate::tls`).
+
+mod x509;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
@@ -19,16 +25,12 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyIdMethod, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PublicKeyData, SerialNumber,
-    SignatureAlgorithm, SigningKey,
-};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use zeroize::Zeroizing;
 
-use crate::crypto::{self, P256Key};
+use self::x509::{Key, Validity};
+use crate::crypto::SignatureScheme;
 
 /// The certificate's file in the directory: mode 0644, for it is public.
 pub const CERTIFICATE: &str = "cert.pem";
@@ -57,6 +59,68 @@ const CLOCK_SLACK: Duration = Duration::hours(1);
 /// The longest common name X.509 allows (`ub-common-name`).
 const COMMON_NAME_MAX: usize = 64;
 
+/// Which certificates `cert create` makes.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Algorithm {
+    /// One with ML-DSA-65 and one with ECDSA P-256, in the same files.
+    Both,
+    /// Post-quantum: ML-DSA-65 (FIPS 204). A client without it cannot
+    /// connect.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    /// Post-quantum: ML-DSA-87, the one tls.profile = "cnsa2" takes.
+    #[value(name = "ml-dsa-87")]
+    MlDsa87,
+    /// Classical: ECDSA with P-256.
+    Es256,
+}
+
+/// One kind of key.
+#[derive(Clone, Copy)]
+enum Kind {
+    P256,
+    MlDsa(SignatureScheme),
+}
+
+impl Kind {
+    fn key(self) -> Key {
+        match self {
+            Kind::P256 => Key::p256(),
+            Kind::MlDsa(scheme) => Key::ml_dsa(scheme),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::P256 => "ECDSA P-256",
+            Kind::MlDsa(scheme) => scheme.name(),
+        }
+    }
+
+    /// The authority's subject. Those of one run have two names, so that a
+    /// client that looks an issuer up by its name finds one.
+    fn authority(self) -> String {
+        match self {
+            Kind::P256 => AUTHORITY_NAME.to_owned(),
+            Kind::MlDsa(_) => format!("{AUTHORITY_NAME}, {}", self.name()),
+        }
+    }
+}
+
+impl Algorithm {
+    /// The keys of its certificates, the classical one first.
+    fn kinds(self) -> &'static [Kind] {
+        const P256: Kind = Kind::P256;
+        const ML_DSA_65: Kind = Kind::MlDsa(SignatureScheme::MlDsa65);
+        match self {
+            Algorithm::Both => &[P256, ML_DSA_65],
+            Algorithm::MlDsa65 => &[ML_DSA_65],
+            Algorithm::MlDsa87 => &[Kind::MlDsa(SignatureScheme::MlDsa87)],
+            Algorithm::Es256 => &[P256],
+        }
+    }
+}
+
 /// What `cert create` is asked to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -66,10 +130,13 @@ pub struct Request {
     pub dir: PathBuf,
     /// The days the certificate is good for, from 1 to [`DAYS_MAX`].
     pub days: u16,
+    /// Which certificates to make.
+    pub algorithm: Algorithm,
 }
 
-/// Makes the certificate, its key and the authority, and prints one JSON
-/// line: the three files, the names and when the certificate expires.
+/// Makes the certificates, their keys and the authorities, and prints one
+/// JSON line: the three files, the names, the algorithms and when the
+/// certificates expire.
 ///
 /// # Errors
 ///
@@ -83,8 +150,8 @@ pub fn create(request: &Request, now: OffsetDateTime, out: &mut dyn Write) -> Re
         .map(|name| checked(name))
         .collect::<Result<Vec<_>, _>>()?;
     let expires = now + Duration::days(i64::from(request.days));
-    let made =
-        make(&names, now, expires).map_err(|e| format!("the certificate cannot be made: {e}"))?;
+    let kinds = request.algorithm.kinds();
+    let made = make(&names, kinds, now, expires);
     let files = [
         (KEY, 0o600, made.key.as_bytes()),
         (CERTIFICATE, 0o644, made.certificate.as_bytes()),
@@ -106,6 +173,7 @@ pub fn create(request: &Request, now: OffsetDateTime, out: &mut dyn Write) -> Re
         "key": shown(KEY),
         "ca": shown(AUTHORITY),
         "names": names,
+        "algorithms": kinds.iter().map(|kind| kind.name()).collect::<Vec<_>>(),
         "expires_at": crate::audit::rfc3339(expires),
     });
     writeln!(out, "{line}").map_err(|e| format!("the output cannot be written: {e}"))
@@ -127,36 +195,17 @@ fn checked(name: &str) -> Result<String, String> {
     ))
 }
 
-/// A new key, as the encoder takes one.
-struct CertificateKey(P256Key);
-
-impl PublicKeyData for CertificateKey {
-    fn der_bytes(&self) -> &[u8] {
-        self.0.public()
-    }
-
-    fn algorithm(&self) -> &'static SignatureAlgorithm {
-        &PKCS_ECDSA_P256_SHA256
-    }
-}
-
-impl SigningKey for CertificateKey {
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
-        Ok(self.0.sign(message))
-    }
-}
-
-/// The private key as PEM: PKCS #8, in lines of 64 characters.
-fn private_key_pem(key: &P256Key) -> Zeroizing<String> {
-    let der = key.pkcs8();
-    let mut pem = Zeroizing::new(String::with_capacity(2 * der.len() + 64));
-    pem.push_str("-----BEGIN PRIVATE KEY-----\n");
+/// `der` added to `out` as PEM, in lines of 64 characters.
+fn add_pem(out: &mut String, label: &str, der: &[u8]) {
+    // Reserved whole, so that no part of a key is left where it was moved
+    // from.
+    out.reserve(der.len() * 3 / 2 + 128);
+    out.push_str(&format!("-----BEGIN {label}-----\n"));
     for line in der.chunks(48) {
-        base64::engine::general_purpose::STANDARD.encode_string(line, &mut pem);
-        pem.push('\n');
+        base64::engine::general_purpose::STANDARD.encode_string(line, out);
+        out.push('\n');
     }
-    pem.push_str("-----END PRIVATE KEY-----\n");
-    pem
+    out.push_str(&format!("-----END {label}-----\n"));
 }
 
 /// What [`make`] gives, each as PEM.
@@ -166,49 +215,34 @@ struct Made {
     authority: String,
 }
 
-/// A certificate for `names`, its key, and the authority that signed it,
-/// good until `expires`.
-fn make(
-    names: &[String],
-    now: OffsetDateTime,
-    expires: OffsetDateTime,
-) -> Result<Made, rcgen::Error> {
-    let params = |names: &[String], common: &str, key: &P256Key| {
-        let mut params = CertificateParams::new(names)?;
-        params.distinguished_name = DistinguishedName::new();
-        params.distinguished_name.push(DnType::CommonName, common);
-        params.not_before = now - CLOCK_SLACK;
-        params.not_after = expires;
-        // Positive, and 16 of the 20 bytes RFC 5280 allows.
-        let mut serial = crypto::random_bytes::<16>();
-        serial[0] = serial[0] & 0x7f | 0x40;
-        params.serial_number = Some(SerialNumber::from_slice(&serial));
-        let id = crypto::sha256(key.public())[..20].to_vec();
-        params.key_identifier_method = KeyIdMethod::PreSpecified(id);
-        Ok::<_, rcgen::Error>(params)
-    };
-    let authority_key = CertificateKey(P256Key::generate());
-    let mut authority = params(&[], AUTHORITY_NAME, &authority_key.0)?;
-    authority.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    authority.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-    let authority_pem = authority.self_signed(&authority_key)?.pem();
-
+/// For each of `kinds` a certificate for `names`, its key, and the authority
+/// that signed it, good until `expires`.
+fn make(names: &[String], kinds: &[Kind], now: OffsetDateTime, expires: OffsetDateTime) -> Made {
     let common = names
         .iter()
         .find(|name| name.len() <= COMMON_NAME_MAX)
         .map_or("vcon-server", String::as_str);
-    let key = CertificateKey(P256Key::generate());
-    let mut server = params(names, common, &key.0)?;
-    server.is_ca = IsCa::ExplicitNoCa;
-    server.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    server.use_authority_key_identifier_extension = true;
-    let certificate = server.signed_by(&key, &Issuer::new(authority, authority_key))?;
-    Ok(Made {
-        certificate: certificate.pem(),
-        key: private_key_pem(&key.0),
-        authority: authority_pem,
-    })
+    let validity = Validity {
+        from: now - CLOCK_SLACK,
+        until: expires,
+    };
+    let mut made = Made {
+        certificate: String::new(),
+        // For two keys: they are at most 200 bytes each.
+        key: Zeroizing::new(String::with_capacity(1024)),
+        authority: String::new(),
+    };
+    for kind in kinds {
+        // The authority's key ends with this turn: it is written nowhere.
+        let (by, key) = (kind.key(), kind.key());
+        let issuer = kind.authority();
+        let authority = x509::authority(&issuer, &by, validity);
+        let server = x509::server((common, names), &key, validity, (&issuer, &by));
+        add_pem(&mut made.authority, "CERTIFICATE", &authority);
+        add_pem(&mut made.certificate, "CERTIFICATE", &server);
+        add_pem(&mut made.key, "PRIVATE KEY", &key.pkcs8());
+    }
+    made
 }
 
 /// Writes `bytes` to a new file at `path`, on disk when this returns. A
@@ -244,6 +278,7 @@ mod tests {
             names: names.iter().map(|&n| n.to_owned()).collect(),
             dir: dir.to_path_buf(),
             days: DAYS,
+            algorithm: Algorithm::Both,
         }
     }
 
@@ -273,15 +308,5 @@ mod tests {
                 .count();
             assert_eq!(left, 0, "{name:?}: nothing was written");
         }
-    }
-
-    #[test]
-    fn a_long_name_is_in_the_certificate_and_not_its_common_name() {
-        let long = format!("{}.example.com", "a".repeat(60));
-        let now = OffsetDateTime::now_utc();
-        assert!(
-            make(&[long], now, now + Duration::days(1)).is_ok(),
-            "a name longer than a common name may be"
-        );
     }
 }

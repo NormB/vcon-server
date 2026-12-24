@@ -195,6 +195,9 @@ Two options are recorded and not approved to build:
 Under `tls.profile = "approved"` (since release 0.6.6) every row takes
 [that profile's provider](#the-coming-default).
 
+With `tls.allow_classical_tls = false` (since release 0.7.1) every row takes
+[the two groups with ML-KEM](#refuse-a-classical-key-exchange) alone.
+
 Under `tls.profile = "cnsa2"` (the client file's `tls_profile = "cnsa2"`,
 `vcon-scale --tls-profile cnsa2`) the listeners and those clients take
 that profile's provider instead, with ML-KEM-1024 alone, and the server
@@ -268,6 +271,88 @@ as `the first TLS handshake since the start that tls.profile = "approved"
 refused for this requirement`. To go back, set `profile = "hybrid"`. That
 value keeps its meaning after the default changes, so a server that needs
 the two algorithms can set it today and is not touched by the change.
+
+## Refuse a classical key exchange
+
+Under `hybrid` and `approved`, a peer without a post-quantum key exchange
+still connects, and whoever records that connection now can read it once a
+quantum computer breaks elliptic curves. Since release 0.7.1 one setting
+refuses such peers:
+
+```text
+[tls]
+allow_classical_tls = false
+```
+
+- It holds for every listener and for every connection the server makes: to
+  PostgreSQL, S3, OpenBao or Vault, and to the hosts of `[url_fetch]`.
+- What is left is TLS 1.3 with one of two groups, X25519MLKEM768 or
+  SecP256r1MLKEM768 ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)).
+  Both need ML-KEM-768 of
+  [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final). There is no fallback:
+  TLS 1.2 has no such group, so it is off.
+- The default is `true`: many clients and servers in use have no ML-KEM yet.
+  Before you set `false`, look in the server's log for a first connection of
+  a classical group ([check it](#check-it)), and check each server it
+  connects to. PostgreSQL 18 needs X25519MLKEM768 in its `ssl_groups`.
+
+| `tls.profile` | with `allow_classical_tls = false` |
+|---|---|
+| `hybrid` | the two groups above; its cipher suites of TLS 1.3, ChaCha20-Poly1305 among them |
+| `approved` | the two groups above; AES-GCM alone |
+| `cnsa2` | nothing changes: it has ML-KEM-1024 alone, with or without the setting |
+
+A client refuses a classical server with `allow_classical_tls = false` in the
+client file of `vcon-server mcp`, `vcon-server tui` and `vcon-client`, or at
+the top of the hosts file of `vcon-server fleet inventory`.
+`vcon-client --no-classical-tls` does it for one run, and
+`--allow-classical-tls` overrides the file; `vcon-scale` has
+`--allow-classical-tls false`.
+
+A refused connection ends in the handshake, before any data. The listener logs
+the first one for each reason since the start, and a connection the server
+makes fails with the reason in its error:
+
+```text
+[tls] allow_classical_tls = false requires TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 or SecP256r1MLKEM768
+```
+
+When the other end refuses, only its alert is seen:
+
+```text
+the peer refused the handshake; [tls] allow_classical_tls = false offers only TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203), so the peer may have none
+```
+
+sipnab and scitt-server have the same setting under the same name.
+
+## A post-quantum certificate
+
+The certificate proves who the server is, and its signature is classical when
+its key is RSA, ECDSA or Ed25519. A key for ML-DSA
+([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) makes that signature
+post-quantum too. The server takes such a certificate from a peer, and
+presents one that you give it. Let's Encrypt does not issue them yet, so this
+is for a private network.
+
+Since release 0.7.1 one listener serves two certificates, and
+[`cert create`](@/docs/command-line.md#certificates) makes them: one with
+ML-DSA-65, and one with ECDSA for clients that have no ML-DSA in TLS.
+
+- The file of `tls.cert` holds the two certificates and the file of `tls.key`
+  the two keys. Put one pair after the other, each certificate before those
+  between it and its authority. The order of the pairs does not matter; other
+  programs that read the files mostly take the first.
+- A client that says it checks ML-DSA gets that certificate. Every other
+  client gets the classical one, and so does a client of TLS 1.2.
+- So a client with ML-DSA has to trust the authority of that certificate.
+  `ca.pem` holds both authorities. If yours are two, give the clients both
+  before you start the server with two certificates.
+- Two keys of one kind, or a key without its certificate, stop the start.
+
+A client that trusts both authorities still trusts the classical one: whoever
+breaks ECDSA can pretend to be the server. To close that, make the ML-DSA
+certificate alone, with `--algorithm ml-dsa-65`, once every client can check
+it.
 
 ## Before you start
 

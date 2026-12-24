@@ -1,23 +1,136 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 
-//! rustls's provider on OpenSSL: the one of `rustls-openssl`, and ML-DSA,
-//! which that crate leaves out, for the certificates of either end (FIPS
-//! 204, RFC 9881, draft-ietf-tls-mldsa).
+//! rustls's provider on OpenSSL: the one of `rustls-openssl`, and two things
+//! which that crate leaves out: ML-DSA, for the certificates of either end
+//! (FIPS 204, RFC 9881, draft-ietf-tls-mldsa), and the key exchange
+//! SecP256r1MLKEM768 (FIPS 203, RFC 10024).
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
 use openssl::md_ctx::MdCtx;
 use openssl::pkey::{KeyType, PKey, Private};
-use rustls::crypto::{CryptoProvider, KeyProvider, WebPkiSupportedAlgorithms};
+use rustls::crypto::{
+    ActiveKeyExchange, CompletedKeyExchange, CryptoProvider, KeyProvider, SharedSecret,
+    SupportedKxGroup, WebPkiSupportedAlgorithms,
+};
 use rustls::pki_types::{
     AlgorithmIdentifier, InvalidSignature, PrivateKeyDer, SignatureVerificationAlgorithm,
     SubjectPublicKeyInfoDer, alg_id,
 };
 use rustls::sign::{Signer, SigningKey};
-use rustls::{SignatureAlgorithm, SignatureScheme};
-pub(crate) use rustls_openssl::{cipher_suite, kx_group};
+use rustls::{NamedGroup, PeerMisbehaved, ProtocolVersion, SignatureAlgorithm, SignatureScheme};
+pub(crate) use rustls_openssl::cipher_suite;
+use zeroize::Zeroizing;
+
+use super::{P256_SPKI, agree, decapsulate, encapsulate, new_kem_key, sound};
+
+pub(crate) mod kx_group {
+    //! The groups of `rustls-openssl`, and the one it leaves out.
+    use rustls::crypto::SupportedKxGroup;
+    pub(crate) use rustls_openssl::kx_group::{
+        MLKEM1024, SECP256R1, SECP384R1, X25519, X25519MLKEM768,
+    };
+
+    pub(crate) static SECP256R1MLKEM768: &dyn SupportedKxGroup = &super::SecP256r1MlKem768;
+}
+
+/// The bytes of a P-256 point, of an ML-KEM-768 public key, of what it
+/// encapsulates to, and of the secret of each half.
+const POINT: usize = 65;
+const KEM_KEY: usize = 1184;
+const KEM_SENT: usize = 1088;
+const HALF: usize = 32;
+
+/// SecP256r1MLKEM768 (RFC 10024): a client sends its P-256 point and its
+/// ML-KEM-768 key, a server its point and what it encapsulated, and the
+/// secret is the one of ECDH, then the one of ML-KEM.
+#[derive(Debug)]
+struct SecP256r1MlKem768;
+
+/// A share of the other end that is none.
+fn bad_share(_: super::Refused) -> rustls::Error {
+    PeerMisbehaved::InvalidKeyShare.into()
+}
+
+/// A new P-256 key and its point.
+fn new_point() -> (PKey<Private>, Vec<u8>) {
+    let key = sound("P-256", PKey::ec_gen("P-256"));
+    let public = sound("P-256", key.public_key_to_der());
+    let point = public
+        .strip_prefix(P256_SPKI)
+        .expect("a P-256 key has one encoding");
+    let point = point.to_vec();
+    (key, point)
+}
+
+impl SupportedKxGroup for SecP256r1MlKem768 {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, rustls::Error> {
+        super::set_up();
+        let (curve, mut share) = new_point();
+        let kem = new_kem_key(KeyType::ML_KEM_768);
+        share.extend(sound("ML-KEM", kem.raw_public_key()));
+        Ok(Box::new(Started { curve, kem, share }))
+    }
+
+    /// A server's part.
+    fn start_and_complete(&self, theirs: &[u8]) -> Result<CompletedKeyExchange, rustls::Error> {
+        super::set_up();
+        if theirs.len() != POINT + KEM_KEY {
+            return Err(bad_share(super::Refused));
+        }
+        let (point, public) = theirs.split_at(POINT);
+        let (curve, mut share) = new_point();
+        let mut secret = Zeroizing::new([0; 2 * HALF]);
+        let (first, second) = secret.split_at_mut(HALF);
+        agree(&curve, P256_SPKI, point, first).map_err(bad_share)?;
+        share.resize(POINT + KEM_SENT, 0);
+        encapsulate(KeyType::ML_KEM_768, public, &mut share[POINT..], second).map_err(bad_share)?;
+        Ok(CompletedKeyExchange {
+            group: self.name(),
+            pub_key: share,
+            secret: SharedSecret::from(&secret[..]),
+        })
+    }
+
+    fn name(&self) -> NamedGroup {
+        NamedGroup::secp256r1MLKEM768
+    }
+
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        version == ProtocolVersion::TLSv1_3
+    }
+}
+
+/// A client's part, its share sent.
+struct Started {
+    curve: PKey<Private>,
+    kem: PKey<Private>,
+    share: Vec<u8>,
+}
+
+impl ActiveKeyExchange for Started {
+    fn complete(self: Box<Self>, theirs: &[u8]) -> Result<SharedSecret, rustls::Error> {
+        if theirs.len() != POINT + KEM_SENT {
+            return Err(bad_share(super::Refused));
+        }
+        let (point, sent) = theirs.split_at(POINT);
+        let mut secret = Zeroizing::new([0; 2 * HALF]);
+        let (first, second) = secret.split_at_mut(HALF);
+        agree(&self.curve, P256_SPKI, point, first).map_err(bad_share)?;
+        decapsulate(&self.kem, sent, second).map_err(bad_share)?;
+        Ok(SharedSecret::from(&secret[..]))
+    }
+
+    fn pub_key(&self) -> &[u8] {
+        &self.share
+    }
+
+    fn group(&self) -> NamedGroup {
+        NamedGroup::secp256r1MLKEM768
+    }
+}
 
 /// One parameter set of ML-DSA.
 struct MlDsa {

@@ -206,6 +206,27 @@ async fn a_tag_that_does_not_authenticate_is_undecryptable() {
     );
 }
 
+/// The key opens this vCon, but its `crit` is where nothing protects it.
+#[tokio::test]
+async fn a_jwe_with_a_crit_is_undecryptable() {
+    let (key, to) = pair();
+    let s = server_decrypting(&[], key).await;
+    let mut changed: Value = serde_json::from_slice(&sealed(&vcon(), &to)).expect("JSON");
+    changed["unprotected"]["crit"] = json!(["uuid"]);
+    let (status, document, _) = post(&s, changed.to_string().into_bytes()).await;
+    assert_eq!(status, 422, "refused: {document}");
+    assert_eq!(
+        document["type"], "https://vcon-server.com/problems/undecryptable",
+        "the problem"
+    );
+    assert_eq!(
+        document["detail"],
+        "The operator gave the tenant a decryption key, and the encrypted vCon was not \
+         opened with it: its crit is not as RFC 7516 says.",
+        "the detail"
+    );
+}
+
 #[tokio::test]
 async fn refuse_still_refuses_with_a_key() {
     let (key, to) = pair();

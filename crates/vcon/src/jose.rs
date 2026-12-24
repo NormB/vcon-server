@@ -387,6 +387,64 @@ fn encodes_octets(digits: &[u8], d62: u8, d63: u8) -> bool {
         && value(last).is_some_and(|last| last & unused == 0)
 }
 
+/// The parameters RFC 7515 (section 4.1) defines for a JWS: `crit` must
+/// name none of them.
+pub(crate) const JWS_PARAMETERS: &[&str] = &[
+    "alg", "jku", "jwk", "kid", "x5u", "x5c", "x5t", "x5t#S256", "typ", "cty", "crit",
+];
+
+/// The parameters RFC 7516 (section 4.1) and RFC 7518 (section 4) define
+/// for a JWE: `crit` must name none of them.
+pub(crate) const JWE_PARAMETERS: &[&str] = &[
+    "alg", "enc", "zip", "jku", "jwk", "kid", "x5u", "x5c", "x5t", "x5t#S256", "typ", "cty",
+    "crit", "epk", "apu", "apv", "iv", "tag", "p2s", "p2c",
+];
+
+/// Why a `crit` parameter keeps a JWS or a JWE from being used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Crit {
+    /// It is not as RFC 7515 (section 4.1.11) says.
+    Malformed,
+    /// It names an extension. This crate knows none.
+    Unknown,
+}
+
+/// Checks the `crit` of a JWS or a JWE (RFC 7515, section 4.1.11; RFC 7516,
+/// section 4.1.13): `protected` is its protected header, `others` are the
+/// headers that nothing protects, and `defined` the parameters that the
+/// standards define. A `crit` belongs in the protected header, and is a
+/// list, not empty, of the names of extensions, each once and each a
+/// parameter of these headers. The recipient must know every one.
+pub(crate) fn crit(
+    protected: &Map<String, Value>,
+    others: &[&Map<String, Value>],
+    defined: &[&str],
+) -> Result<(), Crit> {
+    if others.iter().any(|header| header.contains_key("crit")) {
+        return Err(Crit::Malformed);
+    }
+    let Some(crit) = protected.get("crit") else {
+        return Ok(());
+    };
+    let Value::Array(names) = crit else {
+        return Err(Crit::Malformed);
+    };
+    let well_formed = !names.is_empty()
+        && names.iter().enumerate().all(|(at, value)| {
+            value.as_str().is_some_and(|name| {
+                !defined.contains(&name)
+                    && !names[..at].contains(value)
+                    && (protected.contains_key(name)
+                        || others.iter().any(|header| header.contains_key(name)))
+            })
+        });
+    Err(if well_formed {
+        Crit::Unknown
+    } else {
+        Crit::Malformed
+    })
+}
+
 /// What core-05 asks with SHOULD of the headers of a signed or encrypted
 /// vCon and of a gzipped one, by id, with what each says. A vCon that
 /// leaves one out is taken with a warning ([`crate::rules::stated`]).

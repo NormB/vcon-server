@@ -159,7 +159,9 @@ impl fmt::Display for ServeError {
                  [storage.parquet] table back, since packed versions cannot be turned back into \
                  objects; vcon-server check names the tenants"
             ),
-            ServeError::Tls(crate::api::TlsError::KeyFile(why)) => {
+            ServeError::Tls(
+                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+            ) => {
                 write!(f, "the TLS certificate or key cannot be used: {why}")
             }
             ServeError::Tls(crate::api::TlsError::Profile(why)) => write!(
@@ -175,7 +177,9 @@ impl fmt::Display for ServeError {
             ),
             ServeError::Tls(e) => write!(f, "the TLS certificate or key cannot be used: {e:?}"),
             ServeError::Listen(e) => write!(f, "the listening address cannot be bound: {e}"),
-            ServeError::OperatorTls(crate::api::TlsError::KeyFile(why)) => write!(
+            ServeError::OperatorTls(
+                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+            ) => write!(
                 f,
                 "the operator listener's TLS certificate or key cannot be used: {why}"
             ),
@@ -1236,6 +1240,7 @@ fn inventory_at_start(
         started_at: time::OffsetDateTime::now_utc(),
         config_sha256: config.source_sha256.clone(),
         tls_profile: config.tls_profile.name(),
+        allow_classical_tls: config.tls_profile.allows_classical(),
         listeners,
         catalog_backend: match config.catalog {
             CatalogStore::Local => "local",

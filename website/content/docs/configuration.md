@@ -54,9 +54,10 @@ allowed a group to write them. To check a host before an upgrade, see
 | `listen` | Address and port to serve on, such as `0.0.0.0:8443` | required |
 | `data_dir` | Directory holding `server.sqlite` and the tenant directories | required |
 | `master_key` | File holding the 32-byte master key, which holds the root key with `key_wrap.backend = "file"`. Since 0.6.2 a key backend holds the root in its place, and `master_key` is then refused | required with `file` (`key_wrap.backend`); refused with a key backend |
-| `tls.cert` | PEM certificate chain. The server speaks HTTPS only, so it does not start without one; [getting started](@/docs/getting-started.md#get-a-certificate) shows how to get one | required |
-| `tls.key` | PEM private key | required |
+| `tls.cert` | PEM certificate chain, or since release 0.7.1 two of them, one with an ML-DSA key and a classical one ([a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate)). The server speaks HTTPS only, so it does not start without one; [getting started](@/docs/getting-started.md#get-a-certificate) shows how to get one | required |
+| `tls.key` | PEM private key, one for each certificate chain | required |
 | `tls.profile` | the algorithms every TLS connection may use: `"hybrid"`; since release 0.6.6 `"approved"`, the same without X25519 alone and ChaCha20-Poly1305, which [a later release makes the default](@/docs/post-quantum-tls.md#the-coming-default); or `"cnsa2"` for TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only, which needs ML-DSA-87 certificates and refuses S3 and a catalog in PostgreSQL; see [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md) | `hybrid` |
+| `tls.allow_classical_tls` | since release 0.7.1: whether a TLS peer without a post-quantum key exchange is taken, on every listener and every connection the server makes. `false` leaves TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768, under `hybrid` and `approved`; `cnsa2` has no classical key exchange either way. See [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange) | `true` |
 | `operator.listen` | Address and port of the operator listener, such as `127.0.0.1:8444`. With it, this address serves operator keys only and `listen` serves tenant keys only (see [the operator listener](@/docs/operator-listener.md)) | none: `listen` serves both |
 | `operator.tls.cert` | PEM certificate chain the operator listener presents; set together with `operator.tls.key` | `tls.cert` |
 | `operator.tls.key` | PEM private key of the operator listener; set together with `operator.tls.cert` | `tls.key` |
@@ -644,7 +645,11 @@ the algorithm the vCon core draft recommends. A vCon verifies when one of
 its signatures names an algorithm and a `kid` that a trusted key has, or no
 `kid` and an algorithm that a trusted key has, and the signature is that
 key's own. A signature that names another algorithm, `none` included, never
-verifies.
+verifies. Since release 0.7.1, neither does one whose header has a `crit`
+parameter: it names extensions that a reader must know
+([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.11)), and the
+server knows none. Each signature is judged alone, so one that cannot be used
+takes nothing from a good one beside it.
 
 A signature is read as
 [draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/)
@@ -763,8 +768,9 @@ before. The directory is read at start, so a change takes a restart.
 Then an encrypted vCon of that tenant, unless its `encrypted_vcons` is
 `refuse`, is decrypted in memory and refused unless:
 
-- the key opens it, and its tag shows it authentic; otherwise
-  [`undecryptable`](@/problems/undecryptable.md) (422);
+- the key opens it, and its tag shows it authentic, and, since release 0.7.1,
+  no header has a `crit` parameter, since the server knows no extension;
+  otherwise [`undecryptable`](@/problems/undecryptable.md) (422);
 - the vCon inside is signed, as the draft says a vCon is signed, then
   encrypted (6.3); otherwise [`bad-jwe`](@/problems/bad-jwe.md);
 - its `uuid` is the one in the unprotected header (6.3.1); otherwise

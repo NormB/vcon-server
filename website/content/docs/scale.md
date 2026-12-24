@@ -155,6 +155,7 @@ Flags after `--` go to `vcon-scale run`:
 | `--mix` | `70:2048,25:16384,5:262144` | the size mix, as `weight:bytes` parts |
 | `--max-load` | 28 | the highest 1-minute load at which a run starts |
 | `--tls-profile` | `hybrid` | `approved` (since release 0.6.6) leaves out X25519 alone and ChaCha20-Poly1305; `cnsa2` holds the run's connections to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, for a server with `tls.profile = "cnsa2"` and its ML-DSA-87 CA in `--ca` ([CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md)); the script's own server is on `hybrid` |
+| `--allow-classical-tls` | `true` | `false` (since release 0.7.1) refuses a server without a post-quantum key exchange ([refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange)) |
 
 ### What a run leaves beside its result
 
