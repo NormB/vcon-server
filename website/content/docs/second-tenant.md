@@ -1,7 +1,7 @@
 +++
 title = "Add a second tenant"
 description = "Make a second tenant over the admin API while the server runs, give it a key, see that its data and acme's stay apart, change its retention period, and remove it."
-weight = 22
+weight = 21
 
 [extra]
 group = "how-to"

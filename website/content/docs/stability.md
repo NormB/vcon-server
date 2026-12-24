@@ -1,7 +1,7 @@
 +++
 title = "Stability"
 description = "What a release keeps compatible with the release before it: the surfaces of the contract, which changes break a client and which do not, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request."
-weight = 71
+weight = 72
 
 [extra]
 group = "reference"
@@ -251,14 +251,15 @@ names the key it refuses.
 
 ## Changes announced
 
-A change that breaks an older client on purpose is announced here one
-release before it is made, with a way to try it and a way to keep what was.
+A change that breaks an older client or script on purpose is announced here
+before it is made, with a way to try it and a way to keep what was.
 
 | Surface | What changes | When | Who may break | To try it | To keep what was |
 |---|---|---|---|---|---|
 | Configuration file | the default of `tls.profile`, from `hybrid` to `approved` | announced in release 0.6.6, made in a release after it | A TLS peer that has only X25519, or only ChaCha20-Poly1305: a client of the listeners, or a PostgreSQL, OpenBao, Vault or `url_fetch` server. It gets no connection. A peer that also has secp256r1 or secp384r1 and AES-GCM changes over by itself. The HTTP API, stored data and certificates do not change | `tls.profile = "approved"` | `tls.profile = "hybrid"`, which can be set today and keeps its meaning |
+| Command line | `backup` refuses to write a plain copy | announced in release 0.7.0, which warns; made in 1.0 | A script that runs `backup` without sealing and without the setting | `backup.require_sealed = true` | `backup.require_sealed = false`, which 0.7.0 and later accept; better, [seal your backups](@/docs/sealed-backups.md) |
 
-The log names the peers to look at first: see
+For `tls.profile`, the log names the peers to look at first: see
 [the coming default](@/docs/post-quantum-tls.md#the-coming-default).
 
 ## Before you compare two releases

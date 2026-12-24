@@ -40,10 +40,11 @@ The rule covers 0.4.0 and later. Release 0.3.0 and earlier are not tested.
 | `envelope` | The first byte of every sealed blob (an object, a wrapped key, and in PostgreSQL a sealed column): AES-256-GCM with a 12-byte nonce and a 16-byte tag. | 1 | objects and catalogs |
 | `key-wrap` | The first byte of a key that a key backend other than the master key file wrapped: the backend's kind, the reference of its key, and the backend's ciphertext. Written since 0.6.2, when the root key moves to OpenBao or Vault: the root key's in `registry.key`, and each tenant's key-encryption key's in `server.sqlite`. The kind and the reference (the mount and the key's name) are in clear; see [security](@/docs/security.md#registry-key-and-a-backup-that-holds-it). | 1 | `registry.key` and `server.sqlite` in the data directory |
 | `parquet-storage` | The `format` of each manifest of [Parquet storage](@/docs/parquet-storage.md) in a bucket. | vcon-server.parquet-storage/1 | the bucket |
+| `sealed-backup` | A backup that [`backup`](@/docs/sealed-backups.md) sealed, from 0.7.0 on: the version in its header. [Its page](@/docs/sealed-backup-format.md) describes every byte. | 1 | where `backup` writes it |
 | `export-manifest` | The `format` of the manifest that [`export parquet`](@/docs/export-parquet.md) writes. | 1 | the export directory |
 | `export-columns` | The `vcon-server.schema` value in the key-value metadata of each Parquet file `export parquet` writes: the columns. | 1 | the export directory |
 
-The server reads back the first five. The two export formats are written
+The server reads back the first six. The two export formats are written
 for other programs, such as DuckDB, and the server never reads them.
 
 ### Where an object file is
@@ -72,45 +73,45 @@ describes the key hierarchy.
 
 ## What each release wrote
 
-| Release | `catalog` | `postgres` | `envelope` | `key-wrap` | `parquet-storage` | `export-manifest` | `export-columns` |
-|---|---|---|---|---|---|---|---|
-| 0.4.0 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.1 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.2 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.3 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.4 | 9 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.5 | 9 | none | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.6 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.7 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.8 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.9 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.10 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.11 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.12 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.13 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.14 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.15 | 9 | 14 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.16 | 9 | 14 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.17 | 10 | 14 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.18 | 10 | 15 | 1 | none | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.19 | 11 | 16 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.20 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.21 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.22 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.23 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.24 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.25 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.26 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.4.27 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.5.0 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.0 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.1 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.2 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.3 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.4 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
-| 0.6.5 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | 1 | 1 |
+| Release | `catalog` | `postgres` | `envelope` | `key-wrap` | `parquet-storage` | `sealed-backup` | `export-manifest` | `export-columns` |
+|---|---|---|---|---|---|---|---|---|
+| 0.4.0 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.1 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.2 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.3 | 4 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.4 | 9 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.5 | 9 | none | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.6 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.7 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.8 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.9 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.10 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.11 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.12 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.13 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.14 | 9 | 13 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.15 | 9 | 14 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.16 | 9 | 14 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.17 | 10 | 14 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.18 | 10 | 15 | 1 | none | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.19 | 11 | 16 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.20 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.21 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.22 | 13 | 18 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.23 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.24 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.25 | 16 | 21 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.26 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.4.27 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.5.0 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.0 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.1 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.2 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.3 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.4 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
+| 0.6.5 | 17 | 22 | 1 | 1 | vcon-server.parquet-storage/1 | none | 1 | 1 |
 
-`none` under `key-wrap`: the release has no such format. Releases 0.4.19 to
+`none` under `key-wrap` or `sealed-backup`: the release has no such format. Releases 0.4.19 to
 0.6.1 read it and write none; 0.6.2 is the first that writes it. `none` under
 `postgres`: the release binary has no PostgreSQL catalog. The `postgres`
 feature, a preview, is in the release binaries from 0.4.6 on. A build from

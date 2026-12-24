@@ -146,6 +146,8 @@ pub enum Command {
     RekeyMaster {
         new_master: Option<std::path::PathBuf>,
         to_backend: Option<String>,
+        /// Go on although sealed backups need the old root.
+        acknowledge_backups: bool,
     },
     /// Examines every tenant and reports what needs attention.
     Check,
@@ -157,6 +159,19 @@ pub enum Command {
     /// not exist, beside a running server.
     Backup {
         to: std::path::PathBuf,
+    },
+    /// Writes the data directory into one sealed file or stream, beside a
+    /// running server.
+    SealBackup {
+        to: std::path::PathBuf,
+        how: sealing::Sealing,
+    },
+    /// Seals files that other programs made, such as a dump of the catalog
+    /// database.
+    SealFiles {
+        to: std::path::PathBuf,
+        how: sealing::Sealing,
+        source: sealing::Source,
     },
     /// Moves the registry and every tenant's catalog between the data
     /// directory and the PostgreSQL database the configuration names
@@ -222,7 +237,9 @@ impl Command {
             Command::RekeyMaster { .. } => Work::RekeyMaster,
             Command::Check => Work::Check,
             Command::Recheck(_) => Work::Recheck,
-            Command::Backup { .. } => Work::Backup,
+            Command::Backup { .. } | Command::SealBackup { .. } | Command::SealFiles { .. } => {
+                Work::Backup
+            }
             Command::CatalogMove { .. } => Work::CatalogMove,
         }
     }
@@ -318,6 +335,18 @@ pub enum CommandError {
     },
     /// `audit verify` was asked for what it cannot check, and why.
     AuditVerify(String),
+    /// A backup was not sealed, and why.
+    NotSealed(Box<sealing::NotSealed>),
+    /// A command on sealed backups failed.
+    Sealed(sealed::SealedError),
+    /// This many sealed backups need the root key `rekey master` replaces.
+    NeedOldRoot(usize),
+}
+
+impl From<sealed::SealedError> for CommandError {
+    fn from(e: sealed::SealedError) -> CommandError {
+        CommandError::Sealed(e)
+    }
 }
 
 impl fmt::Display for CommandError {
@@ -441,6 +470,15 @@ impl fmt::Display for CommandError {
                 write!(f, "the vCon file {} cannot be read: {why}", path.display())
             }
             CommandError::Convert(e) => write!(f, "the vCon is not converted: {e}"),
+            CommandError::NotSealed(e) => e.fmt(f),
+            CommandError::Sealed(e) => e.fmt(f),
+            CommandError::NeedOldRoot(n) => write!(
+                f,
+                "{n} sealed backup(s) open only with the root key this would replace, or may need \
+                 it; the lines above name them. Nothing was changed. Keep the old key until the last of them \
+                 is destroyed, or give them up on purpose; then run it again with \
+                 --acknowledge-backups"
+            ),
             CommandError::Backup(BackupError::DoesNotOpen(why)) => write!(
                 f,
                 "the backup was made but does not open, so it was removed: {why}"
@@ -647,6 +685,9 @@ pub fn run(config: &Config, command: &Command, out: &mut dyn Write) -> Result<()
     {
         return audit_verify::files(request, out);
     }
+    if matches!(command, Command::Backup { .. }) {
+        crate::stderr::line(&format!("vcon-server: {}", sealing::plain(config)?));
+    }
     let sharing = command.work().sharing();
     let _lock = datadir::lock(&config.data_dir, sharing).map_err(CommandError::DataDir)?;
     let root = load_root(config)?;
@@ -705,8 +746,12 @@ fn run_on(
     if let Command::RekeyMaster {
         new_master,
         to_backend,
+        acknowledge_backups,
     } = command
     {
+        if let Some(old) = sealing::root_of(&root, config) {
+            sealing::needing_old_root(config, &old, *acknowledge_backups, out)?;
+        }
         return rekey_master(
             config,
             root,
@@ -955,6 +1000,10 @@ fn run_on(
         },
         #[cfg(not(feature = "s3"))]
         Command::StorageMoveObjects => Err(not_a_bucket()),
+        Command::SealBackup { to, how } => sealing::backup(config, &tenants, how, to, out),
+        Command::SealFiles { to, how, source } => {
+            sealing::seal_files(config, &tenants, how, source, to, out)
+        }
         Command::Backup { to } => {
             let done = tenants.backup(who, to).map_err(CommandError::Backup)?;
             let not_copied = tenants::not_copied(&config.data_dir, to)
@@ -1744,6 +1793,8 @@ pub(crate) mod catalog_move;
 pub mod cert;
 pub mod recheck;
 pub mod restore;
+pub mod sealed;
+pub mod sealing;
 
 #[cfg(test)]
 mod check_clock_tests;
@@ -2417,6 +2468,7 @@ mod tests {
             s.run(Command::RekeyMaster {
                 new_master: Some(s.master().to_path_buf()),
                 to_backend: None,
+                acknowledge_backups: false,
             }),
             Err(CommandError::SameMasterKey)
         ));
@@ -2425,6 +2477,7 @@ mod tests {
             s.run(Command::RekeyMaster {
                 new_master: Some(new_file.clone()),
                 to_backend: None,
+                acknowledge_backups: false,
             }),
             Err(CommandError::DataDir(LockError::InUse(Sharing::Alone)))
         ));
@@ -2433,6 +2486,7 @@ mod tests {
             .run(Command::RekeyMaster {
                 new_master: Some(new_file.clone()),
                 to_backend: None,
+                acknowledge_backups: false,
             })
             .expect("rotated");
         let new_id = Key::load_master(&new_file).expect("key").id().to_string();
@@ -3287,6 +3341,7 @@ mod tests {
             .run(Command::RekeyMaster {
                 new_master: Some(new_file.clone()),
                 to_backend: None,
+                acknowledge_backups: false,
             })
             .expect_err("refused");
         assert!(
@@ -3309,6 +3364,7 @@ mod tests {
         Command::RekeyMaster {
             new_master: Some(new_master.to_path_buf()),
             to_backend: Some("file".to_owned()),
+            acknowledge_backups: false,
         }
     }
 
@@ -3362,6 +3418,7 @@ mod tests {
             .run(Command::RekeyMaster {
                 new_master: Some(new_file),
                 to_backend: Some("pkcs11".to_owned()),
+                acknowledge_backups: false,
             })
             .expect_err("refused");
         assert!(
@@ -3460,6 +3517,7 @@ mod tests {
                 Command::RekeyMaster {
                     new_master: None,
                     to_backend: None,
+                    acknowledge_backups: false,
                 },
                 "rekey master needs --new-master <file>, or --to-backend with a key backend",
             ),
@@ -3467,6 +3525,7 @@ mod tests {
                 Command::RekeyMaster {
                     new_master: None,
                     to_backend: Some("file".to_owned()),
+                    acknowledge_backups: false,
                 },
                 "rekey master needs --new-master <file>, or --to-backend with a key backend",
             ),
@@ -3474,6 +3533,7 @@ mod tests {
                 Command::RekeyMaster {
                     new_master: Some(new_file.clone()),
                     to_backend: Some("openbao-transit".to_owned()),
+                    acknowledge_backups: false,
                 },
                 "--new-master names a master key file; a move to a key backend takes none",
             ),
@@ -3491,6 +3551,7 @@ mod tests {
         Command::RekeyMaster {
             new_master: None,
             to_backend: Some("openbao-transit".to_owned()),
+            acknowledge_backups: false,
         }
     }
 
@@ -3502,6 +3563,7 @@ mod tests {
             .run(Command::RekeyMaster {
                 new_master: Some(new_file),
                 to_backend: Some("filez".to_owned()),
+                acknowledge_backups: false,
             })
             .expect_err("refused");
         assert!(
@@ -3559,6 +3621,7 @@ mod tests {
                 .run(Command::RekeyMaster {
                     new_master: Some(new_file),
                     to_backend: to_backend.clone(),
+                    acknowledge_backups: false,
                 })
                 .expect_err("refused");
             assert!(
@@ -3792,6 +3855,11 @@ mod tests {
                 "is not the one the registry in the catalog database was made under"
             }
             CommandError::BadPeriod(_) => "\"7w\" is not a period",
+            CommandError::NotSealed(_) => "if its private key is lost, this backup is lost",
+            CommandError::Sealed(_) => "what could be read of the backup is written",
+            CommandError::NeedOldRoot(_) => {
+                "2 sealed backup(s) open only with the root key this would replace, or may need it"
+            }
             CommandError::UnknownKey => "no key has this id",
             CommandError::User(e) => match e {
                 UserError::CliOnly => "command line",
@@ -4650,6 +4718,9 @@ mod tests {
             },
             CommandError::Convert(vcon::migrate::MigrateError::NotUnsigned(vcon::Form::Signed)),
             CommandError::CatalogMove("the database is not empty".to_owned()),
+            sealing::NotSealed::OneRecipient.into(),
+            sealed::SealedError::Incomplete.into(),
+            CommandError::NeedOldRoot(2),
             CommandError::AuditBroken(crate::audit::verify::Break {
                 kind: crate::audit::verify::BreakKind::Leaf,
                 n: 3,

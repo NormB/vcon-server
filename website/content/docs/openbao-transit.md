@@ -201,6 +201,7 @@ sudo -u vcon vcon-server rekey master --to-backend openbao-transit --config $CON
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"backend":"openbao-transit","key":"openbao-transit:transit/vcon-server","moved":true,"tenants":<the number of tenants>}
 ```
 
@@ -265,6 +266,7 @@ sudo -u vcon vcon-server backup "$BACKUP" --config $CONFIG | jq -c '{backend, ke
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"backend":"openbao-transit","key":"openbao-transit:transit/vcon-server","key_versions":[1],"not_copied":[]}
 ```
 
@@ -448,6 +450,7 @@ sudo -u vcon vcon-server rekey master --to-backend file --new-master "$MOVED_MAS
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"backend":"file","moved":true,"tenants":<the number of tenants>}
 ```
 

@@ -15,6 +15,47 @@ All notable changes to this project are recorded here. The format follows
   - Do: Give a service on another machine a certificate, then set its
     `https://` address and `ca_file`.
   - Docs: [Plain HTTP](https://vcon-server.com/docs/configuration/)
+- **`backup` warns when it writes a plain copy.**
+  - Effect: One line on standard error; the copy is as before. With
+    `backup.require_sealed = true`, a plain one is refused.
+  - Do: Seal the backup, or write `require_sealed = false`: from 1.0 on, a
+    plain one is refused without it.
+  - Docs: [Announced for 1.0](https://vcon-server.com/docs/stability/)
+- **`rekey master` lists the sealed backups that need the old root key.**
+  - Effect: It stops there, and changes nothing.
+  - Do: Keep the old key until they are gone, or run it again with
+    `--acknowledge-backups`.
+  - Limit: Only backups in the journal beside `backup.signing_key`.
+  - Docs: [Keys over
+    time](https://vcon-server.com/docs/sealed-backups/)
+
+### Added
+
+- **`backup` can seal a backup to custodians, whose keys the server never
+  has.**
+  - Effect: Whoever has the backup and the master key, or the transit
+    key's use, reads nothing. A changed or cut backup is found.
+  - Do: Make a key pair for each custodian on another machine with `backup
+    keygen`, set `[backup]`, and rehearse a restore before you rely on it.
+  - Limit: With every private seal key lost, the backups are lost.
+  - Docs: [Seal backups to a
+    custodian](https://vcon-server.com/docs/sealed-backups/)
+- **`backup verify` checks a sealed backup without a private key, and
+  `restore` opens one.**
+  - Effect: `restore` writes the directory only when every check passed, and
+    says what was proven and what was not checked. `--rehearse` writes
+    nothing.
+  - Docs: [Sealed backups](https://vcon-server.com/docs/command-line/)
+- **`check --restored <dir>` checks a restored data directory.**
+  - Effect: Only the root key comes from the configuration, so a live bucket
+    or database cannot stand in for the backup.
+  - Docs: [Rehearse a
+    restore](https://vcon-server.com/docs/sealed-backups/)
+- **The format of a sealed backup is written down for other programs.**
+  - Effect: On-disk format `sealed-backup`, version 1, with test vectors and
+    a second reader in Python.
+  - Docs: [The sealed backup
+    format](https://vcon-server.com/docs/sealed-backup-format/)
 
 ## [0.6.6] - 2026-12-24
 

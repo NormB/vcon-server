@@ -310,8 +310,10 @@ pub(crate) fn flags(text: &str) -> Vec<String> {
     out
 }
 
-/// Every command of the binary that has no subcommands of its own, as its
-/// words after `vcon-server`, found by walking `--help`.
+/// Every command of the binary that does something by itself, as its words
+/// after `vcon-server`, found by walking `--help`: each with no subcommands
+/// of its own, and each that takes an argument beside them (`backup
+/// <target>`, beside `backup verify`).
 pub(crate) fn leaves(
     path: Vec<String>,
     cache: &mut HashMap<Vec<String>, Help>,
@@ -321,13 +323,14 @@ pub(crate) fn leaves(
     if subcommands.is_empty() {
         return vec![path];
     }
-    subcommands
+    let itself = (!h.arguments.is_empty()).then(|| path.clone());
+    itself
         .into_iter()
-        .flat_map(|sub| {
+        .chain(subcommands.into_iter().flat_map(|sub| {
             let mut next = path.clone();
             next.push(sub.clone());
             leaves(next, cache)
-        })
+        }))
         .collect()
 }
 

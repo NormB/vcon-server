@@ -32,12 +32,17 @@ Who the server defends against:
   the right to decrypt with the service's key;
 - with [S3 storage](@/docs/s3-storage.md), someone who reads the bucket or
   holds the server's S3 key;
+- with [sealed backups](@/docs/sealed-backups.md) (since 0.7.0), someone who
+  obtains a backup and the master key or the transit key together, someone
+  who takes over the server after the backup was made, and someone who
+  changes, cuts or replaces a backup;
 - crafted input: a malformed vCon, an oversized or deeply nested body, or a
   hostile request.
 
 Out of scope: an attacker who holds both the data and the master key at the
 same time, or a copy of the data and the right to decrypt with the transit
-key that wraps its root, or who controls the host while the server runs. The table in
+key that wraps its root (a sealed backup is no such copy without a
+custodian's key), or who controls the host while the server runs. The table in
 [What each theft gives](@/docs/security.md#what-each-theft-gives) says what
 each stolen part gives.
 
@@ -50,6 +55,8 @@ each stolen part gives.
 | Operator key to vCons | nothing | an operator key holds `admin`, `metrics` or `inventory`, one of them, and can never reach a vCon |
 | Server to disk | sealed bodies, wrapped keys, catalogs | AES-256-GCM bound to tenant, uuid and version; SQLCipher catalogs; the master key is never stored by the server |
 | Server to a backup | what is on the disk: sealed bodies, wrapped keys, catalogs, and with a transit key `registry.key`, the root key as the service wrapped it | the same sealing; directories of mode 0700 and files of mode 0600; never the master key file. A backup with the right to decrypt opens, so the two are kept in [different hands](@/docs/openbao-transit.md#who-may-open-a-backup) |
+| Server to a [sealed backup](@/docs/security.md#sealed-backups) (since 0.7.0) | one encrypted stream; in clear, its ids, number, claimed time, recipients and the name of the root key it needs | a key for each backup, wrapped with ML-KEM-1024 and ECDH P-384 for each custodian; AES-256-GCM chunks bound to their number and to the last one; ML-DSA-87 over the header and over a statement of every byte. The server keeps no key that opens it |
+| Custodian to operator, in a restore | a data directory still encrypted under the master key | no command takes the seal key and the master key together; `check --restored` takes only the root key from the configuration |
 | Server to the transit engine of OpenBao or Vault (since 0.6.2) | the root key and each tenant's key-encryption key, to be wrapped or unwrapped; no vCon, no uuid and no tenant key | TLS, with the certificate checked against `ca_file` or the system's authorities; a token whose policy allows encryption and decryption with one key |
 | Server to an S3 bucket | sealed bodies only, named by random ids; no key and no uuid | TLS, with the certificate checked against the system's authorities or `storage.s3.ca_file`; the same AES-256-GCM sealing; a claim that keeps each bucket prefix to one data directory |
 | Server to a [PostgreSQL catalog](@/docs/postgres-catalog.md) (preview) | catalog rows: sealed columns and HMACs of uuids; times, holds, counts and random ids in the clear, and each audit record's time, actor, action, version and status | TLS, with the certificate checked against `catalog.postgres.ca_file` or the system's authorities; with a password, SCRAM-SHA-256 with channel binding only; row-level security that gives a transaction only the rows of the tenant it names in `vcon.tenant` |
@@ -127,9 +134,9 @@ each stolen part gives.
   is read by, each checked to fail on a planted fault
   ([Development](@/docs/development.md#proofs) says what each covers and
   what it does not).
-- Thirteen fuzz targets, over the vCon reader, the request and query parsers,
-  the configuration, tokens, ids, retention, the sealed format and a fleet's
-  inventory, in CI and in
+- Fourteen fuzz targets, over the vCon reader, the request and query
+  parsers, the configuration, tokens, ids, retention, a fleet's inventory,
+  the sealed format and sealed backups, in CI and in
   ClusterFuzzLite
   ([`fuzz/fuzz_targets`](https://github.com/NormB/vcon-server/tree/main/fuzz/fuzz_targets)).
 - CodeQL's security queries and clippy with warnings as errors, on every

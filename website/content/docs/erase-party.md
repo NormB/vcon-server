@@ -115,6 +115,7 @@ sudo -u vcon vcon-server backup "$BEFORE" --config $CONFIG | jq -c '{tries}'
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"tries":1}
 ```
 
@@ -365,6 +366,7 @@ sudo -u vcon vcon-server rekey master --new-master "$NEW_MASTER" --config $CONFI
 ```
 
 ```text
+vcon-server: warning: no journal of sealed backups was read: <why, and what to look for>
 {"master_key_id":"<new master key id>","next":"point master_key in the configuration at the new key file, start the server, then destroy every copy of the old master key"}
 ```
 

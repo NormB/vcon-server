@@ -97,6 +97,8 @@ pub struct Config {
     pub key_wrap: KeyWrapSettings,
     /// The `[audit]` table: the audit checkpoint job and the anchor file.
     pub audit: AuditSettings,
+    /// The `[backup]` table: whom backups are sealed to and what signs them.
+    pub backup: BackupSettings,
     /// The `[signatures]` table: the keys whose signatures count, and
     /// whether a signed vCon needs one.
     pub signatures: SignatureSettings,
@@ -202,6 +204,126 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
     Ok(SignatureSettings {
         trusted_keys: raw.trusted_keys,
         require,
+    })
+}
+
+impl Config {
+    /// This configuration for the restored data directory `dir`: only what
+    /// opens it is kept, the root key. Its objects are read from its own
+    /// files and its catalogs are its own, whatever storage the file names:
+    /// a live bucket must never stand in for a backup.
+    #[must_use]
+    pub fn for_restored(self, dir: PathBuf) -> Config {
+        Config {
+            data_dir: dir,
+            storage: Storage::default(),
+            catalog: CatalogStore::default(),
+            audit: AuditSettings::default(),
+            ..self
+        }
+    }
+}
+
+/// The most recipients one backup is sealed to.
+pub const SEAL_TO_MOST: usize = 16;
+
+/// A public key backups are sealed to (`backup.recipients`): its file, and
+/// the id that file must have, so that another key put in its place is
+/// refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    /// The public key's file.
+    pub file: PathBuf,
+    /// The key's id, as `backup keygen` prints it.
+    pub id: crate::seal::Hex<48>,
+}
+
+/// The `[backup]` table: the public keys a backup is sealed to
+/// (`backup.recipients`), whether one is enough
+/// (`backup.single_recipient`), the key that signs it
+/// (`backup.signing_key`), and whether a backup that is not sealed is
+/// refused (`backup.require_sealed`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackupSettings {
+    /// The public seal keys; none unless configured.
+    pub recipients: Vec<Recipient>,
+    /// Whether one recipient is enough, whose lost key loses every backup;
+    /// false unless configured.
+    pub single_recipient: bool,
+    /// The file of the private signing key, outside the data directory;
+    /// none unless configured.
+    pub signing_key: Option<PathBuf>,
+    /// Whether `backup` refuses to write a plain copy; false unless
+    /// configured.
+    pub require_sealed: bool,
+}
+
+/// The `[backup]` table, checked. The signing key is outside `data_dir`,
+/// whose copies would otherwise carry the key that proves them.
+fn backup(raw: RawBackup, data_dir: &Path) -> Result<BackupSettings, ConfigError> {
+    let single_recipient = raw.single_recipient.unwrap_or(false);
+    let mut recipients: Vec<Recipient> = Vec::new();
+    for RawRecipient { file, id } in raw.recipients.unwrap_or_default() {
+        if !file.is_absolute() {
+            return Err(ConfigError(
+                "backup.recipients: each file must be an absolute path".to_owned(),
+            ));
+        }
+        let id = crate::seal::Hex::parse(&id).ok_or_else(|| {
+            ConfigError(format!(
+                "backup.recipients: the id of {} is not 96 lower-case hex digits, as `backup \
+                 keygen` prints it",
+                file.display()
+            ))
+        })?;
+        if recipients.iter().any(|r| r.id == id) {
+            return Err(ConfigError(format!(
+                "backup.recipients names the key {id} twice"
+            )));
+        }
+        recipients.push(Recipient { file, id });
+    }
+    if recipients.len() > SEAL_TO_MOST {
+        return Err(ConfigError(format!(
+            "backup.recipients names {} keys: a backup is sealed to {SEAL_TO_MOST} at most",
+            recipients.len()
+        )));
+    }
+    if recipients.len() == 1 && !single_recipient {
+        return Err(ConfigError(
+            "backup.recipients names one key: if it is lost, every backup is lost. Add a second \
+             custodian's key, or set backup.single_recipient = true"
+                .to_owned(),
+        ));
+    }
+    match &raw.signing_key {
+        None if !recipients.is_empty() => {
+            return Err(ConfigError(
+                "backup.recipients needs backup.signing_key: a sealed backup is signed; make the \
+                 key with `vcon-server backup keygen --signing`"
+                    .to_owned(),
+            ));
+        }
+        Some(file) if !file.is_absolute() => {
+            return Err(ConfigError(
+                "backup.signing_key must be an absolute path".to_owned(),
+            ));
+        }
+        Some(file) if lexical(file).starts_with(lexical(data_dir)) => {
+            return Err(ConfigError(
+                "backup.signing_key is inside data_dir: every copy of the data directory would \
+                 hold the key that signs backups; keep it outside"
+                    .to_owned(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(BackupSettings {
+        recipients,
+        single_recipient,
+        signing_key: raw.signing_key,
+        require_sealed: raw.require_sealed.unwrap_or(false),
     })
 }
 
@@ -672,6 +794,7 @@ pub const SERVER_KEYS: &[&str] = &[
     "keys",
     "key_wrap",
     "audit",
+    "backup",
     "signatures",
     "url_fetch",
     "decryption",
@@ -767,6 +890,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let key_wrap = key_wrap(raw.key_wrap)?;
     let master_key = master_key(raw.master_key, &key_wrap, &catalog)?;
     let audit = audit(raw.audit, &raw.data_dir)?;
+    let backup = backup(raw.backup, &raw.data_dir)?;
     let signatures = signatures(raw.signatures)?;
     let url_fetch = url_fetch(raw.url_fetch)?;
     if let Some(dir) = &raw.decryption.key_dir
@@ -821,6 +945,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         keys_expiry_warning_days: expiry_warning_days(raw.keys.expiry_warning_days)?,
         key_wrap,
         audit,
+        backup,
         signatures,
         url_fetch,
         decryption_key_dir: raw.decryption.key_dir,
@@ -1881,6 +2006,8 @@ struct Raw {
     #[serde(default)]
     audit: RawAudit,
     #[serde(default)]
+    backup: RawBackup,
+    #[serde(default)]
     signatures: RawSignatures,
     #[serde(default)]
     url_fetch: RawUrlFetch,
@@ -1939,6 +2066,24 @@ struct RawRecordingLaw {
 struct RawSignatures {
     trusted_keys: Option<PathBuf>,
     require: Option<bool>,
+}
+
+/// The `[backup]` table as written.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawBackup {
+    recipients: Option<Vec<RawRecipient>>,
+    single_recipient: Option<bool>,
+    signing_key: Option<PathBuf>,
+    require_sealed: Option<bool>,
+}
+
+/// One key of `backup.recipients` as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRecipient {
+    file: PathBuf,
+    id: String,
 }
 
 /// The `[audit]` table as written.
@@ -2294,6 +2439,12 @@ close_after = 900
 [audit.anchor]
 file = "/var/log/vcon-server/anchor.log"
 
+[backup]
+recipients = [{ file = "/etc/vcon-server/custodian-a.pub", id = "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a" }]
+single_recipient = true
+signing_key = "/etc/vcon-server/backup-signing.key"
+require_sealed = true
+
 [signatures]
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
 require = true
@@ -2568,6 +2719,15 @@ lock_timeout = 20
                     checkpoint_interval: Duration::from_secs(300),
                     close_after: Duration::from_secs(900),
                     anchor: Some("/var/log/vcon-server/anchor.log".into()),
+                },
+                backup: BackupSettings {
+                    recipients: vec![Recipient {
+                        file: "/etc/vcon-server/custodian-a.pub".into(),
+                        id: crate::seal::Hex([10; 48]),
+                    }],
+                    single_recipient: true,
+                    signing_key: Some("/etc/vcon-server/backup-signing.key".into()),
+                    require_sealed: true,
                 },
                 signatures: SignatureSettings {
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
@@ -3419,6 +3579,128 @@ lock_timeout = 20
                 1,
                 "one at a time"
             );
+        }
+    }
+
+    /// `[backup]`: whom backups are sealed to, what signs them, and whether
+    /// a plain one is refused.
+    mod backup {
+        use super::*;
+
+        fn with(table: &str) -> Result<Config, ConfigError> {
+            parse(&format!("{LEAST}\n[backup]\n{table}"))
+        }
+
+        #[test]
+        fn without_the_table_nothing_is_sealed_and_a_plain_backup_is_allowed() {
+            let config = parse(LEAST).expect("parses");
+            assert_eq!(config.backup, BackupSettings::default(), "the defaults");
+            assert!(!config.backup.require_sealed, "a plain backup is allowed");
+        }
+
+        #[test]
+        fn sealing_may_be_required_with_the_keys_named_on_the_command_line() {
+            let config = with("require_sealed = true\n").expect("parses");
+            assert!(config.backup.require_sealed, "as written");
+        }
+
+        /// `backup.recipients` with a key for each of `ids`, each byte of
+        /// its id the number.
+        fn recipients(ids: impl Iterator<Item = u8>) -> String {
+            let keys: Vec<String> = ids
+                .map(|n| {
+                    let id = format!("{n:02x}").repeat(48);
+                    format!("{{ file = \"/k/{n}.pub\", id = \"{id}\" }}")
+                })
+                .collect();
+            format!("recipients = [{}]\n", keys.join(", "))
+        }
+
+        const SIGNED: &str = "signing_key = \"/s.key\"\n";
+
+        #[test]
+        fn recipients_without_a_signing_key_are_refused() {
+            let error = with(&recipients(1..3)).expect_err("no signing key");
+            assert!(
+                error
+                    .0
+                    .starts_with("backup.recipients needs backup.signing_key"),
+                "{error}"
+            );
+        }
+
+        /// One lost key must not lose every backup unless that was chosen.
+        #[test]
+        fn one_recipient_is_refused_unless_it_is_said_to_be_enough() {
+            let one = recipients(1..2) + SIGNED;
+            let error = with(&one).expect_err("one key");
+            assert!(error.0.contains("every backup is lost"), "{error}");
+            let config = with(&(one + "single_recipient = true\n")).expect("parses");
+            assert_eq!(config.backup.recipients.len(), 1, "as chosen");
+        }
+
+        #[test]
+        fn the_same_recipient_twice_is_not_two() {
+            let twice = recipients([5, 5].into_iter()) + SIGNED;
+            let error = with(&twice).expect_err("one key, named twice");
+            assert!(error.0.contains("twice"), "{error}");
+        }
+
+        #[test]
+        fn a_recipient_without_a_whole_id_is_refused() {
+            for id in ["", "0a", &"0A".repeat(48), &"0a".repeat(49)] {
+                let error = with(&format!(
+                    "recipients = [{{ file = \"/a.pub\", id = \"{id}\" }}]\n{SIGNED}"
+                ))
+                .expect_err("not an id");
+                assert!(error.0.contains("the id of /a.pub"), "{id}: {error}");
+            }
+            assert!(
+                with(&format!("recipients = [{{ file = \"/a.pub\" }}]\n{SIGNED}")).is_err(),
+                "no id at all"
+            );
+        }
+
+        #[test]
+        fn a_signing_key_inside_the_data_directory_is_refused() {
+            for file in [
+                "/var/lib/vcon-server/s.key",
+                "/var/lib/other/../vcon-server/s.key",
+            ] {
+                let error = with(&format!("signing_key = \"{file}\"\n")).expect_err("inside");
+                assert!(
+                    error.0.starts_with("backup.signing_key is inside data_dir"),
+                    "{file}: {error}"
+                );
+            }
+        }
+
+        #[test]
+        fn relative_paths_are_refused() {
+            let error = with("signing_key = \"s.key\"\n").expect_err("relative");
+            assert_eq!(
+                error.0, "backup.signing_key must be an absolute path",
+                "the key is named"
+            );
+            let relative = recipients(1..3).replace("/k/2.pub", "2.pub") + SIGNED;
+            let error = with(&relative).expect_err("relative");
+            assert_eq!(
+                error.0, "backup.recipients: each file must be an absolute path",
+                "the key is named"
+            );
+        }
+
+        #[test]
+        fn sixteen_recipients_are_the_most() {
+            assert_eq!(SEAL_TO_MOST, 16, "the format's bound");
+            assert!(with(&(recipients(0..16) + SIGNED)).is_ok(), "sixteen");
+            let error = with(&(recipients(0..17) + SIGNED)).expect_err("seventeen");
+            assert!(error.0.contains("names 17 keys"), "{error}");
+        }
+
+        #[test]
+        fn an_unknown_key_is_refused() {
+            assert!(with("sealed = true\n").is_err(), "[backup]");
         }
     }
 
@@ -4968,6 +5250,22 @@ key = "/etc/vcon-server/key.pem"
             ),
             ("audit.anchor.file", full.audit.anchor != least.audit.anchor),
             (
+                "backup.recipients",
+                full.backup.recipients != least.backup.recipients,
+            ),
+            (
+                "backup.single_recipient",
+                full.backup.single_recipient != least.backup.single_recipient,
+            ),
+            (
+                "backup.signing_key",
+                full.backup.signing_key != least.backup.signing_key,
+            ),
+            (
+                "backup.require_sealed",
+                full.backup.require_sealed != least.backup.require_sealed,
+            ),
+            (
                 "signatures.trusted_keys",
                 full.signatures.trusted_keys != least.signatures.trusted_keys,
             ),
@@ -5962,7 +6260,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 116, "{all:?}");
+            assert_eq!(all.len(), 120, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6090,6 +6388,18 @@ key = "/etc/vcon-server/key.pem"
                     assert_eq!(defaults.audit.anchor, None, "the page says none");
                     "none".to_owned()
                 }
+                "backup.recipients" => {
+                    assert!(defaults.backup.recipients.is_empty(), "the page says none");
+                    "none".to_owned()
+                }
+                "backup.single_recipient" => {
+                    format!("`{}`", defaults.backup.single_recipient)
+                }
+                "backup.signing_key" => {
+                    assert_eq!(defaults.backup.signing_key, None, "the page says none");
+                    "none".to_owned()
+                }
+                "backup.require_sealed" => format!("`{}`", defaults.backup.require_sealed),
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
@@ -7019,7 +7329,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 116, "FULL sets 116 keys: {keys:?}");
+            assert_eq!(keys.len(), 120, "FULL sets 120 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

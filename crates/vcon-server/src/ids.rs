@@ -122,7 +122,7 @@ fn random<const N: usize>(stream: Stream) -> [u8; N] {
 }
 
 /// Reads exactly 2N lowercase hex digits.
-fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+pub(crate) fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let digits = text.as_bytes();
     if digits.len() != 2 * N {
         return None;

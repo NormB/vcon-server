@@ -81,6 +81,7 @@ CI_ONLY = {
     "scripts/api_fuzz.py run": "runs the pinned schemathesis against a live server for each key; the hook runs scripts/test_api_fuzz.py, which tests every rule and the hooks",
     "scripts/jose_interop.py run": "needs the Python packages of scripts/jose-requirements.txt and a build of the vcon crate's jose_interop example; the hook runs scripts/test_jose_interop.py, which tests its rules",
     "scripts/conformance_jose.py run": "needs the Python packages of scripts/jose-requirements.txt; CI's job that runs it installs them for jose_interop.py",
+    "scripts/read_sealed_backup.py": "needs the packages of scripts/jose-requirements.txt; the hook runs its tests that need none",
     "scripts/docs_test.py run": "runs a how-to scenario in a container, against a built server",
     "scripts/upgrade_matrix.py run": "runs each pinned release and a release build in containers, on PostgreSQL and RustFS for two of its catalogs (about a minute a release here on 2026-12-17); the hook runs scripts/test_upgrade_matrix.py and tests/upgrade_matrix.rs holds the recorded matrix",
     "scripts/upgrade_matrix.py compare": "compares the result `run` measured in the same job with the recorded matrix; the hook runs its tests, scripts/test_upgrade_matrix.py",

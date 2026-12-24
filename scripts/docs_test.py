@@ -423,6 +423,10 @@ HOWTO = (
     "tenant-limits.md",
     "post-quantum-tls.md",
     "cnsa2-tls.md",
+    # After rotate-keys.md, whose rotation would otherwise stop for the
+    # backup this page makes, and after backup-and-restore.md, whose plain
+    # backup this page's configuration refuses.
+    "sealed-backups.md",
     "upgrading.md",
     "uninstall.md",
 )

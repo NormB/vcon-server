@@ -15,6 +15,26 @@
       "required": "no",
       "type": "integer"
     },
+    "backup.recipients": {
+      "default": "none",
+      "required": "no",
+      "type": "array of table"
+    },
+    "backup.require_sealed": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
+    "backup.signing_key": {
+      "default": "none",
+      "required": "no",
+      "type": "string"
+    },
+    "backup.single_recipient": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
     "catalog.backend": {
       "default": "`local`",
       "required": "no",

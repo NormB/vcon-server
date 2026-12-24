@@ -599,11 +599,23 @@ tenant's catalog. A copy that does not open is removed, and `backup` exits
 It leaves out on purpose: `lock` and `lock.commands`, which the server and
 the commands make; `storage.claim`, so that a restored copy never takes the
 bucket from the running server; `instance.id`, which a server makes again;
-the `-wal` and `-shm` files, whose content is in the copied catalogs; and
-the files of a `rekey master` or `catalog move` that stopped part way
+the `-wal` and `-shm` files, whose content is in the copied catalogs;
+`backup-scratch`, where a sealed backup prepares its copies of the catalogs
+(from 0.7.0); and the files of a `rekey master` or `catalog move` that stopped part way
 (`registry.key.next`, `server.sqlite.rekey`, `storage.claim.moving`,
 `storage.claim.moved`). Any other file in the data directory is named in
 `not_copied`.
+
+### Seal a backup
+
+A plain backup opens for whoever has it and the master key, or the right to
+use the transit key. Since 0.7.0 `backup` can seal it to one or more
+custodians, whose private keys are never on the server, and sign it, so that
+a change, a missing part or an older backup in place of a newer one is
+found: [seal backups to a custodian](@/docs/sealed-backups.md). A plain
+backup prints a warning; `backup.require_sealed = true` refuses it. From 1.0
+on, a plain backup is refused unless `require_sealed = false` is written
+([announced](@/docs/stability.md#changes-announced)).
 
 ### Or copy it with the server stopped
 

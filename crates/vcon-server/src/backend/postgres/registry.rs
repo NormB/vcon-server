@@ -1755,6 +1755,23 @@ impl RegistryTx for PgRegistryTx<'_> {
         rows.iter().map(|row| col(row, 0)).collect()
     }
 
+    fn newest_with_target(
+        &mut self,
+        action: Action,
+        status: u16,
+    ) -> Result<Option<i64>, TenantError> {
+        let status = i64::from(status);
+        let rows = self
+            .0
+            .query(
+                "SELECT max(seq) FROM vcon.admin_audit
+                 WHERE action = $1 AND status = $2 AND target IS NOT NULL",
+                &[(&action.as_str(), Type::TEXT), (&status, Type::INT8)],
+            )
+            .map_err(io)?;
+        rows.first().map_or(Ok(None), |row| col(row, 0))
+    }
+
     fn record(&mut self, entry: &Entry, now: OffsetDateTime) -> Result<(), AuditError> {
         self.0.record(entry, now)
     }

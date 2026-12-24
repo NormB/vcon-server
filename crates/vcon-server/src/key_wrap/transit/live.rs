@@ -361,6 +361,7 @@ fn to(kind: &str) -> Command {
     Command::RekeyMaster {
         new_master: None,
         to_backend: Some(kind.to_owned()),
+        acknowledge_backups: false,
     }
 }
 
@@ -419,6 +420,7 @@ fn rekey_master_moves_the_data_to_each_service_and_back_to_a_file() {
             .run(Command::RekeyMaster {
                 new_master: Some(new.clone()),
                 to_backend: Some("file".to_owned()),
+                acknowledge_backups: false,
             })
             .expect("moved back");
         assert_eq!(out[0]["backend"], "file", "{service:?}: to a file");
@@ -431,6 +433,7 @@ fn rekey_master_moves_the_data_to_each_service_and_back_to_a_file() {
             d.run(Command::RekeyMaster {
                 new_master: Some(new.clone()),
                 to_backend: Some("file".to_owned()),
+                acknowledge_backups: false,
             })
             .expect("again")[0]["moved"],
             false,

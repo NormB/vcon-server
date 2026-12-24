@@ -18,7 +18,7 @@ Durations are whole seconds and sizes are bytes; each must be more than zero.
 Every file that holds a secret is held to one rule: `master_key`, `tls.key`,
 `storage.s3.secret_access_key_file`, `export.s3.secret_access_key_file`,
 `catalog.postgres.password_file` and `catalog.postgres.client_key_file`,
-each file of `decryption.key_dir`, `key_wrap.openbao-transit.token_file` and
+`backup.signing_key`, each file of `decryption.key_dir`, `key_wrap.openbao-transit.token_file` and
 `key_wrap.vault-transit.token_file`, the key file `rekey master --new-master`
 names, the MCP stdio configuration's `key_file`, and the `key_file` of each
 server in the hosts file of `fleet inventory`. Since 0.6.5 so is
@@ -88,6 +88,10 @@ allowed a group to write them. To check a host before an upgrade, see
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
 | `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
+| `backup.recipients` | The public keys every backup is sealed to, 16 at most, each as `{ file = "<absolute path>", id = "<96 hex digits>" }`: only the holder of one of their private keys can open a backup. The id is the one `backup keygen` printed, and a file with another key is refused. Needs `backup.signing_key` | none |
+| `backup.single_recipient` | Whether one recipient is enough. With one, a lost private key loses every backup | `false` |
+| `backup.signing_key` | The file of the private key that signs sealed backups, outside `data_dir`. An absolute path; a path inside `data_dir` is refused | none |
+| `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed. From 1.0 on, a plain copy is refused unless `false` is written here ([announced](@/docs/stability.md#changes-announced)) | `false` |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
 | `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
 | `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |

@@ -16,6 +16,7 @@
 - [Add a second tenant](https://vcon-server.com/docs/second-tenant/): a tenant made over the admin API, its key, its data kept apart, its retention period, its removal
 - [Revoke and rotate keys](https://vcon-server.com/docs/rotate-keys/): revoke an API key, replace one without a gap, rotate a tenant key and the master key
 - [Back up and restore](https://vcon-server.com/docs/backup-and-restore/): the master key and the data directory, a restore, and what the restore brings back
+- [Seal backups to a custodian](https://vcon-server.com/docs/sealed-backups/): from 0.7.0, backups that the server cannot open, checked without a private key, and a restore rehearsed by two people
 - [Keep the root key in OpenBao or Vault](https://vcon-server.com/docs/openbao-transit/): since 0.6.2, the root key in the transit engine of OpenBao or HashiCorp Vault, the move and the way back
 - [Upgrade](https://vcon-server.com/docs/upgrading/): a new binary over a running server, the data checked with it, the way back, and the steps for each release
 - [Run it in a container](https://vcon-server.com/docs/container/): an image built from a checked release, volumes, the memory-lock limit, Docker and Docker Compose
@@ -70,6 +71,7 @@
 - [Configuration](https://vcon-server.com/docs/configuration/): every key of the configuration file and its default
 - [The vcon library](https://vcon-server.com/docs/library/): reading, checking and writing vCons in Rust with the vcon crate
 - [On-disk formats](https://vcon-server.com/docs/on-disk-format/): every on-disk format and its version, what each release wrote, and the data of each release the tests open
+- [The sealed backup format](https://vcon-server.com/docs/sealed-backup-format/): from 0.7.0, every byte of a sealed backup, for another program that reads or writes one
 - [Stability](https://vcon-server.com/docs/stability/): what a release keeps compatible, which changes break a client, and how to compare the HTTP API, the command line, the configuration file, the MCP tools, the environment variables, the on-disk formats and the audit records of two releases, and the check CI runs on each pull request
 - [Conformance vectors](https://vcon-server.com/docs/conformance/): vCons valid and invalid under the vCon core draft, each citing its section, for any implementation to run, and how vcon-server answers each
 - [Glossary](https://vcon-server.com/docs/glossary/): the words these pages use with a meaning of their own, such as the two kinds of tenant key, operator, scope and the three kinds of version

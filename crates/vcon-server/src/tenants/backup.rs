@@ -67,6 +67,8 @@ pub const LEFT_OUT: &[&str] = &[
     "storage.claim.moving",
     "storage.claim.moving.tmp",
     "storage.claim.moved",
+    // The catalogs a sealed backup is being made of, removed at its end.
+    "backup-scratch",
     // The id of the running server, which its next start makes again.
     "instance.id",
 ];
@@ -241,7 +243,7 @@ impl Tenants {
     /// together. The root is the blob this registry was opened with, not
     /// the file as it is now: the root server.sqlite was read under is the
     /// one the copy is under, whatever has become of the file.
-    fn copy_registry(&self, to: &Path) -> Result<Vec<TenantId>, BackupError> {
+    pub(super) fn copy_registry(&self, to: &Path) -> Result<Vec<TenantId>, BackupError> {
         for file in ["server.sqlite", "server.sqlite-wal", "server.sqlite-shm"] {
             remove_if_there(&to.join(file)).map_err(|_| BackupError::Io)?;
         }
@@ -264,7 +266,7 @@ impl Tenants {
     /// catalog under the key its row in the copy holds. One tenant is open
     /// at a time, so the keys in memory stay few. Answers the key that
     /// opened it.
-    fn opens(&self, to: &Path, listed: &[TenantId]) -> Result<OpensWith, BackupError> {
+    pub(super) fn opens(&self, to: &Path, listed: &[TenantId]) -> Result<OpensWith, BackupError> {
         let fails = |what: &str, why: &dyn std::error::Error| {
             BackupError::DoesNotOpen(format!("{what}: {}", with_causes(why)))
         };
@@ -337,7 +339,7 @@ impl Tenants {
     }
 
     /// Whether server.sqlite, as it is now, lists the tenant.
-    fn listed(&self, id: TenantId) -> Result<bool, BackupError> {
+    pub(super) fn listed(&self, id: TenantId) -> Result<bool, BackupError> {
         let mut tx = self.registry.snapshot().map_err(|_| BackupError::Io)?;
         Ok(tx.tenant(id).map_err(|_| BackupError::Io)?.is_some())
     }

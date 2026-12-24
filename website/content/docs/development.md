@@ -63,6 +63,7 @@ crates/
         ├── key_wrap.rs    the backend that holds the root key and wraps tenant keys
         ├── catalog.rs     SQLCipher catalogs
         ├── formats.rs     every on-disk format and its version
+        ├── seal.rs        sealed backups: the stream, its records, the keys, the journal
         ├── audit.rs       the audit log
         ├── retention.rs   calendar retention periods
         ├── search.rs      what a text search matches, its bounds and its gate
@@ -389,6 +390,7 @@ to one thing the server reads from outside:
 | `config` | any text as the configuration file |
 | `query` | any text as a query string, as `GET /vcons` reads it (names, percent decoding, limit, cursor, time bounds) and as the audit routes read it |
 | `sealed` | any bytes as a sealed vCon or a wrapped key read from disk; none may open |
+| `sealed_backup` | since 0.7.0: any bytes as a sealed backup, as the records inside one, as its statement and manifest, and as a receipt and the key files; a path the records name never leaves the directory |
 | `fleet_inventory` | since 0.6.2: any bytes as a server's answer to `GET /admin/inventory`, as `vcon-server fleet inventory` reads it; no text it keeps holds a control character or passes 256 bytes |
 | `http_request` | any request to the API, served in-process: token, path, media type, `Content-Length`, `If-Match`, the body and inflation limits, every handler; no answer is 500 or more, and a body over a limit is answered 413 |
 

@@ -56,6 +56,7 @@ mod rekey_root_tests;
 mod role_cap;
 #[cfg(test)]
 mod schema_refusal_tests;
+mod sealing;
 mod sessions;
 #[cfg(test)]
 mod statement_tests;
@@ -75,6 +76,7 @@ pub use rekey::rekey_master;
 #[cfg(all(test, feature = "backend-tests"))]
 pub(crate) use rekey::rekey_root_stopping;
 pub(crate) use rekey::{MasterStep, Moved, rekey_root};
+pub use sealing::SealError;
 pub use sessions::{Proof, SessionError, SessionInfo, Started};
 pub use tenant_admin::MemberInfo;
 #[cfg(test)]

@@ -804,19 +804,27 @@ pub fn copy_under(path: &Path, old: &Key, new: &Key) -> Result<PathBuf, CatalogE
     Ok(target)
 }
 
+/// Refuses a catalog that is not whole in its one file: a last close empties
+/// the WAL, and says nothing when it cannot, on a full disk for one. The
+/// changes in it would then be missing from the file taken alone.
+pub(crate) fn settled(path: &Path) -> Result<(), CatalogError> {
+    match std::fs::metadata(sibling(path, "-wal")) {
+        Ok(wal) if wal.len() > 0 => Err(CatalogError::Io(std::io::Error::other(
+            "a catalog's WAL was not emptied",
+        ))),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CatalogError::Io(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Makes `copy` the catalog at `path`: it is synced, renamed over `path`,
 /// and the directory synced. Every connection to either file must be
 /// closed. Their WAL files must be empty, as a last close leaves them; one
 /// still holding frames would sit beside the wrong file, so it is refused.
 pub fn replace(path: &Path, copy: &Path) -> Result<(), CatalogError> {
     for file in [path, copy] {
-        let wal = sibling(file, "-wal");
-        if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) {
-            return Err(CatalogError::Io(std::io::Error::other(
-                "a catalog's WAL was not emptied",
-            )));
-        }
-        remove_if_there(&wal)?;
+        settled(file)?;
+        remove_if_there(&sibling(file, "-wal"))?;
         remove_if_there(&sibling(file, "-shm"))?;
     }
     let io = CatalogError::Io;
