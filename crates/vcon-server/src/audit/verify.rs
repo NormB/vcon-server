@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::chain::{Frontier, Hash, LegacyDigest, Log, Record, leaf_hash};
-use super::checkpoint::{Payload, SignatureScheme, verify_signature};
+use super::checkpoint::{Payload, SignatureScheme, key_id, verify_signature};
 
 /// A record of the chain with its place, seq and stored leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +70,9 @@ pub enum BreakKind {
     Prev,
     /// A checkpoint's signature does not verify.
     Signature,
-    /// A checkpoint is signed by a key not published or not trusted, or by
-    /// one published before the key of the checkpoint before it.
+    /// A checkpoint is signed by a key not published or not trusted, by one
+    /// listed under an id not its own, or by one published before the key of
+    /// the checkpoint before it.
     UntrustedKey,
     /// A checkpoint is of another log.
     WrongLog,
@@ -490,6 +491,11 @@ impl<'a> Verifier<'a> {
             .enumerate()
             .find(|(_, k)| k.key_id == p.key_id)
             .ok_or(BreakKind::UntrustedKey)?;
+        // The report names the key by its id, so the id must be the key's own:
+        // a list could give the id of the real key to another one.
+        if key_id(&key.public) != key.key_id {
+            return Err(BreakKind::UntrustedKey);
+        }
         if place < self.signer {
             return Err(BreakKind::UntrustedKey);
         }
@@ -504,8 +510,11 @@ impl<'a> Verifier<'a> {
             return Err(BreakKind::Signature);
         }
         let scheme = SignatureScheme::of_public(&key.public).ok_or(BreakKind::Signature)?;
-        let key_id = key.key_id;
-        Ok((place, SignedBy { key_id, scheme }))
+        let signed_by = SignedBy {
+            key_id: key.key_id,
+            scheme,
+        };
+        Ok((place, signed_by))
     }
 
     /// Whether the checkpoint's legacy fields are those of the records

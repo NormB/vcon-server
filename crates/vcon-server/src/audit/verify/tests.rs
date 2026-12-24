@@ -690,6 +690,30 @@ fn a_later_checkpoint_by_the_key_before_breaks() {
     assert_eq!(report.verified_to, 8, "what the new key signed holds");
 }
 
+/// Whoever can change an export and its key list signs the log again with a
+/// key of their own, listed under the id of the real one, which an auditor
+/// compares.
+#[test]
+fn another_key_under_the_id_of_the_real_one_breaks() {
+    let entries = chain(&reads(8));
+    let real = Signer::from_seed(SignatureScheme::MlDsa65, &[7; 32]);
+    let other = Signer::from_seed(SignatureScheme::MlDsa65, &[8; 32]);
+    let mut again = checkpoints(&entries, &[8], &other, NO_LEGACY);
+    again[0].payload.key_id = real.key_id();
+    again[0].signature = other.sign(&again[0].payload);
+    let listed = [Key {
+        key_id: real.key_id(),
+        public: other.public_key().to_vec(),
+    }];
+    let report = verify(&input(&entries, &again, &listed));
+    assert_eq!(
+        broken(&report),
+        Some((BreakKind::UntrustedKey, 8)),
+        "the id is not that key's"
+    );
+    assert_eq!(report.signed_by, None, "and the report does not name it");
+}
+
 /// Signed again from the start by the old key, the log is whole by its own
 /// keys: the report says which key vouches for it.
 #[test]

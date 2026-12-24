@@ -335,7 +335,7 @@ exit 1
 | `root` | a checkpoint's root is not the root of the records it covers: a record was changed with its leaf made again |
 | `prev` | a checkpoint does not name the checkpoint before it: a checkpoint was removed |
 | `signature` | a checkpoint's signature does not verify |
-| `untrusted-key` | a checkpoint is signed by a key the log did not publish, one `--trusted-key` does not name, or one older than the key that signed the checkpoint before it |
+| `untrusted-key` | a checkpoint is signed by a key the log did not publish, one `--trusted-key` does not name, one older than the key that signed the checkpoint before it, or one whose `key_id` is not its own |
 | `wrong-log` | a checkpoint is of another log |
 | `truncated` | a checkpoint covers records the log no longer holds |
 | `witness-ahead` | a kept copy covers records the log no longer holds |
