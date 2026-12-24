@@ -66,7 +66,8 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 - It connects with `https` only, and offers the post-quantum key exchange
   X25519MLKEM768 first. The profile `cnsa2` takes ML-KEM-1024 and ML-DSA-87
-  alone. They are the two TLS profiles of the server.
+  alone, and `approved` leaves out what no NIST standard approves. They are the
+  three TLS profiles of the server.
 - It trusts the authorities of the system (`SSL_CERT_FILE` and `SSL_CERT_DIR`
   name others), or only those in the file you give.
 - It follows no redirect, uses no proxy, and limits the time and the size of

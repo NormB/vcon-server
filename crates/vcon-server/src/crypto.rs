@@ -18,6 +18,7 @@
 //! Sha256::new() -> Sha256;
 //! Sha256::update(&mut self, part: &[u8]);
 //! Sha256::finish(self) -> [u8; 32];
+//! fn sha256(bytes: &[u8]) -> [u8; 32];
 //! fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32];
 //! fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]);
 //! fn random(out: &mut [u8]);
@@ -67,7 +68,7 @@ mod backend;
 mod backend;
 
 pub(crate) use backend::{
-    Ed25519Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, tls, verify,
+    Ed25519Key, Sha256, hkdf_sha256, hmac_sha256, open, random, same, seal, sha256, tls, verify,
 };
 
 // libcrypto, which SQLCipher links in every build; openssl-sys binds neither
@@ -155,13 +156,6 @@ pub(crate) enum PublicKey<'a> {
     Es384(&'a [u8]),
     /// Ed25519: the 32 bytes of the key.
     Ed25519(&'a [u8]),
-}
-
-/// The SHA-256 of `bytes`.
-pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(bytes);
-    hash.finish()
 }
 
 /// `N` random bytes.

@@ -21,7 +21,7 @@ or build described here runs its cryptography in a validated module.
 A build has exactly one library for its own cryptography, chosen when it is
 compiled. A build with both, or with none, stops with an error.
 
-| | `aws-lc`, the default | `openssl`, from release 0.6.7 |
+| What differs | `aws-lc`, the default | `openssl`, from release 0.6.7 |
 |---|---|---|
 | Library | AWS-LC, compiled in | OpenSSL 3.5 or later, the system's |
 | Release binaries and `cargo install` | yes | no: [build it yourself](#build-it-on-openssl) |
@@ -78,6 +78,9 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | S3 request signatures | HMAC with SHA-256 | FIPS 198-1 | A | the Rust crates `sha2` and `hmac` |
 | MCP session ids; the nonce of the PostgreSQL login | ChaCha20 as a random generator | none | **N**; it makes no key | the Rust crate `rand` |
 | S3 checksums; a version 8 uuid | CRC, MD5, SHA-1 | | – | Rust crates |
+
+`vcon-client` is a program of its own, always on AWS-LC: it has the three TLS
+profiles, and hashes its journal with the Rust crate `sha2`.
 
 The two rows of TLS marked **N** leave with
 `tls.profile = "approved"`, from release 0.6.7, which

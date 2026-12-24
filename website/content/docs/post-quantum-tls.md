@@ -225,7 +225,7 @@ stays, since that hybrid is approved for its ML-KEM half. From release
 becomes the default in a release after 0.6.7. Until then nothing changes
 unless you set it.
 
-| | `hybrid`, the default today | `approved`, the coming default |
+| Offered | `hybrid`, the default today | `approved`, the coming default |
 |---|---|---|
 | Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, secp256r1, secp384r1 |
 | Cipher suites | AES-GCM and ChaCha20-Poly1305 | AES-GCM |

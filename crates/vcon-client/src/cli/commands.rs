@@ -84,7 +84,8 @@ struct Connection {
     /// the system
     #[arg(long, global = true, value_name = "PEM")]
     ca: Option<PathBuf>,
-    /// hybrid (X25519MLKEM768 first) or cnsa2 (ML-KEM-1024 and ML-DSA-87
+    /// hybrid (X25519MLKEM768 first), approved (that without X25519 alone
+    /// and ChaCha20-Poly1305) or cnsa2 (ML-KEM-1024 and ML-DSA-87
     /// only)
     #[arg(long, global = true, value_name = "PROFILE")]
     tls_profile: Option<String>,

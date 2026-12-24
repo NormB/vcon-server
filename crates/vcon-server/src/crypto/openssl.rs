@@ -85,7 +85,7 @@ fn sound<T>(what: &str, result: Result<T, ErrorStack>) -> T {
     result.unwrap_or_else(|e| panic!("OpenSSL has no working {what}: {e}"))
 }
 
-fn sha256() -> &'static MdRef {
+fn sha256_md() -> &'static MdRef {
     // Fetched once: an audit log makes very many hashes of a few bytes.
     static SHA256: LazyLock<Md> = LazyLock::new(|| {
         set_up();
@@ -109,7 +109,7 @@ impl Sha256 {
         Self(sound(
             "SHA-256",
             MdCtx::new().and_then(|mut context| {
-                context.digest_init(sha256())?;
+                context.digest_init(sha256_md())?;
                 Ok(context)
             }),
         ))
@@ -126,11 +126,18 @@ impl Sha256 {
     }
 }
 
+/// OpenSSL has no hash without a context of its own to allocate.
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(bytes);
+    hash.finish()
+}
+
 pub(crate) fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32] {
     let mac = || {
         let key = PKey::hmac(key)?;
         let mut context = MdCtx::new()?;
-        context.digest_sign_init(Some(sha256()), &key)?;
+        context.digest_sign_init(Some(sha256_md()), &key)?;
         let mut out = [0; 32];
         context.digest_sign(value, Some(&mut out))?;
         Ok(out)
@@ -143,7 +150,7 @@ pub(crate) fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) 
     sound(
         "HKDF",
         openssl::kdf::hkdf(
-            sha256(),
+            sha256_md(),
             ikm,
             // No salt is a hash's length of zeros (RFC 5869, section 2.2).
             Some(if salt.is_empty() { &[0; 32] } else { salt }),
@@ -324,11 +331,11 @@ pub(crate) fn verify(key: PublicKey<'_>, message: &[u8], signature: &[u8]) -> bo
                 PKey::from_rsa(Rsa::from_public_components(n, e)?)
             };
             let key = key().map_err(|_: ErrorStack| ()).ok();
-            key.map(|key| (key, Some(sha256()), Cow::Borrowed(signature)))
+            key.map(|key| (key, Some(sha256_md()), Cow::Borrowed(signature)))
         }
         PublicKey::Es256(raw) => point(P256_SPKI, raw, 65)
             .zip(ecdsa_der(signature, 32))
-            .map(|(key, der)| (key, Some(sha256()), Cow::Owned(der))),
+            .map(|(key, der)| (key, Some(sha256_md()), Cow::Owned(der))),
         PublicKey::Es384(raw) => point(P384_SPKI, raw, 97)
             .zip(ecdsa_der(signature, 48))
             .map(|(key, der)| (key, Some(sha384()), Cow::Owned(der))),

@@ -39,7 +39,7 @@
 // CodeQL does, would take that for a file it cannot read.
 const _: () = assert!(
     !cfg!(all(feature = "aws-lc", feature = "openssl")),
-    "vcon uses one cryptographic library: the features aws-lc and openssl are both on"
+    "vcon uses one cryptographic library: the cargo features aws-lc and openssl are both on"
 );
 
 #[cfg(feature = "aws-lc")]

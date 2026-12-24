@@ -73,7 +73,7 @@ tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
 # The tests, the unit tests of the TLS profiles too, need a real server. By
 # path only, so it is left out of what is published, where they do not build.
-vcon-server = { path = "../vcon-server", default-features = false }
+vcon-server = { path = "../vcon-server", default-features = false, features = ["aws-lc"] }
 
 [lints]
 workspace = true

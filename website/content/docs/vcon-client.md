@@ -81,7 +81,9 @@ uncertain.
 Leave `ca` out to trust the authorities of the system. For a server
 whose certificate the system does not trust, `ca` names the file of its
 certificate authority, such as the `ca.pem` of getting started.
-`tls_profile = "cnsa2"` connects to a server with the
+`tls_profile = "approved"` leaves out the two algorithms no NIST standard
+approves ([the coming default](@/docs/post-quantum-tls.md#the-coming-default)),
+and `tls_profile = "cnsa2"` connects to a server with the
 [CNSA 2.0 profile](@/docs/cnsa2-tls.md).
 
 Each setting is an option too, which wins over the file: `--url`,
