@@ -74,7 +74,7 @@ class Images(unittest.TestCase):
 
     def test_each_pg_image_is_pinned_by_digest(self):
         for catalog, image in um.PG_IMAGES.items():
-            self.assertRegex(image, r"^postgres@sha256:[0-9a-f]{64}$", catalog)
+            self.assertRegex(image, r"^public\.ecr\.aws/docker/library/postgres@sha256:[0-9a-f]{64}$", catalog)
 
     def test_an_unknown_catalog_has_no_images(self):
         with self.assertRaises(um.MatrixError, msg="no such catalog"):

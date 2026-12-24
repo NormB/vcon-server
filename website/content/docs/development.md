@@ -155,7 +155,7 @@ keys:
 ```sh
 docker run -d --rm --name vcon-rustfs -p 127.0.0.1:9000:9000 \
   -e RUSTFS_ACCESS_KEY=vcontest -e RUSTFS_SECRET_KEY=vcon-local-only-secret \
-  rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+  ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
 export VCON_TEST_S3_ENDPOINT=http://127.0.0.1:9000
 export VCON_TEST_S3_ACCESS_KEY=vcontest VCON_TEST_S3_SECRET_KEY=vcon-local-only-secret
 scripts/nextest.sh run -p vcon-server --features backend-tests --lib backend::
@@ -181,7 +181,7 @@ in a bucket. As with S3, the tests fail, never skip, when the servers are
 not there. With the RustFS above still running:
 
 ```sh
-image=postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
+image=public.ecr.aws/docker/library/postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
 scripts/pg-test-server.sh start "$image" "$PWD/target/pg-test"
 set -a; . target/pg-test/env; set +a
 scripts/nextest.sh run -p vcon-server --features postgres,backend-tests --lib backend::postgres::
