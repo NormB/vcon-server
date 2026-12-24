@@ -7,7 +7,7 @@ use rmcp::model::JsonObject;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Hints, Outcome, Running, Server, Spec, arguments, budget, opened, tool};
+use super::{Hints, Outcome, Running, Server, Spec, arguments, budget, fence, opened, tool};
 use crate::access::{Caller, Scope};
 use crate::api::{self, Problem};
 use crate::audit::{Action, AuditQuery};
@@ -21,7 +21,10 @@ pub(super) fn specs() -> Vec<Spec> {
             "Returns records of the key's tenant's audit log after the sequence number \
              after (0, the default, is the start), oldest first, at most limit of them \
              (1 to 10000, default 1000), within max_bytes: each record as audit export \
-             writes it, and next_cursor, the seq of the last record returned.",
+             writes it, but for a signer's kid and alg, which stand between \
+             untrusted-vcon-data markers; truncated, whether more records follow; \
+             next_cursor, the seq of the last record returned; and the after that was read \
+             from.",
             Hints {
                 read_only: true,
                 ..Hints::NONE
@@ -53,17 +56,29 @@ fn read<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
             .map_err(|_| Outcome::Refused(Problem::BadQuery))?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Audit).await?;
-        let lines = api::blocking(move || at.store.audit_page(&at.who, &query))
+        let one_more = more(query);
+        let lines = api::blocking(move || at.store.audit_page(&at.who, &one_more))
             .await
             .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        records(lines, room)
+        records(lines, &query, room)
     })
 }
 
-/// A page of an audit log, the JSON lines Store or Tenants gave: the
-/// records, cut from the end to fit `room`, and the seq of the last one.
-pub(super) fn records(lines: Vec<u8>, room: usize) -> Result<Value, Outcome> {
-    let records: Vec<Value> = String::from_utf8(lines)
+/// `query` with room for one record more, which says whether the log goes on.
+pub(super) fn more(query: AuditQuery) -> AuditQuery {
+    AuditQuery {
+        limit: query.limit + 1,
+        ..query
+    }
+}
+
+/// A page of an audit log, the JSON lines Store or Tenants gave for [`more`]
+/// of `query`: the records `query` asks for, cut from the end to fit `room`,
+/// the seq of the last one, and whether the log goes on after it. What a
+/// producer wrote into a record, the `kid` and `alg` of a signature, is
+/// fenced.
+pub(super) fn records(lines: Vec<u8>, query: &AuditQuery, room: usize) -> Result<Value, Outcome> {
+    let mut records: Vec<Value> = String::from_utf8(lines)
         .ok()
         .and_then(|text| {
             text.lines()
@@ -71,13 +86,25 @@ pub(super) fn records(lines: Vec<u8>, room: usize) -> Result<Value, Outcome> {
                 .collect::<Option<Vec<Value>>>()
         })
         .ok_or(Outcome::Answered(Problem::Store(StoreError::Damaged)))?;
+    for record in &mut records {
+        for member in ["kid", "alg"] {
+            if let Some(value) = record.pointer_mut(&format!("/signer/{member}"))
+                && let Some(text) = value.as_str()
+            {
+                *value = fence::fence_field(text).into();
+            }
+        }
+    }
     let page = |n: usize| {
         json!({
+            "after": query.after,
             "records": records[..n],
             "truncated": n < records.len(),
             "next_cursor": n.checked_sub(1).map(|last| records[last]["seq"].to_string()),
+            "provenance": fence::PROVENANCE,
         })
     };
-    let n = budget::rows_that_fit(records.len(), |n| budget::size(&page(n)) <= room);
+    let asked = records.len().min(query.limit as usize);
+    let n = budget::rows_that_fit(asked, |n| budget::size(&page(n)) <= room);
     Ok(page(n))
 }

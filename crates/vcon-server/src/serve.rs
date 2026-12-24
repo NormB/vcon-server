@@ -1704,6 +1704,7 @@ mod tests {
                 calls_per_second: 3,
                 concurrent: 4,
                 response_bytes: 5,
+                write_tools: crate::mcp::WriteTools::ALL,
             },
             search: crate::search::Settings {
                 enabled: true,

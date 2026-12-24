@@ -507,6 +507,9 @@ impl fmt::Display for CommandError {
                 TenantError::BadName => {
                     "a tenant name is 1 to 128 characters, with no control characters and no space at either end"
                 }
+                TenantError::BadLabel => {
+                    "a key's label is 1 to 128 characters, with no control characters and no space at either end"
+                }
                 TenantError::HoldsVcons => "the tenant holds vCons; add --force to remove them too",
                 TenantError::UnderHold => {
                     "a vCon of the tenant is under a legal hold; only --override-holds removes it"
@@ -3920,6 +3923,7 @@ mod tests {
                 TenantError::NotFound => "no tenant",
                 TenantError::NameTaken => "another tenant has this name",
                 TenantError::BadName => "a tenant name is",
+                TenantError::BadLabel => "a key's label is",
                 TenantError::HoldsVcons => "--force",
                 TenantError::UnderHold => "--override-holds",
                 TenantError::LimitReached => "rekey master",
@@ -4649,6 +4653,7 @@ mod tests {
             TenantError::NotFound,
             TenantError::NameTaken,
             TenantError::BadName,
+            TenantError::BadLabel,
             TenantError::HoldsVcons,
             TenantError::UnderHold,
             TenantError::LimitReached,

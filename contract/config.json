@@ -385,6 +385,11 @@
       "required": "no",
       "type": "integer"
     },
+    "mcp.write_tools": {
+      "default": "none",
+      "required": "no",
+      "type": "array of string"
+    },
     "operator.listen": {
       "default": null,
       "required": "with its table",

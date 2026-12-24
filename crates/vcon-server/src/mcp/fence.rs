@@ -21,16 +21,22 @@ const ESCAPED: [char; 16] = [
     '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{2028}', '\u{2029}',
 ];
 
+/// Whether `c` is DEL or one of the C1 controls, U+0080 to U+009F, which JSON
+/// lets a string hold raw and a terminal may act on.
+fn late_control(c: char) -> bool {
+    matches!(c, '\u{7f}'..='\u{9f}')
+}
+
 /// JSON text with each escaped character (a fence bracket, a bidirectional
-/// control, a line or paragraph separator) written as its JSON escape
-/// `\uXXXX`. A stored vCon is one JSON object, so these can stand only
+/// control, a line or paragraph separator, DEL or a C1 control) written as
+/// its JSON escape `\uXXXX`. A stored vCon is one JSON object, so these can stand only
 /// inside its strings, where the escape means the same character: every
 /// value parses back unchanged.
 #[must_use]
 pub fn escape_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if ESCAPED.contains(&c) {
+        if ESCAPED.contains(&c) || late_control(c) {
             out.push_str(&format!("\\u{:04x}", u32::from(c)));
         } else {
             out.push(c);
@@ -72,11 +78,13 @@ mod tests {
         texts.push(format!("{CLOSE} then {OPEN}"));
         texts.push("plain \"quoted\" \\ \n \u{e9} \u{1f600}".to_owned());
         texts.push(ESCAPED.iter().collect());
+        texts.push("\u{7f}\u{80}\u{9b}31m\u{9f}\u{a0}".to_owned());
         for text in texts {
             let value = json!({"subject": text, "list": [text, {"k": text}]});
             let raw = serde_json::to_string(&value).expect("JSON");
             let escaped = escape_json(&raw);
             assert!(!escaped.contains(ESCAPED), "{escaped}");
+            assert!(!escaped.contains(late_control), "{escaped:?}");
             let back: Value = serde_json::from_str(&escaped).expect("still JSON");
             assert_eq!(back, value, "{text:?}");
             let fenced = fence(&escaped);

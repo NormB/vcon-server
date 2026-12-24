@@ -18,6 +18,9 @@ The tools the server lists are the ones the key's scopes allow;
 [MCP](@/docs/mcp.md) gives every tool and the scope it needs. The key this
 page makes holds only `read`, so its tool list has the two tools that read
 vCons (three when the server has search on, with `vcon_search`).
+From 0.7.0 a tool that writes is listed only when the server's configuration
+names it, whatever the key holds: see
+[tools that write](@/docs/mcp.md#tools-that-write).
 
 CI runs every command on this page against a live server, after
 [getting started](@/docs/getting-started.md), and checks each answer.

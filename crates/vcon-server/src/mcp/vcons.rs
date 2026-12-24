@@ -40,7 +40,8 @@ pub(super) fn specs() -> Vec<Spec> {
                  current version id, first stored time and current version's time, at most \
                  limit of them (1 to 1000, default 100), stored between since and until \
                  (RFC 3339), after cursor, within max_bytes, with next_cursor when more \
-                 follow.",
+                 follow, and looked, the limit, since and until that were applied (null for \
+                 no bound). A deleted vCon is not listed.",
                 read,
             ),
             action: Action::List,
@@ -72,6 +73,9 @@ pub(super) fn specs() -> Vec<Spec> {
                  check found (check: verified or unverified).",
                 Hints {
                     idempotent: true,
+                    // With url_fetch on, the server fetches the files the
+                    // vCon refers to.
+                    open_world: true,
                     ..Hints::NONE
                 },
             ),
@@ -84,8 +88,13 @@ pub(super) fn specs() -> Vec<Spec> {
                 "Replaces the current version of the vCon with this uuid in the key's \
                  tenant, which version must name, with the JSON text given, and returns the \
                  uuid, the new version id and any warnings and signature, as vcon_store gives \
-                 them. The replaced version is kept for legal reads.",
-                Hints::NONE,
+                 them. The replaced version is kept for legal reads until its retention \
+                 period, counted from when it was stored, ends.",
+                Hints {
+                    destructive: true,
+                    open_world: true,
+                    ..Hints::NONE
+                },
             ),
             action: Action::Replace,
             run: replace,
@@ -431,6 +440,11 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
             args.until.as_deref(),
         )
         .map_err(|_| Outcome::Refused(Problem::BadQuery))?;
+        let looked = json!({
+            "limit": args.limit.unwrap_or(ListQuery::DEFAULT_LIMIT.into()),
+            "since": args.since,
+            "until": args.until,
+        });
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Read).await?;
         let listing = api::blocking(move || at.store.list(&at.who, &query))
@@ -447,6 +461,7 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
                 (listing.next, false)
             };
             json!({
+                "looked": looked,
                 "vcons": rows[..kept],
                 "truncated": truncated,
                 "next_cursor": next.map(|c| c.to_string()),

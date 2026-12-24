@@ -59,7 +59,7 @@
             ]
           },
           "label": {
-            "description": "Who holds the key.",
+            "description": "Who holds the key: 1 to 128 characters, no control character, no white\nspace at either end.",
             "type": "string"
           },
           "no_expiry": {
@@ -278,7 +278,7 @@
         "type": "object"
       },
       "hints": {
-        "destructive": false,
+        "destructive": true,
         "idempotent": true,
         "open_world": false,
         "read_only": false
@@ -421,7 +421,7 @@
         "type": "object"
       },
       "hints": {
-        "destructive": false,
+        "destructive": true,
         "idempotent": true,
         "open_world": false,
         "read_only": false
@@ -652,9 +652,9 @@
         "type": "object"
       },
       "hints": {
-        "destructive": false,
+        "destructive": true,
         "idempotent": false,
-        "open_world": false,
+        "open_world": true,
         "read_only": false
       },
       "scope": "write"
@@ -765,7 +765,7 @@
       "hints": {
         "destructive": false,
         "idempotent": true,
-        "open_world": false,
+        "open_world": true,
         "read_only": false
       },
       "scope": "write"

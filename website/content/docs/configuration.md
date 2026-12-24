@@ -127,6 +127,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `mcp.calls_per_second` | MCP tool calls one key may make in each one-second window | `100` |
 | `mcp.concurrent` | MCP tool calls running at once on the server | `100` |
 | `mcp.response_bytes` | Largest MCP tool result, in bytes; a longer list or vCon comes in pages; with search on, at least `580`, one `vcon_search` answer with one hit | `1048576` (1 MiB) |
+| `mcp.write_tools` | From 0.7.0, the MCP tools that change something and are served: any of `vcon_store`, `vcon_replace`, `vcon_delete`, `legal_hold`, `legal_release`, `legal_restore`, `admin_tenant_create`, `admin_tenant_retention`, `admin_tenant_remove`, `admin_key_create` and `admin_key_revoke`; see [tools that write](@/docs/mcp.md#tools-that-write) | none |
 | `search.enabled` | Whether `POST /vcons/search` is served and the MCP tool `vcon_search` listed (see [search vCon text](@/docs/search-text.md)). Off, the route answers 404 | `false` |
 | `search.max_window_days` | Longest window one search may name, in days, from 1 to 366 | `31` |
 | `search.max_scan` | Most vCons one search call scans, from 1 to 10000 | `1000` |

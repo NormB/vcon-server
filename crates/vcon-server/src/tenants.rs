@@ -108,6 +108,8 @@ pub enum TenantError {
     NameTaken,
     /// The name breaks the naming rule (`good_name`).
     BadName,
+    /// A new key's label breaks the same rule.
+    BadLabel,
     /// `Removal::Empty` was asked of a tenant that keeps versions.
     HoldsVcons,
     /// `Removal::Force` was asked of a tenant with a uuid under a legal
@@ -1791,11 +1793,14 @@ impl Tenants {
     }
 }
 
-/// A tenant's name is a label for people: 1 to 128 characters, none of
-/// them a control character, and no white space at either end, so two
-/// names that look alike are alike.
+/// The most characters of a tenant's name and of a key's label.
+pub(crate) const NAME_MAX: usize = 128;
+
+/// A tenant's name and a key's label are for people: 1 to 128 characters,
+/// none of them a control character, and no white space at either end, so two
+/// that look alike are alike.
 fn good_name(name: &str) -> bool {
-    (1..=128).contains(&name.chars().count())
+    (1..=NAME_MAX).contains(&name.chars().count())
         && !name.chars().any(char::is_control)
         && name.trim() == name
 }

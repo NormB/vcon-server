@@ -15,6 +15,25 @@ All notable changes to this project are recorded here. The format follows
   - Do: Give a service on another machine a certificate, then set its
     `https://` address and `ca_file`.
   - Docs: [Plain HTTP](https://vcon-server.com/docs/configuration/)
+- **Breaking: a server serves the MCP tools that write only when
+  `mcp.write_tools` names them.**
+  - Was: All 11 were served to every key whose scopes allow them.
+  - Do: Name the tools your agents use, such as
+    `write_tools = ["vcon_store"]`, in the `[mcp]` table.
+  - Effect: Another one is not listed, and a call to it is answered
+    `unknown-tool`.
+  - Limit: The tools that read, and the HTTP API, do not change.
+  - Docs: [Tools that write](https://vcon-server.com/docs/mcp/)
+- **Breaking: the hints of five MCP tools say what the tools can do.**
+  - Effect: `vcon_replace`, `legal_release` and `admin_tenant_retention` are
+    destructive; `vcon_store` and `vcon_replace` may reach another service.
+  - Limit: The scope each needs does not change.
+  - Docs: [Tools](https://vcon-server.com/docs/mcp/)
+- **Breaking: a new key's label is 1 to 128 characters.**
+  - Effect: A longer one, an empty one, and one with a control character or a
+    space at either end is refused with 422 `invalid-body`.
+  - Limit: Keys that exist keep their labels.
+  - Docs: [HTTP API](https://vcon-server.com/docs/http-api/)
 - **The catalogs move to schema version 18, a PostgreSQL database to schema
   version 23.**
   - Effect: `vcon-server migrate`, or the first start, makes the tables of the
@@ -97,6 +116,24 @@ All notable changes to this project are recorded here. The format follows
   - Limit: Its own version is 0.1.0, and its interface may change. It sends
     nothing, verifies no signature and does not write the SIP `Call-ID`.
   - Docs: [libvcon for C](https://vcon-server.com/docs/libvcon/)
+
+### Fixed
+
+- **The MCP audit tools say when a page ends before the log does.**
+  - Was: `truncated` was false when `limit` cut the page.
+  - Effect: The answer also gives the `after` it was read from.
+  - Docs: [Audit tool](https://vcon-server.com/docs/mcp/)
+- **`vcon_list` says which bounds it applied.**
+  - Effect: The member `looked` holds the limit, `since` and `until`, so an
+    empty answer is not read as "there are none".
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
+
+### Security
+
+- **The MCP audit tools mark what a signer wrote into a record.**
+  - Was: A signature's `kid` and `alg` reached the model unmarked.
+  - Effect: U+007F to U+009F are escaped inside the markers too.
+  - Docs: [MCP](https://vcon-server.com/docs/mcp/)
 
 ## [0.6.6] - 2026-12-24
 

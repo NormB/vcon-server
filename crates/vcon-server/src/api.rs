@@ -2791,6 +2791,7 @@ impl Problem {
                     StatusCode::CONFLICT
                 }
                 TenantError::BadName
+                | TenantError::BadLabel
                 | TenantError::BadScopes
                 | TenantError::BadExpiry
                 | TenantError::BadSetting(_)
@@ -2970,7 +2971,8 @@ impl Problem {
             Problem::MethodNotAllowed => {
                 ("method-not-allowed", "The route does not take the method")
             }
-            Problem::InvalidBody | Problem::Tenant(TenantError::BadName) => {
+            Problem::InvalidBody
+            | Problem::Tenant(TenantError::BadName | TenantError::BadLabel) => {
                 ("invalid-body", "The body is not one this route takes")
             }
             Problem::Tenant(error) => match error {
@@ -3003,6 +3005,7 @@ impl Problem {
                 ),
                 TenantError::Closing => ("unavailable", "The service cannot answer now"),
                 TenantError::BadName
+                | TenantError::BadLabel
                 | TenantError::WrongKey
                 | TenantError::NoFileBackup
                 | TenantError::UnknownSchema(_)
@@ -4144,6 +4147,7 @@ pub(crate) mod tests {
             (TenantError::NotFound, 404, "unknown-tenant"),
             (TenantError::NameTaken, 409, "name-taken"),
             (TenantError::BadName, 422, "invalid-body"),
+            (TenantError::BadLabel, 422, "invalid-body"),
             (TenantError::HoldsVcons, 409, "holds-vcons"),
             (TenantError::UnderHold, 409, "under-hold"),
             (TenantError::LimitReached, 503, "master-key-limit"),
@@ -8240,6 +8244,7 @@ mod site_pages {
             TenantError::NotFound,
             TenantError::NameTaken,
             TenantError::BadName,
+            TenantError::BadLabel,
             TenantError::HoldsVcons,
             TenantError::UnderHold,
             TenantError::LimitReached,
@@ -8261,6 +8266,7 @@ mod site_pages {
                 TenantError::NotFound
                 | TenantError::NameTaken
                 | TenantError::BadName
+                | TenantError::BadLabel
                 | TenantError::HoldsVcons
                 | TenantError::UnderHold
                 | TenantError::LimitReached

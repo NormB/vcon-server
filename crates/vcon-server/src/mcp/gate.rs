@@ -18,10 +18,11 @@ use crate::api::Problem;
 use crate::ids::KeyId;
 
 /// The scope a tool needs, from its name's area and its hints: `vcon_`
-/// tools need read when read-only, delete when destructive, else write;
-/// `legal_` tools legal; `audit_` tools audit; `admin_` tools admin. None,
-/// which refuses every call, for a tool that does not state both hints,
-/// states both true, or has no known area.
+/// tools need read when read-only, delete when destructive, else write, and
+/// `vcon_replace`, which is destructive, write, as its route does; `legal_`
+/// tools legal; `audit_` tools audit; `admin_` tools admin. None, which
+/// refuses every call, for a tool that does not state both hints, states
+/// both true, or has no known area.
 #[must_use]
 pub fn scope(name: &str, hints: Option<&ToolAnnotations>) -> Option<Scope> {
     let hints = hints?;
@@ -31,6 +32,7 @@ pub fn scope(name: &str, hints: Option<&ToolAnnotations>) -> Option<Scope> {
     }
     match name.split_once('_')?.0 {
         "vcon" if read_only => Some(Scope::Read),
+        "vcon" if name == "vcon_replace" => Some(Scope::Write),
         "vcon" if destructive => Some(Scope::Delete),
         "vcon" => Some(Scope::Write),
         "legal" => Some(Scope::Legal),
@@ -133,6 +135,7 @@ mod tests {
             ("vcon_get", t, f, Some(Scope::Read)),
             ("vcon_delete", f, t, Some(Scope::Delete)),
             ("vcon_store", f, f, Some(Scope::Write)),
+            ("vcon_replace", f, t, Some(Scope::Write)),
             ("legal_get", t, f, Some(Scope::Legal)),
             ("legal_restore", f, f, Some(Scope::Legal)),
             ("legal_hold", f, t, Some(Scope::Legal)),

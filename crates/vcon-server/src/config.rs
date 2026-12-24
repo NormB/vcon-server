@@ -1385,6 +1385,14 @@ fn mcp_limits(raw: &RawMcp) -> Result<crate::mcp::Limits, ConfigError> {
             Some(value) => usize::try_from(positive("mcp.response_bytes", value)?)
                 .map_err(|_| ConfigError("mcp.response_bytes is too large".to_owned()))?,
         },
+        write_tools: crate::mcp::WriteTools::named(raw.write_tools.as_deref().unwrap_or_default())
+            .map_err(|name| {
+                ConfigError(format!(
+                    "mcp.write_tools: {name:?} is not a tool that writes: one of {}; a tool \
+                     that only reads needs no entry",
+                    crate::mcp::WRITE_TOOLS.join(", ")
+                ))
+            })?,
     })
 }
 
@@ -2294,6 +2302,7 @@ struct RawMcp {
     calls_per_second: Option<u64>,
     concurrent: Option<u64>,
     response_bytes: Option<u64>,
+    write_tools: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2554,6 +2563,7 @@ vcons = 10000000
 calls_per_second = 20
 concurrent = 8
 response_bytes = 262144
+write_tools = ["vcon_store", "legal_hold"]
 
 [search]
 enabled = true
@@ -2654,6 +2664,11 @@ lock_timeout = 20
                     calls_per_second: 20,
                     concurrent: 8,
                     response_bytes: 262_144,
+                    write_tools: crate::mcp::WriteTools::named(&[
+                        "vcon_store".to_owned(),
+                        "legal_hold".to_owned(),
+                    ])
+                    .expect("two tools that write"),
                 },
                 search: crate::search::Settings {
                     enabled: true,
@@ -5027,6 +5042,22 @@ key = "/etc/vcon-server/key.pem"
         );
     }
 
+    /// A name that is no tool that writes stops the start: a tool a typing
+    /// error leaves off, or one that needs no entry.
+    #[test]
+    fn a_write_tool_that_is_none_is_refused_by_name() {
+        for name in ["vcon_stroe", "vcon_get", "", "VCON_STORE"] {
+            let text = format!("{LEAST}\n[mcp]\nwrite_tools = [\"vcon_store\", \"{name}\"]\n");
+            let ConfigError(refused) = parse(&text).expect_err(name);
+            assert!(
+                refused.starts_with(&format!(
+                    "mcp.write_tools: \"{name}\" is not a tool that writes: one of "
+                )) && refused.contains("vcon_store"),
+                "{name}: {refused}"
+            );
+        }
+    }
+
     /// A key left out of a table that is present takes its default; the
     /// others keep their written values.
     #[test]
@@ -5228,6 +5259,10 @@ key = "/etc/vcon-server/key.pem"
         assert_ne!(
             full.mcp.response_bytes, least.mcp.response_bytes,
             "FULL writes mcp.response_bytes as a value other than its default"
+        );
+        assert_ne!(
+            full.mcp.write_tools, least.mcp.write_tools,
+            "FULL writes mcp.write_tools as a value other than its default"
         );
         assert_ne!(
             full.rates, least.rates,
@@ -6397,7 +6432,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 122, "{all:?}");
+            assert_eq!(all.len(), 123, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6547,6 +6582,14 @@ key = "/etc/vcon-server/key.pem"
                 "mcp.calls_per_second" => format!("`{}`", defaults.mcp.calls_per_second),
                 "mcp.concurrent" => format!("`{}`", defaults.mcp.concurrent),
                 "mcp.response_bytes" => format!("`{}`", defaults.mcp.response_bytes),
+                "mcp.write_tools" => {
+                    assert_eq!(
+                        defaults.mcp.write_tools,
+                        crate::mcp::WriteTools::NONE,
+                        "the page says none"
+                    );
+                    "none".to_owned()
+                }
                 "search.enabled" => format!("`{}`", defaults.search.enabled),
                 "search.max_window_days" => {
                     format!("`{}`", defaults.search.max_window.as_secs() / 86_400)
@@ -7473,7 +7516,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 122, "FULL sets 122 keys: {keys:?}");
+            assert_eq!(keys.len(), 123, "FULL sets 123 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

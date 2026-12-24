@@ -77,8 +77,10 @@ pub(super) fn specs() -> Vec<Spec> {
             tool: tool::<UuidArgs>(
                 "legal_release",
                 "Releases the legal hold on the vCon with this uuid in the key's tenant, and \
-                 returns the uuid and held: false.",
+                 returns the uuid and held: false. A version past its retention period is \
+                 then erased at the next purge.",
                 Hints {
+                    destructive: true,
                     idempotent: true,
                     ..Hints::NONE
                 },
