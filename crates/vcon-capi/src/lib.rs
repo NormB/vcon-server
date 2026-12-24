@@ -64,8 +64,10 @@ pub struct vcon_str {
 
 /// Bytes the library allocated in the heap of this process, with no NUL at
 /// the end. Give them back with vcon_free, never with free(), and in the
-/// process that got them: the pointer must not go into shared memory. A
-/// function that is given one overwrites it and does not free what it held.
+/// process that got them: the pointer must not go into shared memory. Do not
+/// change data or len: vcon_free needs both as they were given. To send the
+/// bytes in parts, keep an offset of your own. A function that is given one
+/// overwrites it and does not free what it held.
 #[repr(C)]
 #[derive(Debug)]
 #[allow(non_camel_case_types, reason = "the name of the C type")]
@@ -108,7 +110,7 @@ pub struct vcon_check_opts {
     pub size: usize,
     /// VCON_ALLOW_* flags; one that is unknown is VCON_USAGE.
     pub allow: u32,
-    /// The most bytes that inflating a gzipped body may give; 0 is 16 MiB.
+    /// The most bytes that inflating a gzipped body may give; 0 is 64 MiB.
     pub max_inflated: u64,
     /// The media type the body came with; optional.
     pub content_type: vcon_str,

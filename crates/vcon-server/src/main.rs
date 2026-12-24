@@ -997,6 +997,14 @@ fn run() -> ExitCode {
             vcon_server::stderr::line(&format!("vcon-server: warning: {warning}"));
         }
     }
+    if let commands::Command::RekeyMaster {
+        to_backend: Some(kind),
+        ..
+    } = &command
+        && let Some(warning) = vcon_server::plain_http::rekey_warning(&config, kind)
+    {
+        vcon_server::stderr::line(&format!("vcon-server: warning: {warning}"));
+    }
     let config = match restored {
         Some(dir) => config.for_restored(dir),
         None => config,

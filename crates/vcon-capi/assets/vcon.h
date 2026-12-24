@@ -79,7 +79,7 @@ typedef struct {
    */
   uint32_t allow;
   /**
-   * The most bytes that inflating a gzipped body may give; 0 is 16 MiB.
+   * The most bytes that inflating a gzipped body may give; 0 is 64 MiB.
    */
   uint64_t max_inflated;
   /**
@@ -99,8 +99,10 @@ typedef struct {
 /**
  * Bytes the library allocated in the heap of this process, with no NUL at
  * the end. Give them back with vcon_free, never with free(), and in the
- * process that got them: the pointer must not go into shared memory. A
- * function that is given one overwrites it and does not free what it held.
+ * process that got them: the pointer must not go into shared memory. Do not
+ * change data or len: vcon_free needs both as they were given. To send the
+ * bytes in parts, keep an offset of your own. A function that is given one
+ * overwrites it and does not free what it held.
  */
 typedef struct {
   /**

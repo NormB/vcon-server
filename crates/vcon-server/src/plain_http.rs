@@ -19,7 +19,8 @@ use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 
-use crate::config::{Config, ObjectStore};
+use crate::config::{Config, ObjectStore, TransitSettings};
+use crate::key_wrap::blob::BackendKind;
 
 /// What `allow_http` accepts, as each refusal says it.
 pub(crate) const THIS_MACHINE: &str = "allow_http accepts only this machine: an address in \
@@ -146,6 +147,23 @@ pub fn export_warnings(config: &Config) -> Vec<String> {
     })
 }
 
+/// The warning for the key backend that `rekey master --to-backend` names,
+/// which gets the root key: the command prints it before it sends anything.
+#[must_use]
+pub fn rekey_warning(config: &Config, to_backend: &str) -> Option<String> {
+    let transit = config
+        .key_wrap
+        .transit(BackendKind::from_name(to_backend)?)?;
+    plain_transit(transit)
+}
+
+fn plain_transit(transit: &TransitSettings) -> Option<String> {
+    transit
+        .address
+        .starts_with("http://")
+        .then(|| service(transit.table(), &transit.address))
+}
+
 /// The warnings for each service a server with `config` reaches over plain
 /// HTTP.
 #[must_use]
@@ -159,11 +177,8 @@ pub fn warnings(config: &Config) -> Vec<String> {
         ObjectStore::Local => Vec::new(),
     };
     let wrap = &config.key_wrap;
-    if let Some(transit) = wrap.backend.and_then(|kind| wrap.transit(kind))
-        && transit.address.starts_with("http://")
-    {
-        found.push(service(transit.table(), &transit.address));
-    }
+    let transit = wrap.backend.and_then(|kind| wrap.transit(kind));
+    found.extend(transit.and_then(plain_transit));
     found
 }
 
@@ -245,7 +260,10 @@ pub(crate) mod hosts {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoopbackOnly, checked, export_warnings, hosts, is_loopback, may_reach, warnings};
+    use super::{
+        LoopbackOnly, checked, export_warnings, hosts, is_loopback, may_reach, rekey_warning,
+        warnings,
+    };
     use crate::config::{Config, parse};
 
     const LEAST: &str = "listen = \"127.0.0.1:0\"\ndata_dir = \"/d\"\n";
@@ -377,6 +395,13 @@ mod tests {
             Vec::<String>::new(),
             "a table no start reaches is not warned of"
         );
+        let moving = config(MASTER, table);
+        assert_eq!(
+            rekey_warning(&moving, "openbao-transit"),
+            Some(text),
+            "a move of the root key to it is"
+        );
+        assert_eq!(rekey_warning(&moving, "file"), None, "a move to a file");
     }
 
     #[test]

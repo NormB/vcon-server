@@ -236,8 +236,8 @@ fn https(settings: &S3Settings, ca: Option<&[u8]>) -> Result<http::Https, Object
         .as_deref()
         .is_some_and(|endpoint| endpoint.starts_with("http://"));
     let trust = match ca {
+        _ if plain => http::Trust::ThisMachine,
         Some(pem) => http::Trust::Only(pem),
-        None if plain => http::Trust::ThisMachine,
         None => http::Trust::System,
     };
     http::Https::new(settings.tls_profile, trust).map_err(failed)

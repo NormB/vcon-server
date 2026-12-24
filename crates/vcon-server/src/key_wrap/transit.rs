@@ -31,6 +31,7 @@ use super::blob::{BackendKind, Blob, WrapRef};
 use super::{Backend, WrapContext, WrapError};
 use crate::config::TransitSettings;
 use crate::envelope::{Key, KeyError};
+use crate::plain_http;
 
 /// The most bytes of an answer read: the engine's answers to these
 /// requests are a few hundred bytes.
@@ -99,6 +100,11 @@ impl Transit {
         .map_err(|e| format!("{table}: the key cannot be named: {e}"))?;
         let base =
             reqwest::Url::parse(&settings.address).map_err(|e| format!("{table}.address: {e}"))?;
+        // An address in the URL is not resolved, so the resolver below never
+        // sees it: it is judged here.
+        if base.scheme() == "http" && !(settings.allow_http && plain_http::may_reach(&base)) {
+            return Err(format!("{table}.address: {}", plain_http::THIS_MACHINE));
+        }
         let url = |op: &str| {
             base.join(&format!("v1/{}/{op}/{}", settings.mount, settings.key))
                 .map_err(|e| format!("{table}.address: {e}"))
@@ -127,7 +133,7 @@ impl Transit {
         crate::tls::unapproved::watch(&mut tls);
         let mut client = reqwest::Client::builder().tls_backend_preconfigured(tls);
         client = if base.scheme() == "http" {
-            client.dns_resolver(std::sync::Arc::new(crate::plain_http::LoopbackOnly))
+            client.dns_resolver(std::sync::Arc::new(plain_http::LoopbackOnly))
         } else {
             client.https_only(true)
         };

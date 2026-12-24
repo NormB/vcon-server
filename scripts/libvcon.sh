@@ -366,6 +366,9 @@ cmd_deb() {
   deb "$run" "libvcon$so" libs "libc6 (>= ${GLIBC_FLOOR:-2.34}), libgcc-s1" \
     "checks and builds vCons (the library)"
   echo "activate-noawait ldconfig" > "$run/DEBIAN/triggers"
+  # What dpkg-shlibdeps writes for a program that links the library: at least
+  # the version of the header, whose sizes the library checks.
+  echo "libvcon $so libvcon$so (>= $version)" > "$run/DEBIAN/shlibs"
   deb "$dev" libvcon-dev libdevel "libvcon$so (= $version-1)" \
     "checks and builds vCons (header and static library)"
   local package

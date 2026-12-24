@@ -202,10 +202,11 @@ and `at` say which rule is broken and where, and `text` is one sentence for a
 log. None of them repeats the vCon, so a sender cannot write into your log.
 The error may be NULL.
 
-`vcon_check` verifies no signature and decrypts nothing. It takes what a
-server with no settings of its own takes. `vcon_check_opts` relaxes two rules,
+`vcon_check` verifies no signature and decrypts nothing. It judges by the rules
+of a server with no settings of its own. `vcon_check_opts` relaxes two rules,
 names the extensions you support, and bounds what a gzipped body may inflate
-to (16 MiB unless you say otherwise).
+to (64 MiB unless you say otherwise, as the server does). A server also refuses
+a request body of more than 16 MiB: that bound is yours to keep.
 
 ## Who owns the memory
 
@@ -213,6 +214,8 @@ to (16 MiB unless you say otherwise).
   pointer to it.
 - What it gives you is a `vcon_buf`. Free it with `vcon_free`, never with
   `free`, in the process that got it. It has no NUL at its end.
+- Do not change its `data` or `len`: `vcon_free` needs both as they were given.
+  To write it in parts, keep an offset of your own.
 - Its pointer must not go into shared memory: another process would read
   another address space. Copy the bytes there, then call `vcon_free`.
 - When there is no memory left, the library ends the process, as many
@@ -285,5 +288,5 @@ Run `scripts/libvcon.sh cost build` to measure your own machine.
 | Message | Do |
 |---|---|
 | `cannot open shared object file: libvcon.so.0.1` | Run `sudo ldconfig`; `/usr/local/lib` must be in the loader's path. |
-| `the size of call is ..., not ...` | The program was compiled with the header of another version, or `size` is not set. Compile it again. |
+| `the size of call is ..., not ...` | The program was compiled with the header of another version, or `size` is not set, or the installed library is older than the header. Compile it again, or install the newer library. |
 | `cargo-c ... is not there` | Run `scripts/libvcon.sh tools`. |

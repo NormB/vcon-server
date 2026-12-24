@@ -404,7 +404,9 @@ an `http://` address:
   checks that at each connection, and connects to the address it checked.
   Every other address is refused, private networks included. Up to 0.6.6 the
   S3 tables take an `http://` endpoint on any host.
-- **With a warning.** Since 0.6.6 each start logs one for each such service.
+- **With a warning.** Since 0.6.6 each start logs one for each such service,
+  and since 0.7.0 `rekey master --to-backend` prints one before it sends the
+  root key.
 - **With no redirect and no proxy.** An answer that names another address is
   not followed, and a proxy that the environment names is not used.
 

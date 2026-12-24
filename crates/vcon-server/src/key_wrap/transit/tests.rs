@@ -95,10 +95,15 @@ fn read_request(conn: &mut std::net::TcpStream) -> String {
 
 /// A client of `address`, with its token file in `dir`, mode 0600.
 fn client(dir: &std::path::Path, address: &str, timeout: Duration) -> Transit {
+    let settings = settings(dir, address, timeout);
+    Transit::new(&settings, crate::tls::Profile::default()).expect("a client")
+}
+
+fn settings(dir: &std::path::Path, address: &str, timeout: Duration) -> TransitSettings {
     let token_file = dir.join("token");
     std::fs::write(&token_file, format!("{TOKEN}\n")).expect("token file");
     set_mode(&token_file, 0o600);
-    let settings = TransitSettings {
+    TransitSettings {
         kind: BackendKind::OpenbaoTransit,
         address: address.to_owned(),
         mount: "transit".to_owned(),
@@ -107,8 +112,7 @@ fn client(dir: &std::path::Path, address: &str, timeout: Duration) -> Transit {
         ca_file: None,
         allow_http: true,
         timeout,
-    };
-    Transit::new(&settings, crate::tls::Profile::default()).expect("a client")
+    }
 }
 
 fn set_mode(path: &std::path::Path, mode: u32) {
@@ -569,6 +573,33 @@ fn a_redirect_is_not_followed() {
         elsewhere.accept().is_err(),
         "nothing reached the address the redirect named"
     );
+}
+
+/// An address in the URL is never resolved: the client refuses it before
+/// anything is sent, whoever made its settings.
+#[test]
+fn plain_http_to_an_address_of_another_machine_makes_no_client() {
+    use crate::plain_http::{THIS_MACHINE, hosts};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let made = |host: &str, allow_http: bool| {
+        let settings = TransitSettings {
+            allow_http,
+            ..settings(
+                dir.path(),
+                &format!("http://{host}:8200"),
+                Duration::from_secs(5),
+            )
+        };
+        Transit::new(&settings, crate::tls::Profile::default())
+            .map(|_| ())
+            .err()
+    };
+    for host in hosts::others() {
+        let refused = made(&host, true).expect("refused");
+        assert!(refused.contains(THIS_MACHINE), "{host}: {refused}");
+    }
+    assert!(made("127.0.0.1", false).is_some(), "not without allow_http");
+    assert_eq!(made("127.0.0.1", true), None, "this machine");
 }
 
 /// The name of the engine is judged by the addresses it has when the token

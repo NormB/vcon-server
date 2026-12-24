@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// What inflating may give when the caller sets no limit.
-const DEFAULT_INFLATED: u64 = 16 << 20;
+const DEFAULT_INFLATED: u64 = 64 << 20;
 
 /// The longest slice Rust can hold: a longer one is no real length.
 const MAX_LEN: usize = isize::MAX as usize;
