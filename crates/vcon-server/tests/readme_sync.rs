@@ -926,7 +926,11 @@ fn the_readme_lists_what_the_status_page_lists() {
 // The crates' READMEs.
 
 /// The crates' READMEs, by path.
-const CRATE_READMES: [&str; 2] = ["crates/vcon-server/README.md", "crates/vcon/README.md"];
+const CRATE_READMES: [&str; 3] = [
+    "crates/vcon-server/README.md",
+    "crates/vcon-client/README.md",
+    "crates/vcon/README.md",
+];
 
 #[test]
 fn each_crate_readme_has_the_home_page_status() {

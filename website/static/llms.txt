@@ -27,6 +27,7 @@
 - [Connect an AI agent over MCP](https://vcon-server.com/docs/connect-mcp/): a key for the agent, the handshake and the tool list over HTTPS and through vcon-server mcp
 - [Read the audit logs](https://vcon-server.com/docs/read-audit-logs/): a tenant's log and the admin log, on the host and over HTTPS, and who revealed which part of a vCon
 - [Erase one party's data from a stored vCon](https://vcon-server.com/docs/erase-party/): POST /vcons/{uuid}/erase-party with If-Match and a delete key, a shared dialog refused and erased, the audit records, and the key rotation that completes the purge
+- [Use a server from another machine](https://vcon-server.com/docs/vcon-client/): the program vcon-client, for this vcon-server and not for the Conserver: store a folder, go on after an error, read, list, check offline and compare, with JSON output and exit codes
 - [Store sipnab's calls](https://vcon-server.com/docs/sipnab/): sipnab's capture and forwarder under systemd, a key that may only write, a test call with SIPp, the stored vCon read back, and the key replaced without a gap
 - [Search vCon text](https://vcon-server.com/docs/search-text/): turn search on, find the vCons of a time window whose parties, subject, dialog or analysis hold a text, over HTTPS and MCP, follow the cursor, and read the audit records
 - [Terminal UI](https://vcon-server.com/docs/tui/): Look at a tenant's vCons in a terminal with vcon-server tui: set it up on one machine or two, use it task by task, and look up every key, setting and message.

@@ -135,6 +135,7 @@ isolated python3 -I scripts/test_jose_interop.py
 isolated python3 -I scripts/test_crash_run.py
 isolated scripts/test-scan-commit-messages.sh
 isolated python3 -I scripts/test_check_site_links.py
+isolated python3 -I scripts/test_check_install_commands.py
 isolated python3 -I scripts/test_stage_site.py
 isolated python3 -I scripts/test_check_dependabot.py
 isolated python3 -I scripts/test_deny_config.py

@@ -1,0 +1,79 @@
+[package]
+name = "vcon-client"
+description = "A command and a library that store, read, list, check and compare vCons on a NormB/vcon-server from another machine. Not for the Conserver of vcon-dev, whose API differs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/vcon-client"
+readme = "README.md"
+keywords = ["vcon", "ietf", "conversation", "client", "vcon-server"]
+categories = ["command-line-utilities", "web-programming::http-client"]
+# Only what a build and the crates.io page need.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[features]
+default = ["cli"]
+# The program. Without it the crate is the library alone.
+cli = ["dep:clap"]
+
+[[bin]]
+name = "vcon-client"
+path = "src/main.rs"
+required-features = ["cli"]
+
+# Each of these runs the program.
+[[test]]
+name = "check"
+required-features = ["cli"]
+
+[[test]]
+name = "many_files"
+required-features = ["cli"]
+
+[[test]]
+name = "page"
+required-features = ["cli"]
+
+[[test]]
+name = "read"
+required-features = ["cli"]
+
+[[test]]
+name = "store"
+required-features = ["cli"]
+
+[[test]]
+name = "tls"
+required-features = ["cli"]
+
+[dependencies]
+clap = { version = "4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"], optional = true }
+# The user a key file must belong to, read with no unsafe code of our own.
+rustix = { version = "1.1.6", features = ["process"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+toml = "1.1.8"
+# It blocks, so a caller needs no async runtime. The TLS provider and the
+# trusted certificates are given to it, so none of its own are built in.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
+uuid = { version = "1.29.0", features = ["serde"] }
+vcon = { path = "../vcon", version = "0.6.5" }
+zeroize = "1.9.1"
+
+[dev-dependencies]
+flate2 = "1.1.10"
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
+# The tests, the unit tests of the TLS profiles too, need a real server. By
+# path only, so it is left out of what is published, where they do not build.
+vcon-server = { path = "../vcon-server", default-features = false }
+
+[lints]
+workspace = true

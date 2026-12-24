@@ -5,8 +5,8 @@ name: Release
 # and SHA256SUMS.txt, and attests each archive's build provenance and its SBOM
 # with Sigstore, so anyone can check a download with
 #   gh attestation verify <file> --repo NormB/vcon-server
-# A pushed v* tag publishes a GitHub release, then publishes vcon and
-# vcon-server on crates.io by trusted publishing. A run started by hand builds
+# A pushed v* tag publishes a GitHub release, then publishes vcon, vcon-server
+# and vcon-client on crates.io by trusted publishing. A run started by hand builds
 # and attests the same way and keeps the files as a workflow artifact, and
 # runs the crates.io job as a dry run, so the whole path is proven without
 # publishing anything.
@@ -36,7 +36,7 @@ on:
       crates_io_dry_run:
         description: >-
           Run the crates.io job as a dry run: the trusted-publishing token
-          exchange, then cargo publish --dry-run for both crates. Nothing is
+          exchange, then cargo publish --dry-run for every crate. Nothing is
           uploaded.
         type: boolean
         default: true
@@ -443,7 +443,7 @@ jobs:
   crates-io:
     name: crates.io
     # On a v* tag, after the GitHub release: publishes each crate whose
-    # version crates.io does not have yet, vcon before vcon-server, so a run
+    # version crates.io does not have yet, vcon before the two that use it, so a run
     # again never fails on a version already there. A crates.io version can
     # never be replaced, so nothing uploads before the release exists. By
     # hand: the token exchange, then cargo publish --dry-run, uploading
@@ -455,7 +455,7 @@ jobs:
            (github.event_name == 'workflow_dispatch' && inputs.crates_io_dry_run)) }}
     timeout-minutes: 40
     runs-on: ubuntu-24.04
-    # crates.io's trusted publisher for both crates names this workflow,
+    # crates.io's trusted publisher for each crate names this workflow,
     # release.yml, and this environment, so only a run that may use it gets
     # a token. GitHub allows it to v* tags and main alone.
     environment: crates-io
@@ -482,12 +482,16 @@ jobs:
         run: |
           [ -n "$TOKEN" ] || { echo "the token exchange returned no token" >&2; exit 1; }
           echo "crates.io issued a token by trusted publishing (${#TOKEN} characters)"
-      # A run by hand dry-runs both crates in one cargo publish, so a new
-      # vcon version the server needs is verified against the packaged vcon
+      # A run by hand dry-runs the crates in one cargo publish, so a new
+      # vcon version the others need is verified against the packaged vcon
       # before it is on crates.io; a version already there is only warned
       # about, and nothing is uploaded. A tag looks each crate up on
       # crates.io at its own version, vcon first, publishes what is not
-      # there and skips what is.
+      # there and skips what is. Trusted publishing cannot make a crate: the
+      # first version of one is published by hand, from the tag. Until then
+      # the job publishes the others, says what to do and fails; run it
+      # again afterward (website/content/docs/development.md, "The first
+      # version of a crate").
       - name: Publish what crates.io does not have yet
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
@@ -495,14 +499,29 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = true ]; then
-            cargo publish --dry-run --locked -p vcon -p vcon-server
+            cargo publish --dry-run --locked -p vcon -p vcon-server -p vcon-client
           fi
-          for crate in vcon vcon-server; do
+          agent='vcon-server release workflow (https://github.com/NormB/vcon-server)'
+          by_hand=0
+          for crate in vcon vcon-server vcon-client; do
             # Each crate's own version: the crates are versioned apart.
             version="$(cargo pkgid -p "$crate" | sed 's/.*[#@]//')"
             [ -n "$version" ] || { echo "no version for ${crate}" >&2; exit 1; }
+            # A crate that is there must be this project's: until the first
+            # release of a new one, anyone can register its name.
+            made="$(curl -sS --retry 5 --retry-delay 5 -o /dev/null -w '%{http_code}' \
+              -A "$agent" "https://crates.io/api/v1/crates/${crate}")"
+            case "$made" in
+              200)
+                curl -sS --retry 5 --retry-delay 5 -A "$agent" \
+                  "https://crates.io/api/v1/crates/${crate}/owners" \
+                  | jq -e 'any(.users[]; (.login | ascii_downcase) == "normb")' > /dev/null \
+                  || { echo "::error::${crate} on crates.io does not belong to NormB; nothing more is published"; exit 1; } ;;
+              404) ;;
+              *) echo "crates.io answered ${made} for ${crate}" >&2; exit 1 ;;
+            esac
             status="$(curl -sS --retry 5 --retry-delay 5 -o /dev/null -w '%{http_code}' \
-              -A 'vcon-server release workflow (https://github.com/NormB/vcon-server)' \
+              -A "$agent" \
               "https://crates.io/api/v1/crates/${crate}/${version}")"
             case "$status" in
               200)
@@ -514,12 +533,16 @@ jobs:
               404)
                 if [ "$DRY_RUN" = true ]; then
                   echo "${crate} ${version}: new version: dry run passed"
+                elif [ "$made" = 404 ]; then
+                  echo "::error::${crate} is not on crates.io yet: publish ${version} by hand from the tag, set its trusted publisher, and run this job again"
+                  by_hand=1
                 else
                   cargo publish --locked -p "$crate"
                 fi ;;
               *) echo "crates.io answered ${status} for ${crate} ${version}" >&2; exit 1 ;;
             esac
           done
+          exit "$by_hand"
 
   # The website, once the release and both crates exist. pages.yml does
   # not deploy a commit whose version has no complete release, so the site

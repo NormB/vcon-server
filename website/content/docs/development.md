@@ -19,6 +19,8 @@ contract/           the command line, configuration, MCP tools, environment
                     variables, formats and audit records, as files a
                     release is compared by (see Stability)
 crates/
+├── vcon-client/    the client program and library, for a server on another machine; it
+│                   holds nothing of the server and depends on vcon alone
 ├── vcon-scale/     the scale harness, a client of a running server; not published
 ├── vcon/           the vCon library: it reads and checks a vCon (form, gzip, uuid,
 │                   critical) and writes one, with no I/O; the IETF examples are
@@ -1037,7 +1039,7 @@ features. Both read the one list, so a lint that fails in CI for a listed
 feature set fails in the commit hook first. Each row is one more clippy
 run over the server crate: measured 2026-11-13 on a 14-core host under
 load, and not re-measured since, the four rows it had then took 90 seconds of a hook run with the dependencies
-built, and 114 seconds the first time; it has five rows now.
+built, and 114 seconds the first time; it has six rows now.
 
 To lint another feature set:
 
@@ -2062,6 +2064,55 @@ a form must not run there. The 0.4.6 proof was made from the branch of
 pull request #211, before this was so: run 43687264721 built the v0.4.6
 files with the time of the 0.4.6 pull request's merge commit and printed
 the digest that pull request's run had printed.
+
+### The first version of a crate
+
+`release.yml` publishes `vcon`, `vcon-server` and `vcon-client` on crates.io
+by trusted publishing, with no stored token. Trusted publishing cannot make a
+crate: crates.io takes a trusted publisher only for a crate it has. So the
+first version of a new crate is published by hand, once.
+
+**Purpose:** a crate that is new in a release is on crates.io, and later
+releases publish it without a person.
+
+**Prerequisites:**
+
+- The crate is in `published` in `Cargo.toml` and in the loop of the job
+  `crates-io` in `release.yml`; `tests/release_workflow.rs` holds the two equal.
+- An account on crates.io that owns the project's other crates, and a token
+  of it with the scope `publish-new`, made for this and deleted after it.
+
+**Steps:**
+
+1. Push the tag as for any release. The job `crates-io` publishes the crates
+   that crates.io knows, and then fails with `<crate> is not on crates.io
+   yet`. The job `site` waits for it. A new crate that uses a new version of
+   `vcon` can only be published now, once that version is there.
+2. In a clean checkout of the tag, publish the new crate:
+
+   ```sh
+   git checkout v<version>
+   cargo publish --locked -p <crate>
+   ```
+
+3. On crates.io, in the settings of the crate, add a trusted publisher:
+   GitHub, the repository `NormB/vcon-server`, the workflow `release.yml` and
+   the environment `crates-io`, as the other crates have. Delete the token.
+4. Run the failed job of the release again: "Re-run failed jobs". It skips
+   what is on crates.io, and the job `site` follows.
+
+5. Now the site may name the install command. Until crates.io has the crate
+   with `NormB` as an owner, a stranger could register the name, so no page may
+   say `cargo install <crate>` or link the crate there:
+   `scripts/check_install_commands.py` asks crates.io, and `pages.yml` deploys
+   nothing while it fails. Add the command to the pages by a pull request.
+
+**Verify:** the release run is green, the crate's page on crates.io shows the
+version and `NormB` among its owners, and `python3 -I scripts/check_install_commands.py` prints `ok`.
+
+**Troubleshoot:** the next release fails with a 403 for the crate when step 3
+was left out: add the trusted publisher and run the job again. A version on
+crates.io can never be replaced; publish the next patch release instead.
 
 ### The text of a GitHub release
 
