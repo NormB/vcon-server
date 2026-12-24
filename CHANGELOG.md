@@ -6,6 +6,56 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
+### Changed
+
+- **`cert create` makes two certificates in the same files.**
+  - Was: One, with ECDSA P-256.
+  - Effect: The classical one comes first; the second has ML-DSA-65, the
+    post-quantum signature of FIPS 204. `ca.pem` holds both authorities.
+  - Do: For one alone, give `--algorithm es256`, `ml-dsa-65` or `ml-dsa-87`;
+    the last is for `tls.profile = "cnsa2"`.
+  - Docs: [Certificates](https://vcon-server.com/docs/command-line/)
+- **Two private keys in the file of `tls.key` are two certificates.**
+  - Was: The first was used, and the second one not looked at.
+  - Effect: One for ML-DSA and a classical one are both served; two of one
+    kind stop the start.
+  - Docs: [A post-quantum
+    certificate](https://vcon-server.com/docs/post-quantum-tls/)
+- **An error in a file names the line, the column, the key and the reason.**
+  - Effect: One form for the configuration, a client file and a hosts file, and
+    one text for every file that is not PEM.
+  - Docs: [Configuration](https://vcon-server.com/docs/configuration/)
+
+### Added
+
+- **`tls.allow_classical_tls = false` refuses every TLS peer without a
+  post-quantum key exchange.**
+  - Effect: Listeners and the server's own connections take TLS 1.3 with
+    X25519MLKEM768 or SecP256r1MLKEM768 only (ML-KEM, FIPS 203).
+  - Do: For a client, set `allow_classical_tls` in its client file, or give
+    `vcon-client` `--no-classical-tls`.
+  - Limit: The default still lets classical peers in.
+  - Docs: [Refuse a classical key
+    exchange](https://vcon-server.com/docs/post-quantum-tls/)
+- **A listener serves an ML-DSA certificate beside a classical one.**
+  - Effect: With both pairs in the files of `tls.cert` and `tls.key`, each
+    client gets the one it can check. `fleet inventory` warns of each.
+  - Docs: [A post-quantum
+    certificate](https://vcon-server.com/docs/post-quantum-tls/)
+
+### Security
+
+- **A signature or an encrypted vCon with a `crit` parameter is refused.**
+  - Was: `crit` was not looked at, so an extension that a reader must know
+    was passed over.
+  - Effect: Such a signature does not verify, such an encrypted vCon does not
+    open, and `detail` says why. A good signature beside it counts.
+  - Limit: Where the server checks no signature and has no key, a vCon is
+    stored as before.
+  - Docs: [Signed vCons](https://vcon-server.com/docs/configuration/)
+
 ## [0.7.0] - 2026-12-24
 
 ### Changed
@@ -3115,7 +3165,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/NormB/vcon-server/releases/tag/v0.7.1
 [0.7.0]: https://github.com/NormB/vcon-server/releases/tag/v0.7.0
 [0.6.6]: https://github.com/NormB/vcon-server/releases/tag/v0.6.6
 [0.6.5]: https://github.com/NormB/vcon-server/releases/tag/v0.6.5

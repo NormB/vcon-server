@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -9224,6 +9224,10 @@
                 "type": "string",
                 "description": "tls.profile"
               },
+              "allow_classical_tls": {
+                "type": "boolean",
+                "description": "tls.allow_classical_tls: whether a TLS peer without a post-quantum key exchange (ML-KEM, FIPS 203) is taken; false under tls.profile = cnsa2"
+              },
               "listeners": {
                 "type": "array",
                 "items": {
@@ -9266,6 +9270,7 @@
               "source",
               "file_sha256",
               "tls_profile",
+              "allow_classical_tls",
               "listeners",
               "checkpoint_interval_secs",
               "anchor_file",
@@ -9362,7 +9367,7 @@
           },
           "tls": {
             "type": "object",
-            "description": "The listeners' certificates, read at start",
+            "description": "The listeners' certificates, one entry for each key of each listener, read at start",
             "properties": {
               "source": {
                 "type": "string",

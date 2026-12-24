@@ -144,7 +144,9 @@ struct ClientArg {
 enum CertCommand {
     /// Makes a certificate, cert.pem, its key, key.pem (mode 0600), and the
     /// certificate authority that signed it, ca.pem, and prints when they
-    /// expire. The server takes the first two (tls.cert, tls.key), and a
+    /// expire. Each file holds two: a classical one, and a post-quantum one
+    /// (ML-DSA-65, FIPS 204) that the server gives to a client that checks
+    /// it. The server takes the first two (tls.cert, tls.key), and a
     /// client the third (ca in a client file, curl --cacert). The
     /// authority's key is written nowhere. A file that is there already is
     /// never overwritten. Reads no configuration file.
@@ -164,6 +166,15 @@ enum CertCommand {
             value_parser = clap::value_parser!(u16).range(1..=i64::from(commands::cert::DAYS_MAX))
         )]
         days: u16,
+        /// Which certificates to make. A client without ML-DSA cannot
+        /// connect to a server that has only one with it.
+        #[arg(
+            long,
+            value_name = "ALGORITHM",
+            value_enum,
+            default_value_t = commands::cert::Algorithm::Both
+        )]
+        algorithm: commands::cert::Algorithm,
     },
 }
 
@@ -868,9 +879,17 @@ fn run() -> ExitCode {
     // content, so an auditor runs it anywhere, with no memory lock allowed.
     let Some(file) = file else {
         return match command {
-            Command::Cert(CertCommand::Create { names, dir, days }) => {
-                cert_create(names, dir, days)
-            }
+            Command::Cert(CertCommand::Create {
+                names,
+                dir,
+                days,
+                algorithm,
+            }) => cert_create(&commands::cert::Request {
+                names,
+                dir,
+                days,
+                algorithm,
+            }),
             command if reads_no_configuration(&command) => custodians(command),
             command => verify_files(command),
         };
@@ -1201,13 +1220,12 @@ fn verify_request(args: VerifyArgs) -> commands::audit_verify::Request {
 /// server key. The key it makes goes to a file in clear, so there is no
 /// memory to lock for it, and it runs before the host is set up to allow
 /// that; core dumps are off all the same.
-fn cert_create(names: Vec<String>, dir: PathBuf, days: u16) -> ExitCode {
+fn cert_create(request: &commands::cert::Request) -> ExitCode {
     if let Err(e) = envelope::disable_core_dumps() {
         return fail(format!("core dumps cannot be turned off: {e}"));
     }
-    let request = commands::cert::Request { names, dir, days };
     let now = vcon_server::clock::Clock::now(&vcon_server::clock::SystemClock);
-    match commands::cert::create(&request, now, &mut std::io::stdout().lock()) {
+    match commands::cert::create(request, now, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
     }

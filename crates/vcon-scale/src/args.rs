@@ -17,10 +17,11 @@ pub const MAX_CONCURRENCY: usize = 256;
 pub const DEFAULT_MAX_LOAD: f64 = 28.0;
 
 /// The flags that take a value; every flag does.
-const FLAGS: [&str; 18] = [
+const FLAGS: [&str; 19] = [
     "--url",
     "--ca",
     "--tls-profile",
+    "--allow-classical-tls",
     "--key-file",
     "--key-dir",
     "--count",
@@ -45,8 +46,9 @@ pub struct Options {
     pub url: String,
     /// A PEM file of the CA that signed the server's certificate.
     pub ca: Option<PathBuf>,
-    /// The TLS profile of every connection (`--tls-profile`): `hybrid`
-    /// unless given.
+    /// The TLS profile of every connection (`--tls-profile`, and
+    /// `--allow-classical-tls`, `true` or `false`): `hybrid` with a classical
+    /// key exchange unless given.
     pub tls_profile: vcon_server::tls::Profile,
     /// The API keys (write and read scopes): `--key-file`, one tenant, or
     /// `--key-dir`, one tenant a key file.
@@ -164,6 +166,25 @@ impl Given {
     }
 }
 
+/// The profile of `--tls-profile` and `--allow-classical-tls`.
+fn tls_profile(given: &Given) -> Result<vcon_server::tls::Profile, ArgError> {
+    let bad = |flag: &str, value: &str| ArgError::Bad {
+        flag: flag.to_owned(),
+        value: value.to_owned(),
+    };
+    let allow = given.text("--allow-classical-tls");
+    let allow = allow
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| bad("--allow-classical-tls", &value))
+        })
+        .transpose()?;
+    let name = given.text("--tls-profile");
+    vcon_server::tls::Profile::chosen(name.as_deref(), allow)
+        .map_err(|_| bad("--tls-profile", name.as_deref().unwrap_or_default()))
+}
+
 /// Reads the arguments after `run`.
 ///
 /// # Errors
@@ -199,13 +220,7 @@ pub fn parse(args: &[String]) -> Result<Options, ArgError> {
     Ok(Options {
         url,
         ca: given.text("--ca").map(PathBuf::from),
-        tls_profile: match given.text("--tls-profile") {
-            None => vcon_server::tls::Profile::default(),
-            Some(value) => vcon_server::tls::Profile::parse(&value).map_err(|_| ArgError::Bad {
-                flag: "--tls-profile".to_owned(),
-                value,
-            })?,
-        },
+        tls_profile: tls_profile(&given)?,
         keys: match (given.text("--key-file"), given.text("--key-dir")) {
             (Some(_), Some(_)) => return Err(ArgError::KeysTwice),
             (None, Some(dir)) => Keys::Dir(PathBuf::from(dir)),

@@ -168,13 +168,15 @@ sudo -u vcon vcon-server cert create --name vcon.example.com --dir /etc/vcon-ser
 ```
 
 ```text
-{"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"<expiry>","key":"/etc/vcon-server/key.pem","names":["vcon.example.com"]}
+{"algorithms":["ECDSA P-256","ML-DSA-65"],"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"<expiry>","key":"/etc/vcon-server/key.pem","names":["vcon.example.com"]}
 ```
 
-The certificate expires on the date shown, 90 days on;
+Since 0.7.1 each file holds two: one with ECDSA, and one with ML-DSA, a
+post-quantum signature (FIPS 204), for clients that check it.
+The certificates expire on the date shown, 90 days on;
 [the command line](@/docs/command-line.md#certificates) shows how to set
 another, and how to name more than one name or an address. The command
-overwrites nothing: to make a new certificate, move the three files away
+overwrites nothing: to make new ones, move the three files away
 first.
 
 Release 0.6.5 and earlier do not have the command. With them, `openssl`

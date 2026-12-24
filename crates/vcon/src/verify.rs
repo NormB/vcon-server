@@ -25,6 +25,13 @@
 //! algorithm only, so an `alg` read from `header`, which the signature does
 //! not cover, selects among the trusted keys and can do no more.
 //!
+//! A signature whose `crit` names an extension never verifies, since this
+//! module knows none (RFC 7515, section 4.1.11); nor does one whose `crit`
+//! is not as that section says.
+//!
+//! Each signature is judged alone: one with an algorithm or an extension
+//! that is not known here takes nothing from another that verifies.
+//!
 //! The certificates a signature names (`x5c`, `x5u`) are not looked at: the
 //! keys are the caller's.
 
@@ -35,6 +42,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
 use crate::crypto::{self, MlDsaSet, PublicKey};
+use crate::jose::{self, Crit};
 
 /// Why no signature of a signed vCon verified, from the least to the most
 /// telling: the first reason found for each signature is kept, and the
@@ -44,8 +52,15 @@ use crate::crypto::{self, MlDsaSet, PublicKey};
 pub enum Failure {
     /// The signed body is not a well-formed JWS with a signature to check.
     Malformed,
+    /// A signature's `crit` is not as RFC 7515 (section 4.1.11) says: it is
+    /// outside the protected header, not a list of names, empty, names one
+    /// twice, or names a parameter that RFC 7515 defines or that is in
+    /// neither header.
+    MalformedCrit,
     /// Every signature names an algorithm this module does not check.
     UnsupportedAlg,
+    /// A signature's `crit` names an extension, and none is known here.
+    UnknownCrit,
     /// A signature names an algorithm the keys were told not to allow
     /// ([`TrustedKeys::allowing`]).
     AlgNotAllowed,
@@ -59,6 +74,10 @@ impl fmt::Display for Failure {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.write_str(match self {
             Failure::Malformed => "not a JWS with a signature that can be read",
+            Failure::MalformedCrit => "the signature's crit is not as RFC 7515 says",
+            Failure::UnknownCrit => {
+                "the signature's crit names an extension that is not known here"
+            }
             Failure::UnsupportedAlg => "no signature names an algorithm that is checked",
             Failure::AlgNotAllowed => "the signature's algorithm is not allowed",
             Failure::UnknownKey => "no trusted key has the signature's kid and algorithm",
@@ -423,6 +442,12 @@ impl TrustedKeys {
     fn check(&self, signature: &Value, payload: &str) -> Result<&Trusted, Failure> {
         let object = signature.as_object().ok_or(Failure::Malformed)?;
         let headers = Headers::of(object).ok_or(Failure::Malformed)?;
+        jose::crit(&headers.protected, &[headers.header], jose::JWS_PARAMETERS).map_err(|why| {
+            match why {
+                Crit::Malformed => Failure::MalformedCrit,
+                Crit::Unknown => Failure::UnknownCrit,
+            }
+        })?;
         let Some(Value::String(name)) = headers.get("alg") else {
             return Err(Failure::Malformed);
         };

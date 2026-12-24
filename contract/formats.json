@@ -393,6 +393,16 @@
       "parquet-storage": "vcon-server.parquet-storage/1",
       "postgres": "22",
       "sealed-backup": "none"
+    },
+    "0.7.0": {
+      "catalog": "18",
+      "envelope": "1",
+      "export-columns": "1",
+      "export-manifest": "1",
+      "key-wrap": "1",
+      "parquet-storage": "vcon-server.parquet-storage/1",
+      "postgres": "23",
+      "sealed-backup": "1"
     }
   }
 }

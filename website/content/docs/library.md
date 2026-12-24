@@ -14,7 +14,7 @@ extensions the caller does not support. Reading does no I/O and returns no
 bytes. The API may change in any release before 1.0. A program in C uses it
 through [`libvcon`](@/docs/libvcon.md).
 
-This page describes vcon 0.7.0. In 0.1.0, the first release,
+This page describes vcon 0.7.1. In 0.1.0, the first release,
 `inspect`, `Inspection`, `Limits`, `Rejection`,
 `MAX_SIGNED_LAYERS` and `MAX_JSON_DEPTH` are at the crate root rather than in
 `vcon::read`, and limits are written `Limits { inflated: 1 << 20 }`.
@@ -457,6 +457,12 @@ you trust made one of a signed vCon's signatures:
 - `allowing(&[Algorithm::MlDsa65])` leaves only the algorithms you name.
 - `verify(&jws)` answers the first signature that verified, with its key's
   `kid` and its algorithm, or a `Failure` that says why none did.
+
+From release 0.7.1 a signature or an encrypted vCon with a `crit` parameter
+(RFC 7515, section 4.1.11; RFC 7516, section 4.1.13) does not verify or open.
+The reason is `UnknownCrit` when it names an extension, since the library
+knows none, and `MalformedCrit` when it is not as the RFC says. Reading with
+`inspect` does not look at `crit`.
 
 vcon-server checks
 [signed vCons](@/docs/configuration.md#signed-vcons) with the same code. The

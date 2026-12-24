@@ -15,6 +15,7 @@ use vcon::verify::Algorithm;
 
 use crate::api::ConnectionLimits;
 use crate::audit::checkpoint::SignatureScheme;
+use crate::plain_http::shown;
 use crate::retention::Retention;
 use crate::session::Origin;
 
@@ -29,7 +30,8 @@ pub struct Config {
     pub tls_cert: PathBuf,
     /// The file holding the server's PEM private key (`tls.key`).
     pub tls_key: PathBuf,
-    /// The algorithms every TLS connection may use (`tls.profile`):
+    /// The algorithms every TLS connection may use (`tls.profile` and
+    /// `tls.allow_classical_tls`):
     /// `hybrid` unless configured.
     pub tls_profile: crate::tls::Profile,
     /// The data directory (`data_dir`).
@@ -882,15 +884,13 @@ pub(crate) const NEEDS_CERTIFICATE: &str = "the server speaks HTTPS only and has
 /// unknown key, a required key missing, or a value of the wrong type or
 /// not more than zero.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
-    let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: Raw = crate::toml_file::read(text)?;
     let raw_tls = raw
         .tls
         .ok_or_else(|| ConfigError(format!("missing field `tls`: {NEEDS_CERTIFICATE}")))?;
-    let tls_profile = match raw_tls.profile.as_deref() {
-        None => crate::tls::Profile::default(),
-        Some(text) => crate::tls::Profile::parse(text)
-            .map_err(|why| ConfigError(format!("tls.profile: {why}")))?,
-    };
+    let tls_profile =
+        crate::tls::Profile::chosen(raw_tls.profile.as_deref(), raw_tls.allow_classical_tls)
+            .map_err(|why| ConfigError(format!("tls.profile: {why}")))?;
     // A catalog in PostgreSQL needs S3, which not every profile allows: its
     // refusal comes first, naming the catalog (crate::tls).
     if raw.catalog.backend.as_deref() == Some("postgres") {
@@ -1204,16 +1204,20 @@ fn transit(
     let table = format!("key_wrap.{kind}");
     let refused = |key: &str, why: &str| ConfigError(format!("{table}.{key}: {why}"));
     let allow_http = raw.allow_http.unwrap_or(false);
-    let url = reqwest::Url::parse(&raw.address)
-        .map_err(|e| refused("address", &format!("{:?} is not a URL: {e}", raw.address)))?;
+    let url = reqwest::Url::parse(&raw.address).map_err(|e| {
+        refused(
+            "address",
+            &format!("{} is not a URL: {e}", shown(&raw.address)),
+        )
+    })?;
     match url.scheme() {
         "https" => {}
         "http" if raw.ca_file.is_some() => {
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP, which uses no certificate, but {table}.ca_file is set",
-                    raw.address
+                    "{} is plain HTTP, which uses no certificate, but {table}.ca_file is set",
+                    shown(&raw.address)
                 ),
             ));
         }
@@ -1224,8 +1228,8 @@ fn transit(
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP to another machine; {}",
-                    raw.address,
+                    "{} is plain HTTP to another machine; {}",
+                    shown(&raw.address),
                     crate::plain_http::THIS_MACHINE
                 ),
             ));
@@ -1234,16 +1238,16 @@ fn transit(
             return Err(refused(
                 "address",
                 &format!(
-                    "{:?} is plain HTTP; set {table}.allow_http = true only for a test \
+                    "{} is plain HTTP; set {table}.allow_http = true only for a test \
                      service on this host",
-                    raw.address
+                    shown(&raw.address)
                 ),
             ));
         }
         _ => {
             return Err(refused(
                 "address",
-                &format!("{:?} is not an https:// URL", raw.address),
+                &format!("{} is not an https:// URL", shown(&raw.address)),
             ));
         }
     }
@@ -1257,9 +1261,9 @@ fn transit(
         return Err(refused(
             "address",
             &format!(
-                "{:?} must be the service's scheme, host and port only, such as \
+                "{} must be the service's scheme, host and port only, such as \
                  https://bao.example.com:8200",
-                raw.address
+                shown(&raw.address)
             ),
         ));
     }
@@ -1316,8 +1320,9 @@ fn origin(key: &str, raw: Option<String>) -> Result<Option<Origin>, ConfigError>
     raw.map(|text| {
         Origin::parse(&text).ok_or_else(|| {
             ConfigError(format!(
-                "{key}: {text:?} is not an origin: write https://, a host in lower case and, \
-                 unless it is 443, a port, with nothing after, such as https://vcon.example.com"
+                "{key}: {} is not an origin: write https://, a host in lower case and, \
+                 unless it is 443, a port, with nothing after, such as https://vcon.example.com",
+                shown(&text)
             ))
         })
     })
@@ -1805,31 +1810,31 @@ fn check_service(
     secret_access_key_file: bool,
 ) -> Result<(), ConfigError> {
     if let Some(endpoint) = endpoint {
+        let said = shown(endpoint);
         if endpoint.starts_with("http://") {
             if ca_file {
                 return Err(ConfigError(format!(
-                    "{table}.ca_file is set, but {table}.endpoint {endpoint:?} is plain \
+                    "{table}.ca_file is set, but {table}.endpoint {said} is plain \
                      HTTP, which uses no certificate"
                 )));
             }
             if !allow_http {
                 return Err(ConfigError(format!(
-                    "{table}.endpoint {endpoint:?} is plain HTTP; set {table}.allow_http = \
+                    "{table}.endpoint {said} is plain HTTP; set {table}.allow_http = \
                      true only for a test service on this host"
                 )));
             }
-            let url = reqwest::Url::parse(endpoint).map_err(|e| {
-                ConfigError(format!("{table}.endpoint {endpoint:?} is not a URL: {e}"))
-            })?;
+            let url = reqwest::Url::parse(endpoint)
+                .map_err(|e| ConfigError(format!("{table}.endpoint {said} is not a URL: {e}")))?;
             if !crate::plain_http::may_reach(&url) {
                 return Err(ConfigError(format!(
-                    "{table}.endpoint {endpoint:?} is plain HTTP to another machine; {}",
+                    "{table}.endpoint {said} is plain HTTP to another machine; {}",
                     crate::plain_http::THIS_MACHINE
                 )));
             }
         } else if !endpoint.starts_with("https://") {
             return Err(ConfigError(format!(
-                "{table}.endpoint {endpoint:?} is not an https:// URL"
+                "{table}.endpoint {said} is not an https:// URL"
             )));
         }
     }
@@ -2326,6 +2331,7 @@ struct RawTls {
     cert: PathBuf,
     key: PathBuf,
     profile: Option<String>,
+    allow_classical_tls: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -2458,6 +2464,7 @@ public_origin = "https://vcon.example.com"
 cert = "/etc/vcon-server/cert.pem"
 key = "/etc/vcon-server/key.pem"
 profile = "hybrid"
+allow_classical_tls = true
 
 [operator]
 listen = "127.0.0.1:8444"
@@ -6432,7 +6439,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 123, "{all:?}");
+            assert_eq!(all.len(), 124, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6464,6 +6471,9 @@ key = "/etc/vcon-server/key.pem"
                 "operator.tls.cert" => "`tls.cert`".to_owned(),
                 "operator.tls.key" => "`tls.key`".to_owned(),
                 "tls.profile" => format!("`{}`", defaults.tls_profile.name()),
+                "tls.allow_classical_tls" => {
+                    format!("`{}`", defaults.tls_profile.allows_classical())
+                }
                 "public_origin" | "operator.public_origin" => {
                     assert_eq!(defaults.public_origin, None, "the page says none");
                     "none: the listener serves no session".to_owned()
@@ -7516,7 +7526,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 123, "FULL sets 123 keys: {keys:?}");
+            assert_eq!(keys.len(), 124, "FULL sets 124 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

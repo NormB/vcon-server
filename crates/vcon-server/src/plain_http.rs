@@ -106,8 +106,26 @@ impl reqwest::dns::Resolve for LoopbackOnly {
     }
 }
 
+/// `address` in quotes, as a message shows it: its scheme, host, port and
+/// path, with `…` for what stands before an `@` or after a `?`.
+pub(crate) fn shown(address: &str) -> String {
+    let (scheme, rest) = address.split_once("://").map_or_else(
+        || (String::new(), address),
+        |(scheme, rest)| (format!("{scheme}://"), rest),
+    );
+    // The last `@`: one may stand in what is before it.
+    let rest = rest
+        .rsplit_once('@')
+        .map_or_else(|| rest.to_owned(), |(_, host)| format!("…@{host}"));
+    let rest = rest
+        .split_once('?')
+        .map_or_else(|| rest.clone(), |(path, _)| format!("{path}?…"));
+    format!("\"{}\"", format!("{scheme}{rest}").escape_debug())
+}
+
 /// The warning for the service of `table` at `address`.
 fn service(table: &str, address: &str) -> String {
+    let address = shown(address);
     format!(
         "{table}.allow_http = true: requests to {address} go over plain HTTP, their secrets and \
          content with them; any program on this machine that takes the port gets them; use an \

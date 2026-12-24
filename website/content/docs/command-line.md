@@ -105,7 +105,7 @@ first try or a private network, this command makes one:
 
 | Command (since 0.6.6) | Prints | Runs beside `serve` |
 |---|---|---|
-| `cert create --name <name> [--name <name>...] --dir <dir> [--days <n>]` | `{"cert", "key", "ca", "names", "expires_at"}` | yes |
+| `cert create --name <name> [--name <name>...] --dir <dir> [--days <n>] [--algorithm <a>]` | `{"cert", "key", "ca", "names", "algorithms", "expires_at"}`; `--algorithm` and `algorithms` since 0.7.1 | yes |
 
 Since 0.6.6, for a server that clients reach by a name and by an address, good
 for a year:
@@ -113,14 +113,21 @@ for a year:
 ```sh
 sudo -u vcon vcon-server cert create --name vcon.example.com --name 192.0.2.10 \
   --days 365 --dir /etc/vcon-server
-# {"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"…","key":"/etc/vcon-server/key.pem","names":["vcon.example.com","192.0.2.10"]}
+# {"algorithms":["ECDSA P-256","ML-DSA-65"],"ca":"/etc/vcon-server/ca.pem","cert":"/etc/vcon-server/cert.pem","expires_at":"…","key":"/etc/vcon-server/key.pem","names":["vcon.example.com","192.0.2.10"]}
 ```
 
 - **What it makes.** Three files, in a directory that exists: a
   certificate, `cert.pem` (mode 0644), its private key, `key.pem` (mode
   0600), and the certificate authority that signed it, `ca.pem` (mode 0644).
-  The keys are ECDSA on P-256, the signatures use SHA-256. The certificate
-  names what `--name` gives and nothing else.
+  The certificate names what `--name` gives and nothing else.
+- **With which keys.** Since 0.7.1 each file holds two: one with ECDSA P-256,
+  and one with ML-DSA-65, the post-quantum signature of
+  [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final). The server gives each
+  client the one it can check
+  ([a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate)).
+  `--algorithm es256`, `ml-dsa-65` or `ml-dsa-87` makes one alone; a client
+  without ML-DSA cannot connect to a server that has only one with it. 0.6.6
+  and 0.7.0 make the first alone.
 - **Who trusts it.** A client that is given a copy of `ca.pem`: `ca` in a
   [client file](#mcp-for-an-ai-agent), `--cacert` for curl. Send `key.pem`
   to no one. The authority is made for this one certificate, and its own
@@ -135,8 +142,8 @@ It reads no configuration, and refuses `--config`. It needs no memory-lock
 allowance, since the key goes to a file as it is. A server the internet
 reaches is better served by a certificate that every client trusts:
 [get a Let's Encrypt certificate](@/docs/lets-encrypt.md). For
-`tls.profile = "cnsa2"`, make an ML-DSA-87 certificate
-[with OpenSSL](@/docs/cnsa2-tls.md).
+`tls.profile = "cnsa2"`, give `--algorithm ml-dsa-87` (since 0.7.1), or make
+the certificate [with OpenSSL](@/docs/cnsa2-tls.md).
 
 ## Tenants
 
@@ -648,6 +655,9 @@ ca = "/home/agent/.config/vcon-server/ca.pem"
   server's `tls.profile`; see
   [the coming default](@/docs/post-quantum-tls.md#the-coming-default) and
   [the CNSA 2.0 TLS profile](@/docs/cnsa2-tls.md).
+- `allow_classical_tls`: optional, since release 0.7.1. `false` refuses a
+  server without a post-quantum key exchange; see
+  [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange).
 
 The command connects directly, through no proxy. It exits with code 1 when the
 client file or the key file cannot be read, when the server cannot be reached,
@@ -665,7 +675,7 @@ it needs the same memory-lock allowance.
 running server over its HTTP API: the list, and each vCon's uuid, version,
 times and masked view, with no content until a reveal key shows one part,
 which the audit log records. Like `mcp` it reads a client file (`url`, the
-server's address; `key_file`; and the optional `ca` and `tls_profile`) instead of the server's
+server's address; `key_file`; and the optional `ca`, `tls_profile` and `allow_classical_tls`) instead of the server's
 configuration, opens no data directory and no master key, and locks its
 memory. The release binaries, `cargo install` and a build from source carry
 it (the cargo feature `tui`, on by default); a build made with
@@ -717,7 +727,7 @@ the other kind exits 1 and names both kinds, decided from the keys it has:
 
 ```text
 vcon-server: configuration: mcp.toml is a client file (it has url, key_file), not the server configuration file --config names (listen, tls, data_dir, master_key); mcp and tui read a client file, with --client
-vcon-server: client file: vcon-server.toml is a server configuration file (it has listen, tls, data_dir, master_key), not a client file (url, key_file, ca, tls_profile); the other commands read it, with --config
+vcon-server: client file: vcon-server.toml is a server configuration file (it has listen, tls, data_dir, master_key), not a client file (url, key_file, ca, tls_profile, allow_classical_tls); the other commands read it, with --config
 ```
 
 ### Move mcp and tui to --client

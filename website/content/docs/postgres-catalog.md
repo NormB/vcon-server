@@ -524,8 +524,8 @@ make version 14, release 0.4.18 makes version 15, release 0.4.19 makes
 version 16, and releases 0.4.20 to 0.4.22 make version 18.
 Releases 0.4.23 to 0.4.25 make version 21.
 Releases 0.4.26 to 0.6.6 make version 22.
-Release 0.7.0 makes version 23, so a
-database that any earlier release migrated needs the command once
+Release 0.7.1 makes version 23, as release 0.7.0 does, so a
+database that a release before 0.7.0 migrated needs the command once
 more, with the new binary and before any server starts:
 
 <!-- docs-test: skip the run starts from a new database, which the step above brought to this build's version -->

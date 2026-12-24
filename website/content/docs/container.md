@@ -71,7 +71,7 @@ CMD ["serve", "--config", "/etc/vcon-server/vcon-server.toml"]
 Build it, naming the version:
 
 ```sh
-VERSION=0.7.0
+VERSION=0.7.1
 docker build -q --build-arg VERSION=$VERSION -t vcon-server:$VERSION . >/dev/null
 docker run --rm vcon-server:$VERSION -V
 ```
@@ -275,8 +275,12 @@ docker exec vcon-server vcon-server backup "$BACKUP" --config /etc/vcon-server/v
 ```
 
 ```text
+vcon-server: warning: this backup is not sealed: <what that means, and where to read on>
 {"tenants":1,"tries":1,"versions":0}
 ```
+
+The warning, since 0.7.0, says that this copy is a plain one: see
+[seal backups to a custodian](@/docs/sealed-backups.md).
 
 Copy the backup volume off the host, and the master key apart from it.
 `docker run --rm -v vcon-backup:/backup debian:trixie-slim tar -C /backup -c .`

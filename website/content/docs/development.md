@@ -72,6 +72,7 @@ crates/
         ├── config.rs      the configuration file
         ├── secret_file.rs  the one rule for every secret file the configuration names
         ├── crypto.rs      the one place that calls a cryptographic library
+        ├── toml_file.rs   reading the TOML files of an operator, and what a refusal of one says
         ├── tls.rs         the one TLS crypto provider, X25519MLKEM768 first
         ├── datadir.rs     who may use the data directory at once
         ├── serve.rs       the server and its purge sweep
@@ -2191,7 +2192,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.7.0 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.1 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow

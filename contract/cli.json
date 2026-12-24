@@ -581,6 +581,19 @@
     "vcon-server cert create": {
       "arguments": [],
       "flags": {
+        "--algorithm": {
+          "default": "both",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ALGORITHM>",
+          "values": [
+            "both",
+            "ml-dsa-65",
+            "ml-dsa-87",
+            "es256"
+          ]
+        },
         "--config": {
           "default": null,
           "repeated": false,

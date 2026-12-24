@@ -238,8 +238,10 @@ fn run(rest: &[String]) -> Result<bool, Failure> {
         .https_only(true)
         .timeout(Duration::from_secs(120));
     if let Some(ca) = &o.ca {
-        builder =
-            builder.add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(ca)?)?);
+        // One authority for each certificate the server may give.
+        for ca in reqwest::Certificate::from_pem_bundle(&std::fs::read(ca)?)? {
+            builder = builder.add_root_certificate(ca);
+        }
     }
     let http = builder.build()?;
     let stores = format!("{}/vcons", o.url);

@@ -103,7 +103,8 @@ pub struct Host {
 /// A hosts file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hosts {
-    /// The algorithms every connection may use (`tls_profile`).
+    /// The algorithms every connection may use (`tls_profile` and
+    /// `allow_classical_tls`).
     pub tls_profile: crate::tls::Profile,
     /// The servers, in the file's order.
     pub servers: Vec<Host>,
@@ -113,6 +114,7 @@ pub struct Hosts {
 #[serde(deny_unknown_fields)]
 struct RawHosts {
     tls_profile: Option<String>,
+    allow_classical_tls: Option<bool>,
     #[serde(default)]
     server: Vec<RawHost>,
 }
@@ -139,7 +141,8 @@ pub fn hosts_file(path: &Path) -> Result<Hosts, ConfigError> {
 
 /// Reads a hosts file's text: a `[[server]]` table for each server, with
 /// its `name`, its operator listener's `url`, its `key_file` and an
-/// optional `ca`, and an optional top-level `tls_profile`.
+/// optional `ca`, and an optional top-level `tls_profile` and
+/// `allow_classical_tls`.
 ///
 /// # Errors
 ///
@@ -148,7 +151,7 @@ pub fn hosts_file(path: &Path) -> Result<Hosts, ConfigError> {
 /// `.`, `_` or `-` or is given twice, or a URL that is not `https://`, a
 /// host and a port with nothing after them.
 pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
-    let raw: RawHosts = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: RawHosts = crate::toml_file::read(text)?;
     if raw.server.is_empty() {
         return Err(ConfigError("no [[server]] is named".to_owned()));
     }
@@ -158,11 +161,9 @@ pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
             raw.server.len()
         )));
     }
-    let tls_profile = match raw.tls_profile.as_deref() {
-        None => crate::tls::Profile::default(),
-        Some(text) => crate::tls::Profile::parse(text)
-            .map_err(|why| ConfigError(format!("tls_profile: {why}")))?,
-    };
+    let tls_profile =
+        crate::tls::Profile::chosen(raw.tls_profile.as_deref(), raw.allow_classical_tls)
+            .map_err(|why| ConfigError(format!("tls_profile: {why}")))?;
     let mut servers = Vec::with_capacity(raw.server.len());
     for raw in raw.server {
         let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
@@ -180,9 +181,9 @@ pub fn parse_hosts(text: &str) -> Result<Hosts, ConfigError> {
         }
         let bad = |why: &str| {
             ConfigError(format!(
-                "server {}: url {:?} {why}",
+                "server {}: url {} {why}",
                 raw.name,
-                printable(&raw.url)
+                crate::plain_http::shown(&printable(&raw.url))
             ))
         };
         let url = reqwest::Url::parse(&raw.url).map_err(|_| bad("is not a URL"))?;
@@ -243,6 +244,17 @@ pub fn address_refused(ip: IpAddr, allow_loopback: bool) -> Option<&'static str>
     }
 }
 
+/// One certificate of a listener, as `tls.certificates` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenerCertificate {
+    /// The plane of its listener.
+    pub plane: String,
+    /// Its key's algorithm, if read.
+    pub key_algorithm: Option<String>,
+    /// When it expires, if read.
+    pub not_after: Option<OffsetDateTime>,
+}
+
 /// What one server's inventory says that this command reads, each text
 /// already cleaned. Every field a server may leave out is optional, and
 /// every field this release does not know is ignored.
@@ -272,8 +284,8 @@ pub struct Member {
     pub expiring_count: u64,
     /// The ids of the keys listed as expiring.
     pub expiring: Vec<String>,
-    /// Each listener certificate: its plane and its expiry, if read.
-    pub certificates: Vec<(String, Option<OffsetDateTime>)>,
+    /// Each certificate of each listener.
+    pub certificates: Vec<ListenerCertificate>,
     /// `keys.purges_awaiting_rotation.purges`.
     pub purges_awaiting_rotation: u64,
     /// `keys.purges_awaiting_rotation.oldest`.
@@ -320,11 +332,10 @@ pub fn read_inventory(body: &[u8]) -> Result<Member, String> {
         .and_then(Value::as_array)
         .map(|all| {
             all.iter()
-                .map(|c| {
-                    (
-                        text(c, "/plane").unwrap_or_default(),
-                        time_at(c, "/not_after"),
-                    )
+                .map(|c| ListenerCertificate {
+                    plane: text(c, "/plane").unwrap_or_default(),
+                    key_algorithm: text(c, "/key_algorithm"),
+                    not_after: time_at(c, "/not_after"),
                 })
                 .collect()
         })
@@ -652,18 +663,23 @@ pub fn findings(
             ));
         }
         let soon = now + time::Duration::days(i64::from(thresholds.tls_days));
-        for (plane, not_after) in &member.certificates {
-            if let Some(at) = not_after
-                && *at <= soon
+        for certificate in &member.certificates {
+            if let Some(at) = certificate.not_after
+                && at <= soon
             {
-                let listener = match plane.as_str() {
+                let listener = match certificate.plane.as_str() {
                     "both" => "the one listener".to_owned(),
                     other => format!("the {other} listener"),
                 };
+                // A listener may serve two, each renewed on its own.
+                let kind = certificate
+                    .key_algorithm
+                    .as_ref()
+                    .map_or_else(String::new, |algorithm| format!("{algorithm} "));
                 found.push(one(
                     "tls_expiring",
                     format!(
-                        "the certificate of {listener} expires {}",
+                        "the {kind}certificate of {listener} expires {}",
                         at.format(&Rfc3339).unwrap_or_default()
                     ),
                 ));

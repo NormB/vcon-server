@@ -41,14 +41,14 @@ Post-quantum hybrid key exchange (X25519MLKEM768) on by default, with an
 opt-in [CNSA 2.0 profile](https://vcon-server.com/docs/cnsa2-tls/) that uses
 ML-KEM-1024 alone. See [post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/).
 
-**Status: 0.7.0 released.** The `vcon` and
+**Status: 0.7.1 released.** The `vcon` and
 `vcon-server` crates are on crates.io, and the server for Linux on x86_64 and
 aarch64 is on [GitHub](https://github.com/NormB/vcon-server/releases).
 [What is built](https://vcon-server.com/docs/status/) says what works today,
 and [the 1.0 checklist](https://vcon-server.com/docs/production-checklist/)
 the work planned before release 1.0.
 
-**Known limitations in 0.6:**
+**Known limitations in 0.7:**
 
 - The PostgreSQL catalog is a preview: read
   [its limits](https://vcon-server.com/docs/postgres-catalog/#the-limits-of-the-preview).
@@ -345,6 +345,12 @@ every part.
 - **Post-quantum signatures:** ML-DSA for signed vCons and for the audit
   checkpoints.
 - **The C library:** `libvcon` checks and builds vCons from a program in C.
+- **A classical key exchange refused:** one setting refuses every TLS peer
+  without a post-quantum key exchange.
+- **A certificate of each kind:** one listener serves an ML-DSA certificate
+  and a classical one, and each client gets the one it can check.
+- **`crit` heeded:** a signature or an encrypted vCon that names an extension
+  the server does not know is refused.
 
 ## Install
 

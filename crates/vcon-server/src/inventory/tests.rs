@@ -484,7 +484,7 @@ fn free_text_from_the_host_is_cleaned_at_the_source() {
     let dir = tempfile::tempdir().expect("dir");
     let mut facts = sample_facts(dir.path());
     facts.hostname = Some("host\u{1b}[2J".to_owned());
-    facts.listeners[0].certificate = Err("bad\u{7}".to_owned());
+    facts.listeners[0].certificates = vec![Err("bad\u{7}".to_owned())];
     let answer = document(
         &facts,
         &Live {

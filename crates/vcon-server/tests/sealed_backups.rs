@@ -290,8 +290,12 @@ fn peak(command: &mut Command) -> i64 {
 /// A backup of any size takes the memory of a small one, to make, to verify
 /// and to open. `VCON_SERVER_SEALED_MIB` sets the large one's size: 10240
 /// before a release, on a machine with that much disk.
+///
+/// The prefix `resident_memory_` keeps it out of the AddressSanitizer job
+/// (.github/workflows/sanitizers.yml): the sanitizer's allocator holds freed
+/// memory back, so the resident size there is not what the program needs.
 #[test]
-fn memory_does_not_grow_with_the_backup() {
+fn resident_memory_does_not_grow_with_the_backup() {
     let world = World::new();
     let large = std::env::var("VCON_SERVER_SEALED_MIB")
         .map_or(192, |mib| mib.parse().expect("a number of MiB"));

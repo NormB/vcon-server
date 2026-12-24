@@ -63,7 +63,7 @@ toml = "1.1.8"
 # trusted certificates are given to it, so none of its own are built in.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
 uuid = { version = "1.29.0", features = ["serde"] }
-vcon = { path = "../vcon", version = "0.7.0" }
+vcon = { path = "../vcon", version = "0.7.1" }
 zeroize = "1.9.1"
 
 [dev-dependencies]

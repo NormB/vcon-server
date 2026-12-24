@@ -37,8 +37,9 @@ pub struct ClientConfig {
     /// PEM certificates to trust for the server; the system's roots when
     /// absent.
     pub ca: Option<PathBuf>,
-    /// The algorithms the connection may use (`tls_profile`): `hybrid`
-    /// unless the file says otherwise.
+    /// The algorithms the connection may use (`tls_profile` and
+    /// `allow_classical_tls`): `hybrid` with a classical key exchange unless
+    /// the file says otherwise.
     pub tls_profile: crate::tls::Profile,
 }
 
@@ -49,12 +50,19 @@ struct Raw {
     key_file: PathBuf,
     ca: Option<PathBuf>,
     tls_profile: Option<String>,
+    allow_classical_tls: Option<bool>,
 }
 
 /// Every key of the client file, in the order of `Raw`.
 /// [`crate::cli_files`] tells this file from a server configuration file by
 /// them.
-pub const CLIENT_KEYS: &[&str] = &["url", "key_file", "ca", "tls_profile"];
+pub const CLIENT_KEYS: &[&str] = &[
+    "url",
+    "key_file",
+    "ca",
+    "tls_profile",
+    "allow_classical_tls",
+];
 
 /// Reads the client file at `path`.
 ///
@@ -80,22 +88,22 @@ pub fn client_config(path: &Path) -> Result<ClientConfig, ConfigError> {
 /// [`ConfigError`] when the text is not TOML, has a key a client file
 /// does not take, or names a URL that is not `https`.
 pub fn parse_client(text: &str) -> Result<ClientConfig, ConfigError> {
-    let raw: Raw = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+    let raw: Raw = crate::toml_file::read(text)?;
     if !raw.url.starts_with("https://") {
         return Err(ConfigError(format!(
-            "url: {:?} is not an https:// URL",
-            raw.url
+            "url: {} is not an https:// URL",
+            crate::plain_http::shown(&raw.url)
         )));
     }
     Ok(ClientConfig {
         url: raw.url,
         key_file: raw.key_file,
         ca: raw.ca,
-        tls_profile: match raw.tls_profile.as_deref() {
-            None => crate::tls::Profile::default(),
-            Some(text) => crate::tls::Profile::parse(text)
-                .map_err(|why| ConfigError(format!("tls_profile: {why}")))?,
-        },
+        tls_profile: crate::tls::Profile::chosen(
+            raw.tls_profile.as_deref(),
+            raw.allow_classical_tls,
+        )
+        .map_err(|why| ConfigError(format!("tls_profile: {why}")))?,
     })
 }
 

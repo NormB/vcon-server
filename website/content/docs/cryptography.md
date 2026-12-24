@@ -78,8 +78,10 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | TLS key exchange | X25519MLKEM768 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final) | A for its ML-KEM half | the build's library |
 | | secp256r1, secp384r1 | [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
 | | X25519 alone, under `hybrid` | none | **N** | the build's library |
+| | SecP256r1MLKEM768, with `tls.allow_classical_tls = false` | FIPS 203, SP 800-56A | A | the build's library |
 | | ML-KEM-1024, under `cnsa2` | FIPS 203 | A | the build's library |
 | The certificate and keys `cert create` makes (since 0.6.6) | ECDSA on P-256 with SHA-256 | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) | A | the build's library |
+| | ML-DSA-65 or ML-DSA-87, since release 0.7.1 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
 | TLS certificates | ECDSA, RSA from 2048 bits, Ed25519 | FIPS 186-5 | A | the build's library |
 | | ML-DSA-44, ML-DSA-65, ML-DSA-87 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | A | the build's library |
 | The local catalogs | AES-256-CBC, HMAC with SHA-512 | SP 800-38A, FIPS 198-1 | A | SQLCipher, on OpenSSL |
@@ -109,7 +111,7 @@ then; a signature is safe until then. This is what each use has:
 
 | Use | Post-quantum | What stays classical, and why |
 |---|---|---|
-| TLS key exchange | X25519MLKEM768 (FIPS 203), offered first under every profile but `cnsa2`, which takes ML-KEM-1024 alone | `hybrid` and `approved` still take a peer that has only a classical group. `cnsa2` refuses it |
+| TLS key exchange | X25519MLKEM768 (FIPS 203), offered first under every profile but `cnsa2`, which takes ML-KEM-1024 alone | `hybrid` and `approved` still take a peer that has only a classical group, unless [`tls.allow_classical_tls = false`](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange) (since release 0.7.1). `cnsa2` refuses it |
 | TLS certificates | ML-DSA (FIPS 204), the server's own and a peer's | RSA and ECDSA certificates are accepted too, since Let's Encrypt does not issue ML-DSA ones yet. `cnsa2` takes ML-DSA-87 alone |
 | Signed vCons | ML-DSA, since release 0.7.0 | `RS256`, which the vCon draft recommends, `ES256`, `ES384` and `EdDSA` count unless [`signatures.algorithms`](@/docs/configuration.md#post-quantum-signatures) leaves them out |
 | Signed audit checkpoints | ML-DSA, since release 0.7.0, with [`audit.signature_algorithm`](@/docs/audit-logs.md#the-signature-of-a-checkpoint) | Ed25519 is the default: its signature has 64 bytes, and one of ML-DSA-65 has 3309 |

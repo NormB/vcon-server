@@ -83,10 +83,14 @@ certificate authority, such as the `ca.pem` of getting started.
 `tls_profile = "approved"` leaves out the two algorithms no NIST standard
 approves ([the coming default](@/docs/post-quantum-tls.md#the-coming-default)),
 and `tls_profile = "cnsa2"` connects to a server with the
-[CNSA 2.0 profile](@/docs/cnsa2-tls.md).
+[CNSA 2.0 profile](@/docs/cnsa2-tls.md). Since release 0.7.1,
+`allow_classical_tls = false` refuses a server without a post-quantum key
+exchange
+([refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange)).
 
 Each setting is an option too, which wins over the file: `--url`,
-`--key-file`, `--ca` and `--tls-profile`. `--key-fd 3` reads the key from an
+`--key-file`, `--ca`, `--tls-profile`, and `--no-classical-tls` or
+`--allow-classical-tls`. `--key-fd 3` reads the key from an
 open file descriptor, for a key in a secret store. No option takes the key
 itself: other users could see it in the list of processes. A key file that
 other users can read is refused, as the server refuses its own.
@@ -226,7 +230,8 @@ same
 
 A signature is not verified, and nothing is decrypted. For a signed or an
 encrypted vCon, `not_checked` in the line says so: equal bytes hold the same
-signature, whoever made it.
+signature, whoever made it. So the client does not look at a `crit` parameter
+either; the server does, where it checks signatures or has the tenant's key.
 
 ## Exit codes
 

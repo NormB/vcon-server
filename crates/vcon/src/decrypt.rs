@@ -26,6 +26,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
 use crate::Form;
+use crate::jose::{self, Crit};
 use crate::read::{Inspection, Limits, Rejection};
 use crate::rules::Allow;
 use crate::write::{CryptoError, Zeroizing};
@@ -78,6 +79,13 @@ pub enum DecryptError {
     /// or without `ciphertext`, `iv`, `tag` and a recipient, or with one of
     /// them not base64url text.
     NotEncrypted,
+    /// Its `crit` is not as RFC 7516 (section 4.1.13) says: it is outside
+    /// the protected header, not a list of names, empty, names one twice,
+    /// or names a parameter that the standards define or that is in no
+    /// header.
+    MalformedCrit,
+    /// Its `crit` names an extension, and none is known here.
+    UnknownCrit,
     /// No recipient has an `alg` the key takes and a content key it
     /// unwraps: the vCon was not encrypted for this key.
     NoRecipient,
@@ -96,6 +104,8 @@ impl fmt::Display for DecryptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             DecryptError::NotEncrypted => "the body is not a JWE in the JSON serialization",
+            DecryptError::MalformedCrit => "its crit is not as RFC 7516 says",
+            DecryptError::UnknownCrit => "its crit names an extension that is not known here",
             DecryptError::NoRecipient => "no recipient is one this key opens",
             DecryptError::UnsupportedEnc => "its enc is not one this reader decrypts",
             DecryptError::NotAuthentic => "the ciphertext is not authentic under its content key",
@@ -171,6 +181,12 @@ pub fn decrypt(
         Some(_) => return Err(DecryptError::NotEncrypted),
     }
     let recipients = recipients(&object)?;
+    let mut others = vec![&unprotected];
+    others.extend(recipients.iter().map(|(header, _)| header));
+    jose::crit(&protected_header, &others, jose::JWE_PARAMETERS).map_err(|why| match why {
+        Crit::Malformed => DecryptError::MalformedCrit,
+        Crit::Unknown => DecryptError::UnknownCrit,
+    })?;
     let named = |name: &str, header: &Map<String, Value>| {
         [&protected_header, &unprotected, header]
             .into_iter()

@@ -171,6 +171,10 @@ fn the_flags_table_gives_the_defaults_the_harness_uses() {
         ("--mix", o.mix.clone()),
         ("--max-load", o.max_load.to_string()),
         ("--tls-profile", o.tls_profile.name().to_owned()),
+        (
+            "--allow-classical-tls",
+            o.tls_profile.allows_classical().to_string(),
+        ),
     ];
     let rows = flag_rows(&page());
     let flags: Vec<&str> = rows.iter().map(|(flag, _)| flag.as_str()).collect();

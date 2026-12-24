@@ -159,7 +159,9 @@ impl fmt::Display for ServeError {
                  [storage.parquet] table back, since packed versions cannot be turned back into \
                  objects; vcon-server check names the tenants"
             ),
-            ServeError::Tls(crate::api::TlsError::KeyFile(why)) => {
+            ServeError::Tls(
+                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+            ) => {
                 write!(f, "the TLS certificate or key cannot be used: {why}")
             }
             ServeError::Tls(crate::api::TlsError::Profile(why)) => write!(
@@ -175,7 +177,9 @@ impl fmt::Display for ServeError {
             ),
             ServeError::Tls(e) => write!(f, "the TLS certificate or key cannot be used: {e:?}"),
             ServeError::Listen(e) => write!(f, "the listening address cannot be bound: {e}"),
-            ServeError::OperatorTls(crate::api::TlsError::KeyFile(why)) => write!(
+            ServeError::OperatorTls(
+                crate::api::TlsError::KeyFile(why) | crate::api::TlsError::Pairs(why),
+            ) => write!(
                 f,
                 "the operator listener's TLS certificate or key cannot be used: {why}"
             ),
@@ -390,7 +394,7 @@ async fn serve_opened(
         .map_err(ServeError::UrlFetch)?;
     let decryption = crate::decryption::Keys::load(config.decryption_key_dir.as_deref())
         .map_err(ServeError::Decryption)?;
-    let tls = api::tls_config_named(
+    let tls = api::listener_tls(
         &config.tls_cert,
         &config.tls_key,
         "tls.key",
@@ -407,7 +411,7 @@ async fn serve_opened(
     // anything is served, so a start that cannot have both serves neither.
     let operator = match &config.operator {
         Some(operator) => {
-            let tls = api::tls_config_named(
+            let tls = api::listener_tls(
                 &operator.tls_cert,
                 &operator.tls_key,
                 operator_key_name(config, operator),
@@ -428,10 +432,18 @@ async fn serve_opened(
         false => None,
         true => {
             let (config, tenants) = (config.clone(), tenants.clone());
-            let operator_bound = operator.as_ref().map(|(_, _, bound)| *bound);
+            let serving = |plane, address, tls: &crate::tls::Listening| {
+                crate::inventory::Listener::new(plane, address, &tls.certificates)
+            };
+            let listeners = match &operator {
+                None => vec![serving(Plane::Both, bound, &tls)],
+                Some((_, operator_tls, operator_bound)) => vec![
+                    serving(Plane::Tenant, bound, &tls),
+                    serving(Plane::Operator, *operator_bound, operator_tls),
+                ],
+            };
             Some(Arc::new(
-                blocking(move || inventory_at_start(&config, &tenants, bound, operator_bound))
-                    .await?,
+                blocking(move || inventory_at_start(&config, &tenants, listeners)).await?,
             ))
         }
     };
@@ -547,7 +559,7 @@ async fn serve_opened(
             }
             return api::serve_observed(
                 listener,
-                tls,
+                Arc::new(tls.config),
                 api::router(Arc::new(app)),
                 until_halted(halted),
                 config.connection,
@@ -580,7 +592,7 @@ async fn serve_opened(
         let (tenant, operator) = tokio::join!(
             api::serve_observed(
                 listener,
-                tls,
+                Arc::new(tls.config),
                 api::router(Arc::new(tenant_app)),
                 until_halted(halted.clone()),
                 config.connection,
@@ -588,7 +600,7 @@ async fn serve_opened(
             ),
             api::serve_observed(
                 operator_listener,
-                operator_tls,
+                Arc::new(operator_tls.config),
                 api::router(Arc::new(operator_app)),
                 until_halted(halted),
                 config.connection,
@@ -1189,19 +1201,17 @@ fn app_from(
 }
 
 /// The inventory of a server that serves it (`fleet.inventory = true`),
-/// set up after its listeners are bound to `tenant` and `operator`: its
-/// instance id, read or made in the data directory, the installation's
-/// id, read or made in the registry, and the facts of its configuration
-/// and certificates.
+/// set up after its `listeners` are bound: its instance id, read or made in
+/// the data directory, the installation's id, read or made in the registry,
+/// and the facts of its configuration.
 #[cfg(feature = "fleet")]
 fn inventory_at_start(
     config: &Config,
     tenants: &Tenants,
-    tenant: std::net::SocketAddr,
-    operator: Option<std::net::SocketAddr>,
+    listeners: Vec<crate::inventory::Listener>,
 ) -> Result<crate::inventory::Inventory, ServeError> {
     use crate::config::{CatalogStore, ObjectStore};
-    use crate::inventory::{self, Facts, Listener};
+    use crate::inventory::{self, Facts};
     let instance_id = inventory::instance_id(&config.data_dir).map_err(|e| {
         ServeError::Inventory(format!(
             "{}: {e}",
@@ -1212,22 +1222,6 @@ fn inventory_at_start(
         .deployment()
         .map(|id| crate::audit::chain::hex(&id))
         .map_err(ServeError::Registry)?;
-    let mut listeners = vec![Listener {
-        plane: if operator.is_some() {
-            Plane::Tenant
-        } else {
-            Plane::Both
-        },
-        address: tenant,
-        certificate: inventory::certificate_file(&config.tls_cert),
-    }];
-    if let (Some(address), Some(settings)) = (operator, &config.operator) {
-        listeners.push(Listener {
-            plane: Plane::Operator,
-            address,
-            certificate: inventory::certificate_file(&settings.tls_cert),
-        });
-    }
     Ok(inventory::Inventory::new(Facts {
         instance_id,
         archive_id,
@@ -1236,6 +1230,7 @@ fn inventory_at_start(
         started_at: time::OffsetDateTime::now_utc(),
         config_sha256: config.source_sha256.clone(),
         tls_profile: config.tls_profile.name(),
+        allow_classical_tls: config.tls_profile.allows_classical(),
         listeners,
         catalog_backend: match config.catalog {
             CatalogStore::Local => "local",

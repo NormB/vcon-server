@@ -151,7 +151,10 @@ peer without it gets a classical group: see
 [post-quantum TLS](@/docs/post-quantum-tls.md). Since release 0.6.6,
 `tls.profile = "approved"` leaves out the two algorithms no NIST standard
 approves, X25519 alone and ChaCha20-Poly1305
-([the coming default](@/docs/post-quantum-tls.md#the-coming-default)). With `tls.profile =
+([the coming default](@/docs/post-quantum-tls.md#the-coming-default)). Since
+release 0.7.1, `tls.allow_classical_tls = false` refuses every peer without a
+post-quantum key exchange
+([refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange)). With `tls.profile =
 "cnsa2"`, every connection is TLS 1.3 with TLS_AES_256_GCM_SHA384,
 ML-KEM-1024 and ML-DSA-87 only, and S3 and a catalog in PostgreSQL are
 refused

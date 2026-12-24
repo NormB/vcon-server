@@ -47,6 +47,91 @@ fn a_cnsa2_server_is_reached_and_no_other_one_is_with_that_profile() {
     );
 }
 
+/// With no classical key exchange the server, which has X25519MLKEM768, is
+/// reached; one without it is not, by the program and by the library, and the
+/// refusal names the setting. The last switch typed wins over the file.
+#[test]
+fn a_server_without_a_post_quantum_key_exchange_can_be_refused() {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    use rustls::pki_types::pem::PemObject as _;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+    let server = Server::start();
+    let mut options = server.options();
+    options.allow_classical_tls = false;
+    let client = Client::new(&server.url(), &server.key(), &options).expect("a client");
+    assert!(client.store(&vcon(1)).expect("stored").new, "over ML-KEM");
+
+    let mut provider = Arc::unwrap_or_clone(vcon_server::tls::provider());
+    provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1];
+    let chain = CertificateDer::pem_file_iter(server.path("cert.pem"))
+        .expect("the file")
+        .collect::<Result<_, _>>()
+        .expect("PEM");
+    let key = PrivateKeyDer::from_pem_file(server.path("key.pem")).expect("the key");
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .expect("a server");
+    let config = Arc::new(config);
+    let agreed = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&agreed);
+    let classical = StubServer::start(move |mut stream| {
+        let mut tls = rustls::ServerConnection::new(Arc::clone(&config)).expect("a connection");
+        while tls.is_handshaking() && tls.complete_io(&mut stream).is_ok() {}
+        if !tls.is_handshaking() {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let port = classical.address().port();
+    let url = format!("https://localhost:{port}");
+    let client = Client::new(&url, &server.key(), &options).expect("a client");
+    let error = client.store(&vcon(1)).expect_err("a classical server");
+    assert!(
+        matches!(&error, Error::Untrusted(why) if why.contains("allow_classical_tls = false")),
+        "it names the setting: {error}"
+    );
+    assert_eq!(
+        agreed.load(Ordering::SeqCst),
+        0,
+        "no handshake was completed"
+    );
+
+    let file = server.path("strict.toml");
+    let whole = std::fs::read_to_string(server.path("client.toml")).expect("the client file");
+    std::fs::write(&file, format!("{whole}allow_classical_tls = false\n")).expect("written");
+    for (switches, code, met) in [
+        (&["--retry-for", "0"][..], 9, 0),
+        (&["--retry-for", "0", "--allow-classical-tls"], 7, 1),
+        (
+            &[
+                "--retry-for",
+                "0",
+                "--allow-classical-tls",
+                "--no-classical-tls",
+            ],
+            9,
+            0,
+        ),
+    ] {
+        let before = agreed.load(Ordering::SeqCst);
+        let ran = run(program()
+            .arg("--client")
+            .arg(&file)
+            .args(["--url", &url])
+            .args(switches)
+            .arg("list"));
+        assert_eq!(ran.code, code, "{switches:?}: {}", ran.report);
+        assert_eq!(
+            agreed.load(Ordering::SeqCst) - before,
+            met,
+            "{switches:?}: the handshakes completed"
+        );
+    }
+}
+
 #[test]
 fn a_certificate_of_another_authority_ends_the_run_at_once() {
     let server = Server::start();

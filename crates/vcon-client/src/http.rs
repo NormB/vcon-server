@@ -42,6 +42,7 @@ pub(crate) struct Http {
     bearer: HeaderValue,
     retry_for: Duration,
     max_answer: u64,
+    allow_classical_tls: bool,
 }
 
 /// A request: a `GET`, or a `POST` when it has a body.
@@ -116,7 +117,9 @@ impl Http {
         bearer.set_sensitive(true);
         let tls = TlsConfig::builder()
             .root_certs(RootCerts::new_with_certs(&roots(options.ca.as_deref())?))
-            .unversioned_rustls_crypto_provider(options.tls_profile.provider())
+            .unversioned_rustls_crypto_provider(
+                options.tls_profile.provider(options.allow_classical_tls),
+            )
             .build();
         let agent = Agent::config_builder()
             .https_only(true)
@@ -140,6 +143,7 @@ impl Http {
             bearer,
             retry_for: options.retry_for,
             max_answer: options.max_answer,
+            allow_classical_tls: options.allow_classical_tls,
         })
     }
 
@@ -210,7 +214,9 @@ impl Http {
                 get.header(AUTHORIZATION, self.bearer.clone()).call()
             }
         };
-        let (parts, mut body) = sent.map_err(failure)?.into_parts();
+        let (parts, mut body) = sent
+            .map_err(|error| failure(error, self.allow_classical_tls))?
+            .into_parts();
         let status = parts.status.as_u16();
         let wanted = expected.contains(&status);
         let limit = if wanted { self.max_answer } else { MAX_REFUSAL };
@@ -242,14 +248,14 @@ fn refusal(answer: &Answer) -> Error {
     }
 }
 
-fn failure(error: ureq::Error) -> Failure {
+fn failure(error: ureq::Error, allow_classical: bool) -> Failure {
     let tls = match &error {
         ureq::Error::Rustls(tls) => Some(tls),
         ureq::Error::Io(io) => io.get_ref().and_then(|inner| inner.downcast_ref()),
         _ => None,
     };
     if let Some(tls) = tls {
-        return Failure::Final(Error::Untrusted(tls.to_string()));
+        return Failure::Final(Error::Untrusted(crate::tls::describe(tls, allow_classical)));
     }
     match error {
         ureq::Error::Io(_)
@@ -302,7 +308,7 @@ fn roots(pem: Option<&[u8]>) -> Result<Vec<Certificate<'static>>, Error> {
         None => rustls_native_certs::load_native_certs().certs,
         Some(pem) => CertificateDer::pem_slice_iter(pem)
             .collect::<Result<_, _>>()
-            .map_err(|error| refused(format!("not PEM: {error}")))?,
+            .map_err(|_| refused("not PEM that can be read".to_owned()))?,
     };
     if found.is_empty() {
         return Err(refused(match pem {

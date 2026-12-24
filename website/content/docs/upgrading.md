@@ -31,6 +31,46 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.0 to 0.7.1
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.1 and start it. Your certificate and your configuration stay.
+
+A downgrade is possible: install 0.7.0 again and start it on the same
+data directory. Take out of the configuration what 0.7.0 does not know:
+`tls.allow_classical_tls`. Leave one certificate and its key in the files of
+`tls.cert` and `tls.key`, for 0.7.0 looks at the first key alone.
+
+Look at these before you upgrade:
+
+- **Two private keys in the file of `tls.key` are two certificates.** 0.7.0
+  used the first and passed over the second. Now one must be an ML-DSA key and
+  the other a classical one, each with its certificate in `tls.cert`; anything
+  else stops the start. A file with one key is as before.
+- **`cert create` makes two certificates in the same files**, a classical one
+  and one with ML-DSA-65. A script that expects one gives
+  `--algorithm es256`.
+- **A signature with a `crit` parameter does not verify**, and an encrypted
+  vCon with one does not open. With `signatures.require = true`, or a tenant's
+  decryption key, such a vCon is now refused, with
+  [`bad-signature`](@/problems/bad-signature.md) or
+  [`undecryptable`](@/problems/undecryptable.md).
+
+What is different in 0.7.1:
+
+- **`tls.allow_classical_tls = false`** refuses every TLS peer without a
+  post-quantum key exchange, on the listeners and on every connection the
+  server makes. The default still takes them (see
+  [refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange)).
+- **A listener can serve an ML-DSA certificate beside a classical one**, and
+  each client gets the one it can check (see
+  [a post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate)).
+- **The inventory lists each certificate of a listener**, and
+  `fleet inventory --tls-days` warns of each and names its algorithm.
+
 ## From 0.6.6 to 0.7.0
 
 The upgrade is not the binary alone: the catalogs move to schema version
@@ -1664,7 +1704,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.0
+NEW_VERSION=0.7.1
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt
