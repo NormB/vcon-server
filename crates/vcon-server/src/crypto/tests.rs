@@ -281,3 +281,171 @@ fn equal_is_equal_in_length_and_bytes() {
     assert!(!super::same(b"abc", b"abd"), "the last byte");
     assert!(!super::same(b"abc", b"ab"), "shorter");
 }
+
+/// What the seam gives for a key, against AWS-LC called directly.
+mod sealed_backups {
+    use std::num::NonZeroU32;
+
+    use aws_lc_rs::agreement::{ECDH_P384, PrivateKey, UnparsedPublicKey, agree};
+    use aws_lc_rs::encoding::{AsBigEndian, EcPrivateKeyBin};
+    use aws_lc_rs::hmac;
+    use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_1024};
+
+    use super::super::{
+        KEM_LEN, KEM_PRIVATE_LEN, P384Key, Refused, Sha384, counter_kdf, kem_decapsulate,
+        kem_encapsulate, kem_generate, one_step_kdf, pbkdf2_sha512,
+    };
+    use super::hex;
+
+    #[test]
+    fn sha384_in_parts_is_the_published_one() {
+        let mut hash = Sha384::new();
+        hash.update(b"ab");
+        hash.update(b"");
+        hash.update(b"c");
+        assert_eq!(
+            hash.finish().to_vec(),
+            hex(concat!(
+                "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed",
+                "8086072ba1e7cc2358baeca134c825a7"
+            )),
+            "FIPS 180-4's abc"
+        );
+    }
+
+    #[test]
+    fn ml_kem_keys_and_ciphertexts_cross_to_aws_lc_and_back() {
+        let mut ours = [0; KEM_PRIVATE_LEN];
+        kem_generate(&mut ours);
+        let theirs = DecapsulationKey::generate(&ML_KEM_1024).expect("a key");
+        let theirs = theirs.key_bytes().expect("its bytes");
+        let theirs: [u8; KEM_PRIVATE_LEN] = theirs.as_ref().try_into().expect("3168 bytes");
+        for private in [ours, theirs] {
+            let public: &[u8; KEM_LEN] = private[1536..].first_chunk().expect("the public key");
+            // Sealed here, opened by both.
+            let (mut made, mut found) = ([0; 32], [0; 32]);
+            let sent = kem_encapsulate(public, &mut made).expect("encapsulates");
+            kem_decapsulate(&private, &sent, &mut found).expect("decapsulates");
+            assert_eq!(found, made, "opened here");
+            let direct = DecapsulationKey::new(&ML_KEM_1024, &private).expect("a key");
+            let by_aws_lc = direct.decapsulate(Ciphertext::from(&sent[..]));
+            assert_eq!(by_aws_lc.expect("opens").as_ref(), made, "opened by AWS-LC");
+            // Sealed by AWS-LC, opened here.
+            let (sent, made) = EncapsulationKey::new(&ML_KEM_1024, public)
+                .and_then(|key| key.encapsulate().map_err(|_| unreachable!("encapsulates")))
+                .expect("a key");
+            let sent: [u8; KEM_LEN] = sent.as_ref().try_into().expect("1568 bytes");
+            kem_decapsulate(&private, &sent, &mut found).expect("decapsulates");
+            assert_eq!(found, made.as_ref(), "AWS-LC's, opened here");
+            // Changed: another secret, the same one by both, and no error.
+            let mut changed = sent;
+            changed[9] ^= 1;
+            kem_decapsulate(&private, &changed, &mut found).expect("gives a secret");
+            assert_ne!(found, made.as_ref(), "another secret");
+            let direct = direct.decapsulate(Ciphertext::from(&changed[..]));
+            assert_eq!(direct.expect("gives one").as_ref(), found, "FIPS 203's");
+        }
+    }
+
+    #[test]
+    fn p384_keys_and_secrets_are_those_of_aws_lc() {
+        let ours = P384Key::generate();
+        let mut scalar = [0; 48];
+        ours.scalar(&mut scalar);
+        let direct = PrivateKey::from_private_key(&ECDH_P384, &scalar).expect("the same key");
+        let public = direct.compute_public_key().expect("its point");
+        assert_eq!(&ours.public()[..], public.as_ref(), "one scalar, one point");
+        let again = P384Key::from_scalar(&scalar).expect("a key");
+        assert_eq!(again.public(), ours.public(), "read back");
+
+        let theirs = PrivateKey::generate(&ECDH_P384).expect("a key");
+        let point = theirs.compute_public_key().expect("its point");
+        let point: [u8; 97] = point.as_ref().try_into().expect("97 bytes");
+        let mut secret = [0; 48];
+        ours.agree(&point, &mut secret).expect("agrees");
+        let direct = agree(
+            &theirs,
+            UnparsedPublicKey::new(&ECDH_P384, &ours.public()[..]),
+            (),
+            |found| Ok(found.to_vec()),
+        );
+        assert_eq!(direct, Ok(secret.to_vec()), "the same secret on both sides");
+        let theirs: EcPrivateKeyBin<'_> = theirs.as_be_bytes().expect("its scalar");
+        let theirs = theirs.as_ref().try_into().expect("48 bytes");
+        assert_eq!(
+            P384Key::from_scalar(theirs).expect("a key").public(),
+            &point,
+            "AWS-LC's key, read here"
+        );
+    }
+
+    /// A scalar is from 1 to one less than the group's order, and a point is
+    /// uncompressed and on the curve, whatever the library would take.
+    #[test]
+    fn what_is_no_p384_key_is_refused() {
+        let order = hex(concat!(
+            "ffffffffffffffffffffffffffffffffffffffffffffffff",
+            "c7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+        ));
+        let order: [u8; 48] = order.try_into().expect("48 bytes");
+        let mut last = order;
+        last[47] -= 1;
+        let mut one = [0; 48];
+        one[47] = 1;
+        for (scalar, good) in [
+            (one, true),
+            (last, true),
+            ([0; 48], false),
+            (order, false),
+            ([0xff; 48], false),
+        ] {
+            assert_eq!(P384Key::from_scalar(&scalar).is_ok(), good, "{scalar:02x?}");
+        }
+        let (mine, other) = (P384Key::generate(), P384Key::generate());
+        let mut secret = [0; 48];
+        for first in [0, 2, 3, 6, 7] {
+            let mut point = *other.public();
+            point[0] = first;
+            assert_eq!(mine.agree(&point, &mut secret), Err(Refused), "{first}");
+        }
+        let mut point = *other.public();
+        point[96] ^= 1;
+        assert_eq!(
+            mine.agree(&point, &mut secret),
+            Err(Refused),
+            "off the curve"
+        );
+    }
+
+    #[test]
+    fn the_kdfs_are_one_hmac_as_their_standards_say() {
+        let mac = |key: &[u8], parts: &[&[u8]]| {
+            hmac::sign(&hmac::Key::new(hmac::HMAC_SHA384, key), &parts.concat())
+                .as_ref()
+                .to_vec()
+        };
+        for len in [1, 32, 48] {
+            let mut out = vec![0; len];
+            one_step_kdf(b"shared", b"info", &mut out);
+            let want = mac(&[0; 128], &[&[0, 0, 0, 1], b"shared", b"info"]);
+            assert_eq!(out, want[..len], "SP 800-56C, {len} bytes");
+            counter_kdf(b"key", b"info", &mut out);
+            let want = mac(b"key", &[&[0, 0, 0, 1], b"info"]);
+            assert_eq!(out, want[..len], "SP 800-108, {len} bytes");
+        }
+    }
+
+    #[test]
+    fn pbkdf2_is_that_of_aws_lc() {
+        use aws_lc_rs::pbkdf2::{PBKDF2_HMAC_SHA512, derive};
+        for (passphrase, salt, rounds) in
+            [(&b"correct horse"[..], &[7; 32][..], 1000), (b"", b"s", 1)]
+        {
+            let rounds = NonZeroU32::new(rounds).expect("more than 0");
+            let (mut ours, mut theirs) = ([0; 80], [0; 80]);
+            pbkdf2_sha512(passphrase, salt, rounds, &mut ours);
+            derive(PBKDF2_HMAC_SHA512, rounds, salt, passphrase, &mut theirs);
+            assert_eq!(ours, theirs, "{rounds} rounds, over one block");
+        }
+    }
+}

@@ -38,6 +38,22 @@ use crate::tenants::{OpenStep, RegistryError, TenantError};
 
 mod durable;
 
+/// Refuses the catalog at `path` when changes to it are still in its WAL:
+/// its one file, taken alone, would lack them.
+pub(crate) fn settled(path: &Path) -> std::io::Result<()> {
+    catalog::settled(path).map_err(std::io::Error::other)
+}
+
+/// The size of the catalog at `path` with its WAL. A file that cannot be
+/// read counts nothing: copying it reports why.
+pub(crate) fn file_sizes(path: &Path) -> u64 {
+    [path.to_owned(), catalog::sibling(path, "-wal")]
+        .iter()
+        .filter_map(|file| std::fs::metadata(file).ok())
+        .map(|file| file.len())
+        .sum()
+}
+
 /// The connection tests reach the local catalogs through.
 #[cfg(test)]
 pub(crate) type LocalConn = Connection;

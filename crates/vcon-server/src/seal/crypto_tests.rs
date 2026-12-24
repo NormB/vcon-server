@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! Tests of the cryptography: that each piece is the published algorithm,
-//! computed here a second way, and refuses what it must.
+//! computed here a second way, by AWS-LC whichever library the build is on,
+//! and refuses what it must.
 
 use aws_lc_rs::hmac;
+use aws_lc_rs::kem::{DecapsulationKey, ML_KEM_1024};
 
 use super::{
-    Cipher, DecapsulationKey, Failed, KEM_LEN, KEM_PRIVATE_LEN, KEM_PUBLIC_AT, ML_KEM_1024,
-    SEAL_PRIVATE_LEN, SHARED_LEN, SealPublic, Secret, Signer, decapsulate, derived_check,
-    derived_key, encapsulate, key_from_passphrase, key_from_shared, random, random_key,
-    seal_private, signing_private, verify,
+    Cipher, Failed, KEM_LEN, KEM_PRIVATE_LEN, KEM_PUBLIC_AT, SEAL_PRIVATE_LEN, SHARED_LEN,
+    SealPublic, Secret, Signer, decapsulate, derived_check, derived_key, encapsulate,
+    key_from_passphrase, key_from_shared, random, random_key, seal_private, signing_private,
+    verify,
 };
 
 fn secret(bytes: &[u8]) -> Secret {

@@ -66,6 +66,12 @@ A = approved; N = in no NIST standard; – = not used for protection.
 | Signatures of signed vCons | RS256, ES256, ES384, EdDSA (Ed25519) | FIPS 186-5 | A | the build's library |
 | | ML-DSA-44, ML-DSA-65, ML-DSA-87, from release 0.7.0 | FIPS 204 | A | the build's library |
 | Encrypted vCons opened with a tenant's key | RSA-OAEP with SHA-1 or SHA-256; A256CBC-HS512 | [SP 800-56B](https://csrc.nist.gov/pubs/sp/800/56/b/r2/final); [SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final), FIPS 198-1 | A; the draft names RSA-OAEP with SHA-1 | the build's library |
+| Sealed backups, from release 0.7.0: a key for each recipient | ML-KEM-1024 and ECDH on P-384, both | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final), [SP 800-56A](https://csrc.nist.gov/pubs/sp/800/56/a/r3/final) | A | the build's library |
+| | the two joined by the one-step KDF with HMAC-SHA-384 | SP 800-56C, [SP 800-227](https://csrc.nist.gov/pubs/sp/800/227/final) 4.6.2 | A | the build's library |
+| | the backup's own keys from the KDF in counter mode with HMAC-SHA-384 | [SP 800-108](https://csrc.nist.gov/pubs/sp/800/108/r1/upd1/final) | A | the build's library |
+| | AES-256-GCM, a random 96-bit nonce made by the library | FIPS 197, SP 800-38D 8.2.2 | A | the build's library |
+| | signed with ML-DSA-87; hashes with SHA-384 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), FIPS 180-4 | A | the build's library |
+| | a key file's passphrase: PBKDF2 with HMAC-SHA-512 | [SP 800-132](https://csrc.nist.gov/pubs/sp/800/132/final) | A | the build's library |
 | Keys, nonces, tokens and ids | the library's random generator | [SP 800-90A](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final) | A | the build's library |
 | TLS records | AES-128-GCM, AES-256-GCM | FIPS 197, SP 800-38D | A | the build's library |
 | | ChaCha20-Poly1305, under `hybrid` | none | **N** | the build's library |
@@ -108,6 +114,7 @@ then; a signature is safe until then. This is what each use has:
 | Signed vCons | ML-DSA, from release 0.7.0 | `RS256`, which the vCon draft recommends, `ES256`, `ES384` and `EdDSA` count unless [`signatures.algorithms`](@/docs/configuration.md#post-quantum-signatures) leaves them out |
 | Signed audit checkpoints | ML-DSA, from release 0.7.0, with [`audit.signature_algorithm`](@/docs/audit-logs.md#the-signature-of-a-checkpoint) | Ed25519 is the default: its signature has 64 bytes, and one of ML-DSA-65 has 3309 |
 | Encrypted vCons | none | RSA-OAEP wraps the content key. JOSE has no standard for ML-KEM: the IETF draft that was to bring one covers COSE alone since July 2026 |
+| Sealed backups | ML-KEM-1024 for the key and ML-DSA-87 for the signature, from release 0.7.0 | ECDH on P-384 stands beside ML-KEM: who would open the seal must break both |
 | Data at rest | AES-256 and SHA-2, which a quantum computer weakens and does not break | |
 | Release signatures | none | the releases are signed through Sigstore, with ECDSA |
 

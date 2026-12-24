@@ -11,6 +11,7 @@ use std::path::Path;
 use super::backup::BackupError;
 use super::{Backup, ROOT_FILE, TenantError, Tenants};
 use crate::audit::{Action, Actor, Entry};
+use crate::backend::local;
 use crate::ids::TenantId;
 use crate::seal::manifest::Last;
 use crate::seal::records::{RecordOut, WriteError, Writer};
@@ -103,7 +104,7 @@ impl Tenants {
             }
             let key = self.opens(scratch, &listed)?;
             // `opens` reads a WAL too, and only the one file is sent.
-            crate::catalog::settled(&scratch.join("server.sqlite")).map_err(|_| BackupError::Io)?;
+            local::settled(&scratch.join("server.sqlite")).map_err(fail)?;
             for name in [ROOT_FILE, "server.sqlite"] {
                 match std::fs::File::open(scratch.join(name)) {
                     Ok(mut file) => {
@@ -132,17 +133,9 @@ impl Tenants {
     ///
     /// [`BackupError::Io`] when the tenants cannot be listed.
     pub fn scratch_size(&self, data: &Path) -> Result<u64, BackupError> {
-        // What cannot be read is reported by the copy itself.
-        let size = |catalog: &Path| -> u64 {
-            [catalog.to_owned(), crate::catalog::sibling(catalog, "-wal")]
-                .iter()
-                .filter_map(|file| std::fs::metadata(file).ok())
-                .map(|file| file.len())
-                .sum()
-        };
-        let (mut all, mut largest) = (size(&data.join("server.sqlite")), 0);
+        let (mut all, mut largest) = (local::file_sizes(&data.join("server.sqlite")), 0);
         for id in self.ids().map_err(|_| BackupError::Io)? {
-            let one = size(&data.join(directory(id)).join("catalog.sqlite"));
+            let one = local::file_sizes(&data.join(directory(id)).join("catalog.sqlite"));
             all += one;
             largest = largest.max(one);
         }

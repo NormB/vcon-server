@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A SHA-384 computed piece by piece.
-pub struct Sha384(aws_lc_rs::digest::Context);
+pub struct Sha384(crate::crypto::Sha384);
 
 impl Sha384 {
     /// The length of the hash, in bytes.
@@ -16,7 +16,7 @@ impl Sha384 {
     /// A hash of nothing yet.
     #[must_use]
     pub fn new() -> Sha384 {
-        Sha384(aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA384))
+        Sha384(crate::crypto::Sha384::new())
     }
 
     /// Adds `bytes`.
@@ -27,9 +27,7 @@ impl Sha384 {
     /// The hash of everything added.
     #[must_use]
     pub fn finish(self) -> Hex<48> {
-        let mut out = [0; Sha384::LEN];
-        out.copy_from_slice(self.0.finish().as_ref());
-        Hex(out)
+        Hex(self.0.finish())
     }
 
     /// The hash of `bytes`.

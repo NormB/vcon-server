@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The vcon-server contributors
-//! The cryptography of sealed backups. Besides `digest.rs`, no other file
-//! of `seal` names a cryptographic library, and no type or error of the
-//! library leaves this one.
+//! The cryptography of sealed backups, out of the pieces the one place that
+//! calls a cryptographic library gives (`crate::crypto`): what is joined
+//! and derived, and the page each secret is in. A backup one library sealed
+//! opens with the other.
 //!
 //! | Use | Algorithm | Standard |
 //! |---|---|---|
@@ -16,45 +17,36 @@
 use std::fmt;
 use std::num::NonZeroU32;
 
-use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
-use aws_lc_rs::agreement::{self, ECDH_P384, PrivateKey};
-use aws_lc_rs::encoding::{AsBigEndian, EcPrivateKeyBin};
-use aws_lc_rs::kdf::{
-    KbkdfCtrHmacAlgorithmId, SskdfHmacAlgorithmId, get_kbkdf_ctr_hmac_algorithm,
-    get_sskdf_hmac_algorithm, kbkdf_ctr_hmac, sskdf_hmac,
-};
-use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_1024};
-use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair};
-
 use super::digest::{Hex, Sha384};
+use crate::crypto::{
+    self, KEM_PRIVATE_LEN, KEM_SECRET_LEN, P384_LEN, P384Key, SignatureScheme, SigningKey,
+};
 use crate::envelope::LockedPage;
 
 /// The bytes of an ML-KEM-1024 public key, and of what it encapsulates to.
-pub const KEM_LEN: usize = 1568;
+pub const KEM_LEN: usize = crypto::KEM_LEN;
 /// The bytes of an uncompressed P-384 point.
-pub const POINT_LEN: usize = 97;
+pub const POINT_LEN: usize = crypto::P384_POINT_LEN;
 /// The bytes of an ML-DSA-87 public key.
-pub const SIGNING_PUBLIC_LEN: usize = 2592;
+pub const SIGNING_PUBLIC_LEN: usize = SignatureScheme::MlDsa87.public_len();
 /// The bytes of an ML-DSA-87 signature.
-pub const SIGNATURE_LEN: usize = 4627;
+pub const SIGNATURE_LEN: usize = SignatureScheme::MlDsa87.signature_len();
 /// The bytes of an AES-GCM nonce.
-pub const NONCE_LEN: usize = 12;
+pub const NONCE_LEN: usize = crypto::NONCE_LEN;
 /// The bytes of an AES-GCM tag.
-pub const TAG_LEN: usize = 16;
+pub const TAG_LEN: usize = crypto::TAG_LEN;
 /// The bytes of every symmetric key.
 pub const KEY_LEN: usize = 32;
 
-/// An ML-KEM-1024 private key in FIPS 203's expanded form, which holds the
-/// public key from [`KEM_PUBLIC_AT`] on.
-const KEM_PRIVATE_LEN: usize = 3168;
+/// Where an ML-KEM-1024 private key in FIPS 203's expanded form holds the
+/// public one.
 const KEM_PUBLIC_AT: usize = 1536;
-const SCALAR_LEN: usize = 48;
 /// The bytes of a private seal key: the ML-KEM key, then the P-384 scalar.
-pub const SEAL_PRIVATE_LEN: usize = KEM_PRIVATE_LEN + SCALAR_LEN;
+pub const SEAL_PRIVATE_LEN: usize = KEM_PRIVATE_LEN + P384_LEN;
 /// The bytes of a private signing key: ML-DSA's seed.
 pub const SIGNING_PRIVATE_LEN: usize = 32;
 /// The shared secrets of ML-KEM-1024 and of ECDH P-384, joined.
-const SHARED_LEN: usize = 32 + 48;
+const SHARED_LEN: usize = KEM_SECRET_LEN + P384_LEN;
 
 /// A step failed. What was wrong is not said: for a private key that is not
 /// the right one, a changed ciphertext and a changed tag it is the same.
@@ -102,12 +94,10 @@ impl fmt::Debug for Secret {
 ///
 /// # Panics
 ///
-/// Never: AWS-LC aborts the process rather than fail to give random bytes.
+/// When the library has no random numbers: to go on would be wrong.
 #[must_use]
 pub fn random<const N: usize>() -> [u8; N] {
-    aws_lc_rs::rand::generate(&aws_lc_rs::rand::SystemRandom::new())
-        .expect("AWS-LC aborts instead of failing")
-        .expose()
+    crypto::random_bytes()
 }
 
 /// A random symmetric key.
@@ -116,7 +106,14 @@ pub fn random<const N: usize>() -> [u8; N] {
 ///
 /// [`Failed`] when its memory cannot be locked.
 pub fn random_key() -> Result<Secret, Failed> {
-    Secret::new(KEY_LEN, |bytes| aws_lc_rs::rand::fill(bytes).is_ok())
+    random_secret(KEY_LEN)
+}
+
+fn random_secret(len: usize) -> Result<Secret, Failed> {
+    Secret::new(len, |bytes| {
+        crypto::random(bytes);
+        true
+    })
 }
 
 /// The public half of a seal key.
@@ -152,24 +149,19 @@ impl SealPublic {
     /// [`Failed`] when `private` is not a private seal key.
     pub fn of(private: &Secret) -> Result<SealPublic, Failed> {
         let (kem, scalar) = halves(private)?;
-        let kem = kem[KEM_PUBLIC_AT..][..KEM_LEN]
-            .try_into()
-            .map_err(|_| Failed)?;
-        let public = scalar.compute_public_key().map_err(|_| Failed)?;
+        let kem = kem[KEM_PUBLIC_AT..].first_chunk().ok_or(Failed)?;
         Ok(SealPublic {
-            kem: Box::new(kem),
-            point: public.as_ref().try_into().map_err(|_| Failed)?,
+            kem: Box::new(*kem),
+            point: *scalar.public(),
         })
     }
 }
 
 /// The two halves of a private seal key.
-fn halves(private: &Secret) -> Result<(&[u8], PrivateKey), Failed> {
-    let (kem, scalar) = private
-        .bytes()
-        .split_at_checked(KEM_PRIVATE_LEN)
-        .ok_or(Failed)?;
-    let scalar = PrivateKey::from_private_key(&ECDH_P384, scalar).map_err(|_| Failed)?;
+fn halves(private: &Secret) -> Result<(&[u8; KEM_PRIVATE_LEN], P384Key), Failed> {
+    let (kem, scalar) = private.bytes().split_first_chunk().ok_or(Failed)?;
+    let scalar = scalar.try_into().map_err(|_| Failed)?;
+    let scalar = P384Key::from_scalar(scalar).map_err(|_| Failed)?;
     Ok((kem, scalar))
 }
 
@@ -177,20 +169,17 @@ fn halves(private: &Secret) -> Result<(&[u8], PrivateKey), Failed> {
 ///
 /// # Errors
 ///
-/// [`Failed`] when the library or the locked memory fails.
+/// [`Failed`] when its memory cannot be locked.
 pub fn seal_private() -> Result<Secret, Failed> {
-    let kem = DecapsulationKey::generate(&ML_KEM_1024).map_err(|_| Failed)?;
-    let kem = kem.key_bytes().map_err(|_| Failed)?;
-    let scalar = PrivateKey::generate(&ECDH_P384).map_err(|_| Failed)?;
-    let scalar: EcPrivateKeyBin<'_> = scalar.as_be_bytes().map_err(|_| Failed)?;
-    let (kem, scalar) = (kem.as_ref(), scalar.as_ref());
     Secret::new(SEAL_PRIVATE_LEN, |bytes| {
-        let right = kem.len() == KEM_PRIVATE_LEN && scalar.len() == SCALAR_LEN;
-        if right {
-            bytes[..KEM_PRIVATE_LEN].copy_from_slice(kem);
-            bytes[KEM_PRIVATE_LEN..].copy_from_slice(scalar);
-        }
-        right
+        let Some((kem, scalar)) = bytes.split_first_chunk_mut() else {
+            return false;
+        };
+        crypto::kem_generate(kem);
+        scalar.first_chunk_mut().is_some_and(|scalar| {
+            P384Key::generate().scalar(scalar);
+            true
+        })
     })
 }
 
@@ -217,15 +206,16 @@ impl fmt::Debug for Encapsulated {
 ///
 /// [`Failed`] when `to` is not a public seal key, or the library fails.
 pub fn encapsulate(to: &SealPublic) -> Result<(Encapsulated, Secret), Failed> {
-    let kem = EncapsulationKey::new(&ML_KEM_1024, &to.kem[..]).map_err(|_| Failed)?;
-    let (c1, k1) = kem.encapsulate().map_err(|_| Failed)?;
-    let ephemeral = PrivateKey::generate(&ECDH_P384).map_err(|_| Failed)?;
-    let c2 = ephemeral.compute_public_key().map_err(|_| Failed)?;
-    let shared = join(k1.as_ref(), &ephemeral, &to.point)?;
+    let ephemeral = P384Key::generate();
+    let mut sent = None;
+    let shared = join(&ephemeral, &to.point, |k1| {
+        sent = crypto::kem_encapsulate(&to.kem, k1).ok();
+        sent.is_some()
+    })?;
     Ok((
         Encapsulated {
-            kem: Box::new(c1.as_ref().try_into().map_err(|_| Failed)?),
-            point: c2.as_ref().try_into().map_err(|_| Failed)?,
+            kem: Box::new(sent.ok_or(Failed)?),
+            point: *ephemeral.public(),
         },
         shared,
     ))
@@ -240,30 +230,26 @@ pub fn encapsulate(to: &SealPublic) -> Result<(Encapsulated, Secret), Failed> {
 /// [`Failed`] when a part of either is not a key at all.
 pub fn decapsulate(private: &Secret, sent: &Encapsulated) -> Result<Secret, Failed> {
     let (kem, scalar) = halves(private)?;
-    let kem = DecapsulationKey::new(&ML_KEM_1024, kem).map_err(|_| Failed)?;
-    let k1 = kem
-        .decapsulate(Ciphertext::from(&sent.kem[..]))
-        .map_err(|_| Failed)?;
-    join(k1.as_ref(), &scalar, &sent.point)
+    join(&scalar, &sent.point, |k1| {
+        crypto::kem_decapsulate(kem, &sent.kem, k1).is_ok()
+    })
 }
 
-/// `k1` followed by the ECDH secret of `mine` and `theirs`.
-fn join(k1: &[u8], mine: &PrivateKey, theirs: &[u8; POINT_LEN]) -> Result<Secret, Failed> {
-    // The library also reads compressed and hybrid points; the format has
-    // one encoding.
-    if theirs[0] != 4 {
-        return Err(Failed);
-    }
-    let theirs = agreement::UnparsedPublicKey::new(&ECDH_P384, &theirs[..]);
-    agreement::agree(mine, theirs, Failed, |k2| {
-        Secret::new(SHARED_LEN, |bytes| {
-            let right = k1.len() + k2.len() == SHARED_LEN;
-            if right {
-                bytes[..k1.len()].copy_from_slice(k1);
-                bytes[k1.len()..].copy_from_slice(k2);
-            }
-            right
-        })
+/// The secret `k1` writes, followed by the ECDH secret of `mine` and
+/// `theirs`, each straight into the page.
+fn join(
+    mine: &P384Key,
+    theirs: &[u8; POINT_LEN],
+    k1: impl FnOnce(&mut [u8; KEM_SECRET_LEN]) -> bool,
+) -> Result<Secret, Failed> {
+    Secret::new(SHARED_LEN, |bytes| {
+        let Some((first, second)) = bytes.split_first_chunk_mut() else {
+            return false;
+        };
+        k1(first)
+            && second
+                .first_chunk_mut()
+                .is_some_and(|k2| mine.agree(theirs, k2).is_ok())
     })
 }
 
@@ -272,27 +258,25 @@ fn join(k1: &[u8], mine: &PrivateKey, theirs: &[u8; POINT_LEN]) -> Result<Secret
 ///
 /// # Errors
 ///
-/// [`Failed`] when the library fails.
+/// [`Failed`] when its memory cannot be locked.
 pub fn key_from_shared(shared: &Secret, fixed_info: &[u8]) -> Result<Secret, Failed> {
-    let hmac = get_sskdf_hmac_algorithm(SskdfHmacAlgorithmId::Sha384).ok_or(Failed)?;
     Secret::new(KEY_LEN, |out| {
-        sskdf_hmac(hmac, shared.bytes(), fixed_info, &[], out).is_ok()
+        crypto::one_step_kdf(shared.bytes(), fixed_info, out);
+        true
     })
 }
 
-/// SP 800-108 r1's KDF in counter mode with HMAC-SHA-384, written to `out`.
-fn counter_mode(key: &Secret, fixed_info: &[u8], out: &mut [u8]) -> bool {
-    get_kbkdf_ctr_hmac_algorithm(KbkdfCtrHmacAlgorithmId::Sha384)
-        .is_some_and(|hmac| kbkdf_ctr_hmac(hmac, key.bytes(), fixed_info, out).is_ok())
-}
-
-/// A symmetric key derived from `key`.
+/// A symmetric key derived from `key`, by SP 800-108 r1's KDF in counter
+/// mode with HMAC-SHA-384.
 ///
 /// # Errors
 ///
-/// [`Failed`] when the library fails.
+/// [`Failed`] when its memory cannot be locked.
 pub fn derived_key(key: &Secret, fixed_info: &[u8]) -> Result<Secret, Failed> {
-    Secret::new(KEY_LEN, |out| counter_mode(key, fixed_info, out))
+    Secret::new(KEY_LEN, |out| {
+        crypto::counter_kdf(key.bytes(), fixed_info, out);
+        true
+    })
 }
 
 /// 48 bytes derived from `key` that may be shown: no one finds another key
@@ -300,25 +284,23 @@ pub fn derived_key(key: &Secret, fixed_info: &[u8]) -> Result<Secret, Failed> {
 ///
 /// # Errors
 ///
-/// [`Failed`] when the library fails.
+/// None today: the signature is that of [`derived_key`].
 pub fn derived_check(key: &Secret, fixed_info: &[u8]) -> Result<[u8; 48], Failed> {
     let mut out = [0; 48];
-    if counter_mode(key, fixed_info, &mut out) {
-        Ok(out)
-    } else {
-        Err(Failed)
-    }
+    crypto::counter_kdf(key.bytes(), fixed_info, &mut out);
+    Ok(out)
 }
 
 /// Whether two checks are equal, in a time that does not tell where they
 /// differ.
 #[must_use]
 pub fn same(a: &[u8; 48], b: &[u8; 48]) -> bool {
-    aws_lc_rs::constant_time::verify_slices_are_equal(a, b).is_ok()
+    crypto::same(a, b)
 }
 
-/// A key that encrypts, each time under a nonce the library makes.
-pub struct Cipher(RandomizedNonceKey);
+/// A key that encrypts, each time under a nonce the library makes. The key
+/// is in a page of its own, and the library has it only while it works.
+pub struct Cipher(Secret);
 
 impl fmt::Debug for Cipher {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -331,31 +313,29 @@ impl Cipher {
     ///
     /// # Errors
     ///
-    /// [`Failed`] when `key` is not 32 bytes.
+    /// [`Failed`] when `key` is not 32 bytes or its memory cannot be locked.
     pub fn new(key: &Secret) -> Result<Cipher, Failed> {
-        RandomizedNonceKey::new(&AES_256_GCM, key.bytes())
-            .map(Cipher)
-            .map_err(|_| Failed)
+        Secret::new(KEY_LEN, |bytes| {
+            let right = key.bytes().len() == KEY_LEN;
+            if right {
+                bytes.copy_from_slice(key.bytes());
+            }
+            right
+        })
+        .map(Cipher)
     }
 
     /// Encrypts `data` where it is, and answers the nonce and the tag.
     ///
     /// # Errors
     ///
-    /// [`Failed`] when the library fails.
+    /// None today: a library that cannot encrypt ends the process.
     pub fn seal(
         &self,
         aad: &[u8],
         data: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), Failed> {
-        let (nonce, tag) = self
-            .0
-            .seal_in_place_separate_tag(Aad::from(aad), data)
-            .map_err(|_| Failed)?;
-        Ok((
-            *nonce.as_ref(),
-            tag.as_ref().try_into().map_err(|_| Failed)?,
-        ))
+        Ok(crypto::seal(self.0.bytes(), aad, data))
     }
 
     /// Decrypts `data`, ciphertext and tag, where it is, and answers the
@@ -370,9 +350,8 @@ impl Cipher {
         aad: &[u8],
         data: &'d mut [u8],
     ) -> Result<&'d mut [u8], Failed> {
-        self.0
-            .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(aad), data)
-            .map_err(|_| Failed)
+        let len = crypto::open(self.0.bytes(), &nonce, aad, data).map_err(|_| Failed)?;
+        Ok(&mut data[..len])
     }
 }
 
@@ -386,11 +365,16 @@ pub fn signer_id(public: &[u8; SIGNING_PUBLIC_LEN]) -> Hex<48> {
 }
 
 /// A private signing key, ready for use.
-#[derive(Debug)]
 pub struct Signer {
-    pair: PqdsaKeyPair,
+    key: SigningKey,
     /// The public key.
     pub public: Box<[u8; SIGNING_PUBLIC_LEN]>,
+}
+
+impl fmt::Debug for Signer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Signer({})", signer_id(&self.public))
+    }
 }
 
 impl Signer {
@@ -400,10 +384,11 @@ impl Signer {
     ///
     /// [`Failed`] when `seed` is not one.
     pub fn new(seed: &Secret) -> Result<Signer, Failed> {
-        let pair = PqdsaKeyPair::from_seed(&ML_DSA_87_SIGNING, seed.bytes()).map_err(|_| Failed)?;
-        let public = pair.public_key().as_ref().try_into().map_err(|_| Failed)?;
+        let seed = seed.bytes().try_into().map_err(|_| Failed)?;
+        let key = SigningKey::from_seed(SignatureScheme::MlDsa87, seed);
+        let public = key.public().try_into().map_err(|_| Failed)?;
         Ok(Signer {
-            pair,
+            key,
             public: Box::new(public),
         })
     }
@@ -412,14 +397,9 @@ impl Signer {
     ///
     /// # Errors
     ///
-    /// [`Failed`] when the library fails.
+    /// None today: a library that cannot sign ends the process.
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Failed> {
-        let mut signature = vec![0; SIGNATURE_LEN];
-        let n = self
-            .pair
-            .sign(message, &mut signature)
-            .map_err(|_| Failed)?;
-        (n == SIGNATURE_LEN).then_some(signature).ok_or(Failed)
+        Ok(self.key.sign(message))
     }
 }
 
@@ -429,9 +409,7 @@ impl Signer {
 ///
 /// [`Failed`] when its memory cannot be locked.
 pub fn signing_private() -> Result<Secret, Failed> {
-    Secret::new(SIGNING_PRIVATE_LEN, |bytes| {
-        aws_lc_rs::rand::fill(bytes).is_ok()
-    })
+    random_secret(SIGNING_PRIVATE_LEN)
 }
 
 /// Checks `signature` over `message`.
@@ -444,9 +422,11 @@ pub fn verify(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), Failed> {
-    aws_lc_rs::signature::UnparsedPublicKey::new(&ML_DSA_87, &public[..])
-        .verify(message, signature)
-        .map_err(|_| Failed)
+    if crypto::verify(SignatureScheme::MlDsa87, public, message, signature) {
+        Ok(())
+    } else {
+        Err(Failed)
+    }
 }
 
 /// A symmetric key from a passphrase.
@@ -460,9 +440,8 @@ pub fn key_from_passphrase(
     rounds: u32,
 ) -> Result<Secret, Failed> {
     let rounds = NonZeroU32::new(rounds).ok_or(Failed)?;
-    let hmac = aws_lc_rs::pbkdf2::PBKDF2_HMAC_SHA512;
     Secret::new(KEY_LEN, |out| {
-        aws_lc_rs::pbkdf2::derive(hmac, rounds, salt, passphrase, out);
+        crypto::pbkdf2_sha512(passphrase, salt, rounds, out);
         true
     })
 }

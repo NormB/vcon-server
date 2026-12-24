@@ -3,11 +3,21 @@
 
 //! The backend on AWS-LC, through `aws-lc-rs`.
 
+use std::num::NonZeroU32;
+
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, RandomizedNonceKey, UnboundKey};
+use aws_lc_rs::agreement::{self, ECDH_P384, PrivateKey};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
-use aws_lc_rs::digest::{Context, SHA256, digest};
+use aws_lc_rs::digest::{Context, SHA256, SHA384, digest};
+use aws_lc_rs::encoding::{AsBigEndian, EcPrivateKeyBin};
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use aws_lc_rs::hmac;
+use aws_lc_rs::kdf::{
+    KbkdfCtrHmacAlgorithmId, SskdfHmacAlgorithmId, get_kbkdf_ctr_hmac_algorithm,
+    get_sskdf_hmac_algorithm, kbkdf_ctr_hmac, sskdf_hmac,
+};
+use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_1024};
+use aws_lc_rs::pbkdf2::{self, PBKDF2_HMAC_SHA512};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_ASN1_SIGNING, ED25519, EcdsaKeyPair, Ed25519KeyPair, KeyPair, ML_DSA_44,
@@ -17,7 +27,10 @@ use aws_lc_rs::signature::{
 
 use zeroize::Zeroizing;
 
-use super::{NONCE_LEN, Refused, SignatureScheme, TAG_LEN};
+use super::{
+    KEM_LEN, KEM_PRIVATE_LEN, KEM_SECRET_LEN, NONCE_LEN, P384_LEN, P384_POINT_LEN, Refused,
+    SHA384_LEN, SignatureScheme, TAG_LEN,
+};
 
 pub(crate) mod tls {
     //! rustls's own provider on AWS-LC.
@@ -60,6 +73,26 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
         .as_ref()
         .try_into()
         .expect("SHA-256 is 32 bytes")
+}
+
+pub(crate) struct Sha384(Context);
+
+impl Sha384 {
+    pub(crate) fn new() -> Self {
+        Self(Context::new(&SHA384))
+    }
+
+    pub(crate) fn update(&mut self, part: &[u8]) {
+        self.0.update(part);
+    }
+
+    pub(crate) fn finish(self) -> [u8; SHA384_LEN] {
+        self.0
+            .finish()
+            .as_ref()
+            .try_into()
+            .expect("SHA-384 is 48 bytes")
+    }
 }
 
 pub(crate) fn hmac_sha256(key: &[u8], value: &[u8]) -> [u8; 32] {
@@ -222,4 +255,103 @@ pub(crate) fn verify(
         }
     }
     .is_ok()
+}
+
+pub(crate) fn one_step_kdf(shared: &[u8], info: &[u8], out: &mut [u8]) {
+    get_sskdf_hmac_algorithm(SskdfHmacAlgorithmId::Sha384)
+        .and_then(|hmac| sskdf_hmac(hmac, shared, info, &[], out).ok())
+        .expect("AWS-LC has the one-step KDF");
+}
+
+pub(crate) fn counter_kdf(key: &[u8], info: &[u8], out: &mut [u8]) {
+    get_kbkdf_ctr_hmac_algorithm(KbkdfCtrHmacAlgorithmId::Sha384)
+        .and_then(|hmac| kbkdf_ctr_hmac(hmac, key, info, out).ok())
+        .expect("AWS-LC has the KDF in counter mode");
+}
+
+pub(crate) fn pbkdf2_sha512(passphrase: &[u8], salt: &[u8], rounds: NonZeroU32, out: &mut [u8]) {
+    pbkdf2::derive(PBKDF2_HMAC_SHA512, rounds, salt, passphrase, out);
+}
+
+/// Writes a new private key.
+pub(crate) fn kem_generate(out: &mut [u8; KEM_PRIVATE_LEN]) {
+    let key = DecapsulationKey::generate(&ML_KEM_1024)
+        .and_then(|key| key.key_bytes())
+        .expect("AWS-LC makes an ML-KEM key");
+    out.copy_from_slice(key.as_ref());
+}
+
+pub(crate) fn kem_encapsulate(
+    public: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<[u8; KEM_LEN], Refused> {
+    let key = EncapsulationKey::new(&ML_KEM_1024, public).map_err(|_| Refused)?;
+    let (sent, made) = key.encapsulate().map_err(|_| Refused)?;
+    secret.copy_from_slice(made.as_ref());
+    sent.as_ref().try_into().map_err(|_| Refused)
+}
+
+pub(crate) fn kem_decapsulate(
+    private: &[u8; KEM_PRIVATE_LEN],
+    sent: &[u8; KEM_LEN],
+    secret: &mut [u8; KEM_SECRET_LEN],
+) -> Result<(), Refused> {
+    let key = DecapsulationKey::new(&ML_KEM_1024, private).map_err(|_| Refused)?;
+    let found = key
+        .decapsulate(Ciphertext::from(&sent[..]))
+        .map_err(|_| Refused)?;
+    secret.copy_from_slice(found.as_ref());
+    Ok(())
+}
+
+pub(crate) struct P384Key {
+    key: PrivateKey,
+    public: [u8; P384_POINT_LEN],
+}
+
+impl P384Key {
+    fn new(key: PrivateKey) -> Option<Self> {
+        let public = key.compute_public_key().ok()?.as_ref().try_into().ok()?;
+        Some(Self { key, public })
+    }
+
+    pub(crate) fn generate() -> Self {
+        PrivateKey::generate(&ECDH_P384)
+            .ok()
+            .and_then(Self::new)
+            .expect("AWS-LC makes a P-384 key")
+    }
+
+    pub(crate) fn from_scalar(scalar: &[u8; P384_LEN]) -> Result<Self, Refused> {
+        PrivateKey::from_private_key(&ECDH_P384, scalar)
+            .ok()
+            .and_then(Self::new)
+            .ok_or(Refused)
+    }
+
+    pub(crate) fn scalar(&self, out: &mut [u8; P384_LEN]) {
+        let scalar: EcPrivateKeyBin<'_> =
+            self.key.as_be_bytes().expect("a P-384 key has its scalar");
+        out.copy_from_slice(scalar.as_ref());
+    }
+
+    pub(crate) fn public(&self) -> &[u8; P384_POINT_LEN] {
+        &self.public
+    }
+
+    pub(crate) fn agree(
+        &self,
+        theirs: &[u8; P384_POINT_LEN],
+        secret: &mut [u8; P384_LEN],
+    ) -> Result<(), Refused> {
+        // AWS-LC also reads hybrid points; a caller has one encoding.
+        if theirs[0] != 4 {
+            return Err(Refused);
+        }
+        let theirs = agreement::UnparsedPublicKey::new(&ECDH_P384, &theirs[..]);
+        agreement::agree(&self.key, theirs, Refused, |found| {
+            secret.copy_from_slice(found);
+            Ok(())
+        })
+    }
 }
