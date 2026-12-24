@@ -324,8 +324,7 @@ must be rotated, [`directory-full`](@/problems/directory-full.md) (507),
 [`invalid-body`](@/problems/invalid-body.md) (422), and
 [`gone`](@/problems/gone.md) (410) for a deleted vCon. Erasing a party that
 is already erased writes nothing and answers with the current version.
-No MCP tool erases: the destruction of data is for a person who sends an
-HTTP request.
+No MCP tool erases a party: that is for a person who sends an HTTP request.
 
 ### Listing
 

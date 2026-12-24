@@ -256,7 +256,7 @@ A call and its result, from a test server:
 
 ### `vcon_list`
 
-Returns the key's tenant's live vCons, newest stored first: each uuid, current version id, first stored time and current version's time, at most limit of them (1 to 1000, default 100), stored between since and until (RFC 3339), after cursor, within max_bytes, with next_cursor when more follow, and looked, the limit, since and until that were applied (null for no bound). A deleted vCon is not listed.
+Returns the key's tenant's live vCons, newest stored first: each uuid, current version id, first stored time and current version's time, at most limit of them (1 to 1000, default 100), stored between since and until (RFC 3339), after cursor, within max_bytes, with next_cursor when more follow, and looked, the limit, cursor, since and until that were applied (null for none). A deleted vCon is not listed.
 
 Scope: read. Hints: read-only, idempotent.
 
@@ -282,6 +282,7 @@ A call and its result, from a test server:
 ```json
 {
   "looked": {
+    "cursor": null,
     "limit": 10,
     "since": null,
     "until": null

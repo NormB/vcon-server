@@ -24,7 +24,7 @@
 #   held <uuid> and released
 #   audit create <uuid> by <key id>
 #   admin tenant <tenant> listed
-#   mcp vcon_get <uuid> from vcon-server, 5 tools listed
+#   mcp vcon_get <uuid> from vcon-server, 2 tools listed
 #   deleted <uuid> <gzip uuid>
 #
 # Each must then exit non-zero with a key the server does not know, and
@@ -160,7 +160,7 @@ replaced $id, warnings: none, a stale If-Match refused with 412
 held $id and released
 audit create $id by $key_id
 admin tenant $tenant listed
-mcp vcon_get $id from vcon-server, 5 tools listed
+mcp vcon_get $id from vcon-server, 2 tools listed
 deleted $id $gzip_id$"
   [[ "$out" =~ $pattern ]] || fail "$name: printed something else:
 $out"

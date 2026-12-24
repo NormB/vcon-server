@@ -40,8 +40,8 @@ pub(super) fn specs() -> Vec<Spec> {
                  current version id, first stored time and current version's time, at most \
                  limit of them (1 to 1000, default 100), stored between since and until \
                  (RFC 3339), after cursor, within max_bytes, with next_cursor when more \
-                 follow, and looked, the limit, since and until that were applied (null for \
-                 no bound). A deleted vCon is not listed.",
+                 follow, and looked, the limit, cursor, since and until that were applied \
+                 (null for none). A deleted vCon is not listed.",
                 read,
             ),
             action: Action::List,
@@ -441,6 +441,7 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
         )
         .map_err(|_| Outcome::Refused(Problem::BadQuery))?;
         let looked = json!({
+            "cursor": args.cursor,
             "limit": args.limit.unwrap_or(ListQuery::DEFAULT_LIMIT.into()),
             "since": args.since,
             "until": args.until,
@@ -455,15 +456,15 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
             _ => Vec::new(),
         };
         let page = |kept: usize| {
-            let (next, truncated) = if kept < rows.len() {
-                (Some(Cursor::after(&listing.vcons[kept - 1])), true)
+            let next = if kept < rows.len() {
+                Some(Cursor::after(&listing.vcons[kept - 1]))
             } else {
-                (listing.next, false)
+                listing.next
             };
             json!({
                 "looked": looked,
                 "vcons": rows[..kept],
-                "truncated": truncated,
+                "truncated": next.is_some(),
                 "next_cursor": next.map(|c| c.to_string()),
             })
         };

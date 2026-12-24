@@ -125,9 +125,10 @@ All notable changes to this project are recorded here. The format follows
   - Was: `truncated` was false when `limit` cut the page.
   - Effect: The answer also gives the `after` it was read from.
   - Docs: [Audit tool](https://vcon-server.com/docs/mcp/)
-- **`vcon_list` says which bounds it applied.**
-  - Effect: The member `looked` holds the limit, `since` and `until`, so an
-    empty answer is not read as "there are none".
+- **`vcon_list` says which bounds it applied, and when more vCons follow.**
+  - Was: `truncated` was false when `limit` cut the page.
+  - Effect: The member `looked` holds the limit, the cursor, `since` and
+    `until`, so an empty answer is not read as "there are none".
   - Docs: [MCP](https://vcon-server.com/docs/mcp/)
 
 ### Security

@@ -1715,7 +1715,7 @@ mod read {
         assert_eq!(empty["vcons"], json!([]), "the vCon was stored later");
         assert_eq!(
             empty["looked"],
-            json!({"limit": 100, "since": null, "until": "2020-01-01T00:00:00Z"}),
+            json!({"cursor": null, "limit": 100, "since": null, "until": "2020-01-01T00:00:00Z"}),
             "the bounds that were applied"
         );
     }
@@ -1782,6 +1782,12 @@ mod read {
             }
             let page = result(&s, &reader, "vcon_list", arguments).await;
             assert!(page.to_string().len() <= 600, "{page}");
+            assert_eq!(page["looked"]["cursor"], cursor, "where the page starts");
+            assert_eq!(
+                page["truncated"],
+                !page["next_cursor"].is_null(),
+                "truncated says whether more vCons follow"
+            );
             for row in page["vcons"].as_array().expect("rows") {
                 seen.push(row["uuid"].as_str().expect("uuid").to_owned());
             }

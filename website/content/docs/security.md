@@ -250,6 +250,11 @@ still encrypted, and removed.
 were taken": after it, old copies of the data cannot be opened with the new
 keys, and the old ones are destroyed.
 
+**Links in the data directory are followed.** The server opens the files in
+its data directory by name, and a symbolic link there leads it to the file it
+names. Making one needs the right to write in the directory, which only the
+server's own user should have. No request, and no MCP tool, can make one.
+
 ## Reporting a vulnerability
 
 Please report it privately through
