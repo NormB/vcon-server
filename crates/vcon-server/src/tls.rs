@@ -821,6 +821,15 @@ fn certificate_algorithms(cert: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((signed, spki_algorithm(key)?))
 }
 
+/// The public key of `key`, a SubjectPublicKeyInfo in DER (RFC 5280), where the
+/// library can tell it.
+pub(crate) fn private_key_spki(
+    key: PrivateKeyDer<'static>,
+) -> Result<Option<Vec<u8>>, rustls::Error> {
+    let key = provider().key_provider.load_private_key(key)?;
+    Ok(key.public_key().map(|spki| spki.as_ref().to_vec()))
+}
+
 /// The SubjectPublicKeyInfo of an X.509 certificate in DER (RFC 5280), with
 /// what follows it in the certificate. None for a certificate that cannot
 /// be read so far.

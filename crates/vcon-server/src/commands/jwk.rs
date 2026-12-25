@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::signature::TrustedKeys;
-use crate::tls::{certificate_spki, der_tlv};
+use crate::tls::{certificate_spki, der_tlv, private_key_spki};
 
 /// What `jwk` is asked to print.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,12 +119,8 @@ fn public_key(pem: &[u8]) -> Result<Vec<u8>, String> {
         SectionKind::EcPrivateKey => PrivateSec1KeyDer::from(der).into(),
         _ => PrivatePkcs8KeyDer::from(der).into(),
     };
-    let key = crate::tls::provider()
-        .key_provider
-        .load_private_key(private)
-        .map_err(|e| format!("holds a private key that cannot be read: {e}"))?;
-    key.public_key()
-        .map(|spki| spki.as_ref().to_vec())
+    private_key_spki(private)
+        .map_err(|e| format!("holds a private key that cannot be read: {e}"))?
         .ok_or_else(|| "holds a private key whose public key is not known".to_owned())
 }
 

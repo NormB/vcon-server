@@ -31,6 +31,36 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.1 to 0.7.2
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.2 and start it. Your certificate and your configuration stay.
+
+A downgrade is possible: install 0.7.1 again and start it on the same
+data directory. Take out of the configuration what 0.7.1 does not know:
+`signatures.refuse_unsigned`.
+
+Look at this before you upgrade:
+
+- **An argument with a line break, or a key or a token itself, is not taken.** A
+  script that gives one names the file that holds it, as with `--config`.
+- **A message about a wrong command line has another form.** A script that reads
+  it looks at the exit code, 2, in its place.
+
+What is different in 0.7.2:
+
+- **`signatures.refuse_unsigned = true`** refuses a vCon with no signature.
+  `signatures.require` alone still takes it (see
+  [only signed vCons](@/docs/configuration.md#only-signed-vcons)).
+- **`vcon-server jwk`** makes the file of `signatures.trusted_keys` from keys
+  and certificates in PEM (see
+  [the key of a signer](@/docs/command-line.md#the-key-of-a-signer)).
+- **`vcon-client` is in the release**, as an archive and as a Debian package
+  (see [install the client](@/docs/install.md#install-the-client)).
+
 ## From 0.7.0 to 0.7.1
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -1704,7 +1734,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.1
+NEW_VERSION=0.7.2
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

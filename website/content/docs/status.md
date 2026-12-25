@@ -7,28 +7,13 @@ weight = 79
 group = "project"
 +++
 
-vcon-server 0.7.1 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.2 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
 before release 1.0. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
-
-## On `main` only
-
-The site is built from the `main` branch, so a page can describe what no
-release holds yet. Release 0.7.1 does not have these; they are from 0.7.2:
-
-- **Only signed vCons** (from 0.7.2): `signatures.refuse_unsigned` refuses a
-  vCon with no signature, with [`unsigned`](@/problems/unsigned.md). See
-  [only signed vCons](@/docs/configuration.md#only-signed-vcons).
-- **The key of a signer** (from 0.7.2): `vcon-server jwk` prints the key of a
-  PEM file as a JWK, for `signatures.trusted_keys`. See
-  [the key of a signer](@/docs/command-line.md#the-key-of-a-signer).
-- **The client program in each release** (from 0.7.2): `vcon-client` as an
-  archive and as a Debian package. See
-  [install the client](@/docs/install.md#install-the-client).
 
 ## Feature status
 
@@ -786,6 +771,15 @@ directory under `clients/` needs a row.
   `crit` names an extension, or is malformed, does not verify or open, in the
   server and the `vcon` library. See
   [signed vCons](@/docs/configuration.md#signed-vcons).
+- **Only signed vCons** (since 0.7.2): `signatures.refuse_unsigned` refuses a
+  vCon with no signature, with [`unsigned`](@/problems/unsigned.md). See
+  [only signed vCons](@/docs/configuration.md#only-signed-vcons).
+- **The key of a signer** (since 0.7.2): `vcon-server jwk` prints the key of a
+  PEM file as a JWK, for `signatures.trusted_keys`. See
+  [the key of a signer](@/docs/command-line.md#the-key-of-a-signer).
+- **The client program in each release** (since 0.7.2): `vcon-client` as an
+  archive and as a Debian package. See
+  [install the client](@/docs/install.md#install-the-client).
 
 ## The PostgreSQL catalog preview
 

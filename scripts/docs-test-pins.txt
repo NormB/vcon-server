@@ -235,11 +235,17 @@ fbfc40295324331240eb25a5f3b4f33469545c178fc7a219a28733cceb0f2f0d  https://github
 c86196b2631db05471e2f856131d4fbfc9c48e388bfab194c8cfed158c621861  https://github.com/NormB/vcon-server/releases/download/v0.6.6/vcon-server-0.6.6-x86_64-unknown-linux-gnu.tar.gz
 76a95624041473be331af074a3ddc00acb9655563cc91629a87889f7e3c1b45e  https://github.com/NormB/vcon-server/releases/download/v0.6.6/vcon-server-0.6.6-aarch64-unknown-linux-gnu.tar.gz
 
-# vcon-server 0.7.0: PREVIOUS in scripts/docs_test.py, the upgrade's start.
+# vcon-server 0.7.0: no scenario starts from it now.
 c23e58da8b48335568f70ef186a1a4dbfb413becc49b8f4f06ad66f1657c248b  https://github.com/NormB/vcon-server/releases/download/v0.7.0/SHA256SUMS.txt
 53d3987d632f35249ca152914f37299c186b1e8835e71c1ba9304a48e79d4a91  https://github.com/NormB/vcon-server/releases/download/v0.7.0/SHA256SUMS.txt.sigstore.json
 a1f71ce9f26b15789320098433881361ee03e47bb8a2fe8f5d6f8dd5c95b9c67  https://github.com/NormB/vcon-server/releases/download/v0.7.0/vcon-server-0.7.0-x86_64-unknown-linux-gnu.tar.gz
 2312a922628e1df89d94ec929d6e88fff8317c6b172a9adb726737af9add0688  https://github.com/NormB/vcon-server/releases/download/v0.7.0/vcon-server-0.7.0-aarch64-unknown-linux-gnu.tar.gz
+
+# vcon-server 0.7.1: PREVIOUS in scripts/docs_test.py, the upgrade's start.
+4f6350fa5676a8d5903826474a6c35e3387ede74a5f8fb30751df286b39723b9  https://github.com/NormB/vcon-server/releases/download/v0.7.1/SHA256SUMS.txt
+0b887a388c6fac85824b06d8fdb2a4728b9519e15fe59e16deaf3bc0c175c1be  https://github.com/NormB/vcon-server/releases/download/v0.7.1/SHA256SUMS.txt.sigstore.json
+362322bfb512d691fed8ad94e75ef6013a23979a141bef95846252648797d686  https://github.com/NormB/vcon-server/releases/download/v0.7.1/vcon-server-0.7.1-x86_64-unknown-linux-gnu.tar.gz
+ebd532326cbed2668e4c92386ff5f6617aeee72dc108f7eb0d843901bb0cee40  https://github.com/NormB/vcon-server/releases/download/v0.7.1/vcon-server-0.7.1-aarch64-unknown-linux-gnu.tar.gz
 
 # cosign 3.0.6 (install.md, Ubuntu and Fedora).
 e16e8eb815f8b1b3cee3e678874393c286f19dd59e9ac5da95e428f970ef00f3  https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign_3.0.6_amd64.deb
