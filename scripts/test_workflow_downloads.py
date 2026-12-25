@@ -75,6 +75,12 @@ class Registry(unittest.TestCase):
     def test_a_pull_without_retry_is_found(self):
         self.assertEqual(found('          docker pull "$IMAGE"\n'), [".github/workflows/x.yml:1: docker pull without scripts/retry.sh"])
 
+    def test_only_the_pull_script_may_pull_by_itself(self):
+        line = '    if timeout "$limit" docker pull --quiet "$source@$digest"; then\n'
+        self.assertEqual(found(line, "scripts/pull-image.sh"), [], "its rounds are the retry")
+        self.assertEqual(found(line, "scripts/x.sh"), ["scripts/x.sh:1: docker pull without scripts/retry.sh"], "another script")
+        self.assertEqual(len(found("docker push x\n", "scripts/pull-image.sh")), 1, "a push there is no exception")
+
     def test_a_manifest_list_without_retry_is_found(self):
         self.assertEqual(
             found('          docker buildx imagetools create -t "$i:t" \\\n            "$i:a" "$i:b"\n'),

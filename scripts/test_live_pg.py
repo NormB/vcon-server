@@ -45,15 +45,8 @@ jobs:
         postgres:
           - major: '18'
             image: postgres@sha256:1818
-    services:
-      rustfs:
-        image: rustfs/rustfs@sha256:rfrf
-        env:
-          RUSTFS_ACCESS_KEY: vcontest
-          RUSTFS_SECRET_KEY: vcon-ci-only-secret
-        ports:
-          - 127.0.0.1:9000:9000
     env:
+      RUSTFS_IMAGE: rustfs/rustfs@sha256:rfrf
       VCON_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       VCON_TEST_S3_ACCESS_KEY: vcontest
       VCON_TEST_S3_SECRET_KEY: vcon-ci-only-secret
@@ -158,6 +151,8 @@ class Recorder:
             stdout = "127.0.0.1:41000\n"
         if argv[:2] == ["git", "rev-parse"]:
             stdout = SHA_B + "\n"
+        if argv[:1] == ["scripts/pull-image.sh"]:
+            stdout = f"mirror.example/{argv[1]}\n"
         return subprocess.CompletedProcess(argv, rc, stdout, "")
 
 
@@ -234,7 +229,8 @@ class Success(unittest.TestCase):
     def test_the_plan_reads_the_jobs_versions_images_and_commands(self):
         p = live_pg.plan(CI)
         self.assertEqual(p["versions"], [("18", "postgres@sha256:1818")], "the matrix")
-        self.assertEqual(p["rustfs"], "rustfs/rustfs@sha256:rfrf", "the service's image")
+        self.assertEqual(p["rustfs"], "rustfs/rustfs@sha256:rfrf", "the RustFS image of the job's env")
+        self.assertEqual(p["rustfs_env"], {"RUSTFS_ACCESS_KEY": "vcontest", "RUSTFS_SECRET_KEY": "vcon-ci-only-secret"}, "the keys the tests use")
         self.assertEqual(len(p["commands"]), 2, "the two nextest lines")
         self.assertEqual(p["commands"][0][:2], ["scripts/nextest.sh", "run"], "a nextest command")
 
@@ -338,7 +334,9 @@ class Success(unittest.TestCase):
         rec = Recorder()
         run_push(rec)
         starts = [c for c in rec.calls if c[:2] == ["scripts/pg-test-server.sh", "start"]]
-        self.assertEqual([c[2] for c in starts], ["postgres@sha256:1818"], starts)
+        self.assertEqual([c[2] for c in starts], ["mirror.example/postgres@sha256:1818"], "from the source pull-image.sh found")
+        rustfs = [c for c in rec.calls if c[:2] == ["docker", "run"]]
+        self.assertEqual([c[-1] for c in rustfs], ["mirror.example/rustfs/rustfs@sha256:rfrf"], "RustFS the same way")
 
     def test_push_needs_nothing_for_an_unrelated_change(self):
         rec = Recorder()
@@ -419,6 +417,14 @@ class Failure(unittest.TestCase):
         rc, said, stamp = run_push(rec)
         self.assertEqual(rc, 1, said)
         self.assertIsNone(stamp, "no stamp")
+
+    def test_an_image_no_source_gives_fails_the_run(self):
+        rec = Recorder(fail_on="pull-image.sh rustfs")
+        rc, said, stamp = run_push(rec)
+        self.assertEqual(rc, 1, said)
+        self.assertIn("an image could not be pulled", said, said)
+        self.assertIsNone(stamp, "no stamp")
+        self.assertFalse([c for c in rec.calls if c[:2] == ["scripts/pg-test-server.sh", "start"]], "no server is started")
 
     def test_leftover_databases_fail_the_run(self):
         rec = Recorder(fail_on="pg-test-server.sh leftovers")

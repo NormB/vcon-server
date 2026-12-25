@@ -1,26 +1,59 @@
 name: ClusterFuzzLite
 
 # The fuzz targets in fuzz/, built and run by ClusterFuzzLite in its own
-# image (.clusterfuzzlite/). A pull request that touches code the targets
-# read is fuzzed for five minutes against the change, a push to main for
-# ten minutes, and every Monday all targets for an hour. CI's fuzz job also runs
-# each target, on the runner, for 60 seconds with its planted panic.
+# image (.clusterfuzzlite/): every night on main for an hour, all targets
+# sharing the time, by hand, and for five minutes on a pull request that
+# changes a module the targets call (scripts/test_heavy_checks.py holds the
+# list to the targets). No tag is released while the newest run of main is
+# red (scripts/ci_full_gate.py nights). CI's fuzz job also runs each target,
+# on the runner, for 60 seconds with its planted panic.
 #
 # No storage repository is set, so the corpus and any crash come back as
 # workflow artifacts.
 on:
   pull_request:
-    paths: &code
-      - 'crates/**'
+    paths:
+      - 'crates/vcon/src/**'
+      - 'crates/vcon-server/src/access.rs'
+      - 'crates/vcon-server/src/access/**'
+      - 'crates/vcon-server/src/api.rs'
+      - 'crates/vcon-server/src/api/**'
+      - 'crates/vcon-server/src/audit.rs'
+      - 'crates/vcon-server/src/audit/**'
+      - 'crates/vcon-server/src/clock.rs'
+      - 'crates/vcon-server/src/config.rs'
+      - 'crates/vcon-server/src/envelope.rs'
+      - 'crates/vcon-server/src/envelope/**'
+      - 'crates/vcon-server/src/fetch.rs'
+      - 'crates/vcon-server/src/fleet.rs'
+      - 'crates/vcon-server/src/fleet/**'
+      - 'crates/vcon-server/src/fs.rs'
+      - 'crates/vcon-server/src/ids.rs'
+      - 'crates/vcon-server/src/limits.rs'
+      - 'crates/vcon-server/src/limits/**'
+      - 'crates/vcon-server/src/mcp.rs'
+      - 'crates/vcon-server/src/mcp/**'
+      - 'crates/vcon-server/src/retention.rs'
+      - 'crates/vcon-server/src/search.rs'
+      - 'crates/vcon-server/src/search/**'
+      - 'crates/vcon-server/src/store.rs'
+      - 'crates/vcon-server/src/store/**'
+      - 'crates/vcon-server/src/tenants.rs'
+      - 'crates/vcon-server/src/tenants/**'
+      - 'crates/vcon-server/src/tls.rs'
+      - 'crates/vcon-server/src/tls/**'
+      - 'crates/vcon-server/src/seal/header.rs'
+      - 'crates/vcon-server/src/seal/journal.rs'
+      - 'crates/vcon-server/src/seal/keys.rs'
+      - 'crates/vcon-server/src/seal/manifest.rs'
+      - 'crates/vcon-server/src/seal/records.rs'
+      - 'crates/vcon-server/src/seal/stream.rs'
       - 'fuzz/**'
       - '.clusterfuzzlite/**'
       - '.github/workflows/clusterfuzzlite.yml'
-  push:
-    branches: [main]
-    paths: *code
   schedule:
-    # Mondays 04:41 UTC.
-    - cron: '41 4 * * 1'
+    # Every night at 04:41 UTC.
+    - cron: '41 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +61,7 @@ permissions:
 
 concurrency:
   group: clusterfuzzlite-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fuzz:
@@ -52,14 +85,34 @@ jobs:
           language: rust
           sanitizer: address
           keep-unaffected-fuzz-targets: true
-      # A pull request is fuzzed against its change for five minutes; a push
-      # to main for ten minutes and the weekly run for an hour, in batch,
-      # all targets sharing the time.
+      # A pull request is fuzzed against its change for five minutes; main
+      # for an hour, in batch, all targets sharing the time.
       - name: Run the fuzz targets
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
-          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || github.event_name == 'push' && 600 || 3600 }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 300 || 3600 }}
           sanitizer: address
           parallel-fuzzing: ${{ github.event_name != 'pull_request' }}
+
+  night:
+    name: report a failed nightly run
+    if: failure() && github.event_name == 'schedule'
+    needs: [fuzz]
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/night_issue.py "ClusterFuzzLite"

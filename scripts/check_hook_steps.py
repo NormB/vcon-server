@@ -69,6 +69,11 @@ CI_ONLY = {
     "scripts/contract_job.py": "compares with the newest release tag through git, and the commit hook runs in a copy of the index without .git or tags; scripts/test_contract_job.py, which the hook runs, tests it",
     "scripts/codeql_pr_gate.py check": "reads code scanning's processing status and alerts for the SARIF an Analyze job uploaded, from the GitHub API",
     "scripts/ci_full_gate.py wait": "waits for the CI full success check of a tagged commit, from the GitHub API; the hook runs scripts/test_ci_full_gate.py, which tests every rule",
+    "scripts/ci_full_gate.py nights": "reads the newest nightly runs of main from the GitHub API; the hook runs scripts/test_ci_full_gate.py, which tests every rule",
+    "scripts/proven_tree.py round": "reads the pull request a push to main merged and its checks, from the GitHub API; the hook runs scripts/test_proven_tree.py, which tests every rule",
+    "scripts/proven_tree.py artifacts": "finds the run that holds the numbers of a commit, from the GitHub API; the hook runs scripts/test_proven_tree.py",
+    "scripts/night_issue.py": "reports a failed scheduled run as an issue; the hook runs scripts/test_night_issue.py",
+    "scripts/check-event-commits.sh": "reads the messages of the commits of one push or pull request; the commit-msg hook holds each new message to the same rules",
     "scripts/codeql_extraction.py check": "reads the CodeQL database the Analyze step of the CodeQL job made; the hook runs scripts/test_codeql_extraction.py",
     "scripts/codeql_pin.py behind": "reads github/codeql-action's releases from the GitHub API; the hook runs scripts/test_codeql_pin.py, which runs `check` on codeql.yml",
     "scripts/codeql_pin.py upstream": "reads the queries of the CodeQL bundle the Analyze job downloads (about 1 GB), which the hook does not have; the hook runs scripts/test_codeql_pin.py, which tests the rule on bundles laid out as CodeQL's",
@@ -111,6 +116,7 @@ CI_ONLY = {
     # Steps that prepare or describe a CI job and check nothing of a commit.
     "scripts/retry.sh": "repeats a download of a CI job; the hook downloads nothing",
     "scripts/fetch-pinned.sh": "downloads a pinned file for a CI job",
+    "scripts/pull-image.sh": "pulls a pinned image for a CI job; the hook runs its tests, scripts/test_pull_image.py",
     "scripts/release-build-env.sh": "prepares the release build container",
     "scripts/ci_images.py matrix": "lists the build jobs of the CI images; the hook runs its tests, scripts/test_ci_images.py",
     "scripts/ci_images.py recipe": "prints the label a CI image is built with; the hook runs its tests",
@@ -146,6 +152,7 @@ CI_ONLY = {
     "scripts/docs_test.py list": "lists the how-to scenarios for the job matrix",
     "scripts/docs_test.py artifact": "names the artifact of a how-to scenario's job",
     "scripts/ci_success.py verdict": "reads the results of the jobs of one CI run",
+    "scripts/ci_success.py round": "reads the results of the jobs of one CI full run",
 }
 
 

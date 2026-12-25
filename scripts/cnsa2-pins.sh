@@ -25,11 +25,13 @@ cnsa2_wolfssl() {
     shift
   done
   shift
+  local image
+  image="$("$root/scripts/pull-image.sh" "$CNSA2_DEBIAN")"
   docker run --rm \
     -e WOLFSSL_TAG="$CNSA2_WOLFSSL_TAG" -e WOLFSSL_SHA256="$CNSA2_WOLFSSL_SHA256" \
     -e WOLFCLU_TAG="$CNSA2_WOLFCLU_TAG" -e WOLFCLU_SHA256="$CNSA2_WOLFCLU_SHA256" \
     -e OPENSSL_PKG="$CNSA2_OPENSSL_PKG" -e UID_GID="$(id -u):$(id -g)" \
     -v "$root/scripts/cnsa2:/in:ro" \
     "${opts[@]}" \
-    "$CNSA2_DEBIAN" bash /in/wolfssl.sh "$@"
+    "$image" bash /in/wolfssl.sh "$@"
 }

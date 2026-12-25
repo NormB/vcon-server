@@ -297,7 +297,7 @@ class PostgresReleases(unittest.TestCase):
         self.assertIn(f"image: {mff.PG_IMAGE} # 18.6-alpine", CI, "the 18.6 pin of backends-postgres")
 
     def test_the_rustfs_image_is_the_one_ci_runs(self):
-        self.assertIn(f"image: {mff.RUSTFS_IMAGE} # 1.0.4", CI, "the RustFS pin of backends-postgres")
+        self.assertIn(f"RUSTFS_IMAGE: {mff.RUSTFS_IMAGE} # 1.0.4", CI, "the RustFS pin of backends-postgres")
 
     # edge
     def test_both_images_are_pinned_by_digest(self):

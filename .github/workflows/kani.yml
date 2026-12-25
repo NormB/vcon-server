@@ -21,24 +21,26 @@ name: Kani
 # a fault, runs the proofs the line names, and fails unless each of them
 # fails; then it puts the code back. A proof that passes on broken code
 # proves nothing.
-# CI's tier 3 (website/content/docs/development.md, "CI's three tiers"): not
-# on pull requests since 2026-12-17, where it never failed in the 20 before.
+#
+# It runs every night on main, by hand, and on a pull request that changes
+# the code under proof (scripts/test_heavy_checks.py holds the list to the
+# source). No tag is released while the newest run of main is red
+# (scripts/ci_full_gate.py nights).
 on:
-  push:
-    branches: [main]
+  pull_request:
     paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
+      - 'crates/vcon/src/**'
+      - 'crates/vcon-server/src/access.rs'
+      - 'crates/vcon-server/src/access/**'
+      - 'crates/vcon-server/src/envelope.rs'
+      - 'crates/vcon-server/src/envelope/**'
       - 'scripts/kani.sh'
       - 'scripts/kani-plants.txt'
       - '.github/actions/kani/**'
       - '.github/workflows/kani.yml'
   schedule:
-    # Saturdays 03:43 UTC, clear of the other weekly runs (clusterfuzzlite.yml
-    # and scorecard.yml Mondays, codeql.yml Tuesdays, osv-scanner.yml
-    # Wednesdays, sanitizers.yml Thursdays, branch-coverage.yml Fridays).
-    - cron: '43 3 * * 6'
+    # Every night at 03:43 UTC.
+    - cron: '43 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -46,7 +48,7 @@ permissions:
 
 concurrency:
   group: kani-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -96,3 +98,24 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: scripts/kani.sh plant "$PACKAGE"
+
+  night:
+    name: report a failed nightly run
+    if: failure() && github.event_name == 'schedule'
+    needs: [prove, plants]
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/night_issue.py "Kani"

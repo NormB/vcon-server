@@ -60,27 +60,33 @@ name: Sanitizers
 #   strlen and the rest), which is where a wrong pointer or length handed to
 #   them is read. The tests left out are listed at the step, each with its
 #   reason.
+#
+# It runs every night on main, by hand, and on a pull request that changes
+# a file with unsafe code, a module Miri runs, the C library or what they
+# build with (scripts/test_heavy_checks.py holds the list to the source).
+# No tag is released while the newest run of main is red
+# (scripts/ci_full_gate.py nights).
 on:
   pull_request:
     paths:
-      - 'crates/**'
+      - 'crates/vcon-capi/**'
+      - 'crates/vcon-server/src/catalog.rs'
+      - 'crates/vcon-server/src/crypto.rs'
+      - 'crates/vcon-server/src/crypto/openssl.rs'
+      - 'crates/vcon-server/src/datadir.rs'
+      - 'crates/vcon-server/src/envelope/locked.rs'
+      - 'crates/vcon-server/src/envelope/proofs.rs'
+      - 'crates/vcon-server/src/runtime.rs'
+      - 'crates/vcon-server/src/secret_file.rs'
+      - 'crates/vcon-server/src/store/group_tests.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'fuzz/rust-toolchain.toml'
-      - '.github/workflows/sanitizers.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'fuzz/rust-toolchain.toml'
+      - 'scripts/libvcon.sh'
       - '.github/workflows/sanitizers.yml'
   schedule:
-    # Thursdays 03:17 UTC, clear of the other weekly runs (codeql.yml
-    # Tuesdays, osv-scanner.yml Wednesdays, clusterfuzzlite.yml and
-    # scorecard.yml Mondays).
-    - cron: '17 3 * * 4'
+    # Every night at 03:17 UTC.
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -88,7 +94,7 @@ permissions:
 
 concurrency:
   group: sanitizers-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -96,10 +102,6 @@ env:
 jobs:
   miri:
     name: Miri (vcon-server, libvcon)
-    # CI's tier 3 (website/content/docs/development.md, "CI's three
-    # tiers"): never on a pull request since 2026-12-17, where it never
-    # failed in the 20 before. AddressSanitizer stays on them.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -246,3 +248,24 @@ jobs:
             fi
           done
           scripts/nextest.sh run "${build[@]}" --no-fail-fast -- --skip mlock_ --skip glibc_malloc_ --skip resident_memory_
+
+  night:
+    name: report a failed nightly run
+    if: failure() && github.event_name == 'schedule'
+    needs: [miri, asan-libvcon, asan]
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/night_issue.py "Sanitizers"

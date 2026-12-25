@@ -64,23 +64,31 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # The CI full success check of the tagged commit.
+      # CI full's verdict on the tagged commit, the pull request that proved
+      # it, and the newest nightly runs.
       checks: read
+      pull-requests: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # A pull request runs CI's tiers 1 and 2; the rest run in ci-full.yml
-      # on main, and a release is made only from a commit they all passed
-      # on (scripts/ci_full_gate.py; website/content/docs/development.md,
-      # "CI's three tiers"). The tag waits for a run still going.
+      # A release is made only from a commit whose tree passed all of CI's
+      # tiers, on main or in its pull request (scripts/ci_full_gate.py;
+      # website/content/docs/development.md, "CI's three tiers"). The tag
+      # waits for a run still going.
       - name: The tagged commit passed CI full
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci_full_gate.py wait "$GITHUB_REPOSITORY" "$GITHUB_SHA" --max-wait 7200
+      - name: No nightly check of main is red
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci_full_gate.py nights "$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Name the version
         id: version
         # A tag must name the version Cargo.toml holds; a run by hand is that
@@ -291,51 +299,63 @@ jobs:
   # floor: --version, then a vCon stored, listed, read and deleted through
   # the curl client against a live server (scripts/run-clients.sh).
   smoke:
-    name: run on ${{ matrix.os }} (${{ matrix.target }})
+    name: run on each distribution (${{ matrix.target }})
     needs: [version, build]
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-        os: [debian-12, ubuntu-22.04, almalinux-9]
-        # Each distribution with what the curl client needs in it
-        # (.github/images/smoke-*.Dockerfile), so the job installs nothing.
         include:
-          - os: debian-12
-            image: ghcr.io/normb/vcon-server/ci-smoke-debian12@sha256:8d38f38b1e1b552ec0ee946304d14f0643c9715960caca806b873aa7ac3714b4
-          - os: ubuntu-22.04
-            image: ghcr.io/normb/vcon-server/ci-smoke-ubuntu2204@sha256:aa49126cd0b1007e3439caaeed76e829cdaab62c7c52d21e960f22ce6b7bbec8
-          - os: almalinux-9
-            image: ghcr.io/normb/vcon-server/ci-smoke-almalinux9@sha256:4c01d8c4e30f9c9f230b4c04350c2caa15d0b1c9f4a654b331b2041edf8f42f9
-    runs-on: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container:
-      image: ${{ matrix.image }}
-      # The server locks all its memory before it reads a key.
-      options: --ulimit memlock=-1:-1
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      # For scripts/run-clients.sh; the job needs no .git.
+      # For scripts/run-clients.sh.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Name the C library
-        run: ldd --version | sed -n 1p
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-${{ matrix.target }}
           path: dist
-      - name: Run the binary
+      # One job an architecture, not one a distribution: each run takes about
+      # a minute, and six jobs waited in the queue for six runners. Each
+      # image holds what the curl client needs
+      # (.github/images/smoke-*.Dockerfile), so nothing is installed. Every
+      # distribution is tried, also after one failed.
+      - name: Run the binaries on each distribution
+        timeout-minutes: 20
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TARGET: ${{ matrix.target }}
+          DEBIAN_12: ghcr.io/normb/vcon-server/ci-smoke-debian12@sha256:8d38f38b1e1b552ec0ee946304d14f0643c9715960caca806b873aa7ac3714b4
+          UBUNTU_22_04: ghcr.io/normb/vcon-server/ci-smoke-ubuntu2204@sha256:aa49126cd0b1007e3439caaeed76e829cdaab62c7c52d21e960f22ce6b7bbec8
+          ALMALINUX_9: ghcr.io/normb/vcon-server/ci-smoke-almalinux9@sha256:4c01d8c4e30f9c9f230b4c04350c2caa15d0b1c9f4a654b331b2041edf8f42f9
         run: |
-          set -eu
-          tar xzf "dist/vcon-server-${VERSION}-${TARGET}.tar.gz" -C dist
-          bin="dist/vcon-server-${VERSION}-${TARGET}/vcon-server"
-          "$bin" --version
-          RUN_CLIENTS=curl bash scripts/run-clients.sh "$bin" -
-          tar xzf "dist/vcon-client-${VERSION}-${TARGET}.tar.gz" -C dist
-          "dist/vcon-client-${VERSION}-${TARGET}/vcon-client" --version
+          set -euo pipefail
+          failed=()
+          for image in "$DEBIAN_12" "$UBUNTU_22_04" "$ALMALINUX_9"; do
+            echo "::group::$image"
+            # The server locks all its memory before it reads a key. The
+            # checkout is read-only there; the binaries are unpacked inside.
+            if ! { scripts/retry.sh docker pull --quiet "$image" \
+              && docker run --rm --ulimit memlock=-1:-1 --env VERSION --env TARGET \
+                --volume "$PWD:/src:ro" --workdir /src "$image" bash -euo pipefail -c '
+                  ldd --version | sed -n 1p
+                  out="$(mktemp -d)"
+                  tar xzf "dist/vcon-server-${VERSION}-${TARGET}.tar.gz" -C "$out"
+                  bin="$out/vcon-server-${VERSION}-${TARGET}/vcon-server"
+                  "$bin" --version
+                  RUN_CLIENTS=curl bash scripts/run-clients.sh "$bin" -
+                  tar xzf "dist/vcon-client-${VERSION}-${TARGET}.tar.gz" -C "$out"
+                  "$out/vcon-client-${VERSION}-${TARGET}/vcon-client" --version'; }; then
+              failed+=("$image")
+            fi
+            echo "::endgroup::"
+          done
+          [ "${#failed[@]}" -eq 0 ] || { printf '::error::failed on %s\n' "${failed[@]}"; exit 1; }
 
   attest:
     name: SBOM, checksums and attestations

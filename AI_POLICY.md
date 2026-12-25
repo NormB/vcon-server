@@ -42,8 +42,9 @@ whoever wrote it:
   signature, keeps the history linear, and requires the checks `CI success`,
   `DCO`, CodeQL and the scan for AI attribution and personal data, among
   others, to pass first.
-- **CI.** Every pull request and every push to `main` runs
-  `.github/workflows/ci.yml`: format, clippy, the test suites, the how-to
-  pages against a live server, the suites against live PostgreSQL, fuzzing
-  and the scan of every tracked file
+- **CI.** Every pull request runs `.github/workflows/ci.yml`: format, clippy,
+  the test suites, how-to pages against a live server, the suites against
+  live PostgreSQL and the scan of every tracked file. A push to `main` runs
+  what its pull request did not pass on the same tree. Every night the whole
+  of it runs, with fuzzing and every how-to page
   ([Proposing a change](CONTRIBUTING.md#proposing-a-change)).

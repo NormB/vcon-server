@@ -47,6 +47,7 @@ versions and the manifest.
 """
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import json
@@ -66,6 +67,7 @@ import uuid as uuidlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS = ROOT / "scripts" / "docs-test-pins.txt"
 FETCH = ROOT / "scripts" / "fetch-pinned.sh"
+PULL = ROOT / "scripts" / "pull-image.sh"
 OUT = ROOT / "crates" / "vcon-server" / "tests" / "data" / "formats"
 
 # No bytecode beside the scripts for the module loaded by path
@@ -92,6 +94,7 @@ LOOPBACK = "127.0.0.1"
 
 # Each step's own bound, in seconds.
 DOCKER_TIMEOUT = 120
+PULL_TIMEOUT = 1800
 SERVE_START = 60
 
 
@@ -421,6 +424,13 @@ def run(args, timeout=DOCKER_TIMEOUT, check=True):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def pulled(image):
+    """The reference to run the pinned `image` by, once a registry of
+    scripts/image-sources.txt gave it (scripts/pull-image.sh)."""
+    return run(["bash", str(PULL), image], timeout=PULL_TIMEOUT).stdout.strip()
+
+
 class Release:
     def __init__(self, release, arch, cache, work):
         self.release = release
@@ -468,7 +478,7 @@ class Release:
         return [
             "docker", "run", "--rm", "--network", network, "--ulimit", "memlock=-1",
             "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{self.work}:/w", *self.env, *extra,
-            IMAGE, "/w/bin/vcon-server", *args,
+            pulled(IMAGE), "/w/bin/vcon-server", *args,
         ]
 
     def cli(self, *args, config="vcon-server.toml"):
@@ -678,7 +688,7 @@ class Deployment:
         self.rel = rel
         self.dir = rel.work / "pg"
         self.rustfs = None
-        run(["bash", str(PG_SERVER), "start", PG_IMAGE, str(self.dir)], timeout=300)
+        run(["bash", str(PG_SERVER), "start", pulled(PG_IMAGE), str(self.dir)], timeout=300)
         self.net = (self.dir / "network").read_text().strip()
         self.primary = (self.dir / "containers").read_text().split()[0]
         shutil.copyfile(self.dir / "ca.pem", rel.work / "pg-ca.pem")
@@ -690,7 +700,7 @@ class Deployment:
         publish = ":".join((LOOPBACK, "", "9000"))
         run(["docker", "run", "-d", "--name", name, "--network", self.net, "--network-alias", "rustfs",
              "-p", publish, "-p", f"{LOOPBACK}::{PORT}", "-e", f"RUSTFS_ACCESS_KEY={S3_ACCESS_KEY}",
-             "-e", f"RUSTFS_SECRET_KEY={S3_SECRET_KEY}", RUSTFS_IMAGE])
+             "-e", f"RUSTFS_SECRET_KEY={S3_SECRET_KEY}", pulled(RUSTFS_IMAGE)])
         self.rustfs = name
         port = run(["docker", "port", name, "9000/tcp"]).stdout.split()[0].rsplit(":", 1)[1]
         self.s3 = f"http://{LOOPBACK}:{port}"

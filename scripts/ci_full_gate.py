@@ -1,33 +1,47 @@
+#!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The vcon-server contributors
-"""The release gate: a tag is released only from a commit on which
-`CI full success` passed.
+"""The release gate: a tag is released only from a commit whose tree passed
+every tier of CI, and never while a nightly check of main is red.
 
-A pull request runs tier 1 of CI (`CI success`, required) and tier 2 (`CI
-extended success`); every other job runs in ci-full.yml, on each push to
-main, nightly, by hand and on a release pull request, and `CI full success`
-needs all of them (website/content/docs/development.md, "CI's three
-tiers"). release.yml's version job runs
+release.yml's version job runs both commands before any build.
 
     ci_full_gate.py wait REPO SHA [--max-wait SECONDS] [--poll SECONDS]
 
-before any build. It reads the check runs named `CI full success` on SHA
-that the GitHub Actions app reported (another app's check of that name does
-not count) and judges them by `verdict`:
+reads the check runs on SHA that the GitHub Actions app reported (another
+app's check does not count) and judges the verdict of ci-full.yml, which has
+one of three names (scripts/ci_success.py, FULL_NAMES):
 
-  pass  one of them completed with success: exit 0.
+  `CI full success`                                 every tier ran there
+  `CI full success, tiers 1 and 2 proven by PR #N, head <sha>`
+                                                    tier 3 ran there
+  `CI full proven by PR #N, head <sha>`             none ran there
+
+A name is a claim, so for the last two the proof is made again, by the rule
+of scripts/proven_tree.py, and must give the same pull request, head and
+tiers. `verdict` then says:
+
+  pass  one of them completed with success: go on.
   wait  none has, and one is still queued or running, or none is there yet
         (the tag can be pushed before main's CI full run of the commit has
-        started): read again after --poll seconds, for at most --max-wait
-        seconds in all (default 7200: a CI full run takes about an hour
-        when GitHub's runners are busy), then exit 1.
+        started), or the proof cannot be made: read again after --poll
+        seconds, for at most --max-wait seconds in all (default 7200: a CI
+        full run takes about an hour when GitHub's runners are busy), then
+        exit 1.
   fail  every one of them completed, none with success: exit 1 at once.
 
-Every refusal names what to run: CI full by hand on main
-(`gh workflow run ci-full.yml --ref main`) when the tagged commit is main's
-tip, or a rerun of the failed run. A spent API budget is waited for by
+    ci_full_gate.py nights REPO SHA
+
+refuses while the newest finished run on main of a workflow of NIGHTS is not
+a success, or is older than MAX_AGE_DAYS (GitHub stops the schedules of a
+quiet repository). These checks are too slow for each change, so they run
+every night, by hand, and on a pull request that changes the code they check
+(website/content/docs/development.md, "What runs when"). A later success on
+the head that proved SHA clears a red night, since it ran on SHA's tree.
+
+Every refusal names what to run. A spent API budget is waited for by
 scripts/gh_rate_limit.py's rule; any other failed read is retried at the
-next poll and ends the wait as a refusal when the time is up.
+next poll, and is a refusal in the end.
 
 Tests: scripts/test_ci_full_gate.py.
 """
@@ -35,34 +49,60 @@ Tests: scripts/test_ci_full_gate.py.
 from __future__ import annotations
 
 import argparse
+import datetime
 import importlib.util
-import json
 import pathlib
-import subprocess
+import re
 import sys
 import time
-import urllib.parse
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
 sys.dont_write_bytecode = True
-_spec = importlib.util.spec_from_file_location("gh_rate_limit", pathlib.Path(__file__).resolve().parent / "gh_rate_limit.py")
-gh_rate_limit = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gh_rate_limit)
+_spec = importlib.util.spec_from_file_location("proven_tree", pathlib.Path(__file__).resolve().parent / "proven_tree.py")
+proven_tree = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(proven_tree)
 
 CHECK = "CI full success"
 APP = "github-actions"
+BY = r"(PR #\d+, head [0-9a-f]{40})"
+# The two other names, with the tiers each says were proven.
+PROVEN_NAMES = ((re.compile(rf"CI full proven by {BY}"), "full"), (re.compile(rf"CI full success, tiers 1 and 2 proven by {BY}"), "tiers"))
 DEFAULT_MAX_WAIT = 7200
 DEFAULT_POLL = 60
+NIGHTS = ("sanitizers.yml", "kani.yml", "clusterfuzzlite.yml")
+NIGHT_EVENTS = ("schedule", "workflow_dispatch", "push")
+MAX_AGE_DAYS = 8
 
 
-def verdict(check_runs) -> tuple[str, str]:
-    """("pass" | "wait" | "fail", why) for the check runs of one commit
-    (the `check_runs` list of the API's answer)."""
-    ours = [c for c in check_runs if c.get("name") == CHECK and (c.get("app") or {}).get("slug") == APP]
+def claim(name: str) -> tuple[str, str] | None:
+    """What a check's name says of ci-full.yml's verdict: (tiers proven, by
+    whom), both empty for CHECK; None for another check."""
+    if name == CHECK:
+        return "", ""
+    for pattern, level in PROVEN_NAMES:
+        if found := pattern.fullmatch(name):
+            return level, found.group(1)
+    return None
+
+
+def verdict(check_runs, prove) -> tuple[str, str]:
+    """("pass" | "wait" | "fail", why) for the check runs of one commit;
+    `prove()` makes the proof of the commit again."""
+    ours = [c for c in check_runs if claim(c.get("name") or "") and (c.get("app") or {}).get("slug") == APP]
     done = [c for c in ours if c.get("status") == "completed"]
-    passed = [c for c in done if c.get("conclusion") == "success"]
-    if passed:
-        return "pass", f"{CHECK} passed ({passed[0].get('html_url') or passed[0].get('id')})"
+    doubt = None
+    for c in (c for c in done if c.get("conclusion") == "success"):
+        level, by = claim(c["name"])
+        where = c.get("html_url") or c.get("id")
+        if not level:
+            return "pass", f"{CHECK} passed ({where})"
+        proof = prove()
+        # Every tier passed on the head, or tiers 1 and 2 did and tier 3 here.
+        if proof.by == by and proof.level in ("full", level):
+            return "pass", f"'{c['name']}' passed and the proof holds ({where})"
+        doubt = f"'{c['name']}' passed, but the proof does not hold: {proof.why or proof.by}"
+    if doubt:
+        return "wait", doubt
     if not ours:
         return "wait", f"no {CHECK} check on the commit yet"
     if len(done) < len(ours):
@@ -71,42 +111,21 @@ def verdict(check_runs) -> tuple[str, str]:
     return "fail", f"{CHECK} ended {newest.get('conclusion')} ({newest.get('html_url') or newest.get('id')})"
 
 
-def read_check_runs(repo: str, sha: str, run=subprocess.run, clock=time.time, sleep=time.sleep, err=sys.stderr):
-    """The check runs named CHECK on `sha`, or None when they cannot be read."""
-    query = urllib.parse.urlencode({"check_name": CHECK, "filter": "all", "per_page": 100})
-    try:
-        done = gh_rate_limit.run_gh(
-            ["gh", "api", f"repos/{repo}/commits/{sha}/check-runs?{query}"],
-            run=run, clock=clock, sleep=sleep, err=err, capture_output=True, text=True, timeout=60,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"ci_full_gate: reading the checks of {sha}: {e}", file=err)
-        return None
-    if done.returncode != 0:
-        print(f"ci_full_gate: reading the checks of {sha}: {(done.stderr or '').strip() or f'gh exited {done.returncode}'}", file=err)
-        return None
-    try:
-        return json.loads(done.stdout).get("check_runs") or []
-    except (ValueError, AttributeError):
-        print(f"ci_full_gate: reading the checks of {sha}: the answer is not a list of check runs", file=err)
-        return None
-
-
-def wait(repo: str, sha: str, max_wait: int, poll: int, read=read_check_runs, clock=time.monotonic, sleep=time.sleep, out=sys.stdout, err=sys.stderr) -> int:
-    """0 once CHECK passed on `sha`; 1 when it failed, or did not pass
-    within `max_wait` seconds."""
+def wait(github, sha: str, max_wait: int, poll: int, clock=time.monotonic, sleep=time.sleep, out=sys.stdout, err=sys.stderr) -> int:
+    """0 once CI full's verdict passed on `sha`; 1 when it failed, or did
+    not pass within `max_wait` seconds."""
     start = clock()
-    why = f"{CHECK} could not be read"
     while True:
-        runs = read(repo, sha)
-        if runs is not None:
-            state, why = verdict(runs)
-            if state == "pass":
-                print(f"ci_full_gate: ok: {why} on {sha}", file=out)
-                return 0
-            if state == "fail":
-                print(f"ci_full_gate: refused: {why} on {sha}. Re-run its failed jobs (gh run rerun --failed <run>) and tag again.", file=err)
-                return 1
+        try:
+            state, why = verdict(github.pages(f"commits/{sha}/check-runs", "check_runs", filter="all"), lambda: proven_tree.prove(github, sha))
+        except (proven_tree.Unreadable, KeyError, TypeError) as e:
+            state, why = "wait", f"{CHECK} could not be read: {e}"
+        if state == "pass":
+            print(f"ci_full_gate: ok: {why} on {sha}", file=out)
+            return 0
+        if state == "fail":
+            print(f"ci_full_gate: refused: {why} on {sha}. Re-run its failed jobs (gh run rerun --failed <run>) and tag again.", file=err)
+            return 1
         left = max_wait - (clock() - start)
         if left <= 0:
             print(
@@ -119,22 +138,75 @@ def wait(repo: str, sha: str, max_wait: int, poll: int, read=read_check_runs, cl
         sleep(min(poll, left))
 
 
-def main(argv, read=read_check_runs, clock=time.monotonic, sleep=time.sleep, out=sys.stdout, err=sys.stderr) -> int:
+def night_problem(workflow: str, on_main, on_head, now: datetime.datetime) -> str | None:
+    """Why the nights of `workflow` refuse a tag, or None. `on_main` are its
+    finished runs of main, `on_head()` those of the head that proved the
+    tagged tree."""
+    # A cancelled or skipped run says nothing, so the one before it counts.
+    judged = [r for r in on_main if r["event"] in NIGHT_EVENTS and r["conclusion"] not in ("cancelled", "skipped")]
+    if not judged:
+        return f"{workflow} has no finished run on main"
+    newest = max(judged, key=lambda r: (r["created_at"], r["id"]))
+    age = now - datetime.datetime.fromisoformat(newest["created_at"].replace("Z", "+00:00"))
+    if newest["conclusion"] == "success":
+        if age <= datetime.timedelta(days=MAX_AGE_DAYS):
+            return None
+        problem = f"{workflow} last ran on main {age.days} days ago"
+    else:
+        problem = f"{workflow}'s newest run on main ended {newest['conclusion']} ({newest['html_url']})"
+    if any(r["conclusion"] == "success" and r["created_at"] > newest["created_at"] for r in on_head()):
+        return None
+    return problem
+
+
+def nights(github, sha: str, now=None, out=sys.stdout, err=sys.stderr) -> int:
+    """0 when each workflow of NIGHTS allows a tag on `sha`."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    problems = []
+
+    def runs(workflow, **query):
+        # The newest hundred, which is more than a week of nights.
+        where = "&".join(f"{k}={v}" for k, v in query.items())
+        return github.gh(f"repos/{github.repo}/actions/workflows/{workflow}/runs?status=completed&per_page=100&{where}")["workflow_runs"]
+
+    for workflow in NIGHTS:
+
+        def on_head(workflow=workflow):
+            proof = proven_tree.prove(github, sha)
+            return [r for r in runs(workflow, head_sha=proof.head) if r["head_sha"] == proof.head] if proof.level else []
+
+        try:
+            problem = night_problem(workflow, runs(workflow, branch="main"), on_head, now)
+        except (proven_tree.Unreadable, KeyError, TypeError, ValueError) as e:
+            problem = f"{workflow}'s runs could not be read: {e}"
+        if problem:
+            problems.append(problem)
+            print(f"ci_full_gate: refused: {problem}. Run it on main once it is mended: gh workflow run {workflow} --ref main", file=err)
+    if problems:
+        return 1
+    print(f"ci_full_gate: ok: no nightly check is red ({', '.join(NIGHTS)})", file=out)
+    return 0
+
+
+def main(argv, github=proven_tree.GitHub, clock=time.monotonic, sleep=time.sleep, out=sys.stdout, err=sys.stderr) -> int:
     parser = argparse.ArgumentParser(prog="ci_full_gate.py")
     sub = parser.add_subparsers(dest="command", required=True)
-    w = sub.add_parser("wait")
-    w.add_argument("repo")
-    w.add_argument("sha")
+    w, n = sub.add_parser("wait"), sub.add_parser("nights")
+    for p in (w, n):
+        p.add_argument("repo")
+        p.add_argument("sha")
     w.add_argument("--max-wait", type=int, default=DEFAULT_MAX_WAIT)
     w.add_argument("--poll", type=int, default=DEFAULT_POLL)
     try:
         args = parser.parse_args(argv[1:])
     except SystemExit as e:
         return 2 if e.code else 0
+    if args.command == "nights":
+        return nights(github(args.repo), args.sha, out=out, err=err)
     if args.max_wait < 0 or args.poll < 1:
         print("ci_full_gate: --max-wait must be 0 or more and --poll 1 or more", file=err)
         return 2
-    return wait(args.repo, args.sha, args.max_wait, args.poll, read=read, clock=clock, sleep=sleep, out=out, err=err)
+    return wait(github(args.repo), args.sha, args.max_wait, args.poll, clock=clock, sleep=sleep, out=out, err=err)
 
 
 if __name__ == "__main__":

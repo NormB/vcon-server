@@ -1,9 +1,12 @@
 name: Deploy website to GitHub Pages
 
 # After CI full (ci-full.yml, which calls ci.yml) passes on a push to main,
-# for the commit it ran: the home page's numbers are derived from that run's
-# artifacts (scripts/published_metrics.py), so they describe the commit
-# deployed and are never committed. By hand, the newest such run on main.
+# for the commit it ran: the home page's numbers are derived from the
+# artifacts of the run that tested that commit's tree
+# (scripts/published_metrics.py), so they describe the commit deployed and
+# are never committed. That is CI full's run, or CI's run of the pull
+# request that proved the tree (scripts/proven_tree.py). By hand, the newest
+# passing CI full run on main.
 #
 # Only a commit whose Cargo.toml version has a complete GitHub release is
 # deployed (scripts/advertised_release.py decide): the pages name that
@@ -49,13 +52,15 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # CI's runs of main.
+      # CI's runs of main and of the pull request that proved the tree.
       actions: read
+      checks: read
+      pull-requests: read
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}
       tree: ${{ steps.decide.outputs.tree }}
       sha: ${{ steps.ci.outputs.sha }}
-      id: ${{ steps.ci.outputs.id }}
+      id: ${{ steps.artifacts.outputs.run }}
     steps:
       # Only scripts/, for retry.sh and the rate-limit rule the next step
       # runs before the commit to deploy is known.
@@ -94,6 +99,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECT: ${{ inputs.expect }}
         run: python3 -I scripts/advertised_release.py decide --repo "$GITHUB_REPOSITORY" --expect "$EXPECT" --github-output "$GITHUB_OUTPUT"
+      - name: Find the run that tested this tree
+        id: artifacts
+        if: steps.decide.outputs.verdict == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.ci.outputs.sha }}
+          RUN_ID: ${{ steps.ci.outputs.id }}
+        run: python3 -I scripts/proven_tree.py artifacts "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" --github-output "$GITHUB_OUTPUT"
 
   build:
     needs: decide

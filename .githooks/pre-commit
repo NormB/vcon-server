@@ -115,6 +115,7 @@ isolated python3 -I scripts/test_workflow_downloads.py
 isolated python3 -I scripts/test_ci_images.py
 isolated python3 -I scripts/test_wait_for_s3.py
 isolated python3 -I scripts/test_fetch_pinned.py
+isolated python3 -I scripts/test_pull_image.py
 isolated python3 -I scripts/test_make_format_fixtures.py
 isolated python3 -I scripts/test_upgrade_matrix.py
 # The one list of releases (scripts/docs-test-pins.txt), and the size
@@ -144,6 +145,9 @@ isolated python3 -I scripts/test_deny_config.py
 isolated python3 -I scripts/test_check_bundled_openssl.py
 isolated python3 -I scripts/test_ci_success.py
 isolated python3 -I scripts/test_ci_full_gate.py
+isolated python3 -I scripts/test_proven_tree.py
+isolated python3 -I scripts/test_night_issue.py
+isolated python3 -I scripts/test_heavy_checks.py
 isolated scripts/test-nextest.sh
 isolated scripts/test-kani.sh
 isolated scripts/test-mutants.sh

@@ -62,9 +62,10 @@ fail a page whose commands are right:
   once; dnf gives up on a server that sends nothing for 30 s. On 2026-11-09 github.com answered
   504 for most of an hour, and the release, upgrade and container scenarios
   failed at those downloads.
-- Each image is pinned by digest (IMAGES) and pulled with retries; an image
-  a page builds FROM is pulled the same way, then tagged with the name the
-  page uses.
+- Each image is pinned by digest (IMAGES) and pulled by
+  scripts/pull-image.sh, which asks more than one registry and retries; an
+  image a page builds FROM is pulled the same way, then tagged with the name
+  the page uses.
 - A scenario whose subject is the server, not its install, runs in a CI
   image (Scenario.image; .github/images/) that holds the packages its pages
   install and has no package source. A page's apt-get or dnf command runs
@@ -82,6 +83,7 @@ Usage:
   python3 -I scripts/docs_test.py list --pull-request
                                                      those a pull request runs
                                                      (PULL_REQUEST_SCENARIOS)
+  python3 -I scripts/docs_test.py list --rest        all the others
   python3 -I scripts/docs_test.py lint               the rules every tested page keeps
   python3 -I scripts/docs_test.py artifact <scenario>  the CI artifact holding the server it runs
   python3 -I scripts/docs_test.py run <scenario> [--binary <vcon-server>] [--keep <dir>]
@@ -1136,30 +1138,26 @@ def base_images(blocks: list[Block]) -> list[str]:
     return out
 
 
-# The waits between pulls: as scripts/fetch-pinned.sh's, 255 s in all.
-PULL_DELAYS = (5, 10, 20, 40, 60, 60, 60)
+PULL_SCRIPT = os.path.join(ROOT, "scripts", "pull-image.sh")
 
 
-def _docker_quiet(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=600)
+def _stdout_of(*args: str) -> subprocess.CompletedProcess:
+    """Runs a command whose stderr goes to the log."""
+    return subprocess.run(args, stdout=subprocess.PIPE, text=True)
 
 
-def pull_with_retry(name: str, run=_docker_quiet, sleep=time.sleep) -> str:
-    """Pull an image by its pinned digest, retrying a registry that fails,
-    then tag it with its name, so a page that builds FROM the name gets
-    the pinned image. Returns name@digest."""
-    ref = pinned_image(name)
-    last = ""
-    for attempt in range(len(PULL_DELAYS) + 1):
-        out = run("pull", "-q", ref)
-        if out.returncode == 0:
-            run("tag", ref, name)
-            return ref
-        last = (out.stderr or out.stdout or "").strip()
-        if attempt < len(PULL_DELAYS):
-            print(f"docs-test: pulling {ref} failed ({last}); again in {PULL_DELAYS[attempt]} s", file=sys.stderr)
-            sleep(PULL_DELAYS[attempt])
-    raise PageError(f"{ref} could not be pulled after {len(PULL_DELAYS) + 1} attempts: {last}")
+def pull_with_retry(name: str, run=_stdout_of) -> str:
+    """Pull an image by its pinned digest from the first registry that gives
+    it (scripts/pull-image.sh), then tag it with its name, so a page that
+    builds FROM the name gets the pinned image. Returns the reference to run
+    it by, <source>@<digest>."""
+    pin = pinned_image(name)
+    out = run("bash", PULL_SCRIPT, pin)
+    if out.returncode != 0:
+        raise PageError(f"{pin} could not be pulled (scripts/pull-image.sh, exit {out.returncode})")
+    ref = out.stdout.strip()
+    run("docker", "tag", ref, name)
+    return ref
 
 
 # How often apt asks again for a download that failed, and the seconds it
@@ -1958,7 +1956,7 @@ def run(scenario: Scenario, binary: str | None, keep: str | None) -> int:
 
 def container_start(scenario: Scenario, name: str, image: str) -> list[str]:
     """The `docker run` arguments that start a scenario's container `name`
-    from `image` (pulled, name@digest): under systemd as its init for a
+    from `image` (pulled, source@digest): under systemd as its init for a
     systemd scenario, else idle until the runner's commands come."""
     if scenario.where == "systemd":
         return ["run", "-d", "--name", name, *SYSTEMD_RUN, *scenario.docker, image]
@@ -2018,7 +2016,7 @@ def _run_in_container(scenario: Scenario, binary: str | None, work: str, outdir:
 # for something that needs a token.
 SERVER_SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
 SERVER_SOURCE_DIRS = ("crates/", ".cargo/")
-RUNNER_FILES = ("scripts/docs_test.py", PINS_NAME, "scripts/fetch-pinned.sh")
+RUNNER_FILES = ("scripts/docs_test.py", PINS_NAME, "scripts/fetch-pinned.sh", "scripts/pull-image.sh")
 # The longest a scenario may take to run from a push (a scenario's timeout).
 PUSH_SCENARIO_SECONDS = 900
 # gh calls that read GitHub's API, and so need a token; --help and
@@ -2571,8 +2569,8 @@ def held_words(sha: str, commits) -> str:
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
-# ci-full.yml calls ci.yml with every scenario, on main, nightly and by
-# hand; GitHub names a job of the call "<caller's job> / <job>".
+# ci-full.yml calls ci.yml with every scenario, or on main with those the
+# pull request did not pass on the same tree, nightly and by hand; GitHub names a job of the call "<caller's job> / <job>".
 CI_FULL_WORKFLOW = ".github/workflows/ci-full.yml"
 CI_WORKFLOWS = (CI_WORKFLOW, CI_FULL_WORKFLOW)
 # A run of these events checks out the commit itself. A pull_request run
@@ -2582,7 +2580,7 @@ EXACT_EVENTS = ("push", "workflow_dispatch", "schedule")
 # The scenarios a pull request runs (CI's tier 1): the three that caught a
 # defect in the CI tiers report's window (#435: tenant-limits.md printed
 # bad-version), each about a minute. The others take 6 to 10 min each and
-# never failed alone; ci-full.yml runs every scenario.
+# never failed alone; a release pull request and ci-full.yml run them all.
 PULL_REQUEST_SCENARIOS = ("foreground", "foreground-fedora", "systemd")
 
 
@@ -2928,8 +2926,9 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if argv else 2
     command, rest = argv[0], argv[1:]
-    if command == "list" and rest in ([], ["--pull-request"]):
-        print(json.dumps([s.name for s in SCENARIOS if not rest or s.name in PULL_REQUEST_SCENARIOS]))
+    if command == "list" and rest in ([], ["--pull-request"], ["--rest"]):
+        few = rest == ["--pull-request"]
+        print(json.dumps([s.name for s in SCENARIOS if not rest or (s.name in PULL_REQUEST_SCENARIOS) == few]))
         return 0
     if command == "push":
         if not rest:

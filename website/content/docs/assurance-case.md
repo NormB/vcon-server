@@ -120,12 +120,14 @@ each stolen part gives.
 
 ## Evidence
 
-- The tests, run on every pull request and every push to `main`
+- The tests, run on every pull request, on every push to `main` whose tree
+  no pull request passed them on, and every night
   ([Development](@/docs/development.md)), with the test for each change
   written first.
 - AddressSanitizer over the tests, and Miri over the unsafe code it can
   run, the locked-memory page and the border of `libvcon`, and over the data
-  directory's lock and the secret-file rule
+  directory's lock and the secret-file rule, every night and on a pull
+  request that changes such code; a red night stops the next release
   ([`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml);
   [Development](@/docs/development.md#unsafe-code-under-miri-and-addresssanitizer)
   lists what Miri cannot run, and why).
@@ -140,7 +142,8 @@ each stolen part gives.
   ClusterFuzzLite
   ([`fuzz/fuzz_targets`](https://github.com/NormB/vcon-server/tree/main/fuzz/fuzz_targets)).
 - CodeQL's security queries and clippy with warnings as errors, on every
-  pull request and every push to `main`. Code scanning's `CodeQL` check is required on
+  pull request, on every push to `main` whose tree no pull request passed
+  them on, and every night. Code scanning's `CodeQL` check is required on
   `main`: a pull request with a new CodeQL alert in the code it changes
   does not merge until the alert is fixed or dismissed with its reason.
 - The [security reviews](@/docs/security-review.md) made of changes, each

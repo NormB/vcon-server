@@ -22,6 +22,8 @@ on:
       - 'scripts/upgrade_matrix.py'
       - 'scripts/make-format-fixtures.py'
       - 'scripts/pg-test-server.sh'
+      - 'scripts/pull-image.sh'
+      - 'scripts/image-sources.txt'
       - 'crates/vcon-server/tests/data/upgrade-matrix.json'
       - '.github/workflows/upgrade-matrix.yml'
   schedule:
@@ -71,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I scripts/upgrade_matrix.py images --catalog "$CATALOG" | while read -r image; do
-            scripts/retry.sh docker pull --quiet "$image"
+            scripts/pull-image.sh "$image"
           done
       - name: Measure
         env:
