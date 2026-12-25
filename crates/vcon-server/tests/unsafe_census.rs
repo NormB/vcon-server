@@ -210,6 +210,29 @@ fn the_unsafe_code_of_tests_is_listed() {
     assert_eq!(tests, listed, "the tree (left) and TESTS (right)");
 }
 
+/// AddressSanitizer replaces the C library's mlock, munlock, mlockall and
+/// munlockall with calls that do nothing. rustix makes the system calls
+/// itself, so a program under the sanitizer would lock its terabytes of
+/// shadow memory and starve the host it runs on.
+#[test]
+fn memory_is_locked_through_the_c_library_alone() {
+    // Written apart, or this file would be found.
+    let module = concat!("rustix::", "mm");
+    let raw: Vec<String> = tracked::tracked_files(&root())
+        .into_iter()
+        .filter(|path| path.ends_with(".rs") && read(path).contains(module))
+        .collect();
+    assert!(
+        raw.is_empty(),
+        "{raw:?} use {module}: call libc's functions"
+    );
+    let envelope = read("crates/vcon-server/src/envelope.rs");
+    assert!(
+        envelope.contains("libc::mlockall("),
+        "all memory is locked at start"
+    );
+}
+
 #[test]
 fn each_kind_of_place_is_counted_and_nothing_else() {
     // Written apart, or this file would count itself.

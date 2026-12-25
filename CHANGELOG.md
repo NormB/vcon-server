@@ -41,9 +41,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
-- **The server and libvcon have 54 places of unsafe code; they had 92.**
-  - Effect: Calls for files, locks, limits, signals and the terminal go
-    through the crate rustix, whose interface is safe. They do what they did.
+- **The server and libvcon have 55 places of unsafe code; they had 92.**
+  - Effect: Calls for files and their locks, limits, signals and the terminal
+    go through the crate rustix, whose interface is safe. They do what they
+    did.
   - Docs: [Unsafe code](https://vcon-server.com/docs/security/)
 
 ## [0.7.1] - 2026-12-24

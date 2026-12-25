@@ -6,7 +6,6 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
 
-use rustix::mm::{MlockAllFlags, mlockall};
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -243,8 +242,19 @@ impl std::error::Error for KeyError {
 ///
 /// The error mlockall(2) gives: ENOMEM when the limit is too low, EPERM
 /// when it is zero and the process may not lock memory.
+#[allow(
+    unsafe_code,
+    reason = "AddressSanitizer replaces the C library's call, and not a raw one"
+)]
 pub fn lock_all_memory() -> io::Result<()> {
-    Ok(mlockall(MlockAllFlags::CURRENT | MlockAllFlags::FUTURE)?)
+    // Not rustix's mlockall, a raw system call: AddressSanitizer turns the C
+    // library's into one that does nothing, since a process with its
+    // terabytes of shadow memory would lock them all and starve the host.
+    // SAFETY: mlockall takes flags alone, and changes no memory's contents.
+    if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Stops this process from writing core dumps: the core size limit is set

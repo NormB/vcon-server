@@ -356,13 +356,14 @@ calls it can run. The last two have had no unsafe code of their own since
 The last two read real files, so Miri's isolation from the system is off
 for them (`-Zmiri-disable-isolation`) and only for them.
 
-Miri cannot run the rest. Each but the calls of OpenSSL was tried on the
-pinned nightly, on 2026-12-14, with a test of the one call:
+Miri does not run the rest. Each but `mlockall` and the calls of OpenSSL was
+tried on the pinned nightly, on 2026-12-14, with a test of the one call:
 
 | Unsafe code | In | Why Miri does not run it |
 | --- | --- | --- |
 | `mallopt` | `runtime.rs` | Miri does not know the call. |
 | `faccessat` | `catalog.rs` | Miri does not know the call. |
+| `mlockall` | `envelope.rs` | It takes flags and no pointer, so there is nothing for Miri to check. It goes through the C library, not rustix: AddressSanitizer replaces that call, and a raw one would lock its shadow memory. `tests/unsafe_census.rs` refuses rustix's. |
 | `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
 | `gethostname` | `runtime.rs` | Miri runs the call, but it is built only with the `postgres` or `fleet` feature, which the job does not build. Its callers first draw random bytes from AWS-LC, which is C, or open SQLCipher catalogs. |
 | `OPENSSL_init_crypto`, `OpenSSL_version` | `crypto.rs` | OpenSSL is C. |

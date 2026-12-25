@@ -10,8 +10,9 @@ name: Sanitizers
 # writes a C program's pointers, and in vcon-server; the other crates forbid
 # it. The security page (website/content/docs/security.md) counts them by
 # file, and tests/unsafe_census.rs holds the count. In vcon-server nearly all
-# are C calls: mmap, madvise, mlock and munmap for the key pages, faccessat
-# in catalog::may_use, and sqlite3_key_v2 with the key literal.
+# are C calls: mmap, madvise, mlock and munmap for the key pages, mlockall
+# at start, faccessat in catalog::may_use, and sqlite3_key_v2 with the key
+# literal.
 # The rest is Rust over raw pointers: the locked page's slices, its
 # zero-then-release drop, and its Send and Sync. The borrow checker stops at
 # `unsafe`, and a test that read one byte too many passes as well as one
@@ -74,6 +75,7 @@ on:
       - 'crates/vcon-server/src/crypto.rs'
       - 'crates/vcon-server/src/crypto/openssl.rs'
       - 'crates/vcon-server/src/datadir.rs'
+      - 'crates/vcon-server/src/envelope.rs'
       - 'crates/vcon-server/src/envelope/locked.rs'
       - 'crates/vcon-server/src/envelope/proofs.rs'
       - 'crates/vcon-server/src/runtime.rs'
@@ -199,9 +201,11 @@ jobs:
           # (compiler-rt's sanitizer_common_interceptors.inc: a process that
           # maps terabytes of shadow memory and then calls mlock can
           # deadlock the kernel), so under it nothing is locked and a lock
-          # limit refuses nothing. Measured on the first run: exactly these
-          # tests failed, each at its locked-memory assertion; the plain
-          # test job runs them all.
+          # limit refuses nothing. It replaces the C library's functions
+          # only: with rustix's raw mlockall the runner died twice (#505), so
+          # tests/unsafe_census.rs refuses that one. Measured on the first
+          # run: exactly these tests failed, each at its locked-memory
+          # assertion; the plain test job runs them all.
           #
           # Left out too: the tests of glibc's malloc arena limit
           # (tests/malloc_arenas.rs), each named with the prefix

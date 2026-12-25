@@ -96,8 +96,10 @@ rmcp = { version = "3.12.0", default-features = false, features = [
 rusqlite = { version = "0.44.0", features = ["backup", "bundled-sqlcipher"] }
 # System calls for files, locks, limits, signals and the terminal, with no
 # unsafe code of our own. libc stays for the calls rustix has no safe form
-# of, or cannot report the failure of.
-rustix = { version = "1.1.6", features = ["fs", "mm", "process", "termios"] }
+# of, or cannot report the failure of, and for locking memory: rustix's calls
+# get past AddressSanitizer (envelope::lock_all_memory), so its feature "mm"
+# stays off.
+rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
 # Without a provider: the feature aws-lc turns rustls's own on.
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "std", "tls12"] }
 # rustls's provider on OpenSSL. It has no ML-DSA; crypto/openssl/tls.rs adds
