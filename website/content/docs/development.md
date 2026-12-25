@@ -335,7 +335,7 @@ the number there and say why. Every one in `vcon-capi` is in
 functions that hand them to it; [libvcon](#libvcon-the-c-library) says how it
 is tested.
 [`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
-runs that code two ways, every night on `main`, by hand, and on a pull
+runs that code two ways: every night, by hand, and on a pull
 request that changes one of those files, a module Miri runs, the C library
 or a `Cargo` file. It is not a required check, since a workflow filtered by
 path cannot be one; a red night stops the next release tag ([What runs
@@ -628,8 +628,8 @@ proof with no plant fails the check.
 | A union also holds `write`. | `access.rs` | `union_and_subset_add_no_scope` |
 | Opening takes one byte more of the output than the blob holds. | `envelope.rs` | `opening_stays_inside_the_blob_and_the_output`, `the_buffer_open_makes_always_fits` |
 
-`.github/workflows/kani.yml` runs both commands every night on `main`, by
-hand, and on a pull request that changes the code under proof, the script or
+`.github/workflows/kani.yml` runs both commands every night, by hand, and
+on a pull request that changes the code under proof, the script or
 its plants ([What runs when](#what-runs-when)): one job for `prove`, and one
 `plant` job for each package. It is not a required check, since a workflow
 filtered by path cannot be one. `scripts/test-kani.sh`, which the commit
@@ -1540,7 +1540,7 @@ To run everything on a proven commit all the same, run CI full by hand:
 
 **When a night is red.** The run's last job opens the issue "Nightly
 <workflow> failed", or comments on the one still open
-(`scripts/night_issue.py`); a night that its time limit cancelled counts as
+(`scripts/night_issue.py`); a night that its time limit canceled counts as
 failed. For Sanitizers, Kani and ClusterFuzzLite,
 `scripts/ci_full_gate.py nights` then refuses a release tag. It refuses one
 too while the newest run on the tagged tree, on `main` or on the head of the

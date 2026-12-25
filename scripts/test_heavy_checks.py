@@ -15,6 +15,7 @@ import importlib.util
 import pathlib
 import re
 import sys
+import tomllib
 import unittest
 
 import yaml
@@ -93,6 +94,13 @@ class WhenTheyRun(unittest.TestCase):
             self.assertEqual(workflow(name)["concurrency"]["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}", name)
 
 
+# The commit hook's own tests run this file in a small repository with another
+# crate in the server's place (scripts/test-hooks.sh). It has none of the code
+# these checks are for. In this repository a file that is gone is a finding.
+PACKAGE = tomllib.loads((ROOT / "crates/vcon-server/Cargo.toml").read_text(encoding="utf-8"))["package"]["name"]
+
+
+@unittest.skipUnless(PACKAGE == "vcon-server", f"the crate here is {PACKAGE}, not the server")
 class WhatTheyCheck(unittest.TestCase):
     def held(self, files, name, least):
         self.assertGreaterEqual(len(files), least, "a reading that lost the source cannot pass")

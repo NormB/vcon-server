@@ -542,7 +542,7 @@ why='runs `scripts/check_new.py`, which no hook runs' expect refuse "workflow th
 why='jobs.extra.runs-on: `ubuntu-latest` is a floating runner image' expect refuse "workflow on a floating runner image" .github/workflows/extra.yml "$(printf '%s' "${extra_workflow}true" | sed 's/ubuntu-24.04/ubuntu-latest/')"
 why='no workflow runs the group `extra`' expect refuse "feature set no CI job lints" .github/clippy-feature-sets.txt "$(cat .github/clippy-feature-sets.txt)
 extra: -p hook-fixture --all-targets --locked --features postgres --no-default-features"
-why='ci-success must run with if: always()' expect refuse "CI success job that a failed job would skip" .github/workflows/ci.yml "$(sed 's/^    if: always()$/    if: success()/' .github/workflows/ci.yml)"
+why='ci-success must run with if: ${{ always() && !inputs.tiers_proven }}, not success()' expect refuse "CI success job that a failed job would skip" .github/workflows/ci.yml "$(sed '/^  ci-success:$/,/^    if: /s/^    if: .*/    if: success()/' .github/workflows/ci.yml)"
 
 # The pass stamps (scripts/hook_stamp.py). check_stamp <description> <want
 # accept|refuse> <text in the output> <calls: none|some> <command...>: runs
