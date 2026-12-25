@@ -121,7 +121,9 @@ refusals of [files at a url](@/docs/storing-vcons.md#files-at-a-url), or,
 for an encrypted vCon that the tenant's `encrypted_vcons` setting does not
 store, [`encrypted-refused`](@/problems/encrypted-refused.md) (422), or,
 for one the tenant's key in `[decryption]` does not open,
-[`undecryptable`](@/problems/undecryptable.md) (422).
+[`undecryptable`](@/problems/undecryptable.md) (422), or, on a server set to
+`signatures.refuse_unsigned` (since 0.7.2),
+[`unsigned`](@/problems/unsigned.md) (422).
 
 An encrypted (JWE) vCon is filed by its `unprotected.uuid`. For a tenant
 with a key in [`[decryption]`](@/docs/storing-vcons.md#encrypted-vcons), the

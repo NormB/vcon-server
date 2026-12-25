@@ -1158,6 +1158,7 @@ fn signature_policy(
     };
     Ok(crate::signature::Policy {
         require: settings.require,
+        refuse_unsigned: settings.refuse_unsigned,
         keys,
     })
 }
@@ -2675,6 +2676,7 @@ mod tests {
                     trusted_keys: Some(file.clone()),
                     algorithms,
                     require: true,
+                    refuse_unsigned: false,
                 })
             };
             assert_eq!(

@@ -9,6 +9,7 @@
     clippy::exhaustive_structs,
     reason = "an internal crate (publish = false): no semver promise"
 )]
+#![forbid(unsafe_code)]
 
 pub mod answers;
 pub mod args;

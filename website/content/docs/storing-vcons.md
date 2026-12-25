@@ -372,7 +372,9 @@ it a tenant's private key
 ([with the tenant's key](#with-the-tenant-s-key)). With
 `signatures.require` it refuses a signed vCon that no trusted key signed
 ([`bad-signature`](@/problems/bad-signature.md); see
-[signed vCons](@/docs/configuration.md#signed-vcons)). It stores both as
+[signed vCons](@/docs/configuration.md#signed-vcons)), and with
+`signatures.refuse_unsigned` as well (since 0.7.2) an unsigned one too
+([`unsigned`](@/problems/unsigned.md)). It stores the others as
 received, so whoever does hold the keys can verify or decrypt them later.
 
 ### A source for each insight

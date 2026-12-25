@@ -3,14 +3,18 @@
 //! Opening a sealed backup: every check in its order, and the files into a
 //! new directory that gets its name only when all of them passed.
 
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Write as _};
-use std::os::fd::{AsRawFd as _, FromRawFd as _};
-use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+
+use rustix::fs::{
+    CWD, FlockOperation, Mode, OFlags, RenameFlags, StatVfs, flock, fstatvfs, mkdirat, openat,
+    renameat_with, syncfs,
+};
+use rustix::io::Errno;
 
 use super::digest::Hex;
 use super::header::Header;
@@ -212,36 +216,19 @@ pub struct NewDirectory {
     published: bool,
 }
 
-/// A NUL never comes: a backup's paths have none, and the system's cannot.
-fn c_string(bytes: &[u8]) -> io::Result<CString> {
-    CString::new(bytes).map_err(|_| io::ErrorKind::InvalidInput.into())
-}
-
 /// Opens `name` in the open directory `at`, following no link.
-fn open_at(at: &File, name: &str, flags: libc::c_int) -> io::Result<File> {
-    let name = c_string(name.as_bytes())?;
-    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: `at` is open for the call, and `name` ends in a NUL.
-    let fd = unsafe { libc::openat(at.as_raw_fd(), name.as_ptr(), flags, crate::fs::FILE_MODE) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat gave this descriptor, and nothing else owns it.
-    Ok(unsafe { File::from_raw_fd(fd) })
+fn open_at(at: &File, name: &str, flags: OFlags) -> io::Result<File> {
+    let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mode = Mode::from_raw_mode(crate::fs::FILE_MODE);
+    Ok(openat(at, name, flags, mode)?.into())
 }
 
 /// The directory `name` in the open directory `at`, made if missing.
 fn directory_at(at: &File, name: &str) -> io::Result<File> {
-    let text = c_string(name.as_bytes())?;
-    // SAFETY: `at` is open for the call, and `text` ends in a NUL.
-    let made = unsafe { libc::mkdirat(at.as_raw_fd(), text.as_ptr(), crate::fs::DIR_MODE) };
-    if made != 0 {
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::AlreadyExists {
-            return Err(e);
-        }
+    match mkdirat(at, name, Mode::from_raw_mode(crate::fs::DIR_MODE)) {
+        Ok(()) | Err(Errno::EXIST) => open_at(at, name, OFlags::RDONLY | OFlags::DIRECTORY),
+        Err(e) => Err(e.into()),
     }
-    open_at(at, name, libc::O_RDONLY | libc::O_DIRECTORY)
 }
 
 impl NewDirectory {
@@ -253,12 +240,11 @@ impl NewDirectory {
     /// [`RestoreError::Exists`], [`RestoreError::NotOurs`],
     /// [`RestoreError::Busy`] or [`RestoreError::Write`].
     pub fn begin(to: &Path) -> Result<NewDirectory, RestoreError> {
-        // SAFETY: geteuid takes nothing and cannot fail.
-        NewDirectory::begin_as(to, unsafe { libc::geteuid() })
+        NewDirectory::begin_as(to, rustix::process::geteuid().as_raw())
     }
 
     /// [`NewDirectory::begin`] for the user `user`.
-    fn begin_as(to: &Path, user: libc::uid_t) -> Result<NewDirectory, RestoreError> {
+    fn begin_as(to: &Path, user: u32) -> Result<NewDirectory, RestoreError> {
         if to.symlink_metadata().is_ok() {
             return Err(RestoreError::Exists(to.to_owned()));
         }
@@ -291,15 +277,10 @@ impl NewDirectory {
             root.set_permissions(std::fs::Permissions::from_mode(crate::fs::DIR_MODE))
                 .map_err(fail)?;
         }
-        // SAFETY: the descriptor is this open file's, and flock takes only
-        // it and flags.
-        if unsafe { libc::flock(root.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let e = io::Error::last_os_error();
-            return Err(match e.kind() {
-                io::ErrorKind::WouldBlock => RestoreError::Busy(partial),
-                _ => fail(e),
-            });
-        }
+        flock(&root, FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
+            Errno::WOULDBLOCK => RestoreError::Busy(partial.clone()),
+            e => fail(e.into()),
+        })?;
         if left {
             empty(&partial).map_err(fail)?;
         }
@@ -321,14 +302,8 @@ impl NewDirectory {
     }
 
     /// What the filesystem says of itself, where it does.
-    fn room(&self) -> Option<libc::statvfs> {
-        // SAFETY: statvfs is plain numbers, for which zero is a value.
-        let mut of: libc::statvfs = unsafe { std::mem::zeroed() };
-        // SAFETY: the descriptor is open, and `of` is a statvfs to fill.
-        if unsafe { libc::fstatvfs(self.root.as_raw_fd(), &raw mut of) } != 0 {
-            return None;
-        }
-        Some(of)
+    fn room(&self) -> Option<StatVfs> {
+        fstatvfs(&self.root).ok()
     }
 
     /// Refuses, before anything is read, a backup of `bytes` bytes that the
@@ -338,7 +313,7 @@ impl NewDirectory {
     ///
     /// [`RestoreError::Write`].
     pub fn make_sure_of_room(&self, bytes: u64) -> Result<(), RestoreError> {
-        let free = |of: libc::statvfs| of.f_bavail.saturating_mul(of.f_frsize);
+        let free = |of: StatVfs| of.f_bavail.saturating_mul(of.f_frsize);
         if self.room().is_some_and(|of| free(of) < bytes) {
             return Err(RestoreError::Write(
                 self.partial.clone(),
@@ -362,10 +337,7 @@ impl NewDirectory {
         // One call for the whole filesystem, which also reports a write
         // that failed after it was taken: a call for each of a million
         // files would take hours on a disk.
-        // SAFETY: syncfs takes only an open descriptor.
-        if unsafe { libc::syncfs(self.root.as_raw_fd()) } != 0 {
-            return Err(fail(io::Error::last_os_error()));
-        }
+        syncfs(&self.root).map_err(|e| fail(e.into()))?;
         rename_new(&self.partial, &self.to).map_err(|e| match e.kind() {
             io::ErrorKind::AlreadyExists => RestoreError::Exists(self.to.clone()),
             _ => fail(e),
@@ -394,37 +366,19 @@ fn empty(directory: &Path) -> io::Result<()> {
 /// Renames `from` to `to`, and fails when `to` is there: a plain rename
 /// would take the place of an empty directory.
 pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    let (old, new) = (
-        c_string(from.as_os_str().as_bytes())?,
-        c_string(to.as_os_str().as_bytes())?,
-    );
-    // SAFETY: both paths end in a NUL, and AT_FDCWD is the directory they
-    // are relative to.
-    let done = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            old.as_ptr(),
-            libc::AT_FDCWD,
-            new.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if done == 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    match e.raw_os_error() {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
         // A filesystem without this rename, such as NFS: the new name is
         // taken in a way that fails when it is there, then filled.
-        Some(libc::EINVAL | libc::ENOSYS) if from.is_dir() => {
+        Err(Errno::INVAL | Errno::NOSYS) if from.is_dir() => {
             std::fs::create_dir(to)?;
             std::fs::rename(from, to)
         }
-        Some(libc::EINVAL | libc::ENOSYS) => {
+        Err(Errno::INVAL | Errno::NOSYS) => {
             std::fs::hard_link(from, to)?;
             std::fs::remove_file(from)
         }
-        _ => Err(e),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -452,13 +406,13 @@ impl Sink for NewDirectory {
         // A recipient can make a backup of millions of empty files: it stops
         // before the filesystem has no room for anyone else's.
         self.files += 1;
-        let scarce = |of: libc::statvfs| of.f_files > 0 && of.f_favail < of.f_files / 20;
+        let scarce = |of: StatVfs| of.f_files > 0 && of.f_favail < of.f_files / 20;
         if self.files.is_multiple_of(4096) && self.room().is_some_and(scarce) {
             return Err(io::Error::other(
                 "fewer than 5% of the disk's inodes are free",
             ));
         }
-        let new = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
+        let new = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
         self.file = Some(open_at(at, name, new)?);
         Ok(())
     }

@@ -440,8 +440,9 @@ fn warned<H: axum::response::IntoResponseParts>(
 /// configured inflation limit and supported extensions, and for a signed
 /// vCon the signer it claims, as the signature policy reads it (`found`
 /// is [`vcon::Form::Signed`], and the policy refuses it when it requires
-/// a signature no trusted key made); the HTTP routes and the MCP tools
-/// read every vCon through this. Records nothing.
+/// a signature no trusted key made). An unsigned vCon is refused when the
+/// policy says so; an encrypted one is judged by [`check_stored`]. The HTTP
+/// routes and the MCP tools read every vCon through this. Records nothing.
 pub(crate) async fn read_vcon(
     app: &Arc<App>,
     body: Bytes,
@@ -459,13 +460,15 @@ pub(crate) async fn read_vcon(
             allow,
         )
         .map_err(|r| rejected(&r))?;
-        let signer = if found.form == vcon::Form::Signed {
-            worker
+        let signer = match found.form {
+            vcon::Form::Signed => worker
                 .signatures
                 .assess(&body, found.gzip, worker.limits.inflated)
-                .map_err(|why| Problem::Invalid(Invalid::BadSignature(why)))?
-        } else {
-            None
+                .map_err(|why| Problem::Invalid(Invalid::BadSignature(why)))?,
+            vcon::Form::Unsigned if worker.signatures.refuse_unsigned => {
+                return Err(Problem::Invalid(Invalid::Unsigned));
+            }
+            _ => None,
         };
         Ok((found, signer))
     })
@@ -2613,6 +2616,9 @@ pub(crate) enum Invalid {
     /// No signature of a signed vCon verifies with a trusted key, and the
     /// server is set to require one (`signatures.require`): why not.
     BadSignature(crate::signature::Failure),
+    /// The vCon is not signed, and the server is set to take signed ones
+    /// alone (`signatures.refuse_unsigned`).
+    Unsigned,
     /// The tenant's setting `analysis_sources` is `require`, and an
     /// `analysis` entry of the vCon has no usable `dialog` or `vendor`.
     UnsourcedAnalysis,
@@ -2874,6 +2880,7 @@ impl Problem {
                 Invalid::MissingChain => words(&Rejection::MissingChain),
                 Invalid::BadChain => words(&Rejection::BadChain),
                 Invalid::BadSignature(_) => ("bad-signature", "No signature is by a trusted key"),
+                Invalid::Unsigned => ("unsigned", "The vCon is not signed"),
                 Invalid::UnsourcedAnalysis => (
                     "analysis-unsourced",
                     "An analysis entry does not name its dialog and vendor",
@@ -3059,6 +3066,11 @@ impl Problem {
         if let Problem::Invalid(Invalid::BadSignature(why)) = self {
             document["detail"] =
                 format!("The server requires a signature by a key it trusts: {why}.").into();
+        }
+        if let Problem::Invalid(Invalid::Unsigned) = self {
+            document["detail"] = "The server stores only vCons that a key it trusts has \
+                                  signed, and this one has no signature."
+                .into();
         }
         if let Problem::Invalid(Invalid::Undecryptable(why)) = self {
             document["detail"] = format!(
@@ -5859,6 +5871,7 @@ pub(crate) mod tests {
                 pair,
                 Policy {
                     require: true,
+                    refuse_unsigned: false,
                     keys,
                 },
             )
@@ -5901,6 +5914,7 @@ pub(crate) mod tests {
                     "e": b64(public.exponent().big_endian_without_leading_zero())}]});
                 Policy {
                     require: true,
+                    refuse_unsigned: false,
                     keys: TrustedKeys::from_jwks(&set.to_string()).expect("a key set"),
                 }
             }
@@ -6158,6 +6172,64 @@ pub(crate) mod tests {
             assert_eq!(answer.status(), 201, "there is no signature to check");
         }
 
+        /// `signatures.refuse_unsigned`: leaving the signature out is no way
+        /// past the rule, plain or gzipped, by a create or a replace, and the
+        /// refusal is not that of a bad signature.
+        #[tokio::test]
+        async fn an_unsigned_vcon_is_refused_when_every_one_must_be_signed() {
+            use std::io::Write;
+            let (pair, policy) = signer("k1");
+            let (stranger, _) = signer("k1");
+            let s = server_signing(Policy {
+                refuse_unsigned: true,
+                ..policy
+            })
+            .await;
+            let token = key(&s);
+            let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(VCON.as_bytes()).expect("gzip");
+            for (content_type, body) in [
+                ("application/vcon", VCON.as_bytes().to_vec()),
+                ("application/vcon+gzip", z.finish().expect("gzip")),
+            ] {
+                let answer = post(&s, &token, content_type, body).await;
+                assert_eq!(answer.status(), 422, "{content_type}: no signature");
+                let document: serde_json::Value = answer.json().await.expect("a problem");
+                assert_eq!(
+                    document["type"], "https://vcon-server.com/problems/unsigned",
+                    "{content_type}: a reason of its own"
+                );
+                assert_eq!(
+                    document["detail"],
+                    "The server stores only vCons that a key it trusts has signed, and this one \
+                     has no signature.",
+                    "{content_type}: and what is missing"
+                );
+            }
+            assert_eq!(
+                s.tenant_log("create")[0]["status"],
+                422,
+                "the refusal is in the audit log"
+            );
+            let other = post(&s, &token, "application/vcon", signed(&stranger, "k1")).await;
+            assert_eq!(problem(other).await, "bad-signature", "signed by another");
+            let stored = post(&s, &token, "application/vcon", signed(&pair, "k1")).await;
+            assert_eq!(stored.status(), 201, "signed by the trusted key");
+            let version = stored.headers()["etag"].clone();
+            let replaced = s
+                .client()
+                .put(s.url(&format!("/vcons/{UUID}")))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .header("if-match", version)
+                .body(VCON)
+                .send()
+                .await
+                .expect("an answer");
+            assert_eq!(replaced.status(), 422, "a replace is held to it too");
+            assert_eq!(problem(replaced).await, "unsigned", "for the same reason");
+        }
+
         #[tokio::test]
         async fn a_server_that_does_not_require_signatures_stores_any_signed_vcon() {
             let (stranger, _) = signer("k1");
@@ -6223,7 +6295,12 @@ pub(crate) mod tests {
         async fn an_ml_dsa_signature_is_checked_recorded_and_named_in_the_answer() {
             let (signer, keys) = ml_dsa();
             let require = true;
-            let s = server_signing(Policy { require, keys }).await;
+            let s = server_signing(Policy {
+                require,
+                refuse_unsigned: false,
+                keys,
+            })
+            .await;
             let token = key(&s);
             let body = library_signed(&signer, "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
             for status in [201, 200] {
@@ -6249,7 +6326,12 @@ pub(crate) mod tests {
         async fn a_crit_or_an_unknown_algorithm_refuses_its_own_signature_alone() {
             let (signer, keys) = ml_dsa();
             let require = true;
-            let s = server_signing(Policy { require, keys }).await;
+            let s = server_signing(Policy {
+                require,
+                refuse_unsigned: false,
+                keys,
+            })
+            .await;
             let token = key(&s);
             let body = |id: &str| -> serde_json::Value {
                 serde_json::from_slice(&library_signed(&signer, id)).expect("JSON")
@@ -6302,7 +6384,12 @@ pub(crate) mod tests {
                 .allowing(&[crate::signature::Algorithm::MlDsa65])
                 .expect("its own algorithm");
             let require = true;
-            let s = server_signing(Policy { require, keys }).await;
+            let s = server_signing(Policy {
+                require,
+                refuse_unsigned: false,
+                keys,
+            })
+            .await;
             let token = key(&s);
             let refused = library_signed(&Rs256::new(), "01a07da8-c2bb-83e5-b9a2-279e0d16bc46");
             let answer = post(&s, &token, "application/vcon", refused).await;
@@ -8219,6 +8306,7 @@ mod site_pages {
             Invalid::MissingChain,
             Invalid::BadChain,
             Invalid::BadSignature(crate::signature::Failure::Mismatch),
+            Invalid::Unsigned,
             Invalid::UnsourcedAnalysis,
             Invalid::UnspecifiedVoice,
             Invalid::EncryptedRefused(Unchecked::default()),
@@ -8265,6 +8353,7 @@ mod site_pages {
                 | Invalid::MissingChain
                 | Invalid::BadChain
                 | Invalid::BadSignature(_)
+                | Invalid::Unsigned
                 | Invalid::UnsourcedAnalysis
                 | Invalid::UnspecifiedVoice
                 | Invalid::EncryptedRefused(_)

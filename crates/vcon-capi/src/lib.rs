@@ -23,7 +23,9 @@
 use std::ffi::{c_char, c_int, c_void};
 
 mod border;
+#[forbid(unsafe_code)]
 mod call;
+#[forbid(unsafe_code)]
 mod check;
 #[cfg(vcon_capi_panic)]
 mod planted;
@@ -191,8 +193,11 @@ pub unsafe extern "C" fn vcon_check(
     let work = || {
         // SAFETY: the caller's pointers are what the header asks.
         let rules = unsafe { border::rules(opts) }?;
+        if body.is_null() {
+            return Err(border::usage("body is NULL"));
+        }
         // SAFETY: as above.
-        let body = unsafe { border::body(body, len) }?;
+        let body = unsafe { border::array(body.cast::<u8>(), len, "body") }?;
         check::check(body, &rules, !warnings.is_null())
     };
     // SAFETY: as above.

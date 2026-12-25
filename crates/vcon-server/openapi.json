@@ -28,7 +28,7 @@
       "post": {
         "operationId": "storeVcon",
         "summary": "Store a new vCon",
-        "description": "Needs a key with the write scope. An encrypted (JWE) vCon is filed by its unprotected.uuid, written with or without hyphens, and stored without being read: the server holds no producer's key, so it does not check the vCon's content, its lawful basis or any consent recorded inside it. The sender answers for them, and whoever decrypts the vCon must check them. Each such store is counted in vcon_encrypted_vcons_total and logged. An encrypted vCon is refused, encrypted-refused, when the tenant's setting encrypted_vcons is refuse, and, while that setting is unset or auto, when the tenant's analysis_sources or voice_metadata is require or the server's signatures.require is on: those checks cannot run on it. Setting encrypted_vcons to accept stores it unchecked.",
+        "description": "Needs a key with the write scope. An encrypted (JWE) vCon is filed by its unprotected.uuid, written with or without hyphens, and stored without being read: the server holds no producer's key, so it does not check the vCon's content, its lawful basis or any consent recorded inside it. The sender answers for them, and whoever decrypts the vCon must check them. Each such store is counted in vcon_encrypted_vcons_total and logged. An encrypted vCon is refused, encrypted-refused, when the tenant's setting encrypted_vcons is refuse, and, while that setting is unset or auto, when the tenant's analysis_sources or voice_metadata is require or the server's signatures.require is on: those checks cannot run on it. An unsigned vCon is refused, unsigned, when the server's signatures.refuse_unsigned is on. Setting encrypted_vcons to accept stores it unchecked.",
         "security": [
           {
             "bearer": []
@@ -7648,6 +7648,7 @@
               "https://vcon-server.com/problems/unknown-key",
               "https://vcon-server.com/problems/unknown-tenant",
               "https://vcon-server.com/problems/unknown-tool",
+              "https://vcon-server.com/problems/unsigned",
               "https://vcon-server.com/problems/unsupported-extension",
               "https://vcon-server.com/problems/unsupported-media-type",
               "https://vcon-server.com/problems/url-unfetched",

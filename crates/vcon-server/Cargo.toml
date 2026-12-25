@@ -94,6 +94,10 @@ rmcp = { version = "3.12.0", default-features = false, features = [
 # Cargo.lock; scripts/check_bundled_openssl.py says how long it is supported.
 # With the feature openssl it is the system's, the one the rest uses.
 rusqlite = { version = "0.44.0", features = ["backup", "bundled-sqlcipher"] }
+# System calls for files, locks, limits, signals and the terminal, with no
+# unsafe code of our own. libc stays for the calls rustix has no safe form
+# of, or cannot report the failure of.
+rustix = { version = "1.1.6", features = ["fs", "mm", "process", "termios"] }
 # Without a provider: the feature aws-lc turns rustls's own on.
 rustls = { version = "0.23.46", default-features = false, features = ["logging", "std", "tls12"] }
 # rustls's provider on OpenSSL. It has no ML-DSA; crypto/openssl/tls.rs adds
@@ -172,6 +176,7 @@ aws-lc-rs = "1.18.2"
 rustls = { version = "0.23.46", features = ["aws_lc_rs"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 reqwest = "0.13.5"
+rustix = { version = "1.1.6", features = ["param", "pty", "stdio"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util"] }
 time = { version = "0.3.55", features = ["macros"] }

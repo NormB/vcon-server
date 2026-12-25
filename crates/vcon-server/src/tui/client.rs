@@ -375,7 +375,8 @@ pub fn answer<T: DeserializeOwned>(status: u16, body: &[u8]) -> Result<T, ApiErr
         kind: Option<String>,
     }
     if status == 200 {
-        return serde_json::from_slice(body).map_err(|e| ApiError::Malformed(e.to_string()));
+        return serde_json::from_slice(body)
+            .map_err(|e| ApiError::Malformed(crate::toml_file::reason(&e.to_string())));
     }
     let problem = serde_json::from_slice::<Problem>(body).ok();
     if let Some(refusal) = problem

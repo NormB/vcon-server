@@ -10,6 +10,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
+use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -140,8 +141,9 @@ impl fmt::Display for SealedError {
             SealedError::PassphraseFile(why) => write!(f, "the passphrase file: {why}"),
             SealedError::NotAnId(text) => write!(
                 f,
-                "{text:?} is not a key's id: 96 lower-case hex digits, as `backup keygen` \
-                 prints them"
+                "a key's id is 96 lower-case hex digits, as `backup keygen` prints them, and \
+                 {} characters were given",
+                text.chars().count()
             ),
             SealedError::Backup(path, e) => {
                 write!(f, "the backup {} cannot be read: {e}", path.display())
@@ -254,21 +256,11 @@ fn terminal() -> Result<File, SealedError> {
 
 /// Asks for a passphrase at the terminal, which does not show it.
 fn asked() -> Result<Zeroizing<Vec<u8>>, SealedError> {
-    use std::os::fd::AsRawFd as _;
     let mut tty = terminal()?;
-    let fd = tty.as_raw_fd();
-    // SAFETY: termios is plain numbers, for which zero is a value.
-    let mut was: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: the descriptor is open, and `was` is a termios to fill.
-    if unsafe { libc::tcgetattr(fd, &raw mut was) } != 0 {
-        return Err(SealedError::NoTerminal);
-    }
-    let mut quiet = was;
-    quiet.c_lflag &= !libc::ECHO;
-    // SAFETY: the descriptor is open, and `quiet` is a termios it gave.
-    if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &raw const quiet) } != 0 {
-        return Err(SealedError::NoTerminal);
-    }
+    let was = tcgetattr(&tty).map_err(|_| SealedError::NoTerminal)?;
+    let mut quiet = was.clone();
+    quiet.local_modes.remove(LocalModes::ECHO);
+    tcsetattr(&tty, OptionalActions::Flush, &quiet).map_err(|_| SealedError::NoTerminal)?;
     let typed = (|| {
         write!(tty, "Passphrase of the private key: ")?;
         let mut line = Zeroizing::new(Vec::with_capacity(1024));
@@ -279,8 +271,8 @@ fn asked() -> Result<Zeroizing<Vec<u8>>, SealedError> {
         writeln!(tty)?;
         io::Result::Ok(line)
     })();
-    // SAFETY: as above, with the settings the terminal had.
-    unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &raw const was) };
+    // Best effort: a terminal that is gone needs no echo.
+    let _ = tcsetattr(&tty, OptionalActions::Flush, &was);
     typed.map_err(|_| SealedError::NoTerminal)
 }
 
@@ -367,7 +359,8 @@ fn receipt_in(path: &Path, signers: &[Verifier]) -> Result<(Receipt, Statement),
     if text.len() as u64 > RECEIPT_MAX {
         return Err(bad("too long for a receipt".to_owned()));
     }
-    let receipt: Receipt = serde_json::from_slice(&text).map_err(|e| bad(e.to_string()))?;
+    let receipt: Receipt =
+        serde_json::from_slice(&text).map_err(|e| bad(crate::toml_file::reason(&e.to_string())))?;
     let statement = verify_receipt(&receipt, signers).map_err(|e| bad(e.to_string()))?;
     Ok((receipt, statement))
 }

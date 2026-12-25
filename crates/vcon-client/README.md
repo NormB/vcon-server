@@ -14,8 +14,10 @@ change in any release before 1.0.
 
 ## The program
 
-[Its page on vcon-server.com](https://vcon-server.com/docs/vcon-client/) says
-how to get it. It reads the client file that `vcon-server tui` reads, too:
+Each release has it for Linux on x86_64 and aarch64, as an archive
+and as a Debian package:
+[install the client](https://vcon-server.com/docs/install/#install-the-client).
+It reads the client file that `vcon-server tui` reads, too:
 
 ```toml
 url = "https://vcon.example.com:8443"

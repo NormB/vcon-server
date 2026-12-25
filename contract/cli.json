@@ -850,6 +850,43 @@
         }
       }
     },
+    "vcon-server jwk": {
+      "arguments": [
+        {
+          "default": null,
+          "name": "FILE",
+          "repeated": true,
+          "required": true,
+          "values": null
+        }
+      ],
+      "flags": {
+        "--config": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--kid": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<KID>",
+          "values": null
+        }
+      }
+    },
     "vcon-server key": {
       "arguments": [],
       "flags": {

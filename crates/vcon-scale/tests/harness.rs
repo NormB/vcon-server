@@ -944,11 +944,10 @@ fn success_flags_may_come_in_any_order() {
 
 #[test]
 fn failure_an_unknown_flag_is_refused() {
-    assert_eq!(
-        refused(&["--fast"]),
-        ArgError::Unknown("--fast".to_owned()),
-        "unknown"
-    );
+    let ArgError::Unknown(place) = refused(&["--fast"]) else {
+        panic!("--fast is no flag");
+    };
+    assert_eq!(with(&["--fast"])[place - 1], "--fast", "its place, from 1");
 }
 
 #[test]
@@ -1108,8 +1107,8 @@ fn edge_arg_errors_name_the_flag() {
     }
     .to_string();
     assert!(
-        text.contains("--count") && text.contains('0'),
-        "flag and value: {text}"
+        text.contains("--count") && text.contains("out of range"),
+        "flag and reason: {text}"
     );
     assert!(
         ArgError::Missing("--out").to_string().contains("--out"),

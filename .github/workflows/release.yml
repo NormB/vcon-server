@@ -1,9 +1,9 @@
 name: Release
 
-# Builds the server for Linux on x86_64 and aarch64, each twice, and goes
-# on only when the two builds of each are identical; writes a CycloneDX SBOM
-# and SHA256SUMS.txt, and attests each archive's build provenance and its SBOM
-# with Sigstore, so anyone can check a download with
+# Builds the server and vcon-client for Linux on x86_64 and aarch64, each
+# twice, and goes on only when the two builds of each are identical; writes
+# CycloneDX SBOMs and SHA256SUMS.txt, and attests the build provenance and the
+# SBOM of each archive with Sigstore, so anyone can check a download with
 #   gh attestation verify <file> --repo NormB/vcon-server
 # A pushed v* tag publishes a GitHub release, then publishes vcon, vcon-server
 # and vcon-client on crates.io by trusted publishing. A run started by hand builds
@@ -23,6 +23,7 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/reproducible-build.sh'
       - 'scripts/libvcon.sh'
+      - 'scripts/client-package.sh'
       - 'scripts/release-build-env.sh'
       - '.github/images/release-build.Dockerfile'
       - '.github/images/smoke-*.Dockerfile'
@@ -137,13 +138,19 @@ jobs:
         run: |
           set -euo pipefail
           bin="$(bash scripts/reproducible-build.sh build "$TARGET" | tail -1)"
-          echo "BIN=$bin" >> "$GITHUB_ENV"
+          client="${bin%/*}/vcon-client"
+          { echo "BIN=$bin"; echo "CLIENT=$client"; } >> "$GITHUB_ENV"
           # The size, for the changelog entry of a change that moves it.
           echo "size: $TARGET $(stat -c %s "$bin") bytes"
+          echo "size of vcon-client: $TARGET $(stat -c %s "$client") bytes"
       - name: Needs no glibc above the floor
-        run: python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$BIN"
+        run: |
+          set -euo pipefail
+          for bin in "$BIN" "$CLIENT"; do python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$bin"; done
       - name: Names no directory of the build
-        run: python3 -I scripts/check_build_paths.py "$BIN"
+        run: |
+          set -euo pipefail
+          for bin in "$BIN" "$CLIENT"; do python3 -I scripts/check_build_paths.py "$bin"; done
       - name: Holds the OpenSSL the lockfile names
         run: python3 -I scripts/check_bundled_openssl.py --binary "$BIN"
       - name: Package
@@ -157,6 +164,8 @@ jobs:
           cp "$BIN" LICENSE-MIT LICENSE-APACHE README.md "$stage/"
           "$stage/vcon-server" --version
           tar czf "dist/${stage}.tar.gz" "$stage"
+          "$CLIENT" --version
+          bash scripts/client-package.sh archive "$CLIENT" "$VERSION" "$TARGET" dist
       # The C library, at its own version, in the same container: its
       # archive goes the way of the server's.
       - name: Build and package libvcon
@@ -209,8 +218,8 @@ jobs:
           set -euo pipefail
           bin="$(bash scripts/reproducible-build.sh rebuild "$TARGET" "$RUNNER_TEMP/rebuild" | tail -1)"
           mkdir -p second
-          cp "$bin" second/vcon-server
-          sha256sum second/vcon-server
+          cp "$bin" "${bin%/*}/vcon-client" second/
+          sha256sum second/vcon-server second/vcon-client
           git clone --quiet . "$RUNNER_TEMP/libvcon"
           export CARGO_HOME="$RUNNER_TEMP/libvcon-cargo-home"
           bash "$RUNNER_TEMP/libvcon/scripts/libvcon.sh" tools
@@ -244,7 +253,7 @@ jobs:
         with:
           pattern: rebuild-*
           path: second
-      - name: Compare the binary of each archive with the second build
+      - name: Compare the binaries of each archive with the second build
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -255,10 +264,28 @@ jobs:
             echo "== ${target}: archive $(sha256sum "first/${stage}.tar.gz" | cut -d' ' -f1)"
             bash scripts/reproducible-build.sh compare \
               "first/${stage}/vcon-server" "second/rebuild-${target}/vcon-server"
+            client="vcon-client-${VERSION}-${target}"
+            tar xzf "first/${client}.tar.gz" -C first
+            bash scripts/reproducible-build.sh compare \
+              "first/${client}/vcon-client" "second/rebuild-${target}/vcon-client"
             library="$(basename first/libvcon-*-"${target}".tar.gz)"
             bash scripts/reproducible-build.sh compare \
               "first/${library}" "second/rebuild-${target}/${library}"
           done
+      # The job `attest` makes the packages that are released, and does not run
+      # on a pull request: here they are made and one is installed on each run.
+      - name: The client's Debian package installs and runs
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            bash scripts/client-package.sh deb "first/vcon-client-${VERSION}-${target}.tar.gz" packages
+          done
+          sudo dpkg -i packages/vcon-client_*_amd64.deb
+          [ "$(command -v vcon-client)" = /usr/bin/vcon-client ]
+          vcon-client --version
+          sudo dpkg -r vcon-client
 
   # Each binary as a user runs it, on each distribution at or above the
   # floor: --version, then a vCon stored, listed, read and deleted through
@@ -307,6 +334,8 @@ jobs:
           bin="dist/vcon-server-${VERSION}-${TARGET}/vcon-server"
           "$bin" --version
           RUN_CLIENTS=curl bash scripts/run-clients.sh "$bin" -
+          tar xzf "dist/vcon-client-${VERSION}-${TARGET}.tar.gz" -C dist
+          "dist/vcon-client-${VERSION}-${TARGET}/vcon-client" --version
 
   attest:
     name: SBOM, checksums and attestations
@@ -344,13 +373,17 @@ jobs:
           tar xJf cyclonedx.tar.xz --strip-components=1 cargo-cyclonedx-x86_64-unknown-linux-gnu/cargo-cyclonedx
           ./cargo-cyclonedx cyclonedx --format json --spec-version 1.5 --override-filename sbom
           mv crates/vcon-server/sbom.json "dist/vcon-server-${VERSION}.cdx.json"
+          mv crates/vcon-client/sbom.json "dist/vcon-client-${VERSION}.cdx.json"
           mv crates/vcon-capi/sbom.json dist/libvcon.cdx.json
           rm -f cargo-cyclonedx cyclonedx.tar.xz crates/*/sbom.json
-      - name: Make libvcon's Debian packages of its archives
+      - name: Make the Debian packages of the archives
         run: |
           set -euo pipefail
           for archive in dist/libvcon-*.tar.gz; do
             bash scripts/libvcon.sh deb "$archive" dist
+          done
+          for archive in dist/vcon-client-*.tar.gz; do
+            bash scripts/client-package.sh deb "$archive" dist
           done
       - name: Write the checksums
         working-directory: dist
@@ -369,12 +402,19 @@ jobs:
         with:
           subject-path: dist/vcon-server-*.tar.gz
           sbom-path: dist/vcon-server-${{ env.VERSION }}.cdx.json
+      - name: Attest the client's SBOM to its archives and packages
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/vcon-client-*.tar.gz
+            dist/vcon-client_*.deb
+          sbom-path: dist/vcon-client-${{ env.VERSION }}.cdx.json
       - name: Attest libvcon's SBOM to its archives and packages
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: |
             dist/libvcon-*.tar.gz
-            dist/*.deb
+            dist/libvcon*.deb
           sbom-path: dist/libvcon.cdx.json
       # The attestations are checked here, against a real archive, the way a
       # user checks them; and a changed copy of it must not verify.
@@ -383,7 +423,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for archive in dist/*.tar.gz; do
+          for archive in dist/*.tar.gz dist/*.deb; do
             scripts/retry.sh gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
             scripts/retry.sh gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \

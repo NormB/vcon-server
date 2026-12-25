@@ -258,6 +258,34 @@ its data directory by name, and a symbolic link there leads it to the file it
 names. Making one needs the right to write in the directory, which only the
 server's own user should have. No request, and no MCP tool, can make one.
 
+## Unsafe code
+
+Rust checks every use of memory, except in code marked `unsafe`, where a
+person answers for it. What the server, `vcon-client` and `libvcon` ship has
+54 places in 7 files. Release 0.7.1 had 92 in 17.
+
+| File under `crates/` | Places | What, and why it stays |
+|---|---|---|
+| `vcon-capi/src/border.rs` | 20 | reads and writes the pointers a C program gives libvcon. C says nothing of what they point to; each is checked for NULL, its size and its length before it is used |
+| `vcon-capi/src/lib.rs` | 7 | the functions C calls, which hand those pointers to `border.rs` |
+| `vcon-server/src/catalog.rs` | 5 | SQLite's set-up and SQLCipher's key, which the crate rusqlite has no safe call for; and `faccessat`, which only the C library answers for the effective user before Linux 5.8 |
+| `vcon-server/src/crypto.rs` | 4 | the OpenSSL inside SQLCipher: keeping the host's configuration out, and its version |
+| `vcon-server/src/crypto/openssl.rs` | 6 | in a build on the system's OpenSSL alone: ML-KEM and the nonce of AES-GCM, which the crate openssl has no safe call for |
+| `vcon-server/src/envelope/locked.rs` | 10 | the page of memory a key lives in: mapped, kept out of core dumps, locked, wiped and unmapped by hand |
+| `vcon-server/src/runtime.rs` | 2 | `mallopt`, which only the C library has; and `gethostname`, since the safe call cannot say that it failed |
+
+Counted are blocks, `impl`s of an unsafe trait and lists of foreign
+functions. The other system calls, for files, locks, limits, signals and the
+terminal, go through the crate [rustix](https://docs.rs/rustix), whose
+interface is safe.
+
+A test counts the places of each file and compares them with this table, so a
+new one fails until it is written here with its reason. The compiler refuses
+unsafe code in `vcon`, in `vcon-client` and in the server's program file, and
+in the server's library wherever no reason is given beside it.
+The development page says
+[how what is left is tested](@/docs/development.md#unsafe-code-under-miri-and-addresssanitizer).
+
 ## Reporting a vulnerability
 
 Please report it privately through

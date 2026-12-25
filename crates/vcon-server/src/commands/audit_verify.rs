@@ -272,13 +272,15 @@ fn trusted(hex: &[String]) -> Result<Option<Vec<Vec<u8>>>, CommandError> {
         return Ok(None);
     }
     hex.iter()
-        .map(|key| {
+        .enumerate()
+        .map(|(at, key)| {
             lines::unhex_bytes(key)
                 .filter(|public| SignatureScheme::of_public(public).is_some())
                 .ok_or_else(|| {
                     CommandError::AuditVerify(format!(
-                        "--trusted-key {key} is not a public key: the lowercase hex digits of \
-                         an Ed25519 or an ML-DSA key"
+                        "--trusted-key number {} is not a public key: the lowercase hex digits \
+                         of an Ed25519 or an ML-DSA key",
+                        at + 1
                     ))
                 })
         })

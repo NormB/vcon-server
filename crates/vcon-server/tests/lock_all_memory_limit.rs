@@ -4,14 +4,14 @@
 //! This lowers the process's lock limit, so this file is its own test
 //! binary. It needs a user without CAP_IPC_LOCK, which ignores the limit.
 
-fn lock_under(limit: libc::rlim_t) -> std::io::Error {
-    let lowered = libc::rlimit {
-        rlim_cur: limit,
-        rlim_max: limit,
+use rustix::process::{Resource, Rlimit, setrlimit};
+
+fn lock_under(limit: u64) -> std::io::Error {
+    let lowered = Rlimit {
+        current: Some(limit),
+        maximum: Some(limit),
     };
-    // SAFETY: `lowered` is a valid rlimit.
-    let set = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &lowered) };
-    assert_eq!(set, 0, "a process may always lower its own limit");
+    setrlimit(Resource::Memlock, lowered).expect("a process may always lower its own limit");
     vcon_server::envelope::lock_all_memory().expect_err("the lock is refused")
 }
 

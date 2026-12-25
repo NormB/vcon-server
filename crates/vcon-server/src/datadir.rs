@@ -7,11 +7,16 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use std::{fmt, io};
+
+use rustix::fs::FlockOperation::{
+    NonBlockingLockExclusive as Exclusive, NonBlockingLockShared as Shared, Unlock,
+};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process};
 
 /// How a process shares the data directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,15 +158,12 @@ pub fn lock(dir: &Path, sharing: Sharing) -> Result<DataDirLock, LockError> {
     };
     let held = match sharing {
         Sharing::Serve => {
-            let mut servers = take(SERVERS, libc::LOCK_EX)?;
+            let mut servers = take(SERVERS, Exclusive)?;
             record(&mut servers, &format!("{}\n", std::process::id())).map_err(LockError::Io)?;
             vec![servers]
         }
-        Sharing::Alone => vec![
-            take(SERVERS, libc::LOCK_EX)?,
-            take(COMMANDS, libc::LOCK_EX)?,
-        ],
-        Sharing::Beside => vec![take(COMMANDS, libc::LOCK_SH)?],
+        Sharing::Alone => vec![take(SERVERS, Exclusive)?, take(COMMANDS, Exclusive)?],
+        Sharing::Beside => vec![take(COMMANDS, Shared)?],
     };
     Ok(DataDirLock { _held: held })
 }
@@ -247,11 +249,11 @@ pub fn stop(dir: &Path, wait: Duration) -> Result<Stopped, StopError> {
     if !serves {
         return Err(StopError::NotAServer);
     }
-    let signed = i32::try_from(pid).map_err(|_| StopError::NotAServer)?;
-    // SAFETY: kill takes a process id and a signal number, no memory.
-    if unsafe { libc::kill(signed, libc::SIGTERM) } != 0 {
-        return Err(StopError::Io(io::Error::last_os_error()));
-    }
+    let server = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or(StopError::NotAServer)?;
+    kill_process(server, Signal::TERM).map_err(|e| StopError::Io(e.into()))?;
     let until = Instant::now() + wait;
     loop {
         if try_flock(&file).map_err(StopError::Io)? && !alive(pid) {
@@ -267,17 +269,14 @@ pub fn stop(dir: &Path, wait: Duration) -> Result<Stopped, StopError> {
 /// Whether an exclusive lock on `file` could be taken; it is given up at
 /// once, so a server may start right after.
 fn try_flock(file: &File) -> io::Result<bool> {
-    // SAFETY: the descriptor is this open file's, and flock takes only it
-    // and flags.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        // SAFETY: as above.
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        return Ok(true);
-    }
-    let e = io::Error::last_os_error();
-    match e.kind() {
-        io::ErrorKind::WouldBlock => Ok(false),
-        _ => Err(e),
+    match rustix::fs::flock(file, Exclusive) {
+        Ok(()) => {
+            // An unlock of an open file's lock does not fail.
+            let _ = rustix::fs::flock(file, Unlock);
+            Ok(true)
+        }
+        Err(Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -333,19 +332,16 @@ fn alive(pid: u32) -> bool {
 const SERVERS: &str = "lock";
 const COMMANDS: &str = "lock.commands";
 
-/// Opens `path`, made if missing, and locks it without waiting.
-fn flock(path: &Path, how: libc::c_int) -> io::Result<File> {
+/// Opens `path`, made if missing, and locks it as `how` says, which must
+/// not wait.
+fn flock(path: &Path, how: rustix::fs::FlockOperation) -> io::Result<File> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(crate::fs::FILE_MODE)
         .open(path)?;
-    // SAFETY: the descriptor is this open file's, and flock takes only it
-    // and flags.
-    if unsafe { libc::flock(file.as_raw_fd(), how | libc::LOCK_NB) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    rustix::fs::flock(&file, how)?;
     Ok(file)
 }
 
@@ -557,7 +553,7 @@ mod tests {
             "a command alone, under a stale id"
         );
         drop(alone);
-        let mut held = flock(&dir.path().join(SERVERS), libc::LOCK_EX).expect("held");
+        let mut held = flock(&dir.path().join(SERVERS), Exclusive).expect("held");
         // The id says process 1, but this test holds the lock, and its
         // command line is not serve.
         record(&mut held, "1\n").expect("an id another process has");

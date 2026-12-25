@@ -114,7 +114,7 @@ each stolen part gives.
 | Sensitive data in logs (CWE-532) | an audit record holds no vCon content, no token and no client address; the request log holds the route template, never the path ([Audit logs](@/docs/audit-logs.md)) |
 | SQL injection (CWE-89) | catalog statements bind their values as parameters. The values written into a statement's text are ones the server makes and that hold no quote: a schema version number in a PRAGMA, and on PostgreSQL a tenant's id (32 hex digits) in `SET LOCAL vcon.tenant` and in one cursor; and a batch size in `FETCH`. Other statements built as text join fixed column and table names |
 | Cross-site scripting (CWE-79) | the console shows server data as text, under a content-security policy with no inline code |
-| Memory-safety errors (CWE-119, CWE-416) | Rust; the unsafe code is confined to C calls: the system's (memory locking and the locked pages that hold keys, core-dump limits, the malloc arena limit, file locking, since 0.6.1 a signal to stop a server, an atomic rename, an access check, the free space of a file system, the user id and the host name), SQLite's (its page cache at start and SQLCipher's key calls) and, since 0.6.4, one of OpenSSL's, which keeps it from reading the host's configuration; and, outside the server, to the pointers a C program gives `libvcon`; the tests run under AddressSanitizer, and the locked-memory code, the data directory's lock and the secret-file rule under Miri |
+| Memory-safety errors (CWE-119, CWE-416) | Rust; the [unsafe code](@/docs/security.md#unsafe-code) is confined to C calls: the system's (the locked pages that hold keys, the malloc arena limit, an access check and the host name), SQLite's (its page cache at start and SQLCipher's key) and OpenSSL's (its configuration and its version; in a build on the system's OpenSSL, ML-KEM and a nonce too); and, outside the server, to the pointers a C program gives `libvcon`. A test holds the count of each file; the tests run under AddressSanitizer, and the locked-memory code and `libvcon` under Miri, with the data directory's lock and the secret-file rule |
 | Uncontrolled resource use (CWE-400, CWE-674) | request bodies bounded by `limits.body`, gzip inflation by `limits.inflated`, JSON nesting and signed layers to 64 deep; connections by `limits.connections` and the `limits.timeouts`; catalog and file threads by `limits.blocking_threads`; and, when configured, each key's and tenant's request rate by `[limits.rate]` and each tenant's storage by `[limits.quota]` ([Tenant limits](@/docs/tenant-limits.md)) |
 | Malformed input (CWE-20) | the vCon reader refuses anything outside the format, with a problem document naming why |
 
@@ -124,8 +124,8 @@ each stolen part gives.
   ([Development](@/docs/development.md)), with the test for each change
   written first.
 - AddressSanitizer over the tests, and Miri over the unsafe code it can
-  run: the locked-memory page, the data directory's lock and the
-  secret-file rule
+  run, the locked-memory page and the border of `libvcon`, and over the data
+  directory's lock and the secret-file rule
   ([`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml);
   [Development](@/docs/development.md#unsafe-code-under-miri-and-addresssanitizer)
   lists what Miri cannot run, and why).

@@ -81,20 +81,8 @@ pub(crate) fn host_text(host: &[u8]) -> String {
 #[must_use]
 pub(crate) fn new_holder() -> String {
     let random = crate::crypto::random_bytes();
-    holder(random, &host_text(&host_name()), std::process::id())
-}
-
-/// This host's name as the system gives it, or nothing when it does not.
-fn host_name() -> Vec<u8> {
-    let mut buf = [0u8; 256];
-    // SAFETY: the pointer and the length are those of `buf`, which
-    // gethostname writes at most that many bytes into.
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc != 0 {
-        return Vec::new();
-    }
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    buf[..end].to_vec()
+    let host = crate::runtime::host_name().unwrap_or_default();
+    holder(random, &host_text(&host), std::process::id())
 }
 
 /// `ttl` in seconds, as the statement's `make_interval` takes them.

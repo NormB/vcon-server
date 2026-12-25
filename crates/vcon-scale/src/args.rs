@@ -84,8 +84,8 @@ pub struct Options {
 /// Why a command line was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArgError {
-    /// A flag this command does not have.
-    Unknown(String),
+    /// A word that is no flag of this command, by its place from 1.
+    Unknown(usize),
     /// A flag given without its value.
     NoValue(String),
     /// A required flag not given.
@@ -113,11 +113,11 @@ pub enum ArgError {
 impl fmt::Display for ArgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ArgError::Unknown(flag) => write!(f, "{flag}: no such flag"),
+            ArgError::Unknown(place) => write!(f, "argument {place}: no such flag"),
             ArgError::NoValue(flag) => write!(f, "{flag}: no value given"),
             ArgError::Missing(flag) => write!(f, "{flag} is required"),
-            ArgError::Bad { flag, value } => write!(f, "{flag}: {value:?} is not allowed"),
-            ArgError::Range { flag, value } => write!(f, "{flag}: {value:?} is out of range"),
+            ArgError::Bad { flag, .. } => write!(f, "{flag}: this value is not allowed"),
+            ArgError::Range { flag, .. } => write!(f, "{flag}: this value is out of range"),
             ArgError::Twice(flag) => write!(f, "{flag}: given twice"),
             ArgError::KeysTwice => f.write_str("--key-file or --key-dir, not both"),
         }
@@ -197,7 +197,7 @@ pub fn parse(args: &[String]) -> Result<Options, ArgError> {
         let flag = FLAGS
             .iter()
             .find(|f| **f == arg.as_str())
-            .ok_or_else(|| ArgError::Unknown(arg.clone()))?;
+            .ok_or_else(|| ArgError::Unknown(args.len() - rest.len()))?;
         let value = rest.next().ok_or_else(|| ArgError::NoValue(arg.clone()))?;
         if given.0.insert(flag, value.clone()).is_some() {
             return Err(ArgError::Twice(arg.clone()));

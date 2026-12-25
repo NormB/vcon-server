@@ -569,15 +569,7 @@ pub fn file_sha256(path: &Path) -> std::io::Result<String> {
 /// The host's name, as the system gives it.
 #[must_use]
 pub fn hostname() -> Option<String> {
-    let mut name = [0u8; 256];
-    // SAFETY: the buffer is writable for its whole length, which is
-    // passed with it.
-    let done = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) };
-    if done != 0 {
-        return None;
-    }
-    let end = name.iter().position(|&b| b == 0)?;
-    String::from_utf8(name[..end].to_vec()).ok()
+    String::from_utf8(crate::runtime::host_name()?).ok()
 }
 
 /// The server's instance id, from `dir`'s [`INSTANCE_FILE`]: made once,

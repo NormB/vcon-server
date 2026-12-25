@@ -32,6 +32,7 @@ mod postgres {
     use std::process::{Child, Command, Output, Stdio};
     use std::time::Instant;
 
+    use rustix::process::{Pid, Signal, kill_process};
     use serde_json::Value;
 
     use super::joined::Joined;
@@ -455,10 +456,8 @@ mod postgres {
         }
 
         fn stop(mut self) {
-            let pid = self.child.id();
-            // SAFETY: the pid is our running child's.
-            let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-            assert_eq!(sent, 0, "SIGTERM is sent to the server");
+            kill_process(Pid::from_child(&self.child), Signal::TERM)
+                .expect("SIGTERM is sent to the server");
             let status = self.child.wait().expect("ends");
             assert!(status.success(), "the server stopped cleanly: {status:?}");
         }

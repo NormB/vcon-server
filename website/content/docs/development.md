@@ -31,6 +31,7 @@ crates/
     ├── console/           the console's page, script and styles, built into the binary
     └── src/
         ├── main.rs        the command line, a thin front end
+        ├── command_line.rs  how a command line that does not parse is answered
         ├── cli_files.rs   which file a command reads, --config or --client, and the refusals
         ├── lib.rs         the program itself, which main.rs runs and the tests drive
         ├── commands.rs    the commands other than serve
@@ -321,8 +322,15 @@ plain `cc` for aarch64, so the binaries released are linked as before.
 
 ## Unsafe code under Miri and AddressSanitizer
 
-The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
-call into C: the system's, or SQLCipher's. Every one in `vcon-capi` is in
+The compiler refuses unsafe code in `vcon`, `vcon-client`, `vcon-scale` and
+the Rust client, and in `vcon-server` wherever an `allow` with a reason does
+not stand beside it. What there is in `vcon-server` is for a call into C: the
+system's, SQLCipher's or OpenSSL's. The other system calls go through the
+crate rustix. The
+[security page](@/docs/security.md#unsafe-code) lists each file with the
+number of its places and why they stay, and `tests/unsafe_census.rs` compares
+that table, and a list of its own for tests, with the tree: to add one, change
+the number there and say why. Every one in `vcon-capi` is in
 `border.rs`, which reads and writes the pointers of a C program, and in the
 functions that hand them to it; [libvcon](#libvcon-the-c-library) says how it
 is tested.
@@ -335,9 +343,10 @@ cannot be one.
 [Miri](https://github.com/rust-lang/miri) interprets the Rust and checks
 every pointer, borrow and read of memory. It runs no C, and it knows only
 some of the system's calls. It runs the tests of the three modules whose
-unsafe code it can run:
+calls it can run. The last two have had no unsafe code of their own since
+0.7.2; Miri runs rustix's under them:
 
-| Module | Unsafe code | Under Miri |
+| Module | Calls | Under Miri |
 | --- | --- | --- |
 | `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
 | `datadir.rs` | `flock` on the data directory's lock file, and since 0.6.1 `kill` (SIGTERM) in `vcon-server stop`. | Every test but the one that stops a real server (Miri cannot start another program, here `python3`), so `kill` is not run under Miri. |
@@ -346,20 +355,17 @@ unsafe code it can run:
 The last two read real files, so Miri's isolation from the system is off
 for them (`-Zmiri-disable-isolation`) and only for them.
 
-Miri cannot run the rest. Each was tried on the pinned nightly, on
-2026-12-14, with a test of the one call:
+Miri cannot run the rest. Each but the calls of OpenSSL was tried on the
+pinned nightly, on 2026-12-14, with a test of the one call:
 
 | Unsafe code | In | Why Miri does not run it |
 | --- | --- | --- |
-| `mlockall`, `setrlimit` | `envelope.rs` | Miri does not know the call: "can't call foreign function". |
-| `prctl(PR_SET_DUMPABLE)` | `envelope.rs` | "Miri does not support `prctl` syscall with op=4". |
 | `mallopt` | `runtime.rs` | Miri does not know the call. |
-| `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
 | `faccessat` | `catalog.rs` | Miri does not know the call. |
-| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
-| `gethostname` | `backend/postgres/lease.rs`, `inventory.rs` | Miri runs the call, but the first file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C; the second is called as a server with the inventory on starts, which opens SQLCipher catalogs. |
-| `statvfs` | `fs.rs` | Miri does not know the call. |
-| `OPENSSL_init_crypto` | `catalog.rs` | OpenSSL is C. |
+| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
+| `gethostname` | `runtime.rs` | Miri runs the call, but it is built only with the `postgres` or `fleet` feature, which the job does not build. Its callers first draw random bytes from AWS-LC, which is C, or open SQLCipher catalogs. |
+| `OPENSSL_init_crypto`, `OpenSSL_version` | `crypto.rs` | OpenSSL is C. |
+| ML-KEM and the nonce of AES-GCM | `crypto/openssl.rs` | OpenSSL is C, and the job does not build the `openssl` feature. |
 
 AddressSanitizer covers what Miri cannot: the crate's tests, the
 library's and the binary's, run against a standard library built with the
@@ -2076,12 +2082,13 @@ Findings and what to do:
 
 ### A release compares its binaries with a second build
 
-`release.yml` builds each target twice. The job `build` makes the binary
-that goes into the archive. The job `rebuild` runs
+`release.yml` builds each target twice: the server, and `vcon-client` in a
+command of its own. The job `build` makes the binaries that go into the archives.
+The job `rebuild` runs
 `scripts/reproducible-build.sh rebuild <target> <directory>`, which clones
 the same commit into another directory and builds it there with a
 `CARGO_HOME` of its own, in the same container. The job `reproduced` takes
-the binary out of each archive and compares it with the second build:
+the binaries out of the archives and compares each with the second build:
 `scripts/reproducible-build.sh compare <file> <file>` prints
 `identical: <sha256>` and the path, or `NOT reproducible`, both digests and
 the first bytes that differ, and then ends with exit code 1. The jobs that
@@ -2089,7 +2096,12 @@ attest, release and publish wait for `reproduced`, so a release whose two
 builds differ publishes nothing. The comparison runs for a tag, for a pull
 request that changes what the build reads, and for a run by hand.
 
-What a run proves is in its log: one `identical:` line for each target,
+From 0.7.2 `scripts/client-package.sh` packs the client: `archive` makes its
+archive from the release build, and `deb` the Debian package of that archive.
+`reproduced` installs the package on each run, and `attest` makes the ones that
+are released, with their checksums, attestations and SBOM.
+
+What a run proves is in its log: an `identical:` line for each binary and target,
 with the digest of the binary in that run's archive. Release 0.4.6 was
 made before this job existed. Its `x86_64-unknown-linux-gnu` binary was
 compared afterward by a run of `reproducible.yml` on the tag (the two

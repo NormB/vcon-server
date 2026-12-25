@@ -3,6 +3,7 @@
 // The crate's page on docs.rs is its README, so the example there is built
 // as a doc test.
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
 #[cfg(not(unix))]
 compile_error!("vcon-client is for Unix: it checks who can read the file of the key");

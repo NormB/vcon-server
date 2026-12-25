@@ -26,8 +26,10 @@ from top to bottom, against a server.
 
 - A running server that this machine reaches by the name in its certificate.
   [Getting started](@/docs/getting-started.md) sets one up.
-- Linux or another Unix, and the program. Build it with Rust 1.99 or later
-  from a checkout of the tag `v0.6.6` or later of
+- Linux or another Unix, and the program. From 0.7.2 each release has it for
+  Linux on x86_64 and aarch64, as a Debian package and as an archive:
+  [install the client](@/docs/install.md#install-the-client). Or build it with
+  Rust 1.99 or later from a checkout of the tag `v0.6.6` or later of
   [the repository](https://github.com/NormB/vcon-server), and put
   `target/release/vcon-client` on your `PATH`:
 

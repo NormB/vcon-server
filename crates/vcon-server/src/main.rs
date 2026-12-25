@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The vcon-server command: parses the command line and runs the
 //! subcommand from the vcon_server library.
+#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,15 +12,15 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use vcon_server::cli_files::{self, Chosen};
 use vcon_server::commands::{self, Log, Owner, Place};
 use vcon_server::tenants::KeyLife;
-use vcon_server::{config, envelope, runtime, serve};
+use vcon_server::{command_line, config, envelope, runtime, serve};
 
 /// A vCon server: stores IETF vCons, encrypted at rest.
 #[derive(Parser)]
 #[command(name = "vcon-server", version)]
 struct Cli {
     /// The server configuration file, before or after the subcommand. Every
-    /// command but mcp, tui, cert create and audit verify --log reads it; mcp
-    /// and tui read a client file, named with --client.
+    /// command but mcp, tui, cert create, jwk and audit verify --log reads it;
+    /// mcp and tui read a client file, named with --client.
     #[arg(long, global = true, value_name = "FILE")]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -40,6 +41,21 @@ enum Command {
     /// network.
     #[command(subcommand)]
     Cert(CertCommand),
+    /// Prints the public keys of PEM files as one JWK Set, the form of the
+    /// file that signatures.trusted_keys names. Each file holds one public
+    /// key, certificate or private key: RSA, EC on P-256 or P-384, Ed25519
+    /// or ML-DSA (AKP). Nothing private is printed, and a certificate's
+    /// names, dates and issuer are not checked. Reads no configuration file.
+    Jwk {
+        /// The PEM files, each with one key.
+        #[arg(value_name = "FILE", required = true)]
+        files: Vec<PathBuf>,
+        /// The key's kid, when the signer writes one of its own into its
+        /// signatures; for one file. Otherwise it is the thumbprint of the
+        /// key (RFC 7638).
+        #[arg(long, value_name = "KID")]
+        kid: Option<String>,
+    },
     /// Makes, lists, changes and removes tenants.
     #[command(subcommand)]
     Tenant(TenantCommand),
@@ -787,6 +803,9 @@ fn parse() -> (Command, Option<Chosen>) {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let mut root = Cli::command();
+    if let Some(why) = command_line::refused_word(&args) {
+        usage_error(&mut root, &[], ErrorKind::ValueValidation, why);
+    }
     if args.iter().any(|arg| arg == "--version") {
         root = root.long_version(vcon_server::crypto::version_text());
     }
@@ -805,10 +824,10 @@ fn parse() -> (Command, Option<Chosen>) {
             {
                 usage_error(&mut root, &[], ErrorKind::ArgumentConflict, why);
             }
-            e.exit()
+            command_line::refusal(e).exit()
         }
     };
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| command_line::refusal(e).exit());
     let path = subcommand_path(&matches);
     if let Some(why) = cli_files::repeated_config(&args) {
         usage_error(&mut root, &path, ErrorKind::ArgumentConflict, why);
@@ -890,6 +909,7 @@ fn run() -> ExitCode {
                 days,
                 algorithm,
             }),
+            Command::Jwk { files, kid } => jwk(&commands::jwk::Request { files, kid }),
             command if reads_no_configuration(&command) => custodians(command),
             command => verify_files(command),
         };
@@ -921,7 +941,9 @@ fn run() -> ExitCode {
     let mut plain = false;
     let command = match command {
         Command::Serve => return serve(&config),
-        Command::Cert(_) => unreachable!("cert create reads no configuration"),
+        Command::Cert(_) | Command::Jwk { .. } => {
+            unreachable!("cert create and jwk read no configuration")
+        }
         Command::Stop => return stop(&config),
         Command::Migrate => return migrate(&config),
         Command::Convert { file } => return convert(&config, &file),
@@ -1089,12 +1111,13 @@ fn backup(args: BackupArgs) -> Result<(commands::Command, bool), String> {
     }
 }
 
-/// Whether `command` reads no configuration: `cert create`, and the
+/// Whether `command` reads no configuration: `cert create`, `jwk`, and the
 /// custodian's commands, run on a machine that has none.
 fn reads_no_configuration(command: &Command) -> bool {
     matches!(
         command,
         Command::Cert(_)
+            | Command::Jwk { .. }
             | Command::Restore(_)
             | Command::Backup(BackupArgs {
                 command: Some(BackupCommand::Keygen { .. } | BackupCommand::Verify { .. }),
@@ -1226,6 +1249,19 @@ fn cert_create(request: &commands::cert::Request) -> ExitCode {
     }
     let now = vcon_server::clock::Clock::now(&vcon_server::clock::SystemClock);
     match commands::cert::create(request, now, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// `vcon-server jwk`, with no configuration, data directory or server key.
+/// Memory is not locked, so that it runs for any user: a private key given to
+/// it is read once and dropped, and core dumps are off.
+fn jwk(request: &commands::jwk::Request) -> ExitCode {
+    if let Err(e) = envelope::disable_core_dumps() {
+        return fail(format!("core dumps cannot be turned off: {e}"));
+    }
+    match commands::jwk::print(request, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
     }

@@ -15,6 +15,21 @@ before release 1.0. This page says what works
 today; each other page describes only what is built, unless it says
 otherwise.
 
+## On `main` only
+
+The site is built from the `main` branch, so a page can describe what no
+release holds yet. Release 0.7.1 does not have these; they are from 0.7.2:
+
+- **Only signed vCons** (from 0.7.2): `signatures.refuse_unsigned` refuses a
+  vCon with no signature, with [`unsigned`](@/problems/unsigned.md). See
+  [only signed vCons](@/docs/configuration.md#only-signed-vcons).
+- **The key of a signer** (from 0.7.2): `vcon-server jwk` prints the key of a
+  PEM file as a JWK, for `signatures.trusted_keys`. See
+  [the key of a signer](@/docs/command-line.md#the-key-of-a-signer).
+- **The client program in each release** (from 0.7.2): `vcon-client` as an
+  archive and as a Debian package. See
+  [install the client](@/docs/install.md#install-the-client).
+
 ## Feature status
 
 Each cargo feature and each client below has one of two statuses:

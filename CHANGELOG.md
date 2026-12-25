@@ -6,6 +6,44 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`signatures.refuse_unsigned` refuses a vCon with no signature.**
+  - Was: `signatures.require` judged signed vCons only, so a producer that
+    left the signature out got past it.
+  - Effect: With both `true`, an unsigned vCon is refused with 422 `unsigned`,
+    over HTTP and MCP. `signatures.require` means what it did.
+  - Limit: An encrypted vCon that the server cannot open follows its tenant's
+    `encrypted_vcons`, as before.
+  - Docs: [Only signed
+    vCons](https://vcon-server.com/docs/configuration/)
+- **`vcon-server jwk` makes the file of `signatures.trusted_keys` from PEM.**
+  - Effect: It prints a JWK Set with the `alg` and a `kid` for each public
+    key, certificate or private key it is given, ML-DSA included.
+  - Do: When a signer writes a `kid` of its own, give it with `--kid`.
+  - Docs: [The key of a signer](https://vcon-server.com/docs/command-line/)
+- **Each release has the client program, `vcon-client`, ready to run.**
+  - Was: It was on crates.io alone, so it needed a Rust compiler.
+  - Effect: An archive and a Debian package for x86_64 and aarch64, with
+    checksums, attestations and an SBOM, as the server has.
+  - Limit: They need glibc 2.34 or later.
+  - Docs: [Install the client](https://vcon-server.com/docs/install/)
+
+### Changed
+
+- **A command line that does not parse is answered in one form.**
+  - Effect: `vcon-server` and `vcon-client` name the option and the reason.
+  - Do: Name the file of a key or a token. The key itself, or an argument with
+    a line break, is not taken.
+  - Docs: [Command line](https://vcon-server.com/docs/command-line/)
+
+### Security
+
+- **The server and libvcon have 54 places of unsafe code; they had 92.**
+  - Effect: Calls for files, locks, limits, signals and the terminal go
+    through the crate rustix, whose interface is safe. They do what they did.
+  - Docs: [Unsafe code](https://vcon-server.com/docs/security/)
+
 ## [0.7.1] - 2026-12-24
 
 ### Changed

@@ -127,6 +127,8 @@ CI_ONLY = {
     "scripts/rustfmt.sh install": "installs the pinned rustfmt on the runner",
     "scripts/libvcon.sh pin": "prints a pinned tool of libvcon for the step that downloads it",
     "scripts/libvcon.sh tools": "installs the pinned cargo-c and cbindgen on the runner",
+    "scripts/client-package.sh archive": "makes the release archive of vcon-client from the release build",
+    "scripts/client-package.sh deb": "makes the Debian package of that archive with dpkg-deb; release.yml installs it on each pull request that changes the build",
     "scripts/libvcon.sh archive": "builds the release archive of libvcon",
     "scripts/libvcon.sh deb": "makes the Debian packages of a libvcon archive",
     "scripts/kani.sh install": "installs the pinned Kani on the runner",

@@ -15,6 +15,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use joined::Joined;
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::process::{Pid, Resource, Rlimit, Signal, getuid, kill_process, setrlimit};
 use time::OffsetDateTime;
 
 use vcon_server::access::{Scope, Scopes};
@@ -371,8 +373,7 @@ async fn mlock_serve_stores_reads_keeps_its_memory_locked_and_stops_on_sigterm()
 
     // A process that is not dumpable has its /proc files owned by root
     // (proc_pid(5)); this test does not run as root, so the owner tells.
-    // SAFETY: getuid has no preconditions.
-    assert_ne!(unsafe { libc::getuid() }, 0, "the test runs as a user");
+    assert!(!getuid().is_root(), "the test runs as a user");
     let owner = std::fs::metadata(format!("/proc/{pid}/status"))
         .expect("status")
         .uid();
@@ -390,8 +391,7 @@ async fn mlock_serve_stores_reads_keeps_its_memory_locked_and_stops_on_sigterm()
         stderr(&second)
     );
 
-    // SAFETY: the pid is our running child's.
-    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) }, 0);
+    send(&started.running, Signal::TERM);
     let deadline = Instant::now() + Duration::from_secs(20);
     let status = loop {
         if let Some(status) = started.running.0.try_wait().expect("wait") {
@@ -630,11 +630,14 @@ fn status_with_stderr_closed(mut command: Command) -> std::process::ExitStatus {
     }
 }
 
+/// Sends `signal` to `running`.
+fn send(running: &Running, signal: Signal) {
+    kill_process(Pid::from_child(&running.0), signal).expect("the signal is sent");
+}
+
 /// Sends SIGTERM to `running` and waits up to 20 s for it to end.
 fn terminate(running: &mut Running) -> std::process::ExitStatus {
-    // SAFETY: the pid is our running child's.
-    let sent = unsafe { libc::kill(running.0.id() as libc::pid_t, libc::SIGTERM) };
-    assert_eq!(sent, 0, "SIGTERM is sent");
+    send(running, Signal::TERM);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(status) = running.0.try_wait().expect("wait") {
@@ -1146,15 +1149,10 @@ fn lines_until_quiet(lines: &Receiver<String>, quiet: Duration, within: Duration
 /// and never read: a write to it waits.
 fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
     use std::io::Write;
-    use std::os::fd::AsRawFd;
     let (reader, mut writer) = std::io::pipe().expect("a pipe");
-    let fd = writer.as_raw_fd();
-    // SAFETY: fd is the writing end this function holds open.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    assert!(flags >= 0, "the pipe's flags are read");
-    // SAFETY: as above; only this pipe's own flags change.
-    let set = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
-    assert_eq!(set, 0, "the pipe is made non-blocking to fill it");
+    let flags = fcntl_getfl(&writer).expect("the pipe's flags are read");
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK)
+        .expect("the pipe is made non-blocking to fill it");
     let chunk = [b'x'; 4096];
     let mut filled = 0usize;
     loop {
@@ -1165,9 +1163,8 @@ fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
         }
         assert!(filled < 64 << 20, "a pipe fills before 64 MiB");
     }
-    // SAFETY: as above; the child gets a blocking pipe, as a shell gives.
-    let reset = unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
-    assert_eq!(reset, 0, "the pipe is made blocking again");
+    // The child gets a blocking pipe, as a shell gives.
+    fcntl_setfl(&writer, flags).expect("the pipe is made blocking again");
     assert!(filled > 0, "the pipe took bytes before it was full");
     (reader, writer)
 }
@@ -1421,14 +1418,11 @@ async fn a_server_whose_stderr_was_never_full_drops_nothing() {
 /// Starts a server and sends it `signal` as soon as its serving line is
 /// read, `rounds` times over; each must stop as it does on a signal that
 /// comes later: cleanly, with exit status 0.
-fn stops_cleanly_on_a_signal_at_the_serving_line(signal: libc::c_int, rounds: usize) {
+fn stops_cleanly_on_a_signal_at_the_serving_line(signal: Signal, rounds: usize) {
     for round in 0..rounds {
         let s = setup();
         let mut started = start(serve(&s));
-        let pid = started.running.0.id();
-        // SAFETY: the pid is our running child's.
-        let sent = unsafe { libc::kill(pid as libc::pid_t, signal) };
-        assert_eq!(sent, 0, "the signal was sent");
+        send(&started.running, signal);
         let deadline = Instant::now() + Duration::from_secs(20);
         let status = loop {
             if let Some(status) = started.running.0.try_wait().expect("wait") {
@@ -1449,12 +1443,12 @@ fn stops_cleanly_on_a_signal_at_the_serving_line(signal: libc::c_int, rounds: us
 /// stop.
 #[test]
 fn a_sigterm_at_the_serving_line_stops_cleanly() {
-    stops_cleanly_on_a_signal_at_the_serving_line(libc::SIGTERM, 8);
+    stops_cleanly_on_a_signal_at_the_serving_line(Signal::TERM, 8);
 }
 
 #[test]
 fn a_sigint_at_the_serving_line_stops_cleanly() {
-    stops_cleanly_on_a_signal_at_the_serving_line(libc::SIGINT, 8);
+    stops_cleanly_on_a_signal_at_the_serving_line(Signal::INT, 8);
 }
 
 /// The target of the notice on recording law, which only its line has.
@@ -1485,10 +1479,7 @@ fn served_then_stopped(mut command: Command) -> (String, Vec<String>) {
             break;
         }
     }
-    let pid = running.0.id();
-    // SAFETY: the pid is our running child's.
-    let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-    assert_eq!(sent, 0, "the signal was sent");
+    send(&running, Signal::TERM);
     // The lines after `serving`, to the end: the server's exit ends the pipe.
     lines.extend(reader.lines().map_while(Result::ok));
     let mut stdout = String::new();
@@ -2037,19 +2028,15 @@ fn mlock_memory_that_cannot_be_locked_stops_the_start() {
     let s = setup();
     let mut command = serve(&s);
     let limit_locked_memory = || {
-        let small = libc::rlimit {
-            rlim_cur: 64 * 1024,
-            rlim_max: 64 * 1024,
+        let small = Rlimit {
+            current: Some(64 * 1024),
+            maximum: Some(64 * 1024),
         };
-        // SAFETY: `small` is a valid rlimit that outlives the call, and the
-        // limit it sets is the calling process's own.
-        if unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &small) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
+        Ok(setrlimit(Resource::Memlock, small)?)
     };
     // SAFETY: the closure runs in the child between fork and exec, where
-    // only async-signal-safe calls may be made; its one call, setrlimit, is.
+    // only async-signal-safe calls may be made; its one call is one system
+    // call, which takes no lock and allocates nothing.
     unsafe {
         command.pre_exec(limit_locked_memory);
     }
@@ -3080,7 +3067,6 @@ mod s3 {
         let s = setup();
         in_bucket(&s, &bucket);
         let mut started = start(serve_with_keys(&s));
-        let pid = started.running.0.id();
         let client = started.client(&s);
         let body = std::fs::read_to_string(format!(
             "{}/../vcon/tests/fixtures/ietf/ab_call_ext_rec.vcon",
@@ -3143,12 +3129,7 @@ mod s3 {
             "and nothing of the first is removed"
         );
 
-        assert_eq!(
-            // SAFETY: the pid is our running child's.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) },
-            0,
-            "the signal is sent"
-        );
+        send(&started.running, Signal::TERM);
         let status = started.running.0.wait().expect("waits");
         assert!(status.success(), "it stopped cleanly: {status:?}");
         let mut logged: Vec<String> = started.early.drain(..).collect();
@@ -3645,10 +3626,7 @@ mod postgres {
 
     /// Sends SIGTERM and waits for the server to end; its exit status.
     fn stop(mut started: Started) -> std::process::ExitStatus {
-        let pid = started.running.0.id();
-        // SAFETY: the pid is our running child's.
-        let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        assert_eq!(sent, 0, "SIGTERM is sent to the server");
+        send(&started.running, Signal::TERM);
         let deadline = Instant::now() + crate::live_deadline::LIVE_DEADLINE;
         loop {
             if let Some(status) = started.running.0.try_wait().expect("wait") {
@@ -4600,10 +4578,7 @@ mod operator_listener {
     }
 
     fn stop(started: &mut Started) {
-        let pid = started.running.0.id();
-        // SAFETY: the pid is our running child's.
-        let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-        assert_eq!(sent, 0, "the signal was sent");
+        send(&started.running, Signal::TERM);
         let deadline = Instant::now() + Duration::from_secs(20);
         let status = loop {
             if let Some(status) = started.running.0.try_wait().expect("wait") {

@@ -110,12 +110,20 @@ fn features_named(command: &str) -> Vec<String> {
     found
 }
 
-/// The release build: the one cargo command of scripts/reproducible-build.sh.
-fn release_build() -> String {
+/// The two builds of scripts/reproducible-build.sh: the server's, which this
+/// file is about, and the client's.
+fn release_builds() -> (String, String) {
     let script = read("scripts/reproducible-build.sh");
     let commands = builds(&script);
-    assert_eq!(commands.len(), 1, "one release build: {commands:?}");
-    commands[0].to_owned()
+    let [server, client] = commands[..] else {
+        panic!("a build of the server, then one of the client: {commands:?}");
+    };
+    (server.to_owned(), client.to_owned())
+}
+
+/// The release build of the server.
+fn release_build() -> String {
+    release_builds().0
 }
 
 /// The features the release binaries hold beyond the default ones: what
@@ -524,6 +532,18 @@ fn the_release_build_is_the_default_features_postgres_and_fleet() {
         ["postgres", "fleet"],
         "the release binaries hold the PostgreSQL catalog preview and the inventory: {command}"
     );
+}
+
+/// Built in one command with the server, the client would have the features
+/// that the server turns on in the crates they share.
+#[test]
+fn the_release_build_of_the_client_is_a_command_of_its_own() {
+    let (_, client) = release_builds();
+    assert!(
+        client.starts_with("cargo build --release --locked -p vcon-client --target"),
+        "its default features, for the target: {client}"
+    );
+    assert_eq!(client.matches(" -p ").count(), 1, "one package: {client}");
 }
 
 #[test]
