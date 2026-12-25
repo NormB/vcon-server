@@ -29,6 +29,8 @@ _spec.loader.exec_module(gate)
 UNSAFE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b|extern\b)")
 PROOF = re.compile(r"#\[kani::proof\]")
 MIRI = re.compile(r"for module in ([a-z_ ]+); do")
+# failure() is false after a job that its time limit cancelled.
+NIGHT_IF = "always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
 CALL = re.compile(r"\b(vcon|vcon_server)::([a-z_]+)(?:::([a-z_]+))?")
 
 
@@ -76,7 +78,7 @@ class WhenTheyRun(unittest.TestCase):
         for name in (*gate.NIGHTS, "ci-full.yml", "codeql.yml", "mutants.yml"):
             jobs = workflow(name)["jobs"]
             night = jobs["night"]
-            self.assertEqual(night["if"], "failure() && github.event_name == 'schedule'", name)
+            self.assertEqual(night["if"], NIGHT_IF, name)
             needed, todo = set(), list(night["needs"])
             while todo:
                 job = todo.pop()

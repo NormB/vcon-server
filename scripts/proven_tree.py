@@ -111,16 +111,21 @@ def nothing(why: str) -> Proof:
     return Proof("", None, "", why)
 
 
+def merges(commit):
+    """The pull requests GitHub names whose merge into main is `commit`."""
+    pulls = commit["associatedPullRequests"]
+    if pulls["totalCount"] > len(pulls["nodes"]):
+        raise Unreadable("more pull requests name the commit than were read")
+    return [p for p in pulls["nodes"] if p["merged"] is True and p["baseRefName"] == "main" and (p["mergeCommit"] or {}).get("oid") == commit["oid"]]
+
+
 def merged_pull(commit, before: str | None):
     """(the pull request whose merge `commit` is, None), or (None, why it is
     none): points 1 and 2 of the rule, and that the base never changed."""
     parents = [p["oid"] for p in commit["parents"]["nodes"]]
     if not parents or (before and parents[0] != before):
         return None, "the push holds more than the merge of one pull request"
-    pulls = commit["associatedPullRequests"]
-    if pulls["totalCount"] > len(pulls["nodes"]):
-        return None, "more pull requests name the commit than were read"
-    ours = [p for p in pulls["nodes"] if p["merged"] is True and p["baseRefName"] == "main" and (p["mergeCommit"] or {}).get("oid") == commit["oid"]]
+    ours = merges(commit)
     if len(ours) != 1:
         return None, "the commit is not the merge of one pull request into main"
     pull = ours[0]

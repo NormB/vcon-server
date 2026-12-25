@@ -1539,13 +1539,17 @@ To run everything on a proven commit all the same, run CI full by hand:
 
 **When a night is red.** The run's last job opens the issue "Nightly
 <workflow> failed", or comments on the one still open
-(`scripts/night_issue.py`). While the newest run of Sanitizers, Kani or
-ClusterFuzzLite on `main` is red, `scripts/ci_full_gate.py nights` refuses a
-release tag. Fix the cause, then run the workflow on `main`; a pull request
-whose own run of it passed later, and whose tree is the tagged one, clears
-the red night too. `scripts/test_heavy_checks.py` holds the paths that start
-these workflows on a pull request to the source: a file that gains `unsafe`,
-a proof or a fuzz target must be on the list.
+(`scripts/night_issue.py`); a night that its time limit cancelled counts as
+failed. For Sanitizers, Kani and ClusterFuzzLite,
+`scripts/ci_full_gate.py nights` then refuses a release tag. It refuses one
+too while the newest run on the tagged tree, on `main` or on the head of the
+merged pull request, is red or still running. Fix the cause, then run the
+workflow on `main`. A later green run on a pull request's head whose tree is
+the tagged one clears a red night as well, but for ClusterFuzzLite, which
+fuzzes a pull request for five minutes only.
+`scripts/test_heavy_checks.py` holds the paths that start these workflows on
+a pull request to the source: a file that gains `unsafe`, a proof or a fuzz
+target must be on the list.
 
 ### CI's three tiers
 

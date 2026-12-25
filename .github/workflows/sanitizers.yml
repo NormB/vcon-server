@@ -251,7 +251,7 @@ jobs:
 
   night:
     name: report a failed nightly run
-    if: failure() && github.event_name == 'schedule'
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     needs: [miri, asan-libvcon, asan]
     # Up to 15 min of it may be a wait for a spent API budget
     # (scripts/gh_rate_limit.py).

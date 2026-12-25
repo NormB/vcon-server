@@ -124,8 +124,8 @@ class FakeGitHub:
 
     repo = "NormB/vcon-server"
 
-    def __init__(self, checks=(), runs=None):
-        self.checks, self.runs, self.reads = list(checks), runs or {}, []
+    def __init__(self, checks=(), runs=None, pulls=()):
+        self.checks, self.runs, self.reads, self.pulls = list(checks), runs or {}, [], pulls
 
     @staticmethod
     def give(value):
@@ -137,10 +137,17 @@ class FakeGitHub:
         self.reads.append((path, key, query))
         return self.give(self.checks.pop(0) if len(self.checks) > 1 else self.checks[0])
 
+    def commit(self, sha):
+        nodes = self.give(self.pulls)
+        return {"oid": sha, "associatedPullRequests": {"totalCount": len(nodes), "nodes": list(nodes)}}
+
     def gh(self, path):
         self.reads.append(path)
         workflow = path.split("/workflows/")[1].split("/")[0]
-        return {"workflow_runs": self.give(self.runs[workflow, "main" if "branch=main" in path else "head"])}
+        assert "status=" not in path, "a run that is not finished must be seen"
+        if "branch=main" in path:
+            return {"workflow_runs": self.give(self.runs[workflow, "main"])}
+        return {"workflow_runs": self.give(self.runs.get((workflow, "head"), []))}
 
 
 UNREADABLE = gate.proven_tree.Unreadable("HTTP 502")
@@ -187,15 +194,27 @@ class Wait(unittest.TestCase):
 NOW = datetime.datetime(2026, 12, 25, 12, tzinfo=datetime.timezone.utc)
 
 
-def night(conclusion="success", at="2026-12-25T03:17:00Z", event="schedule", id=1, sha=SHA):
-    return {"id": id, "event": event, "conclusion": conclusion, "created_at": at, "html_url": f"https://x/{id}", "head_sha": sha}
+OLDER = "e" * 40
+
+
+def night(conclusion="success", at="2026-12-25T03:17:00Z", event="schedule", id=1, sha=OLDER, **more):
+    """A finished run of main on a commit before the tagged one."""
+    return {"id": id, "event": event, "status": "completed", "conclusion": conclusion, "created_at": at, "html_url": f"https://x/{id}", "head_sha": sha, **more}
+
+
+def on_pr(conclusion="success", at="2026-12-25T08:00:00Z", event="pull_request", **more):
+    return night(conclusion, at, event, sha=HEAD, id=2, **more)
+
+
+def merged(**changes):
+    return {"merged": True, "baseRefName": "main", "headRefOid": HEAD, "mergeCommit": {"oid": SHA}, **changes}
 
 
 class Nights(unittest.TestCase):
     """A tag waits until no nightly check of main is red."""
 
-    def problem(self, on_main, on_head=()):
-        return gate.night_problem("kani.yml", on_main, lambda: list(on_head), NOW)
+    def problem(self, on_main, on_head=(), workflow="kani.yml", proven=HEAD):
+        return gate.night_problem(workflow, SHA, on_main, list(on_head), lambda: proven, NOW)
 
     def test_a_green_night_allows_the_tag(self):
         self.assertIsNone(self.problem([night(), night("failure", "2026-12-24T03:17:00Z")]))
@@ -204,8 +223,39 @@ class Nights(unittest.TestCase):
         for red in ("failure", "timed_out", "startup_failure", None):
             self.assertIn(f"ended {red}", self.problem([night(red), night(at="2026-12-24T03:17:00Z")]))
 
-    def test_a_cancelled_run_clears_no_red_one(self):
-        self.assertIn("ended failure", self.problem([night("cancelled", "2026-12-25T05:00:00Z", id=2), night("failure")]))
+    def test_a_night_its_time_limit_cancelled_is_red(self):
+        self.assertIn("ended cancelled", self.problem([night("cancelled"), night(at="2026-12-24T03:17:00Z")]))
+
+    def test_a_red_or_running_check_of_the_merged_head_holds_the_tag(self):
+        # Main's green night ran before the merge, on a tree without it.
+        for red in ("failure", "cancelled", "timed_out"):
+            self.assertIn(f"tagged tree ended {red}", self.problem([night()], [on_pr(red)]))
+        for status in ("queued", "in_progress"):
+            self.assertIn(f"tagged tree is {status}", self.problem([night()], [on_pr(None, status=status)]))
+
+    def test_a_night_still_running_on_the_tagged_commit_holds_the_tag(self):
+        for status in ("queued", "in_progress"):
+            running = night(None, "2026-12-25T03:17:00Z", status=status, sha=SHA, id=3)
+            before = night(at="2026-12-24T03:17:00Z")
+            self.assertIn(f"tagged tree is {status}", self.problem([running, before]))
+            self.assertIn(f"tagged tree is {status}", self.problem([running, before], [on_pr(at="2026-12-24T22:00:00Z")]))
+
+    def test_a_night_still_running_on_another_commit_leaves_the_last_finished_one_to_judge(self):
+        running = night(None, "2026-12-25T03:17:00Z", status="in_progress", id=3)
+        self.assertIsNone(self.problem([running, night(at="2026-12-24T03:17:00Z")]))
+        self.assertIn("ended failure", self.problem([running, night("failure", "2026-12-24T03:17:00Z")]))
+        self.assertIn("no finished run", self.problem([running]))
+
+    def test_a_later_green_night_of_an_older_commit_does_not_clear_the_head(self):
+        self.assertIn("tagged tree ended failure", self.problem([night()], [on_pr("failure", "2026-12-24T22:00:00Z")]))
+
+    def test_a_later_success_on_the_tagged_tree_clears_the_head(self):
+        self.assertIsNone(self.problem([night(at="2026-12-25T10:00:00Z", event="workflow_dispatch", sha=SHA)], [on_pr("failure")]))
+        self.assertIsNone(self.problem([night()], [on_pr("failure"), on_pr(at="2026-12-25T09:00:00Z", event="workflow_dispatch")]))
+
+    def test_a_later_attempt_of_a_run_counts_by_its_own_time(self):
+        rerun = on_pr("failure", "2026-12-24T01:00:00Z", run_started_at="2026-12-25T11:00:00Z")
+        self.assertIn("tagged tree ended failure", self.problem([night(at="2026-12-25T10:00:00Z", sha=SHA)], [rerun]))
 
     def test_no_run_or_an_old_one_refuses(self):
         self.assertIn("no finished run", self.problem([]))
@@ -213,14 +263,39 @@ class Nights(unittest.TestCase):
         self.assertIn("9 days ago", self.problem([night(at="2026-12-16T03:17:00Z")]))
 
     def test_only_a_later_success_on_the_proven_head_clears_a_red_night(self):
-        self.assertIsNone(self.problem([night("failure")], [night(at="2026-12-25T08:00:00Z")]))
-        self.assertIsNotNone(self.problem([night("failure")], [night(at="2026-12-24T08:00:00Z")]))
-        self.assertIsNotNone(self.problem([night("failure")], [night("failure", "2026-12-25T08:00:00Z")]))
+        self.assertIsNone(self.problem([night("failure")], [on_pr()]))
+        self.assertIsNotNone(self.problem([night("failure")], [on_pr(at="2026-12-24T08:00:00Z")]))
+        self.assertIsNotNone(self.problem([night("failure")], [on_pr("failure")]))
+        self.assertIsNotNone(self.problem([night("failure")], [on_pr()], proven=""))
 
-    def go(self, **changed):
-        runs = {(w, "main"): [night()] for w in gate.NIGHTS} | {(k, "main"): v for k, v in changed.items()}
+    def test_five_minutes_of_fuzzing_do_not_clear_a_red_hour(self):
+        self.assertIn("ended failure", self.problem([night("failure")], [on_pr()], "clusterfuzzlite.yml"))
+        self.assertIsNone(self.problem([night("failure")], [on_pr(event="workflow_dispatch")], "clusterfuzzlite.yml"))
+        # Nor an hour that failed on the same head.
+        hour = on_pr("failure", event="workflow_dispatch")
+        self.assertIn("tagged tree ended failure", self.problem([night()], [hour, on_pr(at="2026-12-25T09:00:00Z")], "clusterfuzzlite.yml"))
+        self.assertIsNone(self.problem([night()], [on_pr()], "clusterfuzzlite.yml"), "a green one holds nothing")
+
+    def go(self, pulls=(), head=None, **changed):
+        runs = {(w, "main"): [night()] for w in gate.NIGHTS} | {(k, "main"): v for k, v in changed.items()} | {(k, "head"): v for k, v in (head or {}).items()}
         out, err = io.StringIO(), io.StringIO()
-        return gate.nights(FakeGitHub(runs=runs), SHA, now=NOW, out=out, err=err), err.getvalue()
+        return gate.nights(FakeGitHub(runs=runs, pulls=pulls), SHA, now=NOW, out=out, err=err), err.getvalue()
+
+    def test_a_red_check_of_the_merged_head_is_found_though_nothing_is_proven(self):
+        for fork in (False, True):
+            code, err = self.go([merged(isCrossRepository=fork)], {"kani.yml": [on_pr("failure")]})
+            self.assertEqual(code, 1, err)
+            self.assertIn("kani.yml's newest run on the tagged tree ended failure", err)
+        self.assertEqual(self.go([merged()], {"kani.yml": [on_pr()]}), (0, ""))
+
+    def test_a_pull_request_that_is_not_the_merge_holds_nothing(self):
+        for other in (merged(merged=False), merged(mergeCommit={"oid": OLDER}), merged(baseRefName="release/1")):
+            self.assertEqual(self.go([other], {"kani.yml": [on_pr("failure")]}), (0, ""))
+
+    def test_a_merge_that_cannot_be_read_refuses(self):
+        code, err = self.go(UNREADABLE)
+        self.assertEqual(code, 1)
+        self.assertIn("could not be read", err)
 
     def test_every_workflow_is_asked_and_one_red_is_enough(self):
         self.assertEqual(self.go(), (0, ""))

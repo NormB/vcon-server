@@ -32,12 +32,20 @@ tiers. `verdict` then says:
 
     ci_full_gate.py nights REPO SHA
 
-refuses while the newest finished run on main of a workflow of NIGHTS is not
-a success, or is older than MAX_AGE_DAYS (GitHub stops the schedules of a
-quiet repository). These checks are too slow for each change, so they run
-every night, by hand, and on a pull request that changes the code they check
-(website/content/docs/development.md, "What runs when"). A later success on
-the head that proved SHA clears a red night, since it ran on SHA's tree.
+judges each workflow of NIGHTS. These checks are too slow for each change, so
+they run every night, by hand, and on a pull request that changes the code
+they check (website/content/docs/development.md, "What runs when"). It
+refuses while
+
+  - the newest run on SHA itself, or on the head of the pull request merged
+    as SHA, has not succeeded: it is red, cancelled or still running. A
+    night of main from before the merge says nothing of SHA's tree, so it
+    does not clear this;
+  - the newest finished run on main is not a success (one that its time
+    limit cancelled counts as red), or is older than MAX_AGE_DAYS (GitHub
+    stops the schedules of a quiet repository). A later success on the head
+    that proved SHA clears it, since it ran on SHA's tree, but for a pull
+    request's run of a workflow of SHORT_ON_PR.
 
 Every refusal names what to run. A spent API budget is waited for by
 scripts/gh_rate_limit.py's rule; any other failed read is retried at the
@@ -71,6 +79,9 @@ DEFAULT_MAX_WAIT = 7200
 DEFAULT_POLL = 60
 NIGHTS = ("sanitizers.yml", "kani.yml", "clusterfuzzlite.yml")
 NIGHT_EVENTS = ("schedule", "workflow_dispatch", "push")
+# A pull request's run of these checks less than a night's: ClusterFuzzLite
+# fuzzes the change for five minutes, a night every target for an hour.
+SHORT_ON_PR = frozenset({"clusterfuzzlite.yml"})
 MAX_AGE_DAYS = 8
 
 
@@ -138,23 +149,37 @@ def wait(github, sha: str, max_wait: int, poll: int, clock=time.monotonic, sleep
         sleep(min(poll, left))
 
 
-def night_problem(workflow: str, on_main, on_head, now: datetime.datetime) -> str | None:
-    """Why the nights of `workflow` refuse a tag, or None. `on_main` are its
-    finished runs of main, `on_head()` those of the head that proved the
-    tagged tree."""
-    # A cancelled or skipped run says nothing, so the one before it counts.
-    judged = [r for r in on_main if r["event"] in NIGHT_EVENTS and r["conclusion"] not in ("cancelled", "skipped")]
+def order(run) -> tuple[str, int]:
+    """Later runs, and later attempts of a run, compare greater."""
+    return run.get("run_started_at") or run["created_at"], run["id"]
+
+
+def night_problem(workflow: str, sha: str, on_main, on_head, proven_head, now: datetime.datetime) -> str | None:
+    """Why the runs of `workflow` refuse a tag on `sha`, or None. `on_main`
+    are its runs of main, `on_head` those on the head of the
+    pull request merged as `sha`, and `proven_head()` that head when it
+    proved the tree of `sha`, else ""."""
+    ours = [r for r in on_main if r["event"] in NIGHT_EVENTS]
+    judged = [r for r in ours if r["status"] == "completed"]
+    # A short run's success clears nothing, a longer run's failure included.
+    clears = lambda r: r["conclusion"] == "success" and not (workflow in SHORT_ON_PR and r["event"] == "pull_request")
+    here = [r for r in ours if r["head_sha"] == sha] + [r for r in on_head if clears(r) or r["conclusion"] != "success"]
+    if here:
+        last = max(here, key=order)
+        if last["conclusion"] != "success":
+            return f"{workflow}'s newest run on the tagged tree {'ended ' + last['conclusion'] if last['conclusion'] else 'is ' + last['status']} ({last['html_url']})"
     if not judged:
         return f"{workflow} has no finished run on main"
-    newest = max(judged, key=lambda r: (r["created_at"], r["id"]))
-    age = now - datetime.datetime.fromisoformat(newest["created_at"].replace("Z", "+00:00"))
+    newest = max(judged, key=order)
+    age = now - datetime.datetime.fromisoformat(order(newest)[0].replace("Z", "+00:00"))
     if newest["conclusion"] == "success":
         if age <= datetime.timedelta(days=MAX_AGE_DAYS):
             return None
         problem = f"{workflow} last ran on main {age.days} days ago"
     else:
         problem = f"{workflow}'s newest run on main ended {newest['conclusion']} ({newest['html_url']})"
-    if any(r["conclusion"] == "success" and r["created_at"] > newest["created_at"] for r in on_head()):
+    later = [r for r in on_head if clears(r) and order(r) > order(newest)]
+    if later and proven_head() in {r["head_sha"] for r in later}:
         return None
     return problem
 
@@ -167,21 +192,24 @@ def nights(github, sha: str, now=None, out=sys.stdout, err=sys.stderr) -> int:
     def runs(workflow, **query):
         # The newest hundred, which is more than a week of nights.
         where = "&".join(f"{k}={v}" for k, v in query.items())
-        return github.gh(f"repos/{github.repo}/actions/workflows/{workflow}/runs?status=completed&per_page=100&{where}")["workflow_runs"]
+        return github.gh(f"repos/{github.repo}/actions/workflows/{workflow}/runs?per_page=100&{where}")["workflow_runs"]
 
+    try:
+        # Of any merged pull request, also a fork's or one that proves
+        # nothing: a red run there is a red run of what was merged.
+        heads = [p["headRefOid"] for p in proven_tree.merges(github.commit(sha))]
+    except (proven_tree.Unreadable, KeyError, TypeError) as e:
+        print(f"ci_full_gate: refused: the pull request merged as {sha} could not be read: {e}", file=err)
+        return 1
     for workflow in NIGHTS:
-
-        def on_head(workflow=workflow):
-            proof = proven_tree.prove(github, sha)
-            return [r for r in runs(workflow, head_sha=proof.head) if r["head_sha"] == proof.head] if proof.level else []
-
         try:
-            problem = night_problem(workflow, runs(workflow, branch="main"), on_head, now)
+            on_head = [r for head in heads for r in runs(workflow, head_sha=head) if r["head_sha"] == head]
+            problem = night_problem(workflow, sha, runs(workflow, branch="main"), on_head, lambda: proven_tree.prove(github, sha).head, now)
         except (proven_tree.Unreadable, KeyError, TypeError, ValueError) as e:
             problem = f"{workflow}'s runs could not be read: {e}"
         if problem:
             problems.append(problem)
-            print(f"ci_full_gate: refused: {problem}. Run it on main once it is mended: gh workflow run {workflow} --ref main", file=err)
+            print(f"ci_full_gate: refused: {problem}. Tag again when it has passed; to run it on main: gh workflow run {workflow} --ref main", file=err)
     if problems:
         return 1
     print(f"ci_full_gate: ok: no nightly check is red ({', '.join(NIGHTS)})", file=out)
