@@ -39,10 +39,11 @@ commits change:
 never --quick, which it refuses). For each PostgreSQL version of the CI
 job's matrix it starts the servers (pg-test-server.sh start, with the job's
 pinned image) and a RustFS container of the job's pinned image on a free
-loopback port, runs the job's "Catalog backend tests" commands at 4 test
-threads, checks that no test left a database, and removes all of it, the
-removal also after a failure. When every version passes it writes
-<git dir>/live-pg-<sha>.pass, one line per version.
+loopback port, each image pulled by scripts/pull-image.sh, runs the job's
+"Catalog backend tests" commands at 4 test threads, checks that no test left
+a database, and removes all of it, the removal also after a failure. When
+every version passes it writes <git dir>/live-pg-<sha>.pass, one line per
+version.
 
 `check` (.githooks/pre-push) holds only the push to main, the landing
 (docs_test.landing): a push to any other ref names why the suites are
@@ -233,16 +234,21 @@ def trait_files_in(root) -> list[str]:
 
 def plan(ci_text: str) -> dict:
     """What CI's backends-postgres job runs: its versions (major, image),
-    the RustFS image and environment, the job's environment, and the
-    commands of its "Catalog backend tests" step."""
+    the RustFS image, the job's environment, and the commands of its
+    "Catalog backend tests" step."""
     job = ci_job(ci_text)
     if not job:
         raise LiveError(f"{CI_FILE} has no {JOB} job")
     try:
         versions = [(str(v["major"]), str(v["image"])) for v in job["strategy"]["matrix"]["postgres"]]
-        rustfs = job["services"]["rustfs"]
+        env = {k: str(v) for k, v in job["env"].items()}
+        rustfs = env["RUSTFS_IMAGE"]
+        rustfs_env = {
+            "RUSTFS_ACCESS_KEY": env["VCON_TEST_S3_ACCESS_KEY"],
+            "RUSTFS_SECRET_KEY": env["VCON_TEST_S3_SECRET_KEY"],
+        }
     except (KeyError, TypeError) as e:
-        raise LiveError(f"{CI_FILE}: the {JOB} job has no {e} in its matrix or services") from None
+        raise LiveError(f"{CI_FILE}: the {JOB} job has no {e} in its matrix or env") from None
     steps = [s for s in job.get("steps") or [] if s.get("name") == STEP]
     if len(steps) != 1:
         raise LiveError(f"{CI_FILE}: the {JOB} job has {len(steps)} steps named {STEP!r}, not one")
@@ -252,9 +258,9 @@ def plan(ci_text: str) -> dict:
         raise LiveError(f"{CI_FILE}: the {JOB} job's {STEP!r} step runs no nextest command, or no version")
     return {
         "versions": versions,
-        "rustfs": str(rustfs["image"]),
-        "rustfs_env": {k: str(v) for k, v in (rustfs.get("env") or {}).items()},
-        "env": {k: str(v) for k, v in (job.get("env") or {}).items()},
+        "rustfs": rustfs,
+        "rustfs_env": rustfs_env,
+        "env": env,
         "commands": commands,
         "memlock": any("prlimit" in l for l in lines),
     }
@@ -520,7 +526,12 @@ def push(sha, since, *, run, env, out, ci_text, changed, before, after, pg_crate
         name = f"vcon-live-pg-{major}-{os.getpid()}"
         ok = False
         try:
-            if run(["scripts/pg-test-server.sh", "start", image, pgdir], cwd=ROOT).returncode != 0:
+            pulls = [run(["scripts/pull-image.sh", i], cwd=ROOT, stdout=subprocess.PIPE, text=True) for i in (image, p["rustfs"])]
+            if any(pull.returncode != 0 for pull in pulls):
+                say(f"live_pg: PostgreSQL {major}: an image could not be pulled")
+                continue
+            pg_image, rustfs_image = (pull.stdout.strip() for pull in pulls)
+            if run(["scripts/pg-test-server.sh", "start", pg_image, pgdir], cwd=ROOT).returncode != 0:
                 say(f"live_pg: PostgreSQL {major}: the servers did not start")
                 continue
             # Host port 0: any free one on the loopback address, written as
@@ -528,7 +539,7 @@ def push(sha, since, *, run, env, out, ci_text, changed, before, after, pg_crate
             rustfs = ["docker", "run", "-d", "--name", name, "-p", "127.0.0.1:0:9000"]
             for k, v in p["rustfs_env"].items():
                 rustfs += ["-e", f"{k}={v}"]
-            if run([*rustfs, p["rustfs"]], cwd=ROOT, capture_output=True, text=True).returncode != 0:
+            if run([*rustfs, rustfs_image], cwd=ROOT, capture_output=True, text=True).returncode != 0:
                 say(f"live_pg: PostgreSQL {major}: the RustFS container did not start")
                 continue
             port = run(["docker", "port", name, "9000"], cwd=ROOT, capture_output=True, text=True).stdout.split(":")[-1].strip()

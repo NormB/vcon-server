@@ -2,22 +2,25 @@
 # SPDX-FileCopyrightText: The vcon-server contributors
 name: CI full
 
-# Tier 3 of CI: ci.yml with `full`, which runs every job of its three tiers
-# and every how-to scenario (website/content/docs/development.md, "CI's
-# three tiers"). It runs on each push to main, every night, by hand, and on
-# a release pull request (head branch release/... or release-... of this
-# repository). `CI full success` passes only when the whole call did; it is
-# not required by the ruleset, and release.yml refuses a tag whose commit it
-# did not pass on (scripts/ci_full_gate.py). pages.yml deploys from this
-# workflow's run of the commit it deploys, whose artifacts are the call's.
+# All of ci.yml: its three tiers and every how-to scenario
+# (website/content/docs/development.md, "CI's three tiers"), on each push to
+# main, every night and by hand. A release pull request runs the same jobs
+# in ci.yml itself.
+#
+# A push to main runs only what its pull request did not pass on the same
+# tree (scripts/proven_tree.py): nothing after a release pull request, tier
+# 3 after another, everything after a direct push or on any doubt. The last
+# job says which in its own name. release.yml refuses a tag whose commit it
+# did not pass on, and checks such a name (scripts/ci_full_gate.py).
+# pages.yml deploys from this workflow's run of the commit it deploys.
 on:
   push:
     branches: [main]
-  pull_request:
   schedule:
-    # Every night at 02:07 UTC, clear of the weekly runs (codeql.yml
-    # Tuesdays 02:34, sanitizers.yml Thursdays 03:17, kani.yml Saturdays
-    # 03:43): a tool or a pinned download that broke since the last push.
+    # Every night at 02:07 UTC, before the other nightly checks
+    # (sanitizers.yml 03:17, kani.yml 03:43, clusterfuzzlite.yml 04:41): a
+    # tool or a pinned download that broke since the last push. It also
+    # fills the caches a pull request restores from main.
     - cron: '7 2 * * *'
   workflow_dispatch:
 
@@ -25,41 +28,83 @@ permissions:
   contents: read
 
 # Each commit of main keeps its run, so a release commit is never left
-# without one by the next push; a newer push to a release pull request
-# makes its older run moot.
+# without one by the next push.
 concurrency:
-  group: ci-full-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-full-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
+  proof:
+    # No condition of its own: a skipped job can make GitHub skip those that
+    # follow it, the called ones too. A run at night or by hand proves
+    # nothing here, so everything runs.
+    name: the pull request's proof, the pushed commit's message
+    # Up to 15 min of it may be a wait for a spent API budget
+    # (scripts/gh_rate_limit.py).
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The merged pull request and the check runs of its head.
+      checks: read
+      pull-requests: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+      by: ${{ steps.proof.outputs.by }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # For the messages of every commit of the push.
+          fetch-depth: 0
+      # Fails safe: an error leaves the outputs empty, and everything runs.
+      - name: Has the pull request passed these checks on this tree
+        id: proof
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 -I scripts/proven_tree.py round "$GITHUB_REPOSITORY" "$GITHUB_SHA" --before "$BEFORE" --github-output "$GITHUB_OUTPUT"
+      # A squash has a message of its own, which no pull request checked.
+      - name: Every commit message of this push
+        if: github.event_name == 'push' && !cancelled()
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: scripts/check-event-commits.sh
+
   ci:
-    if: github.event_name != 'pull_request' || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.proven != 'full' }}
     uses: ./.github/workflows/ci.yml
     with:
       full: true
+      tiers_proven: ${{ needs.proof.outputs.proven == 'tiers' }}
     secrets: inherit
 
   # The check release.yml's version job waits for on the tagged commit.
   ci-full-success:
-    name: CI full success
-    if: always() && (github.event_name != 'pull_request' || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository))
-    needs: [ci]
+    name: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI full success, tiers 1 and 2 proven by {0}', needs.proof.outputs.by) || 'CI full success' }}
+    if: always()
+    needs: [proof, ci]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Every job of the call succeeded
+      - name: What had to run passed, and the name says what ran
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 -I scripts/ci_success.py verdict
+          EVENT: ${{ github.event_name }}
+          NAME: ${{ needs.proof.outputs.proven == 'full' && format('CI full proven by {0}', needs.proof.outputs.by) || needs.proof.outputs.proven == 'tiers' && format('CI full success, tiers 1 and 2 proven by {0}', needs.proof.outputs.by) || 'CI full success' }}
+        run: python3 -I scripts/ci_success.py round
 
-  # A nightly run that failed opens an issue, or comments on the one still
-  # open, so a break no push caused is seen the next morning.
-  nightly-issue:
+  night:
     name: report a failed nightly run
-    if: failure() && github.event_name == 'schedule'
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     needs: [ci-full-success]
     # Up to 15 min of it may be a wait for a spent API budget
     # (scripts/gh_rate_limit.py).
@@ -76,15 +121,4 @@ jobs:
       - name: Open or update the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          title="Nightly CI full failed"
-          body="The nightly run of ci-full.yml on $GITHUB_SHA failed: $RUN_URL"
-          number="$(scripts/retry.sh gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
-            --jq "[.[] | select(.pull_request == null and .title == \"$title\")][0].number // empty")"
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
-          fi
+        run: python3 -I scripts/night_issue.py "CI full"

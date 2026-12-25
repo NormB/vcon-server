@@ -16,6 +16,9 @@
     clippy::exhaustive_structs,
     reason = "an internal library: no semver promise, see the crate docs"
 )]
+// What needs unsafe code carries an `allow` with the reason, and
+// tests/unsafe_census.rs holds how much of it each file has.
+#![deny(unsafe_code)]
 
 pub mod access;
 #[expect(
@@ -42,6 +45,7 @@ pub(crate) mod backend;
 pub mod catalog;
 pub mod cli_files;
 pub mod clock;
+pub mod command_line;
 #[expect(
     missing_docs,
     clippy::missing_errors_doc,

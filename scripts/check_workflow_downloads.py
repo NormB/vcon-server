@@ -11,6 +11,7 @@ workflow, composite action and shell script:
   npm ci / npm install                                      through scripts/retry.sh
   npx playwright install (browsers and their packages)      through scripts/retry.sh
   docker push / pull / buildx imagetools create             through scripts/retry.sh
+  docker pull of another owner's image                      through scripts/pull-image.sh, which asks a second registry
   apt-get update / install                                  with -o Acquire::Retries=N
   curl (as a command) fetching from another host            with --retry
 
@@ -65,6 +66,8 @@ PLAYWRIGHT = re.compile(r"\bplaywright\s+install\b")
 DOCKER_PUSH = re.compile(r"\bdocker\s+push\b")
 DOCKER_PULL = re.compile(r"\bdocker\s+pull\b")
 IMAGETOOLS = re.compile(r"\bdocker\s+buildx\s+imagetools\s+create\b")
+# The one script that calls `docker pull` itself: its rounds are the retry.
+PULL_SCRIPT = "scripts/pull-image.sh"
 DNF = re.compile(r"\b(?:dnf|yum|microdnf)\s+(?:-\S+\s+)*install\b")
 APT = re.compile(r"\bapt-get\s+(?:-\S+\s+(?:\S+\s+)?)*(update|install)\b")
 # curl as a command: at the start of a command, after a separator, or
@@ -109,7 +112,7 @@ def unretried(path, text):
             (IMAGETOOLS, "docker buildx imagetools create"),
         ):
             m = rule.search(code)
-            if m and "retry.sh" not in code[: m.start()]:
+            if m and "retry.sh" not in code[: m.start()] and not (rule is DOCKER_PULL and path == PULL_SCRIPT):
                 problems.append(f"{path}:{n}: {label} without scripts/retry.sh")
         for _ in DNF.finditer(code):
             problems.append(f"{path}:{n}: dnf install in a job: its packages belong in a CI image (.github/images/)")

@@ -7,11 +7,11 @@
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, Stdio};
 
+use rustix::fs::{FlockOperation, flock};
 use serde_json::json;
 use time::OffsetDateTime;
 
@@ -455,9 +455,7 @@ impl Scratch {
             _ => {}
         }
         let held = File::open(&path).map_err(fail)?;
-        // SAFETY: the descriptor is this open file's, and flock takes only
-        // it and flags.
-        if unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if flock(&held, FlockOperation::NonBlockingLockExclusive).is_err() {
             return Err(NotSealed::Journal(JournalError::Busy(path)));
         }
         // What a killed run left.

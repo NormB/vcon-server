@@ -271,7 +271,8 @@ fn parse<T: DeserializeOwned>(
     what: &'static str,
     format: &str,
 ) -> Result<T, Refused> {
-    let bad = |e: serde_json::Error| Refused::Malformed(what, e.to_string());
+    let bad =
+        |e: serde_json::Error| Refused::Malformed(what, crate::toml_file::reason(&e.to_string()));
     let tagged: Tagged = serde_json::from_slice(bytes).map_err(bad)?;
     if tagged.format != format {
         return Err(Refused::Format(what, tagged.format));

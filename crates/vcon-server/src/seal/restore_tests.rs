@@ -429,8 +429,7 @@ fn a_partial_directory_of_another_user_is_refused_and_ones_own_is_closed() {
     std::fs::create_dir(&left).expect("made");
     std::fs::write(left.join("theirs"), b"x").expect("written");
     std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o777)).expect("chmod");
-    // SAFETY: geteuid takes nothing and cannot fail.
-    let another = unsafe { libc::geteuid() } + 1;
+    let another = rustix::process::geteuid().as_raw() + 1;
     let refused = NewDirectory::begin_as(&to, another).map(drop);
     assert!(
         matches!(&refused, Err(RestoreError::NotOurs(path)) if *path == left),

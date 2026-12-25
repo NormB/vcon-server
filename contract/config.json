@@ -490,6 +490,11 @@
       "required": "no",
       "type": "array of string"
     },
+    "signatures.refuse_unsigned": {
+      "default": "`false`",
+      "required": "no",
+      "type": "boolean"
+    },
     "signatures.require": {
       "default": "`false`",
       "required": "no",

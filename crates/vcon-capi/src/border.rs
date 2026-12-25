@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{ptr, slice};
 
@@ -84,35 +84,37 @@ pub(crate) unsafe fn answer(
     error: *mut vcon_error,
     work: impl FnOnce() -> Result<Option<Vec<u8>>, Failure>,
 ) -> c_int {
+    // SAFETY: read when not NULL, and the size comes first; the rest may not be
+    // set yet, and is not read.
+    let usable =
+        error.is_null() || unsafe { error.cast::<usize>().read() } == size_of::<vcon_error>();
+    let mut given = NOTHING;
+    let result = if usable {
+        match caught(work) {
+            Ok(bytes) => {
+                if let Some(bytes) = bytes
+                    && !out.is_null()
+                {
+                    given = handed_over(bytes);
+                }
+                VCON_OK
+            }
+            Err(failure) => {
+                if !error.is_null() {
+                    // SAFETY: not NULL and of the size of this type.
+                    unsafe { error.write(written(&failure)) };
+                }
+                failure.result
+            }
+        }
+    } else {
+        VCON_USAGE
+    };
     if !out.is_null() {
         // SAFETY: not NULL, so the caller's own to write.
-        unsafe { out.write(NOTHING) };
+        unsafe { out.write(given) };
     }
-    if !error.is_null() {
-        // SAFETY: not NULL, and the size comes first; the rest may not be set
-        // yet, and is not read.
-        let size = unsafe { error.cast::<usize>().read() };
-        if size != size_of::<vcon_error>() {
-            return VCON_USAGE;
-        }
-    }
-    let failure = match caught(work) {
-        Ok(bytes) => {
-            if let Some(bytes) = bytes
-                && !out.is_null()
-            {
-                // SAFETY: not NULL, so the caller's own to write.
-                unsafe { out.write(handed_over(bytes)) };
-            }
-            return VCON_OK;
-        }
-        Err(failure) => failure,
-    };
-    if !error.is_null() {
-        // SAFETY: not NULL and of the size of this type.
-        unsafe { error.write(written(&failure)) };
-    }
-    failure.result
+    result
 }
 
 const NOTHING: vcon_buf = vcon_buf {
@@ -176,41 +178,40 @@ fn fixed<const N: usize>(text: &str, cut: &mut bool) -> [c_char; N] {
     out
 }
 
-/// The bytes of `given`, or `None` when it has none.
+/// The texts of `given`, each beside the name a failure calls it by, or
+/// `None` for one that has no bytes. The first that is wrong is the failure.
 ///
 /// # Safety
 ///
-/// `given.s` points to `given.len` bytes that nothing writes during `'a`.
-unsafe fn bytes<'a>(given: vcon_str, name: &str) -> Result<Option<&'a [u8]>, Failure> {
-    if given.len == 0 {
-        return Ok(None);
+/// Each `s` points to its `len` bytes, which nothing writes during `'a`.
+unsafe fn texts<'a, const N: usize>(
+    given: [(vcon_str, &str); N],
+) -> Result<[Option<&'a str>; N], Failure> {
+    let mut texts = [None; N];
+    for (to, (text, name)) in texts.iter_mut().zip(given) {
+        // SAFETY: the caller's promise.
+        let bytes = unsafe { array(text.s.cast::<u8>(), text.len, name) }?;
+        let text = std::str::from_utf8(bytes).map_err(|_| usage(format!("{name} is not UTF-8")))?;
+        *to = Some(text).filter(|text| !text.is_empty());
     }
-    // SAFETY: the caller's promise.
-    unsafe { array(given.s.cast::<u8>(), given.len, name) }.map(Some)
+    Ok(texts)
 }
 
-/// The text of `given`, or `None` when it has none.
-///
-/// # Safety
-///
-/// As [`bytes`].
-unsafe fn text<'a>(given: vcon_str, name: &str) -> Result<Option<&'a str>, Failure> {
-    // SAFETY: the caller's promise.
-    let Some(bytes) = unsafe { bytes(given, name) }? else {
-        return Ok(None);
-    };
-    std::str::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| usage(format!("{name} is not UTF-8")))
-}
-
-/// The `len` elements at `first`, one or more.
+/// The `len` elements at `first`: none, whatever the pointer, when `len` is
+/// 0.
 ///
 /// # Safety
 ///
 /// `first` is NULL or points to `len` elements that nothing writes during
 /// `'a`.
-unsafe fn array<'a, T>(first: *const T, len: usize, name: &str) -> Result<&'a [T], Failure> {
+pub(crate) unsafe fn array<'a, T>(
+    first: *const T,
+    len: usize,
+    name: &str,
+) -> Result<&'a [T], Failure> {
+    if len == 0 {
+        return Ok(&[]);
+    }
     if first.is_null() {
         return Err(usage(format!("{name} is NULL and its length is not 0")));
     }
@@ -220,17 +221,6 @@ unsafe fn array<'a, T>(first: *const T, len: usize, name: &str) -> Result<&'a [T
     // SAFETY: not NULL, no longer than a slice can be, and the caller's
     // promise for the rest.
     Ok(unsafe { slice::from_raw_parts(first, len) })
-}
-
-/// # Safety
-///
-/// `body` is NULL or points to `len` bytes that nothing writes during `'a`.
-pub(crate) unsafe fn body<'a>(body: *const c_void, len: usize) -> Result<&'a [u8], Failure> {
-    if body.is_null() {
-        return Err(usage("body is NULL"));
-    }
-    // SAFETY: the caller's promise.
-    unsafe { array(body.cast::<u8>(), len, "body") }
 }
 
 /// Reads a structure whose first member is its size. Only the size of this
@@ -278,21 +268,20 @@ pub(crate) unsafe fn rules<'a>(opts: *const vcon_check_opts) -> Result<Rules<'a>
         return Err(usage("allow has a flag this version does not know"));
     }
     let mut supported = BTreeSet::new();
-    if opts.n_supported > 0 {
+    // SAFETY: the caller's promise.
+    let names = unsafe { array(opts.supported, opts.n_supported, "supported") }?;
+    for name in names {
         // SAFETY: the caller's promise.
-        let names = unsafe { array(opts.supported, opts.n_supported, "supported") }?;
-        for name in names {
-            // SAFETY: the caller's promise.
-            let name = unsafe { text(*name, "a name in supported") }?;
-            supported.insert(
-                name.ok_or_else(|| usage("a name in supported is empty"))?
-                    .to_owned(),
-            );
-        }
+        let [name] = unsafe { texts([(*name, "a name in supported")]) }?;
+        supported.insert(
+            name.ok_or_else(|| usage("a name in supported is empty"))?
+                .to_owned(),
+        );
     }
+    // SAFETY: the caller's promise.
+    let [content_type] = unsafe { texts([(opts.content_type, "content_type")]) }?;
     Ok(Rules {
-        // SAFETY: the caller's promise.
-        content_type: unsafe { text(opts.content_type, "content_type") }?,
+        content_type,
         inflated: match opts.max_inflated {
             0 => DEFAULT_INFLATED,
             limit => limit,
@@ -311,39 +300,42 @@ pub(crate) unsafe fn rules<'a>(opts: *const vcon_check_opts) -> Result<Rules<'a>
 pub(crate) unsafe fn call<'a>(call: *const vcon_call) -> Result<Call<'a>, Failure> {
     // SAFETY: the caller's promise.
     let call = unsafe { sized(call, "call") }?;
-    let mut parties = Vec::new();
-    if call.n_parties > 0 {
+    // SAFETY: the caller's promise.
+    let given: &[vcon_party] = unsafe { array(call.parties, call.n_parties, "parties") }?;
+    let mut parties = Vec::with_capacity(given.len());
+    for party in given {
+        let given = [
+            (party.sip, "the sip of a party"),
+            (party.tel, "the tel of a party"),
+            (party.name, "the name of a party"),
+        ];
         // SAFETY: the caller's promise.
-        let given: &[vcon_party] = unsafe { array(call.parties, call.n_parties, "parties") }?;
-        parties.reserve_exact(given.len());
-        for party in given {
-            parties.push(Party {
-                // SAFETY: the caller's promise.
-                sip: unsafe { text(party.sip, "the sip of a party") }?,
-                // SAFETY: the caller's promise.
-                tel: unsafe { text(party.tel, "the tel of a party") }?,
-                // SAFETY: the caller's promise.
-                name: unsafe { text(party.name, "the name of a party") }?,
-            });
-        }
+        let [sip, tel, name] = unsafe { texts(given) }?;
+        parties.push(Party { sip, tel, name });
     }
+    let given = [
+        (call.uuid, "uuid"),
+        (call.subject, "subject"),
+        (call.disposition, "disposition"),
+        (call.recording_url, "recording_url"),
+        (call.recording_type, "recording_type"),
+    ];
+    // SAFETY: the caller's promise.
+    let [uuid, subject, disposition, recording_url, recording_type] = unsafe { texts(given) }?;
+    let hash = call.recording_sha512;
+    // SAFETY: the caller's promise.
+    let hash = unsafe { array(hash.s.cast::<u8>(), hash.len, "recording_sha512") }?;
     Ok(Call {
-        // SAFETY: the caller's promise.
-        uuid: unsafe { text(call.uuid, "uuid") }?,
+        uuid,
         created_ms: call.created_ms,
         start_ms: call.start_ms,
         duration_ms: call.duration_ms,
         parties,
-        // SAFETY: the caller's promise.
-        subject: unsafe { text(call.subject, "subject") }?,
-        // SAFETY: the caller's promise.
-        disposition: unsafe { text(call.disposition, "disposition") }?,
-        // SAFETY: the caller's promise.
-        recording_url: unsafe { text(call.recording_url, "recording_url") }?,
-        // SAFETY: the caller's promise.
-        recording_type: unsafe { text(call.recording_type, "recording_type") }?,
-        // SAFETY: the caller's promise.
-        recording_sha512: unsafe { bytes(call.recording_sha512, "recording_sha512") }?,
+        subject,
+        disposition,
+        recording_url,
+        recording_type,
+        recording_sha512: Some(hash).filter(|hash| !hash.is_empty()),
         gzip: call.gzip != 0,
     })
 }
@@ -353,7 +345,7 @@ const UUID_ROOM: usize = 37;
 
 /// # Safety
 ///
-/// `host` is as [`bytes`] asks, and `out` is NULL or points to 37 bytes that
+/// `host` is as [`texts`] asks, and `out` is NULL or points to 37 bytes that
 /// may be written.
 pub(crate) unsafe fn make_uuid(unix_ms: u64, seq: u16, host: vcon_str, out: *mut c_char) -> c_int {
     if out.is_null() {
@@ -361,7 +353,8 @@ pub(crate) unsafe fn make_uuid(unix_ms: u64, seq: u16, host: vcon_str, out: *mut
     }
     let made = caught(|| {
         // SAFETY: the caller's promise.
-        let host = unsafe { text(host, "host") }?.ok_or_else(|| usage("host is empty"))?;
+        let [host] = unsafe { texts([(host, "host")]) }?;
+        let host = host.ok_or_else(|| usage("host is empty"))?;
         if unix_ms >> 48 != 0 {
             return Err(usage("unix_ms does not fit 48 bits"));
         }

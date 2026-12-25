@@ -13,10 +13,11 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 
 use super::digest::Hex;
@@ -149,15 +150,10 @@ impl Journal {
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
             .map_err(io)?;
-        // SAFETY: the descriptor is this open file's, and flock takes only
-        // it and flags.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let e = io::Error::last_os_error();
-            return Err(match e.kind() {
-                io::ErrorKind::WouldBlock => JournalError::Busy(path.to_owned()),
-                _ => io(e),
-            });
-        }
+        flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
+            Errno::WOULDBLOCK => JournalError::Busy(path.to_owned()),
+            e => io(e.into()),
+        })?;
         let mut text = Vec::new();
         file.read_to_end(&mut text).map_err(io)?;
         let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
@@ -187,7 +183,7 @@ impl Journal {
     }
 
     fn take(&mut self, line: &[u8]) -> Result<(), String> {
-        match serde_json::from_slice(line).map_err(|e| e.to_string())? {
+        match serde_json::from_slice(line).map_err(|e| crate::toml_file::reason(&e.to_string()))? {
             Line::Reserved { series, number } => self.reserved = Some((series, number)),
             Line::Made(receipt) => {
                 let statement = receipt.read().map_err(|e| e.to_string())?;
@@ -307,9 +303,8 @@ impl Drop for Journal {
     /// until it runs its program: closing the file here would leave it locked
     /// until then.
     fn drop(&mut self) {
-        // SAFETY: the descriptor is this open file's, and flock takes only
-        // it and flags.
-        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+        // An unlock of an open file's lock does not fail.
+        let _ = flock(&self.file, FlockOperation::Unlock);
     }
 }
 

@@ -6,6 +6,7 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
 
+use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -13,8 +14,13 @@ use crate::crypto::{self, NONCE_LEN, TAG_LEN, hkdf_sha256};
 use crate::ids::{KeyId, TenantId, VersionId};
 
 mod column;
+#[allow(
+    unsafe_code,
+    reason = "the locked page is mapped, locked and wiped by hand"
+)]
 mod locked;
 #[cfg(kani)]
+#[allow(unsafe_code, reason = "a model of the cipher keeps what it was handed")]
 mod proofs;
 
 pub use column::{
@@ -236,8 +242,15 @@ impl std::error::Error for KeyError {
 ///
 /// The error mlockall(2) gives: ENOMEM when the limit is too low, EPERM
 /// when it is zero and the process may not lock memory.
+#[allow(
+    unsafe_code,
+    reason = "AddressSanitizer replaces the C library's call, and not a raw one"
+)]
 pub fn lock_all_memory() -> io::Result<()> {
-    // SAFETY: mlockall takes only flags.
+    // Not rustix's mlockall, a raw system call: AddressSanitizer turns the C
+    // library's into one that does nothing, since a process with its
+    // terabytes of shadow memory would lock them all and starve the host.
+    // SAFETY: mlockall takes flags alone, and changes no memory's contents.
     if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -255,19 +268,12 @@ pub fn lock_all_memory() -> io::Result<()> {
 ///
 /// The error setrlimit(2) or prctl(2) gives.
 pub fn disable_core_dumps() -> io::Result<()> {
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+    let none = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
     };
-    // SAFETY: `none` is a valid rlimit.
-    if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: PR_SET_DUMPABLE takes one integer argument.
-    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    setrlimit(Resource::Core, none)?;
+    Ok(set_dumpable_behavior(DumpableBehavior::NotDumpable)?)
 }
 
 /// What a sealed or wrapped value belongs to. It is bound into the

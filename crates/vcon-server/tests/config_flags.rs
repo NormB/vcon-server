@@ -236,12 +236,14 @@ fn every_command_that_reads_the_server_file_is_tested() {
 }
 
 /// The commands that read no configuration, with the arguments each needs:
-/// `cert create`, and those a custodian runs on a machine that has none.
+/// `cert create`, `jwk`, and those a custodian runs on a machine that has
+/// none.
 const NO_FILE: &[(&[&str], &[&str])] = &[
     (
         &["cert", "create"],
         &["--name", "a.example.com", "--dir", "d"],
     ),
+    (&["jwk"], &["key.pem"]),
     (&["backup", "keygen"], &["--out", "a.key"]),
     (&["backup", "verify"], &["b", "--signer", "s"]),
     (&["restore"], &["b", "to", "--key", "k", "--signer", "s"]),

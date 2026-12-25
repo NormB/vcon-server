@@ -25,6 +25,7 @@ page shows.
 | The binary the project built and signed, checked before you run it | [Download a release](#download-a-release) |
 | A build on a host the release binary does not run on, one with glibc older than 2.34 | [Install with cargo](#install-with-cargo) |
 | A build of the newest code, or a build you have changed | [Build from source](#build-from-source) |
+| The client program alone, on another machine than the server | [Install the client](#install-the-client) |
 | The server in Docker or another container runtime | [Run it in a container](@/docs/container.md) |
 | A newer version over one you already run | [Upgrade](@/docs/upgrading.md) |
 
@@ -68,12 +69,18 @@ these files:
   `README.md` and the two license files;
 - `vcon-server-<version>.cdx.json`: a CycloneDX SBOM listing every crate
   built into the server;
-- `SHA256SUMS.txt`: the SHA-256 of each archive and of the SBOM (`.cdx.json`);
+- `SHA256SUMS.txt`: the SHA-256 of each archive, package and SBOM
+  (`.cdx.json`);
+- from 0.7.2, `vcon-client-<version>-<cpu>-unknown-linux-gnu.tar.gz`,
+  [the client program](@/docs/vcon-client.md), its Debian packages
+  `vcon-client_<version>-1_amd64.deb` and `_arm64.deb`, and its SBOM;
+- from 0.7.0, the archives and Debian packages of [libvcon](@/docs/libvcon.md),
+  the C library, and its SBOM;
 - from 0.3.0, `SHA256SUMS.txt.sigstore.json`, a keyless Sigstore signature
   over `SHA256SUMS.txt`, and `vcon-server-<version>.intoto.jsonl`, the build
   provenance as a file. 0.2.0 and earlier have neither.
 
-The two archives, the SBOM and `SHA256SUMS.txt` also carry a signed build
+The archives, the packages, the SBOMs and `SHA256SUMS.txt` also carry a signed build
 provenance attestation. The attestation
 ties the file to the workflow run and the commit that built it. The binary has
 SQLCipher, OpenSSL and rusqlite from crates.io compiled in.
@@ -136,7 +143,7 @@ archive names:
 
 <!-- docs-test: only release -->
 ```sh
-VERSION=0.7.1
+VERSION=0.7.2
 ARCHIVE=vcon-server-$VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$ARCHIVE
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/SHA256SUMS.txt
@@ -319,6 +326,38 @@ also checks the provenance file.
 - **`invalid signature when validating ASN.1 encoded signature`.**
   `SHA256SUMS.txt` is not the file that was signed. Download it again; if it
   fails again, report it as a security problem.
+
+## Install the client
+
+From 0.7.2 each release has [`vcon-client`](@/docs/vcon-client.md), the program
+that uses a server from another machine, for x86_64 and aarch64. It needs glibc
+2.34 or later, and neither a server nor locked memory. On Debian 12 or later and
+Ubuntu 22.04 or later, with `VERSION` and `SHA256SUMS.txt` as in
+[download and check it](#download-and-check-it):
+
+<!-- docs-test: only apt release; since 0.7.2 -->
+```sh
+DEB=vcon-client_$VERSION-1_$(dpkg --print-architecture).deb
+curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$DEB
+sha256sum -c SHA256SUMS.txt --ignore-missing
+sudo apt-get install -y -qq "./$DEB" >/dev/null
+vcon-client --version
+```
+
+On another system, from 0.7.2, take the archive:
+
+<!-- docs-test: only release; since 0.7.2 -->
+```sh
+CLIENT=vcon-client-$VERSION-$(uname -m)-unknown-linux-gnu
+curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$CLIENT.tar.gz
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf "$CLIENT.tar.gz"
+sudo install -m 0755 "$CLIENT/vcon-client" /usr/local/bin/vcon-client
+vcon-client --version
+```
+
+Both hold the same program. `gh attestation verify` checks either as it does the
+server's archive ([check where it was built](#check-where-it-was-built)).
 
 ## Install with cargo
 

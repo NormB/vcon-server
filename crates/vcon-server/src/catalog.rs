@@ -478,6 +478,7 @@ fn connect(path: &Path) -> Result<Connection, CatalogError> {
 ///
 /// The code SQLite answers when it cannot take the buffer or set itself
 /// up; every later call answers the same.
+#[allow(unsafe_code, reason = "SQLite is set up through its C interface")]
 pub fn initialize() -> Result<(), i32> {
     static DONE: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
     *DONE.get_or_init(|| {
@@ -730,6 +731,10 @@ fn schema_names(conn: &Connection) -> Result<Vec<String>, CatalogError> {
 
 /// Whether this process, by its effective ids, may use `path` as `how`
 /// asks (`R_OK`, `W_OK`, `X_OK`); if not, the path and the system's error.
+#[allow(
+    unsafe_code,
+    reason = "only the C library answers for the effective ids before Linux 5.8"
+)]
 pub(crate) fn may_use(path: &Path, how: c_int) -> Result<(), CatalogError> {
     let denied = |error| CatalogError::Access {
         path: path.to_owned(),
@@ -883,7 +888,18 @@ pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Keys the attached database `schema` as `set_key` keys the main one.
+/// Gives SQLCipher the key of `conn`'s database.
+fn set_key(conn: &Connection, key: &Key) -> Result<(), CatalogError> {
+    set_key_of(conn, c"main", key)
+}
+
+/// Gives SQLCipher the key of the attached database `schema` as a raw key,
+/// never a passphrase. sqlite3_key_v2 takes the literal straight from its
+/// zeroing buffer; a PRAGMA would copy it into SQL text that is not zeroed.
+#[allow(
+    unsafe_code,
+    reason = "SQLCipher takes a key through its C interface alone"
+)]
 fn set_key_of(conn: &Connection, schema: &std::ffi::CStr, key: &Key) -> Result<(), CatalogError> {
     let literal = key.sqlcipher_raw();
     let len = c_int::try_from(literal.len()).expect("a 67-byte literal");
@@ -893,23 +909,8 @@ fn set_key_of(conn: &Connection, schema: &std::ffi::CStr, key: &Key) -> Result<(
     let rc = unsafe {
         rusqlite::ffi::sqlite3_key_v2(conn.handle(), schema.as_ptr(), literal.as_ptr().cast(), len)
     };
-    if rc != rusqlite::ffi::SQLITE_OK {
-        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rc), None).into());
-    }
-    Ok(())
-}
-
-/// Gives SQLCipher the key as a raw key, never a passphrase. sqlite3_key
-/// takes the literal straight from its zeroing buffer; a PRAGMA would copy
-/// it into SQL text that is not zeroed.
-fn set_key(conn: &Connection, key: &Key) -> Result<(), CatalogError> {
-    let literal = key.sqlcipher_raw();
-    let len = c_int::try_from(literal.len()).expect("a 67-byte literal");
-    // SAFETY: the handle is this open connection's, and the pointer and
-    // length are the literal's, which outlives the call.
-    let rc = unsafe { rusqlite::ffi::sqlite3_key(conn.handle(), literal.as_ptr().cast(), len) };
-    // sqlite3_key does not fail on an open connection, so no test reaches
-    // this check; it stays to fail closed.
+    // The call does not fail on an open connection, so no test reaches this
+    // check; it stays to fail closed.
     if rc != rusqlite::ffi::SQLITE_OK {
         return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rc), None).into());
     }
@@ -965,6 +966,10 @@ mod unversioned_more_tests;
 mod unversioned_tests;
 
 #[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "SQLite lists the statements of a connection in C alone"
+)]
 pub(crate) mod testing {
     use std::collections::BTreeMap;
     use std::ffi::CStr;

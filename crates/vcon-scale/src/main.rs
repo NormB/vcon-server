@@ -4,6 +4,7 @@
 //! reads some back, follows list pages, and writes a result file. The rules
 //! it applies are in the library, where tests drive them; this file makes
 //! the HTTP calls and reads /proc. See website/content/docs/scale.md.
+#![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 use std::sync::Mutex;

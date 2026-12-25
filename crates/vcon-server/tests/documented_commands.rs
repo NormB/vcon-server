@@ -195,10 +195,11 @@ fn code_spans(line: &str) -> Vec<&str> {
     spans
 }
 
-/// The commands that read no configuration: `cert create`, and those of
-/// sealed backups that a custodian runs.
+/// The commands that read no configuration: `cert create`, `jwk`, and those
+/// of sealed backups that a custodian runs.
 const NO_CONFIGURATION: &[&[&str]] = &[
     &["cert", "create"],
+    &["jwk"],
     &["backup", "keygen"],
     &["backup", "verify"],
     &["restore"],

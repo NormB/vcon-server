@@ -93,7 +93,8 @@ runs. Under systemd, use `systemctl stop vcon-server`.
   `fleet inventory`, which print their report first);
   standard error says why, as `vcon-server: <reason>`.
 - **2:** the command line does not parse, such as a missing `--config` or
-  `--override-holds` without `--force`.
+  `--override-holds` without `--force`. From 0.7.2 this includes an argument
+  with a line break, and a key or a token given itself: name the file it is in.
 
 The exit codes, the commands and their flags are surfaces of the
 [stability contract](@/docs/stability.md#the-command-line).
@@ -144,6 +145,41 @@ reaches is better served by a certificate that every client trusts:
 [get a Let's Encrypt certificate](@/docs/lets-encrypt.md). For
 `tls.profile = "cnsa2"`, give `--algorithm ml-dsa-87` (since 0.7.1), or make
 the certificate [with OpenSSL](@/docs/cnsa2-tls.md).
+
+## The key of a signer
+
+Since 0.7.2. [`signatures.trusted_keys`](@/docs/configuration.md#signed-vcons)
+names a file with a JWK Set. OpenSSL and the programs that sign vCons give
+their keys as PEM, and this command turns one into the other:
+
+| Command (since 0.7.2) | Prints | Runs beside `serve` |
+|---|---|---|
+| `jwk [--kid <kid>] <file>...` | `{"keys": [...]}`, a JWK Set with one key for each file | yes |
+
+From 0.7.2, for one signer with an ML-DSA certificate:
+
+```sh
+vcon-server jwk signer.pem | sudo tee /etc/vcon-server/trusted-keys.jwks
+# {"keys":[{"alg":"ML-DSA-65","kid":"…","kty":"AKP","pub":"…"}]}
+```
+
+- **What a file holds.** One public key, certificate or private key, in PEM:
+  RSA, EC on P-256 or P-384, Ed25519, or ML-DSA. Give the public key or the
+  certificate when you have it: the private key belongs with the signer alone.
+  Nothing private is printed.
+- **More than one key in a file** is refused, since the file does not say which
+  one signs. Of a certificate chain, give the first certificate alone: trusting
+  the key of an authority would be wrong.
+- **For several signers,** name all their files in one command. The set replaces
+  the file, and the server reads it at the next start.
+- **The `kid`** is the key's thumbprint
+  ([RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)). A signature that names
+  no `kid` verifies with it. When the signer writes a `kid` of its own into its
+  signatures, give that one with `--kid`, or its vCons are refused.
+- **A certificate** is only the envelope of its key: its names, dates and issuer
+  are not checked, here or when a vCon is stored.
+
+It reads no configuration, needs no locked memory, and runs on any machine.
 
 ## Tenants
 

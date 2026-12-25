@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The vcon-server contributors
-# Builds the vcon-server release binary so that one commit gives the same
-# bytes wherever it is built, and checks that it does.
+# Builds the release binaries, vcon-server and vcon-client, so that one commit
+# gives the same bytes wherever it is built, and checks that it does.
 #
 # Usage:
 #   reproducible-build.sh build <target-triple>
@@ -13,18 +13,21 @@
 #       below and holds the pages and CI to it), with the path remaps
 #       appended to RUSTFLAGS, SOURCE_DATE_EPOCH set to the commit's time,
 #       VCON_SERVER_COMMIT set to the commit (the inventory's build.commit),
-#       and the target directory at $TARGET_DIR below. Prints the binary's path last. release.yml
-#       builds through this.
+#       and the target directory at $TARGET_DIR below; then `cargo build
+#       --release --locked -p vcon-client`, on its own, so that no feature of
+#       the server is in the client. Prints the path of vcon-server last;
+#       vcon-client is beside it. release.yml builds through this.
 #   reproducible-build.sh check <target-triple> <workdir> [<rev>]
 #       clones <rev> (default HEAD) into <workdir>/a and <workdir>/b, builds
 #       each with `build`, the second with a CARGO_HOME of its own, and
-#       compares the two binaries byte for byte. Exits 1 with the evidence
+#       compares the two of each binary byte for byte. Exits 1 with the evidence
 #       when they differ. <workdir> is deleted on success, kept on failure.
 #   reproducible-build.sh rebuild <target-triple> <workdir>
 #       the second build of a release: clones HEAD into <workdir>/b and
 #       builds it there with `build` and a CARGO_HOME of its own, as
-#       `check` builds its b. Prints the binary's path last. release.yml
-#       compares it with the binary of the archive before it publishes.
+#       `check` builds its b. Prints the path of vcon-server last;
+#       vcon-client is beside it. release.yml compares both with the
+#       binaries of the archives before it publishes.
 #   reproducible-build.sh compare <file-a> <file-b>
 #       the verdict `check` uses: 0 when identical, else 1 and the evidence.
 #   reproducible-build.sh epoch
@@ -115,7 +118,7 @@ cmd_epoch() {
 }
 
 # Clones commit $2 into $1/$3, builds it there for target $4 with the
-# CARGO_HOME $5, and copies the binary to $1/$3-dist/vcon-server. The
+# CARGO_HOME $5, and copies the binaries to $1/$3-dist. The
 # target directory must not exist before and does not exist after.
 build_in_clone() {
   local work="$1" head="$2" d="$3" target="$4" cargo_home="$5" bin
@@ -124,7 +127,7 @@ build_in_clone() {
   printf '== build %s in %s (CARGO_HOME=%s)\n' "$d" "$work/$d" "$cargo_home" >&2
   bin=$(CARGO_HOME="$cargo_home" bash "$work/$d/scripts/reproducible-build.sh" build "$target" | tail -1)
   mkdir -p "$work/$d-dist"
-  cp "$bin" "$work/$d-dist/vcon-server"
+  cp "$bin" "${bin%/*}/vcon-client" "$work/$d-dist/"
   rm -rf "$TARGET_DIR"
 }
 
@@ -172,6 +175,7 @@ cmd_build() {
     aarch64-unknown-linux-gnu) export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=cc ;;
   esac
   cargo build --release --locked -p vcon-server --features postgres,fleet --target "$target" >&2
+  cargo build --release --locked -p vcon-client --target "$target" >&2
   printf '%s\n' "$TARGET_DIR/$target/release/vcon-server"
 }
 
@@ -209,7 +213,9 @@ cmd_check() {
     if [ "$d" = a ]; then cargo_home="${CARGO_HOME:-$HOME/.cargo}"; else cargo_home="$work/cargo-home-b"; fi
     build_in_clone "$work" "$head" "$d" "$target" "$cargo_home"
   done
-  cmd_compare "$work/a-dist/vcon-server" "$work/b-dist/vcon-server" || ok=1
+  for d in vcon-server vcon-client; do
+    cmd_compare "$work/a-dist/$d" "$work/b-dist/$d" || ok=1
+  done
   if [ "$ok" -ne 0 ]; then
     printf 'kept %s for inspection\n' "$work" >&2
     return 1

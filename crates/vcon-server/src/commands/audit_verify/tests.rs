@@ -782,7 +782,7 @@ fn a_trusted_key_that_is_not_hex_is_refused() {
     let Err(CommandError::AuditVerify(why)) = done else {
         panic!("refused: {done:?}");
     };
-    assert!(why.contains("--trusted-key not-a-key"), "names it: {why}");
+    assert!(why.contains("--trusted-key number 1"), "names it: {why}");
 }
 
 #[test]

@@ -177,8 +177,9 @@ fn fleet(raw: RawFleet) -> Result<FleetSettings, ConfigError> {
 
 /// The `[signatures]` table: a JWK Set of public keys
 /// (`signatures.trusted_keys`), the algorithms they may use
-/// (`signatures.algorithms`), and whether a signed vCon is refused unless
-/// one of them signed it (`signatures.require`, false unless configured).
+/// (`signatures.algorithms`), whether a signed vCon is refused unless one of
+/// them signed it (`signatures.require`), and whether an unsigned one is
+/// refused too (`signatures.refuse_unsigned`), both false unless configured.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SignatureSettings {
@@ -189,6 +190,8 @@ pub struct SignatureSettings {
     pub algorithms: Option<Vec<Algorithm>>,
     /// Whether a signed vCon must verify with one of those keys.
     pub require: bool,
+    /// Whether every vCon must be signed; only with `require`.
+    pub refuse_unsigned: bool,
 }
 
 /// The `[signatures]` table, checked. The key file is an absolute path,
@@ -210,6 +213,14 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
                 .to_owned(),
         ));
     }
+    let refuse_unsigned = raw.refuse_unsigned.unwrap_or(false);
+    if refuse_unsigned && !require {
+        return Err(ConfigError(
+            "signatures.refuse_unsigned needs signatures.require = true: alone, it would take a \
+             vCon signed by anyone"
+                .to_owned(),
+        ));
+    }
     let algorithms = raw.algorithms.map(signature_algorithms).transpose()?;
     if algorithms.is_some() && raw.trusted_keys.is_none() {
         return Err(ConfigError(
@@ -222,6 +233,7 @@ fn signatures(raw: RawSignatures) -> Result<SignatureSettings, ConfigError> {
         trusted_keys: raw.trusted_keys,
         algorithms,
         require,
+        refuse_unsigned,
     })
 }
 
@@ -2132,6 +2144,7 @@ struct RawSignatures {
     trusted_keys: Option<PathBuf>,
     algorithms: Option<Vec<String>>,
     require: Option<bool>,
+    refuse_unsigned: Option<bool>,
 }
 
 /// The `[backup]` table as written.
@@ -2520,6 +2533,7 @@ require_sealed = true
 trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
 algorithms = ["RS256", "ML-DSA-65"]
 require = true
+refuse_unsigned = true
 
 [url_fetch]
 hosts = ["media.example.com", "*.recordings.example.net"]
@@ -2812,6 +2826,7 @@ lock_timeout = 20
                     trusted_keys: Some("/etc/vcon-server/trusted-keys.jwks".into()),
                     algorithms: Some(vec![Algorithm::Rs256, Algorithm::MlDsa65]),
                     require: true,
+                    refuse_unsigned: true,
                 },
                 url_fetch: crate::fetch::Settings {
                     hosts: vec![
@@ -2868,6 +2883,32 @@ lock_timeout = 20
                 "the file is named"
             );
             assert!(!config.signatures.require, "naming keys requires nothing");
+        }
+
+        /// Refusing the unsigned ones alone would take a signature by anyone:
+        /// a start that says so is refused rather than read as less.
+        #[test]
+        fn refuse_unsigned_needs_require() {
+            let table = |rest: &str| with(&format!("[signatures]\ntrusted_keys = \"/x\"\n{rest}"));
+            let both = table("require = true\nrefuse_unsigned = true\n").expect("both");
+            assert!(both.signatures.refuse_unsigned, "read into its field");
+            let require = table("require = true\n").expect("require alone");
+            assert!(
+                !require.signatures.refuse_unsigned,
+                "true means what it did"
+            );
+            for alone in [
+                "refuse_unsigned = true\n",
+                "require = false\nrefuse_unsigned = true\n",
+            ] {
+                let error = table(alone).expect_err("without require");
+                assert_eq!(
+                    error.0,
+                    "signatures.refuse_unsigned needs signatures.require = true: alone, it would \
+                     take a vCon signed by anyone",
+                    "the refusal says why"
+                );
+            }
         }
 
         #[test]
@@ -5453,6 +5494,10 @@ key = "/etc/vcon-server/key.pem"
                 full.signatures.require != least.signatures.require,
             ),
             (
+                "signatures.refuse_unsigned",
+                full.signatures.refuse_unsigned != least.signatures.refuse_unsigned,
+            ),
+            (
                 "url_fetch.hosts",
                 full.url_fetch.hosts != least.url_fetch.hosts,
             ),
@@ -6439,7 +6484,7 @@ key = "/etc/vcon-server/key.pem"
             let text = page("configuration.md");
             let mut all = Vec::new();
             keys(&FULL.parse::<toml::Table>().expect("toml"), "", &mut all);
-            assert_eq!(all.len(), 124, "{all:?}");
+            assert_eq!(all.len(), 125, "{all:?}");
             for key in all {
                 let default = default_text(&key)
                     .unwrap_or_else(|| panic!("a key this test does not know: {key}"));
@@ -6528,6 +6573,9 @@ key = "/etc/vcon-server/key.pem"
                     "all of them".to_owned()
                 }
                 "signatures.require" => format!("`{}`", defaults.signatures.require),
+                "signatures.refuse_unsigned" => {
+                    format!("`{}`", defaults.signatures.refuse_unsigned)
+                }
                 "url_fetch.hosts" => {
                     assert!(defaults.url_fetch.hosts.is_empty(), "the page says none");
                     "none".to_owned()
@@ -7526,7 +7574,7 @@ key = "/etc/vcon-server/key.pem"
         fn every_key_of_the_full_file_is_in_the_snapshot() {
             let d = snapshot_json();
             let keys = d["keys"].as_object().expect("a keys object");
-            assert_eq!(keys.len(), 124, "FULL sets 124 keys: {keys:?}");
+            assert_eq!(keys.len(), 125, "FULL sets 125 keys: {keys:?}");
             assert!(
                 keys.contains_key("catalog.postgres.lock_timeout"),
                 "a nested key is dotted"

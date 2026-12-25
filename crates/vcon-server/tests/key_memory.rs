@@ -40,15 +40,13 @@ fn mappings_with(flag: &str) -> Vec<(String, String)> {
 }
 
 fn page_kb() -> u64 {
-    // SAFETY: sysconf has no preconditions.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    u64::try_from(page).expect("a page size") / 1024
+    u64::try_from(rustix::param::page_size()).expect("a page size") / 1024
 }
 
 /// A page core dumps leave out that is not a key's, as some kernels map for
 /// their own use (GitHub's x86_64 runners have two at start).
 fn foreign_page_left_out() {
-    let len = usize::try_from(page_kb() * 1024).expect("a page");
+    let len = rustix::param::page_size();
     // SAFETY: asks for a fresh private anonymous mapping, never freed: the
     // test process ends with it. No existing memory is named.
     let addr = unsafe {

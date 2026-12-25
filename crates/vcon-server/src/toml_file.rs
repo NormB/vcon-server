@@ -41,9 +41,9 @@ fn reads_as_key(text: &str) -> bool {
     (1..=32).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-/// `message` in the words of the format alone: a value is called by what was
+/// `message`, of a TOML or a JSON reader, in the words of the format alone: a value is called by what was
 /// expected in its place, and a key is named when it reads as one.
-fn reason(message: &str) -> String {
+pub(crate) fn reason(message: &str) -> String {
     let expected = message.rsplit_once(", expected ").map(|(_, what)| what);
     for (start, said) in [
         ("invalid type: ", "a value of another type"),

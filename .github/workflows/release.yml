@@ -1,9 +1,9 @@
 name: Release
 
-# Builds the server for Linux on x86_64 and aarch64, each twice, and goes
-# on only when the two builds of each are identical; writes a CycloneDX SBOM
-# and SHA256SUMS.txt, and attests each archive's build provenance and its SBOM
-# with Sigstore, so anyone can check a download with
+# Builds the server and vcon-client for Linux on x86_64 and aarch64, each
+# twice, and goes on only when the two builds of each are identical; writes
+# CycloneDX SBOMs and SHA256SUMS.txt, and attests the build provenance and the
+# SBOM of each archive with Sigstore, so anyone can check a download with
 #   gh attestation verify <file> --repo NormB/vcon-server
 # A pushed v* tag publishes a GitHub release, then publishes vcon, vcon-server
 # and vcon-client on crates.io by trusted publishing. A run started by hand builds
@@ -23,6 +23,7 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/reproducible-build.sh'
       - 'scripts/libvcon.sh'
+      - 'scripts/client-package.sh'
       - 'scripts/release-build-env.sh'
       - '.github/images/release-build.Dockerfile'
       - '.github/images/smoke-*.Dockerfile'
@@ -63,23 +64,31 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # The CI full success check of the tagged commit.
+      # CI full's verdict on the tagged commit, the pull request that proved
+      # it, and the newest nightly runs.
       checks: read
+      pull-requests: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # A pull request runs CI's tiers 1 and 2; the rest run in ci-full.yml
-      # on main, and a release is made only from a commit they all passed
-      # on (scripts/ci_full_gate.py; website/content/docs/development.md,
-      # "CI's three tiers"). The tag waits for a run still going.
+      # A release is made only from a commit whose tree passed all of CI's
+      # tiers, on main or in its pull request (scripts/ci_full_gate.py;
+      # website/content/docs/development.md, "CI's three tiers"). The tag
+      # waits for a run still going.
       - name: The tagged commit passed CI full
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci_full_gate.py wait "$GITHUB_REPOSITORY" "$GITHUB_SHA" --max-wait 7200
+      - name: No nightly check of main is red
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci_full_gate.py nights "$GITHUB_REPOSITORY" "$GITHUB_SHA"
       - name: Name the version
         id: version
         # A tag must name the version Cargo.toml holds; a run by hand is that
@@ -137,13 +146,19 @@ jobs:
         run: |
           set -euo pipefail
           bin="$(bash scripts/reproducible-build.sh build "$TARGET" | tail -1)"
-          echo "BIN=$bin" >> "$GITHUB_ENV"
+          client="${bin%/*}/vcon-client"
+          { echo "BIN=$bin"; echo "CLIENT=$client"; } >> "$GITHUB_ENV"
           # The size, for the changelog entry of a change that moves it.
           echo "size: $TARGET $(stat -c %s "$bin") bytes"
+          echo "size of vcon-client: $TARGET $(stat -c %s "$client") bytes"
       - name: Needs no glibc above the floor
-        run: python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$BIN"
+        run: |
+          set -euo pipefail
+          for bin in "$BIN" "$CLIENT"; do python3 -I scripts/check_glibc.py "$GLIBC_FLOOR" "$bin"; done
       - name: Names no directory of the build
-        run: python3 -I scripts/check_build_paths.py "$BIN"
+        run: |
+          set -euo pipefail
+          for bin in "$BIN" "$CLIENT"; do python3 -I scripts/check_build_paths.py "$bin"; done
       - name: Holds the OpenSSL the lockfile names
         run: python3 -I scripts/check_bundled_openssl.py --binary "$BIN"
       - name: Package
@@ -157,6 +172,8 @@ jobs:
           cp "$BIN" LICENSE-MIT LICENSE-APACHE README.md "$stage/"
           "$stage/vcon-server" --version
           tar czf "dist/${stage}.tar.gz" "$stage"
+          "$CLIENT" --version
+          bash scripts/client-package.sh archive "$CLIENT" "$VERSION" "$TARGET" dist
       # The C library, at its own version, in the same container: its
       # archive goes the way of the server's.
       - name: Build and package libvcon
@@ -209,8 +226,8 @@ jobs:
           set -euo pipefail
           bin="$(bash scripts/reproducible-build.sh rebuild "$TARGET" "$RUNNER_TEMP/rebuild" | tail -1)"
           mkdir -p second
-          cp "$bin" second/vcon-server
-          sha256sum second/vcon-server
+          cp "$bin" "${bin%/*}/vcon-client" second/
+          sha256sum second/vcon-server second/vcon-client
           git clone --quiet . "$RUNNER_TEMP/libvcon"
           export CARGO_HOME="$RUNNER_TEMP/libvcon-cargo-home"
           bash "$RUNNER_TEMP/libvcon/scripts/libvcon.sh" tools
@@ -244,7 +261,7 @@ jobs:
         with:
           pattern: rebuild-*
           path: second
-      - name: Compare the binary of each archive with the second build
+      - name: Compare the binaries of each archive with the second build
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -255,58 +272,90 @@ jobs:
             echo "== ${target}: archive $(sha256sum "first/${stage}.tar.gz" | cut -d' ' -f1)"
             bash scripts/reproducible-build.sh compare \
               "first/${stage}/vcon-server" "second/rebuild-${target}/vcon-server"
+            client="vcon-client-${VERSION}-${target}"
+            tar xzf "first/${client}.tar.gz" -C first
+            bash scripts/reproducible-build.sh compare \
+              "first/${client}/vcon-client" "second/rebuild-${target}/vcon-client"
             library="$(basename first/libvcon-*-"${target}".tar.gz)"
             bash scripts/reproducible-build.sh compare \
               "first/${library}" "second/rebuild-${target}/${library}"
           done
+      # The job `attest` makes the packages that are released, and does not run
+      # on a pull request: here they are made and one is installed on each run.
+      - name: The client's Debian package installs and runs
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            bash scripts/client-package.sh deb "first/vcon-client-${VERSION}-${target}.tar.gz" packages
+          done
+          sudo dpkg -i packages/vcon-client_*_amd64.deb
+          [ "$(command -v vcon-client)" = /usr/bin/vcon-client ]
+          vcon-client --version
+          sudo dpkg -r vcon-client
 
   # Each binary as a user runs it, on each distribution at or above the
   # floor: --version, then a vCon stored, listed, read and deleted through
   # the curl client against a live server (scripts/run-clients.sh).
   smoke:
-    name: run on ${{ matrix.os }} (${{ matrix.target }})
+    name: run on each distribution (${{ matrix.target }})
     needs: [version, build]
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-        os: [debian-12, ubuntu-22.04, almalinux-9]
-        # Each distribution with what the curl client needs in it
-        # (.github/images/smoke-*.Dockerfile), so the job installs nothing.
         include:
-          - os: debian-12
-            image: ghcr.io/normb/vcon-server/ci-smoke-debian12@sha256:8d38f38b1e1b552ec0ee946304d14f0643c9715960caca806b873aa7ac3714b4
-          - os: ubuntu-22.04
-            image: ghcr.io/normb/vcon-server/ci-smoke-ubuntu2204@sha256:aa49126cd0b1007e3439caaeed76e829cdaab62c7c52d21e960f22ce6b7bbec8
-          - os: almalinux-9
-            image: ghcr.io/normb/vcon-server/ci-smoke-almalinux9@sha256:4c01d8c4e30f9c9f230b4c04350c2caa15d0b1c9f4a654b331b2041edf8f42f9
-    runs-on: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    container:
-      image: ${{ matrix.image }}
-      # The server locks all its memory before it reads a key.
-      options: --ulimit memlock=-1:-1
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      # For scripts/run-clients.sh; the job needs no .git.
+      # For scripts/run-clients.sh.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Name the C library
-        run: ldd --version | sed -n 1p
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-${{ matrix.target }}
           path: dist
-      - name: Run the binary
+      # One job an architecture, not one a distribution: each run takes about
+      # a minute, and six jobs waited in the queue for six runners. Each
+      # image holds what the curl client needs
+      # (.github/images/smoke-*.Dockerfile), so nothing is installed. Every
+      # distribution is tried, also after one failed.
+      - name: Run the binaries on each distribution
+        timeout-minutes: 20
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TARGET: ${{ matrix.target }}
+          DEBIAN_12: ghcr.io/normb/vcon-server/ci-smoke-debian12@sha256:8d38f38b1e1b552ec0ee946304d14f0643c9715960caca806b873aa7ac3714b4
+          UBUNTU_22_04: ghcr.io/normb/vcon-server/ci-smoke-ubuntu2204@sha256:aa49126cd0b1007e3439caaeed76e829cdaab62c7c52d21e960f22ce6b7bbec8
+          ALMALINUX_9: ghcr.io/normb/vcon-server/ci-smoke-almalinux9@sha256:4c01d8c4e30f9c9f230b4c04350c2caa15d0b1c9f4a654b331b2041edf8f42f9
         run: |
-          set -eu
-          tar xzf "dist/vcon-server-${VERSION}-${TARGET}.tar.gz" -C dist
-          bin="dist/vcon-server-${VERSION}-${TARGET}/vcon-server"
-          "$bin" --version
-          RUN_CLIENTS=curl bash scripts/run-clients.sh "$bin" -
+          set -euo pipefail
+          failed=()
+          for image in "$DEBIAN_12" "$UBUNTU_22_04" "$ALMALINUX_9"; do
+            echo "::group::$image"
+            # The server locks all its memory before it reads a key. The
+            # checkout is read-only there; the binaries are unpacked inside.
+            if ! { scripts/retry.sh docker pull --quiet "$image" \
+              && docker run --rm --ulimit memlock=-1:-1 --env VERSION --env TARGET \
+                --volume "$PWD:/src:ro" --workdir /src "$image" bash -euo pipefail -c '
+                  ldd --version | sed -n 1p
+                  out="$(mktemp -d)"
+                  tar xzf "dist/vcon-server-${VERSION}-${TARGET}.tar.gz" -C "$out"
+                  bin="$out/vcon-server-${VERSION}-${TARGET}/vcon-server"
+                  "$bin" --version
+                  RUN_CLIENTS=curl bash scripts/run-clients.sh "$bin" -
+                  tar xzf "dist/vcon-client-${VERSION}-${TARGET}.tar.gz" -C "$out"
+                  "$out/vcon-client-${VERSION}-${TARGET}/vcon-client" --version'; }; then
+              failed+=("$image")
+            fi
+            echo "::endgroup::"
+          done
+          [ "${#failed[@]}" -eq 0 ] || { printf '::error::failed on %s\n' "${failed[@]}"; exit 1; }
 
   attest:
     name: SBOM, checksums and attestations
@@ -344,13 +393,17 @@ jobs:
           tar xJf cyclonedx.tar.xz --strip-components=1 cargo-cyclonedx-x86_64-unknown-linux-gnu/cargo-cyclonedx
           ./cargo-cyclonedx cyclonedx --format json --spec-version 1.5 --override-filename sbom
           mv crates/vcon-server/sbom.json "dist/vcon-server-${VERSION}.cdx.json"
+          mv crates/vcon-client/sbom.json "dist/vcon-client-${VERSION}.cdx.json"
           mv crates/vcon-capi/sbom.json dist/libvcon.cdx.json
           rm -f cargo-cyclonedx cyclonedx.tar.xz crates/*/sbom.json
-      - name: Make libvcon's Debian packages of its archives
+      - name: Make the Debian packages of the archives
         run: |
           set -euo pipefail
           for archive in dist/libvcon-*.tar.gz; do
             bash scripts/libvcon.sh deb "$archive" dist
+          done
+          for archive in dist/vcon-client-*.tar.gz; do
+            bash scripts/client-package.sh deb "$archive" dist
           done
       - name: Write the checksums
         working-directory: dist
@@ -369,12 +422,19 @@ jobs:
         with:
           subject-path: dist/vcon-server-*.tar.gz
           sbom-path: dist/vcon-server-${{ env.VERSION }}.cdx.json
+      - name: Attest the client's SBOM to its archives and packages
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/vcon-client-*.tar.gz
+            dist/vcon-client_*.deb
+          sbom-path: dist/vcon-client-${{ env.VERSION }}.cdx.json
       - name: Attest libvcon's SBOM to its archives and packages
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: |
             dist/libvcon-*.tar.gz
-            dist/*.deb
+            dist/libvcon*.deb
           sbom-path: dist/libvcon.cdx.json
       # The attestations are checked here, against a real archive, the way a
       # user checks them; and a changed copy of it must not verify.
@@ -383,7 +443,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for archive in dist/*.tar.gz; do
+          for archive in dist/*.tar.gz dist/*.deb; do
             scripts/retry.sh gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
             scripts/retry.sh gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \

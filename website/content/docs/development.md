@@ -31,6 +31,7 @@ crates/
     ├── console/           the console's page, script and styles, built into the binary
     └── src/
         ├── main.rs        the command line, a thin front end
+        ├── command_line.rs  how a command line that does not parse is answered
         ├── cli_files.rs   which file a command reads, --config or --client, and the refusals
         ├── lib.rs         the program itself, which main.rs runs and the tests drive
         ├── commands.rs    the commands other than serve
@@ -321,23 +322,32 @@ plain `cc` for aarch64, so the binaries released are linked as before.
 
 ## Unsafe code under Miri and AddressSanitizer
 
-The `vcon` crate forbids unsafe code. Every `unsafe` in `vcon-server` is a
-call into C: the system's, or SQLCipher's. Every one in `vcon-capi` is in
+The compiler refuses unsafe code in `vcon`, `vcon-client`, `vcon-scale` and
+the Rust client, and in `vcon-server` wherever an `allow` with a reason does
+not stand beside it. What there is in `vcon-server` is for a call into C: the
+system's, SQLCipher's or OpenSSL's. The other system calls go through the
+crate rustix. The
+[security page](@/docs/security.md#unsafe-code) lists each file with the
+number of its places and why they stay, and `tests/unsafe_census.rs` compares
+that table, and a list of its own for tests, with the tree: to add one, change
+the number there and say why. Every one in `vcon-capi` is in
 `border.rs`, which reads and writes the pointers of a C program, and in the
 functions that hand them to it; [libvcon](#libvcon-the-c-library) says how it
 is tested.
 [`sanitizers.yml`](https://github.com/NormB/vcon-server/blob/main/.github/workflows/sanitizers.yml)
-runs that code two ways, when a push to `main` changes `crates/` and each
-Thursday; a pull request that changes `crates/` runs AddressSanitizer
-alone. It is not a required check, since a workflow filtered by path
-cannot be one.
+runs that code two ways: every night, by hand, and on a pull
+request that changes one of those files, a module Miri runs, the C library
+or a `Cargo` file. It is not a required check, since a workflow filtered by
+path cannot be one; a red night stops the next release tag ([What runs
+when](#what-runs-when)).
 
 [Miri](https://github.com/rust-lang/miri) interprets the Rust and checks
 every pointer, borrow and read of memory. It runs no C, and it knows only
 some of the system's calls. It runs the tests of the three modules whose
-unsafe code it can run:
+calls it can run. The last two have had no unsafe code of their own since
+0.7.2; Miri runs rustix's under them:
 
-| Module | Unsafe code | Under Miri |
+| Module | Calls | Under Miri |
 | --- | --- | --- |
 | `envelope/locked.rs` | The page a key lives in: `mmap`, `mlock`, `madvise`, `munmap`, and the reads and writes of the page. | Every test but the one of a real page: Miri does not support `madvise` with `MADV_DONTDUMP`, so the others run the same code on pages placed on the heap. |
 | `datadir.rs` | `flock` on the data directory's lock file, and since 0.6.1 `kill` (SIGTERM) in `vcon-server stop`. | Every test but the one that stops a real server (Miri cannot start another program, here `python3`), so `kill` is not run under Miri. |
@@ -346,20 +356,18 @@ unsafe code it can run:
 The last two read real files, so Miri's isolation from the system is off
 for them (`-Zmiri-disable-isolation`) and only for them.
 
-Miri cannot run the rest. Each was tried on the pinned nightly, on
-2026-12-14, with a test of the one call:
+Miri does not run the rest. Each but `mlockall` and the calls of OpenSSL was
+tried on the pinned nightly, on 2026-12-14, with a test of the one call:
 
 | Unsafe code | In | Why Miri does not run it |
 | --- | --- | --- |
-| `mlockall`, `setrlimit` | `envelope.rs` | Miri does not know the call: "can't call foreign function". |
-| `prctl(PR_SET_DUMPABLE)` | `envelope.rs` | "Miri does not support `prctl` syscall with op=4". |
 | `mallopt` | `runtime.rs` | Miri does not know the call. |
-| `renameat2` | `fs.rs` | Miri does not know the call. The module's one test of the real filesystem also syncs a directory, which Miri refuses. |
 | `faccessat` | `catalog.rs` | Miri does not know the call. |
-| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
-| `gethostname` | `backend/postgres/lease.rs`, `inventory.rs` | Miri runs the call, but the first file is built only with the `postgres` feature, which the job does not build, and its one caller first draws random bytes from AWS-LC, which is C; the second is called as a server with the inventory on starts, which opens SQLCipher catalogs. |
-| `statvfs` | `fs.rs` | Miri does not know the call. |
-| `OPENSSL_init_crypto` | `catalog.rs` | OpenSSL is C. |
+| `mlockall` | `envelope.rs` | It takes flags and no pointer, so there is nothing for Miri to check. It goes through the C library, not rustix: AddressSanitizer replaces that call, and a raw one would lock its shadow memory. `tests/unsafe_census.rs` refuses rustix's. |
+| `sqlite3_config`, `sqlite3_initialize`, `sqlite3_key_v2`, `sqlite3_next_stmt`, `sqlite3_sql`, `sqlite3_stmt_status` | `catalog.rs` | SQLCipher is C. |
+| `gethostname` | `runtime.rs` | Miri runs the call, but it is built only with the `postgres` or `fleet` feature, which the job does not build. Its callers first draw random bytes from AWS-LC, which is C, or open SQLCipher catalogs. |
+| `OPENSSL_init_crypto`, `OpenSSL_version` | `crypto.rs` | OpenSSL is C. |
+| ML-KEM and the nonce of AES-GCM | `crypto/openssl.rs` | OpenSSL is C, and the job does not build the `openssl` feature. |
 
 AddressSanitizer covers what Miri cannot: the crate's tests, the
 library's and the binary's, run against a standard library built with the
@@ -383,7 +391,8 @@ MIRIFLAGS=-Zmiri-disable-isolation \
 [`libvcon`](@/docs/libvcon.md) is the crate `crates/vcon-capi`.
 `scripts/libvcon.sh` builds it with [cargo-c](https://github.com/lu-zero/cargo-c)
 and tests it. The job `libvcon, the C library` of `ci.yml` runs it on every
-pull request, and `sanitizers.yml` runs Miri and AddressSanitizer on it.
+pull request, and `sanitizers.yml` runs Miri and AddressSanitizer on it, on
+a pull request that changes the crate and every night.
 
 **Purpose:** a C program can load the library, call it in any way, fork, and
 go on.
@@ -619,10 +628,10 @@ proof with no plant fails the check.
 | A union also holds `write`. | `access.rs` | `union_and_subset_add_no_scope` |
 | Opening takes one byte more of the output than the blob holds. | `envelope.rs` | `opening_stays_inside_the_blob_and_the_output`, `the_buffer_open_makes_always_fits` |
 
-`.github/workflows/kani.yml` runs both commands when a push to `main`
-changes `crates/`, a `Cargo` file, the script or its plants, each
-Saturday, and by hand, not on a pull request: one job for `prove`, and one `plant`
-job for each package. It is not a required check, since a workflow
+`.github/workflows/kani.yml` runs both commands every night, by hand, and
+on a pull request that changes the code under proof, the script or
+its plants ([What runs when](#what-runs-when)): one job for `prove`, and one
+`plant` job for each package. It is not a required check, since a workflow
 filtered by path cannot be one. `scripts/test-kani.sh`, which the commit
 hook and CI's scan job run, tests the script with a stand-in for Kani and
 holds each plant to one line of the source.
@@ -917,9 +926,9 @@ scenarios have not passed on the pushed commit. A push to any other branch
 names the scenarios it needs (`docs scenarios: <names>: not required before
 a push to refs/heads/<branch>; CI runs them on <commit> ...`) and passes:
 a pull request runs the few scenarios of `PULL_REQUEST_SCENARIOS`, which
-"CI success" needs, and CI full (`ci-full.yml`) runs every scenario on a
-release pull request and on `main` (see [CI's three
-tiers](#ci-s-three-tiers)). Until the gate audit of 2026-12-02 every
+"CI success" needs. A release pull request runs every scenario, and so does
+CI full (`ci-full.yml`) at night; on `main` it runs those the pull request
+did not (see [What runs when](#what-runs-when)). Until the gate audit of 2026-12-02 every
 branch push needed them too, a repeat of those jobs that took 1086 seconds
 (median) and waited 398 seconds for the build slot. A landing of a head CI
 ran green needs no local run (CI's job on the tip counts, below). To run
@@ -987,8 +996,9 @@ A push needs:
   does not. The package check (`scripts/check_package.py`) still reads
   every readme;
 - every scenario when the push changes the runner: `scripts/docs_test.py`
-  or one of the files it reads: its pinned downloads and the script that
-  fetches them. A new CI image digest changes `scripts/docs_test.py`.
+  or one of the files it reads: its pinned downloads, the script that
+  fetches them and the one that pulls its images. A new CI image digest
+  changes `scripts/docs_test.py`.
 
 The run builds the server from the checkout with cargo, once for the
 default features and once more for each feature set a scenario names, so
@@ -1380,9 +1390,10 @@ right:
   `DOCS_TEST_PINNED` names the directory the mirror keeps the files in; CI
   restores it from the actions cache and saves it on `main`.
 - Each image a scenario runs in, and each image a page builds `FROM`, is
-  pinned by digest in `IMAGES` in `scripts/docs_test.py` and pulled with
-  retries; an image a page builds from is then tagged with the name the page
-  uses.
+  pinned by digest in `IMAGES` in `scripts/docs_test.py` and pulled by
+  `scripts/pull-image.sh` (see [images of other
+  owners](#images-of-other-owners)); an image a page builds from is then
+  tagged with the name the page uses.
 - In a container with apt, the runner sets `Acquire::Retries "3"` and
   `Acquire::http::Timeout "10"` before the first page, so apt retries each
   download and gives up one that stalls.
@@ -1425,13 +1436,14 @@ it as `out/systemd.txt`.
 ## Continuous integration
 
 Every pull request runs `.github/workflows/ci.yml`, and
-`.github/workflows/ci-full.yml` runs it whole on every push to `main` (see
-[CI's three tiers](#ci-s-three-tiers)): format and clippy as the commit
+`.github/workflows/ci-full.yml` runs it whole every night and, on a push to
+`main`, what the pull request did not pass on the same tree (see [What runs
+when](#what-runs-when)): format and clippy as the commit
 hook runs them, and the tests, which the commit hook leaves to this job:
 the workspace, the doc tests and the fuzz package, and in tier 2 the
-server with the `postgres` feature (on a push to `main` it keeps the test
-output and the coverage summary for the deploy, and fails if the test
-output cannot be counted); the console's
+server with the `postgres` feature (each run keeps the test output and the
+coverage summary for the deploy, and fails if the test output cannot be
+counted); the console's
 browser tests; the package check; the scan for AI attribution and personal
 data over every tracked file; the `.bestpractices.json` link check; `scripts/check-site.sh`;
 and `scripts/icons.py --check`. A coverage job runs the same tests under
@@ -1449,17 +1461,96 @@ runs it for 60 seconds, then `scripts/fuzz.sh plant` for it; the targets are
 read from `fuzz/Cargo.toml`, so a new one joins with no list to edit. A
 crash input is kept as a workflow artifact for 7 days.
 `.github/workflows/kani.yml` runs the [proofs](#proofs) and their planted
-faults when a push to `main` changes `crates/`, and each Saturday.
+faults.
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) builds the same
-targets in its own image (`.clusterfuzzlite/`) and runs them when a pull
-request or a push to `main` changes `crates/` or `fuzz/` (five and ten
-minutes), and for an hour in all each Monday
-(`.github/workflows/clusterfuzzlite.yml`). Each action and
+targets in its own image (`.clusterfuzzlite/`) and runs them for an hour in
+all every night, and for five minutes on a pull request that changes a
+module they call (`.github/workflows/clusterfuzzlite.yml`). Each action and
 each downloaded tool is pinned by commit or by sha256; for actions, the scan
 job and the commit hook check it (see
 [adding a GitHub Action](#adding-a-github-action)), and for release assets,
 `scripts/check_workflow_downloads.py` (see
 [pinned tool downloads](#pinned-tool-downloads)).
+
+### What runs when
+
+**Purpose:** each change is checked once, on the tree that lands, and the
+slow checks run where they do not hold a change up. Nothing is left out.
+
+| Workflow | Pull request | Push to `main` | Schedule (UTC) |
+|---|---|---|---|
+| CI (`ci.yml`) | tiers 1 and 2; all three on a release branch | as CI full | |
+| CI full (`ci-full.yml`) | | the tiers the pull request did not pass on the same tree, and always the messages of the commits pushed | every night, all of it |
+| CodeQL | yes | when no pull request proved the tree | every night |
+| OSV-Scanner | yes | yes | Wednesdays |
+| DCO, Contract | yes | | |
+| Sanitizers (Miri, AddressSanitizer) | when it changes unsafe code, `libvcon` or a `Cargo` file | | every night |
+| Kani proofs | when it changes the code under proof | | every night |
+| ClusterFuzzLite | when it changes a module a fuzz target calls | | every night |
+| Mutation testing | | | Sundays |
+| Branch coverage, reproducible build, upgrade matrix | branch coverage and the matrix, when their own files change | | weekly |
+| OpenSSF Scorecard | | yes | Mondays |
+| CI images | when an image changes | when an image changes | |
+| Website (`pages.yml`) | | after CI full passed | |
+| Release (`release.yml`) | when it changes the build; nothing is published | | a tag |
+
+Every scheduled workflow also runs by hand:
+`gh workflow run <file> --ref main`.
+
+**When a push to `main` is proven.** The first job of CI full and of CodeQL
+runs `scripts/proven_tree.py round`. The checks of a pull request count for
+the push when GitHub's answers show all of this:
+
+- the push is the merge or the squash of one pull request into `main`, from
+  a branch of this repository, and nothing else;
+- the commit's git tree is the tree of the pull request's head, by its id;
+- the head held the commit `main` was at, and the pull request never had
+  another base, so its checks ran on that very tree;
+- each check the ruleset requires passed on the head, and no other job of
+  GitHub Actions there is red or unfinished, but for the advisory
+  `Contract`;
+- `CI extended success` passed there, which proves tiers 1 and 2. When `CI
+  full success` passed too, all three tiers are proven.
+
+Anything else proves nothing, and everything runs: a direct push, another
+tree, a missing, skipped or red check, an answer that cannot be read.
+A squash has a message no pull request checked, so CI full's first job
+checks the messages of every push.
+
+CI full's last job says in its name what happened, and
+`scripts/ci_success.py round` fails it when the name and the results
+differ:
+
+| Name of the check | Meaning |
+|---|---|
+| `CI full success` | every tier ran on this commit |
+| `CI full success, tiers 1 and 2 proven by PR #N, head <sha>` | tier 3 ran on this commit; the others passed in the pull request |
+| `CI full proven by PR #N, head <sha>` | every tier passed in the pull request |
+
+To see why a push was not proven, read the step "Has the pull request passed
+these checks on this tree" of the run, or ask again:
+
+```sh
+SHA=$(git rev-parse origin/main)
+python3 -I scripts/proven_tree.py round NormB/vcon-server "$SHA" --before "$(git rev-parse "$SHA^")"
+```
+
+To run everything on a proven commit all the same, run CI full by hand:
+`gh workflow run ci-full.yml --ref main`.
+
+**When a night is red.** The run's last job opens the issue "Nightly
+<workflow> failed", or comments on the one still open
+(`scripts/night_issue.py`); a night that its time limit canceled counts as
+failed. For Sanitizers, Kani and ClusterFuzzLite,
+`scripts/ci_full_gate.py nights` then refuses a release tag. It refuses one
+too while the newest run on the tagged tree, on `main` or on the head of the
+merged pull request, is red or still running. Fix the cause, then run the
+workflow on `main`. A later green run on a pull request's head whose tree is
+the tagged one clears a red night as well, but for ClusterFuzzLite, which
+fuzzes a pull request for five minutes only.
+`scripts/test_heavy_checks.py` holds the paths that start these workflows on
+a pull request to the source: a file that gains `unsafe`, a proof or a fuzz
+target must be on the list.
 
 ### CI's three tiers
 
@@ -1473,7 +1564,7 @@ Each job of `ci.yml` is in one tier, by its job-level condition
 |---|---|---|---|
 | 1 | every pull request | `CI success`, required | fmt, clippy, tests; the client examples; the perf gate; the scan; commit messages; cargo-deny; the website (two parts); the logo files; the console; the CI images; the Lean model; the JOSE cross-check; the how-to runner and the scenarios `foreground`, `foreground-fedora` and `systemd` |
 | 2 | a pull request from a branch of this repository, never a fork's | `CI extended success`, not required | the `postgres` feature's tests and the package check, and the git hooks, on aarch64; coverage, RustFS, the PostgreSQL catalog (18), the key backends (OpenBao and Vault transit), and the server on the system's OpenSSL (Debian 13) |
-| 3 | `ci-full.yml`: every push to `main`, each night at 02:07 UTC, by hand, and a release pull request (head branch `release/...` or `release-...`) | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
+| 3 | a release pull request (head branch `release/...` or `release-...` of this repository), and `ci-full.yml`: each night at 02:07 UTC, by hand, and each push to `main` that no release pull request proved | `CI full success` | every job of tiers 1 and 2, every how-to scenario, the fuzz targets, MinIO, the scale harness and the API schema fuzz |
 
 Which job went where follows what each caught in the 20 pull requests
 before 2026-12-17: a job that caught a defect no other job caught stayed
@@ -1481,18 +1572,21 @@ in tier 1, and a job that never failed, or failed only beside a tier-1 job,
 moved out. The three scenarios of tier 1 caught #435's defect; the other
 scenarios never failed alone.
 
-A release tag is built only from a commit on which `CI full success`
-passed: `release.yml`'s version job runs `scripts/ci_full_gate.py wait`,
-which waits up to two hours for the check of the GitHub Actions app on the
-tagged commit and refuses the tag when it failed or did not come. When the
-tagged commit is `main`'s tip and has no run, run it by hand:
-`gh workflow run ci-full.yml --ref main`. A nightly run that fails opens
-the issue "Nightly CI full failed", or comments on the one still open.
-`pages.yml` deploys from CI full's run of the commit it deploys.
+A release tag is built only from a commit whose tree passed all three
+tiers: `release.yml`'s version job runs `scripts/ci_full_gate.py wait`,
+which waits up to two hours for CI full's check of the GitHub Actions app on
+the tagged commit and refuses the tag when it failed or did not come. When
+the check's name says that a pull request proved the commit, the job makes
+that proof again. When the tagged commit is `main`'s tip and has no run, run
+it by hand: `gh workflow run ci-full.yml --ref main`. `pages.yml` deploys
+from CI full's run of the commit it deploys, and takes the home page's
+numbers from the run that tested its tree
+(`scripts/proven_tree.py artifacts`).
 
 `.github/workflows/codeql.yml` runs one Analyze job per language
 (`actions`, `javascript-typescript`, `rust`) on every pull request, every
-push to `main` and each Tuesday, and uploads the results to code scanning.
+night, and a push to `main` that no pull request proved ([What runs
+when](#what-runs-when)), and uploads the results to code scanning.
 The analyze action waits about 2.5 minutes for code scanning to process
 them and passes when that wait ends. So each job ends with
 `scripts/codeql_pr_gate.py check`. It fails the job when code scanning
@@ -1543,6 +1637,36 @@ Each `apt-get update` and `install` left in a workflow runs under
 `timeout`, and each workflow step that installs packages over the network
 (`apt-get`, `pip`, `npm`, Playwright) has a `timeout-minutes` of its own;
 `scripts/check_workflow_downloads.py` fails one without.
+
+### Images of other owners
+
+A public registry limits how much one address may pull, and GitHub's
+runners share their addresses. So each image CI takes from another owner
+(PostgreSQL, RustFS, OpenBao, Vault, Rust, and the distributions the CI
+images are built on) has more than one source. `scripts/image-sources.txt`
+names them for each repository, and `scripts/pull-image.sh` asks one after
+the other for the pinned digest, then all of them again after a wait. It
+prints the reference to run the image by:
+
+```sh
+image="$(scripts/pull-image.sh "$IMAGE")"
+```
+
+A job's `container:` and `services:` images are pulled by the runner before
+the first step, from one registry. So a job starts an image of another
+owner in a step, and `scripts/test_pull_image.py` refuses one named under
+those two keys, or pinned with fewer than two registries in the table.
+
+To bump a pin, ask each source in the image's row for the new digest before
+the commit; a source that does not have it cannot stand in for another:
+
+```sh
+docker buildx imagetools inspect "<source>@sha256:<digest>"
+```
+
+Two kinds of image have one source: the CI images, which only `ghcr.io`
+has, and the images that the ClusterFuzzLite, OSV-Scanner and Scorecard
+actions name in their own code, with ClusterFuzzLite's base image.
 
 ### The GitHub API budget
 
@@ -1611,7 +1735,7 @@ diff-informed and reported changed lines only.
   new CodeQL version finds in code the pull request did not change.
 - `scripts/codeql_pin.py check` holds the workflow to that shape (the
   commit hook and CI run it through `scripts/test_codeql_pin.py`).
-- The scheduled run, after its analysis, runs `scripts/codeql_pin.py
+- Tuesday's scheduled run, after its analysis, runs `scripts/codeql_pin.py
   behind`: it fails while `github/codeql-action` has released a newer
   `codeql-bundle-vX.Y.Z` and prints the values to pin.
 - The Rust analysis runs the repository's own copy of
@@ -1638,7 +1762,7 @@ move to a new version:
 
 Verify: the test passes; each Analyze job's "Initialize CodeQL" log says
 `Using CodeQL CLI from local path`, and the job's SARIF names the new
-version; the scheduled run's last step says `CodeQL X.Y.Z is the newest
+version; the last step of Tuesday's scheduled run says `CodeQL X.Y.Z is the newest
 bundle released`.
 
 Troubleshoot: `pinned-download` exit `3` means the bytes do not match the
@@ -2076,12 +2200,13 @@ Findings and what to do:
 
 ### A release compares its binaries with a second build
 
-`release.yml` builds each target twice. The job `build` makes the binary
-that goes into the archive. The job `rebuild` runs
+`release.yml` builds each target twice: the server, and `vcon-client` in a
+command of its own. The job `build` makes the binaries that go into the archives.
+The job `rebuild` runs
 `scripts/reproducible-build.sh rebuild <target> <directory>`, which clones
 the same commit into another directory and builds it there with a
 `CARGO_HOME` of its own, in the same container. The job `reproduced` takes
-the binary out of each archive and compares it with the second build:
+the binaries out of the archives and compares each with the second build:
 `scripts/reproducible-build.sh compare <file> <file>` prints
 `identical: <sha256>` and the path, or `NOT reproducible`, both digests and
 the first bytes that differ, and then ends with exit code 1. The jobs that
@@ -2089,7 +2214,12 @@ attest, release and publish wait for `reproduced`, so a release whose two
 builds differ publishes nothing. The comparison runs for a tag, for a pull
 request that changes what the build reads, and for a run by hand.
 
-What a run proves is in its log: one `identical:` line for each target,
+From 0.7.2 `scripts/client-package.sh` packs the client: `archive` makes its
+archive from the release build, and `deb` the Debian package of that archive.
+`reproduced` installs the package on each run, and `attest` makes the ones that
+are released, with their checksums, attestations and SBOM.
+
+What a run proves is in its log: an `identical:` line for each binary and target,
 with the digest of the binary in that run's archive. Release 0.4.6 was
 made before this job existed. Its `x86_64-unknown-linux-gnu` binary was
 compared afterward by a run of `reproducible.yml` on the tag (the two
@@ -2192,7 +2322,7 @@ publish job gives its output to `gh release create --notes-file`. Before
 a tag, see the text a release will have:
 
 ```sh
-python3 -I scripts/release_notes.py 0.7.1 --repo NormB/vcon-server
+python3 -I scripts/release_notes.py 0.7.2 --repo NormB/vcon-server
 ```
 
 `scripts/test_release_notes.py` tests the script, and that the workflow
@@ -2410,14 +2540,16 @@ gh release download v<version> --repo NormB/vcon-server -p SHA256SUMS.txt -O -
 
 Publish a release's scale run in the same pull request: the artifact goes
 after 90 days, and a test (crates/vcon-scale/tests/page.rs) asks for the
-run of each release from 0.6.0 on. Take the `scale-t0` artifact of the
-"CI full" run on the release's commit, change its label and nothing else,
-and add the row the test prints and the file's entry to
+run of each release from 0.6.0 on. Take the `scale-t0` artifact of the run
+that tested the release's tree: CI's run of the release pull request (after
+a direct push, the "CI full" run of the commit). Change its label and
+nothing else, and add the row the test prints and the file's entry to
 [scale numbers](@/docs/scale.md#results):
 
 ```sh
 COMMIT=$(git rev-parse "v<version>^{commit}")
-RUN=$(gh run list --workflow ci-full.yml --event push --commit "$COMMIT" --json databaseId --jq '.[0].databaseId')
+HEAD=$(gh api "repos/NormB/vcon-server/commits/$COMMIT/pulls" --jq '.[0].head.sha')
+RUN=$(gh run list --workflow ci.yml --event pull_request --status success --commit "$HEAD" --json databaseId --jq '.[0].databaseId')
 gh run download "$RUN" -n scale-t0
 sed 's/"t0-github-ubuntu-24.04"/"release-<version>-100k-github-ubuntu-24.04"/' scale-t0.json \
   > website/static/scale/release-<version>-100k-github-ubuntu-24.04.json

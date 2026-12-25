@@ -19,6 +19,7 @@
     "vcon-server export parquet",
     "vcon-server fleet",
     "vcon-server fleet inventory",
+    "vcon-server jwk",
     "vcon-server key",
     "vcon-server key create",
     "vcon-server key list",
@@ -67,5 +68,5 @@
     "vcon_purges_total",
     "vcon_tenant_key_wraps"
   ],
-  "version": "0.7.1"
+  "version": "0.7.2"
 }

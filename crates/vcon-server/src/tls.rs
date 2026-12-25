@@ -776,7 +776,7 @@ fn algorithm_name(id: &[u8]) -> &'static str {
 /// One DER TLV at the start of `input`: its tag, its contents, and what
 /// follows it. None for input that is not DER (a definite length of at
 /// most four bytes, inside `input`).
-fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+pub(crate) fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let (&tag, rest) = input.split_first()?;
     let (&first, rest) = rest.split_first()?;
     let (len, rest) = if first < 0x80 {
@@ -817,6 +817,29 @@ fn spki_algorithm(spki: &[u8]) -> Option<&[u8]> {
 /// (`subjectPublicKeyInfo.algorithm`), each as its AlgorithmIdentifier's
 /// contents. None for a certificate that cannot be read so far.
 fn certificate_algorithms(cert: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (signed, key) = certificate_parts(cert)?;
+    Some((signed, spki_algorithm(key)?))
+}
+
+/// The public key of `key`, a SubjectPublicKeyInfo in DER (RFC 5280), where the
+/// library can tell it.
+pub(crate) fn private_key_spki(
+    key: PrivateKeyDer<'static>,
+) -> Result<Option<Vec<u8>>, rustls::Error> {
+    let key = provider().key_provider.load_private_key(key)?;
+    Ok(key.public_key().map(|spki| spki.as_ref().to_vec()))
+}
+
+/// The SubjectPublicKeyInfo of an X.509 certificate in DER (RFC 5280), with
+/// what follows it in the certificate. None for a certificate that cannot
+/// be read so far.
+pub(crate) fn certificate_spki(cert: &[u8]) -> Option<&[u8]> {
+    certificate_parts(cert).map(|(_, key)| key)
+}
+
+/// The contents of a certificate's `signatureAlgorithm`, and its
+/// `tbsCertificate` from `subjectPublicKeyInfo` on.
+fn certificate_parts(cert: &[u8]) -> Option<(&[u8], &[u8])> {
     const SEQUENCE: u8 = 0x30;
     const VERSION: u8 = 0xa0;
     let (SEQUENCE, cert, _) = der_tlv(cert)? else {
@@ -840,8 +863,7 @@ fn certificate_algorithms(cert: &[u8]) -> Option<(&[u8], &[u8])> {
     let (SEQUENCE, _, _) = der_tlv(rest)? else {
         return None;
     };
-    let key = spki_algorithm(rest)?;
-    Some((signed, key))
+    Some((signed, rest))
 }
 
 /// Whether a signing key is ML-DSA-87, by its public key's algorithm.

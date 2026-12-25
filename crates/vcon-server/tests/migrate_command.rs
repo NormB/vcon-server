@@ -167,7 +167,7 @@ fn migrate_without_a_configuration_argument_exits_2() {
 #[test]
 fn migrate_with_another_argument_exits_2() {
     let said = usage_error(&["migrate", "--config", "a.toml", "now"]);
-    assert!(said.contains("now"), "names the argument: {said}");
+    assert!(said.contains("unexpected argument"), "says why: {said}");
 }
 
 #[test]

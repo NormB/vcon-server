@@ -2,19 +2,21 @@ name: CI
 
 # The checks the commit hook runs, run again on GitHub for every pull
 # request, so a change that skipped the hook is still caught. Three tiers
-# (website/content/docs/development.md, "CI's three tiers"):
+# (website/content/docs/development.md, "CI's three tiers"), each a
+# job-level condition of scripts/ci_success.py:
 #
-# - Tier 1, every pull request: the jobs with no condition of their own.
-#   `CI success` needs each of them and is the one check of this workflow
-#   the ruleset requires.
-# - Tier 2, a pull request from a branch of this repository: the jobs whose
-#   condition is TIER2 of scripts/ci_success.py. `CI extended success`
-#   needs each of them and is not required.
-# - Tier 3, only when ci-full.yml calls this workflow with `full` (a push
-#   to main, the nightly run, a run by hand, a release pull request): the
-#   jobs whose condition is `inputs.full`, and every how-to scenario
-#   instead of the pull request's few. `CI full success` (ci-full.yml)
-#   needs the whole call, and a release tag needs it green on its commit.
+# - Tier 1, every pull request: TIER1, or no condition. `CI success` needs
+#   each of them and is the one check of this workflow the ruleset requires.
+# - Tier 2, a pull request from a branch of this repository: TIER2.
+#   `CI extended success` needs each of them and is not required.
+# - Tier 3, a release pull request, and ci-full.yml's call of this workflow
+#   with `full` (a push to main whose tree no pull request proved, the
+#   nightly run, a run by hand): TIER3, and every how-to scenario instead
+#   of the pull request's few. `CI full success` needs all three tiers.
+#
+# ci-full.yml calls it with `tiers_proven` when the pull request proved
+# tiers 1 and 2: their jobs are then skipped, but for the two that make the
+# how-to scenarios, which run those the pull request did not.
 #
 # scripts/ci_success.py check holds every job to one tier.
 on:
@@ -23,6 +25,10 @@ on:
     inputs:
       full:
         description: Run every tier, and every how-to scenario.
+        type: boolean
+        default: false
+      tiers_proven:
+        description: Leave out tiers 1 and 2, which the pull request passed on this tree.
         type: boolean
         default: false
     secrets:
@@ -46,6 +52,7 @@ env:
 jobs:
   rust:
     name: fmt, clippy, tests
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
@@ -99,14 +106,14 @@ jobs:
       - name: Count the tests
         # The rule pages.yml publishes by; a run it cannot count fails here.
         run: python3 -I scripts/published_metrics.py --tests test-output.txt
-      # pages.yml reads this artifact from CI's run of the commit it deploys.
+      # pages.yml reads this artifact from the run that tested the tree it
+      # deploys, which can be a pull request's (scripts/proven_tree.py).
       - name: Keep the test output
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suite-output
           path: test-output.txt
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: error
 
   # Tier 2: the two steps the rust job had that never caught a defect of
@@ -114,7 +121,7 @@ jobs:
   # GitHub's aarch64 runners.
   rust-extended:
     name: postgres feature tests, packages
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04-arm
     steps:
@@ -160,25 +167,17 @@ jobs:
     # export's tests (to a bucket, and read back with DuckDB), the pack
     # files' tests (read back with DuckDB) and `serve`
     # with its objects in a bucket, against a real S3-compatible service:
-    # RustFS 1.0.4, pinned by the digest of its multi-platform index, as a
-    # service container that only this job reaches. Each test makes a
-    # bucket of its own. The tests fail, never skip, when the service is
-    # not there.
+    # RustFS 1.0.4, pinned by the digest of its multi-platform index, in a
+    # container that only this job reaches. Each test makes a bucket of its
+    # own. The tests fail, never skip, when the service is not there.
     name: storage backends (RustFS)
-    # Tier 2. GitHub-hosted: the DuckDB CLI it pins is x86_64, and the
-    # service container's port 9000 is taken on the self-hosted host.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Tier 2. GitHub-hosted: the DuckDB CLI it pins is x86_64, and RustFS's
+    # port 9000 is taken on the self-hosted host.
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
-    services:
-      rustfs:
-        image: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
-        env:
-          RUSTFS_ACCESS_KEY: vcontest
-          RUSTFS_SECRET_KEY: vcon-ci-only-secret
-        ports:
-          - 127.0.0.1:9000:9000
     env:
+      RUSTFS_IMAGE: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
       VCON_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       VCON_TEST_S3_ACCESS_KEY: vcontest
       VCON_TEST_S3_SECRET_KEY: vcon-ci-only-secret
@@ -216,10 +215,17 @@ jobs:
           mkdir -p .duckdb
           unzip -q "$ARCHIVE" -d .duckdb
           "$VCON_TEST_DUCKDB" --version
-      - name: Wait for RustFS
-        # A store listens before it can serve: the script waits for a
-        # signed request to answer 200.
-        run: scripts/wait-for-s3.sh RustFS
+      - name: Start RustFS
+        # In a step, not as a service container, which the runner pulls from
+        # one registry only (scripts/pull-image.sh). A store listens before
+        # it can serve: wait-for-s3.sh waits for a signed request to answer
+        # 200.
+        run: |
+          set -euo pipefail
+          image="$(scripts/pull-image.sh "$RUSTFS_IMAGE")"
+          docker run -d --name rustfs -p 127.0.0.1:9000:9000 \
+            -e RUSTFS_ACCESS_KEY="$VCON_TEST_S3_ACCESS_KEY" -e RUSTFS_SECRET_KEY="$VCON_TEST_S3_SECRET_KEY" "$image"
+          scripts/wait-for-s3.sh RustFS
       - name: Clippy with the backend tests, and without the default features (S3, the terminal UI)
         # The rows of the group in .github/clippy-feature-sets.txt, which
         # the commit hook lints too.
@@ -237,6 +243,9 @@ jobs:
           scripts/nextest.sh run -p vcon-server --locked --features backend-tests --no-fail-fast --lib "store::packed::"
           scripts/nextest.sh run -p vcon-server --locked --features backend-tests --no-fail-fast --lib "commands::"
           scripts/nextest.sh run -p vcon-server --locked --features backend-tests --no-fail-fast --test serve "s3::"
+      - name: RustFS's log
+        if: failure()
+        run: docker logs --tail 200 rustfs || true
 
   backends-minio:
     # The same tests as `backends`, against MinIO. MinIO's community
@@ -248,7 +257,7 @@ jobs:
     # backend::s3::remote::a_claim_object_is_never_written_over.
     name: storage backends (MinIO)
     # Tier 3: the same tests as `backends`, which has never failed alone.
-    if: inputs.full
+    if: inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
@@ -346,14 +355,14 @@ jobs:
     # hot standby of it and a server with ssl off, with `docker run`, not as
     # service containers: a service container starts before the job's first
     # step, so it could not load the certificates the script makes. RustFS
-    # is a service container, as in `backends`, since a PostgreSQL catalog
-    # needs its objects in a bucket. The tests fail, never skip, when a
-    # server is not there.
+    # runs beside them, as in `backends`, since a PostgreSQL catalog needs
+    # its objects in a bucket. The tests fail, never skip, when a server is
+    # not there.
     #
-    # Tier 2, GitHub-hosted (the RustFS service's port is taken on the
-    # self-hosted host).
+    # Tier 2, GitHub-hosted (RustFS's port is taken on the self-hosted
+    # host).
     name: catalog backends (PostgreSQL ${{ matrix.postgres.major }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     strategy:
@@ -362,15 +371,8 @@ jobs:
         postgres:
           - major: '18'
             image: postgres@sha256:898c60cb390d1085bc97bdd6a1ae968757421df394b071848b52b1c09c89d6a5 # 18.6-alpine
-    services:
-      rustfs:
-        image: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
-        env:
-          RUSTFS_ACCESS_KEY: vcontest
-          RUSTFS_SECRET_KEY: vcon-ci-only-secret
-        ports:
-          - 127.0.0.1:9000:9000
     env:
+      RUSTFS_IMAGE: ghcr.io/rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2 # 1.0.4
       VCON_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       VCON_TEST_S3_ACCESS_KEY: vcontest
       VCON_TEST_S3_SECRET_KEY: vcon-ci-only-secret
@@ -386,10 +388,14 @@ jobs:
         # .config/nextest.toml; scripts/nextest.sh pins it by SHA-256, and
         # the action fetches it through the one pinned-download rule.
         uses: ./.github/actions/nextest
-      - name: Wait for RustFS
-        # A store listens before it can serve: the script waits for a
-        # signed request to answer 200.
-        run: scripts/wait-for-s3.sh RustFS
+      - name: Start RustFS
+        # As in `backends`.
+        run: |
+          set -euo pipefail
+          image="$(scripts/pull-image.sh "$RUSTFS_IMAGE")"
+          docker run -d --name rustfs -p 127.0.0.1:9000:9000 \
+            -e RUSTFS_ACCESS_KEY="$VCON_TEST_S3_ACCESS_KEY" -e RUSTFS_SECRET_KEY="$VCON_TEST_S3_SECRET_KEY" "$image"
+          scripts/wait-for-s3.sh RustFS
       - name: Start PostgreSQL ${{ matrix.postgres.major }}
         # The script records each container and the network it makes, for
         # the last step; its env file names the servers for the tests.
@@ -398,8 +404,8 @@ jobs:
           MAJOR: ${{ matrix.postgres.major }}
         run: |
           set -euo pipefail
-          scripts/retry.sh docker pull --quiet "$IMAGE"
-          scripts/pg-test-server.sh start "$IMAGE" "$RUNNER_TEMP/pg"
+          image="$(scripts/pull-image.sh "$IMAGE")"
+          scripts/pg-test-server.sh start "$image" "$RUNNER_TEMP/pg"
           grep -qx "VCON_TEST_PG_MAJOR=$MAJOR" "$RUNNER_TEMP/pg/env"
           cat "$RUNNER_TEMP/pg/env" >> "$GITHUB_ENV"
       - name: Clippy with the PostgreSQL catalog
@@ -439,6 +445,9 @@ jobs:
           path: ${{ runner.temp }}/memory-samples.log
           if-no-files-found: warn
           retention-days: 14
+      - name: RustFS's log
+        if: failure()
+        run: docker logs --tail 200 rustfs || true
       # Every live test drops the database it made: a server that kept
       # them filled its shared memory after some thousands (2026-11-12).
       - name: No test left a database on the server
@@ -461,12 +470,12 @@ jobs:
     #
     # Tier 2, GitHub-hosted (the ports are free there).
     name: key backends (OpenBao 2.7.4, Vault 2.2.2)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
       OPENBAO_IMAGE: ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908 # 2.7.4
-      VAULT_IMAGE: public.ecr.aws/hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
+      VAULT_IMAGE: hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6 # 2.2.2
       VCON_TEST_OPENBAO_ADDR: http://127.0.0.1:8200
       VCON_TEST_OPENBAO_TOKEN: vcon-ci-only-root
       VCON_TEST_VAULT_ADDR: http://127.0.0.1:8202
@@ -492,16 +501,16 @@ jobs:
         # ones get it from the first test.
         run: |
           set -euo pipefail
-          scripts/retry.sh docker pull --quiet "$OPENBAO_IMAGE"
-          scripts/retry.sh docker pull --quiet "$VAULT_IMAGE"
+          openbao="$(scripts/pull-image.sh "$OPENBAO_IMAGE")"
+          vault="$(scripts/pull-image.sh "$VAULT_IMAGE")"
           docker run -d --name openbao -p 127.0.0.1:8200:8200 \
             -e BAO_DEV_ROOT_TOKEN_ID="$VCON_TEST_OPENBAO_TOKEN" \
-            "$OPENBAO_IMAGE" server -dev -dev-listen-address=0.0.0.0:8200
-          docker run -d --name openbao-tls -p 127.0.0.1:8201:8200 --entrypoint sh "$OPENBAO_IMAGE" \
+            "$openbao" server -dev -dev-listen-address=0.0.0.0:8200
+          docker run -d --name openbao-tls -p 127.0.0.1:8201:8200 --entrypoint sh "$openbao" \
             -c "mkdir -p /tmp/devtls && exec bao server -dev -dev-tls -dev-tls-cert-dir=/tmp/devtls -dev-root-token-id=$VCON_TEST_OPENBAO_TLS_TOKEN -dev-listen-address=0.0.0.0:8200"
           docker run -d --name vault --cap-add IPC_LOCK -p 127.0.0.1:8202:8200 \
             -e VAULT_DEV_ROOT_TOKEN_ID="$VCON_TEST_VAULT_TOKEN" -e VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
-            "$VAULT_IMAGE" server -dev
+            "$vault" server -dev
           up() {
             for _ in $(seq 60); do
               if curl -fsS -o /dev/null "$@"; then return 0; fi
@@ -544,7 +553,7 @@ jobs:
     name: coverage
     # Tier 2: its two catches in the report's window were the rust job's
     # too. GitHub-hosted: cargo-llvm-cov's pin is x86_64.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
@@ -593,14 +602,14 @@ jobs:
           cargo llvm-cov report --summary-only
           cargo llvm-cov report --json --summary-only --output-path coverage-summary.json
           python3 -I scripts/published_metrics.py --coverage coverage-summary.json
-      # pages.yml reads this artifact from CI's run of the commit it deploys.
+      # pages.yml reads this artifact from the run that tested the tree it
+      # deploys, which can be a pull request's (scripts/proven_tree.py).
       - name: Keep the coverage summary
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-summary
           path: coverage-summary.json
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: error
       # Sent only where the repository's Codecov token is set; a pull request
       # from a fork has none, and the measure above still runs.
@@ -616,7 +625,7 @@ jobs:
   # no failure.
   fuzz-targets:
     name: list the fuzz targets
-    if: inputs.full
+    if: inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     outputs:
@@ -637,7 +646,7 @@ jobs:
   fuzz:
     name: fuzz ${{ matrix.target }}
     needs: fuzz-targets
-    if: inputs.full
+    if: inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     strategy:
@@ -670,6 +679,7 @@ jobs:
 
   clients:
     name: client examples against a live server
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     steps:
@@ -731,7 +741,7 @@ jobs:
     # shown in the job's summary.
     name: scale harness, 100,000 vCons
     # Tier 3: report only, and it never failed.
-    if: inputs.full
+    if: inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
@@ -776,6 +786,7 @@ jobs:
     # reports it. A change that moves a count on purpose commits the new
     # baseline, which this job prints and keeps as an artifact.
     name: perf gate, counts per operation
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 40
     runs-on: ubuntu-24.04
     steps:
@@ -826,6 +837,7 @@ jobs:
 
   scan:
     name: no AI attribution or personal data
+    if: ${{ !inputs.tiers_proven }}
     # Up to 15 min of it may be a wait for a spent API budget
     # (scripts/gh_rate_limit.py).
     timeout-minutes: 25
@@ -893,8 +905,10 @@ jobs:
       - name: A spent API budget is waited for
         run: python3 -I scripts/test_gh_rate_limit.py
       # A toolchain or tool download retries, so a runner's dropped
-      # connection does not fail a job, and a release asset goes through
-      # scripts/fetch-pinned.sh (scripts/check_workflow_downloads.py).
+      # connection does not fail a job, a release asset goes through
+      # scripts/fetch-pinned.sh (scripts/check_workflow_downloads.py), and
+      # an image of another owner has a second registry
+      # (scripts/pull-image.sh).
       - name: Every download retries
         run: |
           set -euo pipefail
@@ -902,6 +916,7 @@ jobs:
           python3 -I scripts/test_workflow_downloads.py
           python3 -I scripts/test_wait_for_s3.py
           python3 -I scripts/test_fetch_pinned.py
+          python3 -I scripts/test_pull_image.py
       # The CI images' table, build matrix, recipe label and the rules for
       # the references to them (scripts/ci_images.py).
       - name: The CI images
@@ -1000,7 +1015,12 @@ jobs:
       # release.yml's gate: a tag is released only from a commit on which
       # CI full success passed.
       - name: A release needs CI full on its commit
-        run: python3 -I scripts/test_ci_full_gate.py
+        run: |
+          set -euo pipefail
+          python3 -I scripts/test_ci_full_gate.py
+          python3 -I scripts/test_proven_tree.py
+          python3 -I scripts/test_night_issue.py
+          python3 -I scripts/test_heavy_checks.py
       # A check only CI runs reports a failure after the push: each script
       # a workflow runs is run by a git hook too, or is listed in
       # scripts/check_hook_steps.py with the reason it runs only in CI.
@@ -1052,6 +1072,7 @@ jobs:
   # (scripts/ci_images.py; the images are public, so nothing logs in).
   ci-images:
     name: ci images
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     steps:
@@ -1065,7 +1086,7 @@ jobs:
   # window.
   hooks:
     name: git hooks
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04-arm
     steps:
@@ -1110,6 +1131,7 @@ jobs:
 
   messages:
     name: commit messages
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     steps:
@@ -1123,9 +1145,6 @@ jobs:
       # proves nothing.
       - name: The scanner refuses a planted message
         run: scripts/test-scan-commit-messages.sh
-      # Every commit the push or pull request brings, whole message (%B),
-      # # lines included: a commit made with --no-verify or by another
-      # tool never ran the commit-msg hook.
       - name: Every commit message of this push or pull request
         env:
           EVENT: ${{ github.event_name }}
@@ -1133,27 +1152,11 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          zero=0000000000000000000000000000000000000000
-          case "$EVENT" in
-            pull_request) range=("$PR_BASE..$PR_HEAD") ;;
-            push) if [ -n "$BEFORE" ] && [ "$BEFORE" != "$zero" ]; then range=("$BEFORE..$AFTER"); else range=(-1 "$AFTER"); fi ;;
-            *) range=(-1 "$AFTER") ;;
-          esac
-          mapfile -t commits < <(git rev-list "${range[@]}")
-          echo "scanning ${#commits[@]} commit message(s): ${range[*]}"
-          # Every push and pull request brings a commit; none found means
-          # the range is wrong, not that there is nothing to check.
-          [ "${#commits[@]}" -gt 0 ] || { echo "::error::no commits in ${range[*]}"; exit 1; }
-          scripts/scan-commit-messages.sh "${commits[@]}"
-          # Each commit keeps the released part of CHANGELOG.md of its
-          # parents, and one that moves the pin names it in its message: a
-          # rebase runs no commit hook (scripts/check_changelog_released.py).
-          python3 -I scripts/check_changelog_released.py commits "${commits[@]}"
+        run: scripts/check-event-commits.sh
 
   deny:
     name: cargo-deny (licences, bans, sources)
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     env:
@@ -1205,6 +1208,7 @@ jobs:
     # left one part 21 min of it. The other specs take seconds and run in
     # both.
     name: website (part ${{ matrix.part }} of 2)
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     strategy:
@@ -1269,6 +1273,7 @@ jobs:
 
   brand:
     name: logo files match their source
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     env:
@@ -1303,6 +1308,7 @@ jobs:
 
   console:
     name: console in a browser
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     env:
@@ -1362,16 +1368,16 @@ jobs:
         id: list
         # Read from scripts/docs_test.py, so a new scenario runs here with no
         # list to keep in step: a pull request runs the few of its
-        # PULL_REQUEST_SCENARIOS (tier 1), ci-full.yml's call all of them.
+        # PULL_REQUEST_SCENARIOS (tier 1), tier 3 all of them, or the others
+        # when the pull request passed its few on this tree.
         env:
-          FULL: ${{ inputs.full }}
+          ALL: ${{ inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository) }}
+          REST: ${{ inputs.tiers_proven }}
         run: |
           set -euo pipefail
-          if [ "$FULL" = true ]; then
-            echo "scenarios=$(python3 -I scripts/docs_test.py list)" >> "$GITHUB_OUTPUT"
-          else
-            echo "scenarios=$(python3 -I scripts/docs_test.py list --pull-request)" >> "$GITHUB_OUTPUT"
-          fi
+          which=(--pull-request)
+          if [ "$REST" = true ]; then which=(--rest); elif [ "$ALL" = true ]; then which=(); fi
+          echo "scenarios=$(python3 -I scripts/docs_test.py list "${which[@]}")" >> "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain
         run: scripts/retry.sh rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -1473,7 +1479,7 @@ jobs:
     name: API schema fuzz against a live server
     # Tier 3: it runs after a merge, so it first failed on main
     # (939b0a47, 2026-12-21: a route the fuzzed server did not serve).
-    if: inputs.full
+    if: inputs.full || ((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
@@ -1523,6 +1529,7 @@ jobs:
     # same version for a developer's elan, and the first step holds the two
     # together.
     name: Lean model of the vCon core draft (proofs, vectors)
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     env:
@@ -1597,6 +1604,7 @@ jobs:
     # Rust tests run in the rust job; AddressSanitizer and Miri are in
     # sanitizers.yml.
     name: libvcon, the C library
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     steps:
@@ -1647,6 +1655,7 @@ jobs:
     # crate does not use (scripts/jose_interop.py), pinned with its whole
     # tree by hash in scripts/jose-requirements.txt.
     name: vcon's JOSE algorithms, checked with jwcrypto
+    if: ${{ !inputs.tiers_proven }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     steps:
@@ -1696,17 +1705,13 @@ jobs:
     # two builds and read by the other. Tier 2: a build of its own of every
     # dependency, for a feature no release binary carries.
     name: server on OpenSSL (Debian 13)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 90
     runs-on: ubuntu-24.04
-    container:
-      # Debian 13 with its OpenSSL, the headers and rustup: 3.5.10 in the
-      # image of 2026-12-22.
-      image: public.ecr.aws/docker/library/rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
-      # As the runner's own user, whose the checkout is: git reads it, and
-      # tests that a file's mode refuses hold. The server locks all its
-      # memory before it reads a key.
-      options: --user 1001 --ulimit memlock=-1:-1
+    env:
+      # Debian 13 with a C compiler, its OpenSSL and the headers: 3.5.10 in
+      # the image of 2026-12-22.
+      DEBIAN_IMAGE: rust:1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1730,20 +1735,36 @@ jobs:
       - name: Install it
         env:
           JQ: ${{ steps.jq.outputs.path }}
+        run: install -D -m 0755 "$JQ" "$RUNNER_TEMP/jq-bin/jq"
+      - name: Start Debian 13
+        # In a step, not as the job's container, which the runner pulls from
+        # one registry only (scripts/pull-image.sh); the steps below run in
+        # it. The home directory holds the checkout, the toolchain, the
+        # crates and the job's temporary files, each at the runner's own
+        # path. As the runner's own user, whose the checkout is: git reads
+        # it, and tests that a file's mode refuses hold. The server locks
+        # all its memory before it reads a key.
         run: |
-          install -D -m 0755 "$JQ" "$RUNNER_TEMP/jq-bin/jq"
-          echo "$RUNNER_TEMP/jq-bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          image="$(scripts/pull-image.sh "$DEBIAN_IMAGE")"
+          docker run -d --name debian13 --user "$(id -u):$(id -g)" --ulimit memlock=-1:-1 \
+            -v "$HOME:$HOME" -w "$PWD" -e HOME -e CI -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL \
+            -e CARGO_HOME="$HOME/.cargo" -e RUSTUP_HOME="$HOME/.rustup" \
+            -e PATH="$RUNNER_TEMP/jq-bin:$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            "$image" sleep infinity
+          docker exec debian13 cargo --version
       - name: Lint, the libraries in the build, and data read across both builds
         timeout-minutes: 45
-        run: bash scripts/check-openssl.sh
+        run: docker exec debian13 bash scripts/check-openssl.sh
       - name: Tests of the server
         timeout-minutes: 45
         run: >-
+          docker exec debian13
           scripts/nextest.sh run -p vcon-server --locked --no-default-features
           --features openssl,s3,tui,postgres,fleet --no-fail-fast
       - name: Tests of the library
         timeout-minutes: 15
-        run: scripts/nextest.sh run -p vcon --locked --features openssl --no-fail-fast
+        run: docker exec debian13 scripts/nextest.sh run -p vcon --locked --features openssl --no-fail-fast
 
   # The one check of this workflow the main branch's ruleset must name. It
   # needs every tier-1 job above, so the how-to scenarios, whose check
@@ -1754,7 +1775,7 @@ jobs:
   # tier-1 job and no other).
   ci-success:
     name: CI success
-    if: always()
+    if: ${{ always() && !inputs.tiers_proven }}
     needs: [rust, clients, perf-gate, scan, messages, deny, site, brand, console, docs-binary, docs, lean, libvcon, jose-interop, ci-images]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
@@ -1773,7 +1794,7 @@ jobs:
   # needs, does, since ci-full.yml's call runs these jobs too.
   ci-extended-success:
     name: CI extended success
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ always() && !inputs.tiers_proven && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [rust-extended, backends, backends-postgres, key-backends, coverage, hooks, openssl]
     timeout-minutes: 5
     runs-on: ubuntu-24.04
@@ -1782,6 +1803,23 @@ jobs:
         with:
           persist-credentials: false
       - name: Every tier-2 job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -I scripts/ci_success.py verdict
+
+  # Every tier, on a release pull request: the release commit is tagged when
+  # its tree is the one these jobs passed on (release.yml, job version).
+  ci-full-success:
+    name: CI full success
+    if: always() && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'release-')) && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [ci-success, ci-extended-success, backends-minio, fuzz-targets, fuzz, scale, api-fuzz]
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Every tier passed
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -I scripts/ci_success.py verdict

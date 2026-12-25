@@ -50,6 +50,7 @@ mod expire;
 mod expire_tests;
 mod export;
 mod group;
+#[allow(unsafe_code, reason = "an allocator that counts is an unsafe trait")]
 #[cfg(test)]
 mod group_tests;
 mod legal;

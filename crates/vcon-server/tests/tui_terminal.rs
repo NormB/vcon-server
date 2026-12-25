@@ -17,7 +17,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use joined::Joined;
+use rustix::process::{ioctl_tiocsctty, setsid};
+use rustix::pty::{OpenptFlags, ioctl_tiocgptpeer, openpt, unlockpt};
+use rustix::termios::{
+    ControlModes, InputModes, LocalModes, OutputModes, Winsize, tcgetattr, tcsetwinsize,
+};
 
 #[path = "support/joined.rs"]
 mod joined;
@@ -44,13 +49,8 @@ const SHOW_CURSOR: &str = "\x1b[?25h";
 const CHILD_TEST: &str = "the_child_of_the_with_terminal_tests";
 const CHILD_DOES: &str = "VCON_TUI_TERMINAL_CHILD";
 
-/// The modes of the terminal that a raw mode changes, as four numbers.
-type Modes = (
-    libc::tcflag_t,
-    libc::tcflag_t,
-    libc::tcflag_t,
-    libc::tcflag_t,
-);
+/// The modes of the terminal that a raw mode changes.
+type Modes = (InputModes, OutputModes, ControlModes, LocalModes);
 
 /// A pseudo-terminal and the process on it.
 struct Session {
@@ -114,53 +114,43 @@ fn screen(written: &str, columns: u16, lines: u16) -> Vec<String> {
     cells.into_iter().map(String::from_iter).collect()
 }
 
-/// Opens a pseudo-terminal of `columns` by `lines`: (master, slave).
-fn open_terminal(columns: u16, lines: u16) -> (OwnedFd, OwnedFd) {
-    let size = libc::winsize {
+/// A terminal's size of `columns` by `lines`.
+fn size(columns: u16, lines: u16) -> Winsize {
+    Winsize {
         ws_row: lines,
         ws_col: columns,
         ws_xpixel: 0,
         ws_ypixel: 0,
-    };
-    let (mut master, mut slave) = (-1, -1);
-    // SAFETY: the two numbers and the size are valid for the call; the name
-    // and the modes are null, which openpty takes as "none".
-    let rc = unsafe {
-        libc::openpty(
-            &raw mut master,
-            &raw mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            &raw const size,
-        )
-    };
-    assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
-    // SAFETY: openpty returned 0, so `master` is an open descriptor that
-    // nothing else owns.
-    let master = unsafe { OwnedFd::from_raw_fd(master) };
-    // SAFETY: as above, for `slave`.
-    let slave = unsafe { OwnedFd::from_raw_fd(slave) };
+    }
+}
+
+/// Opens a pseudo-terminal of `columns` by `lines`: (master, slave). Neither
+/// becomes this process's controlling terminal, and a child gets only the
+/// copies it is given.
+fn open_terminal(columns: u16, lines: u16) -> (OwnedFd, OwnedFd) {
+    let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
+    let master = openpt(flags).expect("a master");
+    unlockpt(&master).expect("the slave can be opened");
+    let slave = ioctl_tiocgptpeer(&master, flags).expect("its slave");
+    tcsetwinsize(&slave, size(columns, lines)).expect("its size is set");
     (master, slave)
 }
 
 /// The terminal's modes, read through its master.
 fn modes(master: &File) -> Modes {
-    let mut raw = std::mem::MaybeUninit::<libc::termios>::zeroed();
-    // SAFETY: the descriptor is open and `raw` is room for one termios.
-    let rc = unsafe { libc::tcgetattr(master.as_raw_fd(), raw.as_mut_ptr()) };
-    assert_eq!(rc, 0, "tcgetattr: {}", std::io::Error::last_os_error());
-    // SAFETY: tcgetattr returned 0, so it filled `raw`.
-    let t = unsafe { raw.assume_init() };
-    (t.c_iflag, t.c_oflag, t.c_cflag, t.c_lflag)
+    let t = tcgetattr(master).expect("the terminal's modes");
+    (
+        t.input_modes,
+        t.output_modes,
+        t.control_modes,
+        t.local_modes,
+    )
 }
 
 /// Puts this process in a session of its own, which has no controlling
 /// terminal. Runs in the child between fork and exec.
 fn leave_session() -> std::io::Result<()> {
-    // SAFETY: setsid takes no argument and is async-signal-safe.
-    if unsafe { libc::setsid() } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    setsid()?;
     Ok(())
 }
 
@@ -169,12 +159,7 @@ fn leave_session() -> std::io::Result<()> {
 /// exec.
 fn take_terminal() -> std::io::Result<()> {
     leave_session()?;
-    // SAFETY: descriptor 0 is the child's standard input; the request
-    // takes one integer; ioctl is async-signal-safe.
-    if unsafe { libc::ioctl(0, libc::TIOCSCTTY, 0) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
+    Ok(ioctl_tiocsctty(rustix::stdio::stdin())?)
 }
 
 impl Session {
@@ -189,8 +174,8 @@ impl Session {
             .stderr(Stdio::from(slave))
             .env("TERM", "xterm-256color")
             .env_remove("NO_COLOR");
-        // SAFETY: the closure calls only setsid and ioctl, which are
-        // async-signal-safe, and allocates only on an error it returns.
+        // SAFETY: the function makes two system calls, setsid and ioctl,
+        // which take no lock and allocate nothing.
         unsafe { command.pre_exec(take_terminal) };
         let child = command.spawn().expect("the process starts");
         // The child has its own copies: with this one closed, a read of
@@ -314,15 +299,7 @@ impl Session {
     /// Gives the terminal a new size, as a window that is resized does.
     fn resize(&mut self, columns: u16, lines: u16) {
         self.size = (columns, lines);
-        let size = libc::winsize {
-            ws_row: lines,
-            ws_col: columns,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY: the descriptor is open and `size` is a winsize.
-        let rc = unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
-        assert_eq!(rc, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
+        tcsetwinsize(&self.master, size(columns, lines)).expect("the new size is set");
     }
 }
 
@@ -336,7 +313,7 @@ impl Drop for Session {
 
 /// Whether keys arrive one at a time and are not echoed.
 fn raw(m: Modes) -> bool {
-    m.3 & (libc::ICANON | libc::ECHO) == 0
+    !m.3.intersects(LocalModes::ICANON | LocalModes::ECHO)
 }
 
 /// A client file in `dir` for a server at an address nobody listens on,
@@ -747,8 +724,8 @@ fn without_a_terminal_the_body_does_not_run_and_the_error_says_the_terminal() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: the function calls only setsid, which is async-signal-safe,
-    // and allocates only on an error it returns.
+    // SAFETY: the function makes one system call, setsid, which takes no
+    // lock and allocates nothing.
     unsafe { command.pre_exec(leave_session) };
     let out = command.output().expect("the child runs");
     let said = String::from_utf8_lossy(&out.stdout);

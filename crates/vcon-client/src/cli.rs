@@ -4,13 +4,14 @@
 //! keeps to itself; only `main.rs` calls it, and it is no part of the
 //! interface.
 
+mod command_line;
 mod commands;
 mod inputs;
 mod report;
 
 use std::process::ExitCode;
 
-use clap::Parser as _;
+use clap::{CommandFactory as _, Parser as _};
 use rustix::process::{Resource, Rlimit, setrlimit};
 
 /// Runs the program.
@@ -21,7 +22,18 @@ pub fn main() -> ExitCode {
         let failure = report::Failure::new(report::Exit::Settings, why);
         return report::close("start", report::Members::new(), None, Some(failure));
     }
-    commands::Cli::parse().run()
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    if let Some(why) = command_line::refused_word(&words) {
+        commands::Cli::command()
+            .error(clap::error::ErrorKind::ValueValidation, why)
+            .exit();
+    }
+    commands::Cli::try_parse()
+        .unwrap_or_else(|error| command_line::refusal(error).exit())
+        .run()
 }
 
 /// Keeps the key and the vCons out of core files, and debuggers of the same

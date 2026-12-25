@@ -10,6 +10,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+
 /// The mode of every file the server makes: the service account's alone,
 /// whatever the umask of the process. The umask can only take bits away,
 /// and these have none for group or others to lose.
@@ -121,27 +123,11 @@ pub(crate) struct Space {
 
 /// The room of the file system that holds `dir`.
 pub(crate) fn space(dir: &Path) -> io::Result<Space> {
-    use std::os::unix::ffi::OsStrExt as _;
-    // statvfs's fields are u64 on some targets and narrower on others.
-    fn wide<T: Into<u64>>(n: T) -> u64 {
-        n.into()
-    }
-    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())
-        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `path` is a NUL-terminated string that outlives the call,
-    // and `stat` is a buffer of the type statvfs writes.
-    let done = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
-    if done != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: statvfs returned 0, so it wrote the whole buffer.
-    let stat = unsafe { stat.assume_init() };
-    let unit = wide(stat.f_frsize);
+    let stat = rustix::fs::statvfs(dir)?;
     Ok(Space {
-        total: wide(stat.f_blocks).saturating_mul(unit),
-        free: wide(stat.f_bavail).saturating_mul(unit),
-        free_files: (wide(stat.f_files) > 0).then(|| wide(stat.f_favail)),
+        total: stat.f_blocks.saturating_mul(stat.f_frsize),
+        free: stat.f_bavail.saturating_mul(stat.f_frsize),
+        free_files: (stat.f_files > 0).then_some(stat.f_favail),
     })
 }
 
@@ -191,27 +177,7 @@ impl Fs for OsFs {
     }
 
     fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
-        use std::os::unix::ffi::OsStrExt;
-        let c = |p: &Path| {
-            std::ffi::CString::new(p.as_os_str().as_bytes())
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
-        };
-        let (from, to) = (c(from)?, c(to)?);
-        // SAFETY: both paths are NUL-terminated strings that live across the
-        // call, and renameat2 reads only them and its flags.
-        let done = unsafe {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                from.as_ptr(),
-                libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        if done != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
     }
 
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {

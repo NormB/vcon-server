@@ -94,6 +94,10 @@ const _: () = assert!(
 #[path = "crypto/aws_lc.rs"]
 mod backend;
 
+#[allow(
+    unsafe_code,
+    reason = "calls of OpenSSL that the crate openssl does not have"
+)]
 #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
 #[path = "crypto/openssl.rs"]
 mod backend;
@@ -106,6 +110,7 @@ pub(crate) use backend::{
 
 // libcrypto, which SQLCipher links in every build; openssl-sys binds neither
 // of these.
+#[allow(unsafe_code, reason = "two functions of a C library")]
 unsafe extern "C" {
     fn OPENSSL_init_crypto(opts: u64, settings: *const std::ffi::c_void) -> std::ffi::c_int;
     fn OpenSSL_version(which: std::ffi::c_int) -> *const std::ffi::c_char;
@@ -118,6 +123,7 @@ const OPENSSL_VERSION: std::ffi::c_int = 0;
 /// first use, and loads the providers it lists. Before every use of
 /// OpenSSL, since it decides this once; after the first it only reads a
 /// flag. Whether it worked.
+#[allow(unsafe_code, reason = "a call of a C library")]
 pub(crate) fn ignore_openssl_config() -> bool {
     // SAFETY: OpenSSL takes a null `settings`, and the call from any thread.
     unsafe { OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, std::ptr::null()) == 1 }
@@ -147,6 +153,7 @@ pub fn library() -> String {
 /// version, and on a line of its own the library of this build and the
 /// OpenSSL that encrypts the catalogs.
 #[must_use]
+#[allow(unsafe_code, reason = "a call of a C library")]
 pub fn version_text() -> &'static str {
     static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         // SAFETY: the call takes a number, from any thread.

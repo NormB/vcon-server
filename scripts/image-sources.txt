@@ -1,0 +1,18 @@
+# Where scripts/pull-image.sh pulls an image of another owner from, in this
+# order. The pin that names the image holds the digest, and a digest is the
+# same bytes at every source.
+#
+# mirror.gcr.io is Google's cache of Docker Hub. It needs no login, and it
+# may drop an image that few ask for, so Docker Hub itself is in each row
+# that begins with it.
+#
+# <repository, as the pin names it> <source> <source>...
+almalinux                mirror.gcr.io/library/almalinux public.ecr.aws/docker/library/almalinux docker.io/library/almalinux
+debian                   mirror.gcr.io/library/debian public.ecr.aws/docker/library/debian docker.io/library/debian
+fedora                   mirror.gcr.io/library/fedora public.ecr.aws/docker/library/fedora docker.io/library/fedora
+postgres                 mirror.gcr.io/library/postgres public.ecr.aws/docker/library/postgres docker.io/library/postgres
+rust                     mirror.gcr.io/library/rust public.ecr.aws/docker/library/rust docker.io/library/rust
+ubuntu                   mirror.gcr.io/library/ubuntu public.ecr.aws/docker/library/ubuntu docker.io/library/ubuntu
+hashicorp/vault          mirror.gcr.io/hashicorp/vault public.ecr.aws/hashicorp/vault docker.io/hashicorp/vault
+ghcr.io/openbao/openbao  ghcr.io/openbao/openbao quay.io/openbao/openbao docker.io/openbao/openbao
+ghcr.io/rustfs/rustfs    ghcr.io/rustfs/rustfs quay.io/rustfs/rustfs docker.io/rustfs/rustfs

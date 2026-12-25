@@ -106,8 +106,7 @@ pub(crate) fn check_open(path: &Path) -> Result<File, Problem> {
     let file = File::open(path).map_err(Problem::Io)?;
     // The opened file's own metadata, so the file read is the file checked.
     let meta = file.metadata().map_err(Problem::Io)?;
-    // SAFETY: geteuid takes nothing and cannot fail.
-    let process = unsafe { libc::geteuid() };
+    let process = rustix::process::geteuid().as_raw();
     match judge_metadata(&meta, process) {
         Some(refusal) => Err(Problem::Refused(refusal)),
         None => Ok(file),
@@ -600,8 +599,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let path = file(&dir, "s", b"x", 0o000);
         // Root opens a 0000 file; anyone else is refused by the kernel.
-        // SAFETY: geteuid takes nothing and cannot fail.
-        if unsafe { libc::geteuid() } == 0 {
+        if rustix::process::geteuid().is_root() {
             assert!(read(&path, "k").is_ok(), "root opens a 0000 file");
         } else {
             let err = read(&path, "k").expect_err("refused");

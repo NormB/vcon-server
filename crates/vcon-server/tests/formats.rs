@@ -2049,6 +2049,7 @@ release!(release_0_6_4, "0.6.4", older);
 release!(release_0_6_5, "0.6.5", older);
 release!(release_0_6_6, "0.6.6", older);
 release!(release_0_7_0, "0.7.0");
+release!(release_0_7_1, "0.7.1");
 // release_list.py: end
 
 #[test]
@@ -3428,6 +3429,7 @@ mod joined;
 mod live {
     use super::joined::Joined;
     use super::*;
+    use rustix::process::{Pid, Signal, kill_process};
     use std::ffi::OsStr;
     use std::process::{Child, Stdio};
     use std::time::{Duration, Instant};
@@ -3986,10 +3988,8 @@ mod live {
 
         /// Sends SIGTERM and waits for the server to end; its exit status.
         fn stop(mut self) -> std::process::ExitStatus {
-            let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
-            // SAFETY: the pid is our running child's.
-            let sent = unsafe { libc::kill(pid, libc::SIGTERM) };
-            assert_eq!(sent, 0, "SIGTERM is sent to the server");
+            kill_process(Pid::from_child(&self.child), Signal::TERM)
+                .expect("SIGTERM is sent to the server");
             let deadline = Instant::now() + LIVE_DEADLINE;
             loop {
                 if let Some(status) = self.child.try_wait().expect("wait") {
@@ -4829,4 +4829,5 @@ pg_release!(pg_release_0_6_4, "0.6.4");
 pg_release!(pg_release_0_6_5, "0.6.5");
 pg_release!(pg_release_0_6_6, "0.6.6");
 pg_release!(pg_release_0_7_0, "0.7.0");
+pg_release!(pg_release_0_7_1, "0.7.1");
 // release_list.py: end

@@ -5,6 +5,7 @@
 //! lowers the process's lock limit, so this file is its own test binary.
 //! It needs a user without CAP_IPC_LOCK, which ignores the limit.
 
+use rustix::process::{Resource, Rlimit, setrlimit};
 use vcon_server::envelope::{Context, Key, KeyError, unwrap, wrap};
 use vcon_server::ids::TenantId;
 use vcon_server::key_wrap::{FileWrap, KeyWrap, WrapError};
@@ -26,13 +27,11 @@ fn mlock_a_key_is_refused_when_its_memory_cannot_be_locked() {
         "the backend unwraps before"
     );
 
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+    let none = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
     };
-    // SAFETY: `none` is a valid rlimit.
-    let set = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &none) };
-    assert_eq!(set, 0, "a process may always lower its own limit");
+    setrlimit(Resource::Memlock, none).expect("a process may always lower its own limit");
     assert!(
         matches!(Key::generate(), Err(KeyError::Memory(_))),
         "generated in memory that is not locked"

@@ -2118,6 +2118,26 @@ mod write {
         })
     }
 
+    /// The tools store by the same rule as `POST /vcons`: a vCon with no
+    /// signature is refused when every one must be signed.
+    #[tokio::test]
+    async fn vcon_store_refuses_an_unsigned_vcon_where_every_one_must_be_signed() {
+        let s = server_signing(crate::signature::Policy {
+            require: true,
+            refuse_unsigned: true,
+            ..Default::default()
+        })
+        .await;
+        let writer = s.key(&[Scope::Write]);
+        let unsigned = json!({"vcon": vcon(A, "unsigned")});
+        let (refused, error) = tool(&s, &writer, "vcon_store", unsigned).await;
+        assert!(error, "refused: {refused}");
+        assert_eq!(
+            refused["type"], "https://vcon-server.com/problems/unsigned",
+            "the reason: {refused}"
+        );
+    }
+
     /// The result's structured content and whether it is an error.
     async fn tool(s: &Server, token: &str, name: &str, arguments: Value) -> (Value, bool) {
         let a = s.post(Some(token), &call(name, arguments), &[]).await;

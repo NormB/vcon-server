@@ -14,13 +14,16 @@ pub use vcon::verify::{Algorithm, Failure, KeyError, TrustedKeys};
 
 use crate::audit::chain::{Check, Signer};
 
-/// What the server requires of the signature of a signed vCon it is asked
-/// to store.
+/// What the server requires of the signature of a vCon it is asked to
+/// store.
 #[derive(Debug, Clone, Default)]
 pub struct Policy {
     /// Whether a signed vCon is refused unless a trusted key signed it
     /// (`signatures.require`).
     pub require: bool,
+    /// Whether an unsigned vCon is refused (`signatures.refuse_unsigned`),
+    /// which the configuration takes with [`Policy::require`] only.
+    pub refuse_unsigned: bool,
     /// The keys that count (`signatures.trusted_keys`), and the algorithms
     /// they may use (`signatures.algorithms`).
     pub keys: TrustedKeys,
@@ -170,6 +173,7 @@ mod tests {
         Policy {
             require,
             keys: key.trusted(),
+            ..Policy::default()
         }
     }
 

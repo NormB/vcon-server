@@ -1826,33 +1826,29 @@ class Images(unittest.TestCase):
 
 
 class Pull(unittest.TestCase):
-    def runner(self, fails):
+    """The sources and the retries are scripts/test_pull_image.py's."""
+
+    def runner(self, rc, printed=""):
         calls = []
 
-        def run(*args, **kw):
+        def run(*args):
             calls.append(args)
-            ok = not (args[0] == "pull" and sum(1 for c in calls if c[0] == "pull") <= fails)
-            return subprocess.CompletedProcess(args, 0 if ok else 1, "", "" if ok else "toomanyrequests")
+            return subprocess.CompletedProcess(args, rc, printed)
         return run, calls
 
-    def test_a_pull_that_fails_twice_then_works_is_retried_and_tagged(self):
-        run, calls = self.runner(2)
-        slept = []
-        dt.pull_with_retry("debian:trixie-slim", run=run, sleep=slept.append)
-        self.assertEqual([c[0] for c in calls], ["pull", "pull", "pull", "tag"])
-        self.assertEqual(calls[-1], ("tag", dt.pinned_image("debian:trixie-slim"), "debian:trixie-slim"))
-        self.assertEqual(slept, [5, 10])
+    def test_the_image_of_the_source_that_gave_it_is_tagged_and_run(self):
+        digest = dt.IMAGES["debian:trixie-slim"]
+        run, calls = self.runner(0, f"mirror.example/library/debian@{digest}\n")
+        ref = dt.pull_with_retry("debian:trixie-slim", run=run)
+        self.assertEqual(ref, f"mirror.example/library/debian@{digest}", "what a container is started from")
+        self.assertEqual(calls[0], ("bash", dt.PULL_SCRIPT, dt.pinned_image("debian:trixie-slim")), "the pin is asked for")
+        self.assertEqual(calls[1:], [("docker", "tag", ref, "debian:trixie-slim")], "the name a page builds FROM")
 
     def test_a_pull_that_never_works_is_an_error_naming_the_image(self):
-        run, calls = self.runner(99)
-        with self.assertRaisesRegex(dt.PageError, r"debian:trixie-slim@sha256:\S+ could not be pulled after 8 attempts: toomanyrequests"):
-            dt.pull_with_retry("debian:trixie-slim", run=run, sleep=lambda s: None)
-
-    def test_a_first_pull_that_works_does_not_wait(self):
-        run, calls = self.runner(0)
-        slept = []
-        dt.pull_with_retry("fedora:44", run=run, sleep=slept.append)
-        self.assertEqual(slept, [])
+        run, calls = self.runner(1)
+        with self.assertRaisesRegex(dt.PageError, r"debian:trixie-slim@sha256:\S+ could not be pulled"):
+            dt.pull_with_retry("debian:trixie-slim", run=run)
+        self.assertEqual(len(calls), 1, "nothing is tagged")
 
 
 class Prelude(unittest.TestCase):
@@ -5724,7 +5720,7 @@ class PushRangeRule(unittest.TestCase):
 
 class PullRequestScenarios(unittest.TestCase):
     """A pull request runs the scenarios of PULL_REQUEST_SCENARIOS (CI's
-    tier 1); ci-full.yml runs every one."""
+    tier 1); a release pull request and ci-full.yml run every one."""
 
     def listed(self, *args):
         out = io.StringIO()
@@ -5739,6 +5735,9 @@ class PullRequestScenarios(unittest.TestCase):
     def test_the_pull_request_list_is_those_in_the_scenarios_order(self):
         self.assertEqual(self.listed("--pull-request"), [n for n in self.listed() if n in dt.PULL_REQUEST_SCENARIOS])
         self.assertEqual(len(self.listed("--pull-request")), len(dt.PULL_REQUEST_SCENARIOS))
+
+    def test_the_rest_is_every_scenario_the_pull_request_did_not_run(self):
+        self.assertEqual(self.listed("--rest"), [n for n in self.listed() if n not in dt.PULL_REQUEST_SCENARIOS])
 
     def test_a_job_of_ci_fulls_call_is_found_by_its_own_name(self):
         jobs = dt.ci_jobs_by_name([{"jobs": [{"name": "ci / how-to systemd against a live server", "id": 1}]}])

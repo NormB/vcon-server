@@ -696,8 +696,7 @@ fn a_backup_whose_directory_cannot_be_synced_is_made_all_the_same() {
         how: world.how(),
     });
     mode(0o700);
-    // SAFETY: geteuid takes nothing and cannot fail.
-    if unsafe { libc::geteuid() } == 0 {
+    if rustix::process::geteuid().is_root() {
         done.expect("root reads any directory");
     } else {
         assert!(

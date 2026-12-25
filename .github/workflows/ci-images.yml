@@ -68,7 +68,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        # The packages come from the distribution's mirrors, once, here.
+        # The packages come from the distribution's mirrors, once, here. The
+        # base image comes from the first registry that gives it
+        # (scripts/pull-image.sh) and stands in for the Dockerfile's FROM,
+        # whose text, part of the recipe, stays.
         timeout-minutes: 20
         env:
           NAME: ${{ matrix.name }}
@@ -81,7 +84,10 @@ jobs:
           recipe="$(python3 -I scripts/ci_images.py recipe "$NAME")"
           target=()
           if [ -n "$TARGET" ]; then target=(--target "$TARGET"); fi
-          docker build --pull --platform "$PLATFORM" -f "$DOCKERFILE" "${target[@]}" \
+          base="$(sed -n 's/^FROM \([^ ]*@sha256:[0-9a-f]*\).*/\1/p' "$DOCKERFILE")"
+          from="$(scripts/pull-image.sh "$base")"
+          docker build --platform "$PLATFORM" -f "$DOCKERFILE" "${target[@]}" \
+            --build-context "$base=docker-image://$from" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "vcon-server.ci.recipe=$recipe" \
             -t "ghcr.io/normb/vcon-server/$NAME:build-$ARCH-$GITHUB_SHA" .github/images

@@ -11,6 +11,7 @@
 //! (the write, read and delete scopes), `VCON_LEGAL_KEY` (legal),
 //! `VCON_AUDIT_KEY` (audit) and `VCON_OPERATOR_KEY` (an operator key). For
 //! a certificate your system does not trust, set `VCON_CA` (its PEM file).
+#![forbid(unsafe_code)]
 
 use std::io::{Read, Write};
 use std::process::ExitCode;

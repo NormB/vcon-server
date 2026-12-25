@@ -96,7 +96,8 @@ allowed a group to write them. To check a host before an upgrade, see
 | `backup.require_sealed` | Whether `backup` refuses to write a copy that is not sealed. From 1.0 on, a plain copy is refused unless `false` is written here ([announced](@/docs/stability.md#changes-announced)) | `false` |
 | `signatures.trusted_keys` | A file of public keys, a JWK Set, whose signatures count. An absolute path; see [signed vCons](#signed-vcons) | none |
 | `signatures.algorithms` | The signature algorithms that count, since 0.7.0: any of `RS256`, `ES256`, `ES384`, `EdDSA`, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`. A trusted key for another one refuses the start. Needs `signatures.trusted_keys` | all of them |
-| `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set | `false` |
+| `signatures.require` | Whether a signed vCon that no trusted key signed is refused with `bad-signature`. With `true`, `signatures.trusted_keys` must be set. An unsigned vCon is still stored: see `signatures.refuse_unsigned` | `false` |
+| `signatures.refuse_unsigned` | Since 0.7.2, whether an unsigned vCon is refused too, with `unsigned`. With `true`, `signatures.require` must be `true`; see [only signed vCons](#only-signed-vcons) | `false` |
 | `url_fetch.hosts` | The hosts the files a vCon refers to by `url` are fetched from, for a tenant whose `url_fetch` is `require`: a DNS name in lower case, or `*.` and a name for every name under it (not the name itself). With none, nothing is fetched, and such a tenant has every vCon with a `url` refused; see [files at a url](#files-at-a-url) | none |
 | `url_fetch.max_bytes` | The largest file fetched; a larger one is not read past that size | `67108864` (64 MiB) |
 | `url_fetch.timeout_seconds` | Seconds one fetch may take, its redirects and its body with it | `30` |
@@ -634,7 +635,9 @@ and [storing vCons](@/docs/storing-vcons.md#members-no-draft-defines).
 By default the server stores a signed vCon without checking its signature.
 With `signatures.require = true`, it checks the signatures of each signed
 vCon it is asked to store, over HTTP or MCP, and refuses one that no trusted
-key signed with [`bad-signature`](@/problems/bad-signature.md) (422).
+key signed with [`bad-signature`](@/problems/bad-signature.md) (422). It says
+nothing of an unsigned vCon, which is stored as before; to refuse those too,
+see [only signed vCons](#only-signed-vcons).
 
 `signatures.trusted_keys` names a JWK Set (RFC 7517) of public keys: `RSA`
 keys of 2048 to 8192 bits, `EC` keys on `P-256` or `P-384`, and `OKP` keys
@@ -666,6 +669,9 @@ writes it (sections 6.2.1 and 6.2.2):
   member that decodes to an empty object, or with a name in both headers,
   never verifies.
 
+From 0.7.2, [`vcon-server jwk`](@/docs/command-line.md#the-key-of-a-signer)
+makes the file from the signers' keys or certificates in PEM.
+
 Only the outermost signature layer of a vCon signed more than once is
 checked, and the stored body stays exactly as received. A start refuses a
 key file that cannot be read or holds an unusable key: an `RSA` key outside
@@ -686,6 +692,33 @@ An encrypted vCon holds its signature where the server cannot see it. With
 [`encrypted-refused`](@/problems/encrypted-refused.md) (422), unless its
 tenant's setting `encrypted_vcons` is `accept`; see
 [encrypted vCons](@/docs/storing-vcons.md#encrypted-vcons).
+
+### Only signed vCons
+
+`signatures.require` alone does not stop a producer that leaves the signature
+out: the vCon is then unsigned, and is stored. Since 0.7.2,
+`signatures.refuse_unsigned = true` refuses it with
+[`unsigned`](@/problems/unsigned.md) (422), so every vCon the server can read
+was signed by a trusted key when it was stored:
+
+```text
+[signatures]
+trusted_keys = "/etc/vcon-server/trusted-keys.jwks"
+require = true
+refuse_unsigned = true
+```
+
+It needs `signatures.require = true`: a start with it alone is refused, since it
+would take a vCon signed by anyone. What it does not do:
+
+- **An encrypted vCon that the server cannot open** is not judged by it. It is
+  refused with [`encrypted-refused`](@/problems/encrypted-refused.md), or stored
+  unchecked when its tenant's `encrypted_vcons` is `accept`. Where the server has
+  the tenant's key in `[decryption]`, the vCon inside must be signed by a trusted
+  key.
+- **A vCon stored before** it was turned on stays, and is read as before.
+- **What the server writes itself** is not signed: erasing a party makes a new
+  version of an unsigned vCon, and `recheck --apply` a 0.5.0 one.
 
 ### Post-quantum signatures
 

@@ -26,5 +26,5 @@
 2	crates/vcon-server/tests/master_key.rs
 1	crates/vcon-server/tests/mcp_stdio.rs
 6	crates/vcon-server/tests/release_workflow.rs
-16	crates/vcon-server/tests/serve.rs
+15	crates/vcon-server/tests/serve.rs
 24	fuzz/src/lib.rs

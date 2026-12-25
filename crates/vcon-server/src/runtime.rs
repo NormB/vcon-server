@@ -113,6 +113,7 @@ pub fn operator_set_arenas(
 /// starts a thread: an arena already made stays. Returns whether the
 /// allocator took the limit: false where the C library is not glibc.
 #[must_use]
+#[allow(unsafe_code, reason = "glibc's malloc is set through C alone")]
 pub fn limit_malloc_arenas(arenas: i32) -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -135,6 +136,22 @@ pub fn limit_malloc_arenas_unless_set() -> bool {
         std::env::var_os("MALLOC_ARENA_MAX").as_deref(),
         std::env::var_os("GLIBC_TUNABLES").as_deref(),
     ) && limit_malloc_arenas(MALLOC_ARENAS)
+}
+
+/// This host's name as the system gives it, or none when it does not.
+#[cfg(any(feature = "fleet", feature = "postgres"))]
+#[allow(unsafe_code, reason = "rustix cannot say that the call failed")]
+pub(crate) fn host_name() -> Option<Vec<u8>> {
+    // Linux takes names of at most 64 bytes, so the NUL always fits.
+    let mut name = [0u8; 256];
+    // SAFETY: the pointer and the length are those of `name`, which
+    // gethostname writes at most that many bytes into.
+    let done = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) };
+    if done != 0 {
+        return None;
+    }
+    let name = std::ffi::CStr::from_bytes_until_nul(&name).ok()?;
+    Some(name.to_bytes().to_vec())
 }
 
 /// A multi-threaded runtime with every driver on, whose threads are named
