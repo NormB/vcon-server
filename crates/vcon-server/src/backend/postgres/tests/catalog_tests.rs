@@ -1002,6 +1002,7 @@ pub(super) mod on_a_server {
                     since: None,
                     until: None,
                     rows: 3,
+                    consented: false,
                 })
                 .expect("a page");
             let Some(last) = page.last() else { break };
@@ -2032,6 +2033,7 @@ pub(super) mod on_a_server {
             since: None,
             until: None,
             rows: 10,
+            consented: false,
         });
         assert!(
             matches!(page, Err(StoreError::Damaged)),
@@ -2257,6 +2259,7 @@ pub(super) mod on_a_server {
             since: None,
             until: None,
             rows: 5,
+            consented: false,
         };
         assert_eq!(
             catalog
@@ -2287,7 +2290,8 @@ pub(super) mod on_a_server {
                     before: None,
                     since: Some(51),
                     until: None,
-                    rows: 5
+                    rows: 5,
+                    consented: false,
                 })
                 .expect("a page")
                 .len(),

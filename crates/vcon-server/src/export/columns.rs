@@ -55,11 +55,24 @@ const COUNTS: &str = "
     optional int32 party_count;
     optional int32 dialog_count;";
 
-/// The columns the `full` level adds to `counts`.
+/// The columns the `full` level adds to `counts`, with those of
+/// [`NAMES`].
 const FULL: &str = "
-    optional fixed_len_byte_array(16) uuid (UUID);
+    optional fixed_len_byte_array(16) uuid (UUID);";
+
+/// The columns of the `full` level that hold names and numbers in clear:
+/// an export can leave them out.
+const NAMES: &str = "
     optional binary subject (STRING);
     optional binary parties (JSON);";
+
+/// The names of the columns of [`NAMES`], in the file's order.
+pub const PERSONAL: [&str; 2] = ["subject", "parties"];
+
+/// The key-value metadata key, at the level `full`, of the columns that
+/// hold names and numbers: their names between commas, or nothing when
+/// they were left out.
+pub const PERSONAL_KEY: &str = "vcon-server.personal";
 
 /// The columns with statistics: times and counts, whose values the
 /// columns show anyway.
@@ -72,12 +85,25 @@ const WITH_STATISTICS: [&str; 6] = [
     "dialog_count",
 ];
 
-/// The Parquet schema of a file at `level`.
-pub fn schema(level: Metadata) -> String {
+/// The columns of a file at `level` that hold names and numbers, unless
+/// `omit_names` leaves them out.
+#[must_use]
+pub fn personal(level: Metadata, omit_names: bool) -> &'static [&'static str] {
+    if level == Metadata::Full && !omit_names {
+        &PERSONAL
+    } else {
+        &[]
+    }
+}
+
+/// The Parquet schema of a file at `level`, without the columns of
+/// [`PERSONAL`] when `omit_names` leaves them out.
+pub fn schema(level: Metadata, omit_names: bool) -> String {
     let more = match level {
         Metadata::None => String::new(),
         Metadata::Counts => COUNTS.to_owned(),
-        Metadata::Full => format!("{COUNTS}{FULL}"),
+        Metadata::Full if omit_names => format!("{COUNTS}{FULL}"),
+        Metadata::Full => format!("{COUNTS}{FULL}{NAMES}"),
     };
     format!("message vcon_export {{{FIXED}{more}\n}}")
 }
@@ -172,16 +198,27 @@ impl std::fmt::Debug for File {
 impl File {
     /// A new, empty file at `level`.
     pub fn new(level: Metadata, sizes: Sizes) -> Result<File, WriteError> {
-        let schema = Arc::new(parse_message_type(&schema(level))?);
+        File::with(level, false, sizes)
+    }
+
+    /// A new, empty file at `level`, without the columns of [`PERSONAL`]
+    /// when `omit_names` leaves them out.
+    pub fn with(level: Metadata, omit_names: bool, sizes: Sizes) -> Result<File, WriteError> {
+        let schema = Arc::new(parse_message_type(&schema(level, omit_names))?);
+        let mut about = vec![
+            KeyValue::new(SCHEMA_KEY.to_owned(), SCHEMA.to_owned()),
+            KeyValue::new(LEVEL_KEY.to_owned(), level.as_str().to_owned()),
+        ];
+        if level == Metadata::Full {
+            let names = personal(level, omit_names).join(",");
+            about.push(KeyValue::new(PERSONAL_KEY.to_owned(), names));
+        }
         let mut properties = WriterProperties::builder()
             .set_compression(Compression::UNCOMPRESSED)
             .set_dictionary_enabled(false)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_data_page_row_count_limit(1)
-            .set_key_value_metadata(Some(vec![
-                KeyValue::new(SCHEMA_KEY.to_owned(), SCHEMA.to_owned()),
-                KeyValue::new(LEVEL_KEY.to_owned(), level.as_str().to_owned()),
-            ]));
+            .set_key_value_metadata(Some(about));
         for name in WITH_STATISTICS {
             properties = properties
                 .set_column_statistics_enabled(ColumnPath::from(name), EnabledStatistics::Page);

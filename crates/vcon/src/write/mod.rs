@@ -67,6 +67,7 @@
 //! assert_eq!(found.uuid, uuid, "with the uuid it was written with");
 //! ```
 
+use std::borrow::Cow;
 use std::fmt;
 use std::io::Write;
 use std::str::FromStr;
@@ -447,8 +448,9 @@ impl ContentHash {
     #[must_use]
     pub fn check(hashes: &[ContentHash], content: &[u8]) -> Integrity {
         let mut found = Integrity::Unverified;
+        let mut digests = Digests::of(content);
         for hash in hashes {
-            match hash.matches(content) {
+            match digests.matches(hash.as_str()) {
                 Some(true) => found = Integrity::Verified,
                 Some(false) => return Integrity::Differs,
                 None => {}
@@ -556,6 +558,39 @@ pub(crate) fn digest(algorithm: &str, content: &[u8]) -> Option<Vec<u8>> {
         _ => return None,
     };
     Some(hash(algorithm, content))
+}
+
+/// The hash algorithms [`digest`] computes.
+const COMPUTED: [&str; 3] = ["sha512", "sha384", "sha256"];
+
+/// The digests of one content, each computed once however many hashes name
+/// its algorithm: a `content_hash` may repeat a hash without end, and each
+/// repeat would cost a pass over the content.
+pub(crate) struct Digests<'a> {
+    content: Cow<'a, [u8]>,
+    /// The digest under each of [`COMPUTED`], in base64url, once asked for.
+    made: [Option<String>; COMPUTED.len()],
+}
+
+impl<'a> Digests<'a> {
+    pub(crate) fn of(content: impl Into<Cow<'a, [u8]>>) -> Digests<'a> {
+        Digests {
+            content: content.into(),
+            made: [const { None }; COMPUTED.len()],
+        }
+    }
+
+    /// Whether the content has the hash `token`, such as `sha512-GLy6...`;
+    /// `None` when it is no such token or its algorithm is not computed.
+    pub(crate) fn matches(&mut self, token: &str) -> Option<bool> {
+        let (algorithm, claimed) = token.split_once('-')?;
+        let at = COMPUTED.iter().position(|known| *known == algorithm)?;
+        if self.made[at].is_none() {
+            let real = digest(algorithm, &self.content)?;
+            self.made[at] = Some(URL_SAFE_NO_PAD.encode(real));
+        }
+        Some(self.made[at].as_deref() == Some(claimed))
+    }
 }
 
 /// A hash algorithm name: lower-case letters and digits, no hyphen

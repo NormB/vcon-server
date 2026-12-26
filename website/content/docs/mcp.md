@@ -265,6 +265,7 @@ Scope: read. Hints: read-only, idempotent.
 | `cursor` | string | no | The next_cursor a previous page gave. |
 | `limit` | integer | no | How many vCons at most: 1 to 1000, 100 when left out. |
 | `max_bytes` | integer | no | The most bytes the result may hold; the server's ceiling applies. |
+| `purpose` | string | no | Why the vCons are listed: one token, as vcon_get takes it. A tenant that requires consent refuses a list without one, and lists only vCons whose consent record lists it. |
 | `since` | string | no | Only vCons first stored at or after this time (RFC 3339). |
 | `until` | string | no | Only vCons first stored before this time (RFC 3339). |
 
@@ -317,6 +318,7 @@ The result is held to `mcp.response_bytes`, not cut into pages: `hits` is lowere
 | `hits` | integer | no | Hits to answer in this call, at most the server's search.max_hits. |
 | `match` | string | no | substring (the default) or regex, matched in linear time. |
 | `parts` | array | no | Any of parties, subject, dialog, analysis; all four when left out. |
+| `purpose` | string | no | Why the vCons are searched: one token, as vcon_get takes it. A tenant that requires consent refuses a search without one, and searches only vCons whose consent record lists it and allows the whole vCon. |
 | `scan` | integer | no | vCons to scan in this call, at most the server's search.max_scan. |
 | `since` | string | yes | The window's start by first stored time, included (RFC 3339). |
 | `text` | string | yes | What to find: 1 to 256 characters after trimming. |

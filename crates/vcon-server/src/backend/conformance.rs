@@ -16,7 +16,7 @@ use vcon::read::{Inspection, Limits, inspect};
 
 use crate::backend::Objects;
 use crate::clock::Clock;
-use crate::consent::{Consent, Scope as ConsentScope};
+use crate::consent::{Asked, Consent, Scope as ConsentScope};
 use crate::envelope::Key;
 use crate::ids::VersionId;
 use crate::limits::{Over, OverQuota, Quota, Usage};
@@ -106,7 +106,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 41] = [
+    let checks: [Check; 43] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -129,6 +129,14 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "consent_lives_with_the_vcon_row",
             consent_lives_with_the_vcon_row,
+        ),
+        (
+            "a_page_under_consent_holds_the_vcons_with_a_record",
+            a_page_under_consent_holds_the_vcons_with_a_record,
+        ),
+        (
+            "a_page_under_consent_that_ends_early_repeats_and_loses_none",
+            a_page_under_consent_that_ends_early_repeats_and_loses_none,
         ),
         (
             "expiry_and_renewal_live_with_the_vcon_row",
@@ -1512,8 +1520,13 @@ fn an_erasure_keeps_one_version_and_destroys_the_rest(h: &dyn Harness) {
         .replace(&who, first, &again, &second_body)
         .expect("replaces");
     let id = found.uuid;
-    let erase =
-        |tag: VersionId, party: usize| f.store.erase_party(&who, id, tag, party, false, 1 << 20);
+    let erase = |tag: VersionId, party: usize| {
+        let request = crate::erasure::Request {
+            party,
+            ..Default::default()
+        };
+        f.store.erase_party(&who, id, tag, request, 1 << 20)
+    };
 
     assert_eq!(
         erase(first, 0),
@@ -1763,6 +1776,126 @@ fn consent_lives_with_the_vcon_row(h: &dyn Harness) {
         "{name}: the other uuid is untouched"
     );
     assert_eq!(store.check(), Ok(Vec::new()), "{name}: check");
+}
+
+/// The page of a list that asks for consent: the vCons a record allows,
+/// newest first, over steps that find nothing, and no cursor after the last.
+fn a_page_under_consent_holds_the_vcons_with_a_record(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let id = |n| Uuid::parse_str(&uuid(n)).expect("uuid");
+    let record = |purpose: &str, expires_at| Consent {
+        purposes: vec![purpose.to_owned()],
+        scope: ConsentScope::Summary,
+        expires_at,
+        granted_by: None,
+        revoked_at: None,
+    };
+    for n in 1..=9 {
+        new_version(&f.store, &who, &uuid(n), "first");
+        let record = match n {
+            1 | 4 | 5 | 8 => record("support", None),
+            2 => record("billing", None),
+            3 => record("support", Some(START - time::Duration::days(1))),
+            _ => continue,
+        };
+        f.store
+            .set_consent(&who, id(n), &record)
+            .expect("the record is kept");
+    }
+    f.store.revoke_consent(&who, id(8)).expect("revokes");
+    let asked = |purpose: Option<&str>, required| Asked {
+        purpose: purpose.map(str::to_owned),
+        required,
+    };
+    let pages = |asked: &Asked, limit| {
+        let (mut seen, mut cursor) = (Vec::new(), None);
+        loop {
+            let query = ListQuery {
+                limit,
+                cursor,
+                since: None,
+                until: None,
+            };
+            let page = f.store.list_for(&who, &query, asked).expect("lists");
+            assert!(
+                page.next.is_none() || page.vcons.len() == limit as usize,
+                "a page that is not the last is full"
+            );
+            seen.extend(page.vcons.iter().map(|v| v.uuid));
+            cursor = page.next;
+            if cursor.is_none() {
+                return seen;
+            }
+        }
+    };
+    for limit in [1, 2, 3, 50] {
+        assert_eq!(
+            pages(&asked(Some("support"), true), limit),
+            [id(5), id(4), id(1)],
+            "{limit} a page"
+        );
+        assert!(pages(&asked(None, true), limit).is_empty(), "no purpose");
+        assert_eq!(
+            pages(&asked(Some("support"), false), limit).len(),
+            9,
+            "consent is not required"
+        );
+    }
+}
+
+/// Each vCon is allowed and a page ends at each time, two vCons to a time
+/// where the catalog keeps the store's clock: a catalog that orders the vCons
+/// of one time by something other than the uuid must still go on with the time
+/// before. Where that order is by chance a fault shows in all but about one
+/// run in forty.
+fn a_page_under_consent_that_ends_early_repeats_and_loses_none(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let record = Consent {
+        purposes: vec!["support".to_owned()],
+        scope: ConsentScope::Summary,
+        expires_at: None,
+        granted_by: None,
+        revoked_at: None,
+    };
+    let mut all = Vec::new();
+    for n in 0..40 {
+        clock.set(START + time::Duration::minutes(i64::from(n / 2)));
+        new_version(&f.store, &who, &uuid(n), "first");
+        let id = Uuid::parse_str(&uuid(n)).expect("uuid");
+        f.store
+            .set_consent(&who, id, &record)
+            .expect("the record is kept");
+        all.push(id);
+    }
+    let asked = Asked {
+        purpose: Some("support".to_owned()),
+        required: true,
+    };
+    let (mut seen, mut cursor, mut pages) = (Vec::new(), None, 0);
+    loop {
+        let query = ListQuery {
+            limit: 50,
+            cursor,
+            since: None,
+            until: None,
+        };
+        let page = f.store.page_ending_after(&query, &asked, 1).expect("lists");
+        seen.extend(page.vcons.iter().map(|v| v.uuid));
+        pages += 1;
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(pages < 100, "the cursors end");
+    }
+    seen.sort_unstable();
+    all.sort_unstable();
+    assert!(seen == all, "each vCon is given once");
+    assert!(pages >= 20, "a page for each time: {pages}");
 }
 
 fn expiry_and_renewal_live_with_the_vcon_row(h: &dyn Harness) {

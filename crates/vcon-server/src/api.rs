@@ -800,17 +800,20 @@ async fn list(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: B
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
-    let Ok(query) = ListQuery::from_query(uri.query()) else {
-        let refused = Problem::BadQuery;
-        let entry = refusal(admitted.caller.key, Action::List, refused);
-        return app
-            .refuse(Some(admitted.tenant), entry, refused)
-            .await
-            .into_response();
+    let read = ListQuery::from_query(uri.query())
+        .map_err(|_| Problem::BadQuery)
+        .and_then(|query| Ok((query, purpose::asked(&admitted, &headers)?)));
+    let (query, asked) = match read {
+        Ok(read) => read,
+        Err(refused) => {
+            let entry = refusal(admitted.caller.key, Action::List, refused);
+            let refused = app.refuse(Some(admitted.tenant), entry, refused).await;
+            return purpose::refused(&admitted, refused).await;
+        }
     };
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
     // Store records its own outcomes.
-    match blocking(move || store.list(&StoreCaller { key }, &query)).await {
+    match blocking(move || store.list_for(&StoreCaller { key }, &query, &asked)).await {
         // The page's JSON text, written with no JSON tree (Listing::to_body).
         Ok(listing) => (
             StatusCode::OK,
@@ -1128,11 +1131,11 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
 /// summary as JSON, with the version's tag, as the plain read gives it, and
 /// with `state` as `Vcon-State` when the read is a legal one. An encrypted
 /// vCon's summary is its form alone, which is counted in the metrics and
-/// logged.
-fn masked_answer(
-    app: &App,
+/// logged. The vCon is inflated and read off the async workers.
+async fn masked_answer(
+    app: &Arc<App>,
     tenant: TenantId,
-    stored: &crate::store::Stored,
+    stored: crate::store::Stored,
     state: Option<&'static str>,
 ) -> Response {
     if stored.form == vcon::Form::Encrypted {
@@ -1144,17 +1147,22 @@ fn masked_answer(
             "a masked view of an encrypted vCon shows its form only; the server cannot read it"
         );
     }
-    let made = match inflated(stored, app.limits.inflated) {
-        Ok(text) => masked::summary(&masked::text_of(&text)),
-        Err(refused) => return refused.into_response(),
+    let (version, limit) = (stored.version, app.limits.inflated);
+    let made = blocking(move || {
+        let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
+        // A summary is text, numbers and lists of text, which always write.
+        Ok(serde_json::to_vec(&summary).expect("a summary writes as JSON"))
+    })
+    .await;
+    let json = match made {
+        Ok(json) => json,
+        Err::<_, Problem>(refused) => return refused.into_response(),
     };
-    // A summary is text, numbers and lists of text, which always write.
-    let json = serde_json::to_vec(&made).expect("a summary writes as JSON");
     let mut answer = (
         StatusCode::OK,
         [
             (CONTENT_TYPE, "application/json".to_owned()),
-            (ETAG, entity_tag(stored.version)),
+            (ETAG, entity_tag(version)),
         ],
         json,
     )
@@ -1220,7 +1228,9 @@ async fn read(
         Asked::Plain => store.get_for(&StoreCaller { key }, uuid, stated.as_deref()),
     };
     match blocking(read).await {
-        Ok(stored) if asked == Asked::Masked => masked_answer(&app, admitted.tenant, &stored, None),
+        Ok(stored) if asked == Asked::Masked => {
+            masked_answer(&app, admitted.tenant, stored, None).await
+        }
         Ok(stored) => {
             let content_type = if stored.gzip {
                 "application/vcon+gzip"
@@ -1460,7 +1470,7 @@ async fn legal_body(
         Ok(read) => {
             let state = if read.deleted { "deleted" } else { "live" };
             if asked == Asked::Masked {
-                return masked_answer(app, admitted.tenant, &read.stored, Some(state));
+                return masked_answer(app, admitted.tenant, read.stored, Some(state)).await;
             }
             let content_type = if read.stored.gzip {
                 "application/vcon+gzip"
@@ -8172,6 +8182,12 @@ mod rate_routes;
 
 #[cfg(test)]
 mod purpose_routes;
+
+#[cfg(test)]
+mod consent_lists_tests;
+
+#[cfg(test)]
+mod call_data_tests;
 
 #[cfg(test)]
 mod quota_routes;

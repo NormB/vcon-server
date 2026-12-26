@@ -154,6 +154,28 @@ statement of the draft. The
 [conformance vectors](@/docs/conformance.md) list the vCons that test each
 rule, and the ones still stored.
 
+### A vCon of call data alone
+
+A vCon need not hold what was said. When someone did not agree to a recording,
+another legal basis can still cover who called whom, when, for how long and how
+it ended. Such a vCon is stored, listed, searched by number, read, masked,
+erased and exported like any other. In a vCon of 0.5.0 the call is a session
+with no dialog:
+
+```json
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc55",
+  "created_at": "2026-12-01T12:00:00Z",
+  "parties": [{"tel": "+15555550100"}, {"tel": "+15555550101"}],
+  "sessions": [{"start": "2026-12-01T12:00:00Z", "duration": 61,
+                "parties": [0, 1], "originator": 0}]
+}
+```
+
+The outcome of a call that did not go through is a dialog of the type
+`incomplete`, with a `disposition` such as `no-answer` or `busy`.
+
 ### Members no draft defines
 
 A 0.5.0 vCon may carry a member that no draft defines, at any level: an
@@ -290,7 +312,8 @@ that was signed again is judged by the version of the one vCon inside.
 
 For every Signature Object, in both versions:
 
-- `signatures` holds one object or more; each has a `header` object and a
+- `signatures` holds one object or more, at most the
+  [fixed number](@/docs/configuration.md#fixed-limits); each has a `header` object and a
   `signature` in base64url; `protected`, when present, is empty or
   base64url of a JSON object ([`bad-jws`](@/problems/bad-jws.md)).
 - `alg` is in the protected header or in `header`
@@ -313,7 +336,8 @@ Where the two versions differ:
 In an encrypted vCon:
 
 - `unprotected` is an object; `iv`, `ciphertext` and `tag` are there, in
-  base64url; `recipients` holds one object or more; `protected`, when
+  base64url; `recipients` holds one object or more, at most the
+  [fixed number](@/docs/configuration.md#fixed-limits); `protected`, when
   present, is base64url of a JSON object with at least one parameter
   ([`bad-jwe`](@/problems/bad-jwe.md)).
 - A recipient's `header` and `encrypted_key` may each be absent (section

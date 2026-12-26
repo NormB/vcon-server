@@ -186,6 +186,9 @@ struct ListArgs {
     /// Go on from the cursor of an earlier report, with the same times
     #[arg(long)]
     cursor: Option<String>,
+    /// What they are listed for, when the tenant requires consent
+    #[arg(long, value_name = "WORD")]
+    purpose: Option<String>,
 }
 
 #[derive(Args)]
@@ -479,6 +482,7 @@ impl Connection {
         let mut filter = Filter::default();
         filter.since.clone_from(&options.since);
         filter.until.clone_from(&options.until);
+        filter.purpose.clone_from(&options.purpose);
         let mut cursor = options.cursor.clone();
         let mut left = options.max.unwrap_or(u64::MAX);
         let mut listed = 0;

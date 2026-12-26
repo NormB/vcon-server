@@ -107,6 +107,11 @@ version and no part of the sealed body, and a purge removes it with the row.
 
 What to know:
 
+- Since 0.7.3 the server warns when it starts if a tenant never set
+  `live_retention`, because its vCons are then kept until somebody deletes
+  them: `2 of 5 tenants have not set live_retention, …`. The line counts
+  tenants and names none. Setting the value to `off` says that this is meant,
+  and such a tenant is not counted.
 - The sweep reads the setting afresh for each tenant, and again before each
   vCon, so a change is in force at the next sweep, up to `purge_interval`
   later. A sweep under way when the setting changes ends that tenant's step

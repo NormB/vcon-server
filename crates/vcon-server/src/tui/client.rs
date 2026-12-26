@@ -42,12 +42,13 @@ pub trait Api: Send + Sync {
     /// [`ApiError`] when no answer arrived, or it was a refusal.
     fn key(&self) -> Result<KeyInfo, ApiError>;
 
-    /// `GET /vcons`: one page, from `cursor` or from the start.
+    /// `GET /vcons`: one page, from `cursor` or from the start, with the
+    /// `Purpose` header when `purpose` is given.
     ///
     /// # Errors
     ///
     /// [`ApiError`] when no answer arrived, or it was a refusal.
-    fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError>;
+    fn page(&self, cursor: Option<&str>, purpose: Option<&str>) -> Result<Page, ApiError>;
 
     /// `GET /vcons/{uuid}?view=masked`: the vCon's masked view, as the
     /// lines the detail view shows ([`summary_lines`]), with the `Purpose`
@@ -88,7 +89,9 @@ pub trait Api: Send + Sync {
 pub fn perform(api: &dyn Api, effect: &Effect) -> Event {
     match effect {
         Effect::FetchKey => Event::KeyInfo(api.key()),
-        Effect::FetchPage(cursor) => Event::Page(api.page(cursor.as_deref())),
+        Effect::FetchPage(cursor, purpose) => {
+            Event::Page(api.page(cursor.as_deref(), purpose.as_deref()))
+        }
         Effect::FetchMasked(uuid, purpose) => {
             Event::Masked(uuid.clone(), api.masked(uuid, purpose.as_deref()))
         }
@@ -522,8 +525,9 @@ impl Api for HttpApi {
         self.get("/key")
     }
 
-    fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError> {
-        self.get(&page_path(cursor))
+    fn page(&self, cursor: Option<&str>, purpose: Option<&str>) -> Result<Page, ApiError> {
+        let (status, _, body) = self.fetch(&page_path(cursor), MAX_BODY, purpose)?;
+        answer(status, &body)
     }
 
     fn masked(&self, uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
@@ -636,11 +640,11 @@ mod tests {
             Err(ApiError::Status(401, None))
         }
 
-        fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError> {
+        fn page(&self, cursor: Option<&str>, purpose: Option<&str>) -> Result<Page, ApiError> {
             self.asked
                 .lock()
                 .expect("the lock")
-                .push(format!("page {cursor:?}"));
+                .push(format!("page {cursor:?} {purpose:?}"));
             Ok(Page {
                 vcons: Vec::new(),
                 next: None,
@@ -714,7 +718,10 @@ mod tests {
         let api = Canned {
             asked: std::sync::Mutex::default(),
         };
-        let page = perform(&api, &Effect::FetchPage(Some("c".to_owned())));
+        let page = perform(
+            &api,
+            &Effect::FetchPage(Some("c".to_owned()), Some("qa".to_owned())),
+        );
         assert!(
             matches!(page, Event::Page(Ok(_))),
             "a page's answer is a page event"
@@ -727,8 +734,8 @@ mod tests {
         );
         assert_eq!(
             *api.asked.lock().expect("the lock"),
-            ["page Some(\"c\")", "key"],
-            "one request each, with the cursor"
+            ["page Some(\"c\") Some(\"qa\")", "key"],
+            "one request each, with the cursor and the purpose"
         );
     }
 
@@ -749,7 +756,7 @@ mod tests {
             Err(ApiError::Status(401, None))
         }
 
-        fn page(&self, _: Option<&str>) -> Result<Page, ApiError> {
+        fn page(&self, _: Option<&str>, _: Option<&str>) -> Result<Page, ApiError> {
             Err(ApiError::Status(401, None))
         }
 
@@ -1504,7 +1511,7 @@ mod tests {
         let (_stub, port, heads) = server(&cert, response("200 OK", r#"{"next":null,"vcons":[]}"#));
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        api.page(Some("abc")).expect("a page");
+        api.page(Some("abc"), None).expect("a page");
         let heads = heads.lock().expect("the lock");
         assert!(
             heads[0].starts_with("get /vcons?limit=100&cursor=abc http/1.1"),
@@ -1731,7 +1738,7 @@ mod tests {
             time::OffsetDateTime::UNIX_EPOCH,
         );
         state.step(
-            Event::Page(api.page(None)),
+            Event::Page(api.page(None, None)),
             time::OffsetDateTime::UNIX_EPOCH,
         );
         assert!(
@@ -1750,7 +1757,7 @@ mod tests {
         };
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        let outcome = api.page(None);
+        let outcome = api.page(None, None);
         assert!(
             matches!(outcome, Err(ApiError::Unreachable(_))),
             "no server, no answer: {outcome:?}"
@@ -1763,7 +1770,7 @@ mod tests {
         let (_stub, port, _) = server(&cert, response("200 OK", &" ".repeat(2 * super::MAX_BODY)));
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        let outcome = api.page(None);
+        let outcome = api.page(None, None);
         assert!(
             matches!(&outcome, Err(ApiError::Malformed(why)) if why.contains("longer than")),
             "the body is not buffered whole: {outcome:?}"
@@ -1833,7 +1840,7 @@ mod tests {
         let (api, listener) = api_of_a_server_that_never_answers(dir.path());
         api.close();
         let began = std::time::Instant::now();
-        let outcome = api.page(None);
+        let outcome = api.page(None, None);
         assert!(
             began.elapsed() < Duration::from_secs(10),
             "no request starts once the client is closed: {:?}",
@@ -1866,7 +1873,7 @@ mod tests {
         let (_stub, port, _) = server(&cert, response("200 OK", r#"{"vcons":[],"next":null}"#));
         let dir = tempfile::tempdir().expect("temp dir");
         let api = HttpApi::new(&client(dir.path(), port, &cert, 0o600)).expect("a client");
-        let page = api.page(None).expect("a page");
+        let page = api.page(None, None).expect("a page");
         assert!(page.vcons.is_empty(), "the page was read: {page:?}");
     }
 

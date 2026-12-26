@@ -149,7 +149,8 @@ fn answered(error: TenantError) -> Outcome {
 }
 
 /// A page of `rows` from `cursor`, a row index an earlier page gave, under
-/// `key`, fitting `room`, with the provenance sentence.
+/// `key`, fitting `room`, with the provenance sentence. For a blocking
+/// thread: it writes the rows several times.
 fn rows_page(
     key: &str,
     rows: &[Value],
@@ -213,18 +214,20 @@ fn tenant_list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Runn
         let args: PageArgs = arguments(args)?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let tenants = server.app.tenants.clone();
-        let listed = api::blocking(move || tenants.list(Actor::Key(caller.key)))
-            .await
-            .map_err(answered)?;
-        let rows: Vec<Value> = listed
-            .iter()
-            .map(|t: &TenantInfo| {
-                let mut row = t.to_json();
-                row["name"] = fence::fence_field(&t.name).into();
-                row
-            })
-            .collect();
-        rows_page("tenants", &rows, args.cursor.as_deref(), room)
+        api::blocking(move || {
+            let rows: Vec<Value> = tenants
+                .list(Actor::Key(caller.key))
+                .map_err(answered)?
+                .iter()
+                .map(|t: &TenantInfo| {
+                    let mut row = t.to_json();
+                    row["name"] = fence::fence_field(&t.name).into();
+                    row
+                })
+                .collect();
+            rows_page("tenants", &rows, args.cursor.as_deref(), room)
+        })
+        .await
     })
 }
 
@@ -350,21 +353,23 @@ fn key_list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running
         let tenant = tenant_id(&args.tenant)?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let tenants = server.app.tenants.clone();
-        let keys = api::blocking(move || tenants.list_keys(Actor::Key(caller.key), Some(tenant)))
-            .await
-            .map_err(answered)?;
-        let rows: Vec<Value> = keys
-            .iter()
-            .map(|k: &KeyInfo| {
-                let mut row = k.to_json()?;
-                // Up to 0.6.6 a label had no length limit.
-                let label: String = k.label.chars().take(crate::tenants::NAME_MAX).collect();
-                row["label"] = fence::fence_field(&label).into();
-                Some(row)
-            })
-            .collect::<Option<_>>()
-            .ok_or_else(|| answered(TenantError::Io))?;
-        rows_page("keys", &rows, args.cursor.as_deref(), room)
+        api::blocking(move || {
+            let rows: Vec<Value> = tenants
+                .list_keys(Actor::Key(caller.key), Some(tenant))
+                .map_err(answered)?
+                .iter()
+                .map(|k: &KeyInfo| {
+                    let mut row = k.to_json()?;
+                    // Up to 0.6.6 a label had no length limit.
+                    let label: String = k.label.chars().take(crate::tenants::NAME_MAX).collect();
+                    row["label"] = fence::fence_field(&label).into();
+                    Some(row)
+                })
+                .collect::<Option<_>>()
+                .ok_or_else(|| answered(TenantError::Io))?;
+            rows_page("keys", &rows, args.cursor.as_deref(), room)
+        })
+        .await
     })
 }
 
@@ -411,9 +416,12 @@ fn audit_read<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Runni
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let tenants = server.app.tenants.clone();
         let one_more = super::audit::more(query);
-        let lines = api::blocking(move || tenants.audit_page(Actor::Key(caller.key), &one_more))
-            .await
-            .map_err(answered)?;
-        super::audit::records(lines, &query, room)
+        api::blocking(move || {
+            let lines = tenants
+                .audit_page(Actor::Key(caller.key), &one_more)
+                .map_err(answered)?;
+            super::audit::records(lines, &query, room)
+        })
+        .await
     })
 }

@@ -572,14 +572,15 @@ with [`at-capacity`](@/problems/at-capacity.md), at once and never queued.
 
 ## Fixed limits
 
-Two limits on how deeply a body nests are fixed: no key changes them. A body
-past either is refused with [`too-deep`](@/problems/too-deep.md) before
-anything deeper is read.
+Some limits on a body are fixed: no key changes them. A body past one is
+refused before anything more of it is read.
 
-| Limit | Value | Counted |
-|---|---|---|
-| Signed layers in one body | `64` | JWS objects from the body to the unsigned vCon: `1` for a vCon signed once |
-| Arrays and objects open at once | `64` | in each JSON text read on its own: the body, each signed payload; the outer object counts as `1` |
+| Limit | Value | Counted | Refused with |
+|---|---|---|---|
+| Signed layers in one body | `64` | JWS objects from the body to the unsigned vCon: `1` for a vCon signed once | [`too-deep`](@/problems/too-deep.md) |
+| Arrays and objects open at once | `64` | in each JSON text read on its own: the body, each signed payload; the outer object counts as `1` | [`too-deep`](@/problems/too-deep.md) |
+| Signatures in one signed layer | `16` | the entries of `signatures`, since 0.7.3 | [`bad-jws`](@/problems/bad-jws.md) |
+| Recipients of an encrypted vCon | `64` | the entries of `recipients`, since 0.7.3 | [`bad-jwe`](@/problems/bad-jwe.md) |
 
 - **Signed layers.** The vCon core draft (draft -05 section 6.2.3, Long Term
   Archiving of Signed vCons) signs an archived vCon again, as the payload of
@@ -592,6 +593,17 @@ anything deeper is read.
 - **Arrays and objects.** The deepest of those vCons nests 5 deep, and the
   draft's examples 6. `64` is more than ten times that, and below the JSON parser's own
   bound, so a body this deep is told apart from one that is not JSON.
+- **Signatures.** Each signature that is checked costs a hash of the whole
+  payload. A vCon has one, or a second beside it while algorithms change.
+- **Recipients.** A server with a key of its own under `[decryption]` may have
+  to try that key for each recipient, which takes some milliseconds each.
+  `64` is a copy for everyone in a large call.
+
+A vCon stored before 0.7.3 that is past the last two limits stays and is read
+as before. Replacing it is held to them.
+
+A `crit` header is refused whatever it lists, since the server knows no
+such extension; since 0.7.3 a list of more than 16 names is refused as malformed.
 
 Each layer is read in turn, not by recursion, so the stack a request needs
 does not grow with the layers.

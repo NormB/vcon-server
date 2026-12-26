@@ -57,10 +57,14 @@ fn read<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Audit).await?;
         let one_more = more(query);
-        let lines = api::blocking(move || at.store.audit_page(&at.who, &one_more))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        records(lines, &query, room)
+        api::blocking(move || {
+            let lines = at
+                .store
+                .audit_page(&at.who, &one_more)
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            records(lines, &query, room)
+        })
+        .await
     })
 }
 
@@ -76,7 +80,7 @@ pub(super) fn more(query: AuditQuery) -> AuditQuery {
 /// of `query`: the records `query` asks for, cut from the end to fit `room`,
 /// the seq of the last one, and whether the log goes on after it. What a
 /// producer wrote into a record, the `kid` and `alg` of a signature, is
-/// fenced.
+/// fenced. For a blocking thread: it writes the records several times.
 pub(super) fn records(lines: Vec<u8>, query: &AuditQuery, room: usize) -> Result<Value, Outcome> {
     let mut records: Vec<Value> = String::from_utf8(lines)
         .ok()

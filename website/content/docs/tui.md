@@ -98,7 +98,7 @@ and holds a key that can only read.
 | A terminal of 80 columns by 24 lines | the terminal's machine | Smaller works, down to 40 by 8, with fewer columns shown. |
 | One shell for the steps | both | Later steps use variables that earlier steps set. |
 
-The screens on this page are those of releases 0.4.23 to 0.7.2. Releases
+The screens on this page are those of releases 0.4.23 to 0.7.3. Releases
 0.4.7 to 0.4.22 have no consent prompt, no consent record (`c`) and no
 consent refusal screen, and before 0.4.20 the command takes the client
 file with `--config`. Releases 0.4.5 and 0.4.6 have no masked view and no
@@ -409,8 +409,8 @@ Version       <version>
 First stored  <stored> UTC+00:00
 Last updated  <updated> UTC+00:00
 
-The masked view was not read: the tenant requires a purpose for each read of a
-vCon (purpose-required).
+The masked view was not read: the tenant requires a purpose for each list and
+read of vCons (purpose-required).
 …
 Purpose of this read, then Enter: support_
 Enter read  Esc cancel  Ctrl-C quit
@@ -421,6 +421,8 @@ Type the purpose, one word of 1 to 64 lower-case letters, digits, underscores, d
 Esc leaves the prompt and reads nothing, and the refusal stays on the screen.
 
 A purpose that the record does not list is refused with its own message, and the prompt asks again with the text typed so far. A refusal that a purpose does not cure is shown as it is: [a masked view refused under consent](#a-masked-view-refused-under-consent).
+
+Since 0.7.3 the list needs a purpose too, so the command asks for it as it starts. The list then holds only vCons whose record lists the purpose. When no record does, the list is empty and the prompt opens again.
 
 To see a vCon's record, press `c` in the detail view: [the consent record](#the-consent-record).
 
@@ -1337,7 +1339,7 @@ The screens: [A masked view refused under consent](#a-masked-view-refused-under-
 
 | Message | Cause | Do |
 |---|---|---|
-| `the tenant requires a purpose for each read of a vCon (purpose-required)` | The tenant's setting `consent_required` is on and the read stated no purpose. | The command asks for one: [read under consent](#read-under-consent). See [purpose-required](@/problems/purpose-required.md). |
+| `the tenant requires a purpose for each list and read of vCons (purpose-required)` | The tenant's setting `consent_required` is on and the read stated no purpose. | The command asks for one: [read under consent](#read-under-consent). See [purpose-required](@/problems/purpose-required.md). |
 | `the vCon's consent record does not list this purpose (purpose-not-allowed)` | The purpose stated is not one the vCon's record lists. | State one the record lists, as the prompt asks, or have the record changed. See [purpose-not-allowed](@/problems/purpose-not-allowed.md). |
 | `no consent is in force for this vCon: it has no consent record, or the record was revoked or has expired (consent-required)` | The vCon has no record, or the record was revoked, or its end has passed. | Have a record set by a key with the write scope, then press `r`. See [consent-required](@/problems/consent-required.md). |
 | `the vCon's consent record allows the masked view only (consent-scope)` | The record's scope is `summary`, and a reveal or a read of the whole vCon was asked for. | Read the masked view alone, or have the record's scope set to `full`. See [consent-scope](@/problems/consent-scope.md). |

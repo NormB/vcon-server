@@ -142,23 +142,30 @@ pub struct KeptRow {
 
 /// A live uuid as the list reads it: its current version, the uuid's first
 /// store time, and the current version's store time if its row is there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedRow {
     pub uuid: Uuid,
     pub version: VersionId,
     pub stored_at: i64,
     pub updated_at: Option<i64>,
+    /// Its consent record, when the page asked for those with one.
+    pub consent: Option<Consent>,
 }
 
 /// What a page of the list asks the catalog for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageQuery {
-    /// Rows strictly before this (stored_at, uuid) in the list's order.
+    /// Rows strictly before this (stored_at, uuid) in the list's order;
+    /// with the nil uuid, those stored before that time, whatever the order
+    /// within one time is.
     pub before: Option<(i64, Uuid)>,
     pub since: Option<i64>,
     pub until: Option<i64>,
     /// How many rows at most.
     pub rows: i64,
+    /// Only vCons with a consent record, each with it: what a tenant that
+    /// requires consent lists. One without a record is not read at all.
+    pub consented: bool,
 }
 
 /// A version row as `check` and `examine` read it.

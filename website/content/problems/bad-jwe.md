@@ -12,7 +12,7 @@ In an encrypted vCon:
 
 - `unprotected` is absent or is not an object;
 - `iv`, `ciphertext` or `tag` is absent, empty, or not base64url without padding;
-- `recipients` is not an array of one object or more;
+- `recipients` is not an array of one object or more, or has more than 64 (since 0.7.3);
 - a recipient's `header` is not an object, or its `encrypted_key` is neither base64url nor the empty string;
 - `protected` is not base64url of a JSON object with at least one member, or `aad` is not base64url;
 - `alg` or `enc` is not a string, or is empty;

@@ -10,7 +10,8 @@ use super::{Hints, Outcome, Running, Server, Spec, arguments, budget, opened, te
 use crate::access::{Caller, Scope};
 use crate::api::{self, Problem};
 use crate::audit::Action;
-use crate::ids::VersionId;
+use crate::consent::Asked;
+use crate::ids::{TenantId, VersionId};
 use crate::store::{Created, Cursor, ListQuery};
 
 /// The vCon tools.
@@ -148,23 +149,66 @@ pub(super) struct SearchArgs {
     hits: Option<u64>,
     /// The next an earlier answer gave, to go on in the same window.
     cursor: Option<String>,
+    /// Why the vCons are searched: one token, as vcon_get takes it. A tenant that requires
+    /// consent refuses a search without one, and searches only vCons whose consent record
+    /// lists it and allows the whole vCon.
+    purpose: Option<String>,
 }
 
-fn search<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
+/// What a list or a search of `tenant` is asked for: the purpose its
+/// arguments name, and whether the tenant requires one.
+async fn asked(server: &Server, tenant: TenantId, purpose: Option<&str>) -> Result<Asked, Outcome> {
+    let purpose = purpose
+        .map(api::purpose::token)
+        .transpose()
+        .map_err(Outcome::Refused)?
+        .map(str::to_owned);
+    let required = consent_required(server, tenant).await?;
+    if required && purpose.is_none() {
+        return Err(Outcome::Refused(Problem::PurposeRequired));
+    }
+    Ok(Asked { purpose, required })
+}
+
+/// Whether `tenant` requires consent, read now.
+async fn consent_required(server: &Server, tenant: TenantId) -> Result<bool, Outcome> {
+    let tenants = server.app.tenants.clone();
+    api::blocking(move || tenants.consent_required(tenant))
+        .await
+        .map_err(|e| Outcome::Refused(Problem::Tenant(e)))
+}
+
+fn search<'a>(server: &'a Server, caller: Caller, mut args: JsonObject) -> Running<'a> {
     Box::pin(async move {
+        // The purpose is no part of the request rule, which the route's
+        // body shares: there it is a header.
+        let purpose = match args.remove("purpose") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(purpose)) => Some(purpose),
+            Some(_) => return Err(Outcome::Arguments),
+        };
         let at = opened(server, caller, Scope::Read).await?;
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let asked = asked(server, tenant, purpose.as_deref()).await?;
         let body = Value::Object(args);
         let budget = Some(server.app.mcp.response_bytes);
-        api::search_route::searched(&server.app, caller.key, tenant, at.store, &body, budget)
-            .await
-            .map_err(|unanswered| {
-                if unanswered.kept {
-                    Outcome::Answered(unanswered.problem)
-                } else {
-                    Outcome::Refused(unanswered.problem)
-                }
-            })
+        api::search_route::searched(
+            &server.app,
+            caller.key,
+            tenant,
+            at.store,
+            &body,
+            budget,
+            asked,
+        )
+        .await
+        .map_err(|unanswered| {
+            if unanswered.kept {
+                Outcome::Answered(unanswered.problem)
+            } else {
+                Outcome::Refused(unanswered.problem)
+            }
+        })
     })
 }
 
@@ -387,11 +431,7 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         // refuses it; the tool returns the whole vCon, so the full view's
         // rule applies. A refusal is recorded as the read it was.
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
-        let tenants = server.app.tenants.clone();
-        let required = api::blocking(move || tenants.consent_required(tenant))
-            .await
-            .map_err(|e| Outcome::Refused(Problem::Tenant(e)))?;
-        if required {
+        if consent_required(server, tenant).await? {
             api::purpose::decide(&at.store, uuid, purpose, crate::consent::View::Full)
                 .await
                 .map_err(Outcome::Refused)?;
@@ -399,16 +439,21 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         // Store records the read, with the purpose it named, before any of
         // its text is returned.
         let stated = purpose.map(str::to_owned);
-        let stored = api::blocking(move || at.store.get_for(&at.who, uuid, stated.as_deref()))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        let text = super::vcon_text(&stored, server.app.limits.inflated)?;
-        let head = json!({
-            "uuid": uuid.to_string(),
-            "version": stored.version.to_string(),
-            "gzip": stored.gzip,
-        });
-        text_result(head, &text, args.cursor.as_deref(), room)
+        let inflated = server.app.limits.inflated;
+        api::blocking(move || {
+            let stored = at
+                .store
+                .get_for(&at.who, uuid, stated.as_deref())
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            let text = super::vcon_text(&stored, inflated)?;
+            let head = json!({
+                "uuid": uuid.to_string(),
+                "version": stored.version.to_string(),
+                "gzip": stored.gzip,
+            });
+            text_result(head, &text, args.cursor.as_deref(), room)
+        })
+        .await
     })
 }
 
@@ -427,6 +472,9 @@ pub(super) struct ListArgs {
     until: Option<String>,
     /// The most bytes the result may hold; the server's ceiling applies.
     max_bytes: Option<u64>,
+    /// Why the vCons are listed: one token, as vcon_get takes it. A tenant that requires
+    /// consent refuses a list without one, and lists only vCons whose consent record lists it.
+    purpose: Option<String>,
 }
 
 fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> {
@@ -448,27 +496,33 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
         });
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Read).await?;
-        let listing = api::blocking(move || at.store.list(&at.who, &query))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        let rows = match listing.to_json()["vcons"].take() {
-            Value::Array(rows) => rows,
-            _ => Vec::new(),
-        };
-        let page = |kept: usize| {
-            let next = if kept < rows.len() {
-                Some(Cursor::after(&listing.vcons[kept - 1]))
-            } else {
-                listing.next
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
+        let asked = asked(server, tenant, args.purpose.as_deref()).await?;
+        api::blocking(move || {
+            let listing = at
+                .store
+                .list_for(&at.who, &query, &asked)
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            let rows = match listing.to_json()["vcons"].take() {
+                Value::Array(rows) => rows,
+                _ => Vec::new(),
             };
-            json!({
-                "looked": looked,
-                "vcons": rows[..kept],
-                "truncated": next.is_some(),
-                "next_cursor": next.map(|c| c.to_string()),
-            })
-        };
-        let kept = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
-        Ok(page(kept))
+            let page = |kept: usize| {
+                let next = if kept < rows.len() {
+                    Some(Cursor::after(&listing.vcons[kept - 1]))
+                } else {
+                    listing.next
+                };
+                json!({
+                    "looked": looked,
+                    "vcons": rows[..kept],
+                    "truncated": next.is_some(),
+                    "next_cursor": next.map(|c| c.to_string()),
+                })
+            };
+            let kept = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
+            Ok(page(kept))
+        })
+        .await
     })
 }

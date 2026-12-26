@@ -6,6 +6,85 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-26
+
+### Security
+
+- **A vCon with long lists could hold the server's memory or threads.**
+  - Was: Checking a vCon's names, events, dialogs and hashes, and erasing one of
+    its parties, took work by the product of two lists.
+  - Effect: The work now grows with the size of the vCon. A key with `write` was
+    enough to use it, and every tenant felt it.
+  - Do: Update the server. Programs that read vCons with `vcon`, `libvcon` or
+    `vcon-client` need the update too.
+- **A vCon with many signatures or recipients could hold the server's
+  threads.**
+  - Was: Each was checked, however many there were, on a server that checks
+    signatures or has a tenant's decryption key.
+  - Effect: More than 16 signatures in one layer are refused as `bad-jws`, more
+    than 64 recipients as `bad-jwe`.
+  - Limit: A stored vCon past these numbers stays and is read as before.
+  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+- **A long page of an MCP tool could hold the threads that serve requests.**
+  - Was: Fitting a page to `max_bytes` wrote its rows again for each row
+    dropped, on those threads.
+  - Effect: It is found by halving, on other threads. A key with `audit` was
+    enough to use it.
+- **`url_fetch` takes no address of the local NAT64 range of RFC 8215.**
+  - Was: This range, which a network may lead to its private addresses, counted
+    as public.
+
+### Changed
+
+- **Breaking: with `consent_required` on, a list and a search need a purpose.**
+  - Was: They showed every vCon, also one that a read refuses.
+  - Effect: Without one they answer 400 `purpose-required`; with one they show
+    only vCons whose consent record allows it. So do the MCP tools.
+  - Limit: The setting is off by default, and then nothing changes. `purposes`
+    in the 400 lists those that the tenant's records name.
+  - Do: If a tenant has it on, send the header `Purpose` with `GET /vcons` and
+    `POST /vcons/search`, and `purpose` with the MCP tools.
+  - Docs: [Reading under consent](https://vcon-server.com/docs/http-api/)
+- **The answer of `erase-party` has two more members.**
+  - Effect: `erased.subject`, and `not_attributed.subject`, which is `true`
+    while the vCon still has a subject.
+  - Docs: [Erasing one party's
+    data](https://vcon-server.com/docs/http-api/)
+
+### Added
+
+- **Erasing a party can erase the vCon's `subject` and its exact times.**
+  - Was: Both stayed. A subject often names the person, and a start time with
+    a duration can point to the call.
+  - Effect: On request, `"subject": "erase"` removes the subject, and
+    `"times": "coarse"` cuts each time to its day and rounds durations up to
+    whole minutes.
+  - Limit: The `uuid` stays, and one of version 7 or 8 holds a time.
+  - Docs: [Erasing one party's
+    data](https://vcon-server.com/docs/http-api/)
+- **An export says which columns hold names and numbers, and can leave them
+  out.**
+  - Effect: The command and the manifest list them in `personal`.
+    `export parquet --omit-names` writes neither `subject` nor `parties`.
+  - Docs: [Export to Parquet](https://vcon-server.com/docs/export-parquet/)
+- **The server warns at start when tenants have not set `live_retention`.**
+  - Effect: One line with their number, and no name: their vCons are kept
+    until somebody deletes them.
+  - Do: Set a period, or `off` to say that this is meant.
+  - Docs: [Expiry of live
+    vCons](https://vcon-server.com/docs/retention-and-holds/)
+- **`check` counts the vCons whose `uuid` holds a time.**
+  - Was: Nothing said that the audit log keeps such a `uuid`, which can hold the
+    time of a call, after the vCon is erased.
+  - Effect: `uuids_with_time` on each tenant's line.
+  - Do: Where that matters, send vCons with a random `uuid`.
+  - Docs: [A uuid can hold the time of a
+    call](https://vcon-server.com/docs/audit-logs/)
+- **`vcon-client list` takes `--purpose`.**
+  - Effect: It lists the vCons of a tenant that requires consent, those that
+    the purpose allows.
+  - Docs: [The client](https://vcon-server.com/docs/vcon-client/)
+
 ## [0.7.2] - 2026-12-24
 
 ### Added
@@ -3206,7 +3285,8 @@ All notable changes to this project are recorded here. The format follows
   - Limit: `vcon::MAX_SIGNED_LAYERS`, `vcon::MAX_JSON_DEPTH` and
     `vcon::Rejection::TooDeep` name the limits.
 
-[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/NormB/vcon-server/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/NormB/vcon-server/releases/tag/v0.7.3
 [0.7.2]: https://github.com/NormB/vcon-server/releases/tag/v0.7.2
 [0.7.1]: https://github.com/NormB/vcon-server/releases/tag/v0.7.1
 [0.7.0]: https://github.com/NormB/vcon-server/releases/tag/v0.7.0

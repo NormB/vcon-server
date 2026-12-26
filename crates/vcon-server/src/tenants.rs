@@ -2059,6 +2059,30 @@ mod tests {
         }
     }
 
+    /// `off` that somebody set is a decision; a tenant without the setting
+    /// is one nobody decided for.
+    #[test]
+    fn the_tenants_without_live_retention_are_those_that_never_set_it() {
+        let f = fixture();
+        assert_eq!(f.tenants.without_live_retention(), Ok((0, 0)), "no tenant");
+        let made = ["one", "two", "three"].map(|name| {
+            f.tenants
+                .create(Actor::Cli, name, None)
+                .expect("creates a tenant")
+        });
+        assert_eq!(f.tenants.without_live_retention(), Ok((3, 3)), "none set");
+        for (tenant, value) in made.into_iter().zip(["90d", "off"]) {
+            f.tenants
+                .set_settings(
+                    Actor::Cli,
+                    tenant,
+                    &serde_json::json!({ "live_retention": value }),
+                )
+                .expect("the setting");
+        }
+        assert_eq!(f.tenants.without_live_retention(), Ok((1, 3)), "the third");
+    }
+
     #[test]
     fn server_sqlite_is_a_catalog_under_the_master_keys_catalog_key() {
         let f = fixture();

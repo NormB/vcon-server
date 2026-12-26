@@ -84,12 +84,14 @@ pub enum Command {
     StorageMoveObjects,
     /// Writes the tenant's kept versions as Parquet files to `to`, a
     /// directory or an `s3://bucket/prefix`, beside a running server.
-    /// `since` and `until` are RFC 3339 times.
+    /// `since` and `until` are RFC 3339 times; `omit_names` leaves out the
+    /// columns that hold names and numbers.
     ExportParquet {
         tenant: String,
         to: String,
         since: Option<String>,
         until: Option<String>,
+        omit_names: bool,
     },
     KeyCreate {
         owner: Owner,
@@ -978,13 +980,14 @@ fn run_on(
             to,
             since,
             until,
+            omit_names,
         } => export_parquet(
             config,
             &tenants,
             tenant,
             to,
-            since.as_deref(),
-            until.as_deref(),
+            (since.as_deref(), until.as_deref()),
+            *omit_names,
             out,
         ),
         Command::RekeyTenant { id } => Ok(tenants.rekey_tenant(who, tenant_id(id)?)?),
@@ -1116,8 +1119,8 @@ fn export_parquet(
     tenants: &Tenants,
     tenant: &str,
     to: &str,
-    since: Option<&str>,
-    until: Option<&str>,
+    (since, until): (Option<&str>, Option<&str>),
+    omit_names: bool,
     out: &mut dyn Write,
 ) -> Result<(), CommandError> {
     use crate::export::target::Place;
@@ -1141,6 +1144,7 @@ fn export_parquet(
     let store = tenants.store(id)?;
     let plan = Plan {
         level,
+        omit_names,
         since,
         until,
         sizes: export::SIZES,
@@ -1153,6 +1157,7 @@ fn export_parquet(
         &serde_json::json!({
             "tenant": id.to_string(),
             "metadata": level.as_str(),
+            "personal": export::columns::personal(level, omit_names),
             "to": target.describe(),
             "manifest": done.manifest,
             "seq": done.seq,
@@ -1585,6 +1590,7 @@ pub(crate) fn check(
                 "name": tenant.name,
                 "versions": store.map(|s| s.versions),
                 "packed": store.map(|s| s.packed),
+                "uuids_with_time": store.map(|s| s.uuids_with_time),
                 "usage": store.map(|s| s.counted.to_json()),
                 "usage_counter": store.and_then(|s| s.usage).map(crate::limits::Usage::to_json),
                 "damaged": store.map(|s| s.damaged.iter().map(ToString::to_string).collect::<Vec<_>>()),
@@ -2727,6 +2733,7 @@ mod tests {
             Examination {
                 versions: 3,
                 packed: 0,
+                uuids_with_time: 2,
                 damaged: vec![],
                 leftovers: vec!["a.tmp".to_owned()],
                 due: 0,
@@ -4447,6 +4454,7 @@ mod tests {
                         to: elsewhere("parquet").display().to_string(),
                         since: Some("2000-01-01T00:00:00Z".to_owned()),
                         until: None,
+                        omit_names: false,
                     })
                     .map(drop)
                 }),
@@ -4551,6 +4559,7 @@ mod tests {
             to: to.display().to_string(),
             since: Some("2000-01-01T00:00:00Z".to_owned()),
             until: None,
+            omit_names: false,
         };
         let server = datadir::lock(&s.config.data_dir, Sharing::Serve).expect("a server");
         let out = s.run(export.clone()).expect("exports beside a server");
@@ -4602,6 +4611,7 @@ mod tests {
             to: to.to_owned(),
             since: since.map(str::to_owned),
             until: until.map(str::to_owned),
+            omit_names: false,
         };
         let dir = s._dir.path().join("out").display().to_string();
         assert!(
@@ -4638,6 +4648,7 @@ mod tests {
                 to: dir.clone(),
                 since: None,
                 until: None,
+                omit_names: false,
             })),
             TenantError::NotFound,
             "an unknown tenant is not found"

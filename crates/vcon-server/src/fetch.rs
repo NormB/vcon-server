@@ -457,6 +457,9 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         // (RFC 6666).
         || s[..6] == [0; 6]
         || s[..4] == [0x100, 0, 0, 0]
+        // The NAT64 prefix for local use (RFC 8215): where the translator
+        // leads is its network's own choice.
+        || s[..3] == [0x64, 0xff9b, 1]
         // Unique local (RFC 4193), link-local, site-local and multicast.
         || (s[0] & 0xfe00) == 0xfc00
         || (s[0] & 0xffc0) == 0xfe80
@@ -510,6 +513,9 @@ mod tests {
             (v6([0, 0, 0, 0, 0, 0xffff, 0x7f00, 1]), false),
             (v6([0, 0, 0, 0, 0, 0xffff, 0x5db8, 0xd70e]), true),
             (v6([0x64, 0xff9b, 0, 0, 0, 0, 0x0a00, 1]), false),
+            (v6([0x64, 0xff9b, 0, 0, 0, 0, 0x5db8, 0xd70e]), true),
+            (v6([0x64, 0xff9b, 1, 0, 0, 0, 0x0a00, 1]), false),
+            (v6([0x64, 0xff9b, 1, 0xffff, 0, 0, 0x5db8, 0xd70e]), false),
             (v6([0x2002, 0x7f00, 1, 0, 0, 0, 0, 0]), false),
         ];
         for (ip, public) in cases {

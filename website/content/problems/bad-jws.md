@@ -8,7 +8,7 @@ problem_title = "A signature lacks a member or has a malformed one"
 
 ## When
 
-In a signed vCon, `signatures` is not an array of one Signature Object or more, or one of them:
+In a signed vCon, `signatures` is not an array of one Signature Object or more, or has more than 16 of them (since 0.7.3), or one of them:
 
 - has no `header` object or no `signature`;
 - has a `signature` that is not base64url without padding, or is empty under an algorithm other than `none`;

@@ -72,7 +72,9 @@ what every earlier release wrote.
   read that named one, and on a refusal of such a read made once the
   purpose is admitted: a refusal for a missing or revoked consent record,
   for a purpose the record does not list, for a scope that bars the view,
-  or for a bad path or query. A read that names none carries none. A
+  or for a bad path or query. Since 0.7.3 it is also on the `list`, `search`
+  and `search_hit` records of a list or a search that named one. A read that
+  names none carries none. A
   purpose that is not a token is refused and stated by no record.
 - **`signer`** is an object that states who a signed vCon says signed it:
   `alg` and `kid`, the values of the outermost signature's protected
@@ -168,6 +170,8 @@ action through MCP is recorded as its HTTP route records it.
 | `consent_read` | a vCon's consent record read (`GET /vcons/{uuid}/consent`) | the tenant's |
 | `renew` | a live vCon renewed (`POST /vcons/{uuid}/renew`), so its `live_retention` period starts again; a refused call is recorded too | the tenant's |
 | `erase_party` | one party's data erased from a live vCon (`POST /vcons/{uuid}/erase-party`); the `target` is the uuid, a slash and the party's index (`<uuid>/0`), and the `version` is the new version, or the current one when nothing was left to erase; a refused call is recorded too, with its status. An erasure that erased a party states its [`fingerprint`](#the-fingerprint-of-an-erased-party); one that `audit erasures-missing --apply` ran again after a restore has the actor `restore`. Each version the erasure destroys also gets a `purge` record, before this one | the tenant's |
+| `erase_subject` | since 0.7.3: the vCon's `subject` erased by an erasure that asked for it, with the `target` and `version` of its `erase_party` record, which it follows | the tenant's |
+| `coarsen_times` | since 0.7.3: the times cut to the day by an erasure that asked for it, with the `target` and `version` of its `erase_party` record, which it follows | the tenant's |
 | `expire` | a live vCon expired by the purge sweep under the tenant's [`live_retention`](@/docs/retention-and-holds.md#expiry-of-live-vcons) and deleted as `DELETE /vcons/{uuid}` deletes it (actor `sweep`) | the tenant's |
 | `audit_read` | a page of a log read over HTTPS or MCP (`GET /audit`, `GET /admin/audit`) | the log read |
 | `retention` | the tenant's retention period changed, copied from the admin log's `tenant_retention` | the tenant's |

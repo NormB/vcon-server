@@ -153,17 +153,22 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
             .transpose()?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Legal).await?;
-        let read = api::blocking(move || at.store.legal_get(&at.who, uuid, version))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        let text = super::vcon_text(&read.stored, server.app.limits.inflated)?;
-        let head = json!({
-            "uuid": uuid.to_string(),
-            "version": read.stored.version.to_string(),
-            "state": if read.deleted { "deleted" } else { "live" },
-            "gzip": read.stored.gzip,
-        });
-        text_result(head, &text, args.cursor.as_deref(), room)
+        let inflated = server.app.limits.inflated;
+        api::blocking(move || {
+            let read = at
+                .store
+                .legal_get(&at.who, uuid, version)
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            let text = super::vcon_text(&read.stored, inflated)?;
+            let head = json!({
+                "uuid": uuid.to_string(),
+                "version": read.stored.version.to_string(),
+                "state": if read.deleted { "deleted" } else { "live" },
+                "gzip": read.stored.gzip,
+            });
+            text_result(head, &text, args.cursor.as_deref(), room)
+        })
+        .await
     })
 }
 
@@ -192,22 +197,26 @@ fn versions<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running
             .unwrap_or(0);
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Legal).await?;
-        let kept = api::blocking(move || at.store.legal_versions(&at.who, uuid))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        // The rendering GET /legal/vcons/{uuid}/versions answers.
-        let rows = api::versions_json(&kept)
-            .ok_or(Outcome::Answered(Problem::Store(StoreError::Damaged)))?;
-        let rows = rows.get(start..).ok_or(Outcome::Arguments)?;
-        let page = |n: usize| {
-            json!({
-                "uuid": uuid.to_string(),
-                "versions": rows[..n],
-                "truncated": n < rows.len(),
-                "next_cursor": (n < rows.len()).then(|| (start + n).to_string()),
-            })
-        };
-        let n = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
-        Ok(page(n))
+        api::blocking(move || {
+            let kept = at
+                .store
+                .legal_versions(&at.who, uuid)
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            // The rendering GET /legal/vcons/{uuid}/versions answers.
+            let rows = api::versions_json(&kept)
+                .ok_or(Outcome::Answered(Problem::Store(StoreError::Damaged)))?;
+            let rows = rows.get(start..).ok_or(Outcome::Arguments)?;
+            let page = |n: usize| {
+                json!({
+                    "uuid": uuid.to_string(),
+                    "versions": rows[..n],
+                    "truncated": n < rows.len(),
+                    "next_cursor": (n < rows.len()).then(|| (start + n).to_string()),
+                })
+            };
+            let n = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
+            Ok(page(n))
+        })
+        .await
     })
 }

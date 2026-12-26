@@ -53,13 +53,11 @@
 //! assert_eq!(untyped.rule, "4.6.6-url-type", "an attachment's type is told somewhere");
 //! ```
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value};
 
 use crate::media;
 use crate::rules::{Kind, Location, Version, Violation};
-use crate::write::digest;
+use crate::write::Digests;
 
 /// What holds a `url`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,20 +327,14 @@ impl Reference {
     /// Whether at least one `content_hash` is of an algorithm this crate
     /// computes, and each such one is the hash of `bytes`.
     fn hashes_match(&self, bytes: &[u8]) -> bool {
-        let mut computed = 0;
+        let mut digests = Digests::of(bytes);
+        let mut computed = false;
         let all = self.hashes.iter().all(|token| {
-            let Some((algorithm, claimed)) = token.split_once('-') else {
-                return true;
-            };
-            match digest(algorithm, bytes) {
-                Some(real) => {
-                    computed += 1;
-                    URL_SAFE_NO_PAD.encode(real) == claimed
-                }
-                None => true,
-            }
+            let matches = digests.matches(token);
+            computed |= matches.is_some();
+            matches != Some(false)
         });
-        all && computed > 0
+        all && computed
     }
 }
 

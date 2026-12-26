@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.7.2",
+    "version": "0.7.3",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -264,7 +264,7 @@
       "get": {
         "operationId": "listVcons",
         "summary": "List the tenant's live vCons, newest stored first",
-        "description": "Needs a key with the read scope.",
+        "description": "Needs a key with the read scope. When the tenant's setting consent_required is true the request needs a Purpose header, and the list holds only vCons whose consent record is in force and lists the purpose, of either scope. No count and no cursor tells of the others.",
         "security": [
           {
             "bearer": []
@@ -282,7 +282,7 @@
             }
           },
           "400": {
-            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query or key-and-session",
+            "description": "A bad request: bad-body, bad-path-uuid, bad-path-version, bad-query, key-and-session or purpose-required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -390,6 +390,9 @@
           },
           {
             "$ref": "#/components/parameters/until"
+          },
+          {
+            "$ref": "#/components/parameters/purpose"
           }
         ]
       }
@@ -398,7 +401,7 @@
       "post": {
         "operationId": "searchVcons",
         "summary": "Search the text of the tenant's live vCons first stored in a time window",
-        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404 no-route to such a key, as to a path no route has, after the key and its scope are checked. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer.",
+        "description": "Needs a key with the read scope, and search turned on (search.enabled); while it is off the route answers 404 no-route to such a key, as to a path no route has, after the key and its scope are checked. The answer names the vCons that match and the parts they match in, never their text. Each search and each hit is recorded before the answer. When the tenant's setting consent_required is true the request needs a Purpose header, and only vCons whose consent record is in force, lists the purpose and has the scope full are searched and counted.",
         "security": [
           {
             "bearer": []
@@ -427,7 +430,7 @@
             }
           },
           "400": {
-            "description": "A bad request: bad-query, bad-body or key-and-session",
+            "description": "A bad request: bad-query, bad-body, key-and-session or purpose-required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -542,7 +545,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/purpose"
+          }
+        ]
       }
     },
     "/vcons/{uuid}": {
@@ -554,7 +562,7 @@
       "get": {
         "operationId": "readVcon",
         "summary": "Read the current version, as stored, or its masked view",
-        "description": "Needs a key with the read scope. With reveal, the answer is the same and the audit log records the read as a reveal of that part. With view=masked, the answer is the vCon's masked view (JSON, no content), recorded as read_masked; view and reveal are not taken together. When the tenant's setting consent_required is true the request needs a Purpose header and the vCon's consent record must be in force, list the purpose and have a scope that allows the view: scope summary allows view=masked alone and bars the stored body and every reveal. A refusal is recorded as the read it was, with its status. The legal routes, the list and the search do not take a purpose.",
+        "description": "Needs a key with the read scope. With reveal, the answer is the same and the audit log records the read as a reveal of that part. With view=masked, the answer is the vCon's masked view (JSON, no content), recorded as read_masked; view and reveal are not taken together. When the tenant's setting consent_required is true the request needs a Purpose header and the vCon's consent record must be in force, list the purpose and have a scope that allows the view: scope summary allows view=masked alone and bars the stored body and every reveal. A refusal is recorded as the read it was, with its status. The list and the search need the header too; the legal routes do not take a purpose.",
         "parameters": [
           {
             "$ref": "#/components/parameters/reveal"
@@ -1664,7 +1672,7 @@
       "post": {
         "operationId": "eraseParty",
         "summary": "Erase one party's data from the current version",
-        "description": "Needs a key with the delete scope. Writes a new version of the vCon in which the named party's parts are a placeholder (the party becomes {}, its sessions, dialogs, analyses and attachments keep their shape and lose their content, events that hold more than indices and a time are removed, and the vCon gains a redacted_from member of type party-erasure and an updated_at of the erasure time; a vCon of 0.4.0 gains a redacted member instead and keeps its updated_at), and in the same commit destroys every older version with its data key. If-Match must name the current version. A signed or encrypted vCon, a vCon with an amended_from member (amended in a vCon of 0.4.0) and a vCon under a legal hold are refused. A part shared with another party is refused unless the body says \"shared\": \"erase\". The answer holds indices and counts only. Erasing a party that is already erased writes nothing and answers with the current version. Recorded as erase_party, with the target the uuid, a slash and the party index, and as a purge for each version destroyed.",
+        "description": "Needs a key with the delete scope. Writes a new version of the vCon in which the named party's parts are a placeholder (the party becomes {}, its sessions, dialogs, analyses and attachments keep their shape and lose their content, events that hold more than indices and a time are removed, and the vCon gains a redacted_from member of type party-erasure and an updated_at of the erasure time; a vCon of 0.4.0 gains a redacted member instead and keeps its updated_at), and in the same commit destroys every older version with its data key. With subject the vCon's subject goes too, and with times the times of the party's parts are cut to the day. If-Match must name the current version. A signed or encrypted vCon, a vCon with an amended_from member (amended in a vCon of 0.4.0) and a vCon under a legal hold are refused. A part shared with another party is refused unless the body says \"shared\": \"erase\". The answer holds indices and counts only. Erasing a party that is already erased writes nothing and answers with the current version. Recorded as erase_party, with the target the uuid, a slash and the party index, and as a purge for each version destroyed.",
         "security": [
           {
             "bearer": []
@@ -6973,7 +6981,7 @@
         "name": "Purpose",
         "in": "header",
         "required": false,
-        "description": "What the read is for: one token of 1 to 64 characters of a to z, 0 to 9, underscore, dot and hyphen. Needed when the tenant's setting consent_required is true, and then it must be one the vCon's consent record lists; refused as purpose-required when it is not one token, whether or not the setting is on",
+        "description": "What the read, the list or the search is for: one token of 1 to 64 characters of a to z, 0 to 9, underscore, dot and hyphen. Needed when the tenant's setting consent_required is true; a read is then refused unless the vCon's consent record lists it, and a list or a search shows only vCons whose record does. Refused as purpose-required when it is not one token, whether or not the setting is on",
         "schema": {
           "type": "string",
           "pattern": "^[a-z0-9_.-]{1,64}$"
@@ -7245,7 +7253,21 @@
             "enum": [
               "erase"
             ],
-            "description": "Allow the erasure of a dialog, session, event, analysis or attachment that another party shares: the other party's content in it is lost too"
+            "description": "Allow the erasure of a dialog, session, event, analysis or attachment that another party shares: the other party's content in it is lost too. Coarse times need it too, since the time of a shared part is the time of the other party as well"
+          },
+          "subject": {
+            "type": "string",
+            "enum": [
+              "erase"
+            ],
+            "description": "Erase the vCon's subject too: it belongs to no party and often names one. Since 0.7.3"
+          },
+          "times": {
+            "type": "string",
+            "enum": [
+              "coarse"
+            ],
+            "description": "Cut each time of the party's parts, and the vCon's created_at, to its day, and round each duration up to whole minutes; a time that cannot be read is removed. The uuid is not changed, and a version 7 or 8 uuid holds a time. Since 0.7.3"
           }
         }
       },
@@ -7278,7 +7300,8 @@
               "sessions",
               "events",
               "analysis",
-              "attachments"
+              "attachments",
+              "subject"
             ],
             "properties": {
               "dialog": {
@@ -7322,16 +7345,21 @@
                   "minimum": 0
                 },
                 "uniqueItems": true
+              },
+              "subject": {
+                "type": "boolean",
+                "description": "Whether the vCon's subject was erased"
               }
             }
           },
           "not_attributed": {
             "type": "object",
-            "description": "Analyses and attachments that name no dialog or party, which the server does not erase",
+            "description": "What names no dialog or party, so that the server does not erase it: analyses, attachments and the subject",
             "additionalProperties": false,
             "required": [
               "analysis",
-              "attachments"
+              "attachments",
+              "subject"
             ],
             "properties": {
               "analysis": {
@@ -7349,6 +7377,10 @@
                   "minimum": 0
                 },
                 "uniqueItems": true
+              },
+              "subject": {
+                "type": "boolean",
+                "description": "Whether the vCon still has a subject, which the request did not ask to erase"
               }
             }
           },
@@ -7715,7 +7747,16 @@
           },
           "detail": {
             "type": "string",
-            "description": "encrypted-refused: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked; with rule: what the rule requires, in a sentence"
+            "description": "encrypted-refused: why the encrypted vCon is refused, naming the checks that cannot run on it and the setting that stores it unchecked; with rule: what the rule requires, in a sentence; purpose-required, of a list or a search: where the purpose goes"
+          },
+          "purposes": {
+            "type": "array",
+            "description": "purpose-required, of a list or a search of a tenant that requires consent: the purposes that its newest consent records in force list, sorted, at most 64; absent when they cannot be read",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
           },
           "shared": {
             "type": "object",
@@ -7988,7 +8029,7 @@
               "string",
               "null"
             ],
-            "description": "The next page's cursor; null on the last"
+            "description": "The next page's cursor; null on the last. Under consent_required a page may hold fewer vCons than the limit, or none, and still have one"
           }
         }
       },

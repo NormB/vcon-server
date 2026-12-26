@@ -16,7 +16,7 @@ use crate::gzip::inflate;
 use crate::identity::parse_uuid_text;
 use crate::jose::{Profile, Syntax, check_signature, signed_advice};
 use crate::json::parse_object;
-use crate::read::{MAX_SIGNED_LAYERS, Rejection};
+use crate::read::{MAX_SIGNATURES, MAX_SIGNED_LAYERS, Rejection};
 use crate::rules::{Allow, Version, Violation};
 
 /// Returns the uuid of the vCon inside a signed body, the version it is
@@ -134,16 +134,19 @@ fn payload_of(
 /// Checks every Signature Object of one JWS layer, notes in `profile` the
 /// rules of one version it breaks, and adds the `uuid` of its headers to
 /// `uuids`. `signatures` must hold one object or more: a JWS with no
-/// signature has no header to carry `x5c` or `x5u`.
+/// signature has no header to carry `x5c` or `x5u`. More than
+/// [`MAX_SIGNATURES`] are refused before the first is read.
 fn check_signatures(
     layer: &Map<String, Value>,
     profile: &mut Profile,
     uuids: &mut Vec<Value>,
 ) -> Result<(), Rejection> {
     match layer.get("signatures") {
-        Some(Value::Array(signatures)) if !signatures.is_empty() => signatures
-            .iter()
-            .try_for_each(|entry| check_signature(entry, profile, uuids)),
+        Some(Value::Array(signatures)) if (1..=MAX_SIGNATURES).contains(&signatures.len()) => {
+            signatures
+                .iter()
+                .try_for_each(|entry| check_signature(entry, profile, uuids))
+        }
         _ => Err(Rejection::BadJws),
     }
 }

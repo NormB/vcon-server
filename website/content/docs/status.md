@@ -7,7 +7,7 @@ weight = 79
 group = "project"
 +++
 
-vcon-server 0.7.2 is released: the `vcon` and `vcon-server` crates are on
+vcon-server 0.7.3 is released: the `vcon` and `vcon-server` crates are on
 crates.io, and the server for Linux on x86_64 and aarch64 is on
 [GitHub](https://github.com/NormB/vcon-server/releases).
 [The 1.0 checklist](@/docs/production-checklist.md) lists the work planned
@@ -780,6 +780,19 @@ directory under `clients/` needs a row.
 - **The client program in each release** (since 0.7.2): `vcon-client` as an
   archive and as a Debian package. See
   [install the client](@/docs/install.md#install-the-client).
+- **Lists and searches under consent** (since 0.7.3): while `consent_required`
+  is on, `GET /vcons`, `POST /vcons/search` and their MCP tools need a purpose
+  and show only vCons whose consent record allows it. See
+  [reading under consent](@/docs/http-api.md#reading-under-consent).
+- **The subject and the exact times in an erasure** (since 0.7.3):
+  `erase-party` can also erase the vCon's `subject` and cut the times to the
+  day. See [erasing one party's data](@/docs/http-api.md#erasing-one-party-s-data).
+- **Names left out of an export** (since 0.7.3): `export parquet --omit-names`,
+  and `personal`, the list of the columns that hold names and numbers. See
+  [export to Parquet](@/docs/export-parquet.md#choose-the-metadata-level).
+- **A warning about vCons that never expire** (since 0.7.3): one line at start
+  counts the tenants that have not set `live_retention`. See
+  [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons).
 
 ## The PostgreSQL catalog preview
 

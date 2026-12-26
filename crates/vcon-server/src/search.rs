@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
+use crate::consent::Asked;
 use crate::ids::{KeyId, TenantId};
 use crate::query::BadQuery;
 use crate::reveal::Part;
@@ -150,6 +151,9 @@ pub struct Query {
     /// `mcp.response_bytes`. None, as the request rule leaves it, for no
     /// such bound (REST).
     pub answer_bytes: Option<usize>,
+    /// The purpose the search is for, and whether consent is required:
+    /// named beside the request, not in it.
+    pub asked: Asked,
 }
 
 impl Query {
@@ -220,6 +224,7 @@ impl Query {
                 .map(|text| Cursor::parse(&text).ok_or(BadQuery))
                 .transpose()?,
             answer_bytes: None,
+            asked: Asked::default(),
         })
     }
 

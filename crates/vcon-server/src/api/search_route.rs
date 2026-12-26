@@ -14,9 +14,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 
-use super::{App, Problem, admit, blocking, json_answer, refusal};
+use super::{App, Problem, admit, blocking, json_answer, purpose, refusal};
 use crate::access::Scope;
 use crate::audit::Action;
+use crate::consent::Asked;
 use crate::ids::{KeyId, TenantId};
 use crate::metrics::Encrypted;
 use crate::search::{BODY_LIMIT, Query, Refused};
@@ -48,7 +49,9 @@ impl Unanswered {
 /// records are kept before the answer is returned. With `answer_bytes`
 /// (MCP's `mcp.response_bytes`), the answer's compact JSON text is held to
 /// it: `hits` is cut to the hits that always fit, and the scan stops at
-/// `bytes` before an entry that might not.
+/// `bytes` before an entry that might not. `asked` is the purpose named
+/// beside the request, without which a tenant that requires consent
+/// searches nothing.
 ///
 /// # Errors
 ///
@@ -62,6 +65,7 @@ pub(crate) async fn searched(
     store: Arc<Store>,
     body: &Value,
     answer_bytes: Option<usize>,
+    asked: Asked,
 ) -> Result<Value, Unanswered> {
     let settings = app.search.settings;
     let slot = match app.search.gate.take(key, tenant, &settings, Instant::now()) {
@@ -81,6 +85,9 @@ pub(crate) async fn searched(
         }
         Err(Refused::Busy) => return Err(counted(store, key, Problem::SearchBusy, None).await),
     };
+    if asked.required && asked.purpose.is_none() {
+        return Err(Unanswered::unrecorded(Problem::PurposeRequired));
+    }
     // A window that names no end ends at the catalog's clock: on a
     // database the database's, which every stored time is kept by, so a
     // vCon another server stored a moment ago is inside it whatever this
@@ -92,7 +99,8 @@ pub(crate) async fn searched(
     .map_err(|error| Unanswered::unrecorded(Problem::Store(error)))?;
     let query = Query::from_json(body, &settings, now)
         .map_err(|_| Unanswered::unrecorded(Problem::BadQuery))?;
-    let query = held(query, answer_bytes);
+    let mut query = held(query, answer_bytes);
+    query.asked = asked;
     let who = StoreCaller { key };
     // Store records its own outcomes, before the answer is returned. The
     // place is held until the scan ends.
@@ -201,9 +209,13 @@ pub(super) async fn search(
     } else {
         serde_json::from_slice::<Value>(&admitted.body).map_err(|_| Problem::BadQuery)
     };
+    let asked = asked.and_then(|body| Ok((body, purpose::asked(&admitted, &headers)?)));
     let outcome = match asked {
         // REST holds an answer by the search bounds alone.
-        Ok(asked) => searched(&app, key, tenant, admitted.store.clone(), &asked, None).await,
+        Ok((body, asked)) => {
+            let store = admitted.store.clone();
+            searched(&app, key, tenant, store, &body, None, asked).await
+        }
         Err(problem) => Err(Unanswered::unrecorded(problem)),
     };
     match outcome {
@@ -215,7 +227,7 @@ pub(super) async fn search(
                 let entry = refusal(key, Action::Search, unanswered.problem);
                 app.refuse(Some(tenant), entry, unanswered.problem).await
             };
-            let mut answer = problem.into_response();
+            let mut answer = purpose::refused(&admitted, problem).await;
             if let (Some(retry), Problem::SearchLimited) = (unanswered.retry, problem) {
                 answer
                     .headers_mut()

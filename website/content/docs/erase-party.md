@@ -150,13 +150,28 @@ ERASED=$(sed -n 's/^etag: //p' erase.headers | tr -d '\r')
 ```
 
 ```text
-{"erased":{"analysis":[],"attachments":[],"dialog":[1,2],"events":[],"sessions":[]},"external":[2],"not_attributed":{"analysis":[],"attachments":[]},"party":1,"versions_purged":2}
+{"erased":{"analysis":[],"attachments":[],"dialog":[1,2],"events":[],"sessions":[],"subject":false},"external":[2],"not_attributed":{"analysis":[],"attachments":[],"subject":true},"party":1,"versions_purged":2}
 ```
 
 - `erased`: the agent's text (dialog 1) and the recording (dialog 2).
 - `external`: dialog 2 had a `url`. The new version drops the link, but the
   file stays on the media server: delete it there.
+- `not_attributed`: the vCon still has its `subject`, which belongs to no
+  party. Read it: when it names the person, ask for it too, as below.
 - `versions_purged`: both older versions were destroyed.
+
+Since 0.7.3 the request can ask for two more things. Each is off unless it
+is asked for:
+
+- `"subject": "erase"` erases the vCon's `subject`.
+- `"times": "coarse"` cuts each time of the party's parts, and the vCon's
+  own, to its day, and rounds each duration up to whole minutes. Other
+  parties share a call's time, so this needs `"shared": "erase"` when they
+  do. The `uuid` stays as it is, and one of version 7 or 8 holds the time it
+  was made.
+
+A party already erased can be named again to ask for them:
+`{"party": 1, "shared": "erase", "subject": "erase", "times": "coarse"}`.
 
 The answer's `ETag` names the new version. An erasure sent again with the
 old tag is refused with `412`

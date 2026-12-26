@@ -156,6 +156,11 @@ An answer that stops before the window's end (`stopped` is `scan`, `hits`,
 `bytes` or `time`) carries `next`: send the same request again with `cursor`
 set to it.
 
+A tenant that [requires consent](@/docs/http-api.md#reading-under-consent)
+needs the header `Purpose` with a search, since 0.7.3. Only vCons whose consent
+record lists that purpose with the scope `full` are searched, and `scanned`
+counts no other.
+
 ## Search over MCP
 
 The MCP tool `vcon_search` takes the same fields as its arguments and

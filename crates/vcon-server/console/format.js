@@ -408,7 +408,7 @@ const WRONG_LISTENER = "/problems/wrong-listener";
  * by the end of its problem type (src/api/purpose.rs).
  */
 const CONSENT_ADVICE = Object.freeze({
-  "purpose-required": "This tenant requires a purpose for each read of a vCon. State one and read again.",
+  "purpose-required": "This tenant requires a purpose for each list and each read of a vCon. State one and read again.",
   "consent-required":
     "No consent is in force for this vCon: it has no consent record, or the record was revoked or has expired. " +
     "A key with the write scope can set one.",

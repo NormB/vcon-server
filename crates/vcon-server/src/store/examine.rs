@@ -12,7 +12,7 @@ use time::format_description::well_known::Rfc3339;
 use super::{Kept, Store, StoreError, Unopened, due, storage_failed};
 use crate::backend::ObjectError;
 use crate::clock::from_nanos;
-use crate::ids::VersionId;
+use crate::ids::{VersionId, holds_time};
 use crate::retention::Retention;
 
 /// One Store as `check` found it.
@@ -22,6 +22,9 @@ pub struct Examination {
     pub versions: u64,
     /// Those packed into pack files.
     pub packed: u64,
+    /// The vCons kept whose uuid holds the time it was made, which can be
+    /// that of the call: the audit log keeps the uuid after the vCon.
+    pub uuids_with_time: u64,
     /// Versions whose object file is missing or does not open.
     pub damaged: Vec<VersionId>,
     /// Files under `objects/` that are a version's, or its temporary, and
@@ -102,6 +105,12 @@ impl Store {
         let mut found = Examination {
             versions: rows.len() as u64,
             packed: tx.count_packed()?,
+            uuids_with_time: rows
+                .iter()
+                .map(|row| row.uuid)
+                .filter(|&uuid| holds_time(uuid, now))
+                .collect::<BTreeSet<_>>()
+                .len() as u64,
             damaged: Vec::new(),
             leftovers: Vec::new(),
             due: 0,
@@ -263,6 +272,7 @@ mod examine_tests {
             Examination {
                 versions: 2,
                 packed: 0,
+                uuids_with_time: 2,
                 damaged: vec![],
                 leftovers: vec![],
                 due: 0,
@@ -277,6 +287,39 @@ mod examine_tests {
                     vcons: 2,
                 },
             }
+        );
+    }
+
+    /// Each vCon is counted once, however many versions it has, and only
+    /// one whose uuid holds a time.
+    #[test]
+    fn the_vcons_whose_uuid_holds_a_time_are_counted_once_each() {
+        let f = fixture();
+        for uuid in [
+            "01a07da8-c2bb-83e5-b9a2-279e0d16bc40",
+            "01a07da8-c2bb-7001-8000-000000000001",
+            "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+            "8f0d1a3c-52b1-4c1e-9d2f-3a4b5c6d7e8f",
+            "00000000-0000-8000-8000-000000000001",
+            "f0000000-0000-8000-8000-000000000001",
+        ] {
+            let (found, body) = vcon(uuid, "kept");
+            assert!(
+                f.store.create(&f.caller, &found, &body).is_ok(),
+                "a vCon with a uuid of its own is stored"
+            );
+        }
+        let id = "01a07da8-c2bb-83e5-b9a2-279e0d16bc40";
+        let (found, body) = vcon(id, "changed");
+        let now = f.store.get(&f.caller, found.uuid).expect("the first vCon");
+        f.store
+            .replace(&f.caller, now.version, &found, &body)
+            .expect("replaced");
+        let examined = examine(&f, Retention::Years(7), START);
+        assert_eq!(
+            (examined.versions, examined.uuids_with_time),
+            (7, 3),
+            "seven versions of six vCons, three with a time"
         );
     }
 

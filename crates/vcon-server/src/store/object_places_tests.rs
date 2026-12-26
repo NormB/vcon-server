@@ -203,7 +203,13 @@ fn an_erasure_reads_and_removes_an_object_of_an_older_release() {
     };
     flat(&f, &old.to_string());
     f.store
-        .erase_party(&f.caller, found.uuid, old, 0, false, 1 << 20)
+        .erase_party(
+            &f.caller,
+            found.uuid,
+            old,
+            crate::erasure::Request::default(),
+            1 << 20,
+        )
         .expect("erased");
     assert_eq!(is_in(&f, old), [false, false], "the old version is gone");
     let left = String::from_utf8(body(&f.store, &f, A).expect("reads")).expect("UTF-8");

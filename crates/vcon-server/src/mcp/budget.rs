@@ -24,13 +24,22 @@ pub fn size(value: &Value) -> usize {
 }
 
 /// How many of `rows` to keep: as many as `fits` takes, from the start, and
-/// never fewer than one.
+/// never fewer than one. Found by halving, since each question writes the
+/// rows it asks about: `fits` must take every number under one it takes.
 pub fn rows_that_fit(rows: usize, fits: impl Fn(usize) -> bool) -> usize {
-    let mut kept = rows;
-    while kept > 1 && !fits(kept) {
-        kept -= 1;
+    if rows <= 1 || fits(rows) {
+        return rows;
     }
-    kept
+    let (mut low, mut high) = (1, rows - 1);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    low
 }
 
 /// The longest piece of `text` from `start` that `fits` takes, cut on a
@@ -42,29 +51,27 @@ pub fn piece(
     mut fits: impl FnMut(&str, bool) -> bool,
 ) -> (&str, Option<usize>) {
     let rest = &text[start..];
-    let ends: Vec<usize> = rest
-        .char_indices()
-        .map(|(at, c)| at + c.len_utf8())
-        .collect();
-    let Some(&whole) = ends.last() else {
+    let Some(first) = rest.chars().next() else {
         return ("", None);
     };
     if fits(rest, false) {
         return (rest, None);
     }
     // The largest end that fits, by halving; the first character always.
-    let (mut low, mut high) = (0, ends.len() - 1);
+    let (mut low, mut high) = (first.len_utf8(), rest.len());
     while low < high {
-        let mid = (low + high).div_ceil(2);
-        if fits(&rest[..ends[mid]], true) {
+        let mut mid = rest.floor_char_boundary(low + (high - low).div_ceil(2));
+        if mid == low {
+            mid = rest.ceil_char_boundary(low + 1);
+        }
+        if fits(&rest[..mid], true) {
             low = mid;
         } else {
-            high = mid - 1;
+            high = rest.floor_char_boundary(mid - 1);
         }
     }
-    let end = ends[low];
-    let next = (end < whole).then_some(start + end);
-    (&rest[..end], next)
+    let next = (low < rest.len()).then_some(start + low);
+    (&rest[..low], next)
 }
 
 #[cfg(test)]
@@ -129,6 +136,28 @@ mod tests {
             "nothing fits, yet one row stays so a page always moves forward"
         );
         assert_eq!(rows_that_fit(0, |_| false), 0, "no rows give 0 rows");
+        for rows in 1..=9 {
+            for most in 0..=rows {
+                assert_eq!(
+                    rows_that_fit(rows, |n| n <= most),
+                    most.max(1),
+                    "{most} of {rows} rows fit"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trimming_ten_thousand_rows_asks_fits_at_most_fifteen_times() {
+        for most in [0, 1, 2, 4_999, 9_998, 9_999, 10_000] {
+            let asked = std::cell::Cell::new(0);
+            let kept = rows_that_fit(10_000, |n| {
+                asked.set(asked.get() + 1);
+                n <= most
+            });
+            assert_eq!(kept, most.max(1), "{most} rows fit");
+            assert!(asked.get() <= 15, "{most}: asked {} times", asked.get());
+        }
     }
 
     #[test]

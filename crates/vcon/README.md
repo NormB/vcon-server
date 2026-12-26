@@ -30,7 +30,7 @@ it cannot.
 `created_at`, `updated_at`, `subject`, each party's `tel`, `mailto` and
 `name`, and the number of dialogs.
 
-**Status: 0.7.2 released.** The API may change in
+**Status: 0.7.3 released.** The API may change in
 any release before 1.0.
 
 [vcon-server](https://crates.io/crates/vcon-server) uses this crate to check
@@ -90,6 +90,8 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
 - The body is exactly one JSON object, no object in it repeats a member
   name, and no JSON text read has more than `read::MAX_JSON_DEPTH` (64) arrays and
   objects open at once.
+- A signed vCon has at most `read::MAX_SIGNATURES` (16) signatures in a layer,
+  and an encrypted one at most `read::MAX_RECIPIENTS` (64) recipients.
 - The form, told from the members present: `payload` and `signatures` for a
   signed vCon (a JWS), `ciphertext` and `recipients` for an encrypted one (a
   JWE), and for an unsigned vCon any of `parties`, `dialog`, `analysis`,

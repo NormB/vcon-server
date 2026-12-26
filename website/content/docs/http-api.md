@@ -236,10 +236,20 @@ curl "$URL/vcons/$UUID?view=masked" \
 | `GET /vcons/{uuid}`, with `view=masked` and with `reveal` | Needs a purpose and a record, as above. |
 | MCP `vcon_get` | Takes the optional argument `purpose`, the same token the header takes, and is refused as the route is: `purpose-required` without one, then `consent-required`, `purpose-not-allowed` and, since the tool returns the whole vCon, `consent-scope` for a record of scope `summary`. A refusal is recorded as a `read`. No MCP tool sets, reads or revokes a consent record. |
 | `GET /legal/vcons/{uuid}` and the other legal reads, MCP `legal_get` | Not asked for a purpose: a legal read is not a consent read; it needs the `legal` scope. |
-| `GET /vcons`, MCP `vcon_list` | Not asked: they name vCons (uuid and times) and give none of their content. |
-| `POST /vcons/search`, MCP `vcon_search` | Not asked: a hit names a vCon and counts matches in its parts; it gives no text of the vCon. A search can still show that a term occurs in a vCon whose consent is not in force. |
-| The console and the terminal UI | They read through `GET /vcons/{uuid}`. When a read is refused as `purpose-required` they ask the operator for a purpose, keep it until the session ends, and read again with it in the `Purpose` header. The other three refusals are shown in words. Both can show the vCon's consent record, read with `GET /vcons/{uuid}/consent`. See [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent) and [the terminal UI](@/docs/tui.md#read-under-consent). |
+| `GET /vcons`, MCP `vcon_list` | Since 0.7.3 they need a purpose, and are refused as `purpose-required` without one. The list holds only vCons whose record is in force and lists the purpose, of either scope, as for the masked view. |
+| `POST /vcons/search`, MCP `vcon_search` | Since 0.7.3 they need a purpose too. A hit tells what was said, so only vCons whose record also has the scope `full` are searched. |
+| The console and the terminal UI | They read through `GET /vcons/{uuid}` and `GET /vcons`. When a read or the list is refused as `purpose-required` they ask the operator for a purpose, keep it until the session ends, and read again with it in the `Purpose` header. The other three refusals are shown in words. Both can show the vCon's consent record, read with `GET /vcons/{uuid}/consent`. See [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent) and [the terminal UI](@/docs/tui.md#read-under-consent). |
 | `vcon-server export`, `backup` and the other commands of the data directory | Not asked: they are the operator's, not a key's. |
+
+A list or a search says nothing of the vCons it leaves out: `scanned` does not
+count them, no cursor names one, and a purpose that no record lists gives an
+empty list. One page of a list reads about 50,000 consent records at most. After
+that it ends with fewer than `limit`, or with none, and a `next` to go on
+with: only a `next` of `null` is the end. The 400 of a list or a search without a purpose says in `detail`
+where the purpose goes, and lists in `purposes` those that the tenant's newest
+256 consent records in force name, at most 64. 0.7.2 and earlier list and
+search every vCon, with or without a
+purpose.
 
 The check reads the record, then the vCon is read. A record revoked
 between the two does not stop the read already past the check.
@@ -267,7 +277,8 @@ curl -X POST $URL/vcons/$UUID/renew -H "Authorization: Bearer $KEY"
 
 `POST /vcons/{uuid}/erase-party` needs the `delete` scope, an `If-Match`
 that names the current version, and a body of one JSON object: `party`, the
-index of the party in `parties`, and optionally `"shared": "erase"`. It writes
+index of the party in `parties`, and optionally `"shared": "erase"` and, since
+0.7.3, `"subject": "erase"` and `"times": "coarse"`. It writes
 a new version of the vCon in which that party's parts are a placeholder, and
 in the same commit destroys every older version of the uuid with its data
 key. The new version takes the replaced version's store time, so the vCon is
@@ -289,8 +300,8 @@ content:
   "version": "0f3c9a6e2b1d4e5f8a7b6c5d4e3f2a1b",
   "party": 0,
   "erased": {"dialog": [0, 1], "sessions": [], "events": [],
-             "analysis": [], "attachments": []},
-  "not_attributed": {"analysis": [2], "attachments": []},
+             "analysis": [], "attachments": [], "subject": false},
+  "not_attributed": {"analysis": [2], "attachments": [], "subject": true},
   "external": [1],
   "versions_purged": 2
 }
@@ -302,6 +313,16 @@ attachments that name no dialog or party, which the server does not erase.
 `sessions` and `events` are of a vCon of 0.5.0, and empty for one of 0.4.0:
 the sessions that lost their `session_id`, and the events that were taken
 out, by their indices in the version that was read.
+
+The `subject` belongs to no party, so it stays, and `not_attributed.subject`
+is `true`, unless the request says `"subject": "erase"`. With
+`"times": "coarse"` each `start`, `time` and `created_at` of the party's parts
+and of the vCon is cut to its day (`2026-10-23T14:07:31Z` becomes
+`2026-10-23T00:00:00Z`), and each `duration` is rounded up to whole minutes.
+A time that cannot be read is removed. A part that another party shares needs
+`"shared": "erase"` for it. The `uuid` is the vCon's name and stays: one of
+version 7 or 8 holds the time it was made. Each of the two that was done has a
+record of its own beside `erase_party`: `erase_subject` and `coarsen_times`.
 
 The vCon is erased by the rules of its own version, and the new version
 keeps them: a vCon of 0.5.0 is marked

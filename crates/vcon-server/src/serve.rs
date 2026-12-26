@@ -463,6 +463,12 @@ async fn serve_opened(
     // one line, from a module of its own, so the lines of this one are as
     // they were.
     crate::recording_law::warn_at_start(config.recording_law_acknowledged);
+    // Which tenants keep live vCons for ever because nobody set a period.
+    // A registry that cannot be read is reported by the jobs that need it.
+    let asked = tenants.clone();
+    if let Ok((without, all)) = blocking(move || asked.without_live_retention()).await {
+        crate::retention::warn_at_start(without, all);
+    }
     holds::HOLDS.log_totals(config.log_catalog_holds);
     // The background jobs, each at start (the audit checkpoint run one
     // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after

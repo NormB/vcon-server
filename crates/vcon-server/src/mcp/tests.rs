@@ -1271,7 +1271,7 @@ mod read {
                 &serde_json::to_vec(&vcon).expect("JSON"),
                 crate::erasure::Request {
                     party: 0,
-                    shared: false,
+                    ..Default::default()
                 },
                 time::macros::datetime!(2026-10-24 09:00:00 UTC),
             )
@@ -1347,9 +1347,26 @@ mod read {
             reads.iter().all(|r| r["status"] != 200),
             "no read was answered: {reads:?}"
         );
-        // The list names vCons and holds no content, and the legal read
-        // is not a consent read.
-        result(&s, &reader, "vcon_list", json!({})).await;
+        // The list needs a purpose too; the legal read is not a consent
+        // read.
+        let refused = problem_of(&s, &reader, "vcon_list", json!({})).await;
+        assert_eq!(refused["type"], named("purpose-required"), "the list");
+        assert_eq!(refused["purposes"], json!(["support"]), "{refused}");
+        assert!(
+            refused["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("the argument purpose")),
+            "it says where the purpose goes: {refused}"
+        );
+        for (purpose, count) in [("support", 1), ("billing", 0)] {
+            let arguments = json!({ "purpose": purpose });
+            let listed = result(&s, &reader, "vcon_list", arguments).await;
+            assert_eq!(
+                listed["vcons"].as_array().map(Vec::len),
+                Some(count),
+                "{purpose}: {listed}"
+            );
+        }
         let legal = s.key(&[Scope::Legal]);
         let got = result(&s, &legal, "legal_get", json!({"uuid": UUID})).await;
         assert_eq!(got["uuid"], UUID, "a legal read is not a consent read");

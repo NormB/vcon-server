@@ -143,7 +143,7 @@ archive names:
 
 <!-- docs-test: only release -->
 ```sh
-VERSION=0.7.2
+VERSION=0.7.3
 ARCHIVE=vcon-server-$VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/$ARCHIVE
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$VERSION/SHA256SUMS.txt

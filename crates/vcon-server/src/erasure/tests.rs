@@ -107,7 +107,11 @@ const RICH: &str = r#"{
 }"#;
 
 fn ask(party: usize, shared: bool) -> Request {
-    Request { party, shared }
+    Request {
+        party,
+        shared,
+        ..Request::default()
+    }
 }
 
 /// The time of every rewrite here but those that set their own.
@@ -1839,5 +1843,253 @@ fn an_erasure_that_changes_nothing_does_not_set_updated_at() {
     assert_eq!(
         later.body, once.body,
         "the vCon was not modified, so its updated_at is the first rewrite's"
+    );
+}
+
+/// A call with no content: what is left when only its data is kept. Its
+/// times are in the offset of the place it was made in.
+const CALL_DATA: &str = r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-10-23T23:59:59.5-04:00","subject":"SIP call 4711@example.com","parties":[{"tel":"+15555550100"},{"tel":"+15555550101"}],"sessions":[{"start":"2026-10-23T23:58:01-04:00","duration":61.2,"parties":[0,1],"originator":0}],"events":[{"type":"join","time":"2026-10-23T23:58:01-04:00","sessions":[0],"party":0},{"type":"join","time":"2026-10-23T23:58:03-04:00","sessions":[0],"party":1}]}"#;
+
+fn with(body: &str, request: Request) -> Result<Erased, Refusal> {
+    erase_party(body.as_bytes(), request, NOW)
+}
+
+#[test]
+fn the_subject_goes_only_when_the_request_asks_and_the_result_says_which() {
+    let kept = with(CALL_DATA, ask(0, false)).expect("erased");
+    assert!(text(&kept).contains("4711@example.com"), "it stays");
+    assert_eq!(
+        (kept.subject, kept.subject_kept),
+        (false, true),
+        "the subject is kept and said to be"
+    );
+
+    let request = Request {
+        subject: true,
+        ..ask(0, false)
+    };
+    let gone = with(CALL_DATA, request).expect("erased");
+    assert!(!text(&gone).contains("subject"), "{}", text(&gone));
+    assert!(!text(&gone).contains("4711"), "{}", text(&gone));
+    assert_eq!(
+        (gone.subject, gone.subject_kept),
+        (true, false),
+        "the subject is erased"
+    );
+
+    // A second request finds it for a party erased before, and a third
+    // finds nothing.
+    let later = with(text(&kept), request).expect("erased");
+    assert!(later.changed && later.party.is_none(), "{later:?}");
+    assert_eq!(later.body, gone.body, "the same vCon either way");
+    let again = with(text(&later), request).expect("erased");
+    assert!(
+        !again.changed && !again.subject && !again.subject_kept,
+        "a second erasure finds nothing"
+    );
+}
+
+#[test]
+fn a_subject_that_is_the_last_member_goes_and_the_marker_takes_its_place() {
+    let body = r#"{"vcon": "0.4.0", "parties": [{"name": "Alice"}], "subject": "Alice calls"}"#;
+    let request = Request {
+        subject: true,
+        ..ask(0, false)
+    };
+    assert_eq!(
+        text(&with(body, request).expect("erased")),
+        r#"{"vcon": "0.4.0", "parties": [{}], "redacted": {"type": "party-erasure"}}"#,
+        "the marker is the last member now"
+    );
+}
+
+#[test]
+fn coarse_times_leave_the_day_and_whole_minutes_of_the_party_s_parts() {
+    let request = Request {
+        coarse_times: true,
+        ..ask(0, true)
+    };
+    let done = with(CALL_DATA, request).expect("erased");
+    assert_eq!(
+        text(&done),
+        r#"{"vcon":"0.5.0","uuid":"01a07da8-c2bb-83e5-b9a2-279e0d16bc46","created_at":"2026-10-23T00:00:00-04:00","subject":"SIP call 4711@example.com","parties":[{},{"tel":"+15555550101"}],"sessions":[{"start":"2026-10-23T00:00:00-04:00","duration":120,"parties":[0,1],"originator":0}],"events":[{"type":"join","time":"2026-10-23T00:00:00-04:00","sessions":[0],"party":0},{"type":"join","time":"2026-10-23T23:58:03-04:00","sessions":[0],"party":1}],"updated_at":"2026-10-24T09:30:15Z","redacted_from":{"type":"party-erasure"}}"#,
+        "the event of the other party alone keeps its time"
+    );
+    assert_eq!(done.sessions, [0], "the session lost its exact times");
+    assert!(done.events.is_empty(), "no event was taken out");
+    let again = with(text(&done), request).expect("erased");
+    assert!(!again.changed, "coarse stays coarse");
+}
+
+#[test]
+fn coarse_times_of_a_shared_part_need_the_request_to_allow_it() {
+    assert!(with(CALL_DATA, ask(0, false)).is_ok(), "nothing else goes");
+    let request = Request {
+        coarse_times: true,
+        ..ask(0, false)
+    };
+    assert_eq!(
+        with(CALL_DATA, request),
+        Err(Refusal::Shared {
+            dialog: vec![],
+            sessions: vec![0],
+            events: vec![],
+            analysis: vec![],
+            attachments: vec![],
+        }),
+        "the shared session is named"
+    );
+}
+
+#[test]
+fn a_time_or_duration_that_cannot_be_read_goes_when_times_are_coarse() {
+    let body = r#"{"vcon":"0.4.0","created_at":1700000000,"parties":[{"name":"Alice"}],"dialog":[{"type":"text","start":"yesterday at noon","duration":"PT5M","parties":0}]}"#;
+    let request = Request {
+        coarse_times: true,
+        ..ask(0, false)
+    };
+    assert_eq!(
+        text(&with(body, request).expect("erased")),
+        r#"{"vcon":"0.4.0","parties":[{}],"dialog":[{"type":"text","parties":0}],"redacted":{"type":"party-erasure"}}"#,
+        "a dialog keeps no time that cannot be read"
+    );
+}
+
+#[test]
+fn a_duration_is_rounded_up_and_a_day_is_the_writers() {
+    for (seconds, coarse) in [
+        ("0", Some("0")),
+        ("0.2", Some("60")),
+        ("60", Some("60")),
+        ("60.0", Some("60")),
+        ("61", Some("120")),
+        ("3.6e3", Some("3600")),
+        ("-1", None),
+        ("1e300", None),
+        ("null", None),
+    ] {
+        assert_eq!(
+            super::coarse_duration(seconds).as_deref(),
+            coarse,
+            "{seconds}"
+        );
+    }
+    for (time, day) in [
+        ("2026-10-23T23:30:00Z", Some("2026-10-23T00:00:00Z")),
+        (
+            "2026-10-23T00:30:00+02:00",
+            Some("2026-10-23T00:00:00+02:00"),
+        ),
+        (
+            "2026-10-23T12:00:00.123456789-04:00",
+            Some("2026-10-23T00:00:00-04:00"),
+        ),
+        ("2026-10-23", None),
+        ("", None),
+    ] {
+        assert_eq!(super::day_of(time).as_deref(), day, "{time}");
+    }
+}
+
+// The work of an erasure, by what a sender writes into the vCon.
+
+/// The time one erasure may take: a test build does each in a second or
+/// two, and work by the product of two lists would take minutes.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Erases party 0 of `vcon`, shared parts too, within [`PATIENCE`].
+fn done_in_time(vcon: &Value) -> Erased {
+    let body = vcon.to_string();
+    let (done_with, finished) = std::sync::mpsc::channel();
+    // thread-detached: work that is too slow is left behind when its test fails.
+    std::thread::spawn(move || {
+        // The receiver is gone once the test has failed.
+        let _ = done_with.send(done(&body, 0, true));
+    });
+    finished
+        .recv_timeout(PATIENCE)
+        .expect("the erasure ends in time")
+}
+
+/// A vCon of 0.5.0 of two parties with the members of `more`.
+fn vcon_0_5_0(more: Value) -> Value {
+    let mut vcon = json!({
+        "vcon": "0.5.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+        "created_at": "2026-10-23T12:00:00Z",
+        "parties": [{"name": "Alice"}, {"name": "Bob"}],
+        "sessions": [], "dialog": [], "events": [], "analysis": [], "attachments": []
+    });
+    if let (Value::Object(vcon), Value::Object(more)) = (&mut vcon, more) {
+        vcon.extend(more);
+    }
+    vcon
+}
+
+#[test]
+fn erasing_with_repeated_indices_uses_memory_linear_in_the_body() {
+    let many = vec![1; 4_000];
+    let dialog = json!([{"type": "text", "body": "b", "encoding": "none"}]);
+    let by_session = vcon_0_5_0(json!({
+        "dialog": dialog,
+        "sessions": [{"parties": many, "originator": 0, "dialog": vec![0; 4_000]}],
+    }));
+    let event = json!({
+        "type": "channel-contributors", "time": "2026-10-23T12:00:00Z",
+        "dialog": 0, "channel": 0, "contributors": vec![1; 40]
+    });
+    let by_event = vcon_0_5_0(json!({"dialog": dialog, "events": vec![event; 4_000]}));
+    for (what, vcon, taken) in [
+        ("a session", by_session, vec![0]),
+        ("events", by_event, vec![]),
+    ] {
+        let body = vcon.to_string();
+        let before = crate::store::allocated_bytes();
+        let erased = done(&body, 0, true);
+        let bytes = crate::store::allocated_bytes() - before;
+        assert_eq!(erased.dialog, taken, "the dialog, by {what}");
+        // The parsed body takes some hundred times its text.
+        assert!(
+            bytes < 400 * body.len(),
+            "{what}: {bytes} bytes for a body of {}",
+            body.len()
+        );
+    }
+}
+
+#[test]
+fn erasing_follows_a_long_analysis_chain_in_linear_time() {
+    let count = 60_000;
+    let mut analysis: Vec<Value> = (1..count)
+        .map(|next| json!({"type": "summary", "analysis": next, "body": "b"}))
+        .collect();
+    analysis.push(json!({"type": "summary", "dialog": 0, "body": "b"}));
+    let erased = done_in_time(&vcon_0_5_0(json!({
+        "dialog": [{"type": "text", "parties": 0, "body": "b", "encoding": "none"}],
+        "analysis": analysis,
+    })));
+    assert_eq!(erased.analysis.len(), count, "each is of the party");
+    assert_eq!(erased.not_attributed_analysis, [0; 0], "each has a source");
+}
+
+#[test]
+fn erasing_many_references_to_redacted_strings_takes_linear_time() {
+    let erased = done_in_time(&vcon_0_5_0(json!({
+        "redacted_strings": [
+            {"ref": 1, "type": "PERSON", "orig": "kept"},
+            {"ref": 2, "type": "PERSON", "orig": "gone"}
+        ],
+        "dialog": [
+            {"type": "text", "parties": 0, "body": "__REDACTED_REF_2 ".repeat(100_000),
+             "encoding": "none"},
+            {"type": "text", "parties": 1, "body": "__REDACTED_REF_1 ".repeat(100_000),
+             "encoding": "none"}
+        ],
+    })));
+    let after = json_of(&erased.body);
+    assert_eq!(after["redacted_strings"][0]["orig"], "kept", "still named");
+    assert_eq!(
+        after["redacted_strings"][1].get("orig"),
+        None,
+        "no text is left that it stands for"
     );
 }

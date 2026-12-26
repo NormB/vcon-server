@@ -123,7 +123,7 @@ impl ConsentRefusal {
     pub fn sentence(self) -> &'static str {
         match self {
             Self::PurposeRequired => {
-                "the tenant requires a purpose for each read of a vCon (purpose-required)"
+                "the tenant requires a purpose for each list and read of vCons (purpose-required)"
             }
             Self::PurposeNotAllowed => {
                 "the vCon's consent record does not list this purpose (purpose-not-allowed)"
@@ -137,6 +137,10 @@ impl ConsentRefusal {
         }
     }
 }
+
+/// What the prompt says when a purpose is stated and no vCon is listed.
+pub const NONE_FOR_PURPOSE: &str =
+    "No vCon's consent record allows this purpose. State another, or press Esc.";
 
 /// What the prompt for a purpose says when the text is not one token.
 pub const PURPOSE_INVALID: &str =
@@ -173,6 +177,8 @@ pub enum Typed {
 /// What a retried read is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retry {
+    /// The list, from the start.
+    List,
     /// The masked view of the vCon open.
     Masked,
     /// A reveal of this part of the vCon open.
@@ -322,8 +328,9 @@ pub enum Event {
 pub enum Effect {
     /// `GET /key`.
     FetchKey,
-    /// `GET /vcons`, from this cursor or from the start.
-    FetchPage(Option<String>),
+    /// `GET /vcons`, from this cursor or from the start, with the purpose
+    /// stated so far.
+    FetchPage(Option<String>, Option<String>),
     /// `GET /vcons/{uuid}?view=masked`, with the purpose stated so far.
     FetchMasked(String, Option<String>),
     /// `GET /vcons/{uuid}?reveal=<part>`, with the purpose stated so far.
@@ -552,7 +559,7 @@ impl State {
             }
             None => {
                 self.listing = Listing::Loading;
-                vec![Effect::FetchPage(None)]
+                vec![Effect::FetchPage(None, self.purpose.clone())]
             }
         }
     }
@@ -563,6 +570,18 @@ impl State {
         if self.more {
             self.rows.extend(page.vcons);
         } else {
+            // A purpose no record lists is no refusal of the list: it is a
+            // list of nothing. The operator can state another.
+            if page.vcons.is_empty()
+                && page.next.is_none()
+                && let Some(purpose) = &self.purpose
+            {
+                self.prompt = Some(Prompt {
+                    text: purpose.clone(),
+                    retry: Retry::List,
+                    note: Some(NONE_FOR_PURPOSE.to_owned()),
+                });
+            }
             let on = self
                 .detail
                 .clone()
@@ -603,6 +622,7 @@ impl State {
             self.as_of = None;
             self.listing = Listing::Failed(error.to_string());
         }
+        self.ask_purpose(error, Retry::List);
     }
 
     /// Applies a key press.
@@ -835,10 +855,14 @@ impl State {
                 let (text, retry) = (prompt.text.clone(), prompt.retry);
                 self.prompt = None;
                 self.purpose = Some(text);
+                if retry == Retry::List {
+                    return self.refresh();
+                }
                 let Some(uuid) = self.detail.clone() else {
                     return Vec::new();
                 };
                 match retry {
+                    Retry::List => {}
                     Retry::Masked => {
                         self.content = Content::Reading;
                         return vec![Effect::FetchMasked(uuid, self.purpose.clone())];
@@ -908,7 +932,7 @@ impl State {
             return Vec::new();
         };
         self.more = true;
-        vec![Effect::FetchPage(Some(cursor))]
+        vec![Effect::FetchPage(Some(cursor), self.purpose.clone())]
     }
 }
 
@@ -1000,7 +1024,7 @@ mod tests {
         assert_eq!(state.listing, Listing::Loading, "the page is on its way");
         assert_eq!(
             effects,
-            [Effect::FetchPage(None)],
+            [Effect::FetchPage(None, None)],
             "the first page has no cursor"
         );
     }
@@ -1067,7 +1091,7 @@ mod tests {
         let effects = press(&mut state, Action::More);
         assert_eq!(
             effects,
-            [Effect::FetchPage(Some("cursor-1".to_owned()))],
+            [Effect::FetchPage(Some("cursor-1".to_owned()), None)],
             "the cursor goes back unchanged"
         );
         state.step(Event::Page(Ok(page(2..4, None))), NOW);
@@ -1079,7 +1103,7 @@ mod tests {
     fn refresh_asks_for_the_first_page_again_and_replaces_the_rows() {
         let mut state = listed(3, None);
         let effects = press(&mut state, Action::Refresh);
-        assert_eq!(effects, [Effect::FetchPage(None)], "from the start");
+        assert_eq!(effects, [Effect::FetchPage(None, None)], "from the start");
         assert_eq!(
             state.listing,
             Listing::Loading,
@@ -1586,7 +1610,7 @@ mod tests {
         );
         assert_eq!(
             press(&mut state, Action::Refresh),
-            vec![Effect::FetchPage(None)],
+            vec![Effect::FetchPage(None, None)],
             "so r reads the first page, not the key"
         );
     }
@@ -2249,7 +2273,10 @@ mod tests {
             effects.contains(&Effect::FetchMasked(row(1).uuid, None)),
             "{effects:?}"
         );
-        assert!(effects.contains(&Effect::FetchPage(None)), "{effects:?}");
+        assert!(
+            effects.contains(&Effect::FetchPage(None, None)),
+            "{effects:?}"
+        );
         assert_eq!(state.content, Content::Reading, "read again");
     }
 
@@ -2383,6 +2410,36 @@ mod tests {
     }
 
     #[test]
+    fn a_list_refused_for_want_of_a_purpose_asks_for_one_and_lists_with_it() {
+        let mut state = after(new(), vec![Event::KeyInfo(Ok(reader()))]);
+        let refusal = ConsentRefusal::PurposeRequired;
+        state.step(Event::Page(Err(ApiError::Consent(refusal))), NOW);
+        assert_eq!(
+            state.prompt.as_ref().map(|p| p.retry),
+            Some(Retry::List),
+            "the prompt is open for the list"
+        );
+        typed(&mut state, "support");
+        assert_eq!(
+            submit(&mut state),
+            [Effect::FetchPage(None, Some("support".to_owned()))],
+            "the list, with the purpose"
+        );
+        // No record lists it: a list of nothing, and the prompt again.
+        let nothing = Page {
+            vcons: Vec::new(),
+            next: None,
+        };
+        state.step(Event::Page(Ok(nothing)), NOW);
+        let prompt = state.prompt.as_ref().expect("the prompt is open again");
+        assert_eq!(
+            (prompt.text.as_str(), prompt.note.as_deref()),
+            ("support", Some(super::NONE_FOR_PURPOSE)),
+            "it holds the purpose and says why"
+        );
+    }
+
+    #[test]
     fn a_purpose_typed_and_entered_reads_the_masked_view_again_with_it() {
         let mut state = refused_under_consent(ConsentRefusal::PurposeRequired);
         typed(&mut state, "support");
@@ -2464,7 +2521,7 @@ mod tests {
         assert_eq!(
             press(&mut state, Action::Refresh),
             [
-                Effect::FetchPage(None),
+                Effect::FetchPage(None, None),
                 Effect::FetchMasked(row(1).uuid, None)
             ],
             "r reads again, and asks again if refused again"

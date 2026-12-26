@@ -1489,12 +1489,14 @@ impl CatalogTx for LocalTx<'_> {
         let mut rows = self
             .conn
             .prepare_cached(
-                "SELECT vcon.uuid, vcon.current, vcon.stored_at, version.stored_at
+                "SELECT vcon.uuid, vcon.current, vcon.stored_at, version.stored_at,
+                        CASE WHEN ?6 THEN vcon.consent END
                  FROM vcon LEFT JOIN version ON version.version = vcon.current
                  WHERE vcon.current IS NOT NULL
                    AND (?1 IS NULL OR vcon.stored_at < ?1 OR (vcon.stored_at = ?1 AND vcon.uuid < ?2))
                    AND (?3 IS NULL OR vcon.stored_at >= ?3)
                    AND (?4 IS NULL OR vcon.stored_at < ?4)
+                   AND (NOT ?6 OR vcon.consent IS NOT NULL)
                  ORDER BY vcon.stored_at DESC, vcon.uuid DESC
                  LIMIT ?5",
             )
@@ -1506,18 +1508,29 @@ impl CatalogTx for LocalTx<'_> {
                 query.since,
                 query.until,
                 query.rows,
+                query.consented,
             ],
             |r| {
-                Ok(ListedRow {
-                    uuid: Uuid::from_bytes(r.get(0)?),
-                    version: VersionId(r.get(1)?),
-                    stored_at: r.get(2)?,
-                    updated_at: r.get(3)?,
-                })
+                Ok((
+                    ListedRow {
+                        uuid: Uuid::from_bytes(r.get(0)?),
+                        version: VersionId(r.get(1)?),
+                        stored_at: r.get(2)?,
+                        updated_at: r.get(3)?,
+                        consent: None,
+                    },
+                    r.get::<_, Option<String>>(4)?,
+                ))
             },
         )
         .map_err(io)?
-        .map(|row| row.map_err(io))
+        .map(|row| {
+            let (mut row, record) = row.map_err(io)?;
+            row.consent = record
+                .map(|text| Consent::from_stored(text.as_bytes()).ok_or(StoreError::Damaged))
+                .transpose()?;
+            Ok(row)
+        })
         .collect()
     }
 

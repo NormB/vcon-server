@@ -77,11 +77,43 @@ impl fmt::Display for Retention {
     }
 }
 
+/// What a start says of `without` tenants, of `all`, that never set
+/// `live_retention`: None when every tenant did, `off` among the values,
+/// since that is a decision too.
+#[must_use]
+pub fn unset_notice(without: usize, all: usize) -> Option<String> {
+    (without > 0).then(|| {
+        format!(
+            "{without} of {all} tenants have not set live_retention, so their vCons are kept \
+             until somebody deletes them; set a period such as 90d, or off to say that this is \
+             meant (https://vcon-server.com/docs/retention-and-holds/)"
+        )
+    })
+}
+
+/// Logs [`unset_notice`] at `WARN`, once. It counts tenants and names none.
+pub(crate) fn warn_at_start(without: usize, all: usize) {
+    if let Some(text) = unset_notice(without, all) {
+        tracing::warn!("{text}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::datetime;
 
     use super::*;
+
+    #[test]
+    fn a_start_says_how_many_tenants_have_no_live_retention_and_nothing_when_all_do() {
+        assert_eq!(unset_notice(0, 3), None, "every tenant decided");
+        assert_eq!(unset_notice(0, 0), None, "no tenant");
+        let text = unset_notice(2, 3).expect("a notice");
+        assert!(
+            text.starts_with("2 of 3 tenants have not set live_retention"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn a_period_is_added_by_the_calendar_and_clamps_to_the_months_end() {

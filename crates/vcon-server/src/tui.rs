@@ -347,7 +347,7 @@ mod tests {
             })
         }
 
-        fn page(&self, _cursor: Option<&str>) -> Result<Page, ApiError> {
+        fn page(&self, _cursor: Option<&str>, _purpose: Option<&str>) -> Result<Page, ApiError> {
             Ok(Page {
                 vcons: vec![row(0), row(1)],
                 next: None,
@@ -465,8 +465,8 @@ mod tests {
             TwoVcons.key()
         }
 
-        fn page(&self, cursor: Option<&str>) -> Result<Page, ApiError> {
-            TwoVcons.page(cursor)
+        fn page(&self, cursor: Option<&str>, purpose: Option<&str>) -> Result<Page, ApiError> {
+            TwoVcons.page(cursor, purpose)
         }
 
         fn masked(&self, _uuid: &str, purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
@@ -726,9 +726,9 @@ mod tests {
             Err(ApiError::Unreachable("closed".to_owned()))
         }
 
-        fn page(&self, _cursor: Option<&str>) -> Result<Page, ApiError> {
+        fn page(&self, _cursor: Option<&str>, _purpose: Option<&str>) -> Result<Page, ApiError> {
             self.begin();
-            TwoVcons.page(None)
+            TwoVcons.page(None, None)
         }
 
         fn masked(&self, _uuid: &str, _purpose: Option<&str>) -> Result<Vec<String>, ApiError> {
@@ -791,7 +791,10 @@ mod tests {
     fn finish_joins_requests_that_have_answered() {
         let held = Arc::new(Held::default());
         let (mut running, inbox) = requests(&held);
-        running.send(vec![Effect::FetchPage(None), Effect::FetchPage(None)]);
+        running.send(vec![
+            Effect::FetchPage(None, None),
+            Effect::FetchPage(None, None),
+        ]);
         for _ in 0..2 {
             let answer = inbox
                 .recv_timeout(Duration::from_secs(10))
@@ -810,7 +813,7 @@ mod tests {
     fn each_request_answers_to_the_inbox() {
         let held = Arc::new(Held::default());
         let (mut running, inbox) = requests(&held);
-        running.send(vec![Effect::FetchPage(None)]);
+        running.send(vec![Effect::FetchPage(None, None)]);
         let answer = inbox
             .recv_timeout(Duration::from_secs(10))
             .expect("an answer");
@@ -826,7 +829,7 @@ mod tests {
         let held = Arc::new(Held::default());
         let (mut running, inbox) = requests(&held);
         drop(inbox);
-        running.send(vec![Effect::FetchKey, Effect::FetchPage(None)]);
+        running.send(vec![Effect::FetchKey, Effect::FetchPage(None, None)]);
         held.wait_begun(2);
         running.finish();
         assert_eq!(
@@ -869,7 +872,7 @@ mod tests {
         // it goes, so their handles do not pile up until the exit.
         let held = Arc::new(Held::default());
         let (mut running, inbox) = requests(&held);
-        running.send(vec![Effect::FetchPage(None); 3]);
+        running.send(vec![Effect::FetchPage(None, None); 3]);
         for _ in 0..3 {
             inbox
                 .recv_timeout(Duration::from_secs(10))
@@ -880,7 +883,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the three threads end");
             std::thread::yield_now();
         }
-        running.send(vec![Effect::FetchPage(None)]);
+        running.send(vec![Effect::FetchPage(None, None)]);
         assert!(
             running.under_way() <= 1,
             "the three ended threads were joined: {} kept",

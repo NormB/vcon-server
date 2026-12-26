@@ -241,11 +241,22 @@ c23e58da8b48335568f70ef186a1a4dbfb413becc49b8f4f06ad66f1657c248b  https://github
 a1f71ce9f26b15789320098433881361ee03e47bb8a2fe8f5d6f8dd5c95b9c67  https://github.com/NormB/vcon-server/releases/download/v0.7.0/vcon-server-0.7.0-x86_64-unknown-linux-gnu.tar.gz
 2312a922628e1df89d94ec929d6e88fff8317c6b172a9adb726737af9add0688  https://github.com/NormB/vcon-server/releases/download/v0.7.0/vcon-server-0.7.0-aarch64-unknown-linux-gnu.tar.gz
 
-# vcon-server 0.7.1: PREVIOUS in scripts/docs_test.py, the upgrade's start.
+# vcon-server 0.7.1: no scenario starts from it now.
 4f6350fa5676a8d5903826474a6c35e3387ede74a5f8fb30751df286b39723b9  https://github.com/NormB/vcon-server/releases/download/v0.7.1/SHA256SUMS.txt
 0b887a388c6fac85824b06d8fdb2a4728b9519e15fe59e16deaf3bc0c175c1be  https://github.com/NormB/vcon-server/releases/download/v0.7.1/SHA256SUMS.txt.sigstore.json
 362322bfb512d691fed8ad94e75ef6013a23979a141bef95846252648797d686  https://github.com/NormB/vcon-server/releases/download/v0.7.1/vcon-server-0.7.1-x86_64-unknown-linux-gnu.tar.gz
 ebd532326cbed2668e4c92386ff5f6617aeee72dc108f7eb0d843901bb0cee40  https://github.com/NormB/vcon-server/releases/download/v0.7.1/vcon-server-0.7.1-aarch64-unknown-linux-gnu.tar.gz
+
+# vcon-server 0.7.2: PREVIOUS in scripts/docs_test.py, the upgrade's start, and
+# the client program of install.md.
+f9958eec5f822ec51afa265c3bf040ded466cf9ed89c5b82e3cd8bb865aa035f  https://github.com/NormB/vcon-server/releases/download/v0.7.2/SHA256SUMS.txt
+0fdab91a1fac89b7b645c517b510965f0f191fc0e604130debb06659c076f581  https://github.com/NormB/vcon-server/releases/download/v0.7.2/SHA256SUMS.txt.sigstore.json
+f1cc8765e876a70f0df82a35b66efd33b8adaabc3f42e966ade3a08e4668233b  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-server-0.7.2-x86_64-unknown-linux-gnu.tar.gz
+d006e27f1bd7e9d89696f63b0cacc068500c692ee62254cb08252da114a2de61  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-server-0.7.2-aarch64-unknown-linux-gnu.tar.gz
+1cbc50d7088211811b9bb74e9ded9bb7e61b3afda3d25d9ecab7719b3f77a60d  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-client-0.7.2-x86_64-unknown-linux-gnu.tar.gz
+6cecc942a06eee036f2b7f5a011feebba3fe04a951c11b8f3708a8918e1efe4c  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-client-0.7.2-aarch64-unknown-linux-gnu.tar.gz
+5159e7d9a389c5dc42c01c219f5f41f1cc87201dee9394c196e6c757f687e8b4  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-client_0.7.2-1_amd64.deb
+fe86e639412d61baafcf3a4075134c879e226aa950800be820b8f13c5e7703eb  https://github.com/NormB/vcon-server/releases/download/v0.7.2/vcon-client_0.7.2-1_arm64.deb
 
 # cosign 3.0.6 (install.md, Ubuntu and Fedora).
 e16e8eb815f8b1b3cee3e678874393c286f19dd59e9ac5da95e428f970ef00f3  https://github.com/sigstore/cosign/releases/download/v3.0.6/cosign_3.0.6_amd64.deb
