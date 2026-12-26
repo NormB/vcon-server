@@ -248,6 +248,11 @@ header, and sends it with every later read of a vCon until you sign out or
 reload the page. **Cancel** leaves the refusal shown and reads nothing. The
 purpose is held in the page's memory only, as the key is.
 
+Since 0.7.3 the list of stored vCons needs a purpose too. When it is refused for
+that, choose **State a purpose** under it. The list then names only vCons whose
+consent record lists the purpose, and says so; a purpose that no record lists
+gives an empty list, and the same button states another.
+
 The other refusals are shown in words. `No consent is in force for this
 vCon` (`consent-required`) means it has no consent record, or the record
 was revoked or has expired; a key with the `write` scope can set one. `The

@@ -598,6 +598,13 @@
               "null"
             ]
           },
+          "purpose": {
+            "description": "Why the vCons are listed: one token, as vcon_get takes it. A tenant that requires\nconsent refuses a list without one, and lists only vCons whose consent record lists it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "since": {
             "description": "Only vCons first stored at or after this time (RFC 3339).",
             "type": [
@@ -702,6 +709,13 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "purpose": {
+            "description": "Why the vCons are searched: one token, as vcon_get takes it. A tenant that requires\nconsent refuses a search without one, and searches only vCons whose consent record\nlists it and allows the whole vCon.",
+            "type": [
+              "string",
               "null"
             ]
           },

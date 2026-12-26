@@ -751,7 +751,7 @@ function vconsView(view) {
   view.append(message, asking);
   let list = null;
   if (holds("read")) {
-    list = vconList(view, open);
+    list = vconList(view, open, ask);
   }
   if (holds("delete")) {
     const del = el("button", "Delete", { id: "delete", type: "button" });
@@ -764,12 +764,17 @@ function vconsView(view) {
   }
 }
 
-/** The tenant's live vCons, newest first, a page at a time. */
-function vconList(view, open) {
+/**
+ * The tenant's live vCons, newest first, a page at a time. A tenant that
+ * requires consent lists only those whose record allows the purpose stated:
+ * `ask` asks for one, when the operator presses the button.
+ */
+function vconList(view, open, ask) {
   const listed = table("vcon-list", ["uuid", "version", "stored", "updated", ""]);
   const state = stateOf(listed, "vCons");
   const more = el("button", "More vCons", { id: "more", type: "button", hidden: "" });
   const message = el("p", "", { id: "vcon-list-message", role: "alert" });
+  const restate = el("button", "State a purpose", { id: "list-purpose", type: "button", hidden: "" });
   let next = null;
 
   async function page(cursor) {
@@ -778,10 +783,12 @@ function vconList(view, open) {
       query.set("cursor", cursor);
     }
     state.loading();
-    const answer = await request("GET", `/vcons?${query}`);
+    const answer = await request("GET", `/vcons?${query}`, undefined, purposeHeaders());
     if (answer.status !== 200) {
       state.failed();
-      message.textContent = await refusal(answer);
+      const { text, type } = await refusalOf(answer);
+      message.textContent = text;
+      restate.hidden = !purposeAsked(type);
       return;
     }
     const { vcons, next: after } = await answer.json();
@@ -793,17 +800,27 @@ function vconList(view, open) {
     next = after;
     more.hidden = next === null;
     state.loaded();
+    restate.hidden = purpose === null;
+    if (purpose !== null) {
+      state.line.textContent = `Only vCons whose consent record allows the purpose ${purpose} are listed.`;
+    }
+  }
+
+  async function reload() {
+    clear(listed.tBodies[0]);
+    message.textContent = "";
+    more.hidden = true;
+    await page(null);
   }
 
   more.addEventListener("click", () => page(next));
-  view.append(el("h3", "Stored vCons"), scrolling(listed, "Stored vCons"), state.line, more, message);
-  return {
-    async reload() {
-      clear(listed.tBodies[0]);
-      message.textContent = "";
-      await page(null);
-    },
-  };
+  restate.addEventListener("click", async () => {
+    if (await ask()) {
+      await reload();
+    }
+  });
+  view.append(el("h3", "Stored vCons"), scrolling(listed, "Stored vCons"), state.line, more, message, restate);
+  return { reload };
 }
 
 /** The legal view: a vCon as a legal key sees it, and its versions. */

@@ -198,7 +198,9 @@ with the `next` of that run's report. `get` never writes over a file, and
 makes one that only you can read. Without `--out`, a terminal is sent only
 plain text: a gzipped vCon needs `--out` or a program that reads it.
 `get --masked` reads the [masked view](@/docs/http-api.md#masked-view). For a tenant that requires
-[consent](@/docs/http-api.md#reading-under-consent), give `--purpose`.
+[consent](@/docs/http-api.md#reading-under-consent), give `--purpose` with `get`
+and, since 0.7.3, with `list`, which then names only the vCons whose consent
+record lists that purpose.
 
 ## Compare
 

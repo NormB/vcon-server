@@ -273,6 +273,10 @@ enum ExportCommand {
         /// Only versions stored before this RFC 3339 time.
         #[arg(long)]
         until: Option<String>,
+        /// Leaves the columns subject and parties out, which hold names and
+        /// numbers in clear at the metadata level full.
+        #[arg(long)]
+        omit_names: bool,
     },
 }
 
@@ -994,11 +998,13 @@ fn run() -> ExitCode {
             to,
             since,
             until,
+            omit_names,
         }) => commands::Command::ExportParquet {
             tenant,
             to,
             since,
             until,
+            omit_names,
         },
         Command::Audit(AuditCommand::Export {
             tenant,

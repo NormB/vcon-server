@@ -80,7 +80,7 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 | `masking.reader`, `masking.producer`, `masking.records`, `masking.legal`, `masking.auditor`, `masking.tenant-admin` | `true` or `false` | `true` | whether the console masks personal data for a user who holds the role |
 | `session.idle_seconds` | 60 to 900 | 900 | how long a session lasts without a request |
 | `session.absolute_seconds` | 300 to 28800 | 28800 | how long a session lasts at most |
-| `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists |
+| `consent_required` | `true` or `false` | `false` | whether a read of a vCon needs a consent record in force and a `Purpose` header it lists, and a list or a search shows only such vCons |
 | `analysis_sources` | `off` or `require` | `off` | whether storing a vCon needs each `analysis` entry to name its `dialog` and `vendor` |
 | `live_retention` | `off`, or a period such as `7y`, `18m` or `90d` | `off` | whether the purge sweep expires a live vCon that has not been renewed for that period |
 | `voice_metadata` | `off` or `require` | `off` | whether storing a vCon needs each audio `recording` dialog to carry the codec and sampling rate of the [voice signal convention](@/docs/voice-signal.md) |
@@ -95,9 +95,10 @@ curl -sS --cacert $CA "$URL/tenant/settings" -H "Authorization: Bearer $ADMIN" |
 it is `true`, a read of a vCon with `GET /vcons/{uuid}` needs a `Purpose`
 header that the vCon's consent record lists, and a record in force, or it
 is refused; the MCP tool `vcon_get` is refused the same way unless it is
-given a `purpose` argument. Turn it on only when the vCons that tenants
+given a `purpose` argument. Since 0.7.3 the list and the search need a purpose
+too, and show only vCons whose record lists it. Turn it on only when the vCons that tenants
 read have records. The console and the terminal UI ask the operator for a
-purpose when a read is refused without one. The
+purpose when a read or the list is refused without one. The
 rule, the refusals and what it does not cover are in
 [reading under consent](@/docs/http-api.md#reading-under-consent).
 

@@ -132,6 +132,9 @@ impl std::fmt::Display for ExportError {
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
     pub level: Metadata,
+    /// Whether the columns that hold names and numbers are left out
+    /// ([`columns::PERSONAL`]).
+    pub omit_names: bool,
     pub since: Option<i64>,
     pub until: Option<i64>,
     pub sizes: Sizes,
@@ -214,7 +217,8 @@ fn write_all(
         };
         let about = about(store, plan, k, &sealed, &mut done.unread)?;
         if open.is_none() {
-            let file = columns::File::new(plan.level, plan.sizes).map_err(write_error)?;
+            let file = columns::File::with(plan.level, plan.omit_names, plan.sizes)
+                .map_err(write_error)?;
             open = Some((date, file));
         }
         let (_, file) = open.as_mut().expect("made above");
@@ -244,6 +248,7 @@ fn write_all(
         "tenant": store.tenant().to_string(),
         "seq": seq,
         "metadata": plan.level.as_str(),
+        "personal": columns::personal(plan.level, plan.omit_names),
         "exported_at": now.format(&Rfc3339).map_err(|e| ExportError::Write(e.to_string()))?,
         "since": time(plan.since)?,
         "until": time(plan.until)?,
@@ -359,6 +364,8 @@ fn about(
     };
     if plan.level == Metadata::Full {
         about.uuid = Some(k.uuid);
+    }
+    if !columns::personal(plan.level, plan.omit_names).is_empty() {
         about.subject = fields.subject;
         about.parties = fields.parties.map(|parties| {
             let shown: Vec<serde_json::Value> = parties
@@ -502,6 +509,7 @@ pub(crate) mod tests {
     fn plan(level: Metadata) -> Plan {
         Plan {
             level,
+            omit_names: false,
             since: None,
             until: None,
             sizes: SIZES,
@@ -731,7 +739,7 @@ pub(crate) mod tests {
         for level in [Metadata::None, Metadata::Counts, Metadata::Full] {
             let out = tempfile::tempdir().expect("temp dir");
             let done = run(&f, level, out.path());
-            let expected = columns::schema(level);
+            let expected = columns::schema(level, false);
             for entry in &done.files {
                 let bytes = std::fs::read(out.path().join(&entry.path)).expect("a file");
                 let rows = columns::tests::read(&bytes);
@@ -827,6 +835,64 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(done.unread, 0, "every body read");
+    }
+
+    /// The columns that hold names and numbers are named by the manifest
+    /// and by each file, and an export that leaves them out holds neither
+    /// the columns nor a name or a number from a vCon.
+    #[test]
+    fn a_full_export_names_its_personal_columns_and_can_leave_them_out() {
+        let f = fixture();
+        stored(&f);
+        let target = |root: &Path| DirTarget::new(root, Arc::new(OsFs));
+        for (level, omit_names, personal) in [
+            (Metadata::Full, false, &["subject", "parties"][..]),
+            (Metadata::Full, true, &[]),
+            (Metadata::Counts, false, &[]),
+            (Metadata::None, true, &[]),
+        ] {
+            let plan = Plan {
+                omit_names,
+                ..plan(level)
+            };
+            let out = tempfile::tempdir().expect("temp dir");
+            let done =
+                export(&f.store, &plan, &target(out.path()), f.clock.now()).expect("exports");
+            let what = format!("{level:?}, names left out: {omit_names}");
+            assert_eq!(
+                manifest(out.path(), &done)["personal"],
+                serde_json::json!(personal),
+                "{what}: the manifest"
+            );
+            for row in rows_of(out.path(), &done) {
+                for name in ["subject", "parties"] {
+                    assert_eq!(
+                        row.contains_key(name),
+                        personal.contains(&name),
+                        "{what}: the column {name}"
+                    );
+                }
+                assert_eq!(
+                    row.contains_key("uuid"),
+                    level == Metadata::Full,
+                    "{what}: the uuid stays"
+                );
+            }
+            for (path, bytes) in files(out.path()) {
+                if !Path::new(&path).extension().is_some_and(|e| e == "parquet") {
+                    continue;
+                }
+                let told = columns::tests::key_values(&bytes)
+                    .into_iter()
+                    .find(|(key, _)| key == columns::PERSONAL_KEY)
+                    .map(|(_, value)| value.unwrap_or_default());
+                assert_eq!(
+                    told,
+                    (level == Metadata::Full).then(|| personal.join(",")),
+                    "{what}: {path}"
+                );
+            }
+        }
     }
 
     /// 3.5: a sealed value opens with its own version's key and context

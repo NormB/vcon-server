@@ -80,6 +80,26 @@ test("a read refused for want of a purpose asks for one, reads again with it and
   await expect(page.locator("#purpose-form")).toBeHidden();
 });
 
+test("the list names only what a purpose allows, and asks for none by itself", async ({ page, request, tenant }) => {
+  const hidden = uuidV8();
+  await store(request, await tenant.key(["write"]), vcon(hidden, "no record"));
+  const uuid = await ready(request, tenant, FULL);
+  await signIn(page, await tenant.key(["read"]));
+  await openView(page, "vcons");
+  await expect(page.locator("#vcon-list-message")).toContainText("requires a purpose");
+  await expect(page.locator("#purpose-form")).toBeHidden();
+  await page.click("#list-purpose");
+  await state(page, "support");
+  const rows = page.locator("#vcon-list tbody tr");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(uuid);
+  await expect(page.locator("#vcon-list")).not.toContainText(hidden);
+  await page.click("#list-purpose");
+  await state(page, "marketing");
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator("#list-purpose")).toBeVisible();
+});
+
 test("a purpose the record does not list is refused with its reason and asked for again", async ({ page, request, tenant }) => {
   const uuid = await ready(request, tenant, FULL);
   await signIn(page, await tenant.key(["read"]));

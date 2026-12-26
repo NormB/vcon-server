@@ -127,6 +127,18 @@ Where the code differs from the design or settles what it left open:
   not the one the fingerprint names. It replaces the operator's replay
   [below](#backups-exports-and-replicas).
 
+- **Since 0.7.3, the subject and the exact times on request.** The design
+  leaves the vCon's `subject` and the times of the party's parts, since they
+  belong to no one party. A request can now say `"subject": "erase"` and
+  `"times": "coarse"`. Both stay off: a subject can be the only thing that
+  tells what a vCon is about, and a time is the other party's as well. A
+  coarse time is the start of its day in the offset it was written in, and a
+  coarse duration is a whole number of minutes, rounded up. Two records,
+  `erase_subject` and `coarsen_times`, let a restore repeat them. What still
+  tells the time: the `uuid`, when it is of version 7 or 8
+  ([the audit log keeps it](@/docs/audit-logs.md#a-uuid-can-hold-the-time-of-a-call)),
+  the time the server stored the vCon, and the audit log's own times.
+
 ## What the server does today
 
 Each of these is the ground the design stands on.

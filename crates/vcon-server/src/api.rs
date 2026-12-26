@@ -800,17 +800,20 @@ async fn list(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: B
         Ok(admitted) => admitted,
         Err(refused) => return refused.into_response(),
     };
-    let Ok(query) = ListQuery::from_query(uri.query()) else {
-        let refused = Problem::BadQuery;
-        let entry = refusal(admitted.caller.key, Action::List, refused);
-        return app
-            .refuse(Some(admitted.tenant), entry, refused)
-            .await
-            .into_response();
+    let read = ListQuery::from_query(uri.query())
+        .map_err(|_| Problem::BadQuery)
+        .and_then(|query| Ok((query, purpose::asked(&admitted, &headers)?)));
+    let (query, asked) = match read {
+        Ok(read) => read,
+        Err(refused) => {
+            let entry = refusal(admitted.caller.key, Action::List, refused);
+            let refused = app.refuse(Some(admitted.tenant), entry, refused).await;
+            return purpose::refused(&admitted, refused).await;
+        }
     };
     let (store, key) = (admitted.store.clone(), admitted.caller.key);
     // Store records its own outcomes.
-    match blocking(move || store.list(&StoreCaller { key }, &query)).await {
+    match blocking(move || store.list_for(&StoreCaller { key }, &query, &asked)).await {
         // The page's JSON text, written with no JSON tree (Listing::to_body).
         Ok(listing) => (
             StatusCode::OK,
@@ -8172,6 +8175,12 @@ mod rate_routes;
 
 #[cfg(test)]
 mod purpose_routes;
+
+#[cfg(test)]
+mod consent_lists_tests;
+
+#[cfg(test)]
+mod call_data_tests;
 
 #[cfg(test)]
 mod quota_routes;

@@ -2,12 +2,20 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! The purpose of a read of a vCon: the `Purpose` header, and the check
 //! that a tenant requiring consent makes before `GET /vcons/{uuid}`
-//! answers (src/consent.rs, [`decide`](crate::consent::decide)).
+//! answers (src/consent.rs, [`decide`](crate::consent::decide)). A list and
+//! a search name their purpose the same way ([`asked`]); which vCons they
+//! show is decided vCon by vCon, in the store.
+
+use std::sync::Arc;
 
 use axum::http::HeaderMap;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
+use serde_json::Value;
 
 use super::{Admitted, Problem, blocking, failed};
-use crate::consent::{self, Refusal, View};
+use crate::consent::{self, Asked, Refusal, View};
+use crate::store::Store;
 
 /// The purpose a request names: None without the header. A header that
 /// is not one token (`[a-z0-9_.-]`, 1 to 64 characters), or two headers,
@@ -26,6 +34,56 @@ pub(super) fn named(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
         .map_err(|_| Problem::PurposeRequired)
         .and_then(token)
         .map(Some)
+}
+
+/// What a list or a search of `admitted` is asked for: the purpose its
+/// headers name, and whether its tenant requires one.
+pub(super) fn asked(admitted: &Admitted, headers: &HeaderMap) -> Result<Asked, Problem> {
+    let asked = Asked {
+        purpose: named(headers)?.map(str::to_owned),
+        required: admitted.limits.consent_required,
+    };
+    if asked.required && asked.purpose.is_none() {
+        return Err(Problem::PurposeRequired);
+    }
+    Ok(asked)
+}
+
+/// The answer to a list or a search refused as `problem`. For want of a
+/// purpose of a tenant that requires consent it says where one goes and
+/// which ones there are ([`choices`]).
+pub(super) async fn refused(admitted: &Admitted, problem: Problem) -> Response {
+    if !(matches!(problem, Problem::PurposeRequired) && admitted.limits.consent_required) {
+        return problem.into_response();
+    }
+    (
+        problem.status(),
+        [(CONTENT_TYPE, "application/problem+json")],
+        choices(&admitted.store, "the header Purpose")
+            .await
+            .to_string(),
+    )
+        .into_response()
+}
+
+/// The document of [`Problem::PurposeRequired`] with two members more:
+/// `detail` names `place`, where the purpose goes, and `purposes` lists
+/// those that the tenant's consent records in force name. A key that may
+/// list may read those records too, so this tells it nothing new.
+/// `purposes` is left out when they cannot be read.
+pub(crate) async fn choices(store: &Arc<Store>, place: &str) -> Value {
+    let store = store.clone();
+    let known = blocking(move || store.known_purposes()).await;
+    let mut document = Problem::PurposeRequired.document();
+    document["detail"] = format!(
+        "This tenant requires consent. Name what the request is for in {place}: one of the \
+         purposes that the vCons' consent records list."
+    )
+    .into();
+    if let Ok(known) = known {
+        document["purposes"] = known.into();
+    }
+    document
 }
 
 /// `text` when it is one purpose token, else [`Problem::PurposeRequired`]:
@@ -70,7 +128,7 @@ pub(super) async fn guard(
 /// The decision of a tenant that requires consent: the purpose must be
 /// named, and the record in force must list it and allow `view`.
 pub(crate) async fn decide(
-    store: &std::sync::Arc<crate::store::Store>,
+    store: &Arc<Store>,
     uuid: uuid::Uuid,
     purpose: Option<&str>,
     view: View,

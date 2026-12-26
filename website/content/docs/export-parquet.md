@@ -109,6 +109,14 @@ to a redacted string, `__REDACTED_REF_n` with an entry in
 `orig` an entry may keep is not written. Release 0.4.27 writes the
 reference as it is.
 
+Since 0.7.3 an export says which of its columns hold names and numbers in clear:
+`personal`, in the command's line and in the manifest, is `["subject",
+"parties"]` at `full` and empty at the other levels. Each file at `full` has the
+same list under the key `vcon-server.personal` in its metadata. `--omit-names`
+leaves the two columns out of a `full` export, which keeps the `uuid` and the
+counts; `personal` is then empty. The `uuid` holds no name or number, but it
+ties a row to the vCon, and one of version 7 or 8 holds the time it was made.
+
 An encrypted vCon shows only `form`, `gzip`, `size` and, at `full`, `uuid`:
 its other columns are empty (NULL). The level applies to the next export; a
 file already written keeps the level it was written at, which it records in

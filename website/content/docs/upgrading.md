@@ -31,6 +31,45 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.2 to 0.7.3
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.3 and start it. Your certificate and your configuration stay.
+
+A downgrade is possible: install 0.7.2 again and start it on the same
+data directory. A list and a search then show every vCon again, also of a
+tenant that requires consent.
+
+Look at this before you upgrade:
+
+- **Breaking: a tenant with `consent_required` on needs a purpose for its lists
+  and searches.** Without one they answer 400
+  [`purpose-required`](@/problems/purpose-required.md), which says where the
+  purpose goes and lists those that the tenant's consent records name. Send the header `Purpose` with `GET /vcons` and
+  `POST /vcons/search`, the argument `purpose` with `vcon_list` and
+  `vcon_search`, and `--purpose` with `vcon-client list`. They then show only
+  vCons whose consent record allows it. A tenant that does not have the setting
+  on sees no change.
+- **A client that takes no unknown member** in the answer of `erase-party` must
+  learn two: `subject` under `erased` and under `not_attributed`.
+
+What is different in 0.7.3:
+
+- **An erasure can take the `subject` and the exact times too** (see
+  [erasing one party's data](@/docs/http-api.md#erasing-one-party-s-data)).
+- **`export parquet --omit-names`** leaves out the columns that hold names and
+  numbers, which each export now names (see
+  [choose the metadata level](@/docs/export-parquet.md#choose-the-metadata-level)).
+- **`check` counts the vCons whose `uuid` holds a time**, as
+  `uuids_with_time` (see
+  [a uuid can hold the time of a call](@/docs/audit-logs.md#a-uuid-can-hold-the-time-of-a-call)).
+- **A warning at start** counts the tenants that have not set
+  `live_retention` (see
+  [expiry of live vCons](@/docs/retention-and-holds.md#expiry-of-live-vcons)).
+
 ## From 0.7.1 to 0.7.2
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -1734,7 +1773,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.2
+NEW_VERSION=0.7.3
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

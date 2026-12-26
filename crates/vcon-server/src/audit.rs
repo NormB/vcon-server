@@ -211,6 +211,12 @@ pub enum Action {
     /// (`POST /vcons/{uuid}/erase-party`); its target is the uuid, a
     /// slash and the party's index.
     EraseParty,
+    /// The vCon's `subject` erased with a party, by a request that asked for
+    /// it: beside the `erase_party` record, with its target and version.
+    EraseSubject,
+    /// The times of a party's parts cut to the day, by a request that asked
+    /// for it: beside the `erase_party` record, with its target and version.
+    CoarsenTimes,
     /// A live vCon expired by the purge sweep under the tenant's
     /// `live_retention`: deleted as `DELETE /vcons/{uuid}` deletes it.
     Expire,
@@ -357,6 +363,8 @@ impl Action {
             Action::Release => "release",
             Action::Renew => "renew",
             Action::EraseParty => "erase_party",
+            Action::EraseSubject => "erase_subject",
+            Action::CoarsenTimes => "coarsen_times",
             Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
@@ -1313,6 +1321,8 @@ mod tests {
             Action::Release => "release",
             Action::Renew => "renew",
             Action::EraseParty => "erase_party",
+            Action::EraseSubject => "erase_subject",
+            Action::CoarsenTimes => "coarsen_times",
             Action::Expire => "expire",
             Action::ConsentSet => "consent_set",
             Action::ConsentRevoke => "consent_revoke",
@@ -1397,6 +1407,8 @@ mod tests {
             Action::Release,
             Action::Renew,
             Action::EraseParty,
+            Action::EraseSubject,
+            Action::CoarsenTimes,
             Action::Expire,
             Action::ConsentSet,
             Action::ConsentRevoke,

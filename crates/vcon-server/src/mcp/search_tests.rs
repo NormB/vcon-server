@@ -119,6 +119,41 @@ async fn vcon_search_answers_the_hits_and_records_them() {
 }
 
 #[tokio::test]
+async fn vcon_search_needs_a_purpose_and_finds_only_what_it_allows() {
+    let s = server().await;
+    store(&s, "refund asked");
+    let reader = s.key(&[Scope::Read]);
+    let key = crate::access::parse(&s.key(&[Scope::Write])).expect("a key");
+    let record =
+        crate::consent::Consent::from_request(br#"{"purposes":["support"],"scope":"full"}"#)
+            .expect("a record");
+    s.tenants
+        .store(s.tenant)
+        .expect("a store")
+        .set_consent(&StoreCaller { key }, UUID.parse().expect("a uuid"), &record)
+        .expect("the record is kept");
+    s.tenants
+        .set_settings(
+            crate::audit::Actor::Cli,
+            s.tenant,
+            &json!({"consent_required": true}),
+        )
+        .expect("the setting");
+    assert_eq!(
+        problem(&s, &reader, &asked("refund")).await,
+        named("purpose-required"),
+        "no purpose"
+    );
+    for (purpose, count) in [("support", 1), ("billing", 0)] {
+        let mut arguments = asked("refund");
+        arguments["purpose"] = json!(purpose);
+        let got = result(&s, &reader, &arguments).await;
+        assert_eq!(got["hits"].as_array().map(Vec::len), Some(count), "{got}");
+        assert_eq!(got["scanned"], count, "{purpose}: nor is it counted");
+    }
+}
+
+#[tokio::test]
 async fn vcon_search_is_listed_for_a_read_key_while_search_is_on() {
     let s = server().await;
     let search = "vcon_search".to_owned();

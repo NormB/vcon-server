@@ -396,6 +396,26 @@ impl Server {
         gate::refused(self.app.refuse(caller.tenant, entry, problem).await, None)
     }
 
+    /// The document of a tool's refusal. A list or a search refused for want
+    /// of a purpose is told which ones there are, as on the HTTP routes.
+    async fn refused(&self, caller: Caller, action: Action, problem: Problem) -> Value {
+        if matches!(problem, Problem::PurposeRequired)
+            && matches!(action, Action::List | Action::Search)
+            && let Some(tenant) = caller.tenant
+        {
+            let tenants = self.app.tenants.clone();
+            let store = api::blocking(move || match tenants.consent_required(tenant) {
+                Ok(true) => tenants.store(tenant).ok(),
+                _ => None,
+            })
+            .await;
+            if let Some(store) = store {
+                return api::purpose::choices(&store, "the argument purpose").await;
+            }
+        }
+        problem.document()
+    }
+
     /// Counts a refusal in the caller's log and returns it, or audit-failed
     /// when the count cannot be written.
     async fn counted(
@@ -507,7 +527,8 @@ impl ServerHandler for Server {
             Err(Outcome::Refused(problem)) => {
                 let entry = refusal(caller, action, problem);
                 let problem = self.app.refuse(caller.tenant, entry, problem).await;
-                Ok(CallToolResult::structured_error(problem.document()).into())
+                let document = self.refused(caller, action, problem).await;
+                Ok(CallToolResult::structured_error(document).into())
             }
             Err(Outcome::Answered(problem)) => {
                 Ok(CallToolResult::structured_error(problem.document()).into())

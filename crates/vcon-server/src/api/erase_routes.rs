@@ -22,6 +22,7 @@ use super::{
 };
 use crate::access::Scope;
 use crate::audit::Action;
+use crate::erasure::Request;
 use crate::store::{EraseError, Erasure, Shared};
 
 /// A whole number at least 0, as JSON Schema's `integer` takes it: `1.0`
@@ -40,23 +41,29 @@ fn index(value: &Value) -> Option<usize> {
     usize::try_from(whole).ok()
 }
 
-/// The party and the `shared` choice of a request body: one JSON object
-/// whose only members are `party`, a whole number (`index`), and optionally
-/// `shared`, the one value `"erase"`. None for anything else.
-fn parse(body: &[u8]) -> Option<(usize, bool)> {
+/// What a request body asks for: one JSON object whose only members are
+/// `party`, a whole number (`index`), and optionally `shared` and `subject`,
+/// each the one value `"erase"`, and `times`, the one value `"coarse"`. None
+/// for anything else.
+fn parse(body: &[u8]) -> Option<Request> {
     let Value::Object(members) = serde_json::from_slice(body).ok()? else {
         return None;
     };
     let mut party = None;
-    let mut shared = false;
+    let mut asked = Request::default();
     for (name, value) in &members {
         match name.as_str() {
             "party" => party = Some(index(value)?),
-            "shared" if value == "erase" => shared = true,
+            "shared" if value == "erase" => asked.shared = true,
+            "subject" if value == "erase" => asked.subject = true,
+            "times" if value == "coarse" => asked.coarse_times = true,
             _ => return None,
         }
     }
-    Some((party?, shared))
+    Some(Request {
+        party: party?,
+        ..asked
+    })
 }
 
 /// The answer's body: indices and counts.
@@ -70,10 +77,12 @@ fn answer(done: &Erasure) -> Value {
             "events": done.events,
             "analysis": done.analysis,
             "attachments": done.attachments,
+            "subject": done.subject,
         },
         "not_attributed": {
             "analysis": done.not_attributed_analysis,
             "attachments": done.not_attributed_attachments,
+            "subject": done.subject_kept,
         },
         "external": done.external,
         "versions_purged": done.versions_purged,
@@ -152,22 +161,14 @@ async fn erase(
         Some(None) => return refuse(Problem::Store(StoreError::PreconditionFailed)).await,
         Some(Some(current)) => current,
     };
-    let Some((party, allow_shared)) = parse(&admitted.body) else {
+    let Some(request) = parse(&admitted.body) else {
         return refuse(Problem::InvalidBody).await;
     };
     let (store, limit) = (admitted.store.clone(), app.limits.inflated);
     // Store records its own outcomes.
-    let erased = blocking(move || {
-        store.erase_party(
-            &StoreCaller { key },
-            uuid,
-            current,
-            party,
-            allow_shared,
-            limit,
-        )
-    })
-    .await;
+    let erased =
+        blocking(move || store.erase_party(&StoreCaller { key }, uuid, current, request, limit))
+            .await;
     match erased {
         Ok(done) => (
             "done",
@@ -609,6 +610,10 @@ mod tests {
             json!({"party": null}),
             json!({"party": 0, "shared": "yes"}),
             json!({"party": 0, "shared": true}),
+            json!({"party": 0, "subject": true}),
+            json!({"party": 0, "subject": "keep"}),
+            json!({"party": 0, "times": "exact"}),
+            json!({"party": 0, "times": null}),
             json!({"party": 0, "extra": 1}),
             json!([0]),
         ] {

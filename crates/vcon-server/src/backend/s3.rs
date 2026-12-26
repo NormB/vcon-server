@@ -3274,6 +3274,7 @@ pub(crate) mod remote {
         }
         let plan = crate::export::Plan {
             level,
+            omit_names: false,
             since: None,
             until: None,
             sizes: crate::export::Sizes {

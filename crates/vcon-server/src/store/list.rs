@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: The vcon-server contributors
 //! Listing a tenant's live vCons, newest stored first, a page at a time.
 //! The HTTP route, the MCP tools and the console all list through here,
-//! so they take the same parameters and leave the same audit record.
+//! so they take the same parameters and leave the same audit record. A
+//! tenant that requires consent lists only vCons whose record allows the
+//! purpose named; the others are not in the page, not counted, and no
+//! cursor names one.
+
+use std::collections::BTreeSet;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -10,10 +15,13 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use super::search::CHUNK;
 use super::{Caller, Store, StoreError, Tx, commit, io};
+use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
-use crate::backend::PageQuery;
+use crate::backend::{ListedRow, PageQuery};
 use crate::clock::{from_nanos, nanos};
+use crate::consent::{Asked, View};
 use crate::ids::VersionId;
 use crate::query::{self, BadQuery};
 
@@ -280,10 +288,30 @@ impl Store {
     /// was first stored, then by uuid. The page and its audit record are
     /// one transaction.
     pub fn list(&self, who: &Caller, query: &ListQuery) -> Result<Listing, StoreError> {
+        self.list_for(who, query, &Asked::default())
+    }
+
+    /// [`Store::list`] for a purpose, which its record states. When the
+    /// tenant requires consent the page holds only vCons whose record
+    /// allows the masked view for it: what a list tells of a vCon is less
+    /// than that view does. They are found before the record's transaction,
+    /// so that a tenant with many records in force for other purposes does
+    /// not hold up its writers; a record revoked in between is, as for a
+    /// read, one revoked just after.
+    pub fn list_for(
+        &self,
+        who: &Caller,
+        query: &ListQuery,
+        asked: &Asked,
+    ) -> Result<Listing, StoreError> {
+        let consented = asked.required.then(|| {
+            let mut tx = self.catalog.snapshot()?;
+            page_for(&mut tx, query, asked, View::Masked, self.clock.now())
+        });
         let mut tx = self.catalog.immediate()?;
-        let listing = page(&mut tx, query);
+        let listing = consented.unwrap_or_else(|| page(&mut tx, query));
         let status = if listing.is_ok() { 200 } else { 500 };
-        self.record(
+        self.record_with(
             &mut tx,
             &Entry {
                 actor: Actor::Key(who.key),
@@ -291,6 +319,10 @@ impl Store {
                 target: None,
                 version: None,
                 status,
+            },
+            Detail {
+                purpose: asked.purpose.as_deref(),
+                ..Detail::NONE
             },
         )?;
         commit(tx)?;
@@ -319,37 +351,119 @@ pub(super) fn rfc3339(at: OffsetDateTime) -> String {
         .expect("every time a catalog holds formats")
 }
 
+impl Store {
+    /// The purposes that the tenant's newest `KNOWN_RECORDS` consent
+    /// records list, sorted, at most `KNOWN_PURPOSES`: what a caller that
+    /// named none is told to choose from. A record revoked or expired
+    /// allows nothing, so its purposes are not among them.
+    pub fn known_purposes(&self) -> Result<Vec<String>, StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        let found = tx.page(&PageQuery {
+            before: None,
+            since: None,
+            until: None,
+            rows: KNOWN_RECORDS,
+            consented: true,
+        })?;
+        let now = self.clock.now();
+        let known: BTreeSet<String> = found
+            .into_iter()
+            .filter_map(|row| row.consent)
+            .filter(|record| record.in_force(now))
+            .flat_map(|record| record.purposes)
+            .collect();
+        Ok(known.into_iter().take(KNOWN_PURPOSES).collect())
+    }
+}
+
+/// How many consent records [`Store::known_purposes`] reads: a refusal must
+/// stay cheap, and a tenant has few purposes.
+const KNOWN_RECORDS: i64 = 256;
+
+/// How many purposes a refusal names at most.
+const KNOWN_PURPOSES: usize = 64;
+
 /// The page itself, read in `tx`. One row past the limit says whether a
-/// next page exists. A live uuid whose current version has no row is
-/// damage, never left out quietly.
+/// next page exists.
 pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
     let found = tx.page(&PageQuery {
         before: query.cursor.map(|c| (c.stored_at, c.uuid)),
         since: query.since.map(nanos),
         until: query.until.map(nanos),
         rows: i64::from(query.limit) + 1,
+        consented: false,
     })?;
-    let mut vcons = Vec::with_capacity(found.len());
-    for row in found {
-        let (Some(first), Some(Some(current))) =
-            (from_nanos(row.stored_at), row.updated_at.map(from_nanos))
-        else {
-            return Err(StoreError::Damaged);
-        };
-        vcons.push(Listed {
-            uuid: row.uuid,
-            version: row.version,
-            stored_at: first,
-            updated_at: current,
-        });
+    let vcons = found.iter().map(listed).collect::<Result<_, _>>()?;
+    cut(vcons, query.limit)
+}
+
+/// The page of what `asked` is shown of each vCon's `view` at `now`: the
+/// page itself for a tenant that does not require consent, and for one that
+/// does as many of the vCons allowed as the limit takes, however many
+/// others lie between them.
+pub(super) fn page_for(
+    tx: &mut Tx,
+    query: &ListQuery,
+    asked: &Asked,
+    view: View,
+    now: OffsetDateTime,
+) -> Result<Listing, StoreError> {
+    if !asked.required {
+        return page(tx, query);
     }
     let limit = usize::try_from(query.limit).map_err(io)?;
+    // A short page is read in longer steps: a step is a round trip on
+    // PostgreSQL.
+    let rows = query.limit.max(CHUNK) + 1;
+    let mut before = query.cursor.map(|c| (c.stored_at, c.uuid));
+    let mut vcons = Vec::new();
+    loop {
+        let found = tx.page(&PageQuery {
+            before,
+            since: query.since.map(nanos),
+            until: query.until.map(nanos),
+            rows: i64::from(rows),
+            consented: true,
+        })?;
+        let end = found.len() < usize::try_from(rows).map_err(io)?;
+        for row in &found {
+            if asked.allows(row.consent.as_ref(), view, now) {
+                vcons.push(listed(row)?);
+                if vcons.len() > limit {
+                    return cut(vcons, query.limit);
+                }
+            }
+            before = Some((row.stored_at, row.uuid));
+        }
+        if end {
+            return cut(vcons, query.limit);
+        }
+    }
+}
+
+/// A catalog's row as the list shows it. A live uuid whose current version
+/// has no row is damage, never left out quietly.
+fn listed(row: &ListedRow) -> Result<Listed, StoreError> {
+    let (Some(first), Some(Some(current))) =
+        (from_nanos(row.stored_at), row.updated_at.map(from_nanos))
+    else {
+        return Err(StoreError::Damaged);
+    };
+    Ok(Listed {
+        uuid: row.uuid,
+        version: row.version,
+        stored_at: first,
+        updated_at: current,
+    })
+}
+
+/// `vcons` as a page of at most `limit`: one more than that says that a
+/// next page exists, after the last one kept.
+fn cut(mut vcons: Vec<Listed>, limit: u32) -> Result<Listing, StoreError> {
+    let limit = usize::try_from(limit).map_err(io)?;
     let next = if vcons.len() > limit {
         vcons.truncate(limit);
-        vcons.last().map(|last| Cursor {
-            stored_at: nanos(last.stored_at),
-            uuid: last.uuid,
-        })
+        vcons.last().map(Cursor::after)
     } else {
         None
     };
@@ -358,8 +472,6 @@ pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use serde_json::json;
     use time::macros::datetime;
 

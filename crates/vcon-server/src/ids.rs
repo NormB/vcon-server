@@ -7,6 +7,24 @@ use std::fmt;
 
 use crate::perf_inputs::Stream;
 
+/// Whether `uuid`, a vCon's, holds the time it was made: one of version 1, 6
+/// or 7 does (RFC 9562), and one of version 8 when its first 48 bits, read
+/// as the vCon draft lays them out, are a time in milliseconds between the
+/// year 2000 and a day after `now`. One of version 8 made at random passes
+/// for such a one about once in 300 times, so this is for a count.
+pub(crate) fn holds_time(uuid: uuid::Uuid, now: time::OffsetDateTime) -> bool {
+    const YEAR_2000: i128 = 946_684_800_000;
+    match uuid.get_version_num() {
+        1 | 6 | 7 => true,
+        8 => {
+            let millis = i128::try_from(uuid.as_u128() >> 80).unwrap_or(i128::MAX);
+            let end = (now + time::Duration::days(1)).unix_timestamp_nanos() / 1_000_000;
+            (YEAR_2000..=end).contains(&millis)
+        }
+        _ => false,
+    }
+}
+
 /// Names a key without revealing it: an encryption key by the start of
 /// its SHA-256 (`Key::id`), an access key by 64 random bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

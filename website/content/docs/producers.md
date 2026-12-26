@@ -68,6 +68,10 @@ def uuid_v8(fqhn="recorder.example.com"):
     return str(uuid.UUID(int=value))
 ```
 
+The time in it stays in the server's audit log after the vCon is erased:
+[send a random one](@/docs/audit-logs.md#a-uuid-can-hold-the-time-of-a-call)
+where that must not tell when a call took place.
+
 Two uuids made in the same millisecond differ only in their 12 random bits,
 so a producer that makes many a millisecond waits for the next one, as the
 [client examples](@/docs/clients.md) do. Each has the same function:

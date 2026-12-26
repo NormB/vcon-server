@@ -14,6 +14,11 @@
 //! more than its allow-list is taken out of `events`, which nothing points
 //! into; whatever the vCon does not attribute to the party is not touched.
 //!
+//! Two more things go when the request asks: the vCon's `subject`, which
+//! belongs to no party and often names one, and the exact times of the
+//! party's parts, which are cut to the day, with durations in whole
+//! minutes.
+//!
 //! The vCon is rewritten in the syntax it is stored in
 //! ([`vcon::rules::Version::of_stored`]): one of 0.5.0 is read by the
 //! members of core-05 and is marked `redacted_from`, one of 0.4.0 by
@@ -33,6 +38,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use vcon::read::{Piece, RedactedStrings};
 use vcon::rules::Version;
 
@@ -158,14 +164,33 @@ const REDACTED_STRING_KEEP: &[&str] = &["ref", "type"];
 const DIALOG_PARTY_MEMBERS: &[&str] =
     &["originator", "transferee", "transferor", "transfer_target"];
 
+/// The members that hold a time. A request for coarse times cuts each to
+/// its day.
+const TIME_MEMBERS: &[&str] = &["start", "time", "created_at", "updated_at"];
+
+/// The largest whole number up to which every one is a double (2^53): a
+/// longer duration is none.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// The seconds a coarse duration is a multiple of.
+const COARSE_SECONDS: f64 = 60.0;
+
 /// What the caller asks for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Request {
     /// The index in `parties` of the party to erase.
     pub party: usize,
     /// Whether the request said `"shared": "erase"`: the content of parts
     /// the party shares with another party may be erased too.
     pub shared: bool,
+    /// Whether the request said `"subject": "erase"`: the vCon's `subject`
+    /// goes too.
+    pub subject: bool,
+    /// Whether the request said `"times": "coarse"`: each time of the
+    /// party's parts, and the vCon's own, is cut to its day, and each
+    /// duration rounded up to whole minutes. A part another party shares
+    /// needs `shared` for it, as for its content.
+    pub coarse_times: bool,
 }
 
 /// What a successful rewrite did. Indices only, never content.
@@ -195,6 +220,11 @@ pub struct Erased {
     pub not_attributed_attachments: Vec<usize>,
     /// The erased dialogs that had a `url`: the files stay where they are.
     pub external: Vec<usize>,
+    /// Whether the vCon's `subject` was erased.
+    pub subject: bool,
+    /// Whether the vCon still has a `subject`: it belongs to no party, and
+    /// the request did not ask to erase it.
+    pub subject_kept: bool,
     /// Whether the body changed. It is false when everything to erase was
     /// already erased, and then `body` equals the input.
     pub changed: bool,
@@ -271,8 +301,8 @@ pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result
     }
 
     let parts = match version {
-        Version::V0_5_0 => parts_0_5_0(src, top, request.party, &mut edits)?,
-        _ => parts_0_4_0(src, top, request.party, &mut edits)?,
+        Version::V0_5_0 => parts_0_5_0(src, top, request, &mut edits)?,
+        _ => parts_0_4_0(src, top, request, &mut edits)?,
     };
 
     if !request.shared && !parts.nothing_shared() {
@@ -283,6 +313,25 @@ pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result
             analysis: parts.analysis.shared,
             attachments: parts.attachments.shared,
         });
+    }
+
+    // The vCon's own members: the subject, and the times it says of itself.
+    // A 0.5.0 vCon's `updated_at` is set below to the time of the rewrite.
+    let has_subject = find(src, top, "subject").is_some();
+    let subject = has_subject && request.subject;
+    let gone: Vec<bool> = top
+        .iter()
+        .map(|member| match key(src, member).as_ref() {
+            "subject" => subject,
+            "created_at" if request.coarse_times => coarsen(src, member, &mut edits).is_none(),
+            "updated_at" if request.coarse_times && version != Version::V0_5_0 => {
+                coarsen(src, member, &mut edits).is_none()
+            }
+            _ => false,
+        })
+        .collect();
+    if gone.iter().any(|&d| d) {
+        remove_members(&mut edits, &root, top, &gone);
     }
 
     let changed = !edits.is_empty();
@@ -325,8 +374,85 @@ pub fn erase_party(body: &[u8], request: Request, now: OffsetDateTime) -> Result
         not_attributed_analysis: parts.not_attributed_analysis,
         not_attributed_attachments: parts.not_attributed_attachments,
         external: parts.external,
+        subject,
+        subject_kept: has_subject && !subject,
         changed,
     })
+}
+
+/// Makes `member` coarse when it holds a time or a duration: an edit is
+/// added when that changes it. `Some` says whether one was; None says that
+/// the value is no time or duration, so that nothing can be said of how
+/// much it tells and the member has to go.
+fn coarsen(src: &str, member: &Member, edits: &mut Vec<Edit>) -> Option<bool> {
+    let name = key(src, member);
+    let text = if name == "duration" {
+        coarse_duration(&src[member.value.start..member.value.end])?
+    } else if TIME_MEMBERS.contains(&name.as_ref()) {
+        format!("\"{}\"", day_of(&string_of(src, &member.value)?)?)
+    } else {
+        return Some(false);
+    };
+    if src[member.value.start..member.value.end] == text {
+        return Some(false);
+    }
+    edits.push(Edit {
+        start: member.value.start,
+        end: member.value.end,
+        text: Cow::Owned(text),
+    });
+    Some(true)
+}
+
+/// The start of the day of `text`, an RFC 3339 time, in the offset it is
+/// written in: the day its writer means. None for any other text.
+fn day_of(text: &str) -> Option<String> {
+    OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    let date = text.get(..10)?;
+    let offset = if text.ends_with(['Z', 'z']) {
+        "Z"
+    } else {
+        text.get(text.len().checked_sub(6)?..)?
+    };
+    Some(format!("{date}T00:00:00{offset}"))
+}
+
+/// `text`, a JSON number of seconds, rounded up to whole minutes. None for
+/// anything else. Nothing stays nothing: a call of no length had none.
+fn coarse_duration(text: &str) -> Option<String> {
+    let seconds: f64 = text.parse().ok()?;
+    if !(0.0..=EXACT).contains(&seconds) {
+        return None;
+    }
+    let whole = (seconds / COARSE_SECONDS).ceil() * COARSE_SECONDS;
+    Some(format!("{whole:.0}"))
+}
+
+/// Which members of a part of the party go: those the allow-list `keep`
+/// does not name and, when times are made coarse, a kept time that cannot
+/// be read. The rest of the times get their edits. With it, whether the
+/// part loses anything.
+fn reduced(
+    src: &str,
+    members: &[Member],
+    keep: &[&str],
+    coarse: bool,
+    edits: &mut Vec<Edit>,
+) -> (Vec<bool>, bool) {
+    let mut gone = removable(src, members, keep);
+    let mut coarser = false;
+    if coarse {
+        for (member, gone) in members.iter().zip(&mut gone) {
+            if !*gone {
+                match coarsen(src, member, edits) {
+                    Some(changed) => coarser |= changed,
+                    None => *gone = true,
+                }
+            }
+        }
+    }
+    let loses = coarser || gone.iter().any(|&d| d);
+    (gone, loses)
 }
 
 /// The version whose syntax the vCon is stored in.
@@ -387,14 +513,15 @@ fn object_of<'a>(src: &str, node: &'a Node) -> Result<Option<&'a [Member]>, Refu
     }
 }
 
-/// Erases the dialogs, analyses and attachments of party `party` from a
+/// Erases the dialogs, analyses and attachments of the request's party from a
 /// vCon in the syntax of core-04, as edits.
 fn parts_0_4_0(
     src: &str,
     top: &[Member],
-    party: usize,
+    request: Request,
     edits: &mut Vec<Edit>,
 ) -> Result<Parts, Refusal> {
+    let (party, coarse) = (request.party, request.coarse_times);
     let mut parts = Parts::default();
     // Dialogs: those that name the party. For the analyses and attachments
     // below, every one of them counts as erased, shared or not; a shared one
@@ -411,8 +538,8 @@ fn parts_0_4_0(
             continue;
         }
         named[n] = true;
-        let gone = removable(src, members, DIALOG_KEEP);
-        if gone.iter().any(|&d| d) {
+        let (gone, loses) = reduced(src, members, DIALOG_KEEP, coarse, edits);
+        if loses {
             remove_members(edits, node, members, &gone);
             parts.dialog.erased.push(n);
             if find(src, members, "url").is_some() {
@@ -461,8 +588,8 @@ fn parts_0_4_0(
         if owner != Some(party) && inside == 0 {
             continue;
         }
-        let gone = removable(src, members, ATTACHMENT_KEEP);
-        if gone.iter().any(|&d| d) {
+        let (gone, loses) = reduced(src, members, ATTACHMENT_KEEP, coarse, edits);
+        if loses {
             remove_members(edits, node, members, &gone);
             parts.attachments.erased.push(n);
             if owner != Some(party) && (owner.is_some() || inside < refs.len()) {
@@ -473,8 +600,8 @@ fn parts_0_4_0(
     Ok(parts)
 }
 
-/// Erases the sessions, events, dialogs, attachments and analyses of party
-/// `party` from a vCon in the syntax of core-05, as edits.
+/// Erases the sessions, events, dialogs, attachments and analyses of the
+/// request's party from a vCon in the syntax of core-05, as edits.
 ///
 /// A session **names** the party through its `parties` and `originator`;
 /// an event through `party`, `transferee`, `transfer_target` and
@@ -493,9 +620,10 @@ fn parts_0_4_0(
 fn parts_0_5_0(
     src: &str,
     top: &[Member],
-    party: usize,
+    request: Request,
     edits: &mut Vec<Edit>,
 ) -> Result<Parts, Refusal> {
+    let (party, coarse) = (request.party, request.coarse_times);
     let mut parts = Parts::default();
     let dialogs = items(src, top, "dialog");
     // The parties each dialog is given by the sessions and events that
@@ -519,8 +647,7 @@ fn parts_0_5_0(
             continue;
         }
         session_named[n] = true;
-        let gone = removable(src, members, SESSION_KEEP);
-        let mut lost = gone.iter().any(|&d| d);
+        let (gone, mut lost) = reduced(src, members, SESSION_KEEP, coarse, edits);
         if lost {
             remove_members(edits, node, members, &gone);
         }
@@ -563,12 +690,21 @@ fn parts_0_5_0(
             {
                 dialog.extend_from_slice(&names);
             }
-            if names.contains(&party) && removable(src, members, EVENT_KEEP).iter().any(|&d| d) {
+            if !names.contains(&party) {
+                continue;
+            }
+            // An event that has to lose a member is taken out whole, so the
+            // edits of its times are kept only when it stays.
+            let mut coarser = Vec::new();
+            let (takes, loses) = reduced(src, members, EVENT_KEEP, coarse, &mut coarser);
+            if takes.iter().any(|&d| d) {
                 gone[n] = true;
                 parts.events.erased.push(n);
-                if names.iter().any(|&p| p != party) {
-                    parts.events.shared.push(n);
-                }
+            } else {
+                edits.append(&mut coarser);
+            }
+            if loses && names.iter().any(|&p| p != party) {
+                parts.events.shared.push(n);
             }
         }
         if gone.iter().any(|&d| d) {
@@ -588,8 +724,8 @@ fn parts_0_5_0(
             continue;
         }
         named[n] = true;
-        let gone = removable(src, members, DIALOG_KEEP_0_5_0);
-        if gone.iter().any(|&d| d) {
+        let (gone, loses) = reduced(src, members, DIALOG_KEEP_0_5_0, coarse, edits);
+        if loses {
             remove_members(edits, node, members, &gone);
             parts.dialog.erased.push(n);
             if find(src, members, "url").is_some() {
@@ -621,8 +757,8 @@ fn parts_0_5_0(
             continue;
         }
         attachment_named[n] = true;
-        let gone = removable(src, members, ATTACHMENT_KEEP_0_5_0);
-        if gone.iter().any(|&d| d) {
+        let (gone, loses) = reduced(src, members, ATTACHMENT_KEEP_0_5_0, coarse, edits);
+        if loses {
             remove_members(edits, node, members, &gone);
             parts.attachments.erased.push(n);
             if owner != Some(party) && (owner.is_some() || inside < total) {

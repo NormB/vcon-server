@@ -59,6 +59,10 @@ pub struct Filter {
     pub since: Option<String>,
     /// Only those first stored before this RFC 3339 time.
     pub until: Option<String>,
+    /// What they are listed for, one word. A tenant that requires consent
+    /// refuses a list without it, and lists only vCons whose consent record
+    /// allows it.
+    pub purpose: Option<String>,
 }
 
 /// One vCon of a list.
@@ -271,9 +275,11 @@ impl Client {
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
         .collect();
+        let headers = filter.purpose.as_deref().map(|purpose| (PURPOSE, purpose));
         let request = Request {
             path: "/vcons",
             query: &query,
+            headers: headers.as_slice(),
             ..Request::default()
         };
         let page: Page = json(&self.http.send(&request, &[200])?.body)?;

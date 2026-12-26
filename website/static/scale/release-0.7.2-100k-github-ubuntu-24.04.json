@@ -1,0 +1,79 @@
+{
+  "commit": "4fd20e107edd38a4bcb44e19bbe2bc672d62cf90",
+  "concurrency": 8,
+  "count": 100000,
+  "disk": {
+    "bytes_per_vcon": 19345,
+    "data_bytes": 1934467125
+  },
+  "format": "vcon-scale/1",
+  "hardware": {
+    "arch": "x86_64",
+    "cpus": 4,
+    "disk": "unknown disk",
+    "kernel": "7.0.0-1018-aws",
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "max_mhz": null,
+    "memory_kib": 16078392
+  },
+  "label": "release-0.7.2-100k-github-ubuntu-24.04",
+  "mix": "70:2048,25:16384,5:262144",
+  "phases": {
+    "ingest": {
+      "answers": "763cef37545c723f",
+      "errors": 0,
+      "latency_us": {
+        "count": 100000,
+        "max": 213237,
+        "min": 1173,
+        "p50": 4239,
+        "p95": 7510,
+        "p99": 9490,
+        "p999": 43343
+      },
+      "micros": 58386750,
+      "per_second": 1712.717354536774,
+      "requests": 100000
+    },
+    "lists": {
+      "answers": "ccb13989d9e6cc18",
+      "errors": 0,
+      "latency_us": {
+        "count": 10,
+        "max": 1768,
+        "min": 1425,
+        "p50": 1486,
+        "p95": 1768,
+        "p99": 1768,
+        "p999": 1768
+      },
+      "micros": 15378,
+      "per_second": 650.2796202367018,
+      "requests": 10
+    },
+    "reads": {
+      "answers": "c872fd4b664da776",
+      "errors": 0,
+      "latency_us": {
+        "count": 10000,
+        "max": 123490,
+        "min": 490,
+        "p50": 1241,
+        "p95": 1940,
+        "p99": 3098,
+        "p999": 4039
+      },
+      "micros": 1750776,
+      "per_second": 5711.752959830384,
+      "requests": 10000
+    }
+  },
+  "seed": 1,
+  "server": {
+    "cpu_ns": 84350000000,
+    "locked_kib": 170880,
+    "peak_rss_kib": 111712
+  },
+  "start_load": 3.47,
+  "tenants": 1
+}

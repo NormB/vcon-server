@@ -19,6 +19,7 @@ use crate::audit::lines::{self, Line};
 use crate::audit::verify::{self, Input, Witness};
 use crate::audit::{Action, Actor, AuditError, Entry, Log};
 use crate::config::Config;
+use crate::erasure;
 use crate::ids::KeyId;
 use crate::store::{EraseError, Look, PartyAt, Store, StoreError};
 use crate::tenants::{TenantError, Tenants};
@@ -93,7 +94,7 @@ pub(crate) fn erasures_missing(
         match record.action.as_str() {
             "erase_party" => {
                 counts.erasures += 1;
-                let (missing, applied) = erasure(config, &store, record, request, out)?;
+                let (missing, applied) = erasure(config, &store, &exported, record, request, out)?;
                 counts.erasures_missing += usize::from(missing && !applied);
                 counts.erasures_applied += usize::from(applied);
             }
@@ -328,9 +329,14 @@ fn key_of(fingerprint: &str) -> &str {
 /// Reports one `erase_party` record, and runs it again when asked and
 /// allowed. Answers whether the restored data misses the erasure, and
 /// whether it was run again.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one report, field by field, and the one decision it ends in"
+)]
 fn erasure(
     config: &Config,
     store: &Store,
+    exported: &[Line],
     record: &Line,
     request: &Request,
     out: &mut dyn Write,
@@ -354,6 +360,22 @@ fn erasure(
         return Ok((false, false));
     };
     let limit = config.inflated_limit;
+    // What else the request asked for: the records its commit wrote beside
+    // this one, with its target and version.
+    let asked = |action: Action| {
+        exported.iter().any(|r| {
+            r.seq > record.seq
+                && r.action == action.as_str()
+                && r.target == record.target
+                && r.version == record.version
+        })
+    };
+    let again = erasure::Request {
+        party: index,
+        shared: request.erase_shared,
+        subject: asked(Action::EraseSubject),
+        coarse_times: asked(Action::CoarsenTimes),
+    };
     let look = store.look(uuid).map_err(store_failed)?;
     let party = match look {
         Look::Live(version) => Some(
@@ -376,12 +398,23 @@ fn erasure(
         (_, None) => Some("none"),
         (_, Some(_)) => None,
     };
+    // The party can be gone in the restored data and the subject or the
+    // exact times still there: an earlier erasure took only the party.
+    let left = match (look, &party) {
+        (Look::Live(version), Some(PartyAt::Erased)) if again.subject || again.coarse_times => {
+            store
+                .erasure_left(uuid, version, again, limit)
+                .map_err(store_failed)?
+        }
+        _ => false,
+    };
     // The restored data may hold the party: a deleted vCon keeps its
     // versions until its purge.
-    let missing = matches!(
-        (look, &party),
-        (Look::Deleted, _) | (_, Some(PartyAt::Present { .. } | PartyAt::Sealed))
-    );
+    let missing = left
+        || matches!(
+            (look, &party),
+            (Look::Deleted, _) | (_, Some(PartyAt::Present { .. } | PartyAt::Sealed))
+        );
     let mut report = json!({
         "record": record.seq,
         "at": record.at,
@@ -401,6 +434,8 @@ fn erasure(
             PartyAt::Present { .. } => "present",
         }),
         "fingerprint": compared,
+        "subject": again.subject,
+        "coarse_times": again.coarse_times,
         "missing": missing,
     });
     let mut applied = false;
@@ -408,6 +443,8 @@ fn erasure(
         let outcome = match (look, compared) {
             (Look::Live(version), _) => {
                 let expect = match compared {
+                    // No party is left to mistake for another.
+                    _ if left => Ok(None),
                     Some("differs") => Err(format!(
                         "the party at index {index} is not the one the record's fingerprint \
                          names: the vCon was changed after the backup; it is not erased"
@@ -441,7 +478,7 @@ fn erasure(
                         Err(why)
                     }
                     Ok(expect) => store
-                        .reapply_erasure(uuid, version, index, request.erase_shared, expect, limit)
+                        .reapply_erasure(uuid, version, again, expect, limit)
                         .map(|done| done.version)
                         .map_err(|e| refusal(&e)),
                 }

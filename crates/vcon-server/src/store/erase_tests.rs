@@ -14,6 +14,7 @@ use super::erase::{EraseError, Shared};
 use super::tests::{Fixture, fixture};
 use super::{Created, StoreError, VersionId};
 use crate::clock::{Clock, nanos};
+use crate::erasure::Request;
 use crate::fs::Fs;
 use crate::retention::Retention;
 
@@ -76,7 +77,16 @@ fn erase(
     shared: bool,
 ) -> Result<super::erase::Erasure, EraseError> {
     f.store
-        .erase_party(&f.caller, uuid, if_match, party, shared, LIMIT)
+        .erase_party(&f.caller, uuid, if_match, asked(party, shared), LIMIT)
+}
+
+/// The request to erase party `party` and nothing more.
+fn asked(party: usize, shared: bool) -> Request {
+    Request {
+        party,
+        shared,
+        ..Request::default()
+    }
 }
 
 fn current_body(f: &Fixture, uuid: Uuid) -> Value {
@@ -666,7 +676,7 @@ fn reapply(
     fingerprint: Option<&str>,
 ) -> Result<super::erase::Erasure, EraseError> {
     f.store
-        .reapply_erasure(uuid, if_match, party, shared, fingerprint, LIMIT)
+        .reapply_erasure(uuid, if_match, asked(party, shared), fingerprint, LIMIT)
 }
 
 #[test]
@@ -928,5 +938,63 @@ fn an_erasure_of_a_vcon_of_0_4_0_adds_no_updated_at() {
     assert!(
         current_body(&f, uuid).get("updated_at").is_none(),
         "a vCon of 0.4.0 is erased as it was before"
+    );
+}
+
+/// An erasure that also takes the subject and the exact times says so in
+/// records of its own, with the target and version of its first: a restore
+/// from an earlier backup has nothing else to tell it by.
+#[test]
+fn an_erasure_records_what_else_it_was_asked_for() {
+    let f = fixture();
+    let (uuid, first) = stored(&f, "Alice calls", false);
+    let plain = erase(&f, uuid, first, 1, false).expect("erased");
+    assert!(plain.subject_kept && !plain.subject, "{plain:?}");
+    assert_eq!(
+        current_body(&f, uuid)["subject"],
+        "Alice calls",
+        "the subject stays"
+    );
+    for action in ["erase_subject", "coarsen_times"] {
+        assert!(records(&f, action).is_empty(), "{action}: not asked");
+    }
+
+    let request = Request {
+        party: 0,
+        subject: true,
+        coarse_times: true,
+        ..Request::default()
+    };
+    let done = f
+        .store
+        .erase_party(&f.caller, uuid, plain.version, request, LIMIT)
+        .expect("erased");
+    assert!(done.subject && !done.subject_kept, "{done:?}");
+    let body = current_body(&f, uuid);
+    assert_eq!(body.get("subject"), None, "{body}");
+    assert_eq!(
+        body["created_at"], "2026-10-23T00:00:00Z",
+        "the vCon's own time is cut to its day"
+    );
+    assert_eq!(
+        body["dialog"][0]["start"], "2026-10-23T00:00:00Z",
+        "and the dialog's"
+    );
+    assert_eq!(
+        body["dialog"][1]["start"], "2026-10-23T12:00:02Z",
+        "the other party's part keeps its time"
+    );
+    for action in ["erase_subject", "coarsen_times"] {
+        let made = records(&f, action);
+        assert_eq!(made.len(), 1, "{action}: {made:?}");
+        assert_eq!(made[0]["target"], format!("{uuid}/0"), "{action}");
+        assert_eq!(made[0]["version"], done.version.to_string(), "{action}");
+        assert_eq!(made[0]["status"], 200, "{action}");
+    }
+    assert!(
+        !f.store
+            .erasure_left(uuid, done.version, request, LIMIT)
+            .expect("read"),
+        "nothing is left to do"
     );
 }

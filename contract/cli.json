@@ -734,6 +734,14 @@
           "value": null,
           "values": null
         },
+        "--omit-names": {
+          "default": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--since": {
           "default": null,
           "repeated": false,

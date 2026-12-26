@@ -204,6 +204,43 @@ impl Consent {
     }
 }
 
+impl Consent {
+    /// Whether the record allows anything at `now`: it is neither revoked
+    /// nor past its end.
+    #[must_use]
+    pub fn in_force(&self, now: OffsetDateTime) -> bool {
+        self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)
+    }
+}
+
+/// What a list or a search is asked for: the purpose it names, and whether
+/// its tenant requires consent. One that requires it shows only vCons that
+/// a read for the purpose would be let through to; the default asks
+/// nothing and shows them all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The purpose named, one token ([`is_token`]).
+    pub purpose: Option<String>,
+    /// Whether the tenant's setting `consent_required` is on.
+    pub required: bool,
+}
+
+impl Asked {
+    /// Whether a vCon with the consent record `record` is shown.
+    #[must_use]
+    pub fn allows(&self, record: Option<&Consent>, view: View, now: OffsetDateTime) -> bool {
+        // With no purpose named nothing is shown: no record lists "".
+        !self.required
+            || decide(
+                record,
+                self.purpose.as_deref().unwrap_or_default(),
+                view,
+                now,
+            )
+            .is_ok()
+    }
+}
+
 /// What a read asks to see of the vCon, for [`decide`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {

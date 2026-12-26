@@ -13,6 +13,11 @@
 //!    then is the answer returned, as a read is answered only once its
 //!    record is kept.
 //!
+//! For a tenant that requires consent only vCons whose record allows the
+//! whole vCon for the purpose named are read at all: a hit tells that the
+//! text holds the words. The others are in no count, and no cursor names
+//! one.
+//!
 //! Nothing is written but the records: no index, no cache, no file.
 
 use serde_json::{Value, json};
@@ -20,11 +25,13 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::list::{page, rfc3339};
+use super::list::{page_for, rfc3339};
 use super::{
     Caller, Cursor, ListQuery, Listed, State, Store, StoreError, commit, state, version_row,
 };
+use crate::audit::chain::Detail;
 use crate::audit::{Action, Actor, Entry};
+use crate::consent::View;
 use crate::ids::VersionId;
 use crate::search::{Counts, Examined, Query, Settings, examine};
 
@@ -247,7 +254,7 @@ impl Store {
                     version: None,
                     status: 500,
                 };
-                self.log(&entry)?;
+                self.log_for(&entry, query.asked.purpose.as_deref())?;
                 return Err(error);
             }
         };
@@ -279,7 +286,7 @@ impl Store {
             let want = CHUNK.min(query.scan - found.scanned);
             let (rows, more) = {
                 let mut tx = self.catalog.snapshot()?;
-                let listing = page(
+                let listing = page_for(
                     &mut tx,
                     &ListQuery {
                         limit: want,
@@ -287,6 +294,9 @@ impl Store {
                         since: Some(query.since),
                         until: Some(query.until),
                     },
+                    &query.asked,
+                    View::Full,
+                    self.clock.now(),
                 )?;
                 let mut rows = Vec::with_capacity(listing.vcons.len());
                 for listed in listing.vcons {
@@ -400,7 +410,16 @@ impl Store {
     fn confirm(&self, who: &Caller, query: &Query, mut found: Found) -> Result<Found, StoreError> {
         let mut tx = self.catalog.immediate()?;
         let mut kept = Vec::with_capacity(found.hits.len());
+        let now = self.clock.now();
         for hit in found.hits.drain(..) {
+            // A scan takes a while: a consent revoked during it is heeded.
+            if query.asked.required
+                && !query
+                    .asked
+                    .allows(tx.consent(hit.uuid)?.as_ref(), View::Full, now)
+            {
+                continue;
+            }
             if matches!(state(&mut tx, hit.uuid)?, State::Live(now) if now == hit.version) {
                 kept.push(hit);
             } else {
@@ -414,8 +433,12 @@ impl Store {
             }
         }
         found.unreadable = unreadable;
+        let detail = Detail {
+            purpose: query.asked.purpose.as_deref(),
+            ..Detail::NONE
+        };
         for hit in &kept {
-            self.record(
+            self.record_with(
                 &mut tx,
                 &Entry {
                     actor: Actor::Key(who.key),
@@ -424,9 +447,10 @@ impl Store {
                     version: Some(hit.version),
                     status: 200,
                 },
+                detail,
             )?;
         }
-        self.record(
+        self.record_with(
             &mut tx,
             &Entry {
                 actor: Actor::Key(who.key),
@@ -435,6 +459,7 @@ impl Store {
                 version: None,
                 status: 200,
             },
+            detail,
         )?;
         commit(tx)?;
         found.hits = kept;

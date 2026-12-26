@@ -196,9 +196,18 @@ fn uuid(text: &str) -> Uuid {
     Uuid::parse_str(text).expect("a uuid")
 }
 
+/// An erasure of one party, with nothing else asked.
+fn asked(party: usize, shared: bool) -> crate::erasure::Request {
+    crate::erasure::Request {
+        party,
+        shared,
+        ..Default::default()
+    }
+}
+
 fn erase(store: &Store, uuid: Uuid, version: VersionId, party: usize) -> VersionId {
     store
-        .erase_party(&caller(), uuid, version, party, false, LIMIT)
+        .erase_party(&caller(), uuid, version, asked(party, false), LIMIT)
         .expect("erased")
         .version
 }
@@ -440,7 +449,7 @@ fn a_refused_erasure_after_the_backup_is_not_run_again() {
     let version = stored(&store, SECOND, &alice_and_bob(), true);
     let restored = s.backup();
     store
-        .erase_party(&caller(), uuid(SECOND), version, 1, false, LIMIT)
+        .erase_party(&caller(), uuid(SECOND), version, asked(1, false), LIMIT)
         .expect_err("Bob shares a dialog with Alice");
     let mut request = s.request(&s.export());
     request.apply = true;
@@ -629,7 +638,7 @@ fn apply_keeps_the_refusals_of_an_erasure() {
     let first = stored(&store, FIRST, &alice_and_bob(), true);
     let restored = s.backup();
     store
-        .erase_party(&caller(), uuid(FIRST), first, 0, true, LIMIT)
+        .erase_party(&caller(), uuid(FIRST), first, asked(0, true), LIMIT)
         .expect("erased, shared parts too");
     let mut request = s.request(&s.export());
     request.apply = true;
@@ -761,4 +770,74 @@ fn the_command_runs_only_while_no_server_does() {
         crate::datadir::Sharing::Alone,
         "a report of a restored directory, and its erasures, made alone"
     );
+}
+
+/// The subject and the exact times an erasure took come back with a restore
+/// as the party does, and go again with it.
+#[test]
+fn an_erasure_run_again_takes_the_subject_and_the_exact_times_too() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let first = stored(&store, FIRST, &alice_and_bob(), false);
+    let everything = crate::erasure::Request {
+        coarse_times: true,
+        subject: true,
+        ..asked(0, false)
+    };
+    let restored = s.backup();
+    store
+        .erase_party(&caller(), uuid(FIRST), first, everything, LIMIT)
+        .expect("erased");
+    let mut request = s.request(&s.export());
+    request.apply = true;
+    let (lines, done) = missing(&restored, request.clone());
+    assert!(done.is_ok(), "{done:?} {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(e["subject"], true, "{e}");
+    assert_eq!(e["coarse_times"], true, "{e}");
+    assert_eq!(e["applied"], true, "{e}");
+    let body = s
+        .store(&restored)
+        .get(&caller(), uuid(FIRST))
+        .expect("reads")
+        .body;
+    let body: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(body["parties"][0], json!({}), "the party is erased again");
+    assert_eq!(
+        body["dialog"][0]["start"], "2026-10-23T00:00:00Z",
+        "and the start is cut to its day"
+    );
+}
+
+/// A backup taken after the party was erased and before its exact times
+/// were made coarse holds no party to miss: the times are missed all the
+/// same, and made coarse again.
+#[test]
+fn times_made_coarse_after_the_party_was_erased_are_not_forgotten() {
+    let s = setup();
+    let store = s.store(&s.config);
+    let first = stored(&store, FIRST, &alice_and_bob(), false);
+    let second = erase(&store, uuid(FIRST), first, 0);
+    let restored = s.backup();
+    let coarse = crate::erasure::Request {
+        coarse_times: true,
+        ..asked(0, false)
+    };
+    store
+        .erase_party(&caller(), uuid(FIRST), second, coarse, LIMIT)
+        .expect("made coarse");
+    let mut request = s.request(&s.export());
+    let (lines, done) = missing(&restored, request.clone());
+    assert!(done.is_err(), "something is missing: {lines:?}");
+    let e = of(&lines, "erase_party")[0];
+    assert_eq!(
+        (&e["party"], &e["missing"]),
+        (&json!("erased"), &json!(true)),
+        "{e}"
+    );
+    request.apply = true;
+    let (lines, done) = missing(&restored, request.clone());
+    assert!(done.is_ok(), "{done:?} {lines:?}");
+    let (lines, done) = missing(&restored, request);
+    assert!(done.is_ok(), "nothing is left: {lines:?}");
 }

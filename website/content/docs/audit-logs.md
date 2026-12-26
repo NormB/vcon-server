@@ -44,6 +44,26 @@ client address.
 [Audit log records](@/docs/audit-log-records.md#a-record) describes each
 member.
 
+### A uuid can hold the time of a call
+
+A record names the vCon by its `uuid`, and the log keeps its records for ever,
+also after the vCon is erased and purged. A `uuid` of version 7 or 8 begins with
+the time it was made, in milliseconds, and a recorder often makes it as the
+call ends. So the log can tell when a call took place that the server no longer
+holds. (Versions 1 and 6 hold a time too.)
+
+Where that matters, as for a call whose record is cut because somebody did not
+agree, send a `uuid` with no time in it: one of version 4, or one of version 8
+whose first 48 bits are random. The server stores both. It answers the store of
+version 4 with the [warning](@/docs/storing-vcons.md#warnings)
+`4.1.2-should-v8`, since the draft asks for version 8. The record's own time,
+`at`, stays: a vCon sent as the call ends has a `create` record of that time,
+so send it later if that time must not be known.
+
+[`vcon-server check`](@/docs/command-line.md#checking) counts in
+`uuids_with_time`, since 0.7.3, the vCons kept whose `uuid` holds a time. It
+does not change what the log already holds.
+
 ## The hash tree and signed checkpoints
 
 From 0.4.20 each new record is a leaf of its log's hash tree, at a place

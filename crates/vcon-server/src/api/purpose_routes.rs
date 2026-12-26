@@ -310,23 +310,17 @@ async fn turning_the_setting_off_again_lets_a_read_through_without_a_header() {
 }
 
 #[tokio::test]
-async fn the_legal_routes_the_list_and_the_search_are_not_asked_for_a_purpose() {
+async fn the_legal_routes_are_not_asked_for_a_purpose() {
     let s = server().await;
     stored(&s).await;
     require(&s, true);
     let legal = s.key(&[Scope::Legal]);
-    let reader = s.key(&[Scope::Read]);
     assert_eq!(
         get(&s, &format!("/legal/vcons/{UUID}"), &legal)
             .await
             .status(),
         200,
         "a legal read is not a consent read"
-    );
-    assert_eq!(
-        get(&s, "/vcons", &reader).await.status(),
-        200,
-        "the list names vCons and holds none of their content"
     );
 }
 

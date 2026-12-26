@@ -105,12 +105,16 @@ pub struct Erasure {
     pub not_attributed_attachments: Vec<usize>,
     /// Erased dialogs that had a `url`: the files stay where they are.
     pub external: Vec<usize>,
+    /// Whether the vCon's `subject` was erased.
+    pub subject: bool,
+    /// Whether a `subject` stays, which the request did not ask to erase.
+    pub subject_kept: bool,
     /// How many older versions were destroyed.
     pub versions_purged: u64,
 }
 
 impl Store {
-    /// Erases party `party` of the current version of `uuid`, if it is
+    /// Erases the request's party of the current version of `uuid`, if it is
     /// `if_match`, unsigned and unencrypted, and the uuid is live and not
     /// under a legal hold: the new version is the current one with the
     /// party's parts removed (`crate::erasure`), takes the replaced
@@ -127,31 +131,28 @@ impl Store {
     ///
     /// The record of an erasure that changed the vCon states the
     /// fingerprint of the party it erased ([`erasure::fingerprint`]),
-    /// under the tenant's key of the time.
+    /// under the tenant's key of the time. An erasure that was asked to
+    /// erase the subject or to make times coarse has one more record for
+    /// each, `erase_subject` and `coarsen_times`, with the same target and
+    /// version: a restore from an earlier backup brings those back too.
     ///
     /// # Errors
     ///
     /// An [`EraseError`] naming the refusal; the catalog is unchanged
     /// unless the error comes from the cleaning after the commit.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the request's four values and the limits, as replace takes them"
-    )]
     pub fn erase_party(
         &self,
         who: &Caller,
         uuid: Uuid,
         if_match: VersionId,
-        party: usize,
-        shared: bool,
+        request: Request,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
-        let request = Request { party, shared };
         self.erase(Actor::Key(who.key), uuid, if_match, request, None, limit)
     }
 
     /// Runs again, as the actor `restore`, an erasure that a restore from
-    /// an earlier backup undid: [`Store::erase_party`] of party `party` of
+    /// an earlier backup undid: [`Store::erase_party`] of `request` of
     /// `uuid` at `if_match`, with the same refusals, and refused with
     /// [`EraseError::NotTheParty`] when `fingerprint`, the one the
     /// erasure's record states, is not that of the party now at the index.
@@ -161,20 +162,14 @@ impl Store {
     /// # Errors
     ///
     /// An [`EraseError`] naming the refusal, as [`Store::erase_party`].
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "erase_party's values and the fingerprint to match"
-    )]
     pub fn reapply_erasure(
         &self,
         uuid: Uuid,
         if_match: VersionId,
-        party: usize,
-        shared: bool,
+        request: Request,
         fingerprint: Option<&str>,
         limit: u64,
     ) -> Result<Erasure, EraseError> {
-        let request = Request { party, shared };
         self.erase(Actor::Restore, uuid, if_match, request, fingerprint, limit)
     }
 
@@ -208,6 +203,50 @@ impl Store {
         party: usize,
         limit: u64,
     ) -> Result<PartyAt, StoreError> {
+        let Some(plain) = self.plain(uuid, version, limit)? else {
+            return Ok(PartyAt::Sealed);
+        };
+        Ok(match erasure::party_text(&plain, party) {
+            Err(_) => PartyAt::NotFound,
+            Ok(text) if erasure::is_placeholder(text) => PartyAt::Erased,
+            Ok(text) => PartyAt::Present {
+                fingerprint: self.fingerprint(text)?,
+            },
+        })
+    }
+
+    /// Whether `request` would still change version `version` of `uuid`:
+    /// what an erasure after a restore has to do for a party that is
+    /// already `{}`, but whose `subject` or exact times came back. Read and
+    /// recorded nowhere.
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the catalog or the version cannot be read.
+    pub fn erasure_left(
+        &self,
+        uuid: Uuid,
+        version: VersionId,
+        request: Request,
+        limit: u64,
+    ) -> Result<bool, StoreError> {
+        let request = Request {
+            shared: true,
+            ..request
+        };
+        Ok(self.plain(uuid, version, limit)?.is_some_and(|plain| {
+            erasure::erase_party(&plain, request, self.clock.now()).is_ok_and(|done| done.changed)
+        }))
+    }
+
+    /// The JSON body of version `version` of `uuid`; None when it is signed
+    /// or encrypted. `limit` bounds the inflated size of a gzipped body.
+    fn plain(
+        &self,
+        uuid: Uuid,
+        version: VersionId,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
         let read = self.read(|tx| {
             let row = version_row(tx, version)?;
             (row.form == vcon::Form::Unsigned)
@@ -217,21 +256,14 @@ impl Store {
                 })
                 .transpose()
         })?;
-        let Some((sealed, gzip)) = read else {
-            return Ok(PartyAt::Sealed);
-        };
-        let plain = if gzip {
-            inflate(&sealed, limit)?
-        } else {
-            sealed
-        };
-        Ok(match erasure::party_text(&plain, party) {
-            Err(_) => PartyAt::NotFound,
-            Ok(text) if erasure::is_placeholder(text) => PartyAt::Erased,
-            Ok(text) => PartyAt::Present {
-                fingerprint: self.fingerprint(text)?,
-            },
+        read.map(|(sealed, gzip)| {
+            if gzip {
+                inflate(&sealed, limit)
+            } else {
+                Ok(sealed)
+            }
         })
+        .transpose()
     }
 
     /// The fingerprint of `party`, a party's JSON text, under the tenant's
@@ -371,6 +403,8 @@ impl Store {
             not_attributed_analysis: erased.not_attributed_analysis.clone(),
             not_attributed_attachments: erased.not_attributed_attachments.clone(),
             external: erased.external.clone(),
+            subject: erased.subject,
+            subject_kept: erased.subject_kept,
             versions_purged: purged,
         };
         if !erased.changed {
@@ -382,6 +416,7 @@ impl Store {
                 return Err(error);
             }
             self.record_with(&mut tx, &entry(200, Some(if_match)), detail)?;
+            self.record_asked(&mut tx, &entry(200, Some(if_match)), request)?;
             commit(tx)?;
             return Ok(report(if_match, 0));
         }
@@ -485,6 +520,7 @@ impl Store {
                 gone.push((old.version, packed.is_some()));
             }
             self.record_with(&mut tx, &entry(200, Some(version)), detail)?;
+            self.record_asked(&mut tx, &entry(200, Some(version)), request)?;
             kept(tx.commit(), &unknown)?;
             Ok(gone)
         })();
@@ -507,6 +543,26 @@ impl Store {
             self.checkpoint_after_purge(&Between::new(&between::never))
         })?;
         Ok(report(version, gone.len() as u64))
+    }
+
+    /// Records beside `done`, the record of an erasure, what else its
+    /// request asked for.
+    fn record_asked(&self, tx: &mut Tx, done: &Entry, request: Request) -> Result<(), StoreError> {
+        for (asked, action) in [
+            (request.subject, Action::EraseSubject),
+            (request.coarse_times, Action::CoarsenTimes),
+        ] {
+            if asked {
+                self.record(
+                    tx,
+                    &Entry {
+                        action,
+                        ..done.clone()
+                    },
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Records a refusal in a transaction of its own and answers `error`,

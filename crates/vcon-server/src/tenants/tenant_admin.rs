@@ -15,6 +15,8 @@
 //! ([`Tenants::set_role_cap`]) and never `admin` or `tenant_admin`: only
 //! the operator makes a key that administers a tenant.
 
+use std::collections::BTreeSet;
+
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -226,6 +228,27 @@ impl Tenants {
             // Stored rows always carry the time.
             LiveRetention::After { since: None, .. } => Err(TenantError::Io),
         }
+    }
+
+    /// How many tenants never set `live_retention`, not even to `off`, and
+    /// how many tenants there are: the live vCons of the first never expire,
+    /// and nobody has said that they should not. Read as
+    /// [`Tenants::live_retention`] is, recorded nowhere.
+    ///
+    /// # Errors
+    ///
+    /// The registry could not be read.
+    pub fn without_live_retention(&self) -> Result<(usize, usize), TenantError> {
+        let mut tx = self.registry.snapshot()?;
+        let set: BTreeSet<[u8; 16]> = tx
+            .all_settings()?
+            .into_iter()
+            .filter(|(_, name, _)| name == settings::Name::LiveRetention.as_str())
+            .map(|(tenant, ..)| tenant.0)
+            .collect();
+        let tenants = tx.tenants()?;
+        let without = tenants.iter().filter(|row| !set.contains(&row.id.0));
+        Ok((without.count(), tenants.len()))
     }
 
     /// Makes a key for the tenant with the default life, as

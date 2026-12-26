@@ -409,6 +409,11 @@ sudo -u vcon vcon-server audit erasures-missing --tenant "$TENANT" \
   whether the erasure allowed shared parts, so `--erase-shared` says it.
   A refusal of the fingerprint check is recorded the same way: an
   `erase_party` record of the actor `restore` with status 409.
+- **What else the erasure asked for is repeated.** Since 0.7.3 a line says in
+  `subject` and `coarse_times` whether the erasure also took the vCon's
+  subject and its exact times, which the log has records of. `--apply` asks
+  for them again. 0.7.2 and earlier do not know these records and repeat the
+  erasure of the party alone.
 - **A party whose fingerprint differs stays in the report.** The command
   cannot tell whether the person erased is in the restored vCon under
   other details, so it counts the record as undone on every run. Read the

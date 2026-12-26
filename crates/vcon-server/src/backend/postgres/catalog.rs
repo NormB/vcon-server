@@ -1641,6 +1641,12 @@ impl<'a> PgTx<'a> {
             .collect()
     }
 
+    /// The consent record sealed in the row of the uuid whose MAC is `mac`.
+    fn consent_of(&self, mac: &[u8], sealed: &[u8]) -> Result<Consent, StoreError> {
+        let json = self.unseal("vcon", "consent_sealed", mac, sealed)?;
+        Consent::from_stored(&json).ok_or(StoreError::Damaged)
+    }
+
     pub(super) fn seal(
         &self,
         table: &str,
@@ -3293,10 +3299,7 @@ impl CatalogTx for PgTx<'_> {
             None => None,
         };
         sealed
-            .map(|sealed| {
-                let json = self.unseal("vcon", "consent_sealed", &mac, &sealed)?;
-                Consent::from_stored(&json).ok_or(StoreError::Damaged)
-            })
+            .map(|sealed| self.consent_of(&mac, &sealed))
             .transpose()
     }
 
@@ -3407,7 +3410,8 @@ impl CatalogTx for PgTx<'_> {
             .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
             .transpose()?;
         let rows = self.query(
-            "SELECT c.uuid_sealed, c.uuid_mac, c.current, c.stored_at, v.stored_at
+            "SELECT c.uuid_sealed, c.uuid_mac, c.current, c.stored_at, v.stored_at,
+                    CASE WHEN $7::boolean THEN c.consent_sealed END
              FROM vcon.vcon c
              LEFT JOIN vcon.version v ON v.tenant = c.tenant AND v.version = c.current
              WHERE c.tenant = $1 AND c.current IS NOT NULL
@@ -3415,6 +3419,7 @@ impl CatalogTx for PgTx<'_> {
                     OR (c.stored_at = $2 AND c.uuid_mac < $3))
                AND ($4::bigint IS NULL OR c.stored_at >= $4)
                AND ($5::bigint IS NULL OR c.stored_at < $5)
+               AND (NOT $7::boolean OR c.consent_sealed IS NOT NULL)
              ORDER BY c.stored_at DESC, c.uuid_mac DESC
              LIMIT $6",
             &[
@@ -3424,15 +3429,23 @@ impl CatalogTx for PgTx<'_> {
                 (&query.since, Type::INT8),
                 (&query.until, Type::INT8),
                 (&query.rows, Type::INT8),
+                (&query.consented, Type::BOOL),
             ],
         )?;
         rows.iter()
             .map(|row| {
+                let sealed: Option<Vec<u8>> = row.try_get(5).map_err(io)?;
                 Ok(ListedRow {
                     uuid: self.row_uuid(row, 0, 1)?,
                     version: VersionId(id_of(&row.try_get::<_, Vec<u8>>(2).map_err(io)?)?),
                     stored_at: row.try_get(3).map_err(io)?,
                     updated_at: row.try_get(4).map_err(io)?,
+                    consent: sealed
+                        .map(|sealed| {
+                            let mac: Vec<u8> = row.try_get(1).map_err(io)?;
+                            self.consent_of(&mac, &sealed)
+                        })
+                        .transpose()?,
                 })
             })
             .collect()

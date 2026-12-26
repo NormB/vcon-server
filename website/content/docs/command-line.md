@@ -390,6 +390,10 @@ gives:
   does not open;
 - `packed`: the versions packed into Parquet files (see
   [Parquet storage](@/docs/parquet-storage.md));
+- `uuids_with_time`, since 0.7.3: the vCons kept whose `uuid` is of version 1,
+  6 or 7, or of version 8 with a time from 2000 on in its first 48 bits, which
+  a random one passes for about once in 300 times (see
+  [a uuid can hold the time of a call](@/docs/audit-logs.md#a-uuid-can-hold-the-time-of-a-call));
 - `leftovers`: files a crash left that no row names (the next start removes
   them; `check` only reports them);
 - `past_due` and `oldest_past_due`: versions due for purge, and since when;
@@ -516,14 +520,16 @@ Since 0.7.0. The how-to is [seal backups to a custodian](@/docs/sealed-backups.m
 
 | Command | Prints | Runs beside `serve` |
 |---|---|---|
-| `export parquet --tenant <id> --to <dir or s3://bucket/prefix> [--since <time>] [--until <time>]` | `{"tenant", "metadata", "to", "manifest", "seq", "files", "rows", "bytes", "skipped", "unread"}` | yes |
+| `export parquet --tenant <id> --to <dir or s3://bucket/prefix> [--since <time>] [--until <time>] [--omit-names]` | `{"tenant", "metadata", "personal", "to", "manifest", "seq", "files", "rows", "bytes", "skipped", "unread"}` | yes |
 
 `export parquet` writes a copy of the tenant's kept versions, current and
 hidden, as Parquet files under `tenant=<id>/date=<yyyy-mm-dd>/`, and then a
 manifest, `tenant=<id>/manifest/<seq>.json`, that names them. It reads the
 store and changes nothing in it but one `export` record in the tenant's audit
 log. `--since` and `--until` are RFC 3339 times; a version stored at or after
-`--since` and before `--until` is exported. See
+`--since` and before `--until` is exported. Since 0.7.3 `personal` lists the
+columns that hold names and numbers in clear, and `--omit-names` leaves them
+out. See
 [export to Parquet](@/docs/export-parquet.md).
 
 ## Storage

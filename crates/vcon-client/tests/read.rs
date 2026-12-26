@@ -406,6 +406,11 @@ fn a_purpose_is_sent_and_a_consent_that_allows_less_is_not_proof() {
         .args(["verify", "--server"])
         .arg(server.path("calls")));
     assert_eq!(ran.code, 5, "a purpose is needed: {}", ran.report);
+    let listed = |args: &[&str]| run(server.program().arg("list").args(args));
+    let ran = listed(&[]);
+    assert_eq!(ran.code, 5, "a list needs one too: {}", ran.report);
+    let ran = listed(&["--purpose", "support"]);
+    assert_eq!((ran.code, ran.lines().len()), (0, 0), "no record yet");
     for (scope, code, result) in [("summary", 4, "not-proven"), ("full", 0, "same")] {
         let record = format!("{{\"purposes\":[\"support\"],\"scope\":\"{scope}\"}}");
         let status = server.send_with(
@@ -421,6 +426,10 @@ fn a_purpose_is_sent_and_a_consent_that_allows_less_is_not_proof() {
             (code, vec![result.to_owned()]),
             "scope {scope}"
         );
+        for (purpose, count) in [("support", 1), ("billing", 0)] {
+            let ran = listed(&["--purpose", purpose]);
+            assert_eq!(ran.lines().len(), count, "{purpose}, scope {scope}");
+        }
     }
 }
 
