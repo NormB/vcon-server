@@ -155,7 +155,9 @@ pub struct ListedRow {
 /// What a page of the list asks the catalog for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageQuery {
-    /// Rows strictly before this (stored_at, uuid) in the list's order.
+    /// Rows strictly before this (stored_at, uuid) in the list's order;
+    /// with the nil uuid, those stored before that time, whatever the order
+    /// within one time is.
     pub before: Option<(i64, Uuid)>,
     pub since: Option<i64>,
     pub until: Option<i64>,

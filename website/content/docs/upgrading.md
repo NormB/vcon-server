@@ -58,7 +58,10 @@ Look at this before you upgrade:
 - **A vCon with more than 16 signatures in one layer, or more than 64
   recipients, is refused** as [`bad-jws`](@/problems/bad-jws.md) or
   [`bad-jwe`](@/problems/bad-jwe.md). One stored before stays and is read (see
-  [fixed limits](@/docs/configuration.md#fixed-limits)).
+  [fixed limits](@/docs/configuration.md#fixed-limits)). For such a vCon
+  `vcon-client verify` of 0.7.3 answers `not-a-vcon`, and `vcon-server recheck`
+  reports it under `breaks` and exits non-zero; neither changes it. To compare
+  its bytes, get it with `curl` and compare the files.
 
 What is different in 0.7.3:
 

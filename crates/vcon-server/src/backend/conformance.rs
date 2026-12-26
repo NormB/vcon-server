@@ -106,7 +106,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 42] = [
+    let checks: [Check; 43] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -133,6 +133,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "a_page_under_consent_holds_the_vcons_with_a_record",
             a_page_under_consent_holds_the_vcons_with_a_record,
+        ),
+        (
+            "a_page_under_consent_that_ends_early_repeats_and_loses_none",
+            a_page_under_consent_that_ends_early_repeats_and_loses_none,
         ),
         (
             "expiry_and_renewal_live_with_the_vcon_row",
@@ -1839,6 +1843,59 @@ fn a_page_under_consent_holds_the_vcons_with_a_record(h: &dyn Harness) {
             "consent is not required"
         );
     }
+}
+
+/// Each vCon is allowed and a page ends at each time, two vCons to a time
+/// where the catalog keeps the store's clock: a catalog that orders the vCons
+/// of one time by something other than the uuid must still go on with the time
+/// before. Where that order is by chance a fault shows in all but about one
+/// run in forty.
+fn a_page_under_consent_that_ends_early_repeats_and_loses_none(h: &dyn Harness) {
+    let clock = TestClock::at(START);
+    let f = h.fresh(clock.clone());
+    let who = caller();
+    let record = Consent {
+        purposes: vec!["support".to_owned()],
+        scope: ConsentScope::Summary,
+        expires_at: None,
+        granted_by: None,
+        revoked_at: None,
+    };
+    let mut all = Vec::new();
+    for n in 0..40 {
+        clock.set(START + time::Duration::minutes(i64::from(n / 2)));
+        new_version(&f.store, &who, &uuid(n), "first");
+        let id = Uuid::parse_str(&uuid(n)).expect("uuid");
+        f.store
+            .set_consent(&who, id, &record)
+            .expect("the record is kept");
+        all.push(id);
+    }
+    let asked = Asked {
+        purpose: Some("support".to_owned()),
+        required: true,
+    };
+    let (mut seen, mut cursor, mut pages) = (Vec::new(), None, 0);
+    loop {
+        let query = ListQuery {
+            limit: 50,
+            cursor,
+            since: None,
+            until: None,
+        };
+        let page = f.store.page_ending_after(&query, &asked, 1).expect("lists");
+        seen.extend(page.vcons.iter().map(|v| v.uuid));
+        pages += 1;
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+        assert!(pages < 100, "the cursors end");
+    }
+    seen.sort_unstable();
+    all.sort_unstable();
+    assert!(seen == all, "each vCon is given once");
+    assert!(pages >= 20, "a page for each time: {pages}");
 }
 
 fn expiry_and_renewal_live_with_the_vcon_row(h: &dyn Harness) {

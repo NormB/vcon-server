@@ -50,7 +50,8 @@ impl Cursor {
     }
 
     /// The cursor of a page that ends below every vCon first stored at
-    /// `stored_at`. It names none of them: no uuid is less than the nil one.
+    /// `stored_at`. It names none of them: with the nil uuid each catalog
+    /// goes on with an earlier time ([`PageQuery::before`]).
     fn below(stored_at: i64) -> Cursor {
         Cursor {
             stored_at,
@@ -339,6 +340,21 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+impl Store {
+    /// A page under consent that ends early after `most` records, for the
+    /// checks each catalog has to pass.
+    pub(crate) fn page_ending_after(
+        &self,
+        query: &ListQuery,
+        asked: &Asked,
+        most: usize,
+    ) -> Result<Listing, StoreError> {
+        let mut tx = self.catalog.snapshot()?;
+        consented_page(&mut tx, query, asked, View::Masked, self.clock.now(), most)
+    }
+}
+
 /// A time a query bounds the list by: RFC 3339, within what the catalog's
 /// nanoseconds hold.
 pub(crate) fn time_bound(text: &str) -> Result<OffsetDateTime, BadQuery> {
@@ -612,10 +628,11 @@ mod tests {
         let mut next = Some(None);
         let mut pages = Vec::new();
         while let Some(cursor) = next {
-            let mut tx = f.store.catalog.snapshot().expect("a snapshot");
             let query = ListQuery { cursor, ..query(5) };
-            let page =
-                consented_page(&mut tx, &query, &asked, View::Masked, at(30), 1).expect("a page");
+            let page = f
+                .store
+                .page_ending_after(&query, &asked, 1)
+                .expect("a page");
             next = page.next.map(Some);
             if let Some(cursor) = page.next {
                 assert_eq!(cursor.uuid, Uuid::nil(), "the cursor names no vCon");

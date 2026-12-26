@@ -228,7 +228,7 @@ same
 | `damaged` | The stored vCon was changed on the server's disk, and the server refuses to return it. |
 | `not-proven` | The consent record does not allow this read, or the server's vCon is longer than `--max-size`. A masked view is never compared. |
 | `not-in-journal` | The journal does not have these bytes. With `--server` too, the server has them, and nothing says that they are what was stored then. |
-| `not-a-vcon` | Your file breaks a rule of `check` or inflates past `--max-inflated`, so there is no uuid to ask for. |
+| `not-a-vcon` | Your file breaks a rule of `check` or inflates past `--max-inflated`, so there is no uuid to ask for. Since 0.7.3 that is also so for a file past the [limits on signatures and recipients](@/docs/configuration.md#fixed-limits), which a server may still hold from before. |
 | `refused` | Your file is longer than `--max-size`. |
 | `unreadable` | Your file could not be read. |
 

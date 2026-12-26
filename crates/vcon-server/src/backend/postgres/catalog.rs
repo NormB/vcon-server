@@ -3402,11 +3402,14 @@ impl CatalogTx for PgTx<'_> {
 
     /// The order within one `stored_at` is the uuid's HMAC, since the
     /// uuid itself is not in the database: it is as fixed as the local
-    /// catalog's uuid order, and a cursor's uuid is found by its HMAC.
+    /// catalog's uuid order, and a cursor's uuid is found by its HMAC. The
+    /// nil uuid stands before every other, which its HMAC does not: it is
+    /// given none, and no HMAC is less than NULL.
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError> {
         let before_at = query.before.map(|(at, _)| at);
         let before_mac = query
             .before
+            .filter(|(_, uuid)| !uuid.is_nil())
             .map(|(_, uuid)| self.uuid_mac(uuid).map(|mac| mac.to_vec()))
             .transpose()?;
         let rows = self.query(
