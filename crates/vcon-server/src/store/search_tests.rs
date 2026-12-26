@@ -575,6 +575,54 @@ fn the_time_bound_holds_at_exactly_the_deadline() {
     );
 }
 
+/// A list under consent ends its page after a number of vCons it leaves
+/// out; the search goes on from there until its window or its time ends.
+#[test]
+fn a_search_under_consent_passes_many_vcons_and_keeps_to_its_time() {
+    let f = fixture();
+    let record = |purpose: &str| crate::consent::Consent {
+        purposes: vec![purpose.to_owned()],
+        scope: crate::consent::Scope::Full,
+        expires_at: None,
+        granted_by: None,
+        revoked_at: None,
+    };
+    for n in 1..=250 {
+        store(&f, n, i64::from(n), "refund", "x");
+        let purpose = if n == 1 { "support" } else { "billing" };
+        let id = uuid(n).parse().expect("a uuid");
+        f.store
+            .set_consent(&f.caller, id, &record(purpose))
+            .expect("a record");
+    }
+    let mut q = query("refund", &json!({}));
+    q.asked = crate::consent::Asked {
+        purpose: Some("support".to_owned()),
+        required: true,
+    };
+    let found = search(&f, &q, &settings());
+    assert_eq!(
+        hit_uuids(&found),
+        [uuid(1)],
+        "the oldest, behind 249 others"
+    );
+    assert_eq!(
+        (found.scanned, found.stopped, found.next),
+        (1, Stopped::End, None),
+        "the window ended"
+    );
+    let clock = f.clock.clone();
+    *f.store.hooks.chunk.lock().expect("hook") = Some(Arc::new(move |_| {
+        clock.set(T0 + time::Duration::hours(2) + time::Duration::seconds(5));
+    }));
+    let found = search(&f, &q, &settings());
+    assert_eq!(
+        (found.scanned, found.stopped, found.next.is_some()),
+        (0, Stopped::Time, true),
+        "a page of nothing does not pass the deadline"
+    );
+}
+
 #[test]
 fn a_catalog_that_fails_during_a_search_is_recorded_as_a_failed_search() {
     let f = fixture();

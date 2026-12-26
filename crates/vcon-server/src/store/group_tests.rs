@@ -744,13 +744,15 @@ struct Counting;
 
 thread_local! {
     static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    static BYTES: Cell<usize> = const { Cell::new(0) };
 }
 
-/// One more block on this thread. A const thread-local Cell with no
+/// One more block, of `bytes`, on this thread. A const thread-local Cell with no
 /// destructor allocates nothing, so counting cannot re-enter the
 /// allocator; `try_with` skips the count while the thread is ending.
-fn count() {
+fn count(bytes: usize) {
     let _ = ALLOCATED.try_with(|n| n.set(n.get() + 1));
+    let _ = BYTES.try_with(|n| n.set(n.get().saturating_add(bytes)));
 }
 
 /// The blocks this thread has allocated so far (list.rs's tests count a
@@ -759,24 +761,29 @@ pub(in crate::store) fn allocated() -> usize {
     ALLOCATED.with(Cell::get)
 }
 
+/// The bytes of those blocks, whether or not they are freed since.
+pub(crate) fn allocated_bytes() -> usize {
+    BYTES.with(Cell::get)
+}
+
 // SAFETY: each method passes its call on to `System` unchanged, so the
 // GlobalAlloc contract `System` meets is met here; counting allocates
 // nothing.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
+        count(layout.size());
         // SAFETY: the caller's guarantees for `alloc` are passed on as is.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count();
+        count(layout.size());
         // SAFETY: the caller's guarantees for `alloc_zeroed` are passed on.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count();
+        count(new_size);
         // SAFETY: `ptr` and `layout` came from this allocator, which is
         // `System`'s, as the caller's contract for `realloc` requires.
         unsafe { System.realloc(ptr, layout, new_size) }

@@ -43,6 +43,7 @@ use serde_json::{Map, Value};
 
 use crate::crypto::{self, MlDsaSet, PublicKey};
 use crate::jose::{self, Crit};
+use crate::read::MAX_SIGNATURES;
 
 /// Why no signature of a signed vCon verified, from the least to the most
 /// telling: the first reason found for each signature is kept, and the
@@ -50,7 +51,8 @@ use crate::jose::{self, Crit};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Failure {
-    /// The signed body is not a well-formed JWS with a signature to check.
+    /// The signed body is not a well-formed JWS with a signature to check,
+    /// or has more than [`MAX_SIGNATURES`].
     Malformed,
     /// A signature's `crit` is not as RFC 7515 (section 4.1.11) says: it is
     /// outside the protected header, not a list of names, empty, names one
@@ -407,7 +409,8 @@ impl TrustedKeys {
 
     /// Checks the signatures of a signed vCon, a JWS in general JSON
     /// serialization, and answers the first one a trusted key made. Only
-    /// the outermost layer is checked.
+    /// the outermost layer is checked. A JWS with more than
+    /// [`MAX_SIGNATURES`] is malformed, and none of them is checked.
     ///
     /// # Errors
     ///
@@ -418,6 +421,9 @@ impl TrustedKeys {
         else {
             return Err(Failure::Malformed);
         };
+        if signatures.len() > MAX_SIGNATURES {
+            return Err(Failure::Malformed);
+        }
         let mut worst = Failure::Malformed;
         for (index, signature) in signatures.iter().enumerate() {
             match self.check(signature, payload) {
@@ -464,19 +470,19 @@ impl TrustedKeys {
             return Err(Failure::AlgNotAllowed);
         }
         let kid = headers.get("kid").and_then(Value::as_str);
-        let input = format!("{}.{payload}", headers.encoded);
-        let mut tried = false;
+        // As long as the payload, so made only once a key is there to use it.
+        let mut input = None;
         for key in self
             .keys
             .iter()
             .filter(|k| k.alg == alg && kid.is_none_or(|wanted| k.kid.as_deref() == Some(wanted)))
         {
-            tried = true;
+            let input = input.get_or_insert_with(|| format!("{}.{payload}", headers.encoded));
             if key.signed(input.as_bytes(), &proof) {
                 return Ok(key);
             }
         }
-        Err(if tried {
+        Err(if input.is_some() {
             Failure::Mismatch
         } else {
             Failure::UnknownKey

@@ -8029,7 +8029,7 @@
               "string",
               "null"
             ],
-            "description": "The next page's cursor; null on the last"
+            "description": "The next page's cursor; null on the last. Under consent_required a page may hold fewer vCons than the limit, or none, and still have one"
           }
         }
       },

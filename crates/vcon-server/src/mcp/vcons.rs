@@ -439,16 +439,21 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         // Store records the read, with the purpose it named, before any of
         // its text is returned.
         let stated = purpose.map(str::to_owned);
-        let stored = api::blocking(move || at.store.get_for(&at.who, uuid, stated.as_deref()))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        let text = super::vcon_text(&stored, server.app.limits.inflated)?;
-        let head = json!({
-            "uuid": uuid.to_string(),
-            "version": stored.version.to_string(),
-            "gzip": stored.gzip,
-        });
-        text_result(head, &text, args.cursor.as_deref(), room)
+        let inflated = server.app.limits.inflated;
+        api::blocking(move || {
+            let stored = at
+                .store
+                .get_for(&at.who, uuid, stated.as_deref())
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            let text = super::vcon_text(&stored, inflated)?;
+            let head = json!({
+                "uuid": uuid.to_string(),
+                "version": stored.version.to_string(),
+                "gzip": stored.gzip,
+            });
+            text_result(head, &text, args.cursor.as_deref(), room)
+        })
+        .await
     })
 }
 
@@ -493,27 +498,31 @@ fn list<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a>
         let at = opened(server, caller, Scope::Read).await?;
         let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
         let asked = asked(server, tenant, args.purpose.as_deref()).await?;
-        let listing = api::blocking(move || at.store.list_for(&at.who, &query, &asked))
-            .await
-            .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-        let rows = match listing.to_json()["vcons"].take() {
-            Value::Array(rows) => rows,
-            _ => Vec::new(),
-        };
-        let page = |kept: usize| {
-            let next = if kept < rows.len() {
-                Some(Cursor::after(&listing.vcons[kept - 1]))
-            } else {
-                listing.next
+        api::blocking(move || {
+            let listing = at
+                .store
+                .list_for(&at.who, &query, &asked)
+                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
+            let rows = match listing.to_json()["vcons"].take() {
+                Value::Array(rows) => rows,
+                _ => Vec::new(),
             };
-            json!({
-                "looked": looked,
-                "vcons": rows[..kept],
-                "truncated": next.is_some(),
-                "next_cursor": next.map(|c| c.to_string()),
-            })
-        };
-        let kept = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
-        Ok(page(kept))
+            let page = |kept: usize| {
+                let next = if kept < rows.len() {
+                    Some(Cursor::after(&listing.vcons[kept - 1]))
+                } else {
+                    listing.next
+                };
+                json!({
+                    "looked": looked,
+                    "vcons": rows[..kept],
+                    "truncated": next.is_some(),
+                    "next_cursor": next.map(|c| c.to_string()),
+                })
+            };
+            let kept = budget::rows_that_fit(rows.len(), |n| budget::size(&page(n)) <= room);
+            Ok(page(kept))
+        })
+        .await
     })
 }

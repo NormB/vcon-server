@@ -321,8 +321,10 @@ pub(crate) fn text_result(
         result
     };
     let (piece, next) = budget::piece(text, start, |piece, more| {
-        // A following page's cursor is at most the text's length.
-        budget::size(&build(piece, more.then_some(text.len()))) <= room
+        // The result is longer than the piece, so one that is too long
+        // already is not written to be measured. A following page's cursor
+        // is at most the text's length.
+        piece.len() <= room && budget::size(&build(piece, more.then_some(text.len()))) <= room
     });
     Ok(build(piece, next))
 }

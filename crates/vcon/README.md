@@ -90,6 +90,8 @@ assert_eq!(inspect(b"[]", None, &limits, &supported), Err(Rejection::NotJson));
 - The body is exactly one JSON object, no object in it repeats a member
   name, and no JSON text read has more than `read::MAX_JSON_DEPTH` (64) arrays and
   objects open at once.
+- A signed vCon has at most `read::MAX_SIGNATURES` (16) signatures in a layer,
+  and an encrypted one at most `read::MAX_RECIPIENTS` (64) recipients.
 - The form, told from the members present: `payload` and `signatures` for a
   signed vCon (a JWS), `ciphertext` and `recipients` for an encrypted one (a
   JWE), and for an unsigned vCon any of `parties`, `dialog`, `analysis`,

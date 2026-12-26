@@ -27,7 +27,7 @@ use serde_json::{Map, Value};
 
 use crate::Form;
 use crate::jose::{self, Crit};
-use crate::read::{Inspection, Limits, Rejection};
+use crate::read::{Inspection, Limits, MAX_RECIPIENTS, Rejection};
 use crate::rules::Allow;
 use crate::write::{CryptoError, Zeroizing};
 
@@ -76,8 +76,8 @@ pub trait ContentDecrypter {
 #[non_exhaustive]
 pub enum DecryptError {
     /// The body is not a JWE in the JSON serialization: not a JSON object,
-    /// or without `ciphertext`, `iv`, `tag` and a recipient, or with one of
-    /// them not base64url text.
+    /// or without `ciphertext`, `iv`, `tag` and a recipient, or with more
+    /// than [`MAX_RECIPIENTS`], or with one of them not base64url text.
     NotEncrypted,
     /// Its `crit` is not as RFC 7516 (section 4.1.13) says: it is outside
     /// the protected header, not a list of names, empty, names one twice,
@@ -317,13 +317,13 @@ fn header_of(encoded: &str) -> Result<Map<String, Value>, DecryptError> {
     crate::json::parse_object(&json).map_err(|_| DecryptError::NotEncrypted)
 }
 
-/// Each recipient's header and `encrypted_key`: those of `recipients`, or
-/// the one of the Flattened serialization.
+/// Each recipient's header and `encrypted_key`: those of `recipients`, at
+/// most [`MAX_RECIPIENTS`], or the one of the Flattened serialization.
 type Recipient<'a> = (Map<String, Value>, Option<&'a str>);
 
 fn recipients(object: &Map<String, Value>) -> Result<Vec<Recipient<'_>>, DecryptError> {
     match object.get("recipients") {
-        Some(Value::Array(entries)) if !entries.is_empty() => entries
+        Some(Value::Array(entries)) if (1..=MAX_RECIPIENTS).contains(&entries.len()) => entries
             .iter()
             .map(|entry| {
                 entry

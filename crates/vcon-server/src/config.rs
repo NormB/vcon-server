@@ -6728,6 +6728,11 @@ key = "/etc/vcon-server/key.pem"
                     "Arrays and objects open at once",
                     vcon::read::MAX_JSON_DEPTH,
                 ),
+                ("Signatures in one signed layer", vcon::read::MAX_SIGNATURES),
+                (
+                    "Recipients of an encrypted vCon",
+                    vcon::read::MAX_RECIPIENTS,
+                ),
             ] {
                 let start = format!("| {limit} |");
                 let rows: Vec<&str> = text.lines().filter(|l| l.starts_with(&start)).collect();

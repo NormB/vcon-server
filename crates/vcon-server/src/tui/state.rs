@@ -573,6 +573,7 @@ impl State {
             // A purpose no record lists is no refusal of the list: it is a
             // list of nothing. The operator can state another.
             if page.vcons.is_empty()
+                && page.next.is_none()
                 && let Some(purpose) = &self.purpose
             {
                 self.prompt = Some(Prompt {

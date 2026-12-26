@@ -66,6 +66,20 @@ pub const MAX_SIGNED_LAYERS: usize = 64;
 /// so too deep is told apart from not JSON.
 pub const MAX_JSON_DEPTH: usize = 64;
 
+/// The most signatures one signed (JWS) layer may have. Each one that a
+/// reader checks costs a hash of the whole payload, so their number is
+/// bounded before the first is checked. One signature is the rule, and a
+/// second or third is there for a change of algorithm; 16 is far above that.
+/// More is refused as [`Rejection::BadJws`].
+pub const MAX_SIGNATURES: usize = 16;
+
+/// The most recipients an encrypted (JWE) vCon may have. A reader with a
+/// private key may have to try each one, at some milliseconds a try, so
+/// their number is bounded before the first is tried: 64 allows a vCon for
+/// each member of a large call and keeps a read under a second. More is
+/// refused as [`Rejection::BadJwe`].
+pub const MAX_RECIPIENTS: usize = 64;
+
 /// Bounds on the work one inspection may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -407,7 +421,8 @@ pub enum Rejection {
     /// support; they are listed in order of first appearance.
     UnsupportedCritical(Vec<String>),
     /// `signatures` of a signed vCon is not an array of one Signature Object
-    /// or more, or one of them lacks `header` or `signature`, or a member of
+    /// or more, or has more than [`MAX_SIGNATURES`], or one of them lacks
+    /// `header` or `signature`, or a member of
     /// one is not of its type: `header` an object, `signature` base64url,
     /// `protected` base64url of a JSON object, `alg` a string. Or the
     /// `protected` member is not as the vCon's version asks: absent from a
@@ -417,7 +432,8 @@ pub enum Rejection {
     /// An encrypted vCon lacks `unprotected`, `recipients`, `iv`,
     /// `ciphertext` or `tag`, or a member of it is not of its type:
     /// `unprotected` and a recipient's `header` objects, `recipients` an
-    /// array of one object or more, `protected` base64url of a JSON object
+    /// array of one object or more and at most [`MAX_RECIPIENTS`],
+    /// `protected` base64url of a JSON object
     /// with a member, `alg` and `enc` strings, the others base64url.
     BadJwe,
     /// `alg` is in neither header of a signature; or, in an encrypted vCon,

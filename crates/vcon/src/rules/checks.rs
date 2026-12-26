@@ -20,7 +20,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::{Found, Location, Vcon};
 use crate::identity::parse_uuid_text;
-use crate::write::{digest, is_did, is_hash_algorithm, is_https, is_mediatype};
+use crate::write::{Digests, is_did, is_hash_algorithm, is_https, is_mediatype};
 
 // The JSON values.
 
@@ -169,10 +169,18 @@ pub(super) fn names(vcon: &Vcon<'_>, name: &'static str) -> Found {
 
 /// Every name in `critical` is in `extensions`.
 pub(super) fn critical_subset(vcon: &Vcon<'_>) -> Found {
-    let listed = vcon.names("extensions");
-    vcon.names("critical")
+    let critical = vcon.names("critical");
+    if critical.is_empty() {
+        return None;
+    }
+    let listed: BTreeSet<&str> = vcon
+        .names("extensions")
         .iter()
-        .position(|name| !listed.contains(name))
+        .filter_map(Value::as_str)
+        .collect();
+    critical
+        .iter()
+        .position(|name| !name.as_str().is_some_and(|name| listed.contains(name)))
         .map(|i| Location::element("critical", i))
 }
 
@@ -1223,20 +1231,11 @@ pub(super) fn content_hash_inline(vcon: &Vcon<'_>) -> Found {
             Value::Array(tokens) => tokens.as_slice(),
             token => std::slice::from_ref(token),
         };
-        let mut bytes = None;
+        let mut digests = Digests::of(inline_bytes(object)?);
         tokens
             .iter()
-            .filter_map(|token| token.as_str()?.split_once('-'))
-            .any(|(algorithm, claimed)| {
-                if !matches!(algorithm, "sha512" | "sha384" | "sha256") {
-                    return false;
-                }
-                let bytes = bytes.get_or_insert_with(|| inline_bytes(object));
-                bytes
-                    .as_deref()
-                    .and_then(|bytes| digest(algorithm, bytes))
-                    .is_some_and(|real| URL_SAFE_NO_PAD.encode(real) != claimed)
-            })
+            .filter_map(Value::as_str)
+            .any(|token| digests.matches(token) == Some(false))
             .then_some("content_hash")
     })
 }
@@ -1321,16 +1320,11 @@ fn is_token(name: &str) -> bool {
 /// in `extensions` are the same but for case.
 pub(super) fn extension_names(vcon: &Vcon<'_>) -> Found {
     for list in ["extensions", "critical"] {
-        let names = vcon.names(list);
-        for (i, name) in names.iter().enumerate() {
+        let mut seen = BTreeSet::new();
+        for (i, name) in vcon.names(list).iter().enumerate() {
             let text = name.as_str().unwrap_or_default();
-            let again = list == "extensions"
-                && names[..i].iter().any(|before| {
-                    before
-                        .as_str()
-                        .is_some_and(|b| b.eq_ignore_ascii_case(text))
-                });
-            if !is_token(text) || again {
+            if !is_token(text) || (list == "extensions" && !seen.insert(text.to_ascii_lowercase()))
+            {
                 return Some(Location::top(list).index(i));
             }
         }
@@ -1611,6 +1605,9 @@ pub(super) fn member_names(vcon: &Vcon<'_>) -> Found {
 /// or an `incomplete` dialog. The empty Dialog Object is taken.
 pub(super) fn consultation_placeholders(vcon: &Vcon<'_>) -> Found {
     let dialogs = vcon.items("dialog");
+    let sessions = vcon.items("sessions");
+    // A session that many events name is read once.
+    let mut read = vec![false; sessions.len()];
     vcon.items("events").iter().find_map(|event| {
         if !matches!(
             event_kind(event),
@@ -1618,10 +1615,13 @@ pub(super) fn consultation_placeholders(vcon: &Vcon<'_>) -> Found {
         ) {
             return None;
         }
-        let session = member(event, "consultation")
+        let at = member(event, "consultation")
             .and_then(uint)
-            .and_then(|index| vcon.items("sessions").get(usize::try_from(index).ok()?))?;
-        items(session, "dialog").iter().find_map(|index| {
+            .and_then(|index| usize::try_from(index).ok())?;
+        if std::mem::replace(read.get_mut(at)?, true) {
+            return None;
+        }
+        items(&sessions[at], "dialog").iter().find_map(|index| {
             let i = usize::try_from(uint(index)?).ok()?;
             let dialog = dialogs.get(i)?;
             let empty = dialog.as_object().is_some_and(serde_json::Map::is_empty);
@@ -1667,17 +1667,30 @@ pub(super) fn should_link_uuid(vcon: &Vcon<'_>, name: &'static str) -> Found {
 /// Each dialog that is not the empty object is in the `dialog` of a
 /// session.
 pub(super) fn should_dialog_in_session(vcon: &Vcon<'_>) -> Found {
-    let sessions = vcon.items("sessions");
-    vcon.items("dialog")
+    let dialogs = vcon.items("dialog");
+    let mut referenced = vec![false; dialogs.len()];
+    for session in vcon.items("sessions") {
+        let listed = items(session, "dialog");
+        // A list with anything but indices in it names no dialog.
+        if listed.iter().all(|index| uint(index).is_some()) {
+            for index in listed.iter().filter_map(uint) {
+                if let Some(slot) = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| referenced.get_mut(i))
+                {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    dialogs
         .iter()
-        .enumerate()
-        .find_map(|(i, dialog)| {
+        .zip(referenced)
+        .position(|(dialog, referenced)| {
             let empty = dialog.as_object().is_none_or(serde_json::Map::is_empty);
-            let referenced = sessions.iter().any(|session| {
-                member(session, "dialog").is_some_and(|value| refers_to(Shape::Many, value, i))
-            });
-            (!empty && !referenced).then(|| Location::element("dialog", i))
+            !empty && !referenced
         })
+        .map(|i| Location::element("dialog", i))
 }
 
 /// A transfer event's `sessions`, `consultation` and `target_session`

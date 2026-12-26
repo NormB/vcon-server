@@ -33,7 +33,7 @@
 use serde_json::{Map, Value};
 
 use crate::json::parse_object;
-use crate::read::Rejection;
+use crate::read::{MAX_RECIPIENTS, Rejection};
 use crate::rules::{Kind, Location, Version, Violation};
 use crate::write::is_https;
 
@@ -288,7 +288,7 @@ fn recipient_headers(
     let Some(Value::Array(recipients)) = object.get("recipients") else {
         return Err(Rejection::BadJwe);
     };
-    if recipients.is_empty() {
+    if !(1..=MAX_RECIPIENTS).contains(&recipients.len()) {
         return Err(Rejection::BadJwe);
     }
     recipients
@@ -409,12 +409,18 @@ pub(crate) enum Crit {
     Unknown,
 }
 
+/// The most names a `crit` may list. Every well-formed list is refused, as
+/// this crate knows no extension, so the bound only keeps the comparison of
+/// its names short.
+const MAX_CRIT: usize = 16;
+
 /// Checks the `crit` of a JWS or a JWE (RFC 7515, section 4.1.11; RFC 7516,
 /// section 4.1.13): `protected` is its protected header, `others` are the
 /// headers that nothing protects, and `defined` the parameters that the
 /// standards define. A `crit` belongs in the protected header, and is a
 /// list, not empty, of the names of extensions, each once and each a
-/// parameter of these headers. The recipient must know every one.
+/// parameter of these headers. The recipient must know every one. A list of
+/// more than [`MAX_CRIT`] is malformed, whatever it names.
 pub(crate) fn crit(
     protected: &Map<String, Value>,
     others: &[&Map<String, Value>],
@@ -429,7 +435,7 @@ pub(crate) fn crit(
     let Value::Array(names) = crit else {
         return Err(Crit::Malformed);
     };
-    let well_formed = !names.is_empty()
+    let well_formed = (1..=MAX_CRIT).contains(&names.len())
         && names.iter().enumerate().all(|(at, value)| {
             value.as_str().is_some_and(|name| {
                 !defined.contains(&name)

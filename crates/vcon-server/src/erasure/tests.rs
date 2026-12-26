@@ -1990,3 +1990,106 @@ fn a_duration_is_rounded_up_and_a_day_is_the_writers() {
         assert_eq!(super::day_of(time).as_deref(), day, "{time}");
     }
 }
+
+// The work of an erasure, by what a sender writes into the vCon.
+
+/// The time one erasure may take: a test build does each in a second or
+/// two, and work by the product of two lists would take minutes.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Erases party 0 of `vcon`, shared parts too, within [`PATIENCE`].
+fn done_in_time(vcon: &Value) -> Erased {
+    let body = vcon.to_string();
+    let (done_with, finished) = std::sync::mpsc::channel();
+    // thread-detached: work that is too slow is left behind when its test fails.
+    std::thread::spawn(move || {
+        // The receiver is gone once the test has failed.
+        let _ = done_with.send(done(&body, 0, true));
+    });
+    finished
+        .recv_timeout(PATIENCE)
+        .expect("the erasure ends in time")
+}
+
+/// A vCon of 0.5.0 of two parties with the members of `more`.
+fn vcon_0_5_0(more: Value) -> Value {
+    let mut vcon = json!({
+        "vcon": "0.5.0", "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16bc46",
+        "created_at": "2026-10-23T12:00:00Z",
+        "parties": [{"name": "Alice"}, {"name": "Bob"}],
+        "sessions": [], "dialog": [], "events": [], "analysis": [], "attachments": []
+    });
+    if let (Value::Object(vcon), Value::Object(more)) = (&mut vcon, more) {
+        vcon.extend(more);
+    }
+    vcon
+}
+
+#[test]
+fn erasing_with_repeated_indices_uses_memory_linear_in_the_body() {
+    let many = vec![1; 4_000];
+    let dialog = json!([{"type": "text", "body": "b", "encoding": "none"}]);
+    let by_session = vcon_0_5_0(json!({
+        "dialog": dialog,
+        "sessions": [{"parties": many, "originator": 0, "dialog": vec![0; 4_000]}],
+    }));
+    let event = json!({
+        "type": "channel-contributors", "time": "2026-10-23T12:00:00Z",
+        "dialog": 0, "channel": 0, "contributors": vec![1; 40]
+    });
+    let by_event = vcon_0_5_0(json!({"dialog": dialog, "events": vec![event; 4_000]}));
+    for (what, vcon, taken) in [
+        ("a session", by_session, vec![0]),
+        ("events", by_event, vec![]),
+    ] {
+        let body = vcon.to_string();
+        let before = crate::store::allocated_bytes();
+        let erased = done(&body, 0, true);
+        let bytes = crate::store::allocated_bytes() - before;
+        assert_eq!(erased.dialog, taken, "the dialog, by {what}");
+        // The parsed body takes some hundred times its text.
+        assert!(
+            bytes < 400 * body.len(),
+            "{what}: {bytes} bytes for a body of {}",
+            body.len()
+        );
+    }
+}
+
+#[test]
+fn erasing_follows_a_long_analysis_chain_in_linear_time() {
+    let count = 60_000;
+    let mut analysis: Vec<Value> = (1..count)
+        .map(|next| json!({"type": "summary", "analysis": next, "body": "b"}))
+        .collect();
+    analysis.push(json!({"type": "summary", "dialog": 0, "body": "b"}));
+    let erased = done_in_time(&vcon_0_5_0(json!({
+        "dialog": [{"type": "text", "parties": 0, "body": "b", "encoding": "none"}],
+        "analysis": analysis,
+    })));
+    assert_eq!(erased.analysis.len(), count, "each is of the party");
+    assert_eq!(erased.not_attributed_analysis, [0; 0], "each has a source");
+}
+
+#[test]
+fn erasing_many_references_to_redacted_strings_takes_linear_time() {
+    let erased = done_in_time(&vcon_0_5_0(json!({
+        "redacted_strings": [
+            {"ref": 1, "type": "PERSON", "orig": "kept"},
+            {"ref": 2, "type": "PERSON", "orig": "gone"}
+        ],
+        "dialog": [
+            {"type": "text", "parties": 0, "body": "__REDACTED_REF_2 ".repeat(100_000),
+             "encoding": "none"},
+            {"type": "text", "parties": 1, "body": "__REDACTED_REF_1 ".repeat(100_000),
+             "encoding": "none"}
+        ],
+    })));
+    let after = json_of(&erased.body);
+    assert_eq!(after["redacted_strings"][0]["orig"], "kept", "still named");
+    assert_eq!(
+        after["redacted_strings"][1].get("orig"),
+        None,
+        "no text is left that it stands for"
+    );
+}

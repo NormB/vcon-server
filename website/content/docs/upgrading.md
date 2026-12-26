@@ -55,9 +55,16 @@ Look at this before you upgrade:
   on sees no change.
 - **A client that takes no unknown member** in the answer of `erase-party` must
   learn two: `subject` under `erased` and under `not_attributed`.
+- **A vCon with more than 16 signatures in one layer, or more than 64
+  recipients, is refused** as [`bad-jws`](@/problems/bad-jws.md) or
+  [`bad-jwe`](@/problems/bad-jwe.md). One stored before stays and is read (see
+  [fixed limits](@/docs/configuration.md#fixed-limits)).
 
 What is different in 0.7.3:
 
+- **Security:** a client with a key could hold the server's memory or threads
+  with a vCon of long lists, of many signatures or of many recipients, or with
+  long pages of an MCP tool. The work is now bounded. Update for this alone.
 - **An erasure can take the `subject` and the exact times too** (see
   [erasing one party's data](@/docs/http-api.md#erasing-one-party-s-data)).
 - **`export parquet --omit-names`** leaves out the columns that hold names and

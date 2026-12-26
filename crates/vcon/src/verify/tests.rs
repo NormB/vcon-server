@@ -5,6 +5,7 @@
 
 use super::{Algorithm, Failure, KeyError, P_25519, SMALL_ORDER, TrustedKeys, claimed};
 use crate::crypto;
+use crate::read::MAX_SIGNATURES;
 use crate::write::{Chain, MlDsa};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
@@ -764,6 +765,49 @@ fn one_good_signature_among_bad_ones_is_enough() {
         Ok("k1".to_owned()),
         "the second signature is the trusted one"
     );
+}
+
+#[test]
+fn a_jws_with_too_many_signatures_is_refused_before_any_is_verified() {
+    let (trusted, stranger) = (ec("ES256", "k1"), ec("ES256", "k9"));
+    let good = signature(&trusted, &json!({"alg": "ES256", "kid": "k1"}), VCON);
+    let bad = signature(&stranger, &json!({"alg": "ES256", "kid": "k9"}), VCON);
+    let keys = keys_of(&[&trusted]);
+    let mut all = vec![bad; MAX_SIGNATURES - 1];
+    all.push(good.clone());
+    assert_eq!(
+        keys.by(&jws(VCON, all.clone())),
+        Ok("k1".to_owned()),
+        "the last of as many as allowed is checked"
+    );
+    all.insert(0, good);
+    assert_eq!(
+        keys.by(&jws(VCON, all)),
+        Err(Failure::Malformed),
+        "one more is refused, though the first is good"
+    );
+}
+
+/// Every name of the list is a parameter of the protected header, so only
+/// its length is wrong.
+#[test]
+fn a_long_crit_list_is_refused_without_comparing_every_pair() {
+    let signer = ec("ES256", "k1");
+    let keys = keys_of(&[&signer]);
+    for (count, why) in [
+        (16, Failure::UnknownCrit),
+        (17, Failure::MalformedCrit),
+        (50_000, Failure::MalformedCrit),
+    ] {
+        let mut protected = json!({"alg": "ES256", "kid": "k1"});
+        let names: Vec<String> = (0..count).map(|n| format!("x{n}")).collect();
+        for name in &names {
+            protected[name] = json!(1);
+        }
+        protected["crit"] = json!(names);
+        let signed = jws(VCON, vec![signature(&signer, &protected, VCON)]);
+        assert_eq!(keys.by(&signed), Err(why), "{count} names");
+    }
 }
 
 #[test]

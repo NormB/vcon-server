@@ -602,14 +602,15 @@ fn plan(vcon: &Object) -> Result<Plan, MigrateError> {
     {
         return Err(MigrateError::UnlistedExtension { at });
     }
-    let mut listed = extensions;
-    let before = listed.len();
-    for name in critical {
-        if !listed.contains(&name) {
-            listed.push(name);
-        }
-    }
-    if listed.len() > before {
+    let mut known: BTreeSet<&str> = extensions.iter().map(String::as_str).collect();
+    let added: Vec<String> = critical
+        .iter()
+        .filter(|name| known.insert(name.as_str()))
+        .cloned()
+        .collect();
+    if !added.is_empty() {
+        let mut listed = extensions;
+        listed.extend(added);
         plan.extensions = Some(listed);
     }
     Ok(plan)

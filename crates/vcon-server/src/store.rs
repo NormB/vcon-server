@@ -5,6 +5,8 @@
 //! committed, and an object with no row is garbage. Every rule is here;
 //! the catalog and the objects are reached through the backend traits.
 
+#[cfg(test)]
+pub(crate) use group_tests::allocated_bytes;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};

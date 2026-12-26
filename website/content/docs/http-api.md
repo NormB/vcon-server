@@ -243,7 +243,9 @@ curl "$URL/vcons/$UUID?view=masked" \
 
 A list or a search says nothing of the vCons it leaves out: `scanned` does not
 count them, no cursor names one, and a purpose that no record lists gives an
-empty list. The 400 of a list or a search without a purpose says in `detail`
+empty list. One page of a list reads about 50,000 consent records at most. After
+that it ends with fewer than `limit`, or with none, and a `next` to go on
+with: only a `next` of `null` is the end. The 400 of a list or a search without a purpose says in `detail`
 where the purpose goes, and lists in `purposes` those that the tenant's newest
 256 consent records in force name, at most 64. 0.7.2 and earlier list and
 search every vCon, with or without a

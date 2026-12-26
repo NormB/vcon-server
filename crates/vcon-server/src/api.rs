@@ -1131,11 +1131,11 @@ pub(crate) fn inflated(stored: &crate::store::Stored, limit: u64) -> Result<Vec<
 /// summary as JSON, with the version's tag, as the plain read gives it, and
 /// with `state` as `Vcon-State` when the read is a legal one. An encrypted
 /// vCon's summary is its form alone, which is counted in the metrics and
-/// logged.
-fn masked_answer(
-    app: &App,
+/// logged. The vCon is inflated and read off the async workers.
+async fn masked_answer(
+    app: &Arc<App>,
     tenant: TenantId,
-    stored: &crate::store::Stored,
+    stored: crate::store::Stored,
     state: Option<&'static str>,
 ) -> Response {
     if stored.form == vcon::Form::Encrypted {
@@ -1147,17 +1147,22 @@ fn masked_answer(
             "a masked view of an encrypted vCon shows its form only; the server cannot read it"
         );
     }
-    let made = match inflated(stored, app.limits.inflated) {
-        Ok(text) => masked::summary(&masked::text_of(&text)),
-        Err(refused) => return refused.into_response(),
+    let (version, limit) = (stored.version, app.limits.inflated);
+    let made = blocking(move || {
+        let summary = masked::summary(&masked::text_of(&inflated(&stored, limit)?));
+        // A summary is text, numbers and lists of text, which always write.
+        Ok(serde_json::to_vec(&summary).expect("a summary writes as JSON"))
+    })
+    .await;
+    let json = match made {
+        Ok(json) => json,
+        Err::<_, Problem>(refused) => return refused.into_response(),
     };
-    // A summary is text, numbers and lists of text, which always write.
-    let json = serde_json::to_vec(&made).expect("a summary writes as JSON");
     let mut answer = (
         StatusCode::OK,
         [
             (CONTENT_TYPE, "application/json".to_owned()),
-            (ETAG, entity_tag(stored.version)),
+            (ETAG, entity_tag(version)),
         ],
         json,
     )
@@ -1223,7 +1228,9 @@ async fn read(
         Asked::Plain => store.get_for(&StoreCaller { key }, uuid, stated.as_deref()),
     };
     match blocking(read).await {
-        Ok(stored) if asked == Asked::Masked => masked_answer(&app, admitted.tenant, &stored, None),
+        Ok(stored) if asked == Asked::Masked => {
+            masked_answer(&app, admitted.tenant, stored, None).await
+        }
         Ok(stored) => {
             let content_type = if stored.gzip {
                 "application/vcon+gzip"
@@ -1463,7 +1470,7 @@ async fn legal_body(
         Ok(read) => {
             let state = if read.deleted { "deleted" } else { "live" };
             if asked == Asked::Masked {
-                return masked_answer(app, admitted.tenant, &read.stored, Some(state));
+                return masked_answer(app, admitted.tenant, read.stored, Some(state)).await;
             }
             let content_type = if read.stored.gzip {
                 "application/vcon+gzip"

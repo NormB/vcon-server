@@ -49,6 +49,15 @@ impl Cursor {
         }
     }
 
+    /// The cursor of a page that ends below every vCon first stored at
+    /// `stored_at`. It names none of them: no uuid is less than the nil one.
+    fn below(stored_at: i64) -> Cursor {
+        Cursor {
+            stored_at,
+            uuid: Uuid::nil(),
+        }
+    }
+
     /// The cursor `Display` wrote, or None for any other text.
     pub fn parse(text: &str) -> Option<Cursor> {
         // The engine refuses padding and spare bits, so one cursor has one
@@ -383,6 +392,12 @@ const KNOWN_RECORDS: i64 = 256;
 /// How many purposes a refusal names at most.
 const KNOWN_PURPOSES: usize = 64;
 
+/// How many consent records one page under consent reads before it ends
+/// early. The vCons it leaves out are not told, so without a bound a page of
+/// a tenant whose records allow little would read every record it has. The
+/// catalog passes over a vCon without a record by itself.
+const LOOKED_AT: usize = if cfg!(test) { 150 } else { 50_000 };
+
 /// The page itself, read in `tx`. One row past the limit says whether a
 /// next page exists.
 pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError> {
@@ -399,8 +414,9 @@ pub(super) fn page(tx: &mut Tx, query: &ListQuery) -> Result<Listing, StoreError
 
 /// The page of what `asked` is shown of each vCon's `view` at `now`: the
 /// page itself for a tenant that does not require consent, and for one that
-/// does as many of the vCons allowed as the limit takes, however many
-/// others lie between them.
+/// does as many of the vCons allowed as the limit takes. After
+/// [`LOOKED_AT`] records it ends with what it has, which may be nothing, and a
+/// cursor to go on with that names no vCon.
 pub(super) fn page_for(
     tx: &mut Tx,
     query: &ListQuery,
@@ -411,12 +427,25 @@ pub(super) fn page_for(
     if !asked.required {
         return page(tx, query);
     }
+    consented_page(tx, query, asked, view, now, LOOKED_AT)
+}
+
+/// [`page_for`] under consent, ending early after `most` records.
+fn consented_page(
+    tx: &mut Tx,
+    query: &ListQuery,
+    asked: &Asked,
+    view: View,
+    now: OffsetDateTime,
+    most: usize,
+) -> Result<Listing, StoreError> {
     let limit = usize::try_from(query.limit).map_err(io)?;
     // A short page is read in longer steps: a step is a round trip on
     // PostgreSQL.
     let rows = query.limit.max(CHUNK) + 1;
     let mut before = query.cursor.map(|c| (c.stored_at, c.uuid));
     let mut vcons = Vec::new();
+    let mut looked: usize = 0;
     loop {
         let found = tx.page(&PageQuery {
             before,
@@ -427,6 +456,15 @@ pub(super) fn page_for(
         })?;
         let end = found.len() < usize::try_from(rows).map_err(io)?;
         for row in &found {
+            // Between two times, so that the cursor passes over no vCon.
+            if looked >= most
+                && let Some((last, _)) = before
+                && last != row.stored_at
+            {
+                let next = Some(Cursor::below(last));
+                return Ok(Listing { vcons, next });
+            }
+            looked += 1;
             if asked.allows(row.consent.as_ref(), view, now) {
                 vcons.push(listed(row)?);
                 if vcons.len() > limit {
@@ -478,6 +516,7 @@ mod tests {
     use super::super::testing::vcon;
     use super::super::tests::{Fixture, fixture};
     use super::*;
+    use crate::consent::{Consent, Scope};
     use crate::retention::Retention;
     use crate::store::Created;
 
@@ -539,6 +578,58 @@ mod tests {
             .into_iter()
             .filter(|r| r["action"] == action)
             .collect()
+    }
+
+    /// Consent to `purpose` for vCon `n`.
+    fn allow(f: &Fixture, n: u32, purpose: &str) {
+        let record = Consent {
+            purposes: vec![purpose.to_owned()],
+            scope: Scope::Summary,
+            expires_at: None,
+            granted_by: None,
+            revoked_at: None,
+        };
+        let uuid = uuid(n).parse().expect("a uuid");
+        f.store
+            .set_consent(&f.caller, uuid, &record)
+            .expect("a record");
+    }
+
+    #[test]
+    fn a_page_under_consent_ends_after_so_many_records_and_goes_on_from_there() {
+        let f = fixture();
+        // Newest first: 9 and 8 at one time, 7 to 1. Only 1 and 6 are allowed.
+        for n in 1..=9 {
+            store(&f, n, at(u8::try_from(n.min(8)).expect("a minute")));
+            allow(&f, n, "billing");
+        }
+        allow(&f, 1, "support");
+        allow(&f, 6, "support");
+        let asked = Asked {
+            purpose: Some("support".to_owned()),
+            required: true,
+        };
+        let mut next = Some(None);
+        let mut pages = Vec::new();
+        while let Some(cursor) = next {
+            let mut tx = f.store.catalog.snapshot().expect("a snapshot");
+            let query = ListQuery { cursor, ..query(5) };
+            let page =
+                consented_page(&mut tx, &query, &asked, View::Masked, at(30), 1).expect("a page");
+            next = page.next.map(Some);
+            if let Some(cursor) = page.next {
+                assert_eq!(cursor.uuid, Uuid::nil(), "the cursor names no vCon");
+            }
+            pages.push(page);
+            assert!(pages.len() < 20, "the cursors end");
+        }
+        assert_eq!(uuids(&pages), [uuid(6), uuid(1)], "both, each once");
+        assert_eq!(
+            pages.len(),
+            8,
+            "one time to a page, though two vCons share one"
+        );
+        assert!(pages[0].vcons.is_empty(), "a page may hold nothing");
     }
 
     #[test]

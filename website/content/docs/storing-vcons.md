@@ -312,7 +312,8 @@ that was signed again is judged by the version of the one vCon inside.
 
 For every Signature Object, in both versions:
 
-- `signatures` holds one object or more; each has a `header` object and a
+- `signatures` holds one object or more, at most the
+  [fixed number](@/docs/configuration.md#fixed-limits); each has a `header` object and a
   `signature` in base64url; `protected`, when present, is empty or
   base64url of a JSON object ([`bad-jws`](@/problems/bad-jws.md)).
 - `alg` is in the protected header or in `header`
@@ -335,7 +336,8 @@ Where the two versions differ:
 In an encrypted vCon:
 
 - `unprotected` is an object; `iv`, `ciphertext` and `tag` are there, in
-  base64url; `recipients` holds one object or more; `protected`, when
+  base64url; `recipients` holds one object or more, at most the
+  [fixed number](@/docs/configuration.md#fixed-limits); `protected`, when
   present, is base64url of a JSON object with at least one parameter
   ([`bad-jwe`](@/problems/bad-jwe.md)).
 - A recipient's `header` and `encrypted_key` may each be absent (section

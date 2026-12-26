@@ -34,6 +34,7 @@
 //! so member order, spacing and the text of numbers are kept.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde_json::Value;
@@ -600,6 +601,32 @@ fn parts_0_4_0(
     Ok(parts)
 }
 
+/// Whose a part is, by the indices that name its parties: the party of the
+/// request, another one, or both. The indices themselves are not kept: a
+/// session's parties belong to each dialog it lists, and lists copied to
+/// each would take memory by the product of their lengths.
+#[derive(Debug, Clone, Copy, Default)]
+struct Named {
+    party: bool,
+    other: bool,
+}
+
+impl Named {
+    fn by(names: &[usize], party: usize) -> Named {
+        Named {
+            party: names.contains(&party),
+            other: names.iter().any(|&name| name != party),
+        }
+    }
+
+    fn or(self, more: Named) -> Named {
+        Named {
+            party: self.party || more.party,
+            other: self.other || more.other,
+        }
+    }
+}
+
 /// Erases the sessions, events, dialogs, attachments and analyses of the
 /// request's party from a vCon in the syntax of core-05, as edits.
 ///
@@ -626,9 +653,8 @@ fn parts_0_5_0(
     let (party, coarse) = (request.party, request.coarse_times);
     let mut parts = Parts::default();
     let dialogs = items(src, top, "dialog");
-    // The parties each dialog is given by the sessions and events that
-    // point at it.
-    let mut given: Vec<Vec<usize>> = vec![Vec::new(); dialogs.len()];
+    // Whose each dialog is by the sessions and events that point at it.
+    let mut given = vec![Named::default(); dialogs.len()];
 
     let sessions = items(src, top, "sessions");
     let mut session_named = vec![false; sessions.len()];
@@ -638,12 +664,13 @@ fn parts_0_5_0(
         };
         let mut names = indices(src, members, "parties");
         names.extend(find(src, members, "originator").and_then(|m| as_index(src, &m.value)));
+        let of = Named::by(&names, party);
         for d in indices(src, members, "dialog") {
             if let Some(dialog) = given.get_mut(d) {
-                dialog.extend_from_slice(&names);
+                *dialog = dialog.or(of);
             }
         }
-        if !names.contains(&party) {
+        if !of.party {
             continue;
         }
         session_named[n] = true;
@@ -667,7 +694,7 @@ fn parts_0_5_0(
         }
         if lost {
             parts.sessions.erased.push(n);
-            if names.iter().any(|&p| p != party) {
+            if of.other {
                 parts.sessions.shared.push(n);
             }
         }
@@ -685,12 +712,13 @@ fn parts_0_5_0(
             for name in EVENT_PARTY_MEMBERS {
                 names.extend(find(src, members, name).and_then(|m| as_index(src, &m.value)));
             }
+            let of = Named::by(&names, party);
             if let Some(d) = find(src, members, "dialog").and_then(|m| as_index(src, &m.value))
                 && let Some(dialog) = given.get_mut(d)
             {
-                dialog.extend_from_slice(&names);
+                *dialog = dialog.or(of);
             }
-            if !names.contains(&party) {
+            if !of.party {
                 continue;
             }
             // An event that has to lose a member is taken out whole, so the
@@ -703,7 +731,7 @@ fn parts_0_5_0(
             } else {
                 edits.append(&mut coarser);
             }
-            if loses && names.iter().any(|&p| p != party) {
+            if loses && of.other {
                 parts.events.shared.push(n);
             }
         }
@@ -718,9 +746,8 @@ fn parts_0_5_0(
         let Some(members) = object_of(src, node)? else {
             continue;
         };
-        let mut names = dialog_names(src, members);
-        names.append(&mut given[n]);
-        if !names.contains(&party) {
+        let of = Named::by(&dialog_names(src, members), party).or(given[n]);
+        if !of.party {
             continue;
         }
         named[n] = true;
@@ -731,7 +758,7 @@ fn parts_0_5_0(
             if find(src, members, "url").is_some() {
                 parts.external.push(n);
             }
-            if names.iter().any(|&p| p != party) {
+            if of.other {
                 parts.dialog.shared.push(n);
             }
         }
@@ -769,7 +796,8 @@ fn parts_0_5_0(
 
     // Analyses: by `dialog`, `sessions`, `attachment` and `analysis`
     // (core-05 4.7.2 to 4.7.5). An analysis of an analysis of the party is
-    // of the party, so the last is followed until nothing more is found.
+    // of the party, so the last is followed, each analysis once, from those
+    // that are of the party to those that refer to them.
     let analyses = items(src, top, "analysis");
     let mut sources = Vec::with_capacity(analyses.len());
     for node in analyses {
@@ -791,19 +819,21 @@ fn parts_0_5_0(
         .iter()
         .map(|source| source.as_ref().is_some_and(|(_, inside, ..)| *inside > 0))
         .collect();
-    loop {
-        let mut grew = false;
-        for (n, source) in sources.iter().enumerate() {
-            if !analysis_named[n]
-                && let Some((.., of_analyses)) = source
-                && within(of_analyses, &analysis_named) > 0
-            {
-                analysis_named[n] = true;
-                grew = true;
+    let mut referring: Vec<Vec<usize>> = vec![Vec::new(); analyses.len()];
+    for (n, source) in sources.iter().enumerate() {
+        for &of in source.iter().flat_map(|(.., of_analyses)| of_analyses) {
+            if let Some(those) = referring.get_mut(of) {
+                those.push(n);
             }
         }
-        if !grew {
-            break;
+    }
+    let mut follow: Vec<usize> = (0..analyses.len()).filter(|&n| analysis_named[n]).collect();
+    while let Some(of) = follow.pop() {
+        for &n in &referring[of] {
+            if !analysis_named[n] {
+                analysis_named[n] = true;
+                follow.push(n);
+            }
         }
     }
     for (n, (node, source)) in analyses.iter().zip(&sources).enumerate() {
@@ -860,8 +890,8 @@ fn orphaned_origs(
         return Err(Refusal::NotAnObject);
     };
     let redacted = RedactedStrings::of(&before);
-    let mut was = Vec::new();
-    let mut is = Vec::new();
+    let mut was = BTreeSet::new();
+    let mut is = BTreeSet::new();
     references(&before, &redacted, &mut was);
     references(&after, &redacted, &mut is);
     was.retain(|reference| !is.contains(reference));
@@ -885,14 +915,14 @@ fn orphaned_origs(
     Ok(())
 }
 
-/// Pushes the `ref` of every reference to a redacted string in the string
+/// Adds the `ref` of every reference to a redacted string in the string
 /// values of `vcon`, but for those of `redacted_strings` itself.
 fn references(
     vcon: &serde_json::Map<String, Value>,
     redacted: &RedactedStrings<'_>,
-    out: &mut Vec<u32>,
+    out: &mut BTreeSet<u32>,
 ) {
-    fn walk(value: &Value, redacted: &RedactedStrings<'_>, out: &mut Vec<u32>) {
+    fn walk(value: &Value, redacted: &RedactedStrings<'_>, out: &mut BTreeSet<u32>) {
         match value {
             Value::String(text) => {
                 out.extend(redacted.pieces(text).filter_map(|piece| match piece {

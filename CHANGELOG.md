@@ -8,6 +8,32 @@ All notable changes to this project are recorded here. The format follows
 
 ## [0.7.3] - 2026-12-25
 
+### Security
+
+- **A vCon with long lists could hold the server's memory or threads.**
+  - Was: Checking a vCon's names, events, dialogs and hashes, and erasing one of
+    its parties, took work by the product of two lists.
+  - Effect: The work now grows with the size of the vCon. A key with `write` was
+    enough to use it, and every tenant felt it.
+  - Do: Update the server. Programs that read vCons with `vcon`, `libvcon` or
+    `vcon-client` need the update too.
+- **A vCon with many signatures or recipients could hold the server's
+  threads.**
+  - Was: Each was checked, however many there were, on a server that checks
+    signatures or has a tenant's decryption key.
+  - Effect: More than 16 signatures in one layer are refused as `bad-jws`, more
+    than 64 recipients as `bad-jwe`.
+  - Limit: A stored vCon past these numbers stays and is read as before.
+  - Docs: [Fixed limits](https://vcon-server.com/docs/configuration/)
+- **A long page of an MCP tool could hold the threads that serve requests.**
+  - Was: Fitting a page to `max_bytes` wrote its rows again for each row
+    dropped, on those threads.
+  - Effect: It is found by halving, on other threads. A key with `audit` was
+    enough to use it.
+- **`url_fetch` takes no address of the local NAT64 range of RFC 8215.**
+  - Was: This range, which a network may lead to its private addresses, counted
+    as public.
+
 ### Changed
 
 - **Breaking: with `consent_required` on, a list and a search need a purpose.**

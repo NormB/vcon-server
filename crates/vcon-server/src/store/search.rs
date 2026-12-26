@@ -284,7 +284,7 @@ impl Store {
         let entries = query.answer_bytes.map(entries_within);
         loop {
             let want = CHUNK.min(query.scan - found.scanned);
-            let (rows, more) = {
+            let (rows, next) = {
                 let mut tx = self.catalog.snapshot()?;
                 let listing = page_for(
                     &mut tx,
@@ -302,8 +302,9 @@ impl Store {
                 for listed in listing.vcons {
                     rows.push((listed, version_row(&mut tx, listed.version)));
                 }
-                (rows, listing.next.is_some())
+                (rows, listing.next)
             };
+            let more = next.is_some();
             let count = rows.len();
             #[cfg(test)]
             {
@@ -355,11 +356,17 @@ impl Store {
                     return Ok(found);
                 }
             }
-            if !more || count == 0 {
-                found.next = None;
+            // The page's own cursor: under consent a page may end below the
+            // last vCon it gave, or give none.
+            found.next = next;
+            if !more {
                 return Ok(found);
             }
-            cursor = found.next;
+            if self.clock.now() >= deadline {
+                found.stopped = Stopped::Time;
+                return Ok(found);
+            }
+            cursor = next;
         }
     }
 

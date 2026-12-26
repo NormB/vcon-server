@@ -18,6 +18,7 @@ pub(crate) fn check_critical(
     supported: &BTreeSet<String>,
 ) -> Result<(), Rejection> {
     let mut required: Vec<&str> = Vec::new();
+    let mut seen = BTreeSet::new();
     for member in MEMBERS {
         let Some(value) = object.get(member) else {
             continue;
@@ -29,7 +30,7 @@ pub(crate) fn check_critical(
             let Value::String(name) = name else {
                 return Err(Rejection::BadCritical);
             };
-            if !required.contains(&name.as_str()) {
+            if seen.insert(name.as_str()) {
                 required.push(name);
             }
         }
