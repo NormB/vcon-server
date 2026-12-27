@@ -33,7 +33,26 @@ The catalogs are SQLCipher databases in WAL mode, so `-wal` and `-shm` files
 sit beside them while the server runs. Nothing in the directory is readable
 without the master key. Do not edit or move files by hand: start-up recovery
 treats an object file with no catalog row as a crash's leftover and removes
-it.
+it. Since 0.7.4 it runs after the start's checks, and leaves alone what an
+older copy may no longer name:
+
+- a start that is refused has removed nothing;
+- a tenant that the start refuses with
+  [`audit-rolled-back`](@/problems/audit-rolled-back.md) keeps every object,
+  so its newest catalog can be put back;
+- a tenant whose `catalog.sqlite` is missing or empty stops the start, with
+  `the catalog of tenant <id> is missing or empty`. There are two ways on. Put
+  back the newest copy of the file; or, if there is none, give up what the
+  tenant kept, held vCons too, with `vcon-server tenant remove <id> --force
+  --override-holds`. The other tenants are served again after either. Before
+  0.7.4 an empty catalog was made in its place, and every object of the tenant
+  was removed.
+
+An older `server.sqlite` is found only with
+[`audit.anchor.file`](@/docs/configuration.md) set. Without it, a start cannot
+tell a tenant made since from a create that a crash cut off, and removes its
+directory and its objects. Since 0.7.4 each start without it logs a warning that
+says so.
 
 Releases up to 0.6.4 wrote every object file in `objects/` itself. Such a
 file stays where it is, and is read, checked, backed up and removed there.
@@ -202,6 +221,10 @@ take them:
   credentials when `storage.s3` has no `access_key_id`
   ([security](@/docs/security.md#on-the-wire)). `export parquet` to an
   `s3://` target prints the same for `export.s3`;
+- since 0.7.4, a `WARN` line from `vcon_server::audit::server` at each start,
+  after `serving`, until `audit.anchor.file` is set: without it a start cannot
+  tell an older registry from the newest one
+  ([the data directory](#the-data-directory));
 - since 0.6.3, a `WARN` line from `vcon_server::holds` when a tenant's
   catalog was held for a second or longer (see
   [who holds a catalog](#who-holds-a-catalog));
@@ -247,8 +270,9 @@ held for a second or longer is logged when it is let go:
 No request waits for ever. One that has not got its tenant's catalog 30
 seconds after the server began to work on it is answered 503
 [`unavailable`](@/problems/unavailable.md) with `Retry-After: 10`, and
-nothing is stored; the client sends it again. The 30 seconds bound the wait
-for other work, not the disk: a disk that does not answer still holds the
+nothing is stored; the client sends it again. Since 0.7.4 an erasure of a party
+can wait so long twice, before it reads the vCon and before it writes it. The 30
+seconds bound the wait for other work, not the disk: a disk that does not answer still holds the
 request that writes to it. The server's own work over a whole tenant (the
 recovery and the purge of each sweep, and the look for counted audit records
 to close) reads 4,096 rows at a time and lets requests in between.
@@ -315,19 +339,57 @@ server locks, as measured:
   1 worker and at most 1 blocking thread);
 - 0.36 MiB for each tenant in the registry, since all are opened at start.
 
+To that, add what requests may take at most. These follow from the limits
+and were not measured:
+
+- `limits.body_memory`, the bodies held at once (since 0.7.4; before, nothing
+  bounded them). It counts both copies of a body that is stored, and each vCon
+  from before it is read;
+- one of the largest requests for each active tenant, which it gets also when
+  others hold all of `body_memory`: twice `limits.body`, and with `url_fetch`
+  one file of `url_fetch.max_bytes`. The keys of the operator count as one
+  tenant;
+- twice `limits.inflated` and 64 MiB for each CPU: that many vCons are read at
+  once, each inflated and then held as JSON. The 64 MiB are the
+  [fixed limit](@/docs/configuration.md#fixed-limits) on the memory of its
+  values, since 0.7.4; before, nothing bounded it.
+
 ```text
 LimitMEMLOCK >= 97 MiB + 1.1 MiB + (workers + blocking_threads + 2 + clients) x 2.2 MiB + tenants x 0.36 MiB
+                + body_memory + active tenants x largest request
+                + CPUs x (2 x inflated + 64 MiB)
 ```
 
 where `clients` is 10 for S3 storage, 10 for a PostgreSQL catalog, 20 for
 both and 0 for neither, plus 2 since 0.6.2 with the root key in a transit
 engine.
 
+An active tenant is one that sends or reads so much at one moment. Few do at
+the same time, and only all of them together are the true bound: 1,000 tenants
+at 32 MiB each are 31 GiB. Count those you expect.
+
+Three kinds of work can take more. A message to `POST /mcp` has its text in
+memory several times more while it is parsed, for as many messages at once as
+there are `limits.workers`; how many times was not measured. A search holds one
+vCon beside those the CPUs read, up to `search.max_vcon_bytes` twice and its
+values, for each search that runs. An erasure holds the vCon's values in a
+larger form, up to 1.6 times the 64 MiB, and in a vCon with `redacted_strings`
+twice more beside it. If the tenants of the server are not all trusted, you can
+also keep `LimitMEMLOCK=infinity` and bound the service with `MemoryMax=`, so
+that it cannot take the host with it.
+
 Add 25% for other hosts and other loads: the numbers were measured with a
 release build on a 14-CPU aarch64 host (see [scale](@/docs/scale.md#threads-and-locked-memory)).
-For example, with 16 workers, the default 128 blocking threads, 1,000
-tenants and the local storage and catalog, the sum is 779 MiB; with 25%
-added, set `LimitMEMLOCK=1G`.
+For example, with 14 CPUs and as many workers, the default 128 blocking
+threads, 1,000 tenants of which 8 are active, the local storage and catalog,
+and the default limits (`body_memory` 256 MiB, `body` 16 MiB, `inflated`
+64 MiB, no `url_fetch`):
+
+```text
+at rest    97 + 1.1 + (14 + 128 + 2 + 0) x 2.2 + 1,000 x 0.36   =   774.9 MiB
+requests   256 + 8 x 2 x 16 + 14 x (2 x 64 + 64)                = 3,200.0 MiB
+together   3,974.9 MiB, and with 25% added 4,968.6 MiB: LimitMEMLOCK=5G
+```
 
 The thread count is bounded: `limits.workers` (one for each CPU, at most 16)
 run the connections, and at most `limits.blocking_threads` (128) run the

@@ -259,7 +259,7 @@ mod on_a_server {
         let (s3, settings, _secret) = bucket_with_secret();
         let tenant = TenantId::generate();
         s3.tenant(tenant)
-            .put(VersionId::generate(), b"another server's object")
+            .put(VersionId::generate(), b"another server's object".to_vec())
             .expect("put");
         let refused = place_for(&settings, false, &home).expect_err("unclaimed objects");
         assert!(

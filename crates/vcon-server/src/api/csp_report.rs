@@ -152,7 +152,9 @@ async fn check(limits: &Limits, headers: &HeaderMap, body: Body) -> Result<(), P
         body: BODY_LIMIT.min(limits.body),
         ..*limits
     };
-    let body = read_body(body, headers, &limits).await?;
+    // Small, and as few as `limits.csp_reports`: they need no room of the
+    // bodies of requests with a key.
+    let body = read_body(body, headers, &limits, None).await?;
     if well_formed(kind, &body) {
         Ok(())
     } else {

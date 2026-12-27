@@ -13,7 +13,7 @@
 //! table stale starts one in the background, at most one at a time, and
 //! is served from the table it found.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -402,7 +402,8 @@ fn own_rate(rate: Option<Setting>, burst: Option<Setting>, default: Option<Rate>
 /// What a refresh did with the rows it read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refreshed {
-    /// They are the table now.
+    /// They are the table now, but for the tenants changed on this server
+    /// while they were read: the values held of those are newer.
     Replaced,
     /// They could not be read, and the table is kept; `first` is true when
     /// the refresh before succeeded, so a failure that goes on is logged
@@ -411,18 +412,15 @@ pub enum Refreshed {
         /// The first failure since a success.
         first: bool,
     },
-    /// A change on this server came after they were read, so they are
-    /// dropped and the next request reads them again.
-    Superseded,
 }
 
-/// The table as loaded: when, what, its change count and whether the last
-/// refresh failed.
+/// The table as loaded: when, what, the tenants changed here since the last
+/// refresh began, and whether the last refresh failed.
 #[derive(Debug)]
 struct Loaded {
     at: Instant,
     by: HashMap<TenantId, TenantLimits>,
-    changes: u64,
+    changed: HashSet<TenantId>,
     failing: bool,
 }
 
@@ -443,7 +441,7 @@ impl Table {
             loaded: RwLock::new(Loaded {
                 at: now,
                 by,
-                changes: 0,
+                changed: HashSet::new(),
                 failing: false,
             }),
             refreshing: AtomicBool::new(false),
@@ -458,17 +456,24 @@ impl Table {
         let loaded = self.loaded.read().unwrap_or_else(PoisonError::into_inner);
         let limits = loaded.by.get(&tenant).copied().unwrap_or_default();
         let stale = now.saturating_duration_since(loaded.at) >= STALE;
-        let changes = loaded.changes;
         drop(loaded);
         let refresh = (stale
             && self
                 .refreshing
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok())
-        .then(|| Refresh {
-            table: Arc::clone(self),
-            changes,
-            done: false,
+        .then(|| {
+            // A change is stored before it is put here, so the rows this
+            // refresh is about to read hold every one put until now.
+            self.loaded
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .changed
+                .clear();
+            Refresh {
+                table: Arc::clone(self),
+                done: false,
+            }
         });
         (limits, refresh)
     }
@@ -492,7 +497,7 @@ impl Table {
         } else {
             loaded.by.insert(tenant, limits);
         }
-        loaded.changes += 1;
+        loaded.changed.insert(tenant);
     }
 
     /// Puts whether `tenant` requires consent in force on this server at
@@ -540,14 +545,16 @@ impl Table {
         } else {
             loaded.by.insert(tenant, limits);
         }
-        loaded.changes += 1;
+        // Also for a value it had here already: the row a refresh is
+        // reading may be another server's, which this change replaced.
+        loaded.changed.insert(tenant);
     }
 
     /// Drops a removed tenant's values.
     pub fn remove(&self, tenant: TenantId) {
         let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
         loaded.by.remove(&tenant);
-        loaded.changes += 1;
+        loaded.changed.insert(tenant);
     }
 
     /// Makes the table [`STALE`], as if loaded that long ago.
@@ -570,14 +577,15 @@ impl Table {
 #[derive(Debug)]
 pub struct Refresh {
     table: Arc<Table>,
-    changes: u64,
     done: bool,
 }
 
 impl Refresh {
     /// Ends the refresh with the rows it read at `now`, or the failure to
     /// read them. A failure keeps the table and counts as a load, so the
-    /// next refresh starts after [`STALE`].
+    /// next refresh starts after [`STALE`]. A tenant changed on this server
+    /// meanwhile keeps the values held of it, and every other tenant gets
+    /// its rows: one tenant's changes hold up no other's.
     pub fn finish(
         mut self,
         loaded: Result<HashMap<TenantId, TenantLimits>, ()>,
@@ -590,21 +598,24 @@ impl Refresh {
                 .loaded
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
-            if table.changes != self.changes {
-                Refreshed::Superseded
-            } else {
-                table.at = now;
-                match loaded {
-                    Ok(by) => {
-                        table.by = by;
-                        table.failing = false;
-                        Refreshed::Replaced
+            table.at = now;
+            let changed = std::mem::take(&mut table.changed);
+            match loaded {
+                Ok(mut by) => {
+                    for tenant in changed {
+                        match table.by.get(&tenant) {
+                            Some(held) => by.insert(tenant, *held),
+                            None => by.remove(&tenant),
+                        };
                     }
-                    Err(()) => {
-                        let first = !table.failing;
-                        table.failing = true;
-                        Refreshed::Kept { first }
-                    }
+                    table.by = by;
+                    table.failing = false;
+                    Refreshed::Replaced
+                }
+                Err(()) => {
+                    let first = !table.failing;
+                    table.failing = true;
+                    Refreshed::Kept { first }
                 }
             }
         };

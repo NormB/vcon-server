@@ -27,8 +27,8 @@ use crate::Form;
 use crate::form::form_of;
 use crate::gzip::inflate;
 use crate::identity::{parse_uuid_text, unsigned_identity};
-use crate::json::parse_object;
-use crate::read::{Limits, MAX_SIGNED_LAYERS};
+use crate::json::{Budget, parse_within};
+use crate::read::{Limits, MAX_RECIPIENTS, MAX_SIGNATURES, MAX_SIGNED_LAYERS};
 
 /// The first two bytes of every gzip member (RFC 1952, section 2.3.1).
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
@@ -267,7 +267,9 @@ pub trait ContentEncrypter {
 ///
 /// # Errors
 ///
-/// [`WriteError::NoSigner`] if `signers` is empty, [`WriteError::BadChain`]
+/// [`WriteError::NoSigner`] if `signers` is empty,
+/// [`WriteError::TooManySigners`] if a reader would refuse so many
+/// signatures ([`crate::read::MAX_SIGNATURES`]), [`WriteError::BadChain`]
 /// if a signer's chain is empty or not https, [`WriteError::AlgNone`] if a
 /// signer's `alg` is `none`, [`WriteError::Crypto`] if a signer fails, and
 /// the errors of [`Vcon::to_json`].
@@ -390,8 +392,10 @@ pub fn sign_again(
 /// # Errors
 ///
 /// [`WriteError::NotSigned`] if `signed` is not a signed vCon read under
-/// `limits`, [`WriteError::NoRecipient`] if `recipients` is empty, and
-/// [`WriteError::Crypto`] if an encrypter fails.
+/// `limits`, [`WriteError::NoRecipient`] if `recipients` is empty,
+/// [`WriteError::TooManyRecipients`] if a reader would refuse so many
+/// ([`crate::read::MAX_RECIPIENTS`]), and [`WriteError::Crypto`] if an
+/// encrypter fails.
 ///
 /// # Examples
 ///
@@ -462,6 +466,9 @@ pub fn encrypt(
     if recipients.is_empty() {
         return Err(WriteError::NoRecipient);
     }
+    if recipients.len() > MAX_RECIPIENTS {
+        return Err(WriteError::TooManyRecipients(recipients.len()));
+    }
     let plaintext = packed(signed.to_vec(), compression);
     let cek = content.new_key().map_err(WriteError::Crypto)?;
     // No protected header: the additional authenticated data is
@@ -523,11 +530,14 @@ fn packed(bytes: Vec<u8>, compression: Compression) -> Packed {
     }
 }
 
-/// At least one signer, each with an algorithm other than `none` and a
-/// usable chain, before anything is signed.
+/// At least one signer and no more than a reader takes, each with an
+/// algorithm other than `none` and a usable chain, before anything is signed.
 fn check_signers(signers: &[&dyn Signer]) -> Result<(), WriteError> {
     if signers.is_empty() {
         return Err(WriteError::NoSigner);
+    }
+    if signers.len() > MAX_SIGNATURES {
+        return Err(WriteError::TooManySigners(signers.len()));
     }
     for signer in signers {
         // core-05 6.2.2 forbids the value "none". Any other case of it is
@@ -600,7 +610,7 @@ struct Inner {
 /// check `critical`: signing or encrypting does not process the vCon.
 fn read_signed(signed: &[u8], limits: Limits) -> Result<Inner, WriteError> {
     let not_signed = |_| WriteError::NotSigned;
-    let mut budget = limits.inflated;
+    let mut budget = Budget::of(&limits);
     let mut object = open(signed, &mut budget).map_err(not_signed)?;
     if form_of(&object).map_err(not_signed)? != Form::Signed {
         return Err(WriteError::NotSigned);
@@ -637,13 +647,13 @@ fn read_signed(signed: &[u8], limits: Limits) -> Result<Inner, WriteError> {
 }
 
 /// One JSON object, inflated first if it is gzip, counting the inflated
-/// bytes against `budget`.
-fn open(bytes: &[u8], budget: &mut u64) -> Result<Map<String, Value>, crate::read::Rejection> {
-    let (inner, was_gzip) = inflate(bytes, None, *budget)?;
+/// bytes and the memory of its values against `budget`.
+fn open(bytes: &[u8], budget: &mut Budget) -> Result<Map<String, Value>, crate::read::Rejection> {
+    let (inner, was_gzip) = inflate(bytes, None, budget.inflated)?;
     if was_gzip {
-        *budget = budget.saturating_sub(inner.len() as u64);
+        budget.inflated = budget.inflated.saturating_sub(inner.len() as u64);
     }
-    parse_object(&inner)
+    parse_within(&inner, &mut budget.values)
 }
 
 /// The `uuid` of each signature's header that has one.

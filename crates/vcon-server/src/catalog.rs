@@ -9,6 +9,7 @@ use std::time::Duration;
 use rusqlite::{Connection, ErrorCode};
 
 use crate::envelope::Key;
+use crate::ids::TenantId;
 
 /// The schema version this build makes and reads. Version 2 added the
 /// time each uuid was first stored to a tenant catalog's vcon table;
@@ -346,6 +347,10 @@ impl Cached for Connection {
 pub enum CatalogError {
     /// The key is not the one the catalog was made with.
     WrongKey,
+    /// The file of the tenant's catalog, which was made, is not there, or
+    /// is empty: a restore that stopped part way, or a file that was
+    /// removed.
+    Missing(TenantId),
     /// The catalog's schema version is not one this build knows.
     UnknownSchema(i64),
     /// SQLite failed.
@@ -389,6 +394,13 @@ impl std::fmt::Display for CatalogError {
             CatalogError::WrongKey => {
                 f.write_str("the key is not the one the catalog was made with")
             }
+            // Both ways on, in the 200 characters that a start shows
+            // (`tenants::CAUSE_LIMIT`).
+            CatalogError::Missing(tenant) => write!(
+                f,
+                "the catalog of tenant {tenant} is missing or empty: put back its newest copy, \
+                 or give up its vCons with tenant remove {tenant} --force --override-holds"
+            ),
             CatalogError::UnknownSchema(version) => {
                 write!(f, "schema version {version} is not one this build knows")
             }
@@ -423,6 +435,7 @@ impl std::error::Error for CatalogError {
             CatalogError::Sqlite(e) => Some(e),
             CatalogError::Io(e) | CatalogError::Access { error: e, .. } => Some(e),
             CatalogError::WrongKey
+            | CatalogError::Missing(_)
             | CatalogError::UnknownSchema(_)
             | CatalogError::Unversioned { .. }
             | CatalogError::Older { .. } => None,

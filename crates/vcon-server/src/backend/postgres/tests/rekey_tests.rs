@@ -1205,6 +1205,27 @@ mod on_a_server {
     }
 
     #[test]
+    fn a_registry_opened_before_a_rotation_writes_nothing_after_it() {
+        let w = world();
+        fill(&w);
+        let stale = open(&w, &w.old).expect("the registry opens");
+        assert_eq!(rotate(&w), Ok(()), "the rotation is made beside it");
+        let before = state(&w.db);
+        let mut tx = stale.immediate().expect("nothing is sent yet");
+        assert_eq!(
+            tx.put_setting(tenant_id(1), "retention.days", "under-the-old-key"),
+            Err(TenantError::Io),
+            "a value sealed under the old key would open for no one"
+        );
+        drop(tx);
+        assert_eq!(
+            changed(&before, &state(&w.db)),
+            Vec::<&str>::new(),
+            "no row is written"
+        );
+    }
+
+    #[test]
     fn an_open_registry_is_not_rotated_with_a_batch_of_no_row() {
         let w = world();
         fill(&w);

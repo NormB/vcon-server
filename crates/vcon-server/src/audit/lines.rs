@@ -133,7 +133,8 @@ pub fn parse_line(number: usize, text: &str) -> Result<Line, LineError> {
 /// need them.
 pub fn checkpoint(number: usize, text: &str) -> Result<Signed, LineError> {
     let wrong = |what| LineError { line: number, what };
-    let value: Value = serde_json::from_str(text).map_err(|_| wrong(Wrong::NotAnObject))?;
+    let value: Value =
+        crate::small_json::read(text.as_bytes()).ok_or_else(|| wrong(Wrong::NotAnObject))?;
     let object = value.as_object().ok_or(wrong(Wrong::NotAnObject))?;
     let bytes = |name: &'static str| {
         object
@@ -154,7 +155,8 @@ pub fn checkpoint(number: usize, text: &str) -> Result<Signed, LineError> {
 /// public part.
 pub fn key(number: usize, text: &str) -> Result<Key, LineError> {
     let wrong = |what| LineError { line: number, what };
-    let value: Value = serde_json::from_str(text).map_err(|_| wrong(Wrong::NotAnObject))?;
+    let value: Value =
+        crate::small_json::read(text.as_bytes()).ok_or_else(|| wrong(Wrong::NotAnObject))?;
     let object = value.as_object().ok_or(wrong(Wrong::NotAnObject))?;
     let sized = |name: &'static str| {
         object
@@ -176,7 +178,7 @@ pub fn key(number: usize, text: &str) -> Result<Key, LineError> {
 
 /// One line read.
 fn one(text: &str) -> Result<Line, Wrong> {
-    let value: Value = serde_json::from_str(text).map_err(|_| Wrong::NotAnObject)?;
+    let value: Value = crate::small_json::read(text.as_bytes()).ok_or(Wrong::NotAnObject)?;
     let object = value.as_object().ok_or(Wrong::NotAnObject)?;
     let member = |name: &'static str| object.get(name).ok_or(Wrong::Member(name));
     let text = |name: &'static str| {

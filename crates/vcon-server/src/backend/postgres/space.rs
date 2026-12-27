@@ -29,7 +29,7 @@ use crate::backend::{TenantSpace, Under};
 use crate::clock::Clock;
 use crate::envelope::{self, Key};
 use crate::fs::Fs;
-use crate::ids::TenantId;
+use crate::ids::{KeyId, TenantId};
 use crate::store::pending::Writers;
 use crate::store::{OpenError, Store, StoreError};
 use crate::tenants::TenantError;
@@ -81,15 +81,16 @@ impl TenantSpace for PgTenantSpace {
         }
         // A new tenant's catalog has no row yet, so no other server writes
         // to it.
-        drop(self.open(id, key, Some(Writers::None), clock)?);
+        self.open_unrecovered(id, key, Some(Writers::None), clock)?
+            .recover(Writers::None)?;
         Ok(())
     }
 
-    fn open(
+    fn open_unrecovered(
         &self,
         id: TenantId,
         key: Key,
-        recover: Option<Writers>,
+        _recovery: Option<Writers>,
         clock: Arc<dyn Clock>,
     ) -> Result<Store, OpenError> {
         let catalog_key = envelope::catalog_key(&key).map_err(|_| StoreError::Io)?;
@@ -103,7 +104,7 @@ impl TenantSpace for PgTenantSpace {
             Some(Arc::new(self.s3.packs(id))),
             self.fs.clone(),
             clock,
-            recover,
+            None,
         )
     }
 
@@ -133,8 +134,14 @@ impl TenantSpace for PgTenantSpace {
     }
 
     /// One transaction: see the module's last point.
-    fn reseal(&self, id: TenantId, old: &Key, new: &Key) -> Result<(), TenantError> {
-        PgCatalog::reseal(&self.database, id, old, new, RESEAL_BATCH).map_err(tenant_io)
+    fn reseal(
+        &self,
+        id: TenantId,
+        old: &Key,
+        new: &Key,
+        wrapped: KeyId,
+    ) -> Result<(), TenantError> {
+        PgCatalog::reseal(&self.database, id, old, new, wrapped, RESEAL_BATCH).map_err(tenant_io)
     }
 }
 

@@ -144,6 +144,14 @@ impl Tenants {
             status,
         };
 
+        // An older copy of the catalog names older data keys: its rotation
+        // would leave the newest copy, put back later, under a key that is
+        // gone. Refused before a key is pending, which would stop a start.
+        if self.is_rolled_back(id)? {
+            self.record_alone(&entry(503))?;
+            return Err(TenantError::RolledBack);
+        }
+
         // 1. The new key, committed as pending before anything uses it, so a
         // stopped run's data keys are never wrapped under a key that is lost.
         let (old, new) = {
@@ -224,9 +232,11 @@ impl Tenants {
         if self.space.catalog_under(id, &old_catalog, &new_catalog)? == Under::New {
             return Ok(());
         }
+        // Without recovery: a rotation needs none, and the catalog may be
+        // one put back from an older copy.
         let store = self
             .space
-            .open(id, old, Some(Writers::None), self.clock.clone())
+            .open_unrecovered(id, old, Some(Writers::None), self.clock.clone())
             .map_err(io)?;
         loop {
             let done = store.rewrap(new, batch).map_err(|e| match e {
@@ -240,7 +250,8 @@ impl Tenants {
         }
         drop(store);
         self.stop_after(RekeyStep::Rewrapped)?;
-        self.space.reseal(id, &old_catalog, &new_catalog)?;
+        self.space
+            .reseal(id, &old_catalog, &new_catalog, new.id())?;
         self.stop_after(RekeyStep::Reencrypted)
     }
 

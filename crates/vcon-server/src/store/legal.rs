@@ -7,7 +7,7 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Caller, Store, StoreError, Stored, Tx, commit, version_row};
+use super::{ANY_ROOM, Caller, Room, Store, StoreError, Stored, Tx, commit, version_row};
 use crate::audit::{Action, Actor, Entry};
 use crate::clock::from_nanos;
 use crate::ids::VersionId;
@@ -58,6 +58,7 @@ fn status<T>(answer: &Result<T, StoreError>, ok: u16) -> u16 {
         Err(StoreError::Gone) => 410,
         Err(StoreError::NotFound) => 404,
         Err(StoreError::NotDeleted) => 409,
+        Err(StoreError::NoRoom) => 503,
         Err(_) => 500,
     }
 }
@@ -80,7 +81,7 @@ impl Store {
         uuid: Uuid,
         version: Option<VersionId>,
     ) -> Result<Legal, StoreError> {
-        self.legal_read_as(who, uuid, version, Action::LegalRead)
+        self.legal_read_as(who, uuid, version, Action::LegalRead, ANY_ROOM)
     }
 
     /// Reads as [`Store::legal_get`] does, for a caller about to show
@@ -93,7 +94,7 @@ impl Store {
         version: Option<VersionId>,
         part: Part,
     ) -> Result<Legal, StoreError> {
-        self.legal_read_as(who, uuid, version, Action::LegalReveal(part))
+        self.legal_read_as(who, uuid, version, Action::LegalReveal(part), ANY_ROOM)
     }
 
     /// Reads as [`Store::legal_get`] does, for a caller about to show the
@@ -105,21 +106,22 @@ impl Store {
         uuid: Uuid,
         version: Option<VersionId>,
     ) -> Result<Legal, StoreError> {
-        self.legal_read_as(who, uuid, version, Action::LegalReadMasked)
+        self.legal_read_as(who, uuid, version, Action::LegalReadMasked, ANY_ROOM)
     }
 
-    /// The read behind `legal_get`, `legal_reveal` and
-    /// `legal_read_masked`: the answer is
-    /// recorded as `action`.
-    fn legal_read_as(
+    /// The read behind `legal_get`, `legal_reveal` and `legal_read_masked`:
+    /// the answer is recorded as `action`. A version that is there and has
+    /// no `room` is NoRoom, and its object is not read.
+    pub(crate) fn legal_read_as(
         &self,
         who: &Caller,
         uuid: Uuid,
         version: Option<VersionId>,
         action: Action,
+        room: Room<'_>,
     ) -> Result<Legal, StoreError> {
         let mut tx = self.catalog.immediate()?;
-        let answer = self.legal_read(&mut tx, uuid, version);
+        let answer = self.legal_read(&mut tx, uuid, version, room);
         let entry = Entry {
             actor: Actor::Key(who.key),
             action,
@@ -137,6 +139,7 @@ impl Store {
         tx: &mut Tx,
         uuid: Uuid,
         asked: Option<VersionId>,
+        room: Room<'_>,
     ) -> Result<Legal, StoreError> {
         let (current, deleted) = match standing(tx, uuid)? {
             Standing::Purged => return Err(StoreError::Gone),
@@ -151,6 +154,9 @@ impl Store {
             (None, None) => latest(tx, uuid)?,
         };
         let row = version_row(tx, version)?;
+        if !room(row.size) {
+            return Err(StoreError::NoRoom);
+        }
         let body = self.open_version(uuid, version, &row)?;
         Ok(Legal {
             stored: Stored {
@@ -414,6 +420,28 @@ mod legal_tests {
             Err(StoreError::NotFound)
         );
         assert_eq!(last(&f, "legal_read")["status"], 404);
+    }
+
+    /// As for a read of the tenant's: the object here is gone, which a read
+    /// that touched it would answer as damage.
+    #[test]
+    fn a_legal_read_with_no_room_touches_no_object_and_is_recorded_as_unavailable() {
+        let f = fixture();
+        let (version, _) = stored(&f, UUID, "first");
+        f.fs.remove(&f.store.object_file(version)).expect("remove");
+        let read = |uuid| {
+            f.store
+                .legal_read_as(&f.caller, uuid, None, Action::LegalRead, &|_| false)
+                .map(drop)
+        };
+
+        assert_eq!(read(uuid()), Err(StoreError::NoRoom), "it is there");
+        assert_eq!(last(&f, "legal_read")["status"], 503, "the record");
+        assert_eq!(
+            read(OTHER.parse().expect("uuid")),
+            Err(StoreError::NotFound),
+            "one never stored is not found, room or not"
+        );
     }
 
     #[test]

@@ -173,9 +173,14 @@ pub fn signed_agrees(
                 Ok(signed)
             }
         },
-        // BadJwe is given by an encrypted body only, which is no payload.
+        // BadJwe and TooManyRecipients are given by an encrypted body only,
+        // which is no payload.
         Err(
-            Rejection::NotJson | Rejection::NoForm | Rejection::AmbiguousForm | Rejection::BadJwe,
+            Rejection::NotJson
+            | Rejection::NoForm
+            | Rejection::AmbiguousForm
+            | Rejection::BadJwe
+            | Rejection::TooManyRecipients(_),
         ) => Err(Rejection::BadPayload),
         // An encrypted payload is refused before its uuid is read, so a
         // body refused for its uuid may be refused otherwise when signed.

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
+use vcon::read::{MAX_JSON_MEMORY, json_memory};
 
 use crate::consent::Asked;
 use crate::ids::{KeyId, TenantId};
@@ -393,9 +394,9 @@ fn bodies(items: &[Value], matcher: &Sought<'_>) -> u32 {
         let encoding = item.get("encoding").and_then(Value::as_str);
         match item.get("body") {
             Some(Value::String(text)) => match encoding {
-                Some("json") => match serde_json::from_str::<Value>(text) {
-                    Ok(inner) => matched += strings(&inner, matcher),
-                    Err(_) => matched += matcher.hit(text),
+                Some("json") => match crate::masked::json(text) {
+                    Some(inner) => matched += strings(&inner, matcher),
+                    None => matched += matcher.hit(text),
                 },
                 Some("base64url") => {
                     let mediatype = item.get("mediatype").and_then(Value::as_str);
@@ -467,6 +468,7 @@ pub fn examine(body: &[u8], gzip: bool, form: vcon::Form, limit: u64, query: &Qu
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     match crate::masked::readable(text) {
         Some(vcon) => Examined::Read(counted(&vcon, query)),
+        None if json_memory(text.as_bytes(), MAX_JSON_MEMORY).is_none() => Examined::TooLarge,
         None => Examined::NotJson,
     }
 }

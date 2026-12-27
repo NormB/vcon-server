@@ -31,6 +31,84 @@ PostgreSQL 18, upgrades them to the next release, and starts the
 release again on the upgraded data. Each section below states that
 downgrade as the job measured it.
 
+## From 0.7.3 to 0.7.4
+
+The upgrade is the binary alone: the catalogs stay at schema version 18, a
+PostgreSQL database at schema version 23, and no format version changes.
+Copy the data directory first, as in
+[copy the data directory](#copy-the-data-directory), stop the server,
+install 0.7.4 and start it. Your certificate and your configuration stay.
+
+A downgrade is possible: install 0.7.3 again and start it on the same
+data directory. Take out of the configuration what 0.7.3 does not know:
+`limits.body_memory`. The `next` of a list that ended early under consent is
+sealed, and 0.7.3 takes it for the end of the list: begin such a list again.
+
+Look at this before you upgrade:
+
+- **Finish a key rotation that 0.7.3 began.** `vcon-server check`, with the server
+  stopped, prints `"rotation_stopped": true` for a tenant whose `rekey tenant`
+  stopped part way: run it again with 0.7.3, until it ends. 0.7.4 counts the
+  versions still under the old key before it drops that key, but not for a tenant
+  whose catalog 0.7.3 has moved to the new key already.
+- **With the catalogs in PostgreSQL, upgrade every server** that shares the
+  database. A server of 0.7.3 does not make the new checks: it can still store a
+  vCon under a key that a rotation replaced, or into a tenant that is being
+  removed.
+- **If you set `LimitMEMLOCK` to a number,** work it out again. To the sum of
+  0.7.3 add `limits.body_memory`; for each tenant that is active at one moment
+  twice `limits.body` and, if you set `url_fetch.hosts`, `url_fetch.max_bytes`;
+  and for each CPU twice `limits.inflated` and 64 MiB. For the host of the
+  example it is now `5G`
+  ([locked memory](@/docs/operations.md#locked-memory) has the formula and the
+  numbers). With `infinity` there is nothing to do.
+- **A client that sends many large vCons at once** can get 503
+  [`unavailable`](@/problems/unavailable.md) with `Retry-After`: it waits that
+  long and sends again. So can one that reads many: a read with no room is in the
+  audit log with 503. Unless you set it, `limits.body_memory` is 256 MiB, or room
+  for four of the largest requests when that is more: 384 MiB with
+  `url_fetch.hosts` and the other defaults. The largest request is twice
+  `limits.body`, and one fetched file.
+- **A vCon with a million small JSON values or more** is refused as
+  [`too-large`](@/problems/too-large.md): its values may take 64 MiB of memory
+  ([fixed limits](@/docs/configuration.md#fixed-limits)). A vCon that is stored
+  already stays.
+- **A page of a list under consent can end early sooner.** It looks at 50,000
+  vCons, with a consent record or without. Go on while `next` is not `null`.
+- **A `next` that 0.7.3 gave** still works. With the catalogs in PostgreSQL, one
+  of a list under consent that ended early can give some vCons of that one
+  moment again. None is left out.
+- **A client that stops reading its answer** loses the connection after
+  `limits.timeouts.idle` seconds, 120 unless you set it, also over HTTP/2.
+- **A tenant whose `catalog.sqlite` is missing or empty stops the start.** The
+  message names the tenant. Put back the newest copy of the file, or remove the
+  tenant (see [the data directory](@/docs/operations.md#the-data-directory)).
+- **Without `audit.anchor.file` each start logs a warning.** Set it to a file on
+  another disk, and an older registry is told from the newest one.
+- **`rekey tenant` is refused for a tenant whose catalog was put back from an
+  older copy.** Put back the newest copy first.
+
+What is different in 0.7.4:
+
+- **Security:** update for this alone. A client with a key could hold the
+  server's memory with many bodies at once, and one without a key its
+  connections, with answers it did not read. A start on a data directory with an older copy in it could
+  remove sealed vCons that a newer copy names. With the catalogs in PostgreSQL,
+  a rotation or a removal beside another server could lose a vCon. The
+  [changelog](https://github.com/NormB/vcon-server/blob/main/CHANGELOG.md) has
+  each of them.
+- **A refusal for a number says it.** With more than 16 signatures, 64
+  recipients or 16 `crit` names, `detail` gives how many there are and how many
+  are taken.
+- **`vcon-client verify` compares a vCon that is past those limits,** which the
+  server stored before 0.7.3.
+- **`audit erasures-missing` reads the exported log once,** and no longer again
+  for each erasure in it.
+- **`libvcon` is 0.1.1.** Releases 0.7.0 to 0.7.3 all carried 0.1.0, so that
+  number does not show whether a copy has the security repair of 0.7.3. If you
+  have 0.1.0, [install 0.1.1](@/docs/libvcon.md#install-it) and restart the
+  programs that use it. They need not be compiled again.
+
 ## From 0.7.2 to 0.7.3
 
 The upgrade is the binary alone: the catalogs stay at schema version 18, a
@@ -61,7 +139,8 @@ Look at this before you upgrade:
   [fixed limits](@/docs/configuration.md#fixed-limits)). For such a vCon
   `vcon-client verify` of 0.7.3 answers `not-a-vcon`, and `vcon-server recheck`
   reports it under `breaks` and exits non-zero; neither changes it. To compare
-  its bytes, get it with `curl` and compare the files.
+  its bytes, get it with `curl` and compare the files, or use the
+  `vcon-client` of 0.7.4, which compares it.
 
 What is different in 0.7.3:
 
@@ -1783,7 +1862,7 @@ but do not install it yet. The commands use their own variable names, so
 they do not change the ones from install:
 
 ```sh
-NEW_VERSION=0.7.3
+NEW_VERSION=0.7.4
 NEW_ARCHIVE=vcon-server-$NEW_VERSION-$(uname -m)-unknown-linux-gnu.tar.gz
 curl -fsSLO https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/$NEW_ARCHIVE
 curl -fsSL -o SHA256SUMS-$NEW_VERSION.txt https://github.com/NormB/vcon-server/releases/download/v$NEW_VERSION/SHA256SUMS.txt

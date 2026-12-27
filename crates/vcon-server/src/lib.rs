@@ -77,6 +77,8 @@ pub(crate) mod holds;
 pub mod ids;
 #[cfg(feature = "fleet")]
 pub mod inventory;
+#[cfg(test)]
+mod json_memory_tests;
 pub mod key_wrap;
 pub mod limits;
 #[allow(
@@ -111,6 +113,7 @@ pub mod serve;
 pub mod session;
 pub mod settings;
 pub mod signature;
+pub(crate) mod small_json;
 pub mod stderr;
 #[expect(
     missing_docs,

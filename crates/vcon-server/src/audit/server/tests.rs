@@ -7,7 +7,7 @@
 use super::{
     COVERED_LEN, Covered, LogKey, ServerPayload, Standing, StoredServer, anchor_n, anchor_standing,
     checkpoint_line, covered_bytes, covered_from, covers_the_same, inclusion_proof, key_line, make,
-    standing, verify_inclusion,
+    standing, unset_notice, verify_inclusion,
 };
 use crate::audit::chain::{self, Frontier, Hash, Log, sha256};
 use crate::audit::checkpoint::{PayloadError, SignatureScheme, Signer, verify_signature};
@@ -31,6 +31,20 @@ fn covered(log: LogKey, n: u64, byte: u8) -> Covered {
 
 fn signer() -> Signer {
     Signer::from_seed(SignatureScheme::Ed25519, &[0x51; 32])
+}
+
+#[test]
+fn a_start_says_that_no_anchor_file_is_set_and_nothing_with_one() {
+    let file = std::path::Path::new("/mnt/anchor/vcon-server.log");
+    assert_eq!(unset_notice(Some(file)), None, "it is set");
+    let text = unset_notice(None).expect("a notice");
+    for words in [
+        "audit.anchor.file is not set",
+        "removes the tenants made since",
+        "outside data_dir",
+    ] {
+        assert!(text.contains(words), "{words:?} in {text}");
+    }
 }
 
 fn three() -> Vec<Covered> {

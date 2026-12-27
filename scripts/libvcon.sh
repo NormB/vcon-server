@@ -26,6 +26,8 @@
 #                                       AddressSanitizer, leaks included
 #   scripts/libvcon.sh abi              compare the ABI with the newest
 #                                       release that has the library
+#   scripts/libvcon.sh version          fail when the library changed since that
+#                                       release and its version did not
 #   scripts/libvcon.sh cost DEST        what one call costs
 #   scripts/libvcon.sh archive TARGET OUT   the release archive
 #   scripts/libvcon.sh deb ARCHIVE OUT  the Debian packages of an archive
@@ -49,8 +51,23 @@ warnings=(-O1 -g -Wall -Wextra -Werror)
 die() { echo "libvcon.sh: $*" >&2; exit 1; }
 rules() { python3 -I "$root/scripts/libvcon_rules.py" "$@"; }
 
-version() {
-  sed -n 's/^version = "\(.*\)"$/\1/p' "$crate/Cargo.toml" | head -1
+# The version a Cargo.toml on standard input gives.
+number() { sed -n 's/^version = "\(.*\)"$/\1/p' | head -1; }
+
+version() { number < "$crate/Cargo.toml"; }
+
+# The tag of the newest release that has the library, of those this commit
+# comes after: a branch that keeps an older line is held to its own.
+last_release() {
+  local tag
+  for tag in $(git -C "$root" tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname); do
+    case "$tag" in *-*) continue ;; esac
+    if git -C "$root" cat-file -e "$tag:crates/vcon-capi/Cargo.toml" 2>/dev/null; then
+      echo "$tag"
+      return
+    fi
+  done
+  die "no tag of a release that has libvcon is here; run git fetch --tags (in a fork, from NormB/vcon-server)"
 }
 
 # The pinned asset of tool $1 for this CPU: ver, sha, url and file. The
@@ -288,18 +305,8 @@ PLANTS
 cmd_abi() {
   need cargo-c
   abi_plants
-  local tag last="" old="$work/abi/old"
-  for tag in $(git -C "$root" tag --list 'v[0-9]*' --sort=-v:refname); do
-    case "$tag" in *-*) continue ;; esac
-    if git -C "$root" cat-file -e "$tag:crates/vcon-capi/Cargo.toml" 2>/dev/null; then
-      last="$tag"
-      break
-    fi
-  done
-  if [ -z "$last" ]; then
-    echo "abi: no release has libvcon yet, so there is nothing to compare with"
-    return
-  fi
+  local last old="$work/abi/old"
+  last="$(last_release)"
   rm -rf "$work/abi/tree" "$old" "$work/abi/new"
   mkdir -p "$work/abi/tree" "$old" "$work/abi/new"
   git -C "$root" archive "$last" | tar x -C "$work/abi/tree"
@@ -307,6 +314,14 @@ cmd_abi() {
   with_types "$root" "$work/abi/new"
   echo "== the ABI of $last and of this tree"
   abi_verdict "$old/usr/local/lib/libvcon.so" "$work/abi/new/usr/local/lib/libvcon.so"
+}
+
+cmd_version() {
+  local last old
+  last="$(last_release)"
+  old="$(git -C "$root" show "$last:crates/vcon-capi/Cargo.toml" | number)"
+  git -C "$root" diff --name-only --no-renames "$last" -- crates/vcon crates/vcon-capi \
+    | rules version "$last" "$old" "$(version)"
 }
 
 cmd_cost() {
@@ -407,7 +422,7 @@ usage() { sed -n 's/^#   \(scripts\/libvcon.sh .*\)/\1/p' "$0" >&2; exit 2; }
 command="${1:-}"
 shift || true
 case "$command:$#" in
-  pin:1 | tools:[01] | header:[01] | install:1 | test:1 | system:0 | panic:0 | asan:0 | abi:0 | cost:1 | archive:2 | deb:2)
+  pin:1 | tools:[01] | header:[01] | install:1 | test:1 | system:0 | panic:0 | asan:0 | abi:0 | version:0 | cost:1 | archive:2 | deb:2)
     "cmd_$command" "$@" ;;
   *) usage ;;
 esac

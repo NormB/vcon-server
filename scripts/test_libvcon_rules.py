@@ -7,8 +7,12 @@ Run with: python3 -I scripts/test_libvcon_rules.py
 """
 
 import importlib.util
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 # Loading a script by path would otherwise leave a __pycache__ beside it.
@@ -126,6 +130,94 @@ class Abi(unittest.TestCase):
         for status in (1, 2, 3, 5):
             self.assertTrue(rules.abi(status, "a.so.0.1", "a.so.0.2", ""), status)
         self.assertTrue(rules.abi(0, "", "", ""), "no soname")
+
+
+class Version(unittest.TestCase):
+    def test_a_changed_library_needs_a_higher_version(self):
+        for path in ("crates/vcon/src/read.rs", "crates/vcon/src/rules/checks.rs", "crates/vcon/Cargo.toml",
+                     "crates/vcon-capi/src/lib.rs", "crates/vcon-capi/assets/vcon.h"):
+            found = rules.version("v0.7.3", "0.1.0", "0.1.0", f"{path}\n")
+            self.assertEqual(len(found), 1, path)
+            self.assertIn(path, found[0], "the message names the file")
+            for raised in ("0.1.1", "0.2.0", "1.0.0"):
+                self.assertEqual(rules.version("v0.7.3", "0.1.0", raised, f"{path}\n"), [], f"{path}, {raised}")
+
+    def test_what_is_not_in_the_library_needs_none(self):
+        aside = ["crates/vcon/README.md", "crates/vcon/tests/bounded_work.rs", "crates/vcon/src/verify/tests.rs",
+                 "crates/vcon/src/verify/tests/rfc9964.rs", "crates/vcon/src/ietf_examples.rs", "crates/vcon/src/proofs.rs",
+                 "crates/vcon-capi/src/tests.rs", "crates/vcon-capi/src/planted.rs", "crates/vcon-capi/tests/c/all.c"]
+        self.assertEqual(rules.version("v0.7.3", "0.1.0", "0.1.0", "\n".join(aside)), [])
+        self.assertEqual(rules.version("v0.7.3", "0.1.0", "0.1.0", ""), [], "nothing changed")
+
+    def test_versions_are_compared_as_numbers(self):
+        self.assertEqual(rules.version("v0.9.0", "0.1.9", "0.1.10", "crates/vcon/src/read.rs\n"), [])
+        self.assertTrue(rules.version("v0.9.0", "0.1.10", "0.1.9", ""), "a version never falls")
+
+    def test_a_version_that_was_not_found_is_no_pass(self):
+        self.assertTrue(rules.version("v0.7.3", "", "0.1.1", ""))
+        self.assertTrue(rules.version("v0.7.3", "0.1.0", "", ""))
+
+
+class VersionCommand(unittest.TestCase):
+    """scripts/libvcon.sh version in a throwaway repository."""
+
+    # A git hook sets GIT_DIR and GIT_INDEX_FILE to the repository it runs for.
+    ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | {
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CEILING_DIRECTORIES": tempfile.gettempdir(),
+        "GIT_AUTHOR_NAME": "Test User", "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User", "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (self.root / "scripts").mkdir()
+        for name in ("libvcon.sh", "libvcon_rules.py"):
+            shutil.copy(HERE / name, self.root / "scripts" / name)
+        self.write("crates/vcon/src/read.rs", "// one\n")
+        self.write("crates/vcon-capi/Cargo.toml", '[package]\nversion = "0.1.0"\n')
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "one")
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def git(self, *arguments):
+        subprocess.run(["git", *arguments], cwd=self.root, env=self.ENV, check=True, capture_output=True)
+
+    def version(self):
+        return subprocess.run(["bash", "scripts/libvcon.sh", "version"], cwd=self.root, env=self.ENV, capture_output=True, text=True, check=False)
+
+    def test_the_newest_release_is_compared(self):
+        for tag in ("v0.9.0", "v0.10.0", "v0.11.0-rc.1"):
+            self.git("tag", tag)
+        self.assertEqual(self.version().returncode, 0, "nothing changed")
+        self.write("crates/vcon/src/read.rs", "// two\n")
+        run = self.version()
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("since v0.10.0", run.stderr, "the newest release, by number, and no candidate")
+        self.write("crates/vcon-capi/Cargo.toml", '[package]\nversion = "0.1.1"\n')
+        self.assertEqual(self.version().returncode, 0, "the version was raised")
+
+    def test_a_branch_of_an_older_line_is_held_to_its_own_release(self):
+        self.git("tag", "v0.9.0")
+        self.git("checkout", "-q", "-b", "next")
+        self.write("crates/vcon-capi/Cargo.toml", '[package]\nversion = "0.2.0"\n')
+        self.git("commit", "-q", "-a", "-m", "two")
+        self.git("tag", "v0.10.0")
+        self.git("checkout", "-q", "main")
+        self.write("crates/vcon/src/read.rs", "// two\n")
+        self.assertIn("since v0.9.0", self.version().stderr, "v0.10.0 is not in this branch")
+        self.write("crates/vcon-capi/Cargo.toml", '[package]\nversion = "0.1.1"\n')
+        run = self.version()
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_a_clone_without_tags_is_no_pass(self):
+        run = self.version()
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("git fetch --tags", run.stderr, "the message says what to do")
 
 
 class Page(unittest.TestCase):

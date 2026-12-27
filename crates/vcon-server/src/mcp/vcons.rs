@@ -12,7 +12,7 @@ use crate::api::{self, Problem};
 use crate::audit::Action;
 use crate::consent::Asked;
 use crate::ids::{TenantId, VersionId};
-use crate::store::{Created, Cursor, ListQuery};
+use crate::store::{Created, Cursor, ListQuery, Room, Stored};
 
 /// The vCon tools.
 pub(super) fn specs() -> Vec<Spec> {
@@ -440,19 +440,23 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
         // its text is returned.
         let stated = purpose.map(str::to_owned);
         let inflated = server.app.limits.inflated;
-        api::blocking(move || {
-            let stored = at
-                .store
-                .get_for(&at.who, uuid, stated.as_deref())
-                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-            let text = super::vcon_text(&stored, inflated)?;
-            let head = json!({
-                "uuid": uuid.to_string(),
-                "version": stored.version.to_string(),
-                "gzip": stored.gzip,
-            });
-            text_result(head, &text, args.cursor.as_deref(), room)
-        })
+        super::stored_page(
+            server,
+            tenant,
+            move |space: Room<'_>| {
+                at.store
+                    .read_as(&at.who, uuid, Action::Read, stated.as_deref(), space)
+            },
+            move |stored: &Stored| {
+                let text = super::vcon_text(stored, inflated)?;
+                let head = json!({
+                    "uuid": uuid.to_string(),
+                    "version": stored.version.to_string(),
+                    "gzip": stored.gzip,
+                });
+                text_result(head, &text, args.cursor.as_deref(), room)
+            },
+        )
         .await
     })
 }

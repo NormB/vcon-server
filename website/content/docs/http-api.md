@@ -241,15 +241,30 @@ curl "$URL/vcons/$UUID?view=masked" \
 | The console and the terminal UI | They read through `GET /vcons/{uuid}` and `GET /vcons`. When a read or the list is refused as `purpose-required` they ask the operator for a purpose, keep it until the session ends, and read again with it in the `Purpose` header. The other three refusals are shown in words. Both can show the vCon's consent record, read with `GET /vcons/{uuid}/consent`. See [the console](@/docs/console.md#open-a-vcon-of-a-tenant-that-requires-consent) and [the terminal UI](@/docs/tui.md#read-under-consent). |
 | `vcon-server export`, `backup` and the other commands of the data directory | Not asked: they are the operator's, not a key's. |
 
-A list or a search says nothing of the vCons it leaves out: `scanned` does not
+A list or a search does not name the vCons it leaves out: `scanned` does not
 count them, no cursor names one, and a purpose that no record lists gives an
-empty list. One page of a list reads about 50,000 consent records at most. After
-that it ends with fewer than `limit`, or with none, and a `next` to go on
-with: only a `next` of `null` is the end. The 400 of a list or a search without a purpose says in `detail`
-where the purpose goes, and lists in `purposes` those that the tenant's newest
-256 consent records in force name, at most 64. 0.7.2 and earlier list and
-search every vCon, with or without a
-purpose.
+empty list.
+
+One page of a list looks at about 50,000 vCons at most. In 0.7.3 it was as many
+consent records, and vCons without one were passed over uncounted. After that it
+ends early, with fewer than `limit` or with none, and a `next` to go on with.
+So a page may be empty and still have a `next`: only a `next` of `null` is the
+end. Since 0.7.4 the `next` of an early end is sealed. It holds no time that can
+be read, and is good until the tenant's key is
+[rotated](@/docs/operations.md#key-rotation): after that it is refused as
+[`bad-query`](@/problems/bad-query.md), and the list begins again without
+`cursor`.
+
+An early end does tell one thing: that the tenant has about 50,000 vCons or
+more between the start of the page and its end. A key that asks again with other
+values of `since` and `until` can learn about when such a number of them was
+stored. It learns no uuid, no single time and no purpose.
+
+The 400 of a list or a search without a purpose says in `detail`
+where the purpose goes, and lists in `purposes` those that the consent records
+in force of the tenant's newest 1,000 vCons name, at most 64. 0.7.3 looks for
+the newest 256 records instead. 0.7.2 and earlier list and search every vCon,
+with or without a purpose.
 
 The check reads the record, then the vCon is read. A record revoked
 between the two does not stop the read already past the check.

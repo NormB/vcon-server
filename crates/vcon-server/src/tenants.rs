@@ -58,6 +58,7 @@ mod role_cap;
 mod schema_refusal_tests;
 mod sealing;
 mod sessions;
+mod start;
 #[cfg(test)]
 mod statement_tests;
 mod tenant_admin;
@@ -554,6 +555,9 @@ enum Slot {
         /// When a request last took the Store; None while only background
         /// jobs have, which is no use ([`Tenants::for_job`]).
         last_used: Option<OffsetDateTime>,
+        /// Whether the Store's start-up recovery has yet to run
+        /// ([`Tenants::recover_store`]).
+        recovery_due: bool,
     },
     /// Being removed: no new handle is handed out.
     Closing,
@@ -657,6 +661,8 @@ pub struct Tenants {
     /// a server, whose recovery would take the server's work under way
     /// for a crash's leftovers.
     recovery: Option<Writers>,
+    /// When that recovery runs.
+    recover_stores: Mutex<start::RecoverStores>,
     fs: Arc<dyn Fs>,
     clock: Arc<dyn Clock>,
     /// Whether a key may be made with no expiry (`keys.no_expiry`).
@@ -699,7 +705,9 @@ impl Tenants {
     /// in `objects` and the registry and the tenants' catalogs kept in
     /// `catalogs`: in `dir`, or in a database, where start-up recovery
     /// removes the catalog rows and the bucket's objects of a tenant with
-    /// no row.
+    /// no row. It recovers without a look at how the registry and the
+    /// catalogs stand, so it is for data made by the caller: a server and a
+    /// command open with [`Tenants::open_unrecovered_in`].
     pub(crate) fn open_in(
         dir: &Path,
         root: impl Into<Root>,
@@ -877,6 +885,7 @@ impl Tenants {
             refused: Mutex::new(HashMap::new()),
             settled: Mutex::new(HashMap::new()),
             recovery,
+            recover_stores: Mutex::new(start::RecoverStores::Served),
             fs,
             clock,
             no_expiry: std::sync::atomic::AtomicBool::new(true),
@@ -898,6 +907,14 @@ impl Tenants {
     #[cfg(all(test, feature = "postgres", feature = "backend-tests"))]
     pub(crate) fn between_create(&self, hook: tests::CreateHook) {
         *self.hooks.between.lock().expect("hook") = Some(hook);
+    }
+
+    /// Runs `hook` once in the next removal, after the tenant is drained
+    /// here and what it keeps is counted: where a write on another server
+    /// would land.
+    #[cfg(all(test, feature = "postgres", feature = "backend-tests"))]
+    pub(crate) fn between_removal(&self, hook: tests::CreateHook) {
+        *self.hooks.counted.lock().expect("hook") = Some(hook);
     }
 
     /// Takes or renews the lease of `job` for `ttl` ([`Registry::lead`]):
@@ -1287,27 +1304,56 @@ impl Tenants {
         entry: impl Fn(u16) -> Entry,
     ) -> Result<(), TenantError> {
         let store = match drained {
-            Some(store) => store,
-            None => match self.open_store(id).map_err(TenantError::from) {
-                Err(TenantError::NotFound) => {
-                    self.record_alone(&entry(404))?;
-                    return Err(TenantError::NotFound);
+            Some(store) => Some(store),
+            None => match self.open_store(id) {
+                Ok(store) => Some(store),
+                // With its catalog lost, nobody can say what the tenant
+                // kept or whether a hold was on it. Only a removal that
+                // asks for neither goes on, and without it no server could
+                // start on this data directory again.
+                Err(OpenFailure::Catalog(cause))
+                    if removal == Removal::ForceOverridingHolds
+                        && crate::backend::catalog_missing(&*cause) =>
+                {
+                    None
                 }
-                other => other?,
+                Err(failure) => match TenantError::from(failure) {
+                    TenantError::NotFound => {
+                        self.record_alone(&entry(404))?;
+                        return Err(TenantError::NotFound);
+                    }
+                    other => return Err(other),
+                },
             },
         };
-        let counts = store.counts().map_err(io)?;
-        let refused = match removal {
-            Removal::Empty if counts.versions > 0 => Some(TenantError::HoldsVcons),
-            Removal::Force if counts.held > 0 => Some(TenantError::UnderHold),
-            _ => None,
-        };
-        if let Some(error) = refused {
-            self.record_alone(&entry(409))?;
-            return Err(error);
+        if let Some(store) = &store {
+            let counts = store.counts().map_err(io)?;
+            let refused = match removal {
+                Removal::Empty if counts.versions > 0 => Some(TenantError::HoldsVcons),
+                Removal::Force if counts.held > 0 => Some(TenantError::UnderHold),
+                _ => None,
+            };
+            if let Some(error) = refused {
+                self.record_alone(&entry(409))?;
+                return Err(error);
+            }
+        }
+        #[cfg(test)]
+        {
+            let hook = self.hooks.counted.lock().expect("hook").take();
+            if let Some(hook) = hook {
+                hook(self);
+            }
         }
         {
             let mut tx = self.registry.immediate()?;
+            // Another server on the database may have stored a vCon or
+            // placed a hold since the drain, which is this process's alone.
+            if let Some(error) = tx.close_tenant(id, removal)? {
+                self.record(&mut tx, &entry(409))?;
+                commit(tx)?;
+                return Err(error);
+            }
             tx.delete_tenant(id, nanos(self.clock.now()))?;
             // A membership, a setting, a limit and a session are in a
             // tenant: none outlives its tenant.
@@ -1365,8 +1411,14 @@ impl Tenants {
         let mut stores = self.stores();
         match stores.get_mut(&id) {
             Some(Slot::Open {
-                store, last_used, ..
+                store,
+                last_used,
+                recovery_due,
+                ..
             }) => {
+                if *recovery_due {
+                    *recovery_due = !self.recover_store(id, store)?;
+                }
                 if taker == Taker::Request {
                     *last_used = Some(self.clock.now());
                 }
@@ -1376,6 +1428,7 @@ impl Tenants {
             None => {}
         }
         let store = Arc::new(self.open_store(id)?);
+        let recovery_due = !self.recover_store(id, &store)?;
         let now = self.clock.now();
         stores.insert(
             id,
@@ -1383,6 +1436,7 @@ impl Tenants {
                 store: store.clone(),
                 unwrapped_at: now,
                 last_used: (taker == Taker::Request).then_some(now),
+                recovery_due,
             },
         );
         // `store` is held here, so the trim never closes the Store it
@@ -1546,7 +1600,8 @@ impl Tenants {
         self.close_in(&mut stores)
     }
 
-    /// Opens the tenant's Store under the key its row holds. Its callers
+    /// Opens the tenant's Store under the key its row holds, without its
+    /// start-up recovery ([`Tenants::recover_store`]). Its callers
     /// make sure no other Store of the tenant is open: `store` holds the
     /// lock, and `remove` has drained the tenant.
     fn open_store(&self, id: TenantId) -> Result<Store, OpenFailure> {
@@ -1571,7 +1626,7 @@ impl Tenants {
             }
         }
         self.space
-            .open(id, tenant_key, self.recovery, self.clock.clone())
+            .open_unrecovered(id, tenant_key, self.recovery, self.clock.clone())
             .map_err(OpenFailure::from)
     }
 
@@ -1857,6 +1912,9 @@ mod tests {
         /// Runs once, between a create's directory and catalog and the
         /// transaction that commits its row, given the `Tenants` creating.
         pub(super) between: Mutex<Option<CreateHook>>,
+        /// Runs once, in a removal, between the count of what the tenant
+        /// keeps and the transaction that removes its row.
+        pub(super) counted: Mutex<Option<CreateHook>>,
         /// Runs once, as `store` opens a tenant's Store.
         pub(super) opening: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// Stops a key rotation, as a failure, after this step.

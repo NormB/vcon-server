@@ -8,6 +8,7 @@
 //! server, is what an operator's collector or an anchor file keeps.
 
 use std::fmt;
+use std::path::Path;
 
 use super::chain::{self, Hash, Log, sha256};
 use super::checkpoint::{PayloadError, Reader, SignatureScheme, Signer};
@@ -345,6 +346,22 @@ pub fn standing(
         Some((n, hash)) if n == covered.n && hash != covered.hash => Standing::Differs,
         Some((n, _)) if n > covered.n && at_covered != Some(covered.hash) => Standing::Differs,
         Some(_) => Standing::Whole,
+    }
+}
+
+/// What a start says while no anchor file is configured; None with one.
+fn unset_notice(anchor: Option<&Path>) -> Option<&'static str> {
+    anchor.is_none().then_some(
+        "audit.anchor.file is not set: a start cannot tell a registry put back from an older copy \
+         from the newest one, and removes the tenants made since that copy; set it to a file \
+         outside data_dir (https://vcon-server.com/docs/operations/)",
+    )
+}
+
+/// Logs [`unset_notice`] at `WARN`, once.
+pub(crate) fn warn_at_start(anchor: Option<&Path>) {
+    if let Some(text) = unset_notice(anchor) {
+        tracing::warn!("{text}");
     }
 }
 

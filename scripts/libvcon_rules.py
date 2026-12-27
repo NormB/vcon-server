@@ -15,6 +15,10 @@ of the tools it runs:
                    tests/abi.suppr and the two sonames: a change of the ABI
                    needs a new soname, and so does a member added in padding,
                    since the `size` of its structure does not tell of it
+  version TAG OLD NEW   (git diff --name-only from TAG, of the crates vcon and
+                   vcon-capi, on standard input) the version is above the one
+                   of the release TAG when a file the library is built from
+                   changed, and never below it
   page PAGE OUTPUT     the page shows, in the text block after the example,
                    what the example printed
 
@@ -92,6 +96,32 @@ def abi(status, old, new, report):
     return []
 
 
+# What the library is built from: the sources of both crates, their manifests
+# and the header it is installed with.
+BUILT = re.compile(r"crates/(vcon|vcon-capi)/(src/.*\.rs|Cargo\.toml)|crates/vcon-capi/assets/vcon\.h")
+# Sources that no build of the library reads: they are there for `cargo test`,
+# `cargo kani` and `scripts/libvcon.sh panic` alone.
+ASIDE = re.compile(r".*/(tests|ietf_examples|proofs|planted)\.rs|.*/src/(.*/)?tests/.*")
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def version(tag, old, new, changed):
+    parts = [VERSION.fullmatch(number) for number in (old, new)]
+    if None in parts:
+        return [f"{old!r} in {tag} and {new!r} here are not two versions x.y.z"]
+    before, now = (tuple(map(int, match.groups())) for match in parts)
+    if now < before:
+        return [f"the version is {new}, below the {old} of {tag}"]
+    built = [path for path in changed.splitlines() if BUILT.fullmatch(path) and not ASIDE.fullmatch(path)]
+    if now > before or not built:
+        return []
+    return [
+        f"the library changed since {tag} and its version is still {old}, so nobody can tell the two apart: "
+        "raise the version in crates/vcon-capi/Cargo.toml (in 0.y.z: y for a break of the ABI, z for the rest). "
+        "Changed: " + ", ".join(built)
+    ]
+
+
 def shown_output(page):
     """The text block that follows the page's first C block."""
     after = page.partition("\n```c\n")[2]
@@ -110,12 +140,14 @@ def main(argv):
     match argv[1:]:
         case ["symbols", header]:
             found = symbols(pathlib.Path(header).read_text(), sys.stdin.buffer.read().decode())
-        case ["needed", version]:
-            found = needed(version, sys.stdin.buffer.read().decode())
+        case ["needed", number]:
+            found = needed(number, sys.stdin.buffer.read().decode())
         case ["quiet", trace]:
             found = quiet(pathlib.Path(trace).read_text())
         case ["abi", status, old, new]:
             found = abi(int(status), old, new, sys.stdin.buffer.read().decode())
+        case ["version", tag, old, new]:
+            found = version(tag, old, new, sys.stdin.buffer.read().decode())
         case ["page", path, output]:
             found = page(pathlib.Path(path).read_text(), pathlib.Path(output).read_text())
         case _:

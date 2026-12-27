@@ -15,15 +15,18 @@ use axum::http::header::{CONTENT_TYPE, ETAG};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
+use super::bodies::counted;
 use super::{
-    Admitted, App, Problem, StoreCaller, StoreError, UriPath, admit, blocking, entity_tag, failed,
-    if_match, refusal,
+    Admitted, App, Problem, StoreError, UriPath, admit, blocking, entity_tag, failed, if_match,
+    refusal, to_the_end,
 };
 use crate::access::Scope;
-use crate::audit::Action;
+use crate::audit::{Action, Actor};
 use crate::erasure::Request;
-use crate::store::{EraseError, Erasure, Shared};
+use crate::ids::{KeyId, TenantId, VersionId};
+use crate::store::{EraseError, Erasure, Shared, Store};
 
 /// A whole number at least 0, as JSON Schema's `integer` takes it: `1.0`
 /// is the integer 1. A float is whole only up to 2^53.
@@ -46,7 +49,7 @@ fn index(value: &Value) -> Option<usize> {
 /// each the one value `"erase"`, and `times`, the one value `"coarse"`. None
 /// for anything else.
 fn parse(body: &[u8]) -> Option<Request> {
-    let Value::Object(members) = serde_json::from_slice(body).ok()? else {
+    let Value::Object(members) = crate::small_json::read(body)? else {
         return None;
     };
     let mut party = None;
@@ -113,11 +116,18 @@ fn shared_problem(shared: &Shared) -> Response {
 /// indices erased; 404 for a uuid never stored or a party that is not
 /// there, 410 for a deleted or purged one, 409 for a signed or encrypted
 /// vCon, a legal hold, or a shared part, 412 for a tag that is not
-/// current, 422 for a vCon that cannot be rewritten. Each answer is
+/// current, 422 for a vCon that cannot be rewritten, 503 with `Retry-After`
+/// when the vCon has no room among the bodies held at once. Each answer is
 /// counted in the process's metrics by its outcome ([`crate::metrics`]),
 /// once the pipeline has admitted it: a request with no valid key, or
 /// with a key that may not delete, is answered and not counted, so no one
 /// without a delete key moves the count.
+///
+/// An admitted erasure goes on when its client is gone: it ends in one record
+/// and one count, as if the client had waited. A client with a short time limit
+/// would else ask for ever, get nothing erased, and leave no trace of it. A
+/// server that stops ends it after the step it is in: before the last one
+/// nothing is changed and nothing recorded.
 pub(super) async fn erase_party(
     State(app): State<Arc<App>>,
     UriPath(uuid): UriPath<String>,
@@ -129,9 +139,14 @@ pub(super) async fn erase_party(
         Ok(admitted) => admitted,
         Err(problem) => return problem.into_response(),
     };
-    let (outcome, answer) = erase(&app, &uuid, &headers, admitted).await;
-    app.tenants.metrics().erase_party(outcome);
-    answer
+    let erasure = to_the_end(async move {
+        let (outcome, answer) = erase(&app, &uuid, &headers, admitted).await;
+        app.tenants.metrics().erase_party(outcome);
+        answer
+    });
+    erasure
+        .await
+        .unwrap_or_else(|| Problem::Store(StoreError::Io).into_response())
 }
 
 /// The outcome of a problem's answer: its type's name.
@@ -164,12 +179,11 @@ async fn erase(
     let Some(request) = parse(&admitted.body) else {
         return refuse(Problem::InvalidBody).await;
     };
-    let (store, limit) = (admitted.store.clone(), app.limits.inflated);
-    // Store records its own outcomes.
-    let erased =
-        blocking(move || store.erase_party(&StoreCaller { key }, uuid, current, request, limit))
-            .await;
-    match erased {
+    // Its few bytes count as the tenant's, and a vCon larger than what the
+    // tenant's reads may have is read only when the tenant holds nothing.
+    drop(admitted.body);
+    // Store records what it erased or refused.
+    match erased(app, admitted.store, (key, tenant), uuid, current, request).await {
         Ok(done) => (
             "done",
             (
@@ -183,6 +197,7 @@ async fn erase(
                 .into_response(),
         ),
         Err(error) => match error {
+            EraseError::Store(StoreError::NoRoom) => refused(Problem::NoRoom),
             EraseError::Store(error) => refused(failed(error)),
             EraseError::UnderHold => refused(Problem::UnderHold),
             EraseError::PartyNotFound => refused(Problem::PartyNotFound),
@@ -195,14 +210,67 @@ async fn erase(
     }
 }
 
+/// The erasure, in three steps. The first reads the vCon and the last writes
+/// it anew: each waits for the tenant's catalog and for the storage, which can
+/// be slow. The one between needs a CPU and several copies of the vCon, so it
+/// has a turn, and it alone: every tenant waits for the same turns.
+///
+/// The vCon counts in the room for bodies from before it is read until the
+/// end, twice, since the new version has its sealed copy beside it.
+///
+/// What happens to the vCon between two steps is the last one's to find: it
+/// checks the state again before it writes.
+async fn erased(
+    app: &App,
+    store: Arc<Store>,
+    (key, tenant): (KeyId, TenantId),
+    uuid: Uuid,
+    current: VersionId,
+    request: Request,
+) -> Result<Erasure, EraseError> {
+    let limit = app.limits.inflated;
+    let place = app.bodies.answer(tenant);
+    let (read, store, place) = blocking(move || {
+        let room = |bytes| place.hold(counted(bytes)).is_ok();
+        let read = store.to_erase(Actor::Key(key), uuid, current, request, &room);
+        (read, store, place)
+    })
+    .await;
+    let read = read?;
+    let turn = app.bodies.turn().await;
+    let (rewritten, store, place) = blocking(move || {
+        let _turn = turn;
+        (store.rewrite(read, None, limit), store, place)
+    })
+    .await;
+    let rewritten = rewritten?;
+    blocking(move || {
+        let _place = place;
+        store.write_erasure(rewritten)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axum::body::Body;
+    use axum::extract::State;
+    use axum::http::HeaderMap;
     use reqwest::Method;
     use serde_json::{Value, json};
+    use tokio::runtime::Handle;
+    use tokio::sync::Semaphore;
+    use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+    use super::super::UriPath;
     use super::super::reveal_routes::{call, get, recorded, stored_as};
-    use super::super::tests::pipeline::{Server, problem, server};
-    use crate::access::Scope;
+    use super::super::tests::pipeline::{LIMIT, Server, problem, server};
+    use crate::access::{Scope, Scopes};
+    use crate::audit::Actor;
+    use crate::store::Store;
 
     const ERASE: &str = "01a07da8-c2bb-83e5-b9a2-279e0d16bc46";
     const OTHER: &str = "0199e5c6-0d7a-7c11-8000-000000000001";
@@ -260,6 +328,232 @@ mod tests {
     async fn current(s: &Server, reader: &str) -> Value {
         let read = get(s, &format!("/vcons/{ERASE}"), reader).await;
         serde_json::from_slice(&read.bytes().await.expect("body")).expect("json")
+    }
+
+    /// Alice and Bob without a dialog, under a uuid of its own: small, since
+    /// the test holds one for each core.
+    fn numbered(n: usize) -> (String, Vec<u8>) {
+        let uuid = format!("01a07da8-c2bb-83e5-b9a2-{n:012x}");
+        let mut vcon: Value = serde_json::from_slice(&body(false)).expect("json");
+        vcon["uuid"] = json!(uuid);
+        vcon["dialog"] = json!([]);
+        (uuid, serde_json::to_vec(&vcon).expect("json"))
+    }
+
+    /// Stops each write of `store` between its object and its last
+    /// transaction, when it has said so, until `go` lets it end.
+    fn stand_still(
+        store: &Arc<Store>,
+        stands: UnboundedSender<()>,
+        go: Arc<Semaphore>,
+        runtime: Handle,
+    ) {
+        let again = Arc::downgrade(store);
+        store.on_between(Box::new(move || {
+            let store = again.upgrade().expect("the store is open");
+            // The next write finds a hook before this one says it stands.
+            stand_still(&store, stands.clone(), go.clone(), runtime.clone());
+            stands.send(()).expect("the test listens");
+            runtime
+                .block_on(go.acquire())
+                .expect("never closed")
+                .forget();
+        }));
+    }
+
+    /// Erasures that wait for their storage, as many as there are turns to
+    /// read a vCon, hold up no other tenant.
+    #[tokio::test]
+    async fn erasures_that_wait_keep_no_other_tenant_from_storing() {
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let s = Arc::new(server().await);
+        let turns = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut vcons = Vec::new();
+        for n in 0..turns {
+            let (uuid, body) = numbered(n);
+            let tag = stored_as(&s, "application/vcon", body).await;
+            vcons.push((uuid, tag));
+        }
+        let (stands, mut standing) = unbounded_channel();
+        let go = Arc::new(Semaphore::new(0));
+        let store = s.tenants.store(s.tenant).expect("a store");
+        stand_still(&store, stands, go.clone(), Handle::current());
+        let deleter = s.key(&[Scope::Delete]);
+        let mut erasures = Vec::new();
+        for (uuid, tag) in vcons {
+            let (s, deleter) = (s.clone(), deleter.clone());
+            erasures.push(tokio::spawn(async move {
+                post(&s, &uuid, &deleter, &tag, &json!({"party": 0}))
+                    .await
+                    .status()
+            }));
+            tokio::time::timeout(PATIENCE, standing.recv())
+                .await
+                .expect("the erasure comes to its last transaction")
+                .expect("it says so");
+        }
+
+        let other = s
+            .tenants
+            .create(Actor::Cli, "other", None)
+            .expect("a tenant");
+        let writer = s
+            .tenants
+            .create_key(
+                Actor::Cli,
+                Some(other),
+                Scopes::of(&[Scope::Write]),
+                "writer",
+            )
+            .expect("a key")
+            .token;
+        let store = s
+            .client()
+            .post(s.url("/vcons"))
+            .bearer_auth(writer)
+            .header("content-type", "application/vcon")
+            .body(body(false))
+            .send();
+        let answer = tokio::time::timeout(PATIENCE, store).await;
+        go.add_permits(turns);
+
+        let answer = answer
+            .expect("the other tenant does not wait for them")
+            .expect("an answer");
+        assert_eq!(answer.status(), 201, "it stores");
+        for erasure in erasures {
+            assert_eq!(
+                erasure.await.expect("joins"),
+                200,
+                "and each erasure is done"
+            );
+        }
+    }
+
+    /// An erasure whose client leaves while it waits is done all the same,
+    /// and recorded once.
+    #[tokio::test]
+    async fn an_erasure_whose_client_left_is_done_and_recorded_once() {
+        const PATIENCE: Duration = Duration::from_secs(20);
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let turns = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut taken = Vec::new();
+        for _ in 0..turns {
+            taken.push(s.app.bodies.turn().await);
+        }
+        let mut headers = HeaderMap::new();
+        let bearer = format!("Bearer {}", s.key(&[Scope::Delete]));
+        headers.insert("authorization", bearer.parse().expect("a header"));
+        headers.insert("if-match", tag.parse().expect("a header"));
+        // The route itself and no client: dropped, it is dropped at once.
+        let request = tokio::spawn(super::erase_party(
+            State(s.app.clone()),
+            UriPath(ERASE.to_owned()),
+            headers,
+            Body::from(json!({"party": 0}).to_string()),
+        ));
+        // The vCon takes room, more than the request does, once the erasure
+        // has found it. Then it waits for a turn.
+        let has_all_but = |rest: usize| {
+            let place = s.app.bodies.place(Some(s.tenant));
+            place.fits(2 * LIMIT - rest)
+        };
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while has_all_but(256) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the erasure reads the vCon"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        request.abort();
+        assert!(
+            request.await.expect_err("dropped").is_cancelled(),
+            "the request ends unanswered"
+        );
+        let erasures = || {
+            let mut log = recorded(&s);
+            log.retain(|(action, ..)| action == "erase_party");
+            log
+        };
+        assert!(erasures().is_empty(), "nothing is done without a turn");
+        drop(taken);
+
+        while erasures().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the erasure goes on without its client"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Its room is given back when it has ended.
+        while !has_all_but(0) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the erasure comes to its end"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let log = erasures();
+        assert_eq!(log.len(), 1, "one record: {log:?}");
+        assert_eq!(log[0].1, 200, "it is done: {log:?}");
+        assert_eq!(
+            current(&s, &s.key(&[Scope::Read])).await["parties"][0],
+            json!({}),
+            "the party is erased"
+        );
+    }
+
+    /// Only the work takes a turn: what the catalog refuses is answered
+    /// while all turns are taken.
+    #[tokio::test]
+    async fn an_erasure_asks_the_catalog_before_it_takes_a_turn() {
+        let s = server().await;
+        let turns = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut taken = Vec::new();
+        for _ in 0..turns {
+            taken.push(s.app.bodies.turn().await);
+        }
+        let deleter = s.key(&[Scope::Delete]);
+        let tag = "\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\"";
+        let asked = json!({"party": 0});
+        let erasure = post(&s, OTHER, &deleter, tag, &asked);
+        let answer = tokio::time::timeout(Duration::from_secs(20), erasure)
+            .await
+            .expect("it waits for no turn");
+        assert_eq!(answer.status(), 404, "no such vCon");
+    }
+
+    /// The vCon counts as a body from before it is read.
+    #[tokio::test]
+    async fn an_erasure_with_no_room_is_refused_recorded_and_done_later() {
+        let s = server().await;
+        let tag = stored(&s, false).await;
+        let (deleter, asked) = (s.key(&[Scope::Delete]), json!({"party": 0}));
+        let held = s.app.bodies.place(Some(s.tenant));
+        // The rest is room for the request, and not for the vCon.
+        held.take(2 * LIMIT - 256).expect("room");
+
+        let answer = post(&s, ERASE, &deleter, &tag, &asked).await;
+
+        assert_eq!(answer.status(), 503, "there is no room for the vCon");
+        assert!(
+            answer.headers().contains_key("retry-after"),
+            "there will be: {:?}",
+            answer.headers()
+        );
+        assert_eq!(problem(answer).await, "unavailable", "the problem");
+        assert!(
+            recorded(&s)
+                .iter()
+                .any(|(action, status, ..)| action == "erase_party" && *status == 503),
+            "recorded: {:?}",
+            recorded(&s)
+        );
+        drop(held);
+        let answer = post(&s, ERASE, &deleter, &tag, &asked).await;
+        assert_eq!(answer.status(), 200, "nothing had changed");
     }
 
     /// A tenant with no byte left erases a party of a vCon that has one

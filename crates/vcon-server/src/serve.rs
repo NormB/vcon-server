@@ -310,7 +310,9 @@ pub(crate) fn open_or_give_up(
 }
 
 /// The registry on `catalogs`, with the objects bound to them, and the
-/// checks a start makes of it before it listens.
+/// checks a start makes of it before it listens. Start-up recovery, which
+/// removes what no row names, runs after them: a start they refuse has
+/// removed nothing.
 fn open_on(
     config: &Config,
     root: Root,
@@ -318,7 +320,7 @@ fn open_on(
 ) -> Result<Tenants, ServeError> {
     let objects = backend::objects_for(&config.storage, &config.data_dir, catalogs)
         .map_err(ServeError::Storage)?;
-    let tenants = Tenants::open_in(
+    let tenants = Tenants::open_unrecovered_in(
         &config.data_dir,
         root,
         Arc::new(OsFs),
@@ -332,6 +334,7 @@ fn open_on(
         other => ServeError::Open(other),
     })?;
     examine_at_start(&tenants, config)?;
+    tenants.recover_start().map_err(ServeError::Open)?;
     Ok(tenants)
 }
 
@@ -469,6 +472,7 @@ async fn serve_opened(
     if let Ok((without, all)) = blocking(move || asked.without_live_retention()).await {
         crate::retention::warn_at_start(without, all);
     }
+    crate::audit::server::warn_at_start(config.audit.anchor.as_deref());
     holds::HOLDS.log_totals(config.log_catalog_holds);
     // The background jobs, each at start (the audit checkpoint run one
     // interval after it, CHECKPOINT_FIRST_RUN) and then its interval after
@@ -547,6 +551,10 @@ async fn serve_opened(
             tokio::task::spawn_blocking(move || tenants.count_listener_full(key));
         }
     };
+    let bodies = Arc::new(crate::api::Bodies::new(
+        config.body_memory,
+        config.largest_held(),
+    ));
     let both = async {
         let Some((operator_listener, operator_tls, _)) = operator else {
             let full = counts_full("listen");
@@ -558,6 +566,7 @@ async fn serve_opened(
                 &signatures,
                 &fetcher,
                 &decryption,
+                &bodies,
             );
             #[cfg(feature = "fleet")]
             {
@@ -581,6 +590,7 @@ async fn serve_opened(
             &signatures,
             &fetcher,
             &decryption,
+            &bodies,
         );
         #[cfg_attr(not(feature = "fleet"), expect(unused_mut, reason = "set with fleet"))]
         let mut operator_app = app_from(
@@ -590,6 +600,7 @@ async fn serve_opened(
             &signatures,
             &fetcher,
             &decryption,
+            &bodies,
         );
         #[cfg(feature = "fleet")]
         {
@@ -1178,6 +1189,7 @@ fn app_from(
     signatures: &crate::signature::Policy,
     fetcher: &crate::fetch::Fetcher,
     decryption: &crate::decryption::Keys,
+    bodies: &Arc<crate::api::Bodies>,
 ) -> App {
     tenants.allow_no_expiry(config.keys_no_expiry);
     App {
@@ -1187,6 +1199,7 @@ fn app_from(
             inflated: config.inflated_limit,
             body_timeout: config.read_timeout,
         },
+        bodies: Arc::clone(bodies),
         supported: config.supported_critical.clone(),
         signatures: signatures.clone(),
         retention_default: config.retention_default,
@@ -1671,6 +1684,382 @@ mod tests {
             );
             assert!(tenants.store(other).is_ok(), "beta serves");
         }
+
+        // What a start removes: only what is a leftover in the newest
+        // registry and catalogs there were.
+
+        /// Every file below `dir` whose path holds `part`, with its bytes.
+        fn files_below(dir: &Path, part: &str) -> Vec<(PathBuf, Vec<u8>)> {
+            let mut found = Vec::new();
+            let mut left = vec![dir.to_owned()];
+            while let Some(dir) = left.pop() {
+                for entry in std::fs::read_dir(&dir).expect("list") {
+                    let path = entry.expect("entry").path();
+                    if path.is_dir() {
+                        left.push(path);
+                    } else if path.to_string_lossy().contains(part) {
+                        let bytes = std::fs::read(&path).expect("read");
+                        found.push((path, bytes));
+                    }
+                }
+            }
+            found.sort();
+            found
+        }
+
+        /// Puts the files `old` back in place of every file below `dir`
+        /// whose path holds `part`.
+        fn put_back(dir: &Path, part: &str, old: &[(PathBuf, Vec<u8>)]) {
+            for (path, _) in files_below(dir, part) {
+                std::fs::remove_file(path).expect("removed");
+            }
+            for (path, bytes) in old {
+                std::fs::write(path, bytes).expect("put back");
+            }
+        }
+
+        const WHO: crate::store::Caller = crate::store::Caller {
+            key: crate::ids::KeyId([7; 8]),
+        };
+
+        /// Stores the `n`th vCon for `id`, then makes the checkpoints of
+        /// the logs, with the server checkpoint's line in `anchor`.
+        fn store_and_tick(
+            tenants: &Tenants,
+            id: crate::ids::TenantId,
+            n: u8,
+            anchor: Option<&Path>,
+        ) -> uuid::Uuid {
+            let (found, body) = crate::store::testing::vcon(
+                &format!("01a07da8-c2bb-83e5-b9a2-279e0d16bc{n:02x}"),
+                "kept",
+            );
+            tenants
+                .store(id)
+                .expect("opens")
+                .create(&WHO, &found, &body)
+                .expect("stored");
+            tenants.checkpoint_tick(
+                Duration::from_secs(120),
+                crate::audit::checkpoint::SignatureScheme::Ed25519,
+                anchor,
+                &|| false,
+            );
+            found.uuid
+        }
+
+        fn tenant(tenants: &Tenants, name: &str) -> crate::ids::TenantId {
+            tenants
+                .create(crate::audit::Actor::Cli, name, None)
+                .expect("made")
+        }
+
+        /// The configuration names `anchor`, if any; else none.
+        fn on(data: &Path, anchor: Option<&Path>) -> Config {
+            let mut config = super::configured("", "");
+            config.data_dir = data.to_owned();
+            config.audit.anchor = anchor.map(Path::to_owned);
+            config
+        }
+
+        #[test]
+        fn a_start_that_refuses_a_rolled_back_tenant_removes_none_of_its_objects() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let config = on(data, None);
+            let id = {
+                let tenants = started(&config, &master).expect("opens");
+                let id = tenant(&tenants, "acme");
+                store_and_tick(&tenants, id, 1, None);
+                id
+            };
+            let dir = data.join("tenants").join(id.to_string());
+            let older = files_below(&dir, "catalog.sqlite");
+            let late = {
+                let tenants = started(&config, &master).expect("opens");
+                store_and_tick(&tenants, id, 2, None)
+            };
+            let newest = files_below(&dir, "catalog.sqlite");
+            let objects = files_below(&dir, "/objects/");
+            assert_eq!(objects.len(), 2, "one for each vCon");
+            put_back(&dir, "catalog.sqlite", &older);
+            {
+                let tenants = started(&config, &master).expect("the start goes on");
+                assert_eq!(
+                    tenants.store(id).err(),
+                    Some(TenantError::RolledBack),
+                    "acme is refused"
+                );
+                assert_eq!(tenants.recover_all(), Ok(1), "the sweep leaves it too");
+            }
+            assert_eq!(
+                files_below(&dir, "/objects/"),
+                objects,
+                "the older catalog names one object: the other is not a leftover"
+            );
+            // What the problem's page tells the operator to do.
+            put_back(&dir, "catalog.sqlite", &newest);
+            let tenants = started(&config, &master).expect("starts");
+            assert!(
+                tenants.store(id).expect("whole").get(&WHO, late).is_ok(),
+                "the vCon stored after the older copy reads"
+            );
+        }
+
+        /// The registry as a command that runs alone opens it.
+        fn alone(data: &Path, master: &Path) -> Tenants {
+            Tenants::open_unrecovered_in(
+                data,
+                Key::load_master(master).expect("the master key"),
+                Arc::new(OsFs),
+                Arc::new(SystemClock),
+                crate::backend::ObjectPlace::Local,
+                &crate::backend::Catalogs::Local,
+            )
+            .expect("opens")
+        }
+
+        #[test]
+        fn a_rolled_back_tenant_gets_no_new_key_until_its_newest_catalog_is_back() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let config = on(data, None);
+            let id = {
+                let tenants = started(&config, &master).expect("opens");
+                let id = tenant(&tenants, "acme");
+                store_and_tick(&tenants, id, 1, None);
+                id
+            };
+            let dir = data.join("tenants").join(id.to_string());
+            let older = files_below(&dir, "catalog.sqlite");
+            let late = {
+                let tenants = started(&config, &master).expect("opens");
+                store_and_tick(&tenants, id, 2, None)
+            };
+            let newest = files_below(&dir, "catalog.sqlite");
+            put_back(&dir, "catalog.sqlite", &older);
+            {
+                let command = alone(data, &master);
+                command.recover_alone(None).expect("goes on");
+                assert_eq!(
+                    command.rekey_tenant(crate::audit::Actor::Cli, id),
+                    Err(crate::tenants::TenantError::RolledBack),
+                    "refused before anything is changed"
+                );
+                let order = command.key_order().expect("read");
+                assert_eq!(order.rotations_stopped, 0, "no key is pending");
+            }
+            put_back(&dir, "catalog.sqlite", &newest);
+            let command = alone(data, &master);
+            command.recover_alone(None).expect("recovers");
+            command
+                .rekey_tenant(crate::audit::Actor::Cli, id)
+                .expect("rotated");
+            let read = command.store(id).expect("opens").get(&WHO, late);
+            assert_eq!(read.err(), None, "the newest vCon under the new key");
+        }
+
+        #[test]
+        fn a_tenant_whose_catalog_is_lost_can_be_given_up_and_the_server_starts() {
+            use crate::tenants::{Removal, TenantError};
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let config = on(data, None);
+            let (lost, kept, uuid) = {
+                let tenants = started(&config, &master).expect("opens");
+                let lost = tenant(&tenants, "acme");
+                store_and_tick(&tenants, lost, 1, None);
+                let kept = tenant(&tenants, "beta");
+                (lost, kept, store_and_tick(&tenants, kept, 2, None))
+            };
+            let dir = data.join("tenants").join(lost.to_string());
+            put_back(&dir, "catalog.sqlite", &[]);
+            {
+                let command = alone(data, &master);
+                command.recover_alone(None).expect("goes on");
+                for removal in [Removal::Empty, Removal::Force] {
+                    assert_eq!(
+                        command.remove(crate::audit::Actor::Cli, lost, removal),
+                        Err(TenantError::Io),
+                        "{removal:?}: what the tenant kept, or a hold, cannot be ruled out"
+                    );
+                }
+                assert!(dir.exists(), "its objects are still there");
+                command
+                    .remove(
+                        crate::audit::Actor::Cli,
+                        lost,
+                        Removal::ForceOverridingHolds,
+                    )
+                    .expect("given up");
+            }
+            assert!(!dir.exists(), "what was left of it is gone");
+            let tenants = started(&config, &master).expect("starts again");
+            let read = tenants.store(kept).expect("opens").get(&WHO, uuid);
+            assert_eq!(read.err(), None, "the other tenant is served");
+        }
+
+        #[test]
+        fn a_command_alone_removes_no_object_of_a_rolled_back_tenant() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let config = on(data, None);
+            let (id, older) = {
+                let tenants = started(&config, &master).expect("opens");
+                let id = tenant(&tenants, "acme");
+                store_and_tick(&tenants, id, 1, None);
+                drop(tenants);
+                let dir = data.join("tenants").join(id.to_string());
+                (id, files_below(&dir, "catalog.sqlite"))
+            };
+            {
+                let tenants = started(&config, &master).expect("opens");
+                store_and_tick(&tenants, id, 2, None);
+            }
+            let dir = data.join("tenants").join(id.to_string());
+            let objects = files_below(&dir, "/objects/");
+            put_back(&dir, "catalog.sqlite", &older);
+            let command = alone(data, &master);
+            command.recover_alone(None).expect("recovers what is whole");
+            drop(command.store(id).expect("the command opens the tenant"));
+            assert_eq!(
+                files_below(&dir, "/objects/"),
+                objects,
+                "the vCon stored after the older copy keeps its object"
+            );
+        }
+
+        #[test]
+        fn a_start_behind_its_anchor_removes_no_tenant_and_no_object() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let anchor = outside.path().join("anchor.log");
+            let config = on(data, Some(&anchor));
+            {
+                let tenants = started(&config, &master).expect("opens");
+                let first = tenant(&tenants, "acme");
+                store_and_tick(&tenants, first, 1, Some(&anchor));
+            }
+            let older = files_below(data, "server.sqlite");
+            let late = {
+                let tenants = started(&config, &master).expect("opens");
+                let late = tenant(&tenants, "beta");
+                store_and_tick(&tenants, late, 2, Some(&anchor));
+                late
+            };
+            let objects = files_below(data, "/objects/");
+            assert_eq!(objects.len(), 2, "one for each tenant");
+            put_back(data, "server.sqlite", &older);
+            let refused = started(&config, &master);
+            assert!(
+                matches!(&refused, Err(ServeError::AuditAnchorBehind { .. })),
+                "refused: {:?}",
+                refused.err()
+            );
+            let command = alone(data, &master);
+            command
+                .recover_alone(Some(&anchor))
+                .expect("goes on without the recovery");
+            assert!(
+                data.join("tenants")
+                    .join(late.to_string())
+                    .join("catalog.sqlite")
+                    .exists(),
+                "the tenant the older registry has no row of is kept"
+            );
+            assert_eq!(files_below(data, "/objects/"), objects, "and every object");
+        }
+
+        #[test]
+        fn a_missing_tenant_catalog_is_refused_and_its_objects_are_kept() {
+            for empty in [false, true] {
+                let (data, outside) = (
+                    tempfile::tempdir().expect("dir"),
+                    tempfile::tempdir().expect("dir"),
+                );
+                let (data, master) = (data.path(), master_file(outside.path()));
+                let config = on(data, None);
+                let id = {
+                    let tenants = started(&config, &master).expect("opens");
+                    let id = tenant(&tenants, "acme");
+                    store_and_tick(&tenants, id, 1, None);
+                    id
+                };
+                let dir = data.join("tenants").join(id.to_string());
+                let objects = files_below(&dir, "/objects/");
+                assert_eq!(objects.len(), 1, "the vCon's");
+                put_back(&dir, "catalog.sqlite", &[]);
+                let catalog = dir.join("catalog.sqlite");
+                if empty {
+                    std::fs::write(&catalog, "").expect("a copy that stopped at once");
+                }
+                let Err(refused) = started(&config, &master) else {
+                    panic!("empty {empty}: the start is refused");
+                };
+                let refused = refused.to_string();
+                let wanted = format!(
+                    "the catalog of tenant {id} is missing or empty: put back its newest copy, \
+                     or give up its vCons with tenant remove {id} --force --override-holds; \
+                     vcon-server check"
+                );
+                assert!(
+                    refused.contains(&wanted),
+                    "empty {empty}: the tenant and both ways on, not cut: {refused}"
+                );
+                assert_eq!(
+                    files_below(&dir, "/objects/"),
+                    objects,
+                    "empty {empty}: nothing was taken for a leftover"
+                );
+                assert_eq!(catalog.exists(), empty, "and no catalog was made");
+            }
+        }
+
+        #[test]
+        fn a_start_still_removes_the_leftovers_of_a_whole_tenant() {
+            let (data, outside) = (
+                tempfile::tempdir().expect("dir"),
+                tempfile::tempdir().expect("dir"),
+            );
+            let (data, master) = (data.path(), master_file(outside.path()));
+            let config = on(data, None);
+            let id = {
+                let tenants = started(&config, &master).expect("opens");
+                let id = tenant(&tenants, "acme");
+                store_and_tick(&tenants, id, 1, None);
+                id
+            };
+            let dir = data.join("tenants").join(id.to_string());
+            let kept = files_below(&dir, "/objects/");
+            let leftover = crate::ids::VersionId::generate().to_string();
+            std::fs::write(dir.join("objects").join(&leftover), "cut off").expect("written");
+            let no_row = data
+                .join("tenants")
+                .join(crate::ids::TenantId::generate().to_string());
+            std::fs::create_dir(&no_row).expect("a create cut off");
+            drop(started(&config, &master).expect("starts"));
+            assert_eq!(
+                files_below(&dir, "/objects/"),
+                kept,
+                "the object no row names is gone before the server listens"
+            );
+            assert!(!no_row.exists(), "and the tenant with no row");
+        }
     }
     use crate::retention::Retention;
 
@@ -1697,6 +2086,7 @@ mod tests {
             purge_interval: Duration::from_secs(3600),
             rotation_warn: Duration::from_secs(86400),
             body_limit: 12_345,
+            body_memory: 98_765,
             inflated_limit: 67_890,
             read_timeout: Duration::from_secs(17),
             connection: crate::api::ConnectionLimits::default(),
@@ -1778,6 +2168,10 @@ mod tests {
         );
         let fetcher = crate::fetch::Fetcher::new(config.url_fetch.clone(), config.tls_profile)
             .expect("a client");
+        let bodies = Arc::new(crate::api::Bodies::new(
+            config.body_memory,
+            config.largest_held(),
+        ));
         let app = app_from(
             &config,
             tenants.clone(),
@@ -1785,6 +2179,11 @@ mod tests {
             &Default::default(),
             &fetcher,
             &Default::default(),
+            &bodies,
+        );
+        assert!(
+            Arc::ptr_eq(&app.bodies, &bodies),
+            "the room the listeners share"
         );
         assert!(
             !tenants.no_expiry_allowed(),

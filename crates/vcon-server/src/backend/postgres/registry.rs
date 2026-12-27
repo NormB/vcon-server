@@ -43,7 +43,7 @@ use crate::backend::{
 };
 use crate::envelope::{self as column, ColumnKeys, Key, REGISTRY};
 use crate::ids::{KeyId, TenantId, UserId};
-use crate::tenants::TenantError;
+use crate::tenants::{Removal, TenantError};
 
 /// The registry in the catalog database.
 pub(crate) struct PgRegistry {
@@ -427,7 +427,7 @@ impl PgRegistry {
         &self,
         ours: &[u8],
     ) -> Result<(Vec<AuditKey>, super::catalog::NextPlace), TenantError> {
-        let tx = self.begin(Begin::Write)?;
+        let tx = self.begin(Begin::Create)?;
         match tx.named()? {
             Some(held) if held == ours => return tx.log_keys(),
             Some(_) => return Err(TenantError::WrongKey),
@@ -521,7 +521,7 @@ impl PgRegistry {
         let new_catalog = column::catalog_key(new).map_err(io)?;
         let new_id = new_catalog.id().0;
         let to = ColumnKeys::derive(&new_catalog).map_err(io)?;
-        let tx = self.begin(Begin::Write)?;
+        let tx = self.begin(Begin::Create)?;
         match tx.named()? {
             Some(held) if held == new_id => return Ok(()),
             Some(held) if held == old_id => {}
@@ -1216,6 +1216,55 @@ impl RegistryTx for PgRegistryTx<'_> {
 
     fn set_role_cap(&mut self, id: TenantId, cap: Option<&str>) -> Result<bool, TenantError> {
         self.set_sealed(id, "role_cap_sealed", cap)
+    }
+
+    /// The tenant's lock row is held from here to the commit: that waits
+    /// for each write under way on any server, and each later one waits for
+    /// the commit and then finds the row marked `removing`
+    /// ([`super::catalog::begin_text`]). The tenant's rows are read and
+    /// marked in the tenant's own scope, as the policies ask, and the
+    /// transaction then goes on in the registry's.
+    fn close_tenant(
+        &mut self,
+        id: TenantId,
+        removal: Removal,
+    ) -> Result<Option<TenantError>, TenantError> {
+        let tx = &self.0;
+        tx.batch(&format!("SET LOCAL vcon.tenant = '{id}'"))
+            .map_err(io)?;
+        let tenant = id.0.as_slice();
+        let of_tenant: [super::catalog::Param<'_>; 1] = [(&tenant, Type::BYTEA)];
+        tx.query(
+            "SELECT 1 FROM vcon.tenant_lock WHERE tenant = $1 FOR UPDATE",
+            &of_tenant,
+        )
+        .map_err(io)?;
+        let refused = match removal {
+            Removal::Empty => tx
+                .exists(
+                    "SELECT 1 FROM vcon.version WHERE tenant = $1 LIMIT 1",
+                    &of_tenant,
+                )
+                .map_err(io)?
+                .then_some(TenantError::HoldsVcons),
+            Removal::Force => tx
+                .exists(
+                    "SELECT 1 FROM vcon.vcon WHERE tenant = $1 AND hold <> 0 LIMIT 1",
+                    &of_tenant,
+                )
+                .map_err(io)?
+                .then_some(TenantError::UnderHold),
+            Removal::ForceOverridingHolds => None,
+        };
+        if refused.is_none() {
+            tx.execute(
+                "UPDATE vcon.tenant_lock SET removing = true WHERE tenant = $1",
+                &of_tenant,
+            )
+            .map_err(io)?;
+        }
+        tx.batch("SET LOCAL vcon.tenant = 'registry'").map_err(io)?;
+        Ok(refused)
     }
 
     fn delete_tenant(&mut self, id: TenantId, at: i64) -> Result<(), TenantError> {

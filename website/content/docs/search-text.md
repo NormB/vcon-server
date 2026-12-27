@@ -223,7 +223,7 @@ insensitive` is ASCII only.
 | `search.max_scan` | vCons one call scans | `1000` | `10000` |
 | `search.max_hits` | Hits one call answers | `100` | `1000` |
 | `search.max_bytes` | Decrypted bytes one call reads | `268435456` | `1073741824` |
-| `search.max_vcon_bytes` | Largest vCon a search reads, inflated; larger ones are counted in `skipped.too_large` | `16777216` | `limits.inflated`, at most `1073741824` |
+| `search.max_vcon_bytes` | Largest vCon a search reads, inflated; larger ones are counted in `skipped.too_large`, and since 0.7.4 so is one stored before that is past the [fixed limit](@/docs/configuration.md#fixed-limits) on its values | `16777216` | `limits.inflated`, at most `1073741824` |
 | `search.max_seconds` | Longest one call runs | `5` | `30` |
 | `search.per_key_per_minute` | Searches one key may make in a minute | `6` | `600` |
 | `search.per_tenant_per_minute` | Searches one tenant's keys may make in a minute | `30` | `6000` |

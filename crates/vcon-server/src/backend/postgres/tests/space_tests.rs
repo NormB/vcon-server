@@ -572,7 +572,7 @@ pub(super) mod on_a_server {
         let stranger = Key::generate().expect("a key");
         assert!(
             matches!(
-                space.reseal(keys.tenant, &stranger, &new),
+                space.reseal(keys.tenant, &stranger, &new, new.id()),
                 Err(TenantError::Io)
             ),
             "the catalog is under neither key"
@@ -638,7 +638,10 @@ pub(super) mod on_a_server {
         let (_db, _database, s3, space) = space();
         let tenant = TenantId::generate();
         s3.tenant(tenant)
-            .put(VersionId::generate(), b"left by a removal that was cut off")
+            .put(
+                VersionId::generate(),
+                b"left by a removal that was cut off".to_vec(),
+            )
             .expect("an object");
         assert_eq!(
             space.present().expect("lists"),
@@ -720,7 +723,7 @@ pub(super) mod on_a_server {
         let keys = made(&space);
         let objects_only = TenantId::generate();
         s3.tenant(objects_only)
-            .put(VersionId::generate(), b"an object with no row")
+            .put(VersionId::generate(), b"an object with no row".to_vec())
             .expect("an object");
         assert_eq!(
             PgCatalog::present(&database).expect("lists"),

@@ -6,7 +6,7 @@
 //! the catalog and the objects are reached through the backend traits.
 
 #[cfg(test)]
-pub(crate) use group_tests::allocated_bytes;
+pub(crate) use group_tests::{allocated_bytes, peak_of};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -121,6 +121,14 @@ pub enum Created {
     Same(VersionId),
 }
 
+/// Asks for the room for a stored body of so many bytes, once its vCon is
+/// found and before its object is read, and says whether there is some. A
+/// read that starts again asks again, in place of what it asked before.
+pub(crate) type Room<'a> = &'a (dyn Fn(usize) -> bool + 'a);
+
+/// A read that is not held to any room: a command's, or a test's.
+const ANY_ROOM: Room<'static> = &|_| true;
+
 /// A version as `get` returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stored {
@@ -150,6 +158,9 @@ pub enum StoreError {
     NotDeleted,
     PreconditionFailed,
     Immutable,
+    /// A list's cursor is not one this tenant's key sealed: the key was
+    /// rotated since, or the text was changed.
+    BadCursor,
     /// The tenant key is at its wrap limit and must be rotated.
     LimitReached,
     /// A row's object file is missing or does not open.
@@ -159,6 +170,8 @@ pub enum StoreError {
     /// The tenant's catalog was held by other work for as long as the
     /// request may wait (holds.rs): nothing was done.
     Busy,
+    /// There is no room for the vCon (`Room`): its object was not read.
+    NoRoom,
     /// The tenant's objects directory takes no more files, though the disk
     /// has room (an ext4 directory's index is full); nothing was kept.
     DirectoryFull,
@@ -774,66 +787,34 @@ impl Store {
     /// commits the audit record; only then is the body returned. If the
     /// version changed meanwhile, the read starts again.
     pub fn get(&self, who: &Caller, uuid: Uuid) -> Result<Stored, StoreError> {
-        self.get_for(who, uuid, None)
-    }
-
-    /// Reads as [`Store::get`] does, for `purpose`, the purpose the caller
-    /// named: the audit record of the read, and of its refusal, states it.
-    /// None states none, and the record is the one `get` writes.
-    pub fn get_for(
-        &self,
-        who: &Caller,
-        uuid: Uuid,
-        purpose: Option<&str>,
-    ) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::Read, purpose)
+        self.read_as(who, uuid, Action::Read, None, ANY_ROOM)
     }
 
     /// Reads the current version of `uuid` as [`Store::get`] does, for a
     /// caller about to show `part` of it: the same answer, recorded under
     /// the reveal action of that part.
     pub fn reveal(&self, who: &Caller, uuid: Uuid, part: Part) -> Result<Stored, StoreError> {
-        self.reveal_for(who, uuid, part, None)
-    }
-
-    /// Reveals as [`Store::reveal`] does, for `purpose` as
-    /// [`Store::get_for`] takes it.
-    pub fn reveal_for(
-        &self,
-        who: &Caller,
-        uuid: Uuid,
-        part: Part,
-        purpose: Option<&str>,
-    ) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::Reveal(part), purpose)
+        self.read_as(who, uuid, Action::Reveal(part), None, ANY_ROOM)
     }
 
     /// Reads the current version of `uuid` as [`Store::get`] does, for a
     /// caller that answers its masked view: the same body, recorded as
     /// `read_masked`.
     pub fn read_masked(&self, who: &Caller, uuid: Uuid) -> Result<Stored, StoreError> {
-        self.read_masked_for(who, uuid, None)
-    }
-
-    /// Reads the masked view as [`Store::read_masked`] does, for `purpose`
-    /// as [`Store::get_for`] takes it.
-    pub fn read_masked_for(
-        &self,
-        who: &Caller,
-        uuid: Uuid,
-        purpose: Option<&str>,
-    ) -> Result<Stored, StoreError> {
-        self.read_as(who, uuid, Action::ReadMasked, purpose)
+        self.read_as(who, uuid, Action::ReadMasked, None, ANY_ROOM)
     }
 
     /// The read behind `get`, `reveal` and `read_masked`: every outcome is
-    /// recorded as `action`, with `purpose` when there is one.
-    fn read_as(
+    /// recorded as `action`, with `purpose`, the one the caller named, when
+    /// there is one. A vCon that has no `room` is NoRoom, recorded as 503;
+    /// one that is not there is not found, whatever room there is.
+    pub(crate) fn read_as(
         &self,
         who: &Caller,
         uuid: Uuid,
         action: Action,
         purpose: Option<&str>,
+        room: Room<'_>,
     ) -> Result<Stored, StoreError> {
         loop {
             // The first step only reads, and takes no write lock (on
@@ -865,6 +846,9 @@ impl Store {
                         }
                     }
                     let opened = row.and_then(|row| {
+                        if !room(row.size) {
+                            return Err(StoreError::NoRoom);
+                        }
                         let body = self.open_version(uuid, version, &row)?;
                         Ok(Stored {
                             version,
@@ -890,7 +874,11 @@ impl Store {
                 action,
                 uuid,
                 version,
-                opened: opened.as_ref().is_some_and(Result::is_ok),
+                status: match &opened {
+                    Some(Ok(_)) => 200,
+                    Some(Err(StoreError::NoRoom)) => 503,
+                    _ => 500,
+                },
                 place,
                 purpose: purpose.map(str::to_owned),
             };
@@ -1156,7 +1144,7 @@ impl Store {
         let blob = envelope::seal(&data_key, &ctx, body);
         let wrapped = envelope::wrap(&self.tenant_key, &ctx, &data_key);
         self.objects
-            .put(version, &blob)
+            .put(version, blob)
             .map_err(|e| write_failed(&e))?;
         Ok(wrapped)
     }
@@ -1254,7 +1242,7 @@ impl Store {
             }
             Err(other) => return Err(Unopened::Store(other.into_store())),
         };
-        Ok(envelope::open(&data_key, &ctx, &blob).map_err(|_| StoreError::Damaged)?)
+        Ok(envelope::open_in_place(&data_key, &ctx, blob).map_err(|_| StoreError::Damaged)?)
     }
 
     /// How many versions are packed into pack files: once there are any,
@@ -1788,6 +1776,8 @@ fn names_its_object(place: &Result<Option<Packed>, StoreError>) -> bool {
 struct VersionRow {
     form: vcon::Form,
     gzip: bool,
+    /// The body's size in bytes, as stored.
+    size: usize,
     wrapped: Vec<u8>,
     place: Option<Packed>,
 }
@@ -1805,6 +1795,7 @@ fn version_row(tx: &mut Tx, version: VersionId) -> Result<VersionRow, StoreError
     Ok(VersionRow {
         form,
         gzip: row.gzip,
+        size: usize::try_from(row.size).map_err(|_| StoreError::Damaged)?,
         wrapped: row.wrapped,
         place: row.place,
     })
@@ -2100,6 +2091,9 @@ pub(crate) mod tests {
         /// Runs in every read's first step, between the read of the
         /// vCon's current version and the read of that version's row.
         pub(super) in_first_step: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+        /// Runs before each step of a page under consent, which holds no
+        /// transaction then.
+        pub(super) page_step: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
         /// Runs once, in recovery, after it reads the catalog's rows and
         /// before it removes anything.
         pub(super) after_snapshot: Mutex<Option<StoreHook>>,
@@ -2874,6 +2868,43 @@ pub(crate) mod tests {
         );
     }
 
+    /// The room is asked for with the stored size, once the vCon is found
+    /// and before its object is read: the object here is gone, which a read
+    /// that touched it would answer as damage.
+    #[test]
+    fn a_read_with_no_room_touches_no_object_and_is_recorded_as_unavailable() {
+        let f = fixture();
+        let (found, body) = vcon(UUID, "first");
+        let Ok(Created::New(version)) = f.store.create(&f.caller, &found, &body) else {
+            panic!("a new vCon")
+        };
+        f.fs.remove(&f.store.object_file(version)).expect("remove");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let none = |bytes: usize| {
+            asked.borrow_mut().push(bytes);
+            false
+        };
+        for action in [Action::Read, Action::ReadMasked] {
+            assert_eq!(
+                f.store
+                    .read_as(&f.caller, found.uuid, action, None, &none)
+                    .map(drop),
+                Err(StoreError::NoRoom),
+                "{action:?}"
+            );
+            assert_eq!(get_entry_status(&f), 503, "{action:?}: the record");
+        }
+        assert_eq!(asked.take(), [body.len(); 2], "the stored size, each time");
+        assert_eq!(
+            f.store
+                .read_as(&f.caller, Uuid::max(), Action::Read, None, &none)
+                .map(drop),
+            Err(StoreError::NotFound),
+            "one that is not there"
+        );
+        assert_eq!(asked.take(), [0; 0], "is not asked for");
+    }
+
     /// Makes the failure a read gives.
     pub(super) type Fail = fn() -> ObjectError;
 
@@ -2885,7 +2916,7 @@ pub(crate) mod tests {
     }
 
     impl Objects for ReadsFail {
-        fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+        fn put(&self, version: VersionId, blob: Vec<u8>) -> Result<(), ObjectError> {
             self.inner.put(version, blob)
         }
 
@@ -2917,7 +2948,7 @@ pub(crate) mod tests {
     }
 
     impl Objects for ListFails {
-        fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+        fn put(&self, version: VersionId, blob: Vec<u8>) -> Result<(), ObjectError> {
             self.inner.put(version, blob)
         }
 
@@ -4144,7 +4175,10 @@ pub(crate) mod tests {
     pub(super) fn every_directory(f: &Fixture) {
         for n in 0..=u8::MAX {
             let version = VersionId([n; 16]);
-            f.store.objects.put(version, b"any").expect("written");
+            f.store
+                .objects
+                .put(version, b"any".to_vec())
+                .expect("written");
             f.store.objects.remove(version).expect("removed");
         }
         f.store.objects.sync().expect("synced");

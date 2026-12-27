@@ -142,6 +142,9 @@ pub enum Failure {
     Timeout,
     /// The connection, TLS or HTTP failed.
     Transport,
+    /// The server has no room for more of the file now
+    /// (`limits.body_memory`).
+    NoRoom,
 }
 
 impl fmt::Display for Failure {
@@ -163,6 +166,9 @@ impl fmt::Display for Failure {
             Failure::TooLarge => f.write_str("the file is larger than url_fetch.max_bytes"),
             Failure::Timeout => f.write_str("the fetch took longer than url_fetch.timeout_seconds"),
             Failure::Transport => f.write_str("the connection, TLS or HTTP failed"),
+            Failure::NoRoom => {
+                f.write_str("the server holds as many bytes as limits.body_memory allows")
+            }
         }
     }
 }
@@ -309,6 +315,17 @@ impl Fetcher {
     ///
     /// The [`Failure`] that stopped it.
     pub async fn fetch(&self, url: &str) -> Result<Fetched, Failure> {
+        self.fetch_within(url, |_| true).await
+    }
+
+    /// [`Fetcher::fetch`], asking `room` for each part of the file as it
+    /// arrives, by its size. The fetch ends with [`Failure::NoRoom`] when
+    /// there is none.
+    pub(crate) async fn fetch_within(
+        &self,
+        url: &str,
+        room: impl Fn(usize) -> bool,
+    ) -> Result<Fetched, Failure> {
         let parsed = reqwest::Url::parse(url).map_err(|_| Failure::NotHttps)?;
         if parsed.scheme() != "https" {
             return Err(Failure::NotHttps);
@@ -343,6 +360,9 @@ impl Fetcher {
         while let Some(chunk) = answer.chunk().await.map_err(failure)? {
             if bytes.len() as u64 + chunk.len() as u64 > max {
                 return Err(Failure::TooLarge);
+            }
+            if !room(chunk.len()) {
+                return Err(Failure::NoRoom);
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -642,6 +662,14 @@ mod tests {
             file.content_type.as_deref(),
             Some("audio/x-wav"),
             "its type"
+        );
+        assert_eq!(
+            fetcher
+                .fetch_within(&at("/file"), |size| size > 1 << 20)
+                .await
+                .map(|_| ()),
+            Err(Failure::NoRoom),
+            "no more is held than there is room for"
         );
         let untyped = fetcher.fetch(&at("/untyped")).await.expect("fetched");
         assert_eq!(untyped.content_type, None, "no Content-Type");

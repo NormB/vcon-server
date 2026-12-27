@@ -9,15 +9,16 @@ group = "project"
 
 This page records the security reviews made of vcon-server: what each
 looked at, how, what it found, and where the fixes are. Each entry links
-the pull requests that hold the evidence. The
+the pull requests that hold the evidence, but for the one of 2026-12-25: it was
+private until the release with the fixes was out. The
 [assurance case](@/docs/assurance-case.md) argues why the security
 requirements are met; this page records the work that checked it.
 
-The reviews of 2026-12-13 were made under the maintainer's direction by AI
-coding agents other than the ones that wrote the changes.
+The reviews of 2026-12-13 and 2026-12-25 were made under the maintainer's
+direction by AI coding agents other than the ones that wrote the changes.
 [AI_POLICY.md](https://github.com/NormB/vcon-server/blob/main/AI_POLICY.md)
-says how AI coding agents take part in the work. Each finding was fixed in
-a pull request of its own.
+says how AI coding agents take part in the work. Each finding of 2026-12-13 was
+fixed in a pull request of its own.
 
 These are reviews of chosen changes, not of all of them. The maintainer does
 not read every change before it reaches `main`: a change merges when it has
@@ -27,8 +28,8 @@ says which points a tool enforces and which only a review checks.
 
 ## How a change is reviewed
 
-Each review below tested the merged change from outside, as a user would
-meet it, beside reading its code:
+Each review below, but for the one of 2026-12-25, tested the merged change from
+outside, as a user would meet it, beside reading its code:
 
 - **The built binary, in full scenarios.** The release build runs the
   feature end to end against real services, and the result is read back
@@ -42,6 +43,44 @@ meet it, beside reading its code:
   must be refused.
 - **The old binary.** The previous release runs the same steps, which
   tells a regression from a fault that was there before.
+
+## 2026-12-25: storage, tenants, the listener and the terminal UI
+
+A private review of the code of 0.7.3, in two parts: the storage, the
+PostgreSQL catalog, the tenants and the key rotation; and the listener, the
+export, the sealed backups and the terminal UI. AI coding agents made it by
+reading the source, and ran nothing; no person from outside the project took
+part. It found no way for one tenant to read, change or delete another
+tenant's data. All it found is fixed in 0.7.4.
+
+| Rated | Found | Since |
+|---|---|---|
+| High | the bodies of requests held at once had no total | 0.1.0 |
+| High | PostgreSQL: a server that had lost its lock stored vCons under a key that a rotation then removed | 0.4.6 |
+| Medium | over HTTP/2, an answer that the client did not take kept its connection without a time limit | 0.1.0 |
+| Medium | a date before 1677 or after 2262 in a vCon stopped the tenant's export to Parquet | 0.4.0 |
+| Medium | a start removed the objects that an older catalog did not name before it found that the catalog was older | 0.1.0 |
+| Medium | PostgreSQL: a tenant could be removed with a vCon or a legal hold that another server had just stored | 0.4.18 |
+| Low | a very long line in a vCon stopped the terminal UI | 0.4.7 |
+| Low | one tenant's changes held back the limits of other tenants on another server | 0.4.20 |
+
+Three smaller points were fixed with them: the number of an export's manifest,
+the report of `restore --salvage`, and the order in which `rekey master` makes
+its files durable.
+
+A third part looked at the repairs of 0.7.3 itself. It found these, fixed in
+0.7.4 too:
+
+| Rated | Found | Since |
+|---|---|---|
+| High | the memory that the values of a JSON text take had no bound | 0.1.0 |
+| Medium | a list under consent held the tenant's catalog while it passed over any number of vCons | 0.7.3 |
+| Low | `vcon` signed and encrypted for more signers and recipients than its reader takes | 0.7.3 |
+| Low | `audit erasures-missing` took time by the length of the log times its erasures | 0.7.3 |
+| Low | `audit erasures-missing --since --apply` could remove a subject set after the erasure | 0.7.3 |
+
+The review did not reach the console's own code, the source of the HTTP
+libraries, or the code that moves catalogs between SQLite and PostgreSQL.
 
 ## 2026-12-13: erasures a restore undid, metrics, JOSE algorithms, the push hook
 

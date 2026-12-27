@@ -41,9 +41,10 @@ use serde_json::Value;
 pub use gate::scope;
 
 use crate::access::{self, Caller};
-use crate::api::{self, App, Problem};
+use crate::api::{self, App, Place, Problem};
 use crate::audit::{Action, Actor, Entry};
 use crate::ids::TenantId;
+use crate::store::{Room, StoreError};
 
 /// What every client is told the server holds.
 const INSTRUCTIONS: &str = "vcon-server stores vCons, encrypted at rest, and \
@@ -288,10 +289,32 @@ pub(crate) async fn opened(
 /// A stored version's JSON text, inflated within `limit` when it was
 /// stored gzipped, with the characters the fence never holds raw escaped.
 pub(crate) fn vcon_text(stored: &crate::store::Stored, limit: u64) -> Result<String, Outcome> {
-    let damaged = || Outcome::Answered(Problem::Store(crate::store::StoreError::Damaged));
+    let damaged = || Outcome::Answered(Problem::Store(StoreError::Damaged));
     let text = api::inflated(stored, limit).map_err(Outcome::Answered)?;
     let text = String::from_utf8(text).map_err(|_| damaged())?;
     Ok(fence::escape_json(&text))
+}
+
+/// A result made of a stored vCon of `tenant`: `read` reads it once there is
+/// room for it, and records the read; `page` then makes the result, in a
+/// turn, since it inflates the whole vCon.
+pub(crate) async fn stored_page<T: Send + 'static>(
+    server: &Server,
+    tenant: TenantId,
+    read: impl FnOnce(Room<'_>) -> Result<T, StoreError> + Send + 'static,
+    page: impl FnOnce(&T) -> Result<Value, Outcome> + Send + 'static,
+) -> Result<Value, Outcome> {
+    let app = &server.app;
+    let (found, place) = app
+        .read_stored(tenant, read)
+        .await
+        .map_err(Outcome::Answered)?;
+    let turn = app.bodies.turn().await;
+    api::blocking(move || {
+        let _held = (place, turn);
+        page(&found)
+    })
+    .await
 }
 
 /// A result holding a piece of `text`: `head`'s members, the piece fenced,
@@ -382,6 +405,14 @@ fn caller_of(extensions: &Extensions) -> Option<Caller> {
         .get::<axum::http::request::Parts>()
         .and_then(|parts| parts.extensions.get::<Caller>())
         .copied()
+}
+
+/// The room a request to `/mcp` was admitted with.
+fn room_of(extensions: &Extensions) -> Option<Arc<Place>> {
+    extensions
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Arc<Place>>())
+        .cloned()
 }
 
 /// Whether `caller` may call the tool, by the scope rule.
@@ -496,7 +527,7 @@ impl ServerHandler for Server {
                 .counted(caller, action, Problem::RateLimited, Some(retry))
                 .await);
         }
-        let Some(_slot) = self.gate.slot() else {
+        let Some(slot) = self.gate.slot() else {
             return Err(self
                 .counted(caller, action, Problem::AtCapacity, None)
                 .await);
@@ -508,15 +539,22 @@ impl ServerHandler for Server {
             return Err(self.recorded(caller, action, Problem::Forbidden).await);
         }
         // The tool runs in its own task, so a panic in it is answered and
-        // recorded as internal instead of leaving the request unanswered.
+        // recorded as internal instead of leaving the request unanswered. It
+        // goes on when the client is gone, with the arguments in memory: the
+        // slot and the message's room are the task's.
         let (run, server, arguments) = (
             spec.run,
             self.clone(),
             request.arguments.unwrap_or_default(),
         );
-        let ran = tokio::spawn(async move { (run)(&server, caller, arguments).await }).await;
+        let held = (slot, room_of(&context.extensions));
+        let ran = tokio::spawn(async move {
+            let _held = held;
+            (run)(&server, caller, arguments).await
+        })
+        .await;
         let Ok(ran) = ran else {
-            let failed = Problem::Store(crate::store::StoreError::Io);
+            let failed = Problem::Store(StoreError::Io);
             let entry = refusal(caller, action, failed);
             let problem = self.app.refuse(caller.tenant, entry, failed).await;
             return Ok(CallToolResult::structured_error(problem.document()).into());
@@ -555,6 +593,11 @@ async fn count(app: &Arc<App>, tenant: Option<TenantId>, entry: Entry) -> bool {
 /// read within the limits, and the caller passed on inside the request.
 /// Each answered request is then counted in the key's log; one that cannot
 /// be counted answers audit-failed.
+///
+/// The body and the values rmcp makes of it have one place, which goes with
+/// the request to the task the tool runs in: the message is counted until the
+/// tool has ended. The text of a vCon to store is in the body, whose two
+/// copies stand for that text and for its sealed copy once the body is gone.
 async fn admit(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let caller = match api::authenticated(&app, &parts.headers).await {
@@ -572,12 +615,25 @@ async fn admit(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     let answer = if let Some(refused) = unopened {
         refused.into_response()
     } else {
-        match api::read_body(body, &parts.headers, &app.limits).await {
+        let place = Arc::new(app.bodies.place(caller.tenant));
+        match app.read_body_in(body, &parts.headers, &place).await {
             Ok(body) => {
                 let json = is_json(&parts.headers);
-                parts.extensions.insert(caller);
-                let answer = next.run(Request::from_parts(parts, Body::from(body))).await;
-                as_documented(answer, json)
+                // rmcp parses a body of this type alone.
+                let room = if json {
+                    api::room_for_values(&body, &place)
+                } else {
+                    Ok(())
+                };
+                match room {
+                    Ok(()) => {
+                        parts.extensions.insert(caller);
+                        parts.extensions.insert(place);
+                        let request = Request::from_parts(parts, Body::from(body));
+                        as_documented(next.run(request).await, json)
+                    }
+                    Err(refused) => refused.into_response(),
+                }
             }
             Err(refused) => refused.into_response(),
         }

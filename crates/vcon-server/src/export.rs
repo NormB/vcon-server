@@ -270,14 +270,19 @@ fn next_seq(target: &dyn Target, dir: &str) -> Result<u64, ExportError> {
     let names = target
         .list(&format!("{dir}manifest/"))
         .map_err(|e| ExportError::Target(e.to_string()))?;
-    let highest = names
+    let highest: u64 = names
         .iter()
         .filter_map(|name| name.strip_suffix(".json"))
         .filter(|n| n.len() == 20 && n.bytes().all(|b| b.is_ascii_digit()))
         .filter_map(|n| n.parse::<u64>().ok())
         .max()
         .unwrap_or(0);
-    Ok(highest + 1)
+    highest.checked_add(1).ok_or_else(|| {
+        ExportError::Target(format!(
+            "{dir}manifest/{highest:020}.json has the highest number a manifest can have, so \
+             there is none for the next: export to another target"
+        ))
+    })
 }
 
 /// Finishes `file` and writes it under a new random name in `date`'s
@@ -346,10 +351,12 @@ fn about(
         }
     };
     let fields = fields.unwrap_or_default();
+    // Any RFC 3339 date is stored, the year 9999 too. The column holds what
+    // nanoseconds in 64 bits hold, 1677 to 2262; a date outside is NULL.
     let time = |text: &Option<String>| {
         text.as_deref()
             .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok())
-            .map(crate::clock::nanos)
+            .and_then(crate::clock::nanos_of)
     };
     let count = |n: Option<usize>| n.and_then(|n| i32::try_from(n).ok());
     let mut about = columns::About {
@@ -760,6 +767,69 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    /// A vCon may carry any RFC 3339 date. One that 64 bits of nanoseconds
+    /// do not hold is NULL in its column, and every other column of the row,
+    /// and every other vCon of the tenant, is exported.
+    #[test]
+    fn an_export_writes_null_for_a_vcon_date_outside_the_nanosecond_range() {
+        let f = fixture();
+        // The first and the last date each side of the range, by seconds.
+        let dates = [
+            ("0001-01-01T00:00:00Z", false),
+            ("1677-09-21T00:12:43Z", false),
+            ("1677-09-21T00:12:44Z", true),
+            ("2262-04-11T23:47:16Z", true),
+            ("2262-04-11T23:47:17Z", false),
+            ("9999-12-31T23:59:59Z", false),
+        ];
+        let mut wanted = BTreeMap::new();
+        for (n, (date, held)) in (1_u8..).zip(dates) {
+            let body = json!({
+                "vcon": "0.4.0",
+                "uuid": uuid(n),
+                "created_at": date,
+                "updated_at": date,
+                "parties": [],
+            });
+            create(&f, body.to_string().as_bytes());
+            wanted.insert(
+                uuid(n).parse::<Uuid>().expect("uuid").as_bytes().to_vec(),
+                (date, held),
+            );
+        }
+        let out = tempfile::tempdir().expect("temp dir");
+        let done = run(&f, Metadata::Full, out.path());
+        assert_eq!((done.rows, done.unread), (6, 0), "every vCon is exported");
+        for row in rows_of(out.path(), &done) {
+            let (date, held) = wanted[&bytes_of(&row["uuid"])];
+            for name in ["created_at", "updated_at"] {
+                assert_eq!(
+                    row[name] != Field::Null,
+                    held,
+                    "{name} of {date}: NULL unless the column holds it"
+                );
+            }
+            assert_eq!(row["party_count"], Field::Int(0), "{date}: the rest");
+        }
+    }
+
+    #[test]
+    fn a_target_with_the_highest_manifest_number_is_refused() {
+        let f = fixture();
+        stored(&f);
+        let out = tempfile::tempdir().expect("temp dir");
+        let manifests = out.path().join(tenant_dir(&f.store)).join("manifest");
+        std::fs::create_dir_all(&manifests).expect("a directory");
+        std::fs::write(manifests.join(format!("{}.json", u64::MAX)), "{}").expect("written");
+        let target = DirTarget::new(out.path(), Arc::new(OsFs));
+        let refused = export(&f.store, &plan(Metadata::None), &target, f.clock.now());
+        assert!(
+            matches!(&refused, Err(ExportError::Target(why)) if why.contains("another target")),
+            "there is no next number: {refused:?}"
+        );
+        assert_eq!(files(out.path()).len(), 1, "and nothing is written");
     }
 
     /// The columns of `counts` and `full`, from the catalog row and the

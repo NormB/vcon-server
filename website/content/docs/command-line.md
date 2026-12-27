@@ -200,7 +200,9 @@ It reads no configuration, needs no locked memory, and runs on any machine.
 `tenant remove` without `--force` removes only a tenant that keeps no
 version. `--force` also removes one that does, unless a uuid of it is under a
 legal hold. `--override-holds` destroys even held vCons; it exists only here,
-never over HTTP, and only with the server stopped.
+never over HTTP, and only with the server stopped. Since 0.7.4 it is also the
+only way to remove a tenant whose `catalog.sqlite` is lost, since nobody can
+then say what it kept.
 
 `tenant set-metadata` sets which clear columns the tenant's Parquet exports
 carry: `none` (the default), `counts` or `full`. See
@@ -339,7 +341,10 @@ See [back up and restore](@/docs/backup-and-restore.md#find-what-the-restore-und
 rewrapped under it, in batches, and the tenant's catalog is re-encrypted under
 it, so the old key opens nothing the tenant keeps. Bodies are not
 re-encrypted. A run that stops, for any reason, is finished by running it
-again.
+again. Since 0.7.4 it is refused, with nothing changed, for a tenant whose
+catalog was put back from an older copy
+([`audit-rolled-back`](@/problems/audit-rolled-back.md)): put back the newest
+copy first.
 
 `rekey master` rewraps every tenant key, and every key a stopped
 `rekey tenant` left pending, under the master key in `--new-master`. It works
@@ -507,7 +512,9 @@ Since 0.7.0. The how-to is [seal backups to a custodian](@/docs/sealed-backups.m
   check passed. `--unknown-signer` opens a backup whose signer's public key
   is lost: neither signature is checked, and it exits 1 after writing.
   `--salvage` writes the undamaged files of a damaged backup with
-  `SALVAGED.json` beside them, and exits 1.
+  `SALVAGED.json` beside them, and exits 1. Since 0.7.4 a backup that holds
+  a file of that name is salvaged too: the report then has the first free
+  name of `SALVAGED-1.json` and on, which `mark` in the output tells.
 - A receipt that cannot be written makes `backup` exit 1 after the backup is
   made and recorded: the report holds the receipt.
 - `rekey master` lists the sealed backups that open only with the old root
@@ -527,9 +534,11 @@ hidden, as Parquet files under `tenant=<id>/date=<yyyy-mm-dd>/`, and then a
 manifest, `tenant=<id>/manifest/<seq>.json`, that names them. It reads the
 store and changes nothing in it but one `export` record in the tenant's audit
 log. `--since` and `--until` are RFC 3339 times; a version stored at or after
-`--since` and before `--until` is exported. Since 0.7.3 `personal` lists the
-columns that hold names and numbers in clear, and `--omit-names` leaves them
-out. See
+`--since` and before `--until` is exported. Since 0.7.4 a `--since` before 1677
+or an `--until` after 2262, such as `9999-12-31T23:59:59Z`, is no bound, and the
+other way round nothing is exported; before, such a time stopped the command.
+Since 0.7.3 `personal` lists the columns that hold names and numbers in clear,
+and `--omit-names` leaves them out. See
 [export to Parquet](@/docs/export-parquet.md).
 
 ## Storage

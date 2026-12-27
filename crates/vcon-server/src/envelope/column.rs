@@ -15,7 +15,7 @@ use std::fmt;
 use super::locked::LockedPage;
 use super::{KEY_LEN, Key, KeyError, LABEL, NONCE_LEN, TAG_LEN, gcm_open, sealed_blob};
 use crate::crypto::{hkdf_sha256, hmac_sha256};
-use crate::ids::TenantId;
+use crate::ids::{KeyId, TenantId};
 
 /// The HKDF info that makes the key sealed columns are derived from.
 const COLUMN_LABEL: &[u8] = b"vcon-server/v1 columns";
@@ -40,6 +40,8 @@ pub const SEALED_COLUMN_OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 pub struct ColumnKeys {
     column: Key,
     index: Key,
+    /// The id of the catalog key they are derived from.
+    catalog: KeyId,
 }
 
 impl fmt::Debug for ColumnKeys {
@@ -75,7 +77,15 @@ impl ColumnKeys {
         Ok(ColumnKeys {
             column: derive_key(catalog.bytes(), COLUMN_LABEL)?,
             index: derive_key(catalog.bytes(), INDEX_LABEL)?,
+            catalog: catalog.id(),
         })
+    }
+
+    /// The id of the catalog key these keys are derived from, which a
+    /// catalog in PostgreSQL names: a transaction compares the two.
+    #[must_use]
+    pub fn catalog_id(&self) -> KeyId {
+        self.catalog
     }
 }
 

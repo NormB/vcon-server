@@ -319,6 +319,48 @@ async fn an_encrypted_vcon_outside_the_rules_is_refused() {
     );
 }
 
+/// The client is told how many there are and how many the server takes, so
+/// it need not guess which of a vCon's many rules it broke.
+#[tokio::test]
+async fn too_many_signatures_or_recipients_are_told_with_the_limit() {
+    let s = server().await;
+    let writer = s.key(&[Scope::Write]);
+    let vcon = vcon(UUID, None).to_string();
+    let signed = json!({
+        "payload": b64(vcon.as_bytes()),
+        "signatures": vec![signature(); 17],
+    });
+    let recipient = json!({"header": {"alg": "RSA-OAEP"}, "encrypted_key": "aw"});
+    for (body, title, count, limit) in [
+        (signed.to_string().into_bytes(), "bad-jws", "17", "16"),
+        (
+            jwe_with("recipients", json!(vec![recipient; 65])),
+            "bad-jwe",
+            "65",
+            "64",
+        ),
+    ] {
+        let answer = post(&s, &writer, body).await;
+        assert_eq!(answer.status(), 422, "{title}");
+        let document: Value =
+            serde_json::from_str(&answer.text().await.expect("text")).expect("JSON");
+        assert_eq!(
+            document["type"],
+            format!("https://vcon-server.com/problems/{title}"),
+            "the type"
+        );
+        let detail = document["detail"].as_str().expect("a detail");
+        for number in [count, limit] {
+            assert!(
+                detail
+                    .split(|c: char| !c.is_ascii_digit())
+                    .any(|n| n == number),
+                "{number} in {detail:?}"
+            );
+        }
+    }
+}
+
 /// The documented path from sipnab: what its `sign_only` rule writes
 /// (crates/vcon/tests/fixtures/sipnab/README.md) is stored, and read back
 /// byte for byte.

@@ -32,8 +32,8 @@
 
 use serde_json::{Map, Value};
 
-use crate::json::parse_object;
-use crate::read::{MAX_RECIPIENTS, Rejection};
+use crate::json::parse_within;
+use crate::read::{MAX_CRIT_NAMES, MAX_JSON_MEMORY, MAX_RECIPIENTS, MAX_SIGNATURES, Rejection};
 use crate::rules::{Kind, Location, Version, Violation};
 use crate::write::is_https;
 
@@ -178,8 +178,17 @@ pub(crate) fn check_signature(
     if !header.contains_key("x5c") && !header.contains_key("x5u") {
         return Err(Rejection::MissingChain);
     }
-    uuids.extend(header.get("uuid").cloned());
-    uuids.extend(protected.get("uuid").cloned());
+    // Only text can be a uuid; anything else is no uuid of any vCon, and is
+    // not copied, since it may be as large as the body.
+    for value in [header.get("uuid"), protected.get("uuid")]
+        .into_iter()
+        .flatten()
+    {
+        uuids.push(match value {
+            Value::String(text) => Value::String(text.clone()),
+            _ => Value::Null,
+        });
+    }
     profile.in_every_version()
 }
 
@@ -288,7 +297,10 @@ fn recipient_headers(
     let Some(Value::Array(recipients)) = object.get("recipients") else {
         return Err(Rejection::BadJwe);
     };
-    if !(1..=MAX_RECIPIENTS).contains(&recipients.len()) {
+    if recipients.len() > MAX_RECIPIENTS {
+        return Err(Rejection::TooManyRecipients(recipients.len()));
+    }
+    if recipients.is_empty() {
         return Err(Rejection::BadJwe);
     }
     recipients
@@ -320,6 +332,10 @@ fn algorithm(value: Option<&Value>) -> Result<(), Rejection> {
     }
 }
 
+/// The most memory the values of one protected header may take: a part of
+/// [`MAX_JSON_MEMORY`] for each of the signatures a layer may have.
+pub(crate) const HEADER_MEMORY: usize = MAX_JSON_MEMORY / MAX_SIGNATURES;
+
 /// The protected header a `protected` member carries: base64url of one
 /// JSON object; anything else is `malformed`.
 fn protected_header(value: &Value, malformed: Rejection) -> Result<Map<String, Value>, Rejection> {
@@ -332,7 +348,7 @@ fn protected_header(value: &Value, malformed: Rejection) -> Result<Map<String, V
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(text) else {
         return Err(malformed);
     };
-    parse_object(&bytes).map_err(|refused| match refused {
+    parse_within(&bytes, &mut { HEADER_MEMORY }).map_err(|refused| match refused {
         Rejection::NotJson => malformed,
         other => other,
     })
@@ -405,14 +421,11 @@ pub(crate) const JWE_PARAMETERS: &[&str] = &[
 pub(crate) enum Crit {
     /// It is not as RFC 7515 (section 4.1.11) says.
     Malformed,
+    /// It lists this many names, more than [`MAX_CRIT_NAMES`].
+    TooMany(usize),
     /// It names an extension. This crate knows none.
     Unknown,
 }
-
-/// The most names a `crit` may list. Every well-formed list is refused, as
-/// this crate knows no extension, so the bound only keeps the comparison of
-/// its names short.
-const MAX_CRIT: usize = 16;
 
 /// Checks the `crit` of a JWS or a JWE (RFC 7515, section 4.1.11; RFC 7516,
 /// section 4.1.13): `protected` is its protected header, `others` are the
@@ -420,7 +433,7 @@ const MAX_CRIT: usize = 16;
 /// standards define. A `crit` belongs in the protected header, and is a
 /// list, not empty, of the names of extensions, each once and each a
 /// parameter of these headers. The recipient must know every one. A list of
-/// more than [`MAX_CRIT`] is malformed, whatever it names.
+/// more than [`MAX_CRIT_NAMES`] is refused for its length, whatever it names.
 pub(crate) fn crit(
     protected: &Map<String, Value>,
     others: &[&Map<String, Value>],
@@ -435,7 +448,10 @@ pub(crate) fn crit(
     let Value::Array(names) = crit else {
         return Err(Crit::Malformed);
     };
-    let well_formed = (1..=MAX_CRIT).contains(&names.len())
+    if names.len() > MAX_CRIT_NAMES {
+        return Err(Crit::TooMany(names.len()));
+    }
+    let well_formed = !names.is_empty()
         && names.iter().enumerate().all(|(at, value)| {
             value.as_str().is_some_and(|name| {
                 !defined.contains(&name)
@@ -915,6 +931,21 @@ mod tests {
             refused(Rejection::DuplicateKey),
             "a protected header that repeats a name could mean two algorithms"
         );
+    }
+
+    /// Each of the signatures of a layer may have one, so that one takes no
+    /// more than its part of what the values of a body may.
+    #[test]
+    fn a_protected_header_has_a_part_of_the_memory_of_a_body() {
+        let of = |count: usize| {
+            let header = json!({"alg": "RS256", "x_many": vec![json!({"": 0}); count]});
+            by_syntax(&signature_with(
+                "protected",
+                Some(json!(protected(&header))),
+            ))
+        };
+        assert_eq!(of(3_000), EVERY_SYNTAX.map(|_| Ok(())), "within its part");
+        assert_eq!(of(7_000), refused(Rejection::TooManyValues), "past it");
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! The keys and the signatures are made by AWS-LC here whichever library the
 //! crate verifies with, so a build on OpenSSL reads what AWS-LC wrote.
 
-use super::{Algorithm, Failure, KeyError, P_25519, SMALL_ORDER, TrustedKeys, claimed};
+use super::{
+    Algorithm, Failure, KeyError, MAX_KEYS_TRIED, P_25519, SMALL_ORDER, TrustedKeys, claimed,
+};
 use crate::crypto;
 use crate::read::MAX_SIGNATURES;
 use crate::write::{Chain, MlDsa};
@@ -15,7 +17,7 @@ use aws_lc_rs::signature::{
     ML_DSA_87_SIGNING, PqdsaKeyPair, RSA_PKCS1_SHA256, RsaKeyPair, UnparsedPublicKey,
 };
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value, json};
 
 mod rfc9964;
@@ -783,9 +785,93 @@ fn a_jws_with_too_many_signatures_is_refused_before_any_is_verified() {
     all.insert(0, good);
     assert_eq!(
         keys.by(&jws(VCON, all)),
-        Err(Failure::Malformed),
+        Err(Failure::TooManySignatures(MAX_SIGNATURES + 1)),
         "one more is refused, though the first is good"
     );
+}
+
+/// `count` trusted ES256 keys, each of its own `kid`.
+fn many(count: usize) -> Vec<Signer> {
+    (0..count).map(|n| ec("ES256", &format!("k{n}"))).collect()
+}
+
+/// A signature by `signer` that names no `kid`, with `header` as its Header
+/// Object.
+fn nameless(signer: &Signer, header: &Value) -> Value {
+    split(signer, Some(&json!({"alg": signer.alg})), header, VCON)
+}
+
+/// The public key of `signer` as a certificate holds it, among other bytes.
+fn certificate(signer: &Signer) -> Value {
+    let mut der = vec![0x30, 0x82, 1, 1];
+    der.push(4);
+    for half in ["x", "y"] {
+        let text = signer.jwk[half].as_str().expect("a coordinate");
+        der.extend(URL_SAFE_NO_PAD.decode(text).expect("base64url"));
+    }
+    der.extend([0xa3, 2, 5, 0]);
+    json!({"x5c": [STANDARD.encode(der)]})
+}
+
+#[test]
+fn a_signature_without_a_kid_is_tried_on_a_bounded_number_of_keys() {
+    let signers = many(MAX_KEYS_TRIED + 2);
+    let keys = keys_of(&signers.iter().collect::<Vec<_>>());
+    let by = |n: usize, header: &Value| keys.by(&jws(VCON, vec![nameless(&signers[n], header)]));
+    assert_eq!(
+        by(MAX_KEYS_TRIED, &chain()),
+        Ok(format!("k{MAX_KEYS_TRIED}")),
+        "the last key that is tried"
+    );
+    let last = MAX_KEYS_TRIED + 1;
+    assert_eq!(
+        by(last, &chain()),
+        Err(Failure::KeysUntried),
+        "the one after it is not"
+    );
+    assert_eq!(
+        by(last, &certificate(&signers[last])),
+        Ok(format!("k{last}")),
+        "its certificate says which to try first"
+    );
+    assert_eq!(
+        by(last, &certificate(&signers[0])),
+        Err(Failure::KeysUntried),
+        "a certificate of another key proves nothing"
+    );
+    let named = signature(
+        &signers[last],
+        &json!({"alg": "ES256", "kid": format!("k{last}")}),
+        VCON,
+    );
+    assert_eq!(
+        keys.by(&jws(VCON, vec![named])),
+        Ok(format!("k{last}")),
+        "a kid names it"
+    );
+}
+
+#[test]
+fn the_keys_tried_are_counted_over_all_signatures_of_a_vcon() {
+    let signers = many(MAX_KEYS_TRIED / 2 + 1);
+    let keys = keys_of(&signers.iter().collect::<Vec<_>>());
+    let stranger = nameless(&ec("ES256", "k9"), &chain());
+    let with = |strangers: usize, by: usize| {
+        let mut all = vec![stranger.clone(); strangers];
+        all.push(nameless(&signers[by], &chain()));
+        keys.by(&jws(VCON, all))
+    };
+    assert_eq!(
+        with(1, MAX_KEYS_TRIED / 2),
+        Ok(format!("k{}", MAX_KEYS_TRIED / 2)),
+        "two signatures may try every key"
+    );
+    assert_eq!(
+        with(2, 1),
+        Err(Failure::KeysUntried),
+        "a third has the first key alone"
+    );
+    assert_eq!(with(2, 0), Ok("k0".to_owned()), "which is still tried");
 }
 
 /// Every name of the list is a parameter of the protected header, so only
@@ -796,8 +882,10 @@ fn a_long_crit_list_is_refused_without_comparing_every_pair() {
     let keys = keys_of(&[&signer]);
     for (count, why) in [
         (16, Failure::UnknownCrit),
-        (17, Failure::MalformedCrit),
-        (50_000, Failure::MalformedCrit),
+        (17, Failure::TooManyCritNames(17)),
+        (5_000, Failure::TooManyCritNames(5_000)),
+        // A header this large is not read at all.
+        (50_000, Failure::Malformed),
     ] {
         let mut protected = json!({"alg": "ES256", "kid": "k1"});
         let names: Vec<String> = (0..count).map(|n| format!("x{n}")).collect();

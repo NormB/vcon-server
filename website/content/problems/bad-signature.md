@@ -12,7 +12,9 @@ The server is set with `signatures.require = true`, and none of the signatures o
 
 A `crit` names extensions that a reader must know ([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.11)), and the server knows none. The `detail` tells one that names an extension from one that is malformed. One such signature, or one of an unknown algorithm, does not refuse a vCon that a trusted key signed too.
 
-From 0.7.0 the member `detail` says which of these it was.
+From 0.7.0 the member `detail` says which of these it was. Since 0.7.4 it gives the number and the limit for more than 16 signatures in the outer layer and for a `crit` of more than 16 names.
+
+Since 0.7.4 it is also the answer when the signature names no `kid` and the server would have to try too many trusted keys. For such a signature the server tries the trusted key that its first `x5c` certificate holds, then the others of its algorithm, and at most 64 keys for one vCon beyond the first for each signature.
 
 ## What to do
 

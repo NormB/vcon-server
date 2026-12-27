@@ -106,6 +106,7 @@ CI_ONLY = {
     "scripts/libvcon.sh panic": "builds libvcon a second time, with a planted panic",
     "scripts/libvcon.sh asan": "builds libvcon and the standard library with AddressSanitizer on the pinned nightly",
     "scripts/libvcon.sh abi": "builds libvcon of the newest release and of the tree and compares them with abidiff, which the hook does not install",
+    "scripts/libvcon.sh version": "compares the tree with the tag of the newest release, which the hook's copy of the staged files does not have; the hook runs scripts/test_libvcon_rules.py, which runs it in a repository of its own",
     "scripts/libvcon.sh cost": "measures; it checks nothing",
     "scripts/reproducible-build.sh check": "builds the release binary twice in the release container",
     "scripts/advertised_release.py decide": "reads the repository's GitHub releases; the hook runs its tests, scripts/test_advertised_release.py",

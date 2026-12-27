@@ -58,7 +58,7 @@ A = approved; N = in no NIST standard; – = not used for protection.
 |---|---|---|---|---|
 | Bodies, tenant keys and data keys at rest; sealed columns of the PostgreSQL catalog | AES-256-GCM, a random 96-bit nonce made by the library | [FIPS 197](https://csrc.nist.gov/pubs/fips/197/final), [SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) 8.2.2 | A | the build's library |
 | Catalog keys, column keys, fingerprint keys from a parent key | HKDF with SHA-256 | [SP 800-56C](https://csrc.nist.gov/pubs/sp/800/56/c/r2/final) | A as a function; that standard is written for shared secrets, not for stored keys | the build's library |
-| Values the PostgreSQL catalog is searched by; an erased party's fingerprint | HMAC with SHA-256 | [FIPS 198-1](https://csrc.nist.gov/pubs/fips/198-1/final) | A | the build's library |
+| Values the PostgreSQL catalog is searched by; an erased party's fingerprint; since release 0.7.4 the cursor of a list under consent that ends early, under a key made from the tenant's | HMAC with SHA-256 | [FIPS 198-1](https://csrc.nist.gov/pubs/fips/198-1/final) | A | the build's library |
 | Token hashes, session ids, the audit logs' hash trees | SHA-256 | [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | A | the build's library |
 | `content_hash` of the files a vCon refers to | SHA-512, SHA-384, SHA-256 | FIPS 180-4 | A | the build's library |
 | Signed audit checkpoints | Ed25519 | [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) | A | the build's library |

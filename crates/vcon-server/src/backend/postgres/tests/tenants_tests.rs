@@ -484,6 +484,68 @@ mod on_a_server {
     // What must be refused.
 
     #[test]
+    fn a_server_whose_lock_connection_closed_does_not_write_under_a_rotated_key() {
+        let w = world();
+        let (_catalogs, server) = w.serve();
+        let id = server.create(Actor::Cli, "acme", None).expect("makes");
+        let uuid = store_one(&server, id, 1);
+        let store = server.store(id).expect("the server's open store");
+        // The session that holds the server's lock ends, as a failover ends
+        // it; the pool's other connections go on.
+        let ended = wait(async {
+            let admin = w.db.admin().await;
+            admin
+                .query_one(
+                    "SELECT count(pg_terminate_backend(l.pid, 10000)) FROM pg_locks l \
+                     JOIN pg_database d ON d.oid = l.database \
+                     WHERE d.datname = current_database() AND l.locktype = 'advisory'",
+                    &[],
+                )
+                .await
+                .expect("ends the session")
+                .get::<_, i64>(0)
+        });
+        assert_eq!(ended, 1, "the one connection that held a lock");
+        let (catalogs, objects) = w.places(Sharing::Alone);
+        let command = Tenants::open_in(
+            &w.data(),
+            w.master("master.key"),
+            Arc::new(OsFs),
+            TestClock::at(conformance::START),
+            objects,
+            &catalogs,
+        )
+        .expect("the command has the database to itself");
+        command.rekey_tenant(Actor::Cli, id).expect("rotates");
+
+        let who = Caller {
+            key: Key::generate().expect("key").id(),
+        };
+        let (found, body) = conformance::vcon("01a07da8-c2bb-83e5-b9a2-279e0d16bc02", "late");
+        assert!(
+            matches!(
+                store.create(&who, &found, &body),
+                Err(crate::store::StoreError::Io)
+            ),
+            "a vCon stored under the old key could never be read again"
+        );
+        assert!(
+            matches!(store.get(&who, uuid), Err(crate::store::StoreError::Io)),
+            "and a stored vCon is not answered as missing"
+        );
+        assert_eq!(w.rows(id, "version"), 1, "nothing was added");
+        assert!(
+            command
+                .store(id)
+                .expect("the store")
+                .get(&who, uuid)
+                .is_ok(),
+            "the vCon reads under the new key"
+        );
+        stop((catalogs, command));
+    }
+
+    #[test]
     fn another_master_key_is_refused_as_the_database_s_wrong_key() {
         let w = world();
         stop(w.serve());
@@ -689,6 +751,72 @@ mod on_a_server {
             0,
             "and its creating row is gone"
         );
+    }
+
+    #[test]
+    fn an_empty_removal_refuses_a_vcon_another_server_stored_after_the_drain() {
+        let w = world();
+        let (_one, first) = w.serve();
+        let (_two, second) = w.serve();
+        let id = first.create(Actor::Cli, "acme", None).expect("a tenant");
+        let stored = Arc::new(std::sync::Mutex::new(None));
+        let (second, late) = (Arc::new(second), stored.clone());
+        let writer = second.clone();
+        first.between_removal(Box::new(move |_| {
+            *late.lock().expect("stored") = Some(store_one(&writer, id, 1));
+        }));
+        assert_eq!(
+            first.remove(Actor::Cli, id, Removal::Empty),
+            Err(TenantError::HoldsVcons),
+            "the vCon the other server answered 201 for is seen"
+        );
+        assert_eq!(names(&first), ["acme"], "the tenant stays");
+        let uuid = stored.lock().expect("stored").take().expect("a vCon");
+        let who = Caller {
+            key: Key::generate().expect("a key").id(),
+        };
+        for (server, tenants) in [("first", &first), ("second", &*second)] {
+            let store = tenants.store(id).expect("its store");
+            assert!(
+                store.get(&who, uuid).is_ok(),
+                "the {server} server reads it"
+            );
+        }
+        store_one(&second, id, 2);
+        first
+            .remove(Actor::Cli, id, Removal::Force)
+            .expect("nothing is held");
+        assert_eq!(w.rows(id, "version"), 0, "a removal it allows goes on");
+    }
+
+    #[test]
+    fn a_forced_removal_refuses_a_hold_another_server_placed_after_the_drain() {
+        let w = world();
+        let (_one, first) = w.serve();
+        let (_two, second) = w.serve();
+        let id = first.create(Actor::Cli, "acme", None).expect("a tenant");
+        let uuid = store_one(&first, id, 1);
+        first.between_removal(Box::new(move |_| {
+            let who = Caller {
+                key: Key::generate().expect("a key").id(),
+            };
+            second
+                .store(id)
+                .expect("the other server's store")
+                .set_hold(&who, uuid, true)
+                .expect("held");
+        }));
+        assert_eq!(
+            first.remove(Actor::Cli, id, Removal::Force),
+            Err(TenantError::UnderHold),
+            "the hold the other server placed is seen"
+        );
+        assert_eq!(w.rows(id, "version"), 1, "the held vCon is kept");
+        first
+            .remove(Actor::Cli, id, Removal::ForceOverridingHolds)
+            .expect("the command line may");
+        assert_eq!(names(&first), Vec::<String>::new(), "no tenant");
+        assert_eq!(w.rows(id, "version"), 0, "and no version");
     }
 
     #[test]

@@ -221,7 +221,7 @@ fn recovery_keeps_a_named_object_and_removes_a_leftover_in_either_place() {
     let (f, a, b) = mixed();
     let left = [VersionId::generate(), VersionId::generate()];
     for version in left {
-        f.store.objects.put(version, b"left").expect("put");
+        f.store.objects.put(version, b"left".to_vec()).expect("put");
     }
     flat(&f, &left[0].to_string());
     // Half-written: one in each place, in a directory that is there.
@@ -249,7 +249,7 @@ fn recovery_keeps_a_named_object_and_removes_a_leftover_in_either_place() {
 fn a_leftover_removed_below_stays_removed_after_a_crash() {
     let f = fixture();
     let left = VersionId::generate();
-    f.store.objects.put(left, b"left").expect("put");
+    f.store.objects.put(left, b"left".to_vec()).expect("put");
     f.store.recover(Writers::None).expect("recovers");
     f.fs.crash();
     assert_eq!(is_in(&f, left), [false, false], "the directory was synced");
@@ -277,7 +277,7 @@ fn objects_are_spread_over_directories_of_two_digits() {
     for _ in 0..40 {
         f.store
             .objects
-            .put(VersionId::generate(), b"sealed")
+            .put(VersionId::generate(), b"sealed".to_vec())
             .expect("put");
     }
     let names = f.fs.list(&f.store.objects_dir).expect("listed");

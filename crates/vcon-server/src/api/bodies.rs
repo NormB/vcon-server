@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The vcon-server contributors
+//! The memory of the bodies the server holds at once (`limits.body_memory`):
+//! those of requests as they arrive, and those of answers that are a whole
+//! vCon. `limits.body` bounds one of them, and a client may send many: over
+//! HTTP/2 a connection carries `listen::HTTP2_STREAMS` requests at a time.
+//!
+//! The bytes of a request's body are counted from when they arrive until the
+//! last copy of the body is let go. A request that was given up can leave
+//! work in the queue that still holds its body, so what is counted is the
+//! body and not the request. An MCP message is counted until its tool has
+//! ended: the tool keeps text of it that is no copy of the body. A stored vCon
+//! is counted before it is read, by the size its row names, until it is sent.
+//!
+//! The room is shared, and each tenant has a floor beside it, so that no
+//! others can hold all there is: the bytes held are at most
+//! `limits.body_memory` and, for each tenant that holds some, one of the
+//! largest requests.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::fmt;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
+
+use axum::body::{Body, Bytes, HttpBody};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::ids::TenantId;
+
+/// How many times a request's body counts. Its parts are joined into one
+/// body, and one that is stored has its sealed copy beside it: two copies at
+/// a time at most.
+const COPIES: usize = 2;
+
+/// The bytes that a request's body of `length` counts for.
+pub(crate) fn counted(length: usize) -> usize {
+    length.saturating_mul(COPIES)
+}
+
+/// The room for bodies. The listeners of a server share one.
+#[derive(Debug)]
+pub struct Bodies {
+    /// The room that is shared.
+    most: usize,
+    /// A tenant's part of it.
+    most_each: usize,
+    /// The most that one request holds: each tenant's floor.
+    largest: usize,
+    held: Mutex<Held>,
+    reading: Arc<Semaphore>,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    all: usize,
+    /// By tenant, and under None for the operator's keys. A tenant with
+    /// nothing held has no entry.
+    each: HashMap<Option<TenantId>, usize>,
+}
+
+impl Held {
+    fn of(&self, tenant: Option<TenantId>) -> usize {
+        self.each.get(&tenant).copied().unwrap_or(0)
+    }
+
+    /// Counts `to` bytes of `tenant` in place of `from`.
+    fn change(&mut self, tenant: Option<TenantId>, from: usize, to: usize) {
+        self.all = self.all - from + to;
+        let mine = self.each.entry(tenant).or_default();
+        *mine = *mine - from + to;
+        if *mine == 0 {
+            self.each.remove(&tenant);
+        }
+    }
+}
+
+impl Bodies {
+    /// Room for `most` bytes, where one request holds `largest` at most: its
+    /// body twice (`counted`), and the file it is checked with. A tenant
+    /// has at most half of it, so that one alone leaves room for the others.
+    #[must_use]
+    pub fn new(most: usize, largest: usize) -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        Self {
+            most: most.max(largest),
+            most_each: (most / 2).max(largest),
+            largest,
+            held: Mutex::default(),
+            reading: Arc::new(Semaphore::new(cores)),
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Held> {
+        // A panic while the lock is held leaves counts that are whole.
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A place for the body of one request of `tenant`, or of the operator,
+    /// with nothing in it yet.
+    pub(crate) fn place(self: &Arc<Self>, tenant: Option<TenantId>) -> Place {
+        self.place_for(tenant, Side::Request)
+    }
+
+    /// A place for one stored vCon that is read for `tenant`, with nothing
+    /// in it yet.
+    pub(crate) fn answer(self: &Arc<Self>, tenant: TenantId) -> Place {
+        self.place_for(Some(tenant), Side::Answer)
+    }
+
+    fn place_for(self: &Arc<Self>, tenant: Option<TenantId>, side: Side) -> Place {
+        Place {
+            bodies: Arc::clone(self),
+            tenant,
+            side,
+            bytes: AtomicUsize::new(0),
+        }
+    }
+
+    /// A turn to read a vCon: to inflate it and hold its JSON, which takes
+    /// several times the memory of its body. The work needs a core all the
+    /// time, so there are as many turns as cores, and more would end no
+    /// sooner.
+    pub(crate) async fn turn(&self) -> OwnedSemaphorePermit {
+        Arc::clone(&self.reading)
+            .acquire_owned()
+            .await
+            .expect("the turns are never closed")
+    }
+}
+
+/// There is no room for more of a body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoRoom;
+
+impl NoRoom {
+    /// Whether `error` is this one, or was caused by it.
+    pub(crate) fn caused(error: &(dyn Error + 'static)) -> bool {
+        std::iter::successors(Some(error), |&error| error.source()).any(|error| error.is::<Self>())
+    }
+}
+
+impl fmt::Display for NoRoom {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str("the server holds as many bytes of bodies as limits.body_memory allows")
+    }
+}
+
+impl Error for NoRoom {}
+
+/// What a place is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// What a request brings.
+    Request,
+    /// A stored vCon that a request reads.
+    Answer,
+}
+
+/// The bytes counted for one body, given back when it is dropped.
+#[derive(Debug)]
+pub(crate) struct Place {
+    bodies: Arc<Bodies>,
+    tenant: Option<TenantId>,
+    side: Side,
+    bytes: AtomicUsize,
+}
+
+impl Place {
+    /// Whether `more` bytes would have room now. Nothing always has.
+    pub(crate) fn fits(&self, more: usize) -> bool {
+        more == 0 || self.admits(&self.bodies.held(), more)
+    }
+
+    /// Whether `more` bytes, beside those counted here, would have room when
+    /// nobody held any: if not, waiting does not help.
+    pub(crate) fn can_ever_take(&self, more: usize) -> bool {
+        let all = self.bytes.load(Ordering::Relaxed).saturating_add(more);
+        all <= self.bodies.most_each
+    }
+
+    /// Whether `more` bytes have room beside what is `held`: in the tenant's
+    /// part of the shared room, or else in its floor, whatever the others
+    /// hold.
+    ///
+    /// The tenant's reads leave the last quarter of its part, or one of the
+    /// largest requests when that is more, and half of its floor, to what it
+    /// sends: a client that reads much, or takes no answer, does not keep
+    /// the tenant's own writers out. A vCon stored under a larger
+    /// `limits.body` can be larger than all of that. It has room when the
+    /// tenant holds nothing else, or it could never be read.
+    fn admits(&self, held: &Held, more: usize) -> bool {
+        let Bodies {
+            most,
+            most_each,
+            largest,
+            ..
+        } = *self.bodies;
+        let mine = held.of(self.tenant);
+        let within = |limit: usize, now: usize| now.saturating_add(more) <= limit;
+        let (part, floor) = match self.side {
+            Side::Request => (most_each, largest),
+            // A tenant's part is never less than one of the largest.
+            Side::Answer => (most_each - (most_each / 4).max(largest), largest / COPIES),
+        };
+        within(floor, mine)
+            || (within(part, mine) && within(most, held.all))
+            || (self.side == Side::Answer && mine == self.bytes.load(Ordering::Relaxed))
+    }
+
+    /// Counts `more` bytes, if they have room.
+    pub(crate) fn take(&self, more: usize) -> Result<(), NoRoom> {
+        let mut held = self.bodies.held();
+        let before = self.bytes.load(Ordering::Relaxed);
+        self.change(&mut held, before, before.saturating_add(more))
+    }
+
+    /// Counts `bytes` in place of what was counted here before, if the more
+    /// of them have room.
+    pub(crate) fn hold(&self, bytes: usize) -> Result<(), NoRoom> {
+        let mut held = self.bodies.held();
+        let before = self.bytes.load(Ordering::Relaxed);
+        self.change(&mut held, before, bytes)
+    }
+
+    fn change(&self, held: &mut Held, from: usize, to: usize) -> Result<(), NoRoom> {
+        if to > from && !self.admits(held, to - from) {
+            return Err(NoRoom);
+        }
+        held.change(self.tenant, from, to);
+        self.bytes.store(to, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// `body`, whose bytes are counted here until its last copy is dropped.
+    pub(crate) fn keep(self: Arc<Self>, body: impl AsRef<[u8]> + Send + 'static) -> Bytes {
+        Bytes::from_owner(Kept { body, _place: self })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let bytes = *self.bytes.get_mut();
+        if bytes > 0 {
+            self.bodies.held().change(self.tenant, bytes, 0);
+        }
+    }
+}
+
+/// A whole body with its place.
+struct Kept<B> {
+    body: B,
+    _place: Arc<Place>,
+}
+
+impl<B: AsRef<[u8]>> AsRef<[u8]> for Kept<B> {
+    fn as_ref(&self) -> &[u8] {
+        self.body.as_ref()
+    }
+}
+
+/// A request's body whose bytes are counted ([`counted`]) as they arrive. It
+/// ends with [`NoRoom`] at the first part that has none.
+///
+/// Only the first `most` bytes are counted. The reader refuses a body with
+/// more, and that one is too large, room or not: a client told that there is
+/// no room would send it again.
+pub(crate) struct Counted {
+    body: Body,
+    place: Arc<Place>,
+    /// How many more bytes are counted.
+    left: usize,
+}
+
+impl Counted {
+    pub(crate) fn new(body: Body, place: Arc<Place>, most: usize) -> Self {
+        Self {
+            body,
+            place,
+            left: most,
+        }
+    }
+}
+
+impl HttpBody for Counted {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
+        let part = ready!(Pin::new(&mut self.body).poll_frame(cx));
+        if let Some(Ok(frame)) = &part
+            && let Some(data) = frame.data_ref()
+        {
+            let within = data.len().min(self.left);
+            self.left -= within;
+            if let Err(full) = self.place.take(counted(within)) {
+                return Poll::Ready(Some(Err(axum::Error::new(full))));
+            }
+        }
+        Poll::Ready(part)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use axum::http::header::CONTENT_LENGTH;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    use super::*;
+    use crate::api::{Limits, Problem, read_body};
+
+    const BODY: usize = 100;
+
+    /// Room for four bodies, two of them of one tenant.
+    fn bodies() -> Arc<Bodies> {
+        Arc::new(Bodies::new(4 * counted(BODY), counted(BODY)))
+    }
+
+    fn tenant(n: u8) -> Option<TenantId> {
+        Some(TenantId([n; 16]))
+    }
+
+    fn limits(body_timeout: Duration) -> Limits {
+        Limits {
+            body: BODY,
+            inflated: 1 << 20,
+            body_timeout,
+        }
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    /// A body that gives `part` and then nothing more, as a client that
+    /// stops in the middle of one sends it.
+    struct Stopping(Option<Bytes>);
+
+    impl HttpBody for Stopping {
+        type Data = Bytes;
+        type Error = axum::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
+            self.0.take().map_or(Poll::Pending, |part| {
+                Poll::Ready(Some(Ok(http_body::Frame::data(part))))
+            })
+        }
+    }
+
+    async fn read(
+        bodies: &Arc<Bodies>,
+        of: Option<TenantId>,
+        size: usize,
+    ) -> Result<Bytes, Problem> {
+        read_body(
+            Body::from(vec![b'x'; size]),
+            &HeaderMap::new(),
+            &limits(PATIENCE),
+            Some(Arc::new(bodies.place(of))),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn bodies_buffered_at_once_stay_within_the_room() {
+        let bodies = bodies();
+        let mut kept = Vec::new();
+        for n in [1, 1, 2, 2] {
+            kept.push(read(&bodies, tenant(n), BODY).await.expect("room"));
+        }
+        assert_eq!(bodies.held().all, 4 * counted(BODY), "all of it is held");
+        for n in [1, 2] {
+            assert_eq!(
+                read(&bodies, tenant(n), 1).await,
+                Err(Problem::NoRoom),
+                "tenant {n} gets not one byte more"
+            );
+        }
+        kept.pop();
+        assert_eq!(
+            read(&bodies, tenant(2), BODY).await.map(|body| body.len()),
+            Ok(BODY),
+            "one was let go"
+        );
+        drop(kept);
+        assert_eq!(bodies.held().all, 0, "nothing is held at the end");
+        assert!(bodies.held().each.is_empty(), "nor counted for a tenant");
+    }
+
+    #[tokio::test]
+    async fn one_tenant_leaves_half_of_the_room_to_the_others() {
+        let bodies = bodies();
+        let _first = read(&bodies, tenant(1), BODY).await.expect("room");
+        let _second = read(&bodies, tenant(1), BODY).await.expect("room");
+        assert_eq!(
+            read(&bodies, tenant(1), 1).await,
+            Err(Problem::NoRoom),
+            "its half is held"
+        );
+        assert!(read(&bodies, tenant(2), BODY).await.is_ok(), "another's");
+        assert!(read(&bodies, None, BODY).await.is_ok(), "the operator's");
+    }
+
+    /// Two tenants that hold all of the shared room, with answers their
+    /// clients do not take or with bodies that never end, keep no other out,
+    /// nor the operator: each can send and read one of the largest.
+    #[tokio::test]
+    async fn two_tenants_that_hold_the_room_keep_no_other_out() {
+        let bodies = bodies();
+        let filled = [1, 2].map(|n| {
+            let place = bodies.place(tenant(n));
+            place.take(2 * counted(BODY)).expect("a tenant's half");
+            place
+        });
+        assert_eq!(bodies.held().all, 4 * counted(BODY), "nothing is left");
+        for of in [tenant(3), tenant(4), None] {
+            let body = read(&bodies, of, BODY).await;
+            assert!(body.is_ok(), "it sends a body of the largest size");
+            assert_eq!(
+                read(&bodies, of, 1).await,
+                Err(Problem::NoRoom),
+                "it has no more than its floor"
+            );
+            assert_eq!(
+                read(&bodies, of, 0).await.map(|body| body.len()),
+                Ok(0),
+                "a request with no body needs no room"
+            );
+        }
+        let answers = [3, 4].map(|n| {
+            let place = bodies.answer(TenantId([n; 16]));
+            place.hold(BODY).expect("a vCon of the largest size");
+            place
+        });
+        assert_eq!(
+            bodies.held().all,
+            4 * counted(BODY) + 2 * BODY,
+            "the floors are beside the shared room"
+        );
+        drop((filled, answers));
+        assert_eq!(bodies.held().all, 0, "all of it is given back");
+        assert!(bodies.held().each.is_empty(), "and no tenant is left");
+    }
+
+    /// A read key that takes no answer holds what reads may hold, and the
+    /// tenant's writer still gets its bodies in.
+    #[tokio::test]
+    async fn a_tenant_s_reads_leave_room_for_its_writers() {
+        // At four of the largest requests, the default for a large
+        // `limits.body`, a quarter of the tenant's half is less than one.
+        for (largest, reads) in [(16, 12), (8, 6), (4, 2)] {
+            let bodies = Arc::new(Bodies::new(largest * counted(BODY), counted(BODY)));
+            let reader = TenantId([1; 16]);
+            let mut stalled = Vec::new();
+            loop {
+                let place = bodies.answer(reader);
+                if place.hold(BODY).is_err() {
+                    break;
+                }
+                stalled.push(place);
+            }
+            assert_eq!(stalled.len(), reads, "room for {largest}: the reads' part");
+            assert!(
+                read(&bodies, Some(reader), BODY).await.is_ok(),
+                "room for {largest}: its writer stores a body of the largest size"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vcon_larger_than_a_tenant_s_part_is_read_alone() {
+        let bodies = bodies();
+        let of = TenantId([1; 16]);
+        let large = 100 * BODY;
+        let first = bodies.answer(of);
+        assert_eq!(first.hold(large), Ok(()), "the tenant holds nothing else");
+        assert_eq!(first.hold(large + 1), Ok(()), "a read that starts again");
+        assert_eq!(
+            bodies.answer(of).hold(large),
+            Err(NoRoom),
+            "not two at a time"
+        );
+        drop(first);
+        assert_eq!(bodies.answer(of).hold(large), Ok(()), "once it was sent");
+    }
+
+    #[tokio::test]
+    async fn the_part_of_a_body_that_arrived_counts_while_the_rest_is_awaited() {
+        let bodies = bodies();
+        let slow = |of| {
+            let place = Arc::new(bodies.place(of));
+            tokio::spawn(async move {
+                let part = Bytes::from(vec![b'x'; BODY - 1]);
+                read_body(
+                    Body::new(Stopping(Some(part))),
+                    &HeaderMap::new(),
+                    &limits(PATIENCE),
+                    Some(place),
+                )
+                .await
+            })
+        };
+        let waiting = [slow(tenant(1)), slow(tenant(1))];
+        while bodies.held().all < 2 * counted(BODY - 1) {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            read(&bodies, tenant(1), 3).await,
+            Err(Problem::NoRoom),
+            "a body of two bytes is what the tenant's half has left"
+        );
+        for one in waiting {
+            one.abort();
+            assert!(one.await.is_err(), "given up");
+        }
+        assert_eq!(bodies.held().all, 0, "what arrived is let go");
+    }
+
+    #[tokio::test]
+    async fn a_body_declared_past_the_room_is_refused_before_it_is_read() {
+        let bodies = bodies();
+        let _most = read(&bodies, tenant(1), BODY).await.expect("room");
+        let _more = read(&bodies, tenant(1), 1).await.expect("room");
+        let headers = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from(BODY))]);
+        let refused = read_body(
+            Body::new(Stopping(None)),
+            &headers,
+            &limits(PATIENCE),
+            Some(Arc::new(bodies.place(tenant(1)))),
+        )
+        .await;
+        assert_eq!(refused, Err(Problem::NoRoom), "at once");
+    }
+
+    #[tokio::test]
+    async fn a_reset_stream_keeps_its_room_until_its_queued_work_ends() {
+        let bodies = bodies();
+        let body = read(&bodies, tenant(1), BODY).await.expect("room");
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let queued = body.clone();
+        let work = std::thread::spawn(move || {
+            ended.recv().ok();
+            queued.len()
+        });
+        // The request is gone, and its handler's copy with it.
+        drop(body);
+        assert_eq!(
+            bodies.held().all,
+            counted(BODY),
+            "the work still holds the body"
+        );
+        end.send(()).expect("the work waits");
+        assert_eq!(work.join().expect("joins"), BODY, "the work read it");
+        assert_eq!(bodies.held().all, 0, "and let it go");
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_refused_or_late_leaves_nothing_counted() {
+        let bodies = bodies();
+        assert_eq!(
+            read(&bodies, tenant(1), BODY + 1).await,
+            Err(Problem::TooLarge),
+            "past limits.body, though there is room"
+        );
+        let late = read_body(
+            Body::new(Stopping(Some(Bytes::from_static(b"x")))),
+            &HeaderMap::new(),
+            &limits(Duration::from_millis(1)),
+            Some(Arc::new(bodies.place(tenant(1)))),
+        )
+        .await;
+        assert_eq!(late, Err(Problem::Timeout), "late");
+        assert_eq!(bodies.held().all, 0, "both were let go");
+    }
+
+    #[test]
+    fn an_answer_is_counted_from_before_it_is_read_until_it_is_sent() {
+        let bodies = bodies();
+        let place = bodies.answer(TenantId([1; 16]));
+        place.hold(BODY).expect("room");
+        assert_eq!(bodies.held().all, BODY, "before there is a body");
+        place.hold(BODY / 2).expect("less");
+        assert_eq!(bodies.held().all, BODY / 2, "a second look replaces it");
+        let answer = Arc::new(place).keep(vec![b'x'; BODY / 2]);
+        assert_eq!(answer, vec![b'x'; BODY / 2], "the bytes it was given");
+        assert_eq!(bodies.held().all, BODY / 2, "it is being sent");
+        drop(answer);
+        assert_eq!(bodies.held().all, 0, "sent");
+    }
+
+    /// The routes ask for the room: with a tenant's half held, neither a
+    /// body it sends nor a vCon it reads is taken into memory, over either
+    /// protocol, and another request is answered as before. A vCon that is
+    /// not there is not found, room or not: the 503 tells no one of a vCon.
+    #[tokio::test]
+    async fn a_request_without_room_is_answered_unavailable_and_served_later() {
+        use crate::access::Scope;
+        use crate::api::tests::pipeline::{LIMIT, problem, server};
+
+        let s = server().await;
+        let token = s.key(&[Scope::Write, Scope::Read]);
+        let uuid = |n: u8| format!("01a07da8-c2bb-83e5-b9a2-0000000000{n:02}");
+        let post = async |client: &reqwest::Client, n: u8| {
+            client
+                .post(s.url("/vcons"))
+                .bearer_auth(&token)
+                .header("content-type", "application/vcon")
+                .body(
+                    serde_json::json!({
+                        "vcon": "0.4.0", "uuid": uuid(n),
+                        "created_at": "2026-10-23T12:00:00Z", "parties": [],
+                    })
+                    .to_string(),
+                )
+                .send()
+                .await
+                .expect("an answer")
+        };
+        let get = async |client: &reqwest::Client, path: &str| {
+            client
+                .get(s.url(path))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .expect("an answer")
+        };
+        let one = format!("/vcons/{}", uuid(1));
+        assert_eq!(post(&s.client(), 1).await.status(), 201, "there is room");
+        for (n, client, version) in [
+            (2, s.client_http1(), reqwest::Version::HTTP_11),
+            (3, s.client(), reqwest::Version::HTTP_2),
+        ] {
+            let half = s.app.bodies.place(Some(s.tenant));
+            half.take(2 * LIMIT).expect("the tenant's half");
+            for refused in [post(&client, n).await, get(&client, &one).await] {
+                assert_eq!(refused.version(), version, "the protocol asked for");
+                assert_eq!(refused.status(), 503, "{version:?}");
+                let wait = refused.headers()["retry-after"].to_str().expect("text");
+                let wait = wait.parse::<u64>().expect("seconds");
+                assert!((10..=15).contains(&wait), "{version:?}: {wait}");
+                assert_eq!(problem(refused).await, "unavailable", "{version:?}");
+            }
+            let absent = get(&client, &format!("/vcons/{}", uuid(99))).await;
+            assert_eq!(absent.status(), 404, "{version:?}: not there");
+            let listed = get(&client, "/vcons").await;
+            assert_eq!(listed.status(), 200, "a list is not refused");
+            drop(half);
+            let stored = post(&client, n).await;
+            assert_eq!(stored.status(), 201, "{version:?}: later");
+            let read = get(&client, &one).await;
+            assert_eq!(read.status(), 200, "{version:?}: later");
+        }
+    }
+
+    #[test]
+    fn a_tenant_always_has_room_for_one_body() {
+        let largest = counted(BODY);
+        let bodies = Arc::new(Bodies::new(largest, largest));
+        assert!(bodies.place(tenant(1)).fits(largest), "one whole body");
+        assert!(!bodies.place(tenant(1)).fits(largest + 1), "and no more");
+    }
+}

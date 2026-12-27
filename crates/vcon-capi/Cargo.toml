@@ -3,8 +3,10 @@ name = "vcon-capi"
 description = "libvcon: a C library that checks a vCon by vcon-server's rules and builds one from a finished call."
 # The library's own version, not the workspace's: it sets the soname
 # (0.1.z gives libvcon.so.0.1), and a release of the server does not break
-# the ABI. In 0.y, y rises for a change that breaks the ABI, z for the rest.
-version = "0.1.0"
+# the ABI. In 0.y, y rises for a change that breaks the ABI, z for the rest:
+# any change of this crate or of vcon since the last release
+# (scripts/libvcon.sh version).
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

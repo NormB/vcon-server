@@ -12,7 +12,7 @@ use crate::access::{Caller, Scope};
 use crate::api::{self, Problem};
 use crate::audit::Action;
 use crate::ids::VersionId;
-use crate::store::StoreError;
+use crate::store::{Legal, Room, StoreError};
 
 use super::vcons::UuidArgs;
 
@@ -153,21 +153,26 @@ fn get<'a>(server: &'a Server, caller: Caller, args: JsonObject) -> Running<'a> 
             .transpose()?;
         let room = budget::resolve(args.max_bytes, server.app.mcp.response_bytes);
         let at = opened(server, caller, Scope::Legal).await?;
+        let tenant = caller.tenant.ok_or(Outcome::Refused(Problem::Forbidden))?;
         let inflated = server.app.limits.inflated;
-        api::blocking(move || {
-            let read = at
-                .store
-                .legal_get(&at.who, uuid, version)
-                .map_err(|e| Outcome::Answered(Problem::Store(e)))?;
-            let text = super::vcon_text(&read.stored, inflated)?;
-            let head = json!({
-                "uuid": uuid.to_string(),
-                "version": read.stored.version.to_string(),
-                "state": if read.deleted { "deleted" } else { "live" },
-                "gzip": read.stored.gzip,
-            });
-            text_result(head, &text, args.cursor.as_deref(), room)
-        })
+        super::stored_page(
+            server,
+            tenant,
+            move |space: Room<'_>| {
+                at.store
+                    .legal_read_as(&at.who, uuid, version, Action::LegalRead, space)
+            },
+            move |read: &Legal| {
+                let text = super::vcon_text(&read.stored, inflated)?;
+                let head = json!({
+                    "uuid": uuid.to_string(),
+                    "version": read.stored.version.to_string(),
+                    "state": if read.deleted { "deleted" } else { "live" },
+                    "gzip": read.stored.gzip,
+                });
+                text_result(head, &text, args.cursor.as_deref(), room)
+            },
+        )
         .await
     })
 }

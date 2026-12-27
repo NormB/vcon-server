@@ -606,8 +606,11 @@ fn salvaged(
     let mut from = BufReader::new(File::open(&request.backup).map_err(fail)?);
     let mut directory = NewDirectory::begin(to)?;
     let found = salvage(&mut from, key, signers, &mut directory).map_err(SealedError::Salvage)?;
+    // The directory carries the mark with it, whoever finds it later.
+    let (mark, path) = free_mark(directory.partial())?;
     let said = json!({
         "to": to.display().to_string(),
+        "mark": mark,
         "files": found.files,
         "held": found.held,
         "damaged": found.damaged,
@@ -621,12 +624,7 @@ fn salvaged(
         "warning": "not whole, and not proven to be the signer's: any recipient could have \
                     made these files",
     });
-    // The directory carries the mark with it, whoever finds it later.
-    write_new(
-        &directory.partial().join(SALVAGED),
-        crate::fs::FILE_MODE,
-        format!("{said}\n").as_bytes(),
-    )?;
+    write_new(&path, crate::fs::FILE_MODE, format!("{said}\n").as_bytes())?;
     directory.publish()?;
     report(out, &said)?;
     Err(SealedError::Incomplete)
@@ -634,6 +632,25 @@ fn salvaged(
 
 /// The file that marks a directory as salvaged: its report.
 pub const SALVAGED: &str = "SALVAGED.json";
+
+/// The name of the mark in `directory`, which no other process writes to,
+/// and its path: [`SALVAGED`], or `SALVAGED-1.json` and on where the backup
+/// held files of these names.
+fn free_mark(directory: &Path) -> Result<(String, PathBuf), SealedError> {
+    let mut name = SALVAGED.to_owned();
+    let mut n = 0_u64;
+    loop {
+        let path = directory.join(&name);
+        match path.symlink_metadata() {
+            Ok(_) => {
+                n += 1;
+                name = format!("SALVAGED-{n}.json");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((name, path)),
+            Err(e) => return Err(SealedError::Write(path, e)),
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "sealed_tests.rs"]

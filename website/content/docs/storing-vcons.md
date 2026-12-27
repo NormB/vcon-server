@@ -40,6 +40,8 @@ it. In order:
    no object repeats a member name ([`duplicate-member`](@/problems/duplicate-member.md))
    and no more arrays and objects are open at once than the
    [fixed limit](@/docs/configuration.md#fixed-limits) ([`too-deep`](@/problems/too-deep.md)).
+   Before that, since 0.7.4: its values take at most 64 MiB of memory
+   ([`too-large`](@/problems/too-large.md)).
    Parsers disagree on which duplicate wins, so a vCon with one could mean
    different things to different readers.
 3. The form is clear: the members of one of the three forms

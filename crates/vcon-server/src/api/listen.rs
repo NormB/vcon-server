@@ -58,6 +58,15 @@ impl Accept for TcpListener {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Peer(pub(crate) std::net::IpAddr);
 
+/// The requests an HTTP/2 connection carries at a time: the least that RFC
+/// 9113 (section 6.5.2) advises a server to allow. A client with more waits
+/// for one to end.
+pub(super) const HTTP2_STREAMS: u32 = 100;
+
+/// The bytes of request bodies an HTTP/2 client may send before the server
+/// reads them, on one stream and on the whole connection.
+const HTTP2_WINDOW: u32 = 1 << 20;
+
 /// The least time between two log lines that say a listener is full.
 const FULL_LOG_EVERY: Duration = Duration::from_secs(60);
 
@@ -74,7 +83,9 @@ pub struct ConnectionLimits {
     pub head: Duration,
     /// The wait for the next request on a connection that has had one: on
     /// HTTP/1.1 between requests, on HTTP/2 while no stream is open. The
-    /// connection is then told to close, with GOAWAY on HTTP/2.
+    /// connection is then told to close, with GOAWAY on HTTP/2. Also the
+    /// wait for the client to take a part of an answer that is made: past
+    /// it the connection is closed.
     pub idle: Duration,
     /// How long a connection told to close has to end before it is closed.
     pub goodbye: Duration,
@@ -151,8 +162,9 @@ pub async fn serve(
 /// handshake is not done within `limits.handshake`, when no request head
 /// has arrived within `limits.first_head` of the handshake, when an
 /// HTTP/1.1 request head takes longer than `limits.head` from its first
-/// bytes, and when it has waited `limits.idle` for its next request. The
-/// listener holds at most `limits.max` connections at once.
+/// bytes, and when it has waited `limits.idle` for its next request or for
+/// the client to take an answer. The listener holds at most `limits.max`
+/// connections at once.
 pub async fn serve_within(
     listener: impl Accept,
     tls: Arc<ServerConfig>,
@@ -353,7 +365,7 @@ async fn connection(
                     answer.map(|body| {
                         Body::new(Answering {
                             body,
-                            _request: request_in_flight,
+                            request: request_in_flight,
                         })
                     })
                 }
@@ -366,6 +378,11 @@ async fn connection(
         .http1()
         .timer(TokioTimer::new())
         .header_read_timeout(None);
+    builder
+        .http2()
+        .max_concurrent_streams(HTTP2_STREAMS)
+        .initial_stream_window_size(HTTP2_WINDOW)
+        .initial_connection_window_size(HTTP2_WINDOW);
     let stream = Watched {
         stream,
         held: held.clone(),
@@ -452,7 +469,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 /// body has been sent whole or is dropped.
 struct Answering {
     body: Body,
-    _request: InFlight,
+    request: InFlight,
 }
 
 impl HttpBody for Answering {
@@ -463,7 +480,14 @@ impl HttpBody for Answering {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
-        Pin::new(&mut self.body).poll_frame(cx)
+        // hyper asks for the next part once the client has room for the
+        // last one, and lets the body go once that was the last.
+        self.request.taken();
+        let part = Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(_))) = part {
+            self.request.offer();
+        }
+        part
     }
 
     fn is_end_stream(&self) -> bool {
@@ -1850,6 +1874,7 @@ mod tests {
     const DATA: u8 = 0;
     const HEADERS: u8 = 1;
     const SETTINGS: u8 = 4;
+    const WINDOW_UPDATE: u8 = 8;
     const PING: u8 = 6;
     const GOAWAY: u8 = 7;
     const ACK: u8 = 1;
@@ -1863,13 +1888,18 @@ mod tests {
         /// [`H2::open`], offering `alpn` in the handshake, or no protocol
         /// when it is empty: HTTP/2 by its preface alone.
         async fn open_offering(s: &Running, alpn: &[u8]) -> Self {
+            Self::open_with(s, alpn, &[]).await
+        }
+
+        /// [`H2::open_offering`], with `settings` as the client's own.
+        async fn open_with(s: &Running, alpn: &[u8], settings: &[u8]) -> Self {
             let mut stream = s.tls(alpn).await;
             stream
                 .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
                 .await
                 .expect("the preface");
             let mut h2 = Self { stream, next: 1 };
-            h2.send(SETTINGS, 0, 0, &[]).await;
+            h2.send(SETTINGS, 0, 0, settings).await;
             h2
         }
 
@@ -2013,6 +2043,68 @@ mod tests {
             codes.iter().all(|code| *code == 0),
             "NO_ERROR, an orderly close: {codes:?}"
         );
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    /// SETTINGS_INITIAL_WINDOW_SIZE of 0: no answer has room until the
+    /// client says so.
+    const NO_WINDOW: [u8; 6] = [0, 4, 0, 0, 0, 0];
+
+    #[tokio::test]
+    async fn an_http2_answer_the_client_gives_no_window_for_is_closed_at_the_idle_limit() {
+        let limits = ConnectionLimits {
+            max: 1,
+            idle: SHORT,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let mut h2 = H2::open_with(&s, b"h2", &NO_WINDOW).await;
+        h2.get("/ping").await;
+        let (frames, after) = h2.rest(true).await;
+        assert!(
+            frames.iter().all(|frame| frame.kind != DATA),
+            "it had no room for the body: {frames:?}"
+        );
+        assert!(
+            after >= SHORT - Duration::from_millis(50),
+            "not before the limit: {after:?}"
+        );
+        assert_eq!(s.ping().await.0, 200, "the one place is free again");
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn an_http2_answer_the_client_makes_room_for_in_time_is_given() {
+        let limits = ConnectionLimits {
+            idle: SHORT * 8,
+            ..NEVER
+        };
+        let s = running(limits, vec![]).await;
+        let mut h2 = H2::open_with(&s, b"h2", &NO_WINDOW).await;
+        let stream = h2.get("/ping").await;
+        tokio::time::sleep(SHORT).await;
+        h2.send(WINDOW_UPDATE, 0, stream, &4_u32.to_be_bytes())
+            .await;
+        assert_eq!(h2.body(stream, true).await, "pong", "whole");
+        s.stopped().await.expect("serving ended without an error");
+    }
+
+    #[tokio::test]
+    async fn an_http2_connection_is_told_how_many_requests_it_may_have_open() {
+        let s = running(NEVER, vec![]).await;
+        let mut h2 = H2::open(&s).await;
+        let settings = loop {
+            let frame = h2.frame(true).await.expect("open");
+            if frame.kind == SETTINGS && frame.flags & ACK == 0 {
+                break frame.payload;
+            }
+        };
+        // SETTINGS_MAX_CONCURRENT_STREAMS is 3 (RFC 9113, section 6.5.2).
+        let streams = settings
+            .chunks(6)
+            .find(|setting| setting[..2] == [0, 3])
+            .map(|setting| u32::from_be_bytes(setting[2..].try_into().expect("four bytes")));
+        assert_eq!(streams, Some(HTTP2_STREAMS), "the server's own number");
         s.stopped().await.expect("serving ended without an error");
     }
 
@@ -2467,7 +2559,7 @@ mod tests {
     fn answering(held: &Arc<Held>, body: Body) -> Answering {
         Answering {
             body,
-            _request: held.begin(false),
+            request: held.begin(false),
         }
     }
 

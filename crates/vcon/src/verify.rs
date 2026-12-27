@@ -32,18 +32,33 @@
 //! Each signature is judged alone: one with an algorithm or an extension
 //! that is not known here takes nothing from another that verifies.
 //!
-//! The certificates a signature names (`x5c`, `x5u`) are not looked at: the
-//! keys are the caller's.
+//! The certificates a signature names (`x5c`, `x5u`) are not judged: the
+//! keys are the caller's. A signature should name its key with `kid`. For one
+//! that does not, the trusted key found in its first `x5c` certificate is
+//! tried first, and then the others of its algorithm. Each try is a hash of
+//! the whole payload, so a vCon gets at most [`MAX_KEYS_TRIED`] beyond the
+//! first of each signature.
 
 use std::fmt;
 
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Map, Value};
 
 use crate::crypto::{self, MlDsaSet, PublicKey};
 use crate::jose::{self, Crit};
-use crate::read::MAX_SIGNATURES;
+use crate::read::{MAX_CRIT_NAMES, MAX_SIGNATURES, json_memory};
+
+/// The most trusted keys tried on the signatures of one vCon, the first of
+/// each signature not counted. A signature that names its key with `kid`, or
+/// whose certificate is of a trusted key, needs no other, so only a vCon
+/// whose signatures do neither can reach it: 64 is one such signature for 65
+/// keys of its algorithm.
+pub const MAX_KEYS_TRIED: usize = 64;
+
+/// The longest `x5c` certificate, in base64, that is searched for a trusted
+/// key. One for ML-DSA-87, the longest there is, takes about 10,000.
+const CERTIFICATE_MOST: usize = 16 * 1024;
 
 /// Why no signature of a signed vCon verified, from the least to the most
 /// telling: the first reason found for each signature is kept, and the
@@ -51,14 +66,19 @@ use crate::read::MAX_SIGNATURES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Failure {
-    /// The signed body is not a well-formed JWS with a signature to check,
-    /// or has more than [`MAX_SIGNATURES`].
+    /// The signed body is not a well-formed JWS with a signature to check.
     Malformed,
+    /// It has this many signatures, more than [`MAX_SIGNATURES`]. None was
+    /// checked.
+    TooManySignatures(usize),
     /// A signature's `crit` is not as RFC 7515 (section 4.1.11) says: it is
     /// outside the protected header, not a list of names, empty, names one
     /// twice, or names a parameter that RFC 7515 defines or that is in
     /// neither header.
     MalformedCrit,
+    /// A signature's `crit` lists this many names, more than
+    /// [`MAX_CRIT_NAMES`].
+    TooManyCritNames(usize),
     /// Every signature names an algorithm this module does not check.
     UnsupportedAlg,
     /// A signature's `crit` names an extension, and none is known here.
@@ -70,11 +90,34 @@ pub enum Failure {
     UnknownKey,
     /// A trusted key was tried and the signature is not its own.
     Mismatch,
+    /// Trusted keys of the signature's algorithm were left untried, after
+    /// [`MAX_KEYS_TRIED`]: it does not say which key made it.
+    KeysUntried,
 }
 
 impl fmt::Display for Failure {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         to.write_str(match self {
+            Failure::TooManySignatures(count) => {
+                return write!(
+                    to,
+                    "it has {count} signatures, and at most {MAX_SIGNATURES} are checked"
+                );
+            }
+            Failure::TooManyCritNames(count) => {
+                return write!(
+                    to,
+                    "the signature's crit lists {count} names, and at most {MAX_CRIT_NAMES} are \
+                     read"
+                );
+            }
+            Failure::KeysUntried => {
+                return write!(
+                    to,
+                    "the signature names no key with kid, and more than {MAX_KEYS_TRIED} other \
+                     trusted keys would have to be tried"
+                );
+            }
             Failure::Malformed => "not a JWS with a signature that can be read",
             Failure::MalformedCrit => "the signature's crit is not as RFC 7515 says",
             Failure::UnknownCrit => {
@@ -228,6 +271,14 @@ impl Trusted {
         };
         crypto::verify(key, input, proof)
     }
+
+    /// Whether `certificate`, in DER, holds this key: a certificate has the
+    /// bytes of its public key in one piece. It proves nothing, and says
+    /// which key to try first.
+    fn is_in(&self, certificate: &[u8]) -> bool {
+        let (Public::Rsa { n: key, .. } | Public::Raw(key)) = &self.public;
+        certificate.windows(key.len()).any(|part| part == key)
+    }
 }
 
 /// The two headers of one Signature Object (core-05 6.2.1, 6.2.2).
@@ -258,6 +309,7 @@ impl<'a> Headers<'a> {
             Some(Value::String(encoded)) if encoded.is_empty() => ("", Map::new()),
             Some(Value::String(encoded)) => {
                 let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+                json_memory(&bytes, crate::jose::HEADER_MEMORY)?;
                 match serde_json::from_slice::<Value>(&bytes).ok()? {
                     Value::Object(protected) if !protected.is_empty() => {
                         (encoded.as_str(), protected)
@@ -280,6 +332,16 @@ impl<'a> Headers<'a> {
     /// The value of the parameter `name`, from whichever header holds it.
     fn get(&self, name: &str) -> Option<&Value> {
         self.protected.get(name).or_else(|| self.header.get(name))
+    }
+
+    /// The certificate of the signer, the first of `x5c` (RFC 7515, section
+    /// 4.1.6), in DER. None when there is none of up to
+    /// [`CERTIFICATE_MOST`].
+    fn certificate(&self) -> Option<Vec<u8>> {
+        let text = self.get("x5c")?.get(0)?.as_str()?;
+        (text.len() <= CERTIFICATE_MOST)
+            .then(|| STANDARD.decode(text).ok())
+            .flatten()
     }
 }
 
@@ -409,8 +471,9 @@ impl TrustedKeys {
 
     /// Checks the signatures of a signed vCon, a JWS in general JSON
     /// serialization, and answers the first one a trusted key made. Only
-    /// the outermost layer is checked. A JWS with more than
-    /// [`MAX_SIGNATURES`] is malformed, and none of them is checked.
+    /// the outermost layer is checked. Of a JWS with more than
+    /// [`MAX_SIGNATURES`] none is checked, and no more than
+    /// [`MAX_KEYS_TRIED`] keys beyond the first of each are tried.
     ///
     /// # Errors
     ///
@@ -422,11 +485,12 @@ impl TrustedKeys {
             return Err(Failure::Malformed);
         };
         if signatures.len() > MAX_SIGNATURES {
-            return Err(Failure::Malformed);
+            return Err(Failure::TooManySignatures(signatures.len()));
         }
         let mut worst = Failure::Malformed;
+        let mut tries = MAX_KEYS_TRIED;
         for (index, signature) in signatures.iter().enumerate() {
-            match self.check(signature, payload) {
+            match self.check(signature, payload, &mut tries) {
                 Ok(key) => {
                     return Ok(Verified {
                         index,
@@ -444,13 +508,20 @@ impl TrustedKeys {
     /// The algorithm and `kid` are read from the protected header, which
     /// the signature covers, or else from `header` (core-05 6.2.2). With no
     /// `protected` member the signing input starts with an empty protected
-    /// part (RFC 7515, section 5.1).
-    fn check(&self, signature: &Value, payload: &str) -> Result<&Trusted, Failure> {
+    /// part (RFC 7515, section 5.1). `tries` is how many keys may be tried
+    /// beyond the first, and what is left of them after.
+    fn check(
+        &self,
+        signature: &Value,
+        payload: &str,
+        tries: &mut usize,
+    ) -> Result<&Trusted, Failure> {
         let object = signature.as_object().ok_or(Failure::Malformed)?;
         let headers = Headers::of(object).ok_or(Failure::Malformed)?;
         jose::crit(&headers.protected, &[headers.header], jose::JWS_PARAMETERS).map_err(|why| {
             match why {
                 Crit::Malformed => Failure::MalformedCrit,
+                Crit::TooMany(count) => Failure::TooManyCritNames(count),
                 Crit::Unknown => Failure::UnknownCrit,
             }
         })?;
@@ -470,13 +541,24 @@ impl TrustedKeys {
             return Err(Failure::AlgNotAllowed);
         }
         let kid = headers.get("kid").and_then(Value::as_str);
+        let candidates = || {
+            self.keys.iter().filter(move |k| {
+                k.alg == alg && kid.is_none_or(|wanted| k.kid.as_deref() == Some(wanted))
+            })
+        };
+        // The key of the signer's certificate, when more than one is left.
+        let certified = candidates()
+            .nth(1)
+            .and_then(|_| headers.certificate())
+            .and_then(|certificate| candidates().find(|k| k.is_in(&certificate)));
+        let others =
+            candidates().filter(|k| !certified.is_some_and(|first| std::ptr::eq(first, *k)));
         // As long as the payload, so made only once a key is there to use it.
         let mut input = None;
-        for key in self
-            .keys
-            .iter()
-            .filter(|k| k.alg == alg && kid.is_none_or(|wanted| k.kid.as_deref() == Some(wanted)))
-        {
+        for key in certified.into_iter().chain(others) {
+            if input.is_some() {
+                *tries = tries.checked_sub(1).ok_or(Failure::KeysUntried)?;
+            }
             let input = input.get_or_insert_with(|| format!("{}.{payload}", headers.encoded));
             if key.signed(input.as_bytes(), &proof) {
                 return Ok(key);

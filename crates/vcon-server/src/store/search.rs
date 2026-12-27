@@ -25,7 +25,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::list::{page_for, rfc3339};
+use super::list::rfc3339;
 use super::{
     Caller, Cursor, ListQuery, Listed, State, Store, StoreError, commit, state, version_row,
 };
@@ -252,7 +252,11 @@ impl Store {
                     action: Action::Search,
                     target: Some(window(query)),
                     version: None,
-                    status: 500,
+                    status: if error == StoreError::BadCursor {
+                        400
+                    } else {
+                        500
+                    },
                 };
                 self.log_for(&entry, query.asked.purpose.as_deref())?;
                 return Err(error);
@@ -284,26 +288,18 @@ impl Store {
         let entries = query.answer_bytes.map(entries_within);
         loop {
             let want = CHUNK.min(query.scan - found.scanned);
-            let (rows, next) = {
-                let mut tx = self.catalog.snapshot()?;
-                let listing = page_for(
-                    &mut tx,
-                    &ListQuery {
-                        limit: want,
-                        cursor,
-                        since: Some(query.since),
-                        until: Some(query.until),
-                    },
-                    &query.asked,
-                    View::Full,
-                    self.clock.now(),
-                )?;
-                let mut rows = Vec::with_capacity(listing.vcons.len());
-                for listed in listing.vcons {
-                    rows.push((listed, version_row(&mut tx, listed.version)));
-                }
-                (rows, listing.next)
-            };
+            let (rows, next) = self.page_for(
+                &ListQuery {
+                    limit: want,
+                    cursor,
+                    since: Some(query.since),
+                    until: Some(query.until),
+                },
+                &query.asked,
+                View::Full,
+                self.clock.now(),
+                |tx, listed| version_row(tx, listed.version),
+            )?;
             let more = next.is_some();
             let count = rows.len();
             #[cfg(test)]

@@ -89,7 +89,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `audit.checkpoint_interval` | Seconds between runs of the audit checkpoint job, which signs a checkpoint of each audit log that has new records and then a server checkpoint over them all; its first run is this long after the server starts | `60` (1 minute) |
 | `audit.close_after` | Seconds a counted audit record stays open before the checkpoint job closes it, so that its count no longer changes | `120` (2 minutes) |
 | `audit.signature_algorithm` | What the audit checkpoints are signed with, since 0.7.0: `ed25519`, or the post-quantum `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`; see [the signature of a checkpoint](@/docs/audit-logs.md#the-signature-of-a-checkpoint). Servers that share a database must all have the same value, or each makes a new key when it signs after another | `ed25519` |
-| `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused | none |
+| `audit.anchor.file` | A file each server checkpoint is appended to, as one line, outside `data_dir` on another disk or a mount that keeps its own copy. At start, a last line newer than the newest server checkpoint the catalog holds, or one that differs from the catalog's, refuses the start. An absolute path; a path inside `data_dir` is refused. Without it, since 0.7.4, each start logs one `WARN` line, since it cannot tell an older registry from the newest (see [the data directory](@/docs/operations.md#the-data-directory)) | none |
 | `backup.recipients` | The public keys every backup is sealed to, 16 at most, each as `{ file = "<absolute path>", id = "<96 hex digits>" }`: only the holder of one of their private keys can open a backup. The id is the one `backup keygen` printed, and a file with another key is refused. Needs `backup.signing_key` | none |
 | `backup.single_recipient` | Whether one recipient is enough. With one, a lost private key loses every backup | `false` |
 | `backup.signing_key` | The file of the private key that signs sealed backups, outside `data_dir`. An absolute path; a path inside `data_dir` is refused | none |
@@ -108,6 +108,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `recording_law.acknowledged` | Whether you have read the notice on [recording law](#recording-law). With `false`, each start logs it as one `WARN` line. `true` ends that line and changes nothing else; it does not make a recording lawful | `false` |
 | `log.catalog_holds` | Since 0.6.3: whether the server logs, once a minute, how long the connections of the tenants' SQLite catalogs were held, one `INFO` line for each job and class of work (see [who holds a catalog](@/docs/operations.md#who-holds-a-catalog)) | `false` |
 | `limits.body` | Largest request body, in bytes. It also bounds the body of a request refused before its body is read (401, 403, 413, 429): the server reads and drops up to this many bytes of it, for at most 5 seconds, so the connection ends cleanly and a client still sending reads the answer | `16777216` (16 MiB) |
+| `limits.body_memory` | Since 0.7.4: most bytes of bodies the server holds at once, for all requests and both listeners. It must hold a body of `limits.body` twice, and with `url_fetch.hosts` a file of `url_fetch.max_bytes` beside it. See [the bodies held at once](#the-bodies-held-at-once) | `268435456` (256 MiB), or four times that least when it is more |
 | `limits.inflated` | Most bytes gzip inflation may produce while one body is checked | `67108864` (64 MiB) |
 | `limits.connections` | Most connections a listener holds at once, from 1 to 65536. At that number the listener takes no more until one ends | `512` |
 | `limits.workers` | Async worker threads `serve` runs, from 1 to 1024. They handle connections, TLS and requests | one for each CPU, at most `16` |
@@ -118,7 +119,7 @@ allowed a group to write them. To check a host before an upgrade, see
 | `limits.timeouts.handshake` | Seconds a connection may take over its TLS handshake, from 1 to 3600; a connection that takes longer is closed | `10` |
 | `limits.timeouts.first_head` | Seconds from the end of the handshake to the whole head of the connection's first request, on HTTP/1.1 and HTTP/2, from 1 to 3600; a connection that has sent no request by then is closed | `30` |
 | `limits.timeouts.head` | Seconds an HTTP/1.1 request head may take to arrive, counted from its first bytes, from 1 to 3600; a connection whose head takes longer is closed. The wait for a request is not counted here: it is under `limits.timeouts.idle` | `30` |
-| `limits.timeouts.idle` | Seconds a connection that has had a request may wait for the next, from 1 to 3600: an HTTP/1.1 connection between requests, an HTTP/2 connection with no stream open. The connection is then closed, an HTTP/2 connection after a GOAWAY frame | `120` |
+| `limits.timeouts.idle` | Seconds a connection that has had a request may wait for the next, from 1 to 3600: an HTTP/1.1 connection between requests, an HTTP/2 connection with no stream open. The connection is then closed, an HTTP/2 connection after a GOAWAY frame. Since 0.7.4 also the seconds a client may leave an answer that is made untaken | `120` |
 | `limits.rate.key` | Requests a second one key may make, from 1 to 1000000. A request past it is refused with [`rate-limited`](@/problems/rate-limited.md) before its body is read (see [tenant limits](@/docs/tenant-limits.md)) | none: no limit |
 | `limits.rate.key_burst` | Requests one key may make at once above `limits.rate.key`, from 1 to 1000000; set only with `limits.rate.key` | `limits.rate.key` |
 | `limits.rate.tenant` | Requests a second all the keys of one tenant may make together, from 1 to 1000000. An operator key has no tenant, so only `limits.rate.key` limits it | none: no limit |
@@ -197,10 +198,13 @@ Each limit applies to one part of a connection's life:
    stream open; a ping or a settings frame does not start it again.
 
 A request whose head arrived in time may take as long as it needs: no
-connection limit runs while a request is being answered, and the request's
-body is under `limits.timeouts.read`. The default of 30 seconds for a head
-is the default header timeout of hyper, the HTTP library the server is
-built on.
+connection limit runs while the server works on its answer, and the request's
+body is under `limits.timeouts.read`. Once an answer is made the client has to
+take it. Since 0.7.4 a connection with an answer that the client gives no room
+at all for `idle` seconds is closed, also over HTTP/2, where before 0.7.4 it
+could wait for ever. A client can still hold its own connection for longer than
+that. The default of 30 seconds for a head is the default header timeout of
+hyper, the HTTP library the server is built on.
 
 A connection that reaches `idle` is closed in order. An HTTP/2 connection
 is sent a GOAWAY frame with the code `NO_ERROR`, a request that arrives at
@@ -210,6 +214,75 @@ connection is closed between requests. A client finds the connection
 closed and opens another for its next request, as HTTP clients do without
 being told. Raise `idle` for clients that keep connections longer between
 requests, and lower it to free places sooner.
+
+### The bodies held at once
+
+`limits.body` bounds one body, and a client may send many at a time. So the
+server counts the bytes of all bodies it holds, new in 0.7.4:
+
+- the body of each request with a key, from its first byte until the work on it
+  has ended, also when the client is gone by then. It counts twice: a body that
+  is stored has its sealed copy beside it. A message to `POST /mcp` counts until
+  its tool has ended;
+- each vCon that is read, from before it is read until its answer is sent. The
+  MCP tools `vcon_get` and `legal_get` count it until their result is made;
+- each vCon that a party is erased from, twice, from before it is read until the
+  new version is stored;
+- each file it fetches to check a vCon (`url_fetch`);
+- what the values of a message to `POST /mcp` take, twice, for as long as the
+  message counts. They are the arguments of the tool: a vCon sent as text is one
+  value. A message that would take more than its tenant may ever hold gets 413
+  [`too-large`](@/problems/too-large.md): send the vCon to `POST /vcons`, which
+  does not count its values.
+
+These are not counted, so `limits.body_memory` is not a bound on all the memory
+of requests:
+
+- the JSON of a vCon while it is read. Its values take at most 64 MiB beside
+  the text ([fixed limits](#fixed-limits)), and as many vCons are read at once
+  as there are CPUs;
+- further copies of the text of a message to `POST /mcp` while it is parsed. That
+  is for a moment, and for at most as many messages at once as there are
+  `limits.workers`;
+- the vCon that a search reads, one for each search that runs, and the one that
+  a new vCon with the same uuid is compared with, one for each tenant;
+- the answers of lists, searches and the audit logs, each bounded by its page;
+- the answers of the MCP tools, each bounded by `mcp.response_bytes`.
+
+At `limits.body_memory` it takes no more: it answers 503
+[`unavailable`](@/problems/unavailable.md) with `Retry-After`, 10 to 15 seconds,
+at once and without waiting for room. A vCon that has no room is not read, and
+the audit log has the read with the status 503. One that does not exist, or that
+the consent record keeps from the caller, is answered as always. An MCP tool that
+finds no room for a stored vCon or a fetched file gives this problem as its
+result, without `Retry-After`.
+
+The room is shared so that no one keeps the others out:
+
+- One tenant may hold half of it, or one of the largest requests when that is
+  more. The keys of the operator have as much in the same way.
+- Its reads may hold three quarters of that half. The last quarter, or one of
+  the largest requests when that is more, is for what it sends, so that a client
+  that reads much does not stop its writers.
+- A tenant that holds less than one of the largest requests can always have so
+  much, also when others hold all of the room. Its reads can have half of that,
+  one vCon of `limits.body`. So the server holds at most `limits.body_memory`,
+  and one of the largest requests more for each tenant that is active. A message
+  to `POST /mcp` near `limits.body` can need more than that, for its values, and
+  gets this 503 while others hold the room.
+- A vCon stored under a larger `limits.body` can be larger than all of this. It
+  is read when its tenant holds nothing else, and then goes past this bound.
+
+Raise `limits.body_memory` for a server that takes many large vCons at the same
+time, and [the lock limit](@/docs/operations.md#locked-memory) with it.
+
+An HTTP/2 connection carries at most 100 requests at a time, which has no key; a
+client with more waits. Before 0.7.4 it was 200.
+
+The server reads as many vCons at once as it has CPUs, since reading one takes
+a CPU the whole time. The others wait, and their bodies are counted meanwhile.
+An erasure is one of them while it works out the new version, and not while it
+waits for the catalog or the storage.
 
 ### The most connections at once
 
@@ -288,6 +361,7 @@ key = "/etc/vcon-server/key.pem"
 
 [limits]
 body = 16777216
+body_memory = 268435456
 inflated = 67108864
 connections = 512
 blocking_threads = 128
@@ -560,8 +634,10 @@ were inline; the other 25,445 were referenced by URL.
   layers. It bounds the work a small, highly compressed body can cause.
 - A 16 MiB body arriving within 60 seconds needs about 2.2 Mbit/s.
 
-The server holds each request's body in locked memory while it works on it. On
-a host short of memory, lower `limits.body`.
+The server holds each request's body in locked memory while it works on it, and
+since 0.7.4 all of them together within
+[`limits.body_memory`](#the-bodies-held-at-once). On a host short of memory,
+lower both.
 
 The three `mcp` limits are sipnab's defaults for its own MCP server (sipnab
 0.5.286: `--mcp-rate-limit-per-peer` 100, `--mcp-max-concurrent` 100, and
@@ -573,7 +649,9 @@ with [`at-capacity`](@/problems/at-capacity.md), at once and never queued.
 ## Fixed limits
 
 Some limits on a body are fixed: no key changes them. A body past one is
-refused before anything more of it is read.
+refused before anything more of it is read. Since 0.7.4 the `detail` of the
+refusal for the number of signatures or recipients says the number and the
+limit, and that for the memory of the values says that it is this limit.
 
 | Limit | Value | Counted | Refused with |
 |---|---|---|---|
@@ -581,6 +659,7 @@ refused before anything more of it is read.
 | Arrays and objects open at once | `64` | in each JSON text read on its own: the body, each signed payload; the outer object counts as `1` | [`too-deep`](@/problems/too-deep.md) |
 | Signatures in one signed layer | `16` | the entries of `signatures`, since 0.7.3 | [`bad-jws`](@/problems/bad-jws.md) |
 | Recipients of an encrypted vCon | `64` | the entries of `recipients`, since 0.7.3 | [`bad-jwe`](@/problems/bad-jwe.md) |
+| Memory of the JSON values of one body | `67108864` | bytes that the values take beside the text of their strings, in the body and each signed payload together, since 0.7.4 | [`too-large`](@/problems/too-large.md) |
 
 - **Signed layers.** The vCon core draft (draft -05 section 6.2.3, Long Term
   Archiving of Signed vCons) signs an archived vCon again, as the payload of
@@ -598,12 +677,35 @@ refused before anything more of it is read.
 - **Recipients.** A server with a key of its own under `[decryption]` may have
   to try that key for each recipient, which takes some milliseconds each.
   `64` is a copy for everyone in a large call.
+- **Memory of the values.** A small value takes many times its text: `{"":0}` is
+  seven bytes in a list, and about 700 in memory. So `limits.inflated` alone
+  does not bound what a body takes. The server works the memory out from the text before it
+  parses it: 96 bytes for an entry of a list, 640 for an object with a member,
+  1,384 for every five members after the eleventh, and 32 for a name or a
+  string beside its text. Of 22,500 vCons in the public datasets counted in
+  December 2026 none takes more than 0.34 MB. 64 MiB is 200 times that. It holds
+  a transcript of about 75,000 words, each an object with its times: eight hours
+  of speech.
 
-A vCon stored before 0.7.3 that is past the last two limits stays and is read
-as before. Replacing it is held to them.
+A vCon stored before 0.7.3 that is past the limits on signatures and recipients
+stays and is read as before. Replacing it is held to them. A vCon stored before
+0.7.4 that is past the limit on the memory of the values stays too, and is
+answered as it was stored. Its masked view shows it as not readable, a search
+counts it as `too_large`, and a party cannot be erased from it.
+
+The other JSON that a route takes, such as settings, a consent record or an
+erasure, may take 1 MiB in the same count. Such a body has some ten values. Past
+it the answer is [`invalid-body`](@/problems/invalid-body.md).
 
 A `crit` header is refused whatever it lists, since the server knows no
-such extension; since 0.7.3 a list of more than 16 names is refused as malformed.
+such extension; since 0.7.3 a list of more than 16 names is refused for its length.
+
+Where signatures are checked, a signature that names its key with `kid` is
+tried on that key. One that does not is tried on the trusted key that its first
+`x5c` certificate holds, then on the others of its algorithm. Each try costs a
+hash of the whole payload, so since 0.7.4 at most 64 keys are tried for one
+vCon, beyond the first for each signature. Past that it is refused as
+[`bad-signature`](@/problems/bad-signature.md).
 
 Each layer is read in turn, not by recursion, so the stack a request needs
 does not grow with the layers.

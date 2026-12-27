@@ -110,7 +110,7 @@ impl Problem {
     /// The refusal a vcon-server gives a body that Format rejects.
     pub(crate) fn rejected(rejection: &Rejection) -> Problem {
         let status = match rejection {
-            Rejection::TooLarge => 413,
+            Rejection::TooLarge | Rejection::TooManyValues => 413,
             _ => 422,
         };
         let mut members = Map::new();
@@ -124,6 +124,8 @@ impl Problem {
             && let Value::Object(mut rule) = violation(broken)
         {
             members.append(&mut rule);
+        } else if let Some(detail) = rejection.detail() {
+            members.insert("detail".to_owned(), detail.into());
         }
         Problem { status, members }
     }

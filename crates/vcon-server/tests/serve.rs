@@ -1532,6 +1532,27 @@ fn a_start_warns_once_on_stderr_that_recording_is_regulated() {
 }
 
 #[test]
+fn a_start_warns_once_while_no_anchor_file_is_set() {
+    let notices = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|l| l.contains("audit.anchor.file is not set"))
+            .count()
+    };
+    let s = setup();
+    let (_, lines) = served_then_stopped(serve(&s));
+    assert_eq!(notices(&lines), 1, "one line without it: {lines:?}");
+    let outside = tempfile::tempdir().expect("temp dir");
+    let file = outside.path().join("anchor.log");
+    with_table(
+        &s,
+        &format!("\n[audit.anchor]\nfile = \"{}\"\n", file.display()),
+    );
+    let (_, lines) = served_then_stopped(serve(&s));
+    assert_eq!(notices(&lines), 0, "none with it: {lines:?}");
+}
+
+#[test]
 fn a_start_whose_configuration_acknowledges_the_notice_is_not_warned() {
     let s = setup();
     with_table(&s, "\n[recording_law]\nacknowledged = true\n");

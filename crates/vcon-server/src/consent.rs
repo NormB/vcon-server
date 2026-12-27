@@ -136,7 +136,7 @@ impl Consent {
     ///
     /// The [`Invalid`] reason the body is not a record a caller may set.
     pub fn from_request(body: &[u8]) -> Result<Consent, Invalid> {
-        let wire: Wire = serde_json::from_slice(body).map_err(|_| Invalid::Shape)?;
+        let wire: Wire = crate::small_json::read(body).ok_or(Invalid::Shape)?;
         if wire.revoked_at.is_some() {
             return Err(Invalid::Shape);
         }

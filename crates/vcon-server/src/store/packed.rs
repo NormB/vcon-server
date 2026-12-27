@@ -584,7 +584,10 @@ pub(crate) mod tests {
         let versions: Vec<VersionId> = kept.iter().map(|k| k.version).collect();
         pack(&f.store, &packs, &versions, 400);
         for k in &kept {
-            f.store.objects.put(k.version, &k.sealed).expect("put back");
+            f.store
+                .objects
+                .put(k.version, k.sealed.clone())
+                .expect("put back");
         }
         f.store
             .conn_for_test()

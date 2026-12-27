@@ -17,8 +17,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow, Job,
-    KeptRow, KeyRow, ListedRow, LiveClock, Looked, MembershipRow, NewPackFile, NewVersion,
+    Before, Catalog, CatalogTx, Checkpointed, CommitError, ExaminedRow, ExportedRow, HiddenRow,
+    Job, KeptRow, KeyRow, ListedRow, LiveClock, Looked, MembershipRow, NewPackFile, NewVersion,
     ObjectError, ObjectPlace, Objects, PART_ROWS, PackFileRow, Packed, PageQuery, Part, Registry,
     RegistryTx, SessionRow, Stamp, TenantRow, TenantSpace, Under, UnpackedRow, UsageChange,
     UserRow, VconRow, VersionRow, WrappedKek, WrappedRow, kek_of,
@@ -670,25 +670,27 @@ impl CatalogTx for LocalTx<'_> {
     }
 
     fn version_row(&mut self, version: VersionId) -> Result<Option<VersionRow>, StoreError> {
-        let row: Option<(String, bool, Vec<u8>, RawPlace)> = self
+        let row: Option<(String, bool, i64, Vec<u8>, RawPlace)> = self
             .conn
             .cached_row(
                 // CAST: a bare `?1` here, with the join, makes SQLite mark the
                 // statement to be prepared again when the value changes, and
                 // the kept statement is then parsed on every read.
                 &format!(
-                    "SELECT v.form, v.gzip, v.wrapped_key, {PLACE} FROM version v {PLACE_JOIN}
+                    "SELECT v.form, v.gzip, v.size, v.wrapped_key, {PLACE}
+                     FROM version v {PLACE_JOIN}
                      WHERE v.version = CAST(?1 AS BLOB)"
                 ),
                 [version.0],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, raw_place(r, 3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, raw_place(r, 4)?)),
             )
             .optional()
             .map_err(io)?;
-        row.map(|(form, gzip, wrapped, place)| {
+        row.map(|(form, gzip, size, wrapped, place)| {
             Ok(VersionRow {
                 form,
                 gzip,
+                size: u64::try_from(size).map_err(|_| StoreError::Damaged)?,
                 wrapped,
                 place: packed(place)?,
             })
@@ -1485,53 +1487,67 @@ impl CatalogTx for LocalTx<'_> {
             .collect()
     }
 
+    /// Two statements, so that a page that asks for no consent record pays
+    /// for no column of it.
     fn page(&mut self, query: &PageQuery) -> Result<Vec<ListedRow>, StoreError> {
-        let mut rows = self
+        macro_rules! page_sql {
+            ($column:literal) => {
+                concat!(
+                    "SELECT vcon.uuid, vcon.current, vcon.stored_at, version.stored_at",
+                    $column,
+                    " FROM vcon LEFT JOIN version ON version.version = vcon.current
+                     WHERE vcon.current IS NOT NULL
+                       AND vcon.stored_at <= ?1 AND vcon.stored_at >= ?2
+                       AND (?3 IS NULL OR vcon.stored_at < ?3 OR vcon.uuid < ?4)
+                     ORDER BY vcon.stored_at DESC, vcon.uuid DESC
+                     LIMIT ?5"
+                )
+            };
+        }
+        let mut statement = self
             .conn
-            .prepare_cached(
-                "SELECT vcon.uuid, vcon.current, vcon.stored_at, version.stored_at,
-                        CASE WHEN ?6 THEN vcon.consent END
-                 FROM vcon LEFT JOIN version ON version.version = vcon.current
-                 WHERE vcon.current IS NOT NULL
-                   AND (?1 IS NULL OR vcon.stored_at < ?1 OR (vcon.stored_at = ?1 AND vcon.uuid < ?2))
-                   AND (?3 IS NULL OR vcon.stored_at >= ?3)
-                   AND (?4 IS NULL OR vcon.stored_at < ?4)
-                   AND (NOT ?6 OR vcon.consent IS NOT NULL)
-                 ORDER BY vcon.stored_at DESC, vcon.uuid DESC
-                 LIMIT ?5",
-            )
+            .prepare_cached(if query.consented {
+                page_sql!(", vcon.consent")
+            } else {
+                page_sql!("")
+            })
             .map_err(io)?;
-        rows.query_map(
-            params![
-                query.before.map(|(at, _)| at),
-                query.before.map(|(_, uuid)| uuid.as_bytes().to_vec()),
-                query.since,
-                query.until,
+        let (newest, oldest) = query.times();
+        let mut rows = statement
+            .query(params![
+                newest,
+                oldest,
+                query.before.map(Before::at),
+                // NULL for the end of a time: no uuid is less than it.
+                query
+                    .before
+                    .and_then(Before::uuid)
+                    .map(|uuid| uuid.as_bytes().to_vec()),
                 query.rows,
-                query.consented,
-            ],
-            |r| {
-                Ok((
-                    ListedRow {
-                        uuid: Uuid::from_bytes(r.get(0)?),
-                        version: VersionId(r.get(1)?),
-                        stored_at: r.get(2)?,
-                        updated_at: r.get(3)?,
-                        consent: None,
-                    },
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            },
-        )
-        .map_err(io)?
-        .map(|row| {
-            let (mut row, record) = row.map_err(io)?;
-            row.consent = record
-                .map(|text| Consent::from_stored(text.as_bytes()).ok_or(StoreError::Damaged))
-                .transpose()?;
-            Ok(row)
-        })
-        .collect()
+            ])
+            .map_err(io)?;
+        let mut page = Vec::new();
+        while let Some(row) = rows.next().map_err(io)? {
+            let consent = if query.consented {
+                let text = row.get_ref(4).map_err(io)?.as_str_or_null().map_err(io)?;
+                text.map(|text| {
+                    Consent::from_stored(text.as_bytes())
+                        .map(Box::new)
+                        .ok_or(StoreError::Damaged)
+                })
+                .transpose()?
+            } else {
+                None
+            };
+            page.push(ListedRow {
+                uuid: Uuid::from_bytes(row.get(0).map_err(io)?),
+                version: VersionId(row.get(1).map_err(io)?),
+                stored_at: row.get(2).map_err(io)?,
+                updated_at: row.get(3).map_err(io)?,
+                consent,
+            });
+        }
+        Ok(page)
     }
 
     fn wrapped_under(&mut self, key: KeyId, limit: usize) -> Result<Vec<WrappedRow>, StoreError> {
@@ -1958,12 +1974,12 @@ fn object_error(e: std::io::Error) -> ObjectError {
 
 impl Objects for LocalObjects {
     /// Written as `write` does, and its directory synced.
-    fn put(&self, version: VersionId, blob: &[u8]) -> Result<(), ObjectError> {
+    fn put(&self, version: VersionId, blob: Vec<u8>) -> Result<(), ObjectError> {
         HOLDS.step(Class::ObjectWrite, || {
-            let below = self.write(version, blob)?;
+            let below = self.write(version, &blob)?;
             self.fs
                 .sync_dir(&below)
-                .map_err(|e| self.not_written(&below, &version.to_string(), blob, e))
+                .map_err(|e| self.not_written(&below, &version.to_string(), &blob, e))
         })
     }
 
@@ -2560,6 +2576,16 @@ impl RegistryTx for LocalRegistryTx<'_> {
             )
             .map_err(tenant_io)?;
         Ok(changed != 0)
+    }
+
+    /// The caller's drain shut out every writer: the data directory has
+    /// one process that writes it.
+    fn close_tenant(
+        &mut self,
+        _id: TenantId,
+        _removal: crate::tenants::Removal,
+    ) -> Result<Option<TenantError>, TenantError> {
+        Ok(None)
     }
 
     fn delete_tenant(&mut self, id: TenantId, at: i64) -> Result<(), TenantError> {
@@ -3277,45 +3303,27 @@ impl LocalTenantSpace {
     fn catalog(&self, id: TenantId) -> PathBuf {
         self.dir(id).join("catalog.sqlite")
     }
-}
 
-impl TenantSpace for LocalTenantSpace {
-    /// The directory and its catalog are made, and made durable: the
-    /// directory's entry in `tenants/` by syncing it.
-    fn make(&self, id: TenantId, key: Key, clock: Arc<dyn Clock>) -> Result<(), OpenError> {
-        let dir = self.dir(id);
-        self.fs.create_dir_all(&dir).map_err(|_| StoreError::Io)?;
-        drop(self.open(id, key, Some(crate::store::pending::Writers::None), clock)?);
-        self.fs
-            .sync_dir(&self.tenants)
-            .map_err(|_| StoreError::Io)?;
-        Ok(())
-    }
-
-    fn open(
+    /// Opens the tenant's Store without recovery, making its catalog if it
+    /// is new.
+    fn opened(
         &self,
         id: TenantId,
         key: Key,
-        recover: Option<crate::store::pending::Writers>,
+        recovery: Option<crate::store::pending::Writers>,
         clock: Arc<dyn Clock>,
     ) -> Result<Store, OpenError> {
-        let durability = durability_of(recover);
+        let durability = durability_of(recovery);
         match &self.objects {
-            ObjectPlace::Local => {
-                let store = Store::open_as(
-                    &self.dir(id),
-                    id,
-                    key,
-                    self.fs.clone(),
-                    clock,
-                    durability,
-                    self.upgrade,
-                )?;
-                if let Some(writers) = recover {
-                    store.recover(writers)?;
-                }
-                Ok(store)
-            }
+            ObjectPlace::Local => Store::open_as(
+                &self.dir(id),
+                id,
+                key,
+                self.fs.clone(),
+                clock,
+                durability,
+                self.upgrade,
+            ),
             #[cfg(feature = "s3")]
             ObjectPlace::S3(s3) => {
                 let catalog_key = envelope::catalog_key(&key).map_err(|_| StoreError::Io)?;
@@ -3335,10 +3343,48 @@ impl TenantSpace for LocalTenantSpace {
                     Some(Arc::new(s3.packs(id))),
                     self.fs.clone(),
                     clock,
-                    recover,
+                    None,
                 )
             }
         }
+    }
+}
+
+impl TenantSpace for LocalTenantSpace {
+    /// The directory and its catalog are made, and made durable: the
+    /// directory's entry in `tenants/` by syncing it.
+    fn make(&self, id: TenantId, key: Key, clock: Arc<dyn Clock>) -> Result<(), OpenError> {
+        let dir = self.dir(id);
+        self.fs.create_dir_all(&dir).map_err(|_| StoreError::Io)?;
+        let alone = crate::store::pending::Writers::None;
+        self.opened(id, key, Some(alone), clock)?.recover(alone)?;
+        self.fs
+            .sync_dir(&self.tenants)
+            .map_err(|_| StoreError::Io)?;
+        Ok(())
+    }
+
+    /// SQLite makes a file that is not there, and takes an empty one for a
+    /// new database. Such a catalog would open with no row, and recovery
+    /// would then remove every object of the tenant as a leftover, so both
+    /// are refused here. A catalog made by [`TenantSpace::make`] is never
+    /// empty: its first page is written as it is set to WAL.
+    fn open_unrecovered(
+        &self,
+        id: TenantId,
+        key: Key,
+        recovery: Option<crate::store::pending::Writers>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Store, OpenError> {
+        match std::fs::metadata(self.catalog(id)) {
+            Ok(file) if file.len() == 0 => return Err(catalog::CatalogError::Missing(id).into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(catalog::CatalogError::Missing(id).into());
+            }
+            // Any other error is the open's to name.
+            Ok(_) | Err(_) => {}
+        }
+        self.opened(id, key, recovery, clock)
     }
 
     fn stamp(&self, id: TenantId) -> Option<Stamp> {
@@ -3406,7 +3452,16 @@ impl TenantSpace for LocalTenantSpace {
         }
     }
 
-    fn reseal(&self, id: TenantId, old: &Key, new: &Key) -> Result<(), TenantError> {
+    /// The data directory's lock keeps every other process out for the
+    /// whole rotation, so no version is stored after the last rewrap and
+    /// there is none to count.
+    fn reseal(
+        &self,
+        id: TenantId,
+        old: &Key,
+        new: &Key,
+        _wrapped: KeyId,
+    ) -> Result<(), TenantError> {
         catalog::reencrypt(&self.catalog(id), old, new).map_err(tenant_io)
     }
 }
@@ -3452,7 +3507,11 @@ pub(crate) fn rekey_root(
         Err(e) => return Err(tenant_io(e)),
     }
     if let Some(root) = to_root {
-        write_synced(&next, root).map_err(tenant_io)?;
+        // The directory too: once server.sqlite is replaced, this file is
+        // the only copy of the root key it is under.
+        write_synced(&next, root)
+            .and_then(|()| sync_dir(dir))
+            .map_err(tenant_io)?;
     }
     let copy = catalog::copy_under(&path, &old_catalog, &new_catalog).map_err(tenant_io)?;
     stop_after(MasterStep::Copied)?;
@@ -3592,9 +3651,7 @@ fn place_root(dir: &Path, wrapped: bool) -> Result<(), TenantError> {
         changed
     };
     if changed {
-        std::fs::File::open(dir)
-            .and_then(|d| d.sync_all())
-            .map_err(tenant_io)?;
+        sync_dir(dir).map_err(tenant_io)?;
     }
     Ok(())
 }
@@ -3604,6 +3661,11 @@ fn place_root(dir: &Path, wrapped: bool) -> Result<(), TenantError> {
 /// is made under the root.
 pub(crate) fn write_root(dir: &Path, blob: &[u8]) -> std::io::Result<()> {
     write_synced(&dir.join(crate::tenants::ROOT_FILE), blob)?;
+    sync_dir(dir)
+}
+
+/// Makes the entries of `dir` durable.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
@@ -4038,7 +4100,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let objects = LocalObjects::new(dir.path().to_owned(), Arc::new(OsFs));
         let version = VersionId::generate();
-        objects.put(version, b"sealed bytes").expect("put");
+        objects.put(version, b"sealed bytes".to_vec()).expect("put");
         let name = version.to_string();
         let file = dir.path().join(&name[..2]).join(&name);
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("chmod");

@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use vcon::read::{Inspection, Limits, inspect};
 
+use crate::audit::Actor;
 use crate::backend::Objects;
 use crate::clock::Clock;
 use crate::consent::{Asked, Consent, Scope as ConsentScope};
@@ -106,7 +107,7 @@ type Check = (&'static str, fn(&dyn Harness));
 
 /// Every check, in order; each panics with its name on failure.
 pub(crate) fn run(harness: &dyn Harness) {
-    let checks: [Check; 43] = [
+    let checks: [Check; 44] = [
         ("create_then_get", create_then_get),
         (
             "reads_at_once_are_each_answered_and_recorded",
@@ -123,6 +124,10 @@ pub(crate) fn run(harness: &dyn Harness) {
         (
             "an_erasure_keeps_one_version_and_destroys_the_rest",
             an_erasure_keeps_one_version_and_destroys_the_rest,
+        ),
+        (
+            "an_erasure_overtaken_between_its_steps_changes_nothing",
+            an_erasure_overtaken_between_its_steps_changes_nothing,
         ),
         ("purge_timing_and_hold", purge_timing_and_hold),
         ("legal_reads_and_restore", legal_reads_and_restore),
@@ -1620,6 +1625,102 @@ fn an_erasure_keeps_one_version_and_destroys_the_rest(h: &dyn Harness) {
     );
 }
 
+/// An erasure reads the vCon, works, and writes, and holds nothing between:
+/// whatever changes the vCon meanwhile wins. The erasure is refused by the
+/// state it finds, recorded once, and leaves what is there as it is.
+fn an_erasure_overtaken_between_its_steps_changes_nothing(h: &dyn Harness) {
+    let f = h.fresh(TestClock::at(START));
+    let who = caller();
+    let asked = |party: usize| crate::erasure::Request {
+        party,
+        ..Default::default()
+    };
+    let replace = |id: Uuid, version: VersionId| {
+        let (newer, body) = parties_vcon(&id.to_string(), "newer");
+        f.store
+            .replace(&who, version, &newer, &body)
+            .expect("replaces");
+    };
+    let hold = |id: Uuid, _: VersionId| f.store.set_hold(&who, id, true).expect("held");
+    let delete = |id: Uuid, _: VersionId| {
+        f.store
+            .delete(&who, id, Retention::Years(7))
+            .expect("deletes");
+    };
+    let erase = |id: Uuid, version: VersionId| {
+        f.store
+            .erase_party(&who, id, version, asked(1), 1 << 20)
+            .expect("erases the other party");
+    };
+    type Event<'a> = &'a dyn Fn(Uuid, VersionId);
+    let events: [(&str, Event<'_>, EraseError, u64); 4] = [
+        (
+            "a replace",
+            &replace,
+            StoreError::PreconditionFailed.into(),
+            412,
+        ),
+        ("a hold", &hold, EraseError::UnderHold, 409),
+        ("a delete", &delete, StoreError::Gone.into(), 410),
+        (
+            "another erasure",
+            &erase,
+            StoreError::PreconditionFailed.into(),
+            412,
+        ),
+    ];
+    for (n, (what, event, refusal, status)) in (1..).zip(events) {
+        let (found, body) = parties_vcon(&uuid(n), "first");
+        let Ok(Created::New(first)) = f.store.create(&who, &found, &body) else {
+            panic!("{what}: a new vCon")
+        };
+        let id = found.uuid;
+        let read = f
+            .store
+            .to_erase(Actor::Key(who.key), id, first, asked(0), &|_| true)
+            .unwrap_or_else(|e| panic!("{what}: reads: {e:?}"));
+        let rewritten = f
+            .store
+            .rewrite(read, None, 1 << 20)
+            .unwrap_or_else(|e| panic!("{what}: rewrites: {e:?}"));
+        event(id, first);
+        // What a reader gets, which versions are kept, and their bytes.
+        let state = || {
+            (
+                f.store.get(&who, id).map(|read| (read.version, read.body)),
+                f.store
+                    .legal_versions(&who, id)
+                    .expect("lists")
+                    .iter()
+                    .map(|v| v.version)
+                    .collect::<Vec<_>>(),
+                (f.held)(),
+            )
+        };
+        let before = state();
+
+        assert_eq!(
+            f.store.write_erasure(rewritten),
+            Err(refusal),
+            "{what} between the steps refuses the erasure"
+        );
+
+        assert_eq!(state(), before, "{what}: what it left stays as it is");
+        let mut log = Vec::new();
+        f.store.export(None, &mut log).expect("exports");
+        let target = format!("{id}/0");
+        let recorded: Vec<serde_json::Value> = String::from_utf8(log)
+            .expect("UTF-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSON"))
+            .filter(|r: &serde_json::Value| r["action"] == "erase_party" && r["target"] == target)
+            .collect();
+        assert_eq!(recorded.len(), 1, "{what}: one record: {recorded:?}");
+        assert_eq!(recorded[0]["status"], status, "{what}: {recorded:?}");
+    }
+    assert_eq!(f.store.check(), Ok(vec![]), "no damage");
+}
+
 fn purge_timing_and_hold(h: &dyn Harness) {
     let clock = TestClock::at(START);
     let f = h.fresh(clock.clone());
@@ -2104,6 +2205,7 @@ fn audit_records_and_pages(h: &dyn Harness) {
 /// export shows the members only where there is a value, and each leaf
 /// is a leaf of the log: the one rule on every backend.
 fn audit_records_state_purpose_and_signer(h: &dyn Harness) {
+    use crate::audit::Action;
     use crate::audit::chain::{Check, Signer, leaf_hash};
     use crate::reveal::Part;
     use serde_json::json;
@@ -2134,17 +2236,18 @@ fn audit_records_state_purpose_and_signer(h: &dyn Harness) {
         ),
         "the same bytes are accepted as they are current"
     );
-    f.store.get_for(&who, id, Some("support")).expect("a read");
+    let read_for = |id, action, purpose| {
+        f.store
+            .read_as(&who, id, action, Some(purpose), &|_| true)
+            .map(drop)
+    };
+    read_for(id, Action::Read, "support").expect("a read");
     f.store.get(&who, id).expect("a read with no purpose");
-    f.store
-        .reveal_for(&who, id, Part::Subject, Some("qa.review"))
-        .expect("a reveal");
-    f.store
-        .read_masked_for(&who, id, Some("support"))
-        .expect("a masked read");
+    read_for(id, Action::Reveal(Part::Subject), "qa.review").expect("a reveal");
+    read_for(id, Action::ReadMasked, "support").expect("a masked read");
     let other = Uuid::parse_str(&uuid(2)).expect("uuid");
     assert_eq!(
-        f.store.get_for(&who, other, Some("support")).map(drop),
+        read_for(other, Action::Read, "support"),
         Err(StoreError::NotFound),
         "a read of a vCon that is not there"
     );

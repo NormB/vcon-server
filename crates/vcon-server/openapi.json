@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "vcon-server",
-    "version": "0.7.3",
+    "version": "0.7.4",
     "description": "Stores vCons encrypted at rest and returns them to authorized readers. Every route needs a bearer key, but for the console's files and the two session routes, which need a session's cookie; errors are RFC 9457 problem documents.",
     "license": {
       "name": "MIT OR Apache-2.0",
@@ -211,7 +211,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -363,7 +363,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -531,7 +531,7 @@
             "description": "The service cannot answer now: search-busy, unavailable, audit-rolled-back or audit-failed",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -712,7 +712,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -914,7 +914,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1074,7 +1074,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1219,7 +1219,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1377,7 +1377,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1508,7 +1508,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1646,7 +1646,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -1854,7 +1854,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -2210,7 +2210,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -2330,7 +2330,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back or audit-failed",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -2428,7 +2428,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -2861,7 +2861,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -2989,7 +2989,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -3114,7 +3114,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -3646,7 +3646,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -3794,7 +3794,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -3970,7 +3970,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -4126,7 +4126,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -4264,7 +4264,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -4395,7 +4395,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -5600,7 +5600,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -5738,7 +5738,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -5896,7 +5896,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -6037,7 +6037,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -6165,7 +6165,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -6298,7 +6298,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -6814,7 +6814,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
@@ -6944,7 +6944,7 @@
             "description": "The service cannot answer now: unavailable, audit-rolled-back, audit-failed, limit-reached or master-key-limit",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it",
+                "description": "Seconds to wait before the request is sent again; only when the tenant's catalog was held for the 30 seconds a request waits for it, or when there is no room for the body or the vCon (limits.body_memory)",
                 "schema": {
                   "type": "integer"
                 }
